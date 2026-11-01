@@ -252,6 +252,10 @@ describe("delivery-policy CLI", () => {
   const deps = (): DeliveryPolicyCliDeps => ({
     home,
     gh,
+    // The merge and wait tests start no git; a call here is a bug.
+    git: async () => {
+      throw new Error("git is not expected");
+    },
     now: () => wall,
     monotonic: () => mono,
     // Like the real one: an abort ends the sleep early, without rejecting.

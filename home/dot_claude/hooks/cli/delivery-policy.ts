@@ -3,7 +3,8 @@
 /**
  * delivery-policy: `show` the recorded scope, print the `ask` question, or
  * `merge <PR>` when the ledger and GitHub's state allow it, or `wait <PR>`
- * for the required checks without merging.
+ * for the required checks without merging, or `land <sha>` to judge whether
+ * the agent may push <sha> to the default branch (it pushes nothing itself).
  *
  * Started through the bin wrapper, which pins the cwd, the environment and
  * PATH because the allow rule for the wrapper skips the permission
@@ -15,10 +16,12 @@
  * pending (run again), 11 head changed while waiting, 12 wait budget used up,
  * 20 scope is not merge, 30 a condition is not met, 31 the PR touches a
  * protected path and is ready: the user confirms the printed `gh pr merge`
- * (this CLI never starts it for such a PR), 40 gh failed or the state cannot
- * be read.
+ * (this CLI never starts it for such a PR), 32 `land` allows the printed
+ * `git push` (not started yet), 40 gh or git failed or the state cannot be
+ * read.
  */
 
+import { execFile } from "node:child_process";
 import {
   mkdirSync,
   readFileSync,
@@ -28,19 +31,35 @@ import {
 } from "node:fs";
 import {
   buildDeliveryPolicyQuestion,
+  buildLandPushLine,
   type ChangedFile,
   type CheckRun,
   createGh,
+  decideLandLedger,
+  decideLandOwner,
   decideLedger,
   decideMerge,
   decideWait,
   type Gh,
+  type GhResult,
+  judgeBranchRules,
+  judgeClassicProtection,
+  judgeLandAncestry,
+  judgeLandBranchName,
+  judgeLandDiff,
+  judgeLandHead,
+  judgePushUrlRepo,
+  judgeUrlRewrites,
+  type LandVerdict,
+  LAND_STALE_HINT,
   ledgerDir,
   ledgerPath,
   passwdHome,
   type Ledger,
   mergeRequiredContexts,
   type MergeState,
+  parsePushUrl,
+  type RuleJudgement,
   type WaitState,
   type PrInfo,
   readLedger,
@@ -67,10 +86,14 @@ const WAITS_RETENTION_MS = 24 * 60 * 60_000;
 const MAX_FILE_PAGES = 30;
 const FILES_PER_PAGE = 100;
 
+/** One git process in the repo of `--cwd`; `land` allows only the read forms below. */
+export type Git = (args: string[]) => Promise<GhResult>;
+
 export interface DeliveryPolicyCliDeps {
   /** The passwd home. */
   home: string;
   gh: Gh;
+  git: Git;
   /** Wall clock, ms. */
   now: () => number;
   /** Monotonic clock, ms. */
@@ -138,16 +161,19 @@ type Parsed =
   | { kind: "ask" }
   | { kind: "merge"; pr: number }
   | { kind: "wait"; pr: number }
+  | { kind: "land"; sha: string }
   | { kind: "help" }
   | { kind: "usage" };
 
 const USAGE_LINE =
-  "delivery-policy: usage: delivery-policy show | ask | merge <PR number> | wait <PR number>\n";
+  "delivery-policy: usage: delivery-policy show | ask | land <sha> | merge <PR number> | wait <PR number>\n";
 
-const HELP_TEXT = `usage: delivery-policy show | ask | merge <PR number> | wait <PR number>
+const HELP_TEXT = `usage: delivery-policy show | ask | land <sha> | merge <PR number> | wait <PR number>
 
   show               print the recorded delivery scope
   ask                print the scope question to pass to AskUserQuestion
+  land <sha>         judge a direct push of <sha> (40 hex digits) to the default
+                     branch; pushes nothing, prints the git push to start (32)
   merge <PR number>  merge the PR once every required check is green; a PR
                      touching a protected path is never merged here (31)
   wait <PR number>   wait for every required check, merge nothing, read no ledger
@@ -158,10 +184,11 @@ exit codes:
   10  required checks still pending; run the same command again
   11  head changed while waiting; run it once more, no more than once
   12  wait budget used up; hand back to the human
-  20  recorded scope is not merge; run ask
+  20  recorded scope is not merge (land: not direct); run ask
   30  a merge condition is not met; hand back to the human
   31  protected path, all checks passed: start the printed gh pr merge (before
       the first ";") in the foreground; the user's permission prompt confirms
+  32  land only: start the printed git push unchanged, in the foreground
   40  gh failed or the state cannot be read; hand back to the human
 `;
 
@@ -177,6 +204,13 @@ function parseArgs(args: readonly string[]): Parsed {
   if (isHelpRequest(args)) return { kind: "help" };
   if (args.length === 1 && args[0] === "show") return { kind: "show" };
   if (args.length === 1 && args[0] === "ask") return { kind: "ask" };
+  if (
+    args.length === 2 &&
+    args[0] === "land" &&
+    /^[0-9a-f]{40}$/.test(args[1] ?? "")
+  ) {
+    return { kind: "land", sha: args[1] as string };
+  }
   if (
     args.length === 2 &&
     (args[0] === "merge" || args[0] === "wait") &&
@@ -639,6 +673,291 @@ function alreadyMergedReason(sha: string): string {
   return `already merged at ${sha.slice(0, 12)}; merger not determined`;
 }
 
+// --- land ------------------------------------------------------------------
+
+// The only git processes `land` may start: reads that change no state. A call
+// outside this list is a bug here, and fails the run instead of starting it.
+const GIT_READ_FORMS: readonly (readonly string[])[] = [
+  ["remote", "get-url", "--push", "origin"],
+  ["rev-parse", "HEAD"],
+  ["symbolic-ref", "-q", "HEAD"],
+  ["config", "--get-regexp"],
+  ["cat-file", "-e"],
+  ["merge-base", "--is-ancestor"],
+  ["rev-list", "--min-parents=2"],
+  ["diff-tree", "-r", "--no-renames", "--name-only", "-z"],
+];
+const RULES_PAGES_MAX = 30;
+const RULES_PER_PAGE = 100;
+const URL_REWRITE_KEYS = "^url\\..*\\.(insteadof|pushinsteadof)$";
+
+/** A real git bound to `cwd`. No prompt, no optional lock, a fixed locale. */
+export function createGit(cwd: string): Git {
+  return (args) =>
+    new Promise((resolvePromise) => {
+      execFile(
+        "git",
+        args,
+        {
+          cwd,
+          encoding: "utf8",
+          maxBuffer: 16 * 1024 * 1024,
+          timeout: PER_CALL_TIMEOUT_MS,
+          env: {
+            ...process.env,
+            GIT_TERMINAL_PROMPT: "0",
+            GIT_OPTIONAL_LOCKS: "0",
+            LC_ALL: "C",
+          },
+        },
+        (error, stdout, stderr) => {
+          const code = (error as { code?: unknown } | null)?.code;
+          resolvePromise({
+            status: error === null ? 0 : typeof code === "number" ? code : null,
+            stdout,
+            stderr,
+          });
+        },
+      );
+    });
+}
+
+function gitReadAllowed(args: readonly string[]): boolean {
+  return GIT_READ_FORMS.some((form) =>
+    form.every((part, i) => args[i] === part),
+  );
+}
+
+async function readBranchRuleTypes(gh: Gh, repo: RepoInfo): Promise<string[]> {
+  const types: string[] = [];
+  for (let page = 1; page <= RULES_PAGES_MAX; page++) {
+    const body = await ghJson(
+      gh,
+      [
+        "api",
+        `repos/${repo.nameWithOwner}/rules/branches/${repo.defaultBranch}?per_page=${RULES_PER_PAGE}&page=${page}`,
+      ],
+      "reading the branch rules",
+    );
+    if (!Array.isArray(body)) {
+      throw new FetchError("the branch rules answered an unexpected shape");
+    }
+    for (const rule of body) {
+      const type = dig(rule, "type");
+      if (typeof type !== "string") {
+        throw new FetchError("a branch rule answered an unexpected shape");
+      }
+      types.push(type);
+    }
+    if (body.length < RULES_PER_PAGE) return types;
+  }
+  throw new FetchError("the branch rules have more pages than are read");
+}
+
+/** The classic protection: 200 is judged, a 404 that says so is no rule, the rest is unreadable. */
+async function readClassicProtection(
+  gh: Gh,
+  repo: RepoInfo,
+): Promise<RuleJudgement> {
+  const result = await gh([
+    "api",
+    `repos/${repo.nameWithOwner}/branches/${repo.defaultBranch}/protection`,
+  ]);
+  if (result.status === 0) {
+    return judgeClassicProtection(
+      parseJson(result.stdout, "reading the branch protection"),
+    );
+  }
+  const text = `${result.stderr}${result.stdout}`;
+  if (/HTTP 404/.test(text) && /Branch not protected/.test(text)) {
+    return { verdict: { kind: "ok" }, linear: false };
+  }
+  throw new FetchError(
+    `reading the branch protection failed: ${result.stderr.trim().slice(0, 200)}`,
+  );
+}
+
+async function readRemoteHead(gh: Gh, repo: RepoInfo): Promise<string> {
+  const body = await ghJson(
+    gh,
+    ["api", `repos/${repo.nameWithOwner}/branches/${repo.defaultBranch}`],
+    "reading the default branch head",
+  );
+  const sha = dig(body, "commit", "sha");
+  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) {
+    throw new FetchError("the default branch head was not a commit id");
+  }
+  return sha;
+}
+
+/**
+ * Judges a direct push of `sha`; it pushes nothing. Nine steps in the order of
+ * the spec, each reading only what the steps before it let through. A pass
+ * prints the `git push` for the agent to start unchanged (32).
+ */
+async function runLand(
+  deps: DeliveryPolicyCliDeps,
+  sha: string,
+): Promise<number> {
+  const say = (line: string) => deps.out(`${sanitizeLine(line)}\n`);
+  const finish = (code: number, reason: string) => {
+    say(`delivery-policy: ${code}: ${reason}`);
+    return code;
+  };
+  const gh: Gh = (args) => deps.gh(args, { timeoutMs: PER_CALL_TIMEOUT_MS });
+  const git: Git = async (args) => {
+    if (!gitReadAllowed(args)) {
+      throw new FetchError("an unexpected git call was refused");
+    }
+    return deps.git(args);
+  };
+  const stopped = (verdict: LandVerdict): number | null =>
+    verdict.kind === "stop" ? finish(verdict.code, verdict.reason) : null;
+  const gitOut = async (args: string[], what: string): Promise<string> => {
+    const result = await git(args);
+    if (result.status !== 0) throw new FetchError(`${what} failed`);
+    return result.stdout;
+  };
+
+  try {
+    const resolved = await resolveRepo(gh);
+    if (!resolved.ok) return finish(40, resolved.reason);
+    const { repo } = resolved;
+
+    // 1. ledger
+    const ledger = readLedger(deps.home);
+    const ledgerVerdict = decideLandLedger(ledger, repo);
+    if (ledgerVerdict.kind === "stop") {
+      for (const line of invalidLines(ledger, deps.home)) say(line);
+      return finish(ledgerVerdict.code, ledgerVerdict.reason);
+    }
+    // 2. owner
+    const early =
+      stopped(decideLandOwner(await readViewer(gh), repo)) ??
+      // The name is used in API paths below, so it is checked before the first.
+      stopped(judgeLandBranchName(repo.defaultBranch));
+    if (early !== null) return early;
+
+    // 3. rules, 4. classic protection
+    const rules = judgeBranchRules(await readBranchRuleTypes(gh, repo));
+    const rulesStop = stopped(rules.verdict);
+    if (rulesStop !== null) return rulesStop;
+    const classic = await readClassicProtection(gh, repo);
+    const classicStop = stopped(classic.verdict);
+    if (classicStop !== null) return classicStop;
+    const linear = rules.linear || classic.linear;
+
+    // 5. origin push URL
+    const urlOut = await git(["remote", "get-url", "--push", "origin"]);
+    if (urlOut.status !== 0) {
+      return finish(40, "git remote get-url --push origin failed");
+    }
+    const parsedUrl = parsePushUrl(urlOut.stdout);
+    if (!parsedUrl.ok) return finish(40, parsedUrl.reason);
+    const urlStop = stopped(judgePushUrlRepo(parsedUrl.value, repo));
+    if (urlStop !== null) return urlStop;
+    const { url } = parsedUrl.value;
+
+    // 6. HEAD
+    const headOut = (
+      await gitOut(["rev-parse", "HEAD"], "git rev-parse HEAD")
+    ).trim();
+    if (!/^[0-9a-f]{40}$/.test(headOut)) {
+      return finish(40, "git rev-parse HEAD answered no commit id");
+    }
+    const symbolic = await git(["symbolic-ref", "-q", "HEAD"]);
+    let branch: string | null;
+    if (symbolic.status === 0) {
+      const ref = symbolic.stdout.trim();
+      branch = ref.startsWith("refs/heads/")
+        ? ref.slice("refs/heads/".length)
+        : null;
+    } else if (symbolic.status === 1) {
+      branch = null;
+    } else {
+      return finish(40, "git symbolic-ref HEAD failed");
+    }
+    const headStop = stopped(
+      judgeLandHead({
+        sha,
+        headSha: headOut,
+        branch,
+        defaultBranch: repo.defaultBranch,
+      }),
+    );
+    if (headStop !== null) return headStop;
+
+    // 8. ancestry, history, paths (7, the name, was checked with step 2)
+    const remoteHead = await readRemoteHead(gh, repo);
+    const known = await git(["cat-file", "-e", `${remoteHead}^{commit}`]);
+    if (known.status !== 0) {
+      return finish(
+        40,
+        `the default branch head is not in this repo; ${LAND_STALE_HINT}`,
+      );
+    }
+    let ancestor = false;
+    if (sha !== remoteHead) {
+      const ancestry = await git([
+        "merge-base",
+        "--is-ancestor",
+        remoteHead,
+        sha,
+      ]);
+      if (ancestry.status === 0) ancestor = true;
+      else if (ancestry.status !== 1) {
+        return finish(40, "git merge-base --is-ancestor failed");
+      }
+    }
+    const ancestryStop = stopped(
+      judgeLandAncestry({ sha, remoteHead, ancestor }),
+    );
+    if (ancestryStop !== null) return ancestryStop;
+    const merges = linear
+      ? (
+          await gitOut(
+            ["rev-list", "--min-parents=2", "-n", "1", `${remoteHead}..${sha}`],
+            "git rev-list",
+          )
+        ).trim() !== ""
+      : false;
+    const paths = (
+      await gitOut(
+        [
+          "diff-tree",
+          "-r",
+          "--no-renames",
+          "--name-only",
+          "-z",
+          remoteHead,
+          sha,
+        ],
+        "git diff-tree",
+      )
+    )
+      .split("\0")
+      .filter((path) => path !== "");
+    const diffStop = stopped(
+      judgeLandDiff({ linear, hasMergeCommit: merges, paths }),
+    );
+    if (diffStop !== null) return diffStop;
+
+    // 9. URL rewrite rules
+    const rewrites = await git(["config", "--get-regexp", URL_REWRITE_KEYS]);
+    const rewriteStop = stopped(judgeUrlRewrites(rewrites, url));
+    if (rewriteStop !== null) return rewriteStop;
+
+    return finish(32, buildLandPushLine(url, sha, repo.defaultBranch));
+  } catch (error) {
+    return finish(
+      40,
+      error instanceof FetchError
+        ? error.message
+        : `unexpected failure: ${String(error).slice(0, 200)}`,
+    );
+  }
+}
+
 type Gathered =
   | { mode: "merge"; state: MergeState }
   | { mode: "wait"; state: WaitState };
@@ -973,6 +1292,8 @@ export async function runDeliveryPolicyCli(
       return runShow(deps);
     case "ask":
       return runAsk(deps);
+    case "land":
+      return runLand(deps, parsed.sha);
     case "merge":
       return runLoop(deps, parsed.pr, "merge");
     case "wait":
@@ -1028,6 +1349,7 @@ export function resolveCliDeps(
     deps: {
       home,
       gh: createGh(cwd),
+      git: createGit(cwd),
       now: () => Date.now(),
       monotonic: () => performance.now(),
       sleep: abortableSleep,

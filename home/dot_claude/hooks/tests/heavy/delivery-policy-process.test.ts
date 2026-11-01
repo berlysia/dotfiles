@@ -89,6 +89,7 @@ describe(
         "https://github.com/berlysia/dotfiles",
       );
       const key = (questions[0] as { question: string }).question;
+      const methodKey = (questions[1] as { question: string }).question;
       const r = spawnSync("bun", ["-e", FAKE_DEPS_ENTRY], {
         cwd: HOOKS_DIR,
         env: {
@@ -99,7 +100,10 @@ describe(
             now: "2026-10-23T01:02:03.000Z",
           }),
         },
-        input: postToolUse({ questions, answers: { [key]: "merge" } }),
+        input: postToolUse({
+          questions,
+          answers: { [key]: "merge", [methodKey]: "via-pr" },
+        }),
         encoding: "utf8",
       });
       assert.equal(r.status, 0, r.stderr);
@@ -483,6 +487,108 @@ describe(
       assert.equal(bg.status, 0, bg.stderr);
       assert.doesNotMatch(bg.stdout, /"permissionDecision":"deny"/, bg.stdout);
       assert.doesNotMatch(bg.stdout, /delivery-policy/, bg.stdout);
+    });
+  },
+);
+
+// `land` against a real git repo: the CLI is started with `--cwd <repo>` as a
+// process (the wrapper uses `env -i`, so a fake gh on PATH would not reach the
+// CLI through it). The fake gh answers a repo with no rules at all.
+const LAND_ENTRY = `
+const { runCliMain } = await import(${JSON.stringify(CLI)});
+process.exitCode = await runCliMain(
+  ["--cwd", process.env.DP_REPO, "land", process.env.DP_SHA],
+  { home: process.env.DP_HOME },
+);
+`;
+
+function fakeLandGh(remoteHead: string): string {
+  return `#!/usr/bin/env bash
+if [ "$1" = repo ]; then
+  echo '{"nameWithOwner":"${FAKE_REPO}","owner":{"id":"x","login":"dp-fake-owner"},"isInOrganization":false,"defaultBranchRef":{"name":"main"},"url":"https://github.com/${FAKE_REPO}"}'
+  exit 0
+fi
+if [ "$1" = api ] && [ "$2" = user ]; then echo '{"login":"dp-fake-owner"}'; exit 0; fi
+case "$*" in
+  *rules/branches*) echo '[]';;
+  */protection) echo '{"message":"Branch not protected"}'; echo "gh: Branch not protected (HTTP 404)" >&2; exit 1;;
+  *repos/*/branches/main) echo '{"commit":{"sha":"${remoteHead}"}}';;
+  *) echo "unexpected gh call: $*" >&2; exit 1;;
+esac
+`;
+}
+
+describe(
+  "delivery-policy land entry",
+  { skip: !hasBun && "bun is not on PATH" },
+  () => {
+    it("exits 32 for a commit that only exists locally, with the origin of that repo in the push line", () => {
+      const repo = freshDir("dp-land-repo-");
+      const gitHome = freshDir("dp-land-githome-");
+      const gitEnv = {
+        PATH: process.env.PATH ?? "",
+        HOME: gitHome,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+      };
+      const git = (...args: string[]) => {
+        const r = spawnSync("git", args, {
+          cwd: repo,
+          env: gitEnv,
+          encoding: "utf8",
+        });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout.trim();
+      };
+      git("init", "-q", "-b", "main");
+      git("commit", "-q", "--allow-empty", "-m", "base");
+      const remoteHead = git("rev-parse", "HEAD");
+      git("remote", "add", "origin", `https://github.com/${FAKE_REPO}.git`);
+      git("checkout", "-q", "-b", "feat/x");
+      writeFileSync(join(repo, "a.md"), "a\n");
+      git("add", "a.md");
+      git("commit", "-q", "-m", "local only");
+      const sha = git("rev-parse", "HEAD");
+
+      const home = freshDir("dp-land-home-");
+      appendLedger(home, {
+        repo: FAKE_REPO,
+        scope: "direct",
+        at: "2026-10-22T00:00:00.000Z",
+      });
+      const bin = freshDir("dp-land-bin-");
+      writeFileSync(join(bin, "gh"), fakeLandGh(remoteHead));
+      chmodSync(join(bin, "gh"), 0o755);
+      const r = spawnSync("bun", ["-e", LAND_ENTRY], {
+        cwd: HOOKS_DIR,
+        env: {
+          ...gitEnv,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          DP_HOME: home,
+          DP_REPO: repo,
+          DP_SHA: sha,
+        },
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 32, `${r.stdout}${r.stderr}`);
+      assert.equal(
+        r.stdout.trim(),
+        `delivery-policy: 32: git push --no-follow-tags --recurse-submodules=no https://github.com/${FAKE_REPO}.git ${sha}:refs/heads/main`,
+      );
+    });
+
+    it("--help lists land and the exit code 32", () => {
+      const r = spawnSync("bun", [CLI, "--help"], {
+        cwd: HOOKS_DIR,
+        env: { PATH: process.env.PATH ?? "" },
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /land <sha>/);
+      assert.match(r.stdout, /^\s*32\s/m);
     });
   },
 );
