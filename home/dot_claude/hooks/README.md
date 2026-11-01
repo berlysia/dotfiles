@@ -62,7 +62,7 @@ Document Workflow の gate を実装系の書き込み（Write / Edit / MultiEdi
 
 ### delivery-policy-recorder.ts
 
-`~/.local/bin/delivery-policy ask` が出す質問への回答を、repo ごとの台帳 `~/.claude/state/delivery-policy/ledger.jsonl` に記録する PostToolUse(AskUserQuestion) hook。`tool_response` だけを読み、hook 自身が cwd の repo から作り直した質問と一致し、答えが `commit` / `pr` / `merge` のどれかのときだけ追記する。subagent の呼び出し、afk の時間切れ、自由記述、notes 付き、gh の失敗は記録せず、理由を `[delivery-policy-recorder]` の 1 行で出す。台帳への書き込みは `document-workflow-guard.ts` が拒否する（Write / Edit 系は書き先の実体で、Bash はパスを含むコマンドで）。判定と台帳の読み書きは `lib/delivery-policy.ts`。
+`~/.local/bin/delivery-policy ask` が出す 2 つの質問への回答を、repo ごとの台帳 `~/.claude/state/delivery-policy/ledger.jsonl` に記録する PostToolUse(AskUserQuestion) hook。1 問目は到達点（`commit` / `push` / `pr` / `merge`）、2 問目は merge の方法（`via-pr` / `no-pr`）である。`tool_response` だけを読み、hook 自身が cwd の repo から作り直した 2 問と一致し、答えのキーが 2 つで、どちらの答えも自分の問いの選択肢にあるときだけ、1 つの範囲にして追記する。`merge` と `no-pr` の組だけが `direct` になり、ほかは 1 問目の値になる。範囲は `commit` / `push` / `pr` / `merge` / `direct` の 5 つで、記録後の返答にその値を出す。`direct` は `delivery-policy land <sha>` が判定する。`land` は何も push せず、通ると exit 32 で、agent が前景で起動する `git push` の行を出す（exit 20 は範囲が `direct` でない、30 は条件を満たさない、40 は読み取りの失敗）。subagent の呼び出し、afk の時間切れ、自由記述、notes 付き、gh の失敗は記録せず、理由を `[delivery-policy-recorder]` の 1 行で出す。台帳への書き込みは `document-workflow-guard.ts` が拒否する（Write / Edit 系は書き先の実体で、Bash はパスを含むコマンドで）。判定と台帳の読み書きは `lib/delivery-policy.ts`。
 
 ### commit-sign-failure-ask.ts
 
