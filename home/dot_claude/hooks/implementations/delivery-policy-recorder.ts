@@ -19,9 +19,9 @@ import {
   createGh,
   type Gh,
   isDeliveryPolicyQuestion,
-  isScope,
   passwdHome,
   resolveRepo,
+  scopeFromAnswers,
   type Scope,
 } from "../lib/delivery-policy.ts";
 import { deepEqualIgnoringKeyOrder } from "../lib/workflow-approval.ts";
@@ -88,25 +88,41 @@ export async function recordDeliveryPolicyAnswer(
     return { kind: "skip", reason: "回答に未知のキーが含まれていた" };
   }
   const { questions, answers } = r;
-  if (!Array.isArray(questions) || questions.length !== 1) {
-    return { kind: "skip", reason: "質問が 1 つでなかった" };
+  if (!Array.isArray(questions) || questions.length !== 2) {
+    return { kind: "skip", reason: "質問が 2 つでなかった" };
   }
-  const question = questions[0];
-  if (!isPlainObject(question) || typeof question.question !== "string") {
+  const [reachQuestion, methodQuestion] = questions;
+  if (
+    !isPlainObject(reachQuestion) ||
+    typeof reachQuestion.question !== "string" ||
+    !isPlainObject(methodQuestion) ||
+    typeof methodQuestion.question !== "string"
+  ) {
     return { kind: "skip", reason: "質問の形が違う" };
   }
   if (!isPlainObject(answers)) {
     return { kind: "skip", reason: "answers が object でなかった" };
   }
   const keys = Object.keys(answers);
-  if (keys.length !== 1 || keys[0] !== question.question) {
-    return { kind: "skip", reason: "answers のキーが質問文と一致しない" };
-  }
-  const answer = answers[question.question];
-  if (!isScope(answer)) {
+  if (
+    keys.length !== 2 ||
+    !keys.includes(reachQuestion.question) ||
+    !keys.includes(methodQuestion.question)
+  ) {
     return {
       kind: "skip",
-      reason: "答えが選択肢（commit / pr / merge）の外だった",
+      reason: "answers のキーが 2 つの質問文と一致しない",
+    };
+  }
+  const answer = scopeFromAnswers(
+    answers[reachQuestion.question],
+    answers[methodQuestion.question],
+  );
+  if (answer === null) {
+    return {
+      kind: "skip",
+      reason:
+        "答えが選択肢（到達点は commit / push / pr / merge、方法は via-pr / no-pr）の外だった",
     };
   }
   if (deps.home === null) {

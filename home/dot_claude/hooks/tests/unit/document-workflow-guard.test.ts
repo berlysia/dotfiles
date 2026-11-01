@@ -2140,6 +2140,51 @@ describe("document-workflow-guard.ts delivery-policy protection", () => {
     }
   });
 
+  it("passes land <40 hex> in the foreground and in the background, and refuses every other shape", async () => {
+    const sha = "a".repeat(40);
+    for (const prefix of [
+      "~/.local/bin/delivery-policy",
+      `${home}/.local/bin/delivery-policy`,
+    ]) {
+      (await call("Bash", { command: `${prefix} land ${sha}` })).assertSuccess(
+        {},
+      );
+      (
+        await call("Bash", {
+          command: `${prefix} land ${sha}`,
+          run_in_background: true,
+        })
+      ).assertSuccess({});
+    }
+    for (const command of [
+      `~/.local/bin/delivery-policy land ${sha}; rm x`,
+      `~/.local/bin/delivery-policy land ${sha} extra`,
+      `~/.local/bin/delivery-policy land ${sha.slice(1)}`,
+      `~/.local/bin/delivery-policy land ${sha}0`,
+      `~/.local/bin/delivery-policy land ${"A".repeat(40)}`,
+      "~/.local/bin/delivery-policy land",
+      `~/.local/bin/delivery-policy land ${sha} > /tmp/o`,
+      `~/.local/bin/delivery-policy land $(echo ${sha})`,
+    ]) {
+      (await call("Bash", { command })).assertDeny();
+    }
+  });
+
+  it("the refusal message names land, and merge in the foreground is still refused", async () => {
+    const reason = judgeDeliveryPolicyBash(
+      "~/.local/bin/delivery-policy land x",
+      home,
+      false,
+    );
+    ok(reason);
+    ok(/land <40 hex sha>/.test(reason));
+    const merge = "~/.local/bin/delivery-policy merge 12";
+    const mergeReason = judgeDeliveryPolicyBash(merge, home, false);
+    ok(mergeReason);
+    ok(/background/.test(mergeReason));
+    (await call("Bash", { command: merge })).assertDeny(mergeReason);
+  });
+
   it("denies a foreground merge <N> and passes it once run in the background", async () => {
     const command = "~/.local/bin/delivery-policy merge 3";
     const reason = judgeDeliveryPolicyBash(command, home, false);

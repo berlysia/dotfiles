@@ -19,8 +19,14 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-export type Scope = "commit" | "pr" | "merge";
-export const SCOPES: readonly Scope[] = ["commit", "pr", "merge"];
+export type Scope = "commit" | "push" | "pr" | "merge" | "direct";
+export const SCOPES: readonly Scope[] = [
+  "commit",
+  "push",
+  "pr",
+  "merge",
+  "direct",
+];
 
 export function isScope(value: unknown): value is Scope {
   return (
@@ -212,24 +218,40 @@ export function readLedger(home: string): Ledger {
 
 export const DELIVERY_POLICY_QUESTION_PREFIX = "Delivery policy の記録";
 const DELIVERY_POLICY_HEADER = "Delivery";
+const DELIVERY_POLICY_METHOD_HEADER = "Merge 方法";
 const MERGE_WARNING =
   "merge を選ぶと、この repo では agent が自分の PR を、確認なしで default branch に merge する";
 const NO_CHECK_NOTE = "必須の check が無い repo では merge せず人間に戻す";
+
+/** The reach question's answers; `merge` is refined by the method question. */
+export const REACH_LABELS = ["commit", "push", "pr", "merge"] as const;
+export type ReachLabel = (typeof REACH_LABELS)[number];
+/** The method question's answers; they matter only when the reach is `merge`. */
+export const METHOD_LABELS = ["via-pr", "no-pr"] as const;
+export type MethodLabel = (typeof METHOD_LABELS)[number];
 
 export interface DeliveryPolicyQuestion {
   question: string;
   header: string;
   multiSelect: false;
-  options: Array<{ label: Scope; description: string }>;
+  options: Array<{ label: string; description: string }>;
 }
 
-const SCOPE_DESCRIPTIONS: Record<Scope, string> = {
+const REACH_DESCRIPTIONS: Record<ReachLabel, string> = {
   commit: "commit まで。push も PR も作らない",
+  push: "作業ブランチを push して止まる。PR は作らない",
   pr: "PR を作るところまで。merge は人間",
-  merge: "CI が通ったら agent が merge する",
+  merge: "merge まで進める。方法は次の質問で選ぶ",
 };
 
-/** The question depends on the repo and the remote URL alone, so a hook can rebuild it. */
+const METHOD_DESCRIPTIONS: Record<MethodLabel, string> = {
+  "via-pr":
+    "PR を作り、CI が通ったら agent が merge する。到達点が merge のときだけ効く",
+  "no-pr":
+    "PR を作らず default branch へ直接 push する（direct）。merge の前に CI で確かめられない。PR や必須 check の規則がある branch では止まって人間に戻す。到達点が merge のときだけ効く",
+};
+
+/** The two questions depend on the repo and the remote URL alone, so a hook can rebuild them. */
 export function buildDeliveryPolicyQuestion(
   repo: string,
   remoteUrl: string,
@@ -239,12 +261,42 @@ export function buildDeliveryPolicyQuestion(
       question: `${DELIVERY_POLICY_QUESTION_PREFIX}: ${repo}（${remoteUrl}）で、作業をどこまで進めるか。${MERGE_WARNING}。${NO_CHECK_NOTE}。`,
       header: DELIVERY_POLICY_HEADER,
       multiSelect: false,
-      options: SCOPES.map((label) => ({
+      options: REACH_LABELS.map((label) => ({
         label,
-        description: SCOPE_DESCRIPTIONS[label],
+        description: REACH_DESCRIPTIONS[label],
+      })),
+    },
+    {
+      question: `${DELIVERY_POLICY_QUESTION_PREFIX}（merge の方法）: ${repo} で merge まで進めるとき、PR を経由するか。上の質問で merge 以外を選んだ場合、この答えは使われない。`,
+      header: DELIVERY_POLICY_METHOD_HEADER,
+      multiSelect: false,
+      options: METHOD_LABELS.map((label) => ({
+        label,
+        description: METHOD_DESCRIPTIONS[label],
       })),
     },
   ];
+}
+
+/**
+ * The single scope two answers stand for, or null when either is not a label
+ * of its own question. Only `merge` + `no-pr` is `direct`; the method does not
+ * widen any other reach.
+ */
+export function scopeFromAnswers(
+  reach: unknown,
+  method: unknown,
+): Scope | null {
+  if (
+    typeof reach !== "string" ||
+    typeof method !== "string" ||
+    !(REACH_LABELS as readonly string[]).includes(reach) ||
+    !(METHOD_LABELS as readonly string[]).includes(method)
+  ) {
+    return null;
+  }
+  if (reach === "merge" && method === "no-pr") return "direct";
+  return reach as Scope;
 }
 
 /**
@@ -613,14 +665,16 @@ export function guardedHomeDenyRules(): string[] {
 const LEDGER_DIR_MARK = ".claude/state/delivery-policy";
 const WRAPPER_MARK = ".local/bin/delivery-policy";
 const SHELL_METACHARACTERS = /[;&|><`\n\r]|\$\(/;
+const LAND_SHAPE = /^land [0-9a-f]{40}$/;
 const MERGE_FOREGROUND_REASON =
   "`delivery-policy merge` and `wait` wait for the required checks, longer than a foreground Bash call survives: the 2-minute default would kill it with no exit code or reason. Start it again with `run_in_background: true`; it then runs across turns and a notification arrives when it finishes. Do not poll the output file.";
 
 /**
  * Why a Bash command must be refused because it names the ledger or the
  * wrapper, or null. Only the exact forms `<wrapper> show`, `<wrapper> ask`,
- * `<wrapper> merge <N>` and `<wrapper> wait <N>` pass, the last two only in
- * the background:
+ * `<wrapper> land <40 hex>`, `<wrapper> merge <N>` and `<wrapper> wait <N>`
+ * pass, the last two only in the background (`land` reads a few things and
+ * waits for no check, so it does not need the background):
  * the allow rule for the wrapper skips the permission classifier, so
  * anything else that reaches it is stopped here.
  */
@@ -645,6 +699,7 @@ export function judgeDeliveryPolicyBash(
       if (rest === "show" || rest === "ask") {
         return null;
       }
+      if (rest !== null && LAND_SHAPE.test(rest)) return null;
       // The flag is a cutoff guard, not a permission: the shape above has
       // already cleared the command, only its wait needs the background.
       if (/^(merge|wait) [1-9][0-9]*$/.test(rest ?? "")) {
@@ -652,7 +707,340 @@ export function judgeDeliveryPolicyBash(
       }
     }
   }
-  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `merge <PR number>` or `wait <PR number>`, with no redirection, chaining or extra arguments.";
+  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `land <40 hex sha>`, `merge <PR number>` or `wait <PR number>`, with no redirection, chaining or extra arguments.";
+}
+
+// --- land decision ---------------------------------------------------------
+
+/**
+ * `land <sha>` judges whether the agent may start one `git push` of <sha> to
+ * the default branch. Each function below is one step of that judgement; the
+ * CLI calls them in order, reading only what the steps before allowed, and
+ * the first step that stops ends the call. Nothing here starts a process.
+ */
+export type LandVerdict =
+  | { kind: "ok" }
+  | { kind: "stop"; code: 20 | 30 | 40; reason: string };
+
+const LAND_OK: LandVerdict = { kind: "ok" };
+
+function landStop(code: 20 | 30 | 40, reason: string): LandVerdict {
+  return { kind: "stop", code, reason };
+}
+
+/** A readable ledger whose latest line for the repo is `direct`. */
+export function decideLandLedger(
+  ledger: Ledger,
+  repo: Pick<RepoInfo, "nameWithOwner">,
+): LandVerdict {
+  if (ledger.readError !== undefined) {
+    return landStop(40, `ledger cannot be read (${ledger.readError})`);
+  }
+  if (ledger.invalid.length > 0) {
+    return landStop(40, "ledger has invalid lines");
+  }
+  const scope = ledger.latest.get(repo.nameWithOwner)?.scope;
+  if (scope !== "direct") {
+    return landStop(20, `scope is ${scope ?? "unrecorded"}, not direct`);
+  }
+  return LAND_OK;
+}
+
+/** The same owner and organization conditions as `merge`. */
+export function decideLandOwner(
+  viewer: string,
+  repo: Pick<RepoInfo, "ownerLogin" | "isInOrganization">,
+): LandVerdict {
+  if (viewer.toLowerCase() !== repo.ownerLogin) {
+    return landStop(30, "viewer is not the repo owner");
+  }
+  if (repo.isInOrganization) {
+    return landStop(30, "repo belongs to an organization");
+  }
+  return LAND_OK;
+}
+
+const SAFE_BRANCH_NAME = /^[A-Za-z0-9._/-]+$/;
+
+/** The default branch name goes into API paths and into the push line. */
+export function judgeLandBranchName(name: string): LandVerdict {
+  return SAFE_BRANCH_NAME.test(name)
+    ? LAND_OK
+    : landStop(
+        40,
+        "the default branch name has characters outside [A-Za-z0-9._/-]",
+      );
+}
+
+export interface RuleJudgement {
+  verdict: LandVerdict;
+  /** A linear-history rule applies, so the commits to land may hold no merge commit. */
+  linear: boolean;
+}
+
+// Rule types a direct push may pass: the content of the push cannot fail them,
+// except linear history, which judgeLandDiff checks. Every other type, known
+// or not, stops: a rule that cannot be shown to hold must not be crossed with
+// a bypass permission.
+const PASSABLE_RULE_TYPES: ReadonlySet<string> = new Set([
+  "deletion",
+  "non_fast_forward",
+  "required_linear_history",
+]);
+
+/** The `type` of every rule of the ruleset API, all pages. */
+export function judgeBranchRules(types: readonly string[]): RuleJudgement {
+  for (const type of types) {
+    if (!PASSABLE_RULE_TYPES.has(type)) {
+      return {
+        verdict: landStop(30, `the branch has a ${type} rule`),
+        linear: false,
+      };
+    }
+  }
+  return {
+    verdict: LAND_OK,
+    linear: types.includes("required_linear_history"),
+  };
+}
+
+const CLASSIC_BLOCKING_KEYS = [
+  "required_pull_request_reviews",
+  "required_status_checks",
+  "restrictions",
+] as const;
+const CLASSIC_FLAG_KEYS = [
+  "required_signatures",
+  "required_conversation_resolution",
+  "lock_branch",
+] as const;
+const CLASSIC_PASSING_KEYS = [
+  "url",
+  "enforce_admins",
+  "allow_force_pushes",
+  "allow_deletions",
+  "block_creations",
+  "allow_fork_syncing",
+] as const;
+
+function flagEnabled(value: unknown): boolean | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const enabled = (value as { enabled?: unknown }).enabled;
+  return typeof enabled === "boolean" ? enabled : null;
+}
+
+/**
+ * The body of a 200 from the classic protection API. A body that is not an
+ * object, has a key this function does not know, or has a flag in a shape it
+ * cannot read is 40: an unknown rule is not let through.
+ */
+export function judgeClassicProtection(body: unknown): RuleJudgement {
+  const unreadable = (reason: string): RuleJudgement => ({
+    verdict: landStop(40, reason),
+    linear: false,
+  });
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return unreadable("the branch protection answered an unexpected shape");
+  }
+  const o = body as Record<string, unknown>;
+  const known = new Set<string>([
+    ...CLASSIC_BLOCKING_KEYS,
+    ...CLASSIC_FLAG_KEYS,
+    ...CLASSIC_PASSING_KEYS,
+    "required_linear_history",
+  ]);
+  if (Object.keys(o).some((key) => !known.has(key))) {
+    return unreadable("the branch protection has a key this CLI does not know");
+  }
+  const flags = new Map<string, boolean>();
+  for (const key of [...CLASSIC_FLAG_KEYS, "required_linear_history"]) {
+    if (!(key in o)) continue;
+    const enabled = flagEnabled(o[key]);
+    if (enabled === null) {
+      return unreadable(`the branch protection has an unreadable ${key}`);
+    }
+    flags.set(key, enabled);
+  }
+  for (const key of CLASSIC_BLOCKING_KEYS) {
+    if (key in o) {
+      return {
+        verdict: landStop(30, `the branch protection requires ${key}`),
+        linear: false,
+      };
+    }
+  }
+  for (const key of CLASSIC_FLAG_KEYS) {
+    if (flags.get(key) === true) {
+      return {
+        verdict: landStop(30, `the branch protection enables ${key}`),
+        linear: false,
+      };
+    }
+  }
+  return {
+    verdict: LAND_OK,
+    linear: flags.get("required_linear_history") === true,
+  };
+}
+
+export interface PushUrl {
+  /** What `git remote get-url --push origin` printed, unchanged. */
+  url: string;
+  /** Lowercased owner/name. */
+  repo: string;
+}
+
+const GITHUB_PUSH_URL_FORMS: readonly RegExp[] = [
+  /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/,
+  /^git@github\.com:([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/,
+  /^ssh:\/\/git@github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/,
+];
+
+/**
+ * Exactly one line in one of three GitHub forms. The URL is not echoed in a
+ * reason, so a credential inside it cannot reach the output.
+ */
+export function parsePushUrl(
+  stdout: string,
+): { ok: true; value: PushUrl } | { ok: false; reason: string } {
+  const text = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
+  if (text === "" || text.includes("\n") || text.includes("\r")) {
+    return { ok: false, reason: "the origin push URL is not a single line" };
+  }
+  for (const form of GITHUB_PUSH_URL_FORMS) {
+    const match = form.exec(text);
+    if (match) {
+      return {
+        ok: true,
+        value: { url: text, repo: `${match[1]}/${match[2]}`.toLowerCase() },
+      };
+    }
+  }
+  return {
+    ok: false,
+    reason: "the origin push URL is not one of the accepted GitHub forms",
+  };
+}
+
+/** The URL must name the repo the other steps judged. */
+export function judgePushUrlRepo(
+  url: PushUrl,
+  repo: Pick<RepoInfo, "nameWithOwner">,
+): LandVerdict {
+  return url.repo === repo.nameWithOwner
+    ? LAND_OK
+    : landStop(30, "the origin push URL names another repository");
+}
+
+/** <sha> is the checked-out commit, on a branch that is not the default. */
+export function judgeLandHead(args: {
+  sha: string;
+  headSha: string;
+  /** null when HEAD points to no branch. */
+  branch: string | null;
+  defaultBranch: string;
+}): LandVerdict {
+  if (args.sha !== args.headSha) {
+    return landStop(30, "the sha is not the commit checked out in this repo");
+  }
+  if (args.branch === null) return landStop(30, "HEAD points to no branch");
+  if (args.branch === args.defaultBranch) {
+    return landStop(30, "HEAD is the default branch");
+  }
+  return LAND_OK;
+}
+
+export const LAND_STALE_HINT =
+  "run git fetch, rebase onto the default branch, run the tests, then run land again";
+
+/**
+ * `ancestor` is the exit-0 answer of `git merge-base --is-ancestor <head> <sha>`.
+ * The sha is no descendant of the head when it is the same commit, older, or
+ * on another line.
+ */
+export function judgeLandAncestry(args: {
+  sha: string;
+  remoteHead: string;
+  ancestor: boolean;
+}): LandVerdict {
+  if (args.sha === args.remoteHead) {
+    return landStop(
+      30,
+      `the sha is the default branch head already; ${LAND_STALE_HINT}`,
+    );
+  }
+  if (!args.ancestor) {
+    return landStop(
+      30,
+      `the sha does not descend from the default branch head; ${LAND_STALE_HINT}`,
+    );
+  }
+  return LAND_OK;
+}
+
+/** The history and the paths of the commits to land. */
+export function judgeLandDiff(args: {
+  linear: boolean;
+  hasMergeCommit: boolean;
+  paths: readonly string[];
+}): LandVerdict {
+  if (args.linear && args.hasMergeCommit) {
+    return landStop(
+      30,
+      "the branch requires linear history and the commits to land include a merge commit",
+    );
+  }
+  const protectedPaths = args.paths.filter(isProtectedPath);
+  if (protectedPaths.length > 0) {
+    return landStop(
+      30,
+      `the commits to land touch protected paths: ${protectedPaths.join(", ")}`,
+    );
+  }
+  return LAND_OK;
+}
+
+/**
+ * git rewrites a URL again at push time. `config` is the exit status and
+ * output of `git config --get-regexp` over the two rewrite keys: exit 1 means
+ * no rule, and a rule whose value is a prefix of the checked URL could send
+ * the push elsewhere.
+ */
+export function judgeUrlRewrites(
+  config: { status: number | null; stdout: string },
+  url: string,
+): LandVerdict {
+  if (config.status === 1) return LAND_OK;
+  if (config.status !== 0) {
+    return landStop(40, "git config could not be read for URL rewrite rules");
+  }
+  for (const line of config.stdout.split("\n")) {
+    if (line === "") continue;
+    const space = line.indexOf(" ");
+    const value = space === -1 ? "" : line.slice(space + 1);
+    if (url.startsWith(value)) {
+      return landStop(
+        40,
+        "a git url.<base>.insteadOf or pushInsteadOf rule matches the origin push URL",
+      );
+    }
+  }
+  return LAND_OK;
+}
+
+/**
+ * The line the agent starts unchanged. The two flags keep the push to the one
+ * ref whatever the git config says. The URL is the checked one, not the name
+ * `origin`, which can be re-pointed after the judgement.
+ */
+export function buildLandPushLine(
+  url: string,
+  sha: string,
+  defaultBranch: string,
+): string {
+  return `git push --no-follow-tags --recurse-submodules=no ${url} ${sha}:refs/heads/${defaultBranch}`;
 }
 
 // --- merge decision --------------------------------------------------------

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   appendLedger,
   buildDeliveryPolicyQuestion,
+  decideLedger,
   decideMerge,
   decideWait,
   DELIVERY_POLICY_QUESTION_PREFIX,
@@ -29,6 +30,8 @@ import {
   passwdHome,
   readLedger,
   resolveRepo,
+  SCOPES,
+  scopeFromAnswers,
   type CheckRun,
   type Gh,
   type Ledger,
@@ -197,31 +200,48 @@ describe("ledger", () => {
 });
 
 describe("question", () => {
-  it("carries the two fixed sentences and the remote URL", () => {
-    const [question] = buildDeliveryPolicyQuestion(
+  const build = () =>
+    buildDeliveryPolicyQuestion(
       "berlysia/dotfiles",
       "https://github.com/berlysia/dotfiles",
     );
-    assert.ok(question);
-    assert.ok(question.question.startsWith(DELIVERY_POLICY_QUESTION_PREFIX));
-    assert.ok(question.question.includes("berlysia/dotfiles"));
+
+  it("asks two questions: the reach, then the way to merge", () => {
+    const [reach, method] = build();
+    assert.ok(reach && method);
+    assert.ok(reach.question.startsWith(DELIVERY_POLICY_QUESTION_PREFIX));
+    assert.ok(method.question.startsWith(DELIVERY_POLICY_QUESTION_PREFIX));
+    assert.notEqual(reach.question, method.question);
+    assert.ok(reach.question.includes("berlysia/dotfiles"));
+    assert.ok(reach.question.includes("https://github.com/berlysia/dotfiles"));
     assert.ok(
-      question.question.includes("https://github.com/berlysia/dotfiles"),
-    );
-    assert.ok(
-      question.question.includes(
+      reach.question.includes(
         "merge を選ぶと、この repo では agent が自分の PR を、確認なしで default branch に merge する",
       ),
     );
     assert.ok(
-      question.question.includes(
+      reach.question.includes(
         "必須の check が無い repo では merge せず人間に戻す",
       ),
     );
     assert.deepEqual(
-      question.options.map((o) => o.label),
-      ["commit", "pr", "merge"],
+      reach.options.map((o) => o.label),
+      ["commit", "push", "pr", "merge"],
     );
+    assert.deepEqual(
+      method.options.map((o) => o.label),
+      ["via-pr", "no-pr"],
+    );
+  });
+
+  it("the way-to-merge question says CI does not run before a direct push, that rules stop it, and that it matters only for merge", () => {
+    const [, method] = build();
+    assert.ok(method);
+    const text = `${method.question}\n${method.options.map((o) => o.description).join("\n")}`;
+    assert.match(text, /CI/);
+    assert.match(text, /事前|前/);
+    assert.match(text, /規則/);
+    assert.match(text, /merge のときだけ/);
   });
 
   it("isDeliveryPolicyQuestion holds for the prefix whatever the repo name", () => {
@@ -241,6 +261,60 @@ describe("question", () => {
       },
     ];
     assert.equal(isDeliveryPolicyQuestion(hostile), false);
+  });
+
+  it("isDeliveryPolicyQuestion holds when only the second question is present", () => {
+    const [, method] = build();
+    assert.equal(isDeliveryPolicyQuestion([method]), true);
+  });
+});
+
+describe("scope values", () => {
+  it("has the five scopes, and push and direct are valid ledger lines while land is not", () => {
+    assert.deepEqual([...SCOPES], ["commit", "push", "pr", "merge", "direct"]);
+    const ledger = ledgerOf(LINE("push"), LINE("direct"));
+    assert.deepEqual(ledger.invalid, []);
+    assert.equal(ledger.latest.get("berlysia/dotfiles")?.scope, "direct");
+    assert.deepEqual(ledgerOf(LINE("land")).invalid, [
+      { line: 2, reason: "shape" },
+    ]);
+  });
+
+  it("appendLedger writes v 1 for direct", () => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "delivery-policy-lib-direct-")),
+    );
+    try {
+      appendLedger(home, {
+        repo: "a/b",
+        scope: "direct",
+        at: "2026-01-01T00:00:00Z",
+      });
+      const line = readFileSync(ledgerPath(home), "utf-8").trim();
+      assert.equal(JSON.parse(line).v, 1);
+      assert.equal(JSON.parse(line).scope, "direct");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("decideLedger stops direct and push with 20", () => {
+    for (const scope of ["direct", "push"]) {
+      const d = decideLedger(ledgerOf(LINE(scope)), REPO);
+      assert.equal(d.kind === "stop" && d.code, 20, scope);
+    }
+  });
+
+  it("scopeFromAnswers maps the pair, and rejects labels of the other question", () => {
+    assert.equal(scopeFromAnswers("merge", "no-pr"), "direct");
+    assert.equal(scopeFromAnswers("merge", "via-pr"), "merge");
+    assert.equal(scopeFromAnswers("pr", "no-pr"), "pr");
+    assert.equal(scopeFromAnswers("push", "via-pr"), "push");
+    assert.equal(scopeFromAnswers("commit", "no-pr"), "commit");
+    assert.equal(scopeFromAnswers("via-pr", "via-pr"), null);
+    assert.equal(scopeFromAnswers("merge", "merge"), null);
+    assert.equal(scopeFromAnswers("direct", "no-pr"), null);
+    assert.equal(scopeFromAnswers(["merge"], "no-pr"), null);
   });
 });
 

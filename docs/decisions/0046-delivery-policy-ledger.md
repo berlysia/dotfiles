@@ -162,3 +162,59 @@ D6 の「1 回の呼び出しは開始から 100 秒で打ち切る」を、次�
 - ファイルで渡す読み取りと `GET .../pulls/N/merge` にも、プロンプトが出る。
 - CLI が PR を読んだ後から merge までの間に base が変わると、head が同じなら新しい base へ merge される。新しい base の必須 check は判定していないことがある。`--match-head-commit` は head だけを固定する。変更できるのは書き込み権限を持つ人で、この短い間に変える理由が無い。
 - Remote Control の実機での表示は、この変更の時点で確かめていない。
+
+### 2026-11-01: 範囲に `push` と `direct` を足し、PR なしの着地は `land` が判定する
+
+D1 の範囲を 3 値から 5 値にし、D2 の質問を 2 問にした。`land` を足し、禁止の項に例外を 1 つ足した。D5 の merge の条件、D3 の台帳の書き込みの拒否、保護パスの一覧は変えていない。
+
+- **K1 台帳は 1 値のまま 5 値にする**: 値は `commit | push | pr | merge | direct` で、行の形と `v: 1` は変えない。古い CLI は未知の値を無効な行として扱い、merge を止める。止まる側に倒れるので、`v` は上げない。
+- **K2 質問は 2 問にして、recorder が 1 つの範囲にまとめる**: 1 問目は到達点（`commit` / `push` / `pr` / `merge`）、2 問目は merge の方法（`via-pr` / `no-pr`）である。`merge` と `no-pr` の組だけが `direct` になり、`merge` と `via-pr` は `merge`、ほかの到達点は 1 問目の値になる。2 問目は到達点が `merge` でなくても答えを検査する。
+
+  AskUserQuestion の `options` は最大 4 件で、1 問に 5 択は出せない。2 問の質問文は別の文字列にして、どちらも同じ接頭辞を持たせる。`answers` のキーが質問文なので、同じ文だと片方が消える。接頭辞が共通なので、手書きの質問は guard が拒否する。記録するのは、全体が作り直した質問と一致し、キーが 2 つで、両方の答えが選択肢の中にあるときだけである。旧形式の 1 問の回答は記録しない。記録後の返答に範囲の値を出す。
+
+- **K3 `land <sha>` は判定だけをする**: fetch も push もしない。次の順で判定し、最初に該当した行で終わる。
+  1. 台帳が読めない、または無効な行がある（40）。範囲が `direct` でない（20）
+  2. 実行者が owner でない、または organization の repo（30）。D5 と同じ条件である
+  3. `rules/branches/<default>` を全ページ読む。許す種類は `deletion`、`non_fast_forward`、`required_linear_history` だけで、未知の種類も含めてほかは 30。`required_signatures` は満たすかを確かめられないので 30 である。種類を限定して止める形にしないのは、`merge_queue` などを bypass で越えないためである
+  4. classic の `branches/<default>/protection` が 200 なら、`required_pull_request_reviews`、`required_status_checks`、`restrictions` のどれかがあるか、`required_signatures`、`required_conversation_resolution`、`lock_branch` の `enabled` が真なら 30。本文が object でない、知らないキーがある、形が読めないときは 40。404 は本文が `Branch not protected` のときだけ規則なしと読み、ほかの 404 や 403 は 40
+  5. `git remote get-url --push origin` が 1 行でない、または読めなければ 40。形は `https://github.com/<o>/<n>`、`git@github.com:<o>/<n>`、`ssh://git@github.com/<o>/<n>`（どれも `.git` 付きでもよい）の完全一致だけを許し、ほかは 40。owner と name が判定した repo と違えば 30
+  6. `<sha>` が cwd の `HEAD` でなければ 30。`HEAD` が branch を指さない、または default branch なら 30
+  7. default branch の名前が `^[A-Za-z0-9._/-]+$` に一致しなければ 40
+  8. default branch の先頭の sha だけを `branches/<default>` から読み、残りは手元の git で判定する。未 push の `<sha>` は GitHub に無く、compare API が使えないためである。先頭の commit が手元に無ければ 40。`<sha>` が先頭の子孫でない、または同じなら 30（理由に fetch と rebase を書く）。linear history の規則があり、先頭から `<sha>` までに親が 2 つ以上の commit があれば 30。rename を分けない差分が保護パスに該当すれば 30。D7 を `direct` でも守る
+  9. `git config --get-regexp` の `url.*.insteadof` と `pushinsteadof` の値のどれかが確かめた URL の先頭に一致するか、読めなければ 40。git は push の時に URL をもう一度書き換えるので、判定した repo と別の宛先へ送りうる
+
+  通ると exit 32 で `delivery-policy: 32: git push --no-follow-tags --recurse-submodules=no <確かめた URL> <sha>:refs/heads/<default>` を出す。2 つの flag は、設定に関わらず default branch の ref だけを更新するためである。remote 名でなく URL を書くので、判定の後に `origin` を差し替えても、判定した repo へ送る。exit 0 は `merge` で「merge した」を意味するので、まだ push していないこの結果には使わない。bypass 権限の有無は見ない。bypass があっても止めるのが利用者の決定である。GitHub の読み取りが途中で失敗したら 40 で、push の行は出さない。
+
+- **K4 guard は `land <40 桁の sha>` を前景で通す**: check を待たないので、背景を求めず、背景の起動も拒否しない。シェルのメタ文字、余分な引数、短い sha、大文字の sha は拒否する。`merge` と `wait` の判定は変えない。拒否メッセージの許す形に `land <40 桁の sha>` を足した。
+- **K5 禁止の項に、`land` が 32 を返した場合だけの例外を足す**: 例外は、32 の結果行の `git push` を変えずに起動することだけである。force push、`--admin`、保護の回避の禁止は変えない。`direct` でも branch protection の回避は認めない。更新先は developer-experience.md、delivery-policy の SKILL.md、hooks の README である。
+- **K6 `push` は作業ブランチだけを送る**: 今の branch を `origin` の同名の branch へ送り、PR を作らない。今の branch が default branch なら push しない。force は使わない。自分の repo でなければ `commit` で止める。CLI の判定は入れず、規約で書く。
+- **K7 `land` が止まったら、別の経路に切り替えない**: 20 は `ask`、30 と 40 は理由を報告して人間に戻す。理由が古い先頭（K3 の 8）なら、fetch、rebase、テスト、`land` からやり直す。commit は手元の作業ブランチに残し、`pr` や `merge` へ自動で切り替えない。push が non-fast-forward で拒否されたら、rebase、テスト、`land` からやり直す。ほかの理由で拒否されたら、報告して人間に戻し、別の経路も保護の回避も試さない。接続の切断などで成否が分からなければ、`git ls-remote` で default branch の sha を読み、`<sha>` なら完了、違えば人間に戻す。
+
+**きっかけ**: PR を作らずに remote へ出す範囲が無く、default branch への push は規約で常に禁止だった。利用者は、個人の repo で PR を経由しない着地を選べるようにし、PR 必須か必須 check の規則を持つ branch では push せず人間に戻すと決めた。対象は利用者本人が owner の個人 repo に限る。組織の repo で直接 push してよいかを判断する材料が無く、merge の D5 と同じ条件にそろえたためである。
+
+**却下した案**:
+
+- 1 問に 5 択を出す。`options` が最大 4 件なので出せない。規則の判定を agent の読み取りに任せると、条件が実行のたびに揺れる。
+- CLI が `git push` まで実行する。ラッパーは `env -i` で動き、SSH の環境が無い。allow rule は classifier とプロンプトの両方を飛ばす。exit 31 で採った「CLI は判定、起動は agent」の分担にそろえた。
+- bypass 権限で規則を越えて push する。規則を満たせない push を権限で通すと、K5 の「保護の回避は認めない」に反する。
+- 台帳を到達点と取り込み方の 2 列にする。2 列の組み合わせには、commit と PR なしのような意味の無い組が含まれる。また、`v` を上げて、台帳を読むすべてのコードを直すことになる。
+- 結果行に `--force-with-lease=refs/heads/<default>:<判定した先頭>` を足し、R9 を閉じる。`lib/command-parsing.ts` の force push の規則（`--force\b`）と K5 が lease も force push として扱う。この形だけを例外にするには、その規則の分岐とテスト、K5 の例外、K7 の拒否後の手順をそれぞれ足すことになる。R9 の起きる条件は狭く、再度の force push で戻せるため、利用者は採らないと決めた。
+
+**受け入れた限界**:
+
+- **R1**: `direct` は merge の前に CI で確かめられない。作業ブランチへの push では CI が起動しないためである。質問文に明記し、規約で `land` の前に手元のテストを通すと決めた。壊れた commit は force push でなく revert で戻す。
+- **R2**: `land` の判定から push までの間に規則が足されても、再判定しない。bypass のある利用者では push が通る。間は数秒で、規則を足すのは owner 本人である。閉じるには CLI が push するしかなく、確認の機会を失う。利用者が 2026-11-01 に限界として受け入れた。
+- **R3**: auto mode の classifier が `git push` を拒否しうる。拒否されたら回避せず人間に戻す。
+- **R5**: 保護パスに該当する変更を含む commit は、規則の無い repo でも `direct` では着地しない（K3 の 8）。`merge` の exit 31 と違い、permission プロンプトの経路は用意しない。その種の変更は人間に戻す。
+- **R6**: agent が `land` を飛ばして `git push` を起動すると、止めるのは permission の確認だけで、auto mode では classifier だけになる。ask rule は足さない。足しても、 `HEAD:master` の形をすべては拾えず、規約どおりの push にも毎回プロンプトが出る。
+
+  この経路は今回増えたものではなく、これまでも規約でしか止めていない。利用者が 2026-11-01 に限界として受け入れ、guard の判定は足さないと決めた。
+
+- **R7**: この機能を戻すと、台帳に `push` か `direct` の行が残っていると、古い CLI はその行を無効な行として読む。その結果、どの repo の merge も exit 40 で止まる。`show` が無効な行の番号と直し方を出すので、利用者がその行を手で消す。
+- **R8**: ラッパーは `env -i` で動くので、agent の Bash 環境の `GIT_CONFIG_*` と `~/.ssh/config` の `HostName`、`ProxyCommand` は `land` から見えない。そのため、確かめた URL と別の宛先へ送られうる。
+
+  これらを操れるなら `land` を飛ばした push もできるので、R6 と同じ範囲である。別の subagent の判定でも、戻せない・深刻・頻繁のどれにも該当せず、見送った。実害が出たら判断し直す。
+
+- **R9**: `land` の判定から push までの間に default branch が祖先へ巻き戻されると、判定した先頭より前の commit が、判定した差分に入らないまま fast-forward で再着地する。規則の無い owner の repo で、owner 自身が force push した直後の数秒に限られ、もう一度 ref を動かせば戻せる。
+
+  reviewer は欠陥としたが、別の subagent の判定は 3 条件のどれにも該当しないとした。判断が割れたので利用者に聞き、2026-11-01 に限界として受け入れた。この限界は ADR にだけ書き、SKILL.md には書かない。

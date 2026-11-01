@@ -68,7 +68,8 @@ describe("delivery-policy-recorder", () => {
 
   const questions = (repo = "berlysia/dotfiles") =>
     buildDeliveryPolicyQuestion(repo, "https://github.com/berlysia/dotfiles");
-  const key = () => (questions()[0] as { question: string }).question;
+  const keyOf = (index: number, repo = "berlysia/dotfiles") =>
+    (questions(repo)[index] as { question: string }).question;
 
   async function fire(response: unknown, extra: Record<string, unknown> = {}) {
     const ctx = createPostToolUseContext(
@@ -82,9 +83,9 @@ describe("delivery-policy-recorder", () => {
     return { ctx, output };
   }
 
-  const answered = (answer: unknown) => ({
+  const answered = (reach: unknown, method: unknown = "via-pr") => ({
     questions: questions(),
-    answers: { [key()]: answer },
+    answers: { [keyOf(0)]: reach, [keyOf(1)]: method },
   });
 
   const ledgerLines = () =>
@@ -92,9 +93,16 @@ describe("delivery-policy-recorder", () => {
       ? readFileSync(ledgerPath(home), "utf-8").split("\n").filter(Boolean)
       : [];
 
-  it("records commit, pr and merge answers as one ledger line each", async () => {
-    for (const scope of ["commit", "pr", "merge"]) {
-      const { output } = await fire(answered(scope));
+  it("maps the two answers to one scope, one ledger line each", async () => {
+    const pairs: Array<[string, string, string]> = [
+      ["commit", "no-pr", "commit"],
+      ["push", "via-pr", "push"],
+      ["pr", "no-pr", "pr"],
+      ["merge", "no-pr", "direct"],
+      ["merge", "via-pr", "merge"],
+    ];
+    for (const [reach, method, scope] of pairs) {
+      const { output } = await fire(answered(reach, method));
       assert.ok(output);
       assert.match(output.systemMessage, /^\[delivery-policy-recorder\] /);
       assert.match(
@@ -110,9 +118,9 @@ describe("delivery-policy-recorder", () => {
     const lines = ledgerLines().map((l) => JSON.parse(l));
     assert.deepEqual(
       lines.map((l) => l.scope),
-      ["commit", "pr", "merge"],
+      ["commit", "push", "pr", "direct", "merge"],
     );
-    assert.deepEqual(lines[2], {
+    assert.deepEqual(lines[4], {
       v: 1,
       repo: "berlysia/dotfiles",
       scope: "merge",
@@ -164,6 +172,31 @@ describe("delivery-policy-recorder", () => {
       ["unknown key", { ...answered("merge"), extra: 1 }, /未知のキー/],
       ["outside choice", answered("all"), /選択肢.*外/],
       ["array answer", answered(["merge"]), /選択肢.*外/],
+      ["method outside choice", answered("merge", "direct"), /選択肢.*外/],
+      [
+        "reach given a method label",
+        answered("via-pr", "via-pr"),
+        /選択肢.*外/,
+      ],
+      ["method given a reach label", answered("merge", "merge"), /選択肢.*外/],
+      [
+        "one answer key",
+        { questions: questions(), answers: { [keyOf(0)]: "merge" } },
+        /answers のキー/,
+      ],
+      [
+        "extra answer key",
+        {
+          questions: questions(),
+          answers: { ...answered("merge").answers, x: "y" },
+        },
+        /answers のキー/,
+      ],
+      [
+        "old single question",
+        { questions: [questions()[0]], answers: { [keyOf(0)]: "merge" } },
+        /質問が 2 つでなかった/,
+      ],
     ];
     const reasons = new Set<string>();
     for (const [name, response, pattern] of cases) {
@@ -173,7 +206,7 @@ describe("delivery-policy-recorder", () => {
       assert.match(output.systemMessage, pattern, name);
       reasons.add(output.systemMessage);
     }
-    assert.equal(reasons.size, 5);
+    assert.equal(reasons.size, 7);
     assert.deepEqual(ledgerLines(), []);
   });
 
@@ -191,7 +224,24 @@ describe("delivery-policy-recorder", () => {
     const other = questions("someone/else");
     const { output } = await fire({
       questions: other,
-      answers: { [(other[0] as { question: string }).question]: "merge" },
+      answers: {
+        [keyOf(0, "someone/else")]: "merge",
+        [keyOf(1, "someone/else")]: "via-pr",
+      },
+    });
+    assert.match(output?.systemMessage ?? "", /一致しない/);
+    assert.deepEqual(ledgerLines(), []);
+  });
+
+  it("does not record when only one of the two questions differs from the rebuilt text", async () => {
+    const qs = questions().map((q) => ({ ...q }));
+    qs[1] = { ...qs[1], question: `${qs[1]?.question}（改）` } as never;
+    const { output } = await fire({
+      questions: qs,
+      answers: {
+        [keyOf(0)]: "merge",
+        [(qs[1] as { question: string }).question]: "via-pr",
+      },
     });
     assert.match(output?.systemMessage ?? "", /一致しない/);
     assert.deepEqual(ledgerLines(), []);
