@@ -18,6 +18,7 @@ export const DOCUMENTS_DIR = "documents";
 export const MARKS_DIR = "marks";
 export const ATTRIBUTION_SKIPPED_MARK = "attribution-skipped";
 export const PENDING_NOTICE_MARK = "pending-notice";
+export const STOP_BLOCK_MARK = "stop-block-count";
 
 export function digest(value: string | Buffer): string {
   return createHash("sha256").update(value).digest("hex");

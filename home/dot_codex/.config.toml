@@ -23,6 +23,7 @@ command = 'npx'
 writable_roots = [
   '__CHEZMOI_HOME__/.cache/mise',
   '__CHEZMOI_HOME__/.local/share/agent-learnings/.state/codex',
+  '__CHEZMOI_HOME__/.claude/state/japanese-check',
 ]
 
 [shell_environment_policy]

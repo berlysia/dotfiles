@@ -1,0 +1,26 @@
+{{ if ne .chezmoi.os "windows" -}}
+#!/bin/bash
+set -eu
+
+: "${HOME:?HOME must be set}"
+
+state_parent="$HOME/.claude/state"
+state_dir="$state_parent/japanese-check"
+
+if [ -L "$state_dir" ]; then
+    printf '[japanese-check-state] Refusing symlink at %s\n' "$state_dir" >&2
+    exit 1
+fi
+
+if [ -e "$state_dir" ]; then
+    if [ -d "$state_dir" ]; then
+        exit 0
+    fi
+    printf '[japanese-check-state] Refusing non-directory at %s\n' "$state_dir" >&2
+    exit 1
+fi
+
+mkdir -p "$state_parent"
+mkdir -m 700 "$state_dir"
+chmod 700 "$state_dir"
+{{ end -}}
