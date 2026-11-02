@@ -8,6 +8,7 @@ import { isRecord } from "./lib.ts";
  */
 export const SARASHINA_INTEGRATION_ID = "sarashina";
 export const ZAI_INTEGRATION_ID = "zai-coding-plan";
+export const OPENCODE_GO_INTEGRATION_ID = "opencode-go";
 export const OPENCODE_CREDENTIAL_PROVIDERS = [
   SARASHINA_INTEGRATION_ID,
   ZAI_INTEGRATION_ID,
