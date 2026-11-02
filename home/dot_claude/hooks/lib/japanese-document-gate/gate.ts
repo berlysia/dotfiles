@@ -6,6 +6,7 @@ import {
   digest,
   PENDING_NOTICE_MARK,
   prepareState,
+  STOP_BLOCK_MARK,
   StateDirError,
 } from "../../../japanese-check/state.ts";
 import type { Verification } from "../../../japanese-check/receipts.ts";
@@ -33,6 +34,7 @@ import { sanitizeForDisplay } from "../sanitize-display.ts";
 import { shellSingleQuote } from "../shell-quote.ts";
 
 const CLI = "node ~/.claude/japanese-check/cli.ts";
+const STOP_BLOCK_LIMIT = 3;
 
 export interface GateDeps {
   stateDir?: string;
@@ -124,6 +126,19 @@ function noticeDigest(pending: Pending[]): string {
         .sort(),
     ),
   );
+}
+
+function stopBlockCount(previous: unknown, current: string): number {
+  if (
+    !object(previous) ||
+    previous.digest !== current ||
+    !Number.isInteger(previous.count) ||
+    typeof previous.count !== "number" ||
+    previous.count < 1 ||
+    previous.count > STOP_BLOCK_LIMIT
+  )
+    return 0;
+  return previous.count;
 }
 
 function missingNames(item: Verification): string {
@@ -271,6 +286,7 @@ function evaluate(input: unknown, deps: GateDeps): Output | null {
       deleteMark(session, PENDING_NOTICE_MARK, stateDir);
       return postContext(attributionNotice, corruptNote);
     }
+    if (event === "Stop") deleteMark(session, STOP_BLOCK_MARK, stateDir);
     // Removing broken entries is never silent, even with nothing else to say.
     if (corruptNote)
       return { systemMessage: `[japanese-document-gate] ${corruptNote}` };
@@ -305,7 +321,24 @@ function evaluate(input: unknown, deps: GateDeps): Output | null {
   ]
     .filter(Boolean)
     .join("\n");
-  if (event === "Stop") return { decision: "block", reason };
+  if (event === "Stop") {
+    const current = noticeDigest(pending);
+    const count = stopBlockCount(
+      readMark(session, STOP_BLOCK_MARK, stateDir),
+      current,
+    );
+    if (count >= STOP_BLOCK_LIMIT)
+      return {
+        systemMessage: `${reason}\n上限に達したので止めない。公開は止まったままである`,
+      };
+    writeMark(
+      session,
+      STOP_BLOCK_MARK,
+      { digest: current, count: count + 1 },
+      stateDir,
+    );
+    return { decision: "block", reason };
+  }
   if (publishing)
     return {
       hookSpecificOutput: {

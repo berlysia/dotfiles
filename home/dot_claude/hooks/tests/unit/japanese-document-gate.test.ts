@@ -437,6 +437,107 @@ describe("japanese-document-gate entry", () => {
   });
 });
 
+describe("Codex writable roots and japanese-check state setup", () => {
+  const scriptTemplate = fileURLToPath(
+    new URL(
+      "../../../../.chezmoiscripts/run_after_10-create-japanese-check-state.sh.tmpl",
+      import.meta.url,
+    ),
+  );
+  const codexConfig = fileURLToPath(
+    new URL("../../../../dot_codex/.config.toml", import.meta.url),
+  );
+
+  function renderScript(): string {
+    return readFileSync(scriptTemplate, "utf8")
+      .replace('{{ if ne .chezmoi.os "windows" -}}\n', "")
+      .replace(/\{\{ end -\}\}\s*$/u, "");
+  }
+
+  function runScript(home: string) {
+    return spawnSync("bash", ["-c", renderScript()], {
+      cwd: home,
+      encoding: "utf8",
+      env: { ...process.env, HOME: home },
+    });
+  }
+
+  it("adds the state directory to writable roots and preserves the existing roots", () => {
+    const home = process.env.HOME ?? "";
+    const rendered = readFileSync(codexConfig, "utf8").replaceAll(
+      "__CHEZMOI_HOME__",
+      home,
+    );
+    const rootsBlock = /writable_roots = \[([\s\S]*?)\]/u.exec(rendered)?.[1];
+    assert.ok(rootsBlock);
+    const roots = [...rootsBlock.matchAll(/^\s*'([^']+)',?\s*$/gmu)].map(
+      (match) => match[1],
+    );
+
+    assert.deepEqual(roots, [
+      join(home, ".cache/mise"),
+      join(home, ".local/share/agent-learnings/.state/codex"),
+      join(home, ".claude/state/japanese-check"),
+    ]);
+  });
+
+  it("creates a private state directory and leaves its contents on rerun", () => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "japanese-check-state-home-")),
+    );
+    try {
+      const first = runScript(home);
+      assert.equal(first.status, 0, first.stderr);
+      const stateDir = join(home, ".claude/state/japanese-check");
+      assert.equal(lstatSync(stateDir).mode & 0o777, 0o700);
+      writeFileSync(join(stateDir, "keep.json"), "keep");
+
+      const second = runScript(home);
+      assert.equal(second.status, 0, second.stderr);
+      assert.equal(readFileSync(join(stateDir, "keep.json"), "utf8"), "keep");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("fails on a symlinked state directory without writing through it", () => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "japanese-check-state-symlink-")),
+    );
+    try {
+      const stateParent = join(home, ".claude/state");
+      const target = join(home, "target");
+      mkdirSync(stateParent, { recursive: true });
+      mkdirSync(target);
+      symlinkSync(target, join(stateParent, "japanese-check"));
+
+      const result = runScript(home);
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.deepEqual(readdirSync(target), []);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("fails on a regular file at the state directory path", () => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "japanese-check-state-file-")),
+    );
+    try {
+      const stateParent = join(home, ".claude/state");
+      const statePath = join(stateParent, "japanese-check");
+      mkdirSync(stateParent, { recursive: true });
+      writeFileSync(statePath, "keep");
+
+      const result = runScript(home);
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.equal(readFileSync(statePath, "utf8"), "keep");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("japanese-document-gate recovery, attribution, exclusion and publication", () => {
   // 追跡は realpath で記録するので、macOS の /var → /private/var をここで揃える。
   const root = realpathSync(
@@ -1117,6 +1218,188 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
       const marks = join(s.stateDir, "sessions", digest(s.session), "marks");
       writeFileSync(join(marks, "pending-notice.json"), "{");
       assert.ok(textOf(post(s, a)).includes("a.md"));
+    });
+
+    it("blocks Stop three times for one unchecked set, then reports the cap", () => {
+      const s = setup();
+      const a = s.document("a.md");
+      post(s, a);
+
+      const blocked = [
+        gate(s.stop(), s.deps),
+        gate(s.stop(), s.deps),
+        gate(s.stop(), s.deps),
+      ];
+      for (const output of blocked) assert.equal(output?.decision, "block");
+      const reason = String(blocked[0]?.reason);
+      const fourth = gate(s.stop(), s.deps);
+      const fifth = gate(s.stop(), s.deps);
+
+      for (const output of [fourth, fifth]) {
+        assert.equal(output?.decision, undefined);
+        assert.equal(
+          output?.systemMessage,
+          `${reason}\n上限に達したので止めない。公開は止まったままである`,
+        );
+        assert.ok(textOf(output).includes("a.md"));
+      }
+      const mark = readMark(s.session, "stop-block-count", s.stateDir);
+      assert.ok(mark && typeof mark === "object");
+      assert.match(
+        String((mark as Record<string, unknown>).digest),
+        /^[0-9a-f]{64}$/u,
+      );
+      assert.equal((mark as Record<string, unknown>).count, 3);
+      assert.ok(denied(push(s)));
+    });
+
+    it("starts a new count when the pending set changes", () => {
+      const s = setup();
+      const a = s.document("a.md");
+      const b = s.document("b.md");
+      post(s, a);
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+
+      post(s, b);
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, undefined);
+    });
+
+    it("clears the count for an empty set and re-arms the same document", () => {
+      const s = setup();
+      const a = s.document("a.md");
+      post(s, a);
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+
+      recordCheck({
+        file: a,
+        expectedHash: digest(readFileSync(a)),
+        body: "確認済みです。",
+        candidates: 0,
+        stateDir: s.stateDir,
+      });
+      assert.equal(gate(s.stop(), s.deps), null);
+      assert.equal(readMark(s.session, "stop-block-count", s.stateDir), null);
+      assert.equal(
+        existsSync(
+          join(
+            s.stateDir,
+            "sessions",
+            digest(s.session),
+            "marks",
+            "stop-block-count.json",
+          ),
+        ),
+        false,
+      );
+
+      writeFileSync(a, "もう一度編集した文書です。\n");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+    });
+
+    it("starts over when an earlier pending set returns", () => {
+      const s = setup();
+      const a = s.document("a.md");
+      const b = s.document("b.md");
+      post(s, a);
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+
+      post(s, b);
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      recordCheck({
+        file: b,
+        expectedHash: digest(readFileSync(b)),
+        body: "確認済みです。",
+        candidates: 0,
+        stateDir: s.stateDir,
+      });
+
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, undefined);
+    });
+
+    it("does not count PreToolUse or PostToolUse between Stop calls", () => {
+      const s = setup();
+      const a = s.document("a.md");
+      post(s, a);
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+
+      for (let index = 0; index < 10; index++) {
+        assert.equal(
+          gate(s.input("PreToolUse", "Write", { file_path: a }), s.deps),
+          null,
+        );
+        post(s, a);
+      }
+
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, undefined);
+    });
+
+    it("counts sessions independently and leaves publication denied after the cap", () => {
+      const s = setup();
+      const a = s.document("a.md");
+      post(s, a);
+      const otherSession = "separate-session";
+      track(a, otherSession, s.stateDir);
+      const otherStop = () =>
+        gate({ ...s.stop(), session_id: otherSession }, s.deps);
+
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(otherStop()?.decision, "block");
+      assert.equal(otherStop()?.decision, "block");
+      assert.equal(otherStop()?.decision, "block");
+      assert.equal(otherStop()?.decision, undefined);
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, undefined);
+      assert.ok(denied(push(s)));
+    });
+
+    it("restarts the count when the Stop mark is corrupt", () => {
+      const s = setup();
+      const a = s.document("a.md");
+      post(s, a);
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      const marks = join(s.stateDir, "sessions", digest(s.session), "marks");
+      writeFileSync(join(marks, "stop-block-count.json"), "{");
+
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, "block");
+      assert.equal(gate(s.stop(), s.deps)?.decision, undefined);
+    });
+
+    it("lists at most ten pending documents in the capped Stop message", () => {
+      const s = setup();
+      for (let index = 0; index < 11; index++)
+        track(s.document(`${index}.md`), s.session, s.stateDir);
+
+      const blocked = gate(s.stop(), s.deps);
+      assert.equal(blocked?.decision, "block");
+      assert.equal(
+        String(blocked?.reason)
+          .split("\n")
+          .filter((line) => line.startsWith("- ")).length,
+        10,
+      );
+      gate(s.stop(), s.deps);
+      gate(s.stop(), s.deps);
+      const capped = gate(s.stop(), s.deps);
+      assert.equal(capped?.decision, undefined);
+      assert.ok(
+        String(capped?.systemMessage).includes(String(blocked?.reason)),
+      );
+      assert.match(String(capped?.systemMessage), /ほか 1 件/u);
     });
 
     it("keeps raw newlines out of every output that shows a path", () => {
