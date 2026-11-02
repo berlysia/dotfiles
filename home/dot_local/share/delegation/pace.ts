@@ -9,12 +9,18 @@ import {
 import type { ForecastRead } from "./forecast-file.ts";
 
 export type PaceState = "under" | "ahead" | "exhausted" | "unknown";
-export type ProviderName = "claude" | "codex" | "opencode" | "sarashina";
+export type ProviderName =
+  | "claude"
+  | "codex"
+  | "opencode"
+  | "sarashina"
+  | "opencode-go";
 export const PROVIDERS: readonly ProviderName[] = [
   "claude",
   "codex",
   "opencode",
   "sarashina",
+  "opencode-go",
 ];
 
 export type Window = { usedPercent: number; resetsAt: string | null };
@@ -293,6 +299,7 @@ export function parseUsageSummary(
     codex: null,
     opencode: null,
     sarashina: null,
+    "opencode-go": null,
   };
   if (json === null || typeof json !== "object") return out;
   const providers = (json as Record<string, unknown>).providers;

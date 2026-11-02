@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Unified usage CLI for Claude / Codex / Cursor / OpenCode (Z.ai Coding Plan) / Sarashina.
+ * Unified usage CLI for Claude / Codex / Cursor / OpenCode (Z.ai Coding Plan) / OpenCode Go (estimated) / Sarashina.
  *
  *   ai-usage                 fetch every provider (partial failures OK)
- *   ai-usage claude|codex|cursor|opencode|sarashina
+ *   ai-usage claude|codex|cursor|opencode|opencode-go|sarashina
  *   claude-usage|codex-usage|…  thin wrappers that pin the provider
  */
 
@@ -11,6 +11,7 @@ import { type FetchOpts } from "./lib.ts";
 import { fetchClaudeUsage } from "./providers/claude.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
 import { fetchCursorUsage } from "./providers/cursor.ts";
+import { fetchOpencodeGoUsage } from "./providers/opencode-go.ts";
 import { fetchOpencodeUsage } from "./providers/opencode.ts";
 import {
   fetchSarashinaUsage,
@@ -22,6 +23,7 @@ import {
   summarizeCodex,
   summarizeCursor,
   summarizeOpencode,
+  summarizeOpencodeGo,
   summarizeSarashina,
 } from "./summary.ts";
 
@@ -30,6 +32,7 @@ export const PROVIDERS = [
   "codex",
   "cursor",
   "opencode",
+  "opencode-go",
   "sarashina",
 ] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
@@ -48,6 +51,7 @@ const FETCHERS: Record<
   codex: fetchCodexUsage,
   cursor: fetchCursorUsage,
   opencode: fetchOpencodeUsage,
+  "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
 };
 
@@ -59,19 +63,22 @@ const SUMMARIZERS: Record<
   codex: summarizeCodex,
   cursor: summarizeCursor,
   opencode: summarizeOpencode,
+  "opencode-go": summarizeOpencodeGo,
   sarashina: summarizeSarashina,
 };
 
 function printHelp(): void {
   process.stdout.write(`Usage: ai-usage [provider...] [options]
 
-Fetch account usage JSON for Claude, Codex, Cursor, OpenCode, and/or Sarashina.
+Fetch account usage JSON for Claude, Codex, Cursor, OpenCode, OpenCode Go, and/or Sarashina.
 
 Providers (default: all):
   claude     Anthropic OAuth /usage (5h + weekly)
   codex      Codex app-server account/rateLimits/read
   cursor     Cursor DashboardService period usage
   opencode   Z.ai Coding Plan quota (via OpenCode auth)
+  opencode-go  OpenCode Go (ESTIMATED from local opencode.db token counts: 5h $12,
+             weekly $30, monthly $60; other machines and Console use are not seen)
   sarashina  Reachability of api.sarashina.ai (key stored by opencode auth login); no
              usage API exists, and the chat RPM is not observed
 
@@ -97,6 +104,9 @@ Cursor has neither window, so both are null. Sarashina has neither window
 either; it adds "unmetered": true when /v1/models lists the model (or answers
 429, which also sets exhausted). Without a stored sarashina key it is ok with no
 windows and no "unmetered".
+OpenCode Go is estimated; its month ($60) is only in the payload without --summary and
+sets "exhausted" in the summary. Without an active opencode-go credential it fails
+(not configured) rather than reporting 0%.
 Exit 0 if every selected provider succeeds; 1 if any fail; 2 on bad args.
 `);
 }

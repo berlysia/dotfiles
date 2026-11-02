@@ -24,12 +24,13 @@ import {
   groupKey,
   type GroupStats,
 } from "./aggregate.ts";
-import type {
-  AheadBy,
-  Lookahead,
-  PaceState,
-  ProviderName,
-  ProviderPace,
+import {
+  PROVIDERS,
+  type AheadBy,
+  type Lookahead,
+  type PaceState,
+  type ProviderName,
+  type ProviderPace,
 } from "./pace.ts";
 import {
   DESTINATIONS,
@@ -58,6 +59,11 @@ const SARASHINA_PRIVATE_REASON =
 // Output cap (8000 tokens) and 30 RPM: only small delegations fit.
 const SARASHINA_SIZE = "S";
 const SONNET_DISPLAY = 'sonnet (Agent の model: "sonnet")';
+// Go publishes no usage API; its windows are estimated from local token counts.
+const GO_WINDOW_LABEL = "opencode-go(推定)";
+// Behind every existing row at any size: on equal lag the existing first
+// candidate stays first (rankLagCandidates breaks ties by this order).
+const GO_ORDER: DestinationName[] = ["opencode-go-kimi", "opencode-go-flash"];
 const OPENCODE_FIRST = new Set(["mechanical", "triage"]);
 // Kinds whose work can wait for an idle quota at any size.
 
@@ -134,8 +140,8 @@ function externalOrder(
   usable: Usable = anyUsable,
 ): Destination[] {
   const names: DestinationName[] = OPENCODE_FIRST.has(kind)
-    ? ["opencode", "codex-luna-max", "codex-terra", "sarashina"]
-    : ["codex-luna-max", "codex-terra", "opencode", "sarashina"];
+    ? ["opencode", "codex-luna-max", "codex-terra", "sarashina", ...GO_ORDER]
+    : ["codex-luna-max", "codex-terra", "opencode", "sarashina", ...GO_ORDER];
   return names
     .map((n) => DESTINATIONS[n])
     .filter(
@@ -382,13 +388,11 @@ function lagSummary(
   paces: Record<ProviderName, ProviderPace>,
   providers: ReadonlySet<ProviderName>,
 ): string {
-  return (["claude", "codex", "opencode", "sarashina"] as const)
-    .flatMap((provider) => {
-      if (!providers.has(provider)) return [];
-      const lag = paces[provider].weeklyLag;
-      return lag === null ? [] : [`${provider} ${formatLag(lag)}`];
-    })
-    .join("、");
+  return PROVIDERS.flatMap((provider) => {
+    if (!providers.has(provider)) return [];
+    const lag = paces[provider].weeklyLag;
+    return lag === null ? [] : [`${provider} ${formatLag(lag)}`];
+  }).join("、");
 }
 
 function ruleTwo(
@@ -845,12 +849,10 @@ export function buildRoute(input: RouteInput): string[] {
   const trialLine = effortTrialLine(folded, trialDestination, kind, size, now);
   if (trialLine !== null) out.push(trialLine);
 
-  const windows = (["claude", "codex", "opencode", "sarashina"] as const)
-    .map(
-      (n) =>
-        `${n} 5h=${label(paces[n].fiveHour)} week=${label(paces[n].weekly)}`,
-    )
-    .join(" | ");
+  const windows = PROVIDERS.map(
+    (n) =>
+      `${n === "opencode-go" ? GO_WINDOW_LABEL : n} 5h=${label(paces[n].fiveHour)} week=${label(paces[n].weekly)}`,
+  ).join(" | ");
   out.push(`窓: ${windows}`);
   if (input.lookahead !== null) out.push(lookaheadLine(input.lookahead));
   // Every window reads unknown in both cases; without a cause nobody can tell

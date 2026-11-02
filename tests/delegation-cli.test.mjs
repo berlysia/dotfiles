@@ -1407,6 +1407,66 @@ describe("delegation cli: model from the agent definition", () => {
         sb.done();
       }
     });
+    it("verified opencode-go model: route shows the Go row; --exclude opencode-go removes it", async () => {
+      const sb = sandbox();
+      try {
+        seedVerifiedOpencode(sb, ["opencode-go/glm-5.3-flash"]);
+        const usageBin = seedRouteUsage(sb, {
+          claude: routeUsageEntry(90),
+          codex: routeUsageEntry(0, { exhausted: true }),
+          opencode: routeUsageEntry(0, { exhausted: true }),
+          "opencode-go": routeUsageEntry(2),
+        });
+        const env = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };
+        const args = [
+          "route",
+          "--kind",
+          "impl",
+          "--size",
+          "M",
+          "--exposure",
+          "external-ok",
+        ];
+        const shown = await sb.run(args, env);
+        assert.equal(shown.status, 0, shown.stderr);
+        const recommendation = shown.stdout
+          .split("\n")
+          .find((line) => line.startsWith("推奨:"));
+        assert.match(
+          recommendation,
+          /^推奨: opencode-go flash .*--model opencode-go\/glm-5\.3-flash /,
+        );
+        assert.match(shown.stdout, /opencode-go\(推定\) 5h=under week=under/);
+        const excluded = await sb.run(
+          [...args, "--exclude", "opencode-go"],
+          env,
+        );
+        assert.equal(excluded.status, 0, excluded.stderr);
+        assert.doesNotMatch(excluded.stdout, /--model opencode-go\//);
+        assert.match(excluded.stdout, /^推奨: sonnet /m);
+      } finally {
+        sb.done();
+      }
+    });
+    it("offload refuses an opencode-go model that is not in the destination table", async () => {
+      const sb = sandbox();
+      try {
+        const r = await sb.run([
+          "offload",
+          "--exposure",
+          "external-ok",
+          "--model",
+          "opencode-go/grok-4.7",
+          "--brief-file",
+          "/x/b.md",
+        ]);
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, /拒否（args）/);
+        assert.equal(readLedger(sb.store()).rows.length, 0);
+      } finally {
+        sb.done();
+      }
+    });
     it("omitted exposure and closed have identical route output", async () => {
       const sb = sandbox();
       try {

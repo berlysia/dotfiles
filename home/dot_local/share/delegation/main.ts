@@ -122,6 +122,7 @@ const EXCLUDE_NAMES = new Set([
   "codex",
   "opencode",
   "sarashina",
+  "opencode-go",
   ...Object.keys(DESTINATIONS),
   ...FREE_DESTINATIONS.map((destination) => destination.name),
 ]);
@@ -609,6 +610,7 @@ async function cmdRoute(args: Args, now: Date): Promise<number> {
     codex: paceProvider(usage.codex, now, mins),
     opencode: paceProvider(usage.opencode, now, mins),
     sarashina: paceProvider(usage.sarashina, now, mins),
+    "opencode-go": paceProvider(usage["opencode-go"], now, mins),
   };
   const lines = buildRoute({
     kind,
@@ -632,7 +634,8 @@ async function cmdRoute(args: Args, now: Date): Promise<number> {
       usage.claude === null &&
       usage.codex === null &&
       usage.opencode === null &&
-      usage.sarashina === null,
+      usage.sarashina === null &&
+      usage["opencode-go"] === null,
     ...(exposure === undefined ? {} : { exposure }),
     offload: offloadVerdict,
     isPublicRepo: () => repoIsPublic(process.env, process.cwd()),
