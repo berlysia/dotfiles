@@ -325,7 +325,7 @@ describe("ai-usage process: the key never leaves through output", () => {
 
   it("ai-usage with no provider", () => {
     for (const key of keys) {
-      const r = run(["--timeout", "3"], key);
+      const r = run(["--json", "--timeout", "3"], key);
       const seen = `${r.stdout}\n${r.stderr}`;
       assert.equal(seen.includes("secret"), false, seen);
       const parsed = JSON.parse(r.stdout);
@@ -347,7 +347,7 @@ describe("ai-usage process: the key never leaves through output", () => {
       weekly: null,
       exhausted: false,
     });
-    const bare = run(["sarashina"]);
+    const bare = run(["sarashina", "--json"]);
     assert.equal(bare.status, 0);
     assert.deepEqual(JSON.parse(bare.stdout), { configured: false });
   });

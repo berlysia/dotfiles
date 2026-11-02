@@ -23,6 +23,8 @@
 .local/share/codex-usage/main.ts
 .local/share/cursor-usage/main.ts
 .local/share/opencode-usage/main.ts
+.local/bin/opencode-usage
+.local/share/ai-usage/providers/opencode.ts
 .claude/hooks/lib/insight-digest.ts
 .claude/scripts/distill-insights.ts
 .claude/scripts/run-distill-insights.sh

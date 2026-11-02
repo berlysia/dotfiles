@@ -189,7 +189,7 @@ function externalFile(over = {}) {
         weekly: window(21),
         refused: false,
       },
-      opencode: {
+      zai: {
         ok: true,
         fiveHour: window(0),
         weekly: window(2),

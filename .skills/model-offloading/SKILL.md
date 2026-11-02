@@ -38,7 +38,7 @@ Agent tool の `model` パラメータ / Workflow `agent()` の `opts.model` で
    - 実績のない委譲先を勧めるときは、`失敗時:` の行に実績のある次点を示す
 2. 推奨が `待機` なら委譲しない。行に出たリセット時刻を利用者に伝え、待つか、メインループで続けるかを利用者に決めてもらう
 3. 委譲が失敗したら、route を引き直して次点へ 1 回だけ渡す。失敗は次の 3 つである。起動できない（入口の拒否、起動エラー）。結果を返さずに終わる（異常終了、時間切れ）。結果を採用しない（`delegation record` で redone か discarded にするもの）
-   - レート制限か provider の拒否で失敗したら、`delegation route --exclude <provider>` で引き直す。たとえば Luna max が Codex に拒否されたら、`--exclude codex` を付ける。無料モデルの拒否では、opencode を丸ごと外さず、委譲先名で外す
+   - レート制限か provider の拒否で失敗したら、`delegation route --exclude <provider>` で引き直す。たとえば Luna max が Codex に拒否されたら、`--exclude codex` を付ける。無料モデルの拒否では、委譲先名（`opencode-free-glm` など）で外す
    - それ以外の失敗では、失敗した委譲先名（`codex-luna-max`、`codex-terra` など）を `--exclude` に渡して引き直す
    - 最初の推奨に付いていた `失敗時:` の行は使わない。引き直す前の枠の状態で選んだ次点だからである
    - 引き直した `推奨:` に渡す。その推奨に `失敗時:` の行が付いていれば（実績のない推奨）、推奨の委譲先は起動せず、`失敗時:` の委譲先に渡す
@@ -71,7 +71,7 @@ Agent tool の `model` パラメータ / Workflow `agent()` の `opts.model` で
   2. `delegation offload --exposure external-ok --model <model> --brief-file <brief の絶対パス>` を Bash で起動する。作業ツリーを指すときは `--dir <絶対パス>` を、plan を渡すときは `--plan <絶対パス>` を足す。GLM-5.3 の model は `zai-coding-plan/glm-5.3` である。Sarashina の model は `sarashina/sarashina3.2-mini-thinking` である。`--dir` を省くと cwd が起動ディレクトリになる。起動ディレクトリは git の作業ツリーの最上位でなければならない。書き込ませるときだけ `--write` を付ける
   3. 入口が起動を拒否すると、終了コード 1 で理由が stderr に出る。opencode の設定と保存済み認証を確かめた記録（`verified.json`）がまだ無いうちは、どの委譲も拒否される
   4. `--write` を付けた委譲が終わると、変わったファイルのパスが stderr に出る。メインループが差分を全部読んでから、テストや hook を起動する
-  - GLM-5.3 は、route に `z.ai` と表示される。`--exclude` に渡す名前は `opencode` である。route の推奨か試す候補として出たら使う。route が使う ai-usage は `opencode` を起動せずに Z.ai の API を呼ぶので、CLI が無くても枠の状態は取れる
+  - GLM-5.3 は、route に `z.ai` と表示される。`--exclude` に渡す名前は、provider が `zai`、委譲先が `zai-glm` である。route の推奨か試す候補として出たら使う。route が使う ai-usage は `opencode` を起動せずに Z.ai の API を呼ぶので、CLI が無くても枠の状態は取れる
   - OpenCode Go は、route の推奨か試す候補として出たら使う。model は `opencode-go/kimi-k2.7-code` と `opencode-go/glm-5.3-flash` である。route の窓の行の `opencode-go(推定)` は、この端末の opencode の記録から計算した推定で、他の端末と Console 側の使用を含まない。Go の委譲は Console の Extra Usage が無効である前提で、有効にしたら枠切れの後に残高から課金されうるので、`delegation route --exclude opencode-go` で外す
   - Sarashina は、route の推奨か試す候補に出たときだけ使う。出るのは規模 S の委譲で、route を起動した場所のリポジトリが github.com の公開リポジトリのときに限る。鍵は `opencode auth login` で保存しておく（opencode.db に入る）。環境変数の `SARASHINA_API_KEY` は読まれない。brief に入れてよいのは、push 済みの tracked ファイルと公開の情報だけである。`.tmp/`、`.env`、未 commit の差分、他のリポジトリと会話の非公開の内容は入れない。入力は学習に使われうる。route が判定するのは起動した場所のリポジトリだけなので、brief の中身はメインループが絞る
 

@@ -17,7 +17,7 @@ import {
   OPENCODE_CREDENTIAL_PROVIDERS,
   readOpencodeCredentialKey,
 } from "../home/dot_local/share/ai-usage/opencode-credential.ts";
-import { resolveApiKey } from "../home/dot_local/share/ai-usage/providers/opencode.ts";
+import { resolveApiKey } from "../home/dot_local/share/ai-usage/providers/zai.ts";
 import { allowedAuthProviders } from "../home/dot_local/share/delegation/destinations.ts";
 import { collectAuthInputs } from "../home/dot_local/share/delegation/offload.ts";
 

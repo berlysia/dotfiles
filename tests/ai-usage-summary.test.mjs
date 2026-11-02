@@ -5,7 +5,7 @@ import {
   summarizeClaude,
   summarizeCodex,
   summarizeCursor,
-  summarizeOpencode,
+  summarizeZai,
   summarizeSarashina,
 } from "../home/dot_local/share/ai-usage/summary.ts";
 
@@ -68,8 +68,8 @@ test("codex: ordinaryUsageAllowed false -> exhausted even below 100%", () => {
   assert.equal(summary.exhausted, true);
 });
 
-test("opencode: picks 5h and weekly, ignores mcp-monthly", () => {
-  const summary = summarizeOpencode({
+test("zai: picks 5h and weekly, ignores mcp-monthly", () => {
+  const summary = summarizeZai({
     quota: {
       limits: [
         { window: "mcp-monthly", percentage: 100, nextResetTime: 1 },
@@ -88,8 +88,8 @@ test("opencode: picks 5h and weekly, ignores mcp-monthly", () => {
   });
 });
 
-test("opencode: missing quota -> both windows null", () => {
-  assert.deepEqual(summarizeOpencode({}), {
+test("zai: missing quota -> both windows null", () => {
+  assert.deepEqual(summarizeZai({}), {
     fiveHour: null,
     weekly: null,
     exhausted: false,
@@ -110,6 +110,8 @@ test("entrypoint: --summary is accepted and documented", () => {
   });
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /--summary/);
+  assert.match(help.stdout, /--json/);
+  assert.doesNotMatch(help.stdout, /--human/);
 
   const bad = spawnSync(process.execPath, [main, "--summary", "nope"], {
     encoding: "utf8",

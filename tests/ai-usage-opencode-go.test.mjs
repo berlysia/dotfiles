@@ -379,9 +379,9 @@ describe("ai-usage opencode-go (process)", () => {
     assert.equal(seen.includes("SECRET-CONTENT"), false);
   });
 
-  it("without --summary the month appears", () => {
+  it("with --json the month appears", () => {
     writeDb({ rows: [row({ at: Date.now() - 10 * DAY, output: 20 * M })] });
-    const r = run(["opencode-go"]);
+    const r = run(["opencode-go", "--json"]);
     assert.equal(r.status, 0, r.stderr);
     near(JSON.parse(r.stdout).monthly.usedUsd, 10, "monthly");
   });

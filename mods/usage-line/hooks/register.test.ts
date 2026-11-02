@@ -561,7 +561,7 @@ describe("external usage", () => {
         argv: [
           "ai-usage",
           "codex",
-          "opencode",
+          "zai",
           "cursor",
           "--summary",
           "--timeout",

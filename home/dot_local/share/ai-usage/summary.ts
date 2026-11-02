@@ -89,9 +89,7 @@ export function summarizeCodex(data: Record<string, unknown>): ProviderSummary {
   return finish(fiveHour, weekly, data.ordinaryUsageAllowed === false);
 }
 
-export function summarizeOpencode(
-  data: Record<string, unknown>,
-): ProviderSummary {
+export function summarizeZai(data: Record<string, unknown>): ProviderSummary {
   const quota = isRecord(data.quota) ? data.quota : {};
   const limits = Array.isArray(quota.limits) ? quota.limits : [];
   const pick = (window: string): UsageWindow | null => {

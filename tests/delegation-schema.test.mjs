@@ -248,7 +248,7 @@ test("allowedAuthProviders: the part before the first slash, sorted, unique", ()
 });
 
 test("sarashina model passes normalizeModel and is displayed verbatim", () => {
-  const m = DESTINATIONS.sarashina.match.model;
+  const m = DESTINATIONS["sarashina-mini"].match.model;
   assert.equal(normalizeModel("opencode", m), m);
   assert.doesNotMatch(displayModel(m), /^m-/);
 });

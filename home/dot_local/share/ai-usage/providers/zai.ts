@@ -177,7 +177,7 @@ function rollingDayBounds(): { startTime: string; endTime: string } {
   };
 }
 
-export async function fetchOpencodeUsage(
+export async function fetchZaiUsage(
   opts: FetchOpts,
 ): Promise<Record<string, unknown>> {
   const { key, source } = resolveApiKey(opts);
