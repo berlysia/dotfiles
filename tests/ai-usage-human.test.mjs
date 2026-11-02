@@ -34,7 +34,7 @@ test("uses a readable name and floors the percent", () => {
       summary: summary(window(99.96, RESET), window(2)),
     },
   ]);
-  assert.equal(out, `OpenCode (Z.ai)  5h 99% (${localReset})  week 2%\n`);
+  assert.equal(out, `Z.ai  5h 99% (${localReset})  week 2%\n`);
 });
 
 test("opencode-go is marked estimated and also shows the month", () => {

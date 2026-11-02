@@ -760,7 +760,7 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
       const r = await sb.run(ROUTE);
       assert.equal(r.status, 0);
       assert.match(r.stdout, /codex 5h=unknown week=unknown/);
-      assert.match(r.stdout, /opencode 5h=under week=under/);
+      assert.match(r.stdout, /z\.ai 5h=under week=under/);
     } finally {
       sb.done();
     }
@@ -1749,7 +1749,7 @@ describe("route output: lookahead line and weekly lag", () => {
         codex: { five: 10, week: 90 },
       },
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
   });
 
   it("excludes Codex when its 5h or weekly lag is unavailable", () => {
@@ -1867,7 +1867,7 @@ describe("route output: weekly lag", () => {
         opencode: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
   });
 
   it("reports unknown weekly pace and compares the available external providers", () => {
@@ -1878,7 +1878,7 @@ describe("route output: weekly lag", () => {
         opencode: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.match(out, /claude: 週 unknown/);
   });
 
@@ -1892,7 +1892,7 @@ describe("route output: weekly lag", () => {
         opencode: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.match(out, /^失敗時: codex Luna max/m);
   });
 
@@ -1907,7 +1907,7 @@ describe("route output: weekly lag", () => {
         opencode: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.match(out, /^失敗時: sonnet/m);
   });
 
@@ -2089,7 +2089,7 @@ describe("route output: weekly lag", () => {
         opencode: pace(3),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.doesNotMatch(out, /codex Terra/);
   });
 
@@ -2101,7 +2101,7 @@ describe("route output: weekly lag", () => {
       paceOverride: paces({ opencode: pace(3) }),
     });
     assert.doesNotMatch(recommendation(out), /opencode free glm/);
-    assert.match(out, /opencode .*zai-coding-plan\/glm-5\.3/);
+    assert.match(out, /z\.ai .*zai-coding-plan\/glm-5\.3/);
   });
 
   it("provider exclusion also applies to rule 1", () => {
@@ -2141,7 +2141,7 @@ describe("route output: weekly lag", () => {
       }),
     });
     assert.match(recommendation(out), /^推奨: codex Terra .*規則 2/);
-    assert.match(out, /^失敗時: opencode/m);
+    assert.match(out, /^失敗時: z\.ai/m);
   });
 
   it("adds a fallback for an untested free model after another free model is excluded", () => {
@@ -2188,7 +2188,7 @@ describe("route output: weekly lag", () => {
     });
     assert.doesNotMatch(out, /codex Luna max: 記録で劣る/);
     assert.match(recommendation(out), /^推奨: codex Luna max .*規則 2/);
-    assert.match(out, /^失敗時: opencode/m);
+    assert.match(out, /^失敗時: z\.ai/m);
   });
 
   it("does not pick a 40% lapse destination as the fallback", () => {
@@ -2207,7 +2207,7 @@ describe("route output: weekly lag", () => {
         opencode: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.doesNotMatch(out, /^失敗時: codex Terra/m);
     assert.match(out, /^失敗時: sonnet/m);
   });
@@ -2223,7 +2223,7 @@ describe("route output: weekly lag", () => {
         opencode: pace(3),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.doesNotMatch(out, /codex Terra/);
   });
 
@@ -2284,7 +2284,7 @@ describe("route output: no surplus candidates", () => {
       size: "L",
       usage: { claude: { week: 90 }, ...opencodeSurplus },
     });
-    assert.match(recommendation(out), /opencode.*規則 2/);
+    assert.match(recommendation(out), /z\.ai.*規則 2/);
     assert.deepEqual(tryLines(out), []);
     const out2 = routeOut({
       exposure: "external-ok",
@@ -2306,7 +2306,7 @@ describe("route output: no surplus candidates", () => {
     });
     const lines = tryLines(out);
     assert.equal(lines.length, 1, out);
-    assert.match(lines[0], /^試す候補: opencode .*比較に件数が足りない$/);
+    assert.match(lines[0], /^試す候補: z\.ai .*比較に件数が足りない$/);
   });
 
   it("does not add a surplus line beside the Codex exploration line", () => {
@@ -2345,7 +2345,7 @@ describe("route output: no surplus candidates", () => {
       usage: { codex: { five: 95 }, ...opencodeSurplus },
     });
     const lines = tryLines(out);
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.deepEqual(lines, []);
   });
 
@@ -2377,7 +2377,7 @@ describe("route output: no surplus candidates", () => {
         },
         folded,
       });
-      assert.match(recommendation(out), /^推奨: opencode .*規則 1/);
+      assert.match(recommendation(out), /^推奨: z\.ai .*規則 1/);
       assert.deepEqual(tryLines(out), [], out);
     }
   });
@@ -2468,7 +2468,7 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
       },
       folded: opencode,
     });
-    assert.match(recommendation(ruleOne), /^推奨: opencode .*規則 1/);
+    assert.match(recommendation(ruleOne), /^推奨: z\.ai .*規則 1/);
 
     const ruleZero = routeOut({
       kind: "mechanical",
@@ -2541,7 +2541,7 @@ describe("route output: held destinations", () => {
       kind: "research",
       usage: busy,
     });
-    assert.match(free, /^推奨: opencode .*\[規則 2/m);
+    assert.match(free, /^推奨: z\.ai .*\[規則 2/m);
     const out = routeOut({
       kind: "research",
       usage: busy,
@@ -3046,7 +3046,7 @@ describe("foldedAsOf / recordRuleOne", () => {
       ["codex-terra", "codex-luna-max", "opencode"].map(
         (n) => DESTINATIONS[n].label,
       ),
-      ["codex Terra", "codex Luna max", "opencode"],
+      ["codex Terra", "codex Luna max", "z.ai"],
     );
     for (const d of Object.values(DESTINATIONS)) {
       assert.equal(d.label.includes("("), false);
@@ -3483,7 +3483,7 @@ describe("route output: sarashina", () => {
         { ...GLM, size: "S", adopted: 3 },
         { ...SARASHINA, size: "S", adopted: 5 },
       ]),
-      /^試す候補: opencode .* 3\/5 件/,
+      /^試す候補: z\.ai .* 3\/5 件/,
     );
   });
 });
@@ -3769,7 +3769,7 @@ describe("route exposure and verification", () => {
     assert.equal(out, routeOut({ ...input, exposure: "closed" }));
     assert.match(
       classification(out),
-      /^区分: closed .*opencode, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm/,
+      /^区分: closed .*z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm/,
     );
     assert.doesNotMatch(selected(out).join("\n"), /opencode|sarashina/);
     assert.match(recommendation(out), /^推奨: (codex|sonnet)/);
@@ -3813,12 +3813,12 @@ describe("route exposure and verification", () => {
     });
     assert.match(
       recommendation(later),
-      /^推奨: opencode .*--model zai-coding-plan\/glm-5\.3 .*規則 2/,
+      /^推奨: z\.ai .*--model zai-coding-plan\/glm-5\.3 .*規則 2/,
     );
     const mech = routeOut({ ...base, kind: "mechanical", size: "M" });
     assert.match(
       recommendation(mech),
-      /^推奨: opencode .*--model zai-coding-plan\/glm-5\.3 .*--write/,
+      /^推奨: z\.ai .*--model zai-coding-plan\/glm-5\.3 .*--write/,
     );
     const research = routeOut({
       ...base,
@@ -3844,7 +3844,7 @@ describe("route exposure and verification", () => {
     assert.deepEqual(selected(failure), selected(routeOut(base)));
     assert.match(
       classification(failure),
-      /opencode, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm/,
+      /z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm/,
     );
     assert.match(failure, /^  理由: 確認済みの記録が無い$/m);
     assert.ok(failure.includes(VERIFY_RECOVERY));
@@ -3910,7 +3910,7 @@ describe("route exposure and verification", () => {
     };
     const yes = routeOut({ ...base, offload: allModels });
     assert.match(yes, /codex 5h=exhausted week=exhausted/);
-    assert.match(yes, /opencode 5h=exhausted week=exhausted/);
+    assert.match(yes, /z\.ai 5h=exhausted week=exhausted/);
     assert.match(yes, /sarashina 5h=under week=under/);
     assert.match(recommendation(yes), /^推奨: sonnet .*規則 2/);
     assert.match(yes, /  除外: .*sarashina: 週の枠なし/);
@@ -3961,7 +3961,7 @@ describe("route exposure and verification", () => {
         usage: { opencode: {} },
         folded,
       });
-      assert.equal(/推奨: opencode .*規則 1/.test(out), wins, out);
+      assert.equal(/推奨: z\.ai .*規則 1/.test(out), wins, out);
     }
   });
 });
@@ -4157,7 +4157,7 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 5 }),
       ]),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.doesNotMatch(recommendation(out), /規則 0: 無料/);
   });
 
@@ -4169,7 +4169,7 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 2, discarded: 3 }),
       ]),
     });
-    assert.match(recommendation(out), /^推奨: opencode .*\[規則 1: 記録\]/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*\[規則 1: 記録\]/);
     assert.doesNotMatch(recommendation(out), /規則 0: 無料/);
   });
 
@@ -4181,7 +4181,7 @@ describe("route rule 0: free models", () => {
       offload: allModels,
       usage: { claude: { week: 90 } },
     });
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.doesNotMatch(recommendation(out), /規則 0: 無料/);
   });
 
@@ -4191,7 +4191,7 @@ describe("route rule 0: free models", () => {
       usage: { claude: { week: 90 } },
     });
     assert.doesNotMatch(recommendation(out), /規則 0: 無料/);
-    assert.match(recommendation(out), /^推奨: opencode .*規則 2/);
+    assert.match(recommendation(out), /^推奨: z\.ai .*規則 2/);
     assert.match(out, /opencode free deepseek, opencode free glm/);
   });
 

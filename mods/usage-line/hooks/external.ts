@@ -20,7 +20,7 @@ export type ExternalFile = {
 
 // A fixed list, not Object.keys: a key in the file never becomes a label.
 const PROVIDERS = ["codex", "opencode", "cursor"] as const;
-const LABELS = { codex: "cx", opencode: "oc", cursor: "cu" };
+const LABELS = { codex: "cx", opencode: "zai", cursor: "cu" };
 const MAX_STDOUT_BYTES = 64 * 1024;
 const FETCH_INTERVAL_MS = 300_000;
 // Five failed fetches in a row: past this the numbers are not shown as current.
@@ -102,7 +102,7 @@ function percent(window: ExternalWindow | null): string {
   return window === null ? "-" : String(Math.floor(Math.min(100, window.used)));
 }
 
-/** The line's tail (`cx ✗/21 oc 0/2 cu 15`), or null when there is nothing current to show. */
+/** The line's tail (`cx ✗/21 zai 0/2 cu 15`), or null when there is nothing current to show. */
 export function formatExternal(value: unknown, now: number): string | null {
   if (
     !record(value) ||

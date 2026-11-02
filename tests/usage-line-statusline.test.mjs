@@ -213,11 +213,11 @@ test("fresh external usage appends to forecast and placeholder regardless of ses
     const result = run(stdin, { XDG_RUNTIME_DIR: runtime });
     assert.equal(result.status, 0);
     assert.equal(result.stderr, "");
-    assert.match(result.stdout, / │ cx 4\/21 oc 0\/2 cu 15\n$/u);
+    assert.match(result.stdout, / │ cx 4\/21 zai 0\/2 cu 15\n$/u);
     if (stdin === "{}")
       assert.equal(
         result.stdout,
-        "ctx -- │ 5h -- │ 週 -- │ cx 4/21 oc 0/2 cu 15\n",
+        "ctx -- │ 5h -- │ 週 -- │ cx 4/21 zai 0/2 cu 15\n",
       );
     if (stdin === input) assert.match(result.stdout, /予想 20\.5%/);
   }

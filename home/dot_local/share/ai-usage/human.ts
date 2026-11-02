@@ -7,7 +7,7 @@ const NAMES: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   cursor: "Cursor",
-  opencode: "OpenCode (Z.ai)",
+  opencode: "Z.ai",
   "opencode-go": "OpenCode Go (estimated)",
   sarashina: "Sarashina",
 };

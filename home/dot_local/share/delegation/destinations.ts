@@ -99,10 +99,10 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     // Pinned to GLM so Sarashina's records (same harness) do not count here.
     match: { harness: "opencode", model: GLM_MODEL },
     display: offloadDisplay(
-      { label: "opencode", match: { model: GLM_MODEL } },
+      { label: "z.ai", match: { model: GLM_MODEL } },
       false,
     ),
-    label: "opencode",
+    label: "z.ai",
     sendsOut: true,
   },
   sarashina: {

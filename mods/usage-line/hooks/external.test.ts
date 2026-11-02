@@ -138,21 +138,21 @@ test("attempt timestamp throttles only finite recent past attempts", async () =>
   expect(externalFetchDue({ attemptAt: NOW - 300000 }, NOW)).toBe(true);
 });
 test("fixed order, failure priority, refusal and reset expiration", async () => {
-  expect(formatExternal(file(), NOW)).toBe("cx 4/21 oc 0/2 cu 15");
+  expect(formatExternal(file(), NOW)).toBe("cx 4/21 zai 0/2 cu 15");
   const data = file();
   data.providers.codex.ok = false;
-  expect(formatExternal(data, NOW)).toBe("cx ? oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ? zai 0/2 cu 15");
   data.providers.codex.refused = true;
-  expect(formatExternal(data, NOW)).toBe("cx ? oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ? zai 0/2 cu 15");
   data.providers.codex.ok = true;
-  expect(formatExternal(data, NOW)).toBe("cx ✗ oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗ zai 0/2 cu 15");
   data.providers.codex.refused = false;
   data.providers.codex.weekly.used = 100;
-  expect(formatExternal(data, NOW)).toBe("cx ✗ oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗ zai 0/2 cu 15");
   data.providers.codex.weekly.resetsAt = NOW;
-  expect(formatExternal(data, NOW)).toBe("cx 4/- oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx 4/- zai 0/2 cu 15");
   data.providers.codex.weekly.resetsAt = NOW - 1;
-  expect(formatExternal(data, NOW)).toBe("cx 4/- oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx 4/- zai 0/2 cu 15");
   expect(
     formatExternal(
       {
@@ -171,15 +171,15 @@ test("fixed order, failure priority, refusal and reset expiration", async () => 
 test("a spent five-hour window still shows what the week has left", async () => {
   const data = file();
   data.providers.codex.fiveHour.used = 100;
-  expect(formatExternal(data, NOW)).toBe("cx ✗/21 oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗/21 zai 0/2 cu 15");
   data.providers.codex.weekly.used = 100;
-  expect(formatExternal(data, NOW)).toBe("cx ✗ oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗ zai 0/2 cu 15");
   data.providers.codex.weekly.used = 21;
   data.providers.codex.refused = true;
-  expect(formatExternal(data, NOW)).toBe("cx ✗ oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗ zai 0/2 cu 15");
   data.providers.codex.refused = false;
   data.providers.codex.weekly.resetsAt = NOW;
-  expect(formatExternal(data, NOW)).toBe("cx ✗/- oc 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗/- zai 0/2 cu 15");
 });
 test("floors percentages, handles missing windows and rejects unsafe values", async () => {
   const base = file();
@@ -226,7 +226,7 @@ test("floors percentages, handles missing windows and rejects unsafe values", as
       },
       NOW,
     ),
-  ).toBe("cx 4/21 oc 0/2");
+  ).toBe("cx 4/21 zai 0/2");
   expect(
     formatExternal(
       {
@@ -253,11 +253,11 @@ test("floors percentages, handles missing windows and rejects unsafe values", as
       },
       NOW,
     ),
-  ).toBe("oc 0/2 cu 15");
+  ).toBe("zai 0/2 cu 15");
   const infinity = JSON.parse(
     JSON.stringify(base).replace('"used":4', '"used":1e999'),
   );
-  expect(formatExternal(infinity, NOW)).toBe("cx -/21 oc 0/2 cu 15");
+  expect(formatExternal(infinity, NOW)).toBe("cx -/21 zai 0/2 cu 15");
 });
 test("file version and age validation", async () => {
   for (const data of [
@@ -272,6 +272,6 @@ test("file version and age validation", async () => {
     expect(formatExternal(data, NOW)).toBeNull();
   for (const fetchedAt of [NOW - 30 * 60000, NOW + 60000])
     expect(formatExternal({ ...file(), fetchedAt }, NOW)).toBe(
-      "cx 4/21 oc 0/2 cu 15",
+      "cx 4/21 zai 0/2 cu 15",
     );
 });
