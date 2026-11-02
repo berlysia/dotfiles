@@ -61,6 +61,11 @@ const SARASHINA_SIZE = "S";
 const SONNET_DISPLAY = 'sonnet (Agent の model: "sonnet")';
 // Go publishes no usage API; its windows are estimated from local token counts.
 const GO_WINDOW_LABEL = "opencode-go(推定)";
+// The "opencode" provider's quota is the Z.ai Coding Plan; opencode is only the
+// client. `--exclude` and the ledger keep the id.
+function providerLabel(provider: ProviderName): string {
+  return provider === "opencode" ? "z.ai" : provider;
+}
 // Behind every existing row at any size: on equal lag the existing first
 // candidate stays first (rankLagCandidates breaks ties by this order).
 const GO_ORDER: DestinationName[] = ["opencode-go-kimi", "opencode-go-flash"];
@@ -391,7 +396,7 @@ function lagSummary(
   return PROVIDERS.flatMap((provider) => {
     if (!providers.has(provider)) return [];
     const lag = paces[provider].weeklyLag;
-    return lag === null ? [] : [`${provider} ${formatLag(lag)}`];
+    return lag === null ? [] : [`${providerLabel(provider)} ${formatLag(lag)}`];
   }).join("、");
 }
 
@@ -418,7 +423,7 @@ function ruleTwo(
   for (const provider of providerNames) {
     const reason = paceExclusionReason(paces[provider]);
     if (reason !== null) {
-      reasons.push(`${provider}: ${reason}`);
+      reasons.push(`${providerLabel(provider)}: ${reason}`);
       reasonedProviders.add(provider);
     }
   }
@@ -432,7 +437,7 @@ function ruleTwo(
       if (!reasonedProviders.has(dest.provider)) {
         const reason = paceExclusionReason(paces[dest.provider]);
         if (reason !== null) {
-          reasons.push(`${dest.provider}: ${reason}`);
+          reasons.push(`${providerLabel(dest.provider)}: ${reason}`);
           reasonedProviders.add(dest.provider);
         }
       }
@@ -851,7 +856,7 @@ export function buildRoute(input: RouteInput): string[] {
 
   const windows = PROVIDERS.map(
     (n) =>
-      `${n === "opencode-go" ? GO_WINDOW_LABEL : n} 5h=${label(paces[n].fiveHour)} week=${label(paces[n].weekly)}`,
+      `${n === "opencode-go" ? GO_WINDOW_LABEL : providerLabel(n)} 5h=${label(paces[n].fiveHour)} week=${label(paces[n].weekly)}`,
   ).join(" | ");
   out.push(`窓: ${windows}`);
   if (input.lookahead !== null) out.push(lookaheadLine(input.lookahead));

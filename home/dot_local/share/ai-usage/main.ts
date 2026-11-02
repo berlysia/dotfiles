@@ -7,6 +7,7 @@
  *   claude-usage|codex-usage|…  thin wrappers that pin the provider
  */
 
+import { formatHuman } from "./human.ts";
 import { type FetchOpts } from "./lib.ts";
 import { fetchClaudeUsage } from "./providers/claude.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
@@ -40,6 +41,7 @@ export type ProviderId = (typeof PROVIDERS)[number];
 type CliOptions = FetchOpts & {
   help: boolean;
   summary: boolean;
+  human: boolean;
   providers: ProviderId[] | "all";
 };
 
@@ -84,6 +86,7 @@ Providers (default: all):
 
 Options:
   --summary            Same shape for every provider (see below)
+  --human              One readable line per provider instead of JSON
   --details            Codex: also token activity; OpenCode: also 24h model/tool
   --timeout <seconds>  Per-request timeout (default: 20)
   --verbose            Codex: keep app-server stderr
@@ -122,6 +125,7 @@ function parseArgs(argv: string[]): CliOptions {
     details: false,
     help: false,
     summary: false,
+    human: false,
     providers: "all",
   };
   const selected: ProviderId[] = [];
@@ -136,6 +140,8 @@ function parseArgs(argv: string[]): CliOptions {
       opts.details = true;
     } else if (arg === "--summary") {
       opts.summary = true;
+    } else if (arg === "--human") {
+      opts.human = true;
     } else if (arg === "--verbose") {
       opts.verbose = true;
     } else if (arg === "--auth-file") {
@@ -220,6 +226,23 @@ async function main(): Promise<void> {
   };
 
   const results = await Promise.all(ids.map((id) => fetchOne(id, fetchOpts)));
+
+  if (opts.human) {
+    process.stdout.write(
+      formatHuman(
+        results.map((result) =>
+          result.ok
+            ? {
+                ...result,
+                summary: SUMMARIZERS[result.provider](result.data),
+              }
+            : result,
+        ),
+      ),
+    );
+    if (results.some((result) => !result.ok)) process.exitCode = 1;
+    return;
+  }
 
   if (ids.length === 1 && !opts.summary) {
     const only = results[0];

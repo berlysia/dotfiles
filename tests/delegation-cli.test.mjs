@@ -467,7 +467,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
       const codexRecommendation = codex.stdout
         .split("\n")
         .find((line) => line.startsWith("推奨:"));
-      assert.match(codexRecommendation, /^推奨: opencode /);
+      assert.match(codexRecommendation, /^推奨: z\.ai /);
       assert.doesNotMatch(codexRecommendation, /codex/);
 
       const both = await sb.run(
@@ -1386,7 +1386,7 @@ describe("delegation cli: model from the agent definition", () => {
         );
         assert.equal(r.status, 0, r.stderr);
         assert.match(r.stdout, /claude 5h=under week=ahead/);
-        assert.match(r.stdout, /opencode 5h=under week=under/);
+        assert.match(r.stdout, /z\.ai 5h=under week=under/);
         const lines = r.stdout.split("\n");
         const classification = lines.find((line) =>
           line.startsWith(
