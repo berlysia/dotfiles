@@ -24,7 +24,7 @@ Agent tool の `model` パラメータ / Workflow `agent()` の `opts.model` で
 
 ### 委譲先の決め方と記録（delegation CLI）
 
-表の「探索・定型実装・ドキュメント」列の既定の委譲先は sonnet である。Codex と OpenCode には、`delegation route` が勧めたとき、または試す候補として挙げたときに渡す。
+表の「探索・定型実装・ドキュメント」列の既定の委譲先は sonnet である。Codex と OpenCode には、`delegation route` が勧めたとき、または試す候補として挙げたときに渡す。OpenCode Go（`opencode-go/kimi-k2.7-code`、`opencode-go/glm-5.3-flash`）の枠は手元の記録からの推定である。Console の Extra Usage を有効にしたら `delegation route --exclude opencode-go` で外す。
 
 1. 委譲の前に `delegation route` を 1 回実行し、推奨に従う（引数は `delegation --help`）。route が 0 以外の終了コードで終わったら sonnet に渡す。推奨が `待機` なら委譲せず、行に出たリセット時刻を利用者に伝えて、待つかメインループで続けるかを決めてもらう
 2. Codex か OpenCode に渡すとき、委譲が失敗したとき、`試す effort:` の行が出たときは、`model-offloading` skill を読む。起動の引数、引き直しの手順、外部へ送ってよいかの判断はそこにある。`codex exec` と `delegation offload` の前は、未読なら hook が止める
