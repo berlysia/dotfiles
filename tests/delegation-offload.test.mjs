@@ -200,6 +200,15 @@ test("verifyAuthProviders: the credential directory", () => {
   );
 });
 
+test("verifyAuthProviders: opencode-go alongside the existing provider passes the allowed step", () => {
+  const names = ["opencode-go", "zai-coding-plan"];
+  const r = verifyAuthProviders(
+    inputs({ authFile: okFile(names), authFiles: [F(AUTH)] }),
+    rec(names),
+  );
+  assert.equal(r.ok, true, JSON.stringify(r));
+});
+
 test("verifyAuthProviders: the table names are unioned with auth.json", () => {
   const both = ["sarashina", "zai-coding-plan"];
   assert.equal(
@@ -466,6 +475,7 @@ test("collectAuthInputs ignores XDG and credential env vars", () => {
 const GLM = "zai-coding-plan/glm-5.3";
 const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const FREE_GLM = "opencode/glm-5.3-flash-free";
+const GO_MODELS = ["opencode-go/kimi-k2.7-code", "opencode-go/glm-5.3-flash"];
 
 function argvOf(over = {}) {
   const base = {
@@ -492,9 +502,13 @@ test("parseOffloadArgs: exposure", () => {
 });
 
 test("parseOffloadArgs: only sendsOut models, exactly once", () => {
-  for (const m of [GLM, SARASHINA_MODEL, FREE_GLM]) {
+  for (const m of [GLM, SARASHINA_MODEL, FREE_GLM, ...GO_MODELS]) {
     assert.equal(parseArgs(argvOf({ "--model": m })).ok, true, m);
   }
+  assert.equal(
+    parseArgs(argvOf({ "--model": "opencode-go/grok-4.7" })).ok,
+    false,
+  );
   const closed = parseArgs(
     argvOf({ "--exposure": "closed", "--model": SARASHINA_MODEL }),
   );

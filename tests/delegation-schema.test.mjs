@@ -182,6 +182,20 @@ test("sarashina model is kept as is, known, and not mixed with GLM", () => {
   assert.ok(KNOWN_MODELS.includes(model));
 });
 
+test("opencode-go models are kept as is, known, and shown verbatim", () => {
+  for (const model of [
+    "opencode-go/kimi-k2.7-code",
+    "opencode-go/glm-5.3-flash",
+  ]) {
+    assert.equal(normalizeModel("opencode", model), model);
+    assert.equal(displayModel(model), model);
+    assert.ok(KNOWN_MODELS.includes(model));
+    assert.doesNotMatch(displayModel(model), /^m-/);
+  }
+  assert.equal(DESTINATIONS["opencode-go-kimi"].provider, "opencode-go");
+  assert.equal(DESTINATIONS["opencode-go-flash"].provider, "opencode-go");
+});
+
 test("offloadAgentName: write picks the edit agent", () => {
   assert.equal(offloadAgentName(false), "worktree-read");
   assert.equal(offloadAgentName(true), "worktree-edit");
@@ -215,6 +229,8 @@ test("FREE_DESTINATIONS: sends out, opencode harness, model passes normalizeMode
 
 test("sendsOutModels: the sendsOut rows of both tables, sorted, no codex", () => {
   assert.deepEqual(sendsOutModels(), [
+    "opencode-go/glm-5.3-flash",
+    "opencode-go/kimi-k2.7-code",
     "opencode/deepseek-v4.1-flash-free",
     "opencode/glm-5.3-flash-free",
     "sarashina/sarashina3.2-mini-thinking",
@@ -225,6 +241,7 @@ test("sendsOutModels: the sendsOut rows of both tables, sorted, no codex", () =>
 test("allowedAuthProviders: the part before the first slash, sorted, unique", () => {
   assert.deepEqual(allowedAuthProviders(), [
     "opencode",
+    "opencode-go",
     "sarashina",
     "zai-coding-plan",
   ]);

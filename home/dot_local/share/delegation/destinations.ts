@@ -9,11 +9,13 @@ export type DestinationName =
   | "codex-terra"
   | "codex-luna-max"
   | "opencode"
-  | "sarashina";
+  | "sarashina"
+  | "opencode-go-kimi"
+  | "opencode-go-flash";
 export type Destination = {
   name: DestinationName;
   /** Which ai-usage window the destination draws on. */
-  provider: "codex" | "opencode" | "sarashina";
+  provider: "codex" | "opencode" | "sarashina" | "opencode-go";
   /** Records counted for the destination: every field given must equal. */
   match: { harness: string; model?: string; effort?: string };
   effortTrials?: readonly Effort[];
@@ -65,6 +67,8 @@ export function effortTrialDisplay(
 
 const GLM_MODEL = "zai-coding-plan/glm-5.3";
 const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
+const GO_KIMI_MODEL = "opencode-go/kimi-k2.7-code";
+const GO_FLASH_MODEL = "opencode-go/glm-5.3-flash";
 const FREE_DEEPSEEK_MODEL = "opencode/deepseek-v4.1-flash-free";
 const FREE_GLM_MODEL = "opencode/glm-5.3-flash-free";
 
@@ -118,6 +122,28 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     ),
     displayNote: "公開内容のみ",
     label: "sarashina",
+    sendsOut: true,
+  },
+  "opencode-go-kimi": {
+    name: "opencode-go-kimi",
+    provider: "opencode-go",
+    match: { harness: "opencode", model: GO_KIMI_MODEL },
+    display: offloadDisplay(
+      { label: "opencode-go kimi", match: { model: GO_KIMI_MODEL } },
+      false,
+    ),
+    label: "opencode-go kimi",
+    sendsOut: true,
+  },
+  "opencode-go-flash": {
+    name: "opencode-go-flash",
+    provider: "opencode-go",
+    match: { harness: "opencode", model: GO_FLASH_MODEL },
+    display: offloadDisplay(
+      { label: "opencode-go flash", match: { model: GO_FLASH_MODEL } },
+      false,
+    ),
+    label: "opencode-go flash",
     sendsOut: true,
   },
 };

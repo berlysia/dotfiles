@@ -5,6 +5,7 @@ import { isRecord } from "./lib.ts";
  * Providers whose key ai-usage reads from opencode's stored credentials.
  * delegation's offload check must accept every one of them (a test walks this
  * list), so a provider added here cannot silently become a refusal there.
+ * The Go entry is only checked for existence; its key is never used.
  */
 export const SARASHINA_INTEGRATION_ID = "sarashina";
 export const ZAI_INTEGRATION_ID = "zai-coding-plan";
@@ -12,6 +13,7 @@ export const OPENCODE_GO_INTEGRATION_ID = "opencode-go";
 export const OPENCODE_CREDENTIAL_PROVIDERS = [
   SARASHINA_INTEGRATION_ID,
   ZAI_INTEGRATION_ID,
+  OPENCODE_GO_INTEGRATION_ID,
 ] as const;
 
 export const CREDENTIAL_STORE_UNREADABLE =
