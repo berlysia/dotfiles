@@ -41,15 +41,15 @@
   "dependencies": {
     "@drawio/mcp": "1.10.0",
     "@playwright/mcp": "0.0.83",
-    "@upstash/context7-mcp": "4.4.3",
-    "chrome-devtools-mcp": "1.11.0",
-    "supergateway": "4.2.0"
+    "@upstash/context7-mcp": "4.4.4",
+    "chrome-devtools-mcp": "1.12.0",
+    "supergateway": "4.2.1"
   },
   "devDependencies": {
     "@mizchi/lsmcp": "0.10.0",
     "@types/node": "26.6.5",
-    "fallow": "3.34.1",
-    "oxfmt": "0.73.0",
+    "fallow": "3.36.0",
+    "oxfmt": "0.74.0",
     "oxlint": "1.89.0",
     "typescript": "7.0.2"
   },

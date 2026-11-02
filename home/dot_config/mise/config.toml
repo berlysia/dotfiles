@@ -27,21 +27,21 @@ deno = "2.9.8"
 direnv = "2.38.2"
 # Through mise, not Homebrew: the merge wrapper of the delivery policy runs with PATH fixed to
 # the mise shims and /usr/bin:/bin, so a Homebrew gh is invisible to it.
-gh = "2.102.0"
+gh = "2.103.2"
 fzf = "0.74.5" # Fuzzy finder - migrated from chezmoi external
 gitleaks = "8.30.1"
 node = "24.22.1"
 # Decouple npm from the copy bundled with node so it is pinned and updated on its own
 npm = "12.2.1"
-pnpm = "12.14.0"
+pnpm = "12.15.0"
 # Provides python3 on PATH ahead of /usr/bin (3.9). The security-guidance plugin needs 3.10+ and
 # falls back to the bare python3 when no python3.10-3.13 exists, so this replaces Homebrew's python.
-python = "3.15.0"
-uv = "0.13.4"
+python = "3.15.2"
+uv = "0.13.5"
 yarn = "4.18.1"
 
 # Security tools
-"github:AikidoSec/safe-chain" = "1.5.25"
+"github:AikidoSec/safe-chain" = "1.5.26"
 
 # Weekly downloads hover around aube's 1000/week threshold, so installs fail intermittently.
 # The package and its author are known, so the low-download gate is explicitly approved.
@@ -49,8 +49,8 @@ yarn = "4.18.1"
 # Follow Codex releases immediately, without the default seven-day delay.
 "npm:@openai/codex" = { version = "latest", minimum_release_age = "0s" }
 # Per-machine dev server proxy for agent-vm (docs/agent-vm.md, section 3 "VM でブラウザを使う"); it starts nothing until `portless run` is used.
-portless = "0.15.8"
-"github:k1LoW/mo" = "1.6.9"
+portless = "0.15.12"
+"github:k1LoW/mo" = "1.7.0"
 # registry の `deck` は Kong/decK に解決されるため repo 指定が必須
 "github:k1LoW/deck" = "1.24.4"
 "npm:wrangler" = "latest"
@@ -75,11 +75,11 @@ duckdb = "1.5.6"
 # GitHub Actions linter (replaces actionlint and zizmor). Shared config because the
 # claude-action-bootstrap skill relies on it in other repos; not in the mise registry, hence
 # github:. Renovate must not automerge it (renovate.json): a new version can add default rules.
-"github:jdx/jactionlint" = "2.2.0"
+"github:jdx/jactionlint" = "2.3.0"
 # Cyclomatic / cognitive complexity; not in the mise registry
-"github:moznion/cccc" = "1.8.3"
+"github:moznion/cccc" = "1.8.4"
 # rm-compatible trash CLI; not in the mise registry
-"github:babarot/gomi" = "1.6.5"
+"github:babarot/gomi" = "1.10.0"
 # Session archive with MCP search (claude-recall). Every release was under a week old when it was
 # added, so minimum_release_age hid them all; pinning an exact version, which the gate does not
 # filter, was a deliberate choice to take it anyway. Keep the table form: the plugin external in
