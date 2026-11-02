@@ -98,15 +98,7 @@ async function fetchExternal(
     let stdout: string;
     try {
       const result = await $.process.run(
-        [
-          "ai-usage",
-          "codex",
-          "opencode",
-          "cursor",
-          "--summary",
-          "--timeout",
-          "8",
-        ],
+        ["ai-usage", "codex", "zai", "cursor", "--summary", "--timeout", "8"],
         { timeoutMs: 60_000 },
       );
       stdout = result.stdout;

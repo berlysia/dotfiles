@@ -28,7 +28,7 @@ const localReset = new Date(RESET)
 test("uses a readable name and floors the percent", () => {
   const out = formatHuman([
     {
-      provider: "opencode",
+      provider: "zai",
       ok: true,
       data: {},
       summary: summary(window(99.96, RESET), window(2)),
@@ -82,17 +82,53 @@ test("exhausted, windowless, unmetered and failed rows say so", () => {
   ]);
 });
 
-test("--human prints text and keeps the failure exit code", () => {
+function runCli(args) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ai-usage-human-")));
   try {
-    const run = spawnSync("bun", ["run", main, "opencode-go", "--human"], {
+    return spawnSync("bun", ["run", main, ...args], {
       encoding: "utf8",
       env: { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: home },
     });
-    assert.equal(run.status, 1);
-    assert.match(run.stdout, /^OpenCode Go \(estimated\) {2}failed: /);
-    assert.equal(run.stderr, "");
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("the default output is text and keeps the failure exit code", () => {
+  const run = runCli(["opencode-go"]);
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /^OpenCode Go \(estimated\) {2}failed: /);
+  assert.equal(run.stderr, "");
+});
+
+test("--json keeps the failure on stderr with exit code 1", () => {
+  const run = runCli(["opencode-go", "--json"]);
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, "");
+  assert.match(run.stderr, /^ai-usage: opencode-go: /);
+});
+
+test("--summary stays JSON and keys the Z.ai provider as zai", () => {
+  const run = runCli(["zai", "--summary"]);
+  assert.equal(run.status, 1);
+  const out = JSON.parse(run.stdout);
+  assert.deepEqual(Object.keys(out.providers), ["zai"]);
+  assert.equal(out.providers.zai.ok, false);
+});
+
+test("--json with several providers prints the envelope", () => {
+  const run = runCli(["zai", "opencode-go", "--json"]);
+  assert.equal(run.status, 1);
+  assert.deepEqual(Object.keys(JSON.parse(run.stdout).providers), [
+    "zai",
+    "opencode-go",
+  ]);
+});
+
+test("the removed names exit with 2", () => {
+  for (const args of [["opencode"], ["--human"]]) {
+    const run = runCli(args);
+    assert.equal(run.status, 2, args.join(" "));
+    assert.match(run.stderr, /unknown argument/);
   }
 });

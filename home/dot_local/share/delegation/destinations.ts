@@ -8,14 +8,14 @@ import type { Effort } from "./schema.ts";
 export type DestinationName =
   | "codex-terra"
   | "codex-luna-max"
-  | "opencode"
-  | "sarashina"
+  | "zai-glm"
+  | "sarashina-mini"
   | "opencode-go-kimi"
   | "opencode-go-flash";
 export type Destination = {
   name: DestinationName;
   /** Which ai-usage window the destination draws on. */
-  provider: "codex" | "opencode" | "sarashina" | "opencode-go";
+  provider: "codex" | "zai" | "sarashina" | "opencode-go";
   /** Records counted for the destination: every field given must equal. */
   match: { harness: string; model?: string; effort?: string };
   effortTrials?: readonly Effort[];
@@ -93,9 +93,9 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "codex Luna max",
     sendsOut: false,
   },
-  opencode: {
-    name: "opencode",
-    provider: "opencode",
+  "zai-glm": {
+    name: "zai-glm",
+    provider: "zai",
     // Pinned to GLM so Sarashina's records (same harness) do not count here.
     match: { harness: "opencode", model: GLM_MODEL },
     display: offloadDisplay(
@@ -105,8 +105,8 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "z.ai",
     sendsOut: true,
   },
-  sarashina: {
-    name: "sarashina",
+  "sarashina-mini": {
+    name: "sarashina-mini",
     provider: "sarashina",
     match: {
       harness: "opencode",

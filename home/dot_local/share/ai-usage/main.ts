@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Unified usage CLI for Claude / Codex / Cursor / OpenCode (Z.ai Coding Plan) / OpenCode Go (estimated) / Sarashina.
+ * Unified usage CLI for Claude / Codex / Cursor / Z.ai (Coding Plan) / OpenCode Go (estimated) / Sarashina.
  *
- *   ai-usage                 fetch every provider (partial failures OK)
- *   ai-usage claude|codex|cursor|opencode|opencode-go|sarashina
+ *   ai-usage                 fetch every provider as readable text (partial failures OK)
+ *   ai-usage claude|codex|cursor|zai|opencode-go|sarashina
  *   claude-usage|codex-usage|…  thin wrappers that pin the provider
  */
 
@@ -13,26 +13,26 @@ import { fetchClaudeUsage } from "./providers/claude.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
 import { fetchCursorUsage } from "./providers/cursor.ts";
 import { fetchOpencodeGoUsage } from "./providers/opencode-go.ts";
-import { fetchOpencodeUsage } from "./providers/opencode.ts";
 import {
   fetchSarashinaUsage,
   SARASHINA_MODELS_URL,
 } from "./providers/sarashina.ts";
+import { fetchZaiUsage } from "./providers/zai.ts";
 import {
   type ProviderSummary,
   summarizeClaude,
   summarizeCodex,
   summarizeCursor,
-  summarizeOpencode,
   summarizeOpencodeGo,
   summarizeSarashina,
+  summarizeZai,
 } from "./summary.ts";
 
 export const PROVIDERS = [
   "claude",
   "codex",
   "cursor",
-  "opencode",
+  "zai",
   "opencode-go",
   "sarashina",
 ] as const;
@@ -41,7 +41,7 @@ export type ProviderId = (typeof PROVIDERS)[number];
 type CliOptions = FetchOpts & {
   help: boolean;
   summary: boolean;
-  human: boolean;
+  json: boolean;
   providers: ProviderId[] | "all";
 };
 
@@ -52,7 +52,7 @@ const FETCHERS: Record<
   claude: fetchClaudeUsage,
   codex: fetchCodexUsage,
   cursor: fetchCursorUsage,
-  opencode: fetchOpencodeUsage,
+  zai: fetchZaiUsage,
   "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
 };
@@ -64,7 +64,7 @@ const SUMMARIZERS: Record<
   claude: summarizeClaude,
   codex: summarizeCodex,
   cursor: summarizeCursor,
-  opencode: summarizeOpencode,
+  zai: summarizeZai,
   "opencode-go": summarizeOpencodeGo,
   sarashina: summarizeSarashina,
 };
@@ -72,32 +72,33 @@ const SUMMARIZERS: Record<
 function printHelp(): void {
   process.stdout.write(`Usage: ai-usage [provider...] [options]
 
-Fetch account usage JSON for Claude, Codex, Cursor, OpenCode, OpenCode Go, and/or Sarashina.
+Fetch account usage for Claude, Codex, Cursor, Z.ai, OpenCode Go, and/or Sarashina.
+By default, prints one readable line per provider.
 
 Providers (default: all):
   claude     Anthropic OAuth /usage (5h + weekly)
   codex      Codex app-server account/rateLimits/read
   cursor     Cursor DashboardService period usage
-  opencode   Z.ai Coding Plan quota (via OpenCode auth)
+  zai        Z.ai Coding Plan quota (via OpenCode auth)
   opencode-go  OpenCode Go (ESTIMATED from local opencode.db token counts: 5h $12,
              weekly $30, monthly $60; other machines and Console use are not seen)
   sarashina  Reachability of api.sarashina.ai (key stored by opencode auth login); no
              usage API exists, and the chat RPM is not observed
 
 Options:
-  --summary            Same shape for every provider (see below)
-  --human              One readable line per provider instead of JSON
-  --details            Codex: also token activity; OpenCode: also 24h model/tool
+  --json               JSON instead of text (payload for one provider, envelope for several)
+  --summary            JSON in the same shape for every provider (see below)
+  --details            JSON only. Codex: also token activity; Z.ai: also 24h model/tool
   --timeout <seconds>  Per-request timeout (default: 20)
-  --verbose            Codex: keep app-server stderr
+  --verbose            JSON only. Codex: keep app-server stderr
   --auth-file <path>   Override credentials path for the selected provider
   -h, --help           Show this help
 
-When one provider is selected, stdout is that provider's payload.
-When several (or all) are selected, stdout is:
+With --json, when one provider is selected, stdout is that provider's payload.
+With --json, when several (or all) are selected, stdout is:
   { "fetchedAt", "providers": { "<id>": { "ok": true, "data": ... }
                               | { "ok": false, "error": "..." } } }
-With --summary, stdout always uses that envelope (even for one provider),
+With --summary (JSON), stdout always uses that envelope (even for one provider),
 and each successful entry is
   { "ok": true,
     "fiveHour": { "usedPercent", "resetsAt" } | null,
@@ -107,9 +108,10 @@ Cursor has neither window, so both are null. Sarashina has neither window
 either; it adds "unmetered": true when /v1/models lists the model (or answers
 429, which also sets exhausted). Without a stored sarashina key it is ok with no
 windows and no "unmetered".
-OpenCode Go is estimated; its month ($60) is only in the payload without --summary and
+OpenCode Go is estimated; its month ($60) is only in the --json payload and
 sets "exhausted" in the summary. Without an active opencode-go credential it fails
 (not configured) rather than reporting 0%.
+Failures are written on the provider's line in text and on stderr in JSON.
 Exit 0 if every selected provider succeeds; 1 if any fail; 2 on bad args.
 `);
 }
@@ -125,7 +127,7 @@ function parseArgs(argv: string[]): CliOptions {
     details: false,
     help: false,
     summary: false,
-    human: false,
+    json: false,
     providers: "all",
   };
   const selected: ProviderId[] = [];
@@ -140,8 +142,8 @@ function parseArgs(argv: string[]): CliOptions {
       opts.details = true;
     } else if (arg === "--summary") {
       opts.summary = true;
-    } else if (arg === "--human") {
-      opts.human = true;
+    } else if (arg === "--json") {
+      opts.json = true;
     } else if (arg === "--verbose") {
       opts.verbose = true;
     } else if (arg === "--auth-file") {
@@ -227,7 +229,7 @@ async function main(): Promise<void> {
 
   const results = await Promise.all(ids.map((id) => fetchOne(id, fetchOpts)));
 
-  if (opts.human) {
+  if (!opts.summary && !opts.json) {
     process.stdout.write(
       formatHuman(
         results.map((result) =>

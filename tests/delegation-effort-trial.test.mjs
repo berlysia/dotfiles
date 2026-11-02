@@ -26,8 +26,8 @@ describe("destination effort trials", () => {
       "high",
     ]);
     assert.deepEqual(DESTINATIONS["codex-terra"].effortTrials, ["medium"]);
-    assert.equal(DESTINATIONS.opencode.effortTrials, undefined);
-    assert.equal(DESTINATIONS.sarashina.effortTrials, undefined);
+    assert.equal(DESTINATIONS["zai-glm"].effortTrials, undefined);
+    assert.equal(DESTINATIONS["sarashina-mini"].effortTrials, undefined);
 
     for (const destination of Object.values(DESTINATIONS)) {
       if (destination.effortTrials === undefined) continue;
@@ -178,8 +178,9 @@ function routeOut({
     paces: {
       claude: pace({ weeklyLag: 0 }),
       codex: pace({ weeklyLag: 20 }),
-      opencode: pace({ weeklyLag: -20 }),
+      zai: pace({ weeklyLag: -20 }),
       sarashina: pace({ weeklyLag: -30 }),
+      "opencode-go": pace({ weeklyLag: -40 }),
       ...paces,
     },
     claudeAheadBy: null,
@@ -369,7 +370,7 @@ describe("route effort trials", () => {
       paces: {
         claude: unknown,
         codex: unknown,
-        opencode: unknown,
+        zai: unknown,
         sarashina: unknown,
       },
     });
@@ -379,7 +380,7 @@ describe("route effort trials", () => {
       paces: {
         claude: unknown,
         codex: unknown,
-        opencode: pace({ weeklyLag: 20 }),
+        zai: pace({ weeklyLag: 20 }),
         sarashina: unknown,
       },
       exposure: "external-ok",
@@ -395,7 +396,7 @@ describe("route effort trials", () => {
           fiveHourResetsAt: new Date(NOW.getTime() + 60_000).toISOString(),
         }),
         codex: unknown,
-        opencode: unknown,
+        zai: unknown,
         sarashina: unknown,
       },
     });

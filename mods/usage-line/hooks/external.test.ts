@@ -18,7 +18,7 @@ function summary() {
         weekly: window(21),
         exhausted: false,
       },
-      opencode: {
+      zai: {
         ok: true,
         fiveHour: window(0),
         weekly: window(2),
@@ -45,7 +45,7 @@ function file() {
         weekly: window(21),
         refused: false,
       },
-      opencode: {
+      zai: {
         ok: true,
         fiveHour: window(0),
         weekly: window(2),

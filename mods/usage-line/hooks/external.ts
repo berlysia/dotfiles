@@ -15,12 +15,12 @@ export type ExternalFile = {
   v: 1;
   /** When the mod wrote it, not ai-usage's own `fetchedAt`: one clock decides staleness. */
   fetchedAt: number;
-  providers: Partial<Record<"codex" | "opencode" | "cursor", ExternalProvider>>;
+  providers: Partial<Record<"codex" | "zai" | "cursor", ExternalProvider>>;
 };
 
 // A fixed list, not Object.keys: a key in the file never becomes a label.
-const PROVIDERS = ["codex", "opencode", "cursor"] as const;
-const LABELS = { codex: "cx", opencode: "zai", cursor: "cu" };
+const PROVIDERS = ["codex", "zai", "cursor"] as const;
+const LABELS = { codex: "cx", zai: "zai", cursor: "cu" };
 const MAX_STDOUT_BYTES = 64 * 1024;
 const FETCH_INTERVAL_MS = 300_000;
 // Five failed fetches in a row: past this the numbers are not shown as current.

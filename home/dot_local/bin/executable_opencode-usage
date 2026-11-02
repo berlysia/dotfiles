@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# opencode-usage: thin wrapper around ai-usage opencode.
-exec "$(dirname "$0")/ai-usage" opencode "$@"

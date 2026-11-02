@@ -446,7 +446,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
       const usageBin = seedRouteUsage(sb, {
         claude: routeUsageEntry(10),
         codex: routeUsageEntry(0),
-        opencode: routeUsageEntry(4),
+        zai: routeUsageEntry(4),
       });
       const env = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };
       const codex = await sb.run(
@@ -482,7 +482,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
           "--exclude",
           "codex",
           "--exclude",
-          "opencode",
+          "zai",
         ],
         env,
       );
@@ -1352,7 +1352,7 @@ describe("delegation cli: model from the agent definition", () => {
               },
               exhausted: false,
             },
-            opencode: {
+            zai: {
               ok: true,
               fiveHour: {
                 usedPercent: 10,
@@ -1414,7 +1414,7 @@ describe("delegation cli: model from the agent definition", () => {
         const usageBin = seedRouteUsage(sb, {
           claude: routeUsageEntry(90),
           codex: routeUsageEntry(0, { exhausted: true }),
-          opencode: routeUsageEntry(0, { exhausted: true }),
+          zai: routeUsageEntry(0, { exhausted: true }),
           "opencode-go": routeUsageEntry(2),
         });
         const env = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };

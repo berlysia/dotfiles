@@ -12,13 +12,13 @@ export type PaceState = "under" | "ahead" | "exhausted" | "unknown";
 export type ProviderName =
   | "claude"
   | "codex"
-  | "opencode"
+  | "zai"
   | "sarashina"
   | "opencode-go";
 export const PROVIDERS: readonly ProviderName[] = [
   "claude",
   "codex",
-  "opencode",
+  "zai",
   "sarashina",
   "opencode-go",
 ];
@@ -297,7 +297,7 @@ export function parseUsageSummary(
   const out: Record<ProviderName, ProviderUsage | null> = {
     claude: null,
     codex: null,
-    opencode: null,
+    zai: null,
     sarashina: null,
     "opencode-go": null,
   };

@@ -1,4 +1,4 @@
-/** Plain-text view of the usage for a person at a terminal (`--human`). */
+/** Plain-text view of the usage for a person at a terminal (the default output). */
 
 import { isRecord } from "./lib.ts";
 import type { ProviderSummary, UsageWindow } from "./summary.ts";
@@ -7,7 +7,7 @@ const NAMES: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   cursor: "Cursor",
-  opencode: "Z.ai",
+  zai: "Z.ai",
   "opencode-go": "OpenCode Go (estimated)",
   sarashina: "Sarashina",
 };

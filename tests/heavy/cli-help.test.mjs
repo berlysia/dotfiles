@@ -81,7 +81,7 @@ const ROWS = [
   { key: "git-worktree-create", expect: "git-worktree-create" },
   { key: "git-worktree-deps", expect: "git-worktree-deps" },
   { key: "hook-timing", expect: "hook-timing" },
-  { key: "opencode-usage", ...AI_USAGE },
+  { key: "zai-usage", ...AI_USAGE },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
   { key: "workflow-band-preview", expect: "workflow-band-preview" },

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ai-usage: Claude / Codex / Cursor / OpenCode account usage as JSON.
+# ai-usage: account usage across providers; readable text, or JSON with --json / --summary.
 # Deployed by chezmoi at ~/.local/bin/ai-usage; logic lives at
 # ~/.local/share/ai-usage/main.ts.
 exec bun run --silent "${HOME}/.local/share/ai-usage/main.ts" "$@"

@@ -61,10 +61,10 @@ const SARASHINA_SIZE = "S";
 const SONNET_DISPLAY = 'sonnet (Agent の model: "sonnet")';
 // Go publishes no usage API; its windows are estimated from local token counts.
 const GO_WINDOW_LABEL = "opencode-go(推定)";
-// The "opencode" provider's quota is the Z.ai Coding Plan; opencode is only the
-// client. `--exclude` and the ledger keep the id.
+// The "zai" provider's quota is the Z.ai Coding Plan, which opencode only uses
+// as a client. `--exclude zai` drops the provider; `--exclude zai-glm` one destination.
 function providerLabel(provider: ProviderName): string {
-  return provider === "opencode" ? "z.ai" : provider;
+  return provider === "zai" ? "z.ai" : provider;
 }
 // Behind every existing row at any size: on equal lag the existing first
 // candidate stays first (rankLagCandidates breaks ties by this order).
@@ -145,12 +145,25 @@ function externalOrder(
   usable: Usable = anyUsable,
 ): Destination[] {
   const names: DestinationName[] = OPENCODE_FIRST.has(kind)
-    ? ["opencode", "codex-luna-max", "codex-terra", "sarashina", ...GO_ORDER]
-    : ["codex-luna-max", "codex-terra", "opencode", "sarashina", ...GO_ORDER];
+    ? [
+        "zai-glm",
+        "codex-luna-max",
+        "codex-terra",
+        "sarashina-mini",
+        ...GO_ORDER,
+      ]
+    : [
+        "codex-luna-max",
+        "codex-terra",
+        "zai-glm",
+        "sarashina-mini",
+        ...GO_ORDER,
+      ];
   return names
     .map((n) => DESTINATIONS[n])
     .filter(
-      (d) => usable(d) && (d.name !== "sarashina" || size === SARASHINA_SIZE),
+      (d) =>
+        usable(d) && (d.name !== "sarashina-mini" || size === SARASHINA_SIZE),
     );
 }
 
@@ -164,7 +177,7 @@ function sarashinaGate(isPublicRepo: () => boolean) {
   return {
     /** Only Sarashina is checked; every other destination passes. */
     allows(dest: Destination): boolean {
-      if (dest.name !== "sarashina") return true;
+      if (dest.name !== "sarashina-mini") return true;
       answer ??= isPublicRepo();
       if (!answer) refused = true;
       return answer;
@@ -460,10 +473,10 @@ function ruleTwo(
 
   let remaining = candidates;
   let ranked = rankLagCandidates(remaining, ordered);
-  while (ranked[0]?.destination === "sarashina") {
-    if (gate.allows(DESTINATIONS.sarashina)) break;
+  while (ranked[0]?.destination === "sarashina-mini") {
+    if (gate.allows(DESTINATIONS["sarashina-mini"])) break;
     remaining = remaining.filter(
-      (candidate) => candidate.destination !== "sarashina",
+      (candidate) => candidate.destination !== "sarashina-mini",
     );
     ranked = rankLagCandidates(remaining, ordered);
   }
@@ -749,11 +762,11 @@ function failureLine(
     if (next === undefined) break;
     if (next.destination === "sonnet") break;
     if (
-      next.destination === "sarashina" &&
-      !gate.allows(DESTINATIONS.sarashina)
+      next.destination === "sarashina-mini" &&
+      !gate.allows(DESTINATIONS["sarashina-mini"])
     ) {
       remaining = remaining.filter(
-        (candidate) => candidate.destination !== "sarashina",
+        (candidate) => candidate.destination !== "sarashina-mini",
       );
       continue;
     }
@@ -843,7 +856,7 @@ export function buildRoute(input: RouteInput): string[] {
   // After the last rule that can ask, so the line reflects every refusal.
   if (gate.refused) {
     out.push(
-      `保留: ${DESTINATIONS.sarashina.display} ${SARASHINA_PRIVATE_REASON}`,
+      `保留: ${DESTINATIONS["sarashina-mini"].display} ${SARASHINA_PRIVATE_REASON}`,
     );
   }
   out.push(...candidateLines);
@@ -864,7 +877,7 @@ export function buildRoute(input: RouteInput): string[] {
   // a stale deployment from a provider outage.
   if (input.usageMissing) {
     out.push(
-      "  窓の注意: ai-usage を起動できない、または結果を読めない。ai-usage claude codex opencode --summary を手で確かめる",
+      "  窓の注意: ai-usage を起動できない、または結果を読めない。ai-usage claude codex zai --summary を手で確かめる",
     );
   }
   if (input.windowMinsMissing) {
