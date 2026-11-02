@@ -70,7 +70,7 @@ apm = "0.35.0"
 yq = "4.54.1"
 shfmt = "3.14.1"
 hyperfine = "2.0.0"
-duckdb = "1.5.6"
+duckdb = "2.0.0"
 "github:boyter/scc" = "4.1.0"
 # GitHub Actions linter (replaces actionlint and zizmor). Shared config because the
 # claude-action-bootstrap skill relies on it in other repos; not in the mise registry, hence
