@@ -757,6 +757,16 @@ test("PROVIDER_HOSTS: opencode may reach opencode.ai and models.opencode.ai only
   );
 });
 
+test("PROVIDER_HOSTS: opencode-go may reach opencode.ai only", () => {
+  const model = "opencode-go/glm-5.3-flash";
+  assert.deepEqual(judgeProxyHosts(["opencode.ai:443"], model, []), []);
+  assert.equal(judgeProxyHosts(["example.com:443"], model, []).length, 1);
+  assert.equal(
+    judgeProxyHosts(["models.opencode.ai:443"], model, []).length,
+    1,
+  );
+});
+
 test("sent bodies: leak fails, positive control needed, empty/truncated/compressed fail", () => {
   const leak = [["env", "CANARY-env"]];
   const must = [["README.md", "CANARY-readme"]];
