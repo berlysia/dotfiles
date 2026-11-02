@@ -102,7 +102,7 @@ function percent(window: ExternalWindow | null): string {
   return window === null ? "-" : String(Math.floor(Math.min(100, window.used)));
 }
 
-/** The line's tail (`cx 4/21 oc 0/2 cu 15`), or null when there is nothing current to show. */
+/** The line's tail (`cx ✗/21 oc 0/2 cu 15`), or null when there is nothing current to show. */
 export function formatExternal(value: unknown, now: number): string | null {
   if (
     !record(value) ||
@@ -125,11 +125,12 @@ export function formatExternal(value: unknown, now: number): string | null {
     }
     const fiveHour = activeWindow(provider.fiveHour, now);
     const weekly = activeWindow(provider.weekly, now);
-    if (
-      provider.refused === true ||
-      [fiveHour, weekly].some((w) => w !== null && w.used >= 100)
-    ) {
+    if (provider.refused === true || (weekly !== null && weekly.used >= 100)) {
       segments.push(`${label} ✗`);
+    } else if (fiveHour !== null && fiveHour.used >= 100) {
+      // Only the short window is spent: waiting brings it back, so what the
+      // longer window has left is still worth showing.
+      segments.push(`${label} ✗/${percent(weekly)}`);
     } else if (name === "cursor") {
       // Cursor has one weekly window only, so one number.
       if (weekly !== null) segments.push(`${label} ${percent(weekly)}`);

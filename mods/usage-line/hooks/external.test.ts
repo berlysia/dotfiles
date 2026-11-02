@@ -168,6 +168,19 @@ test("fixed order, failure priority, refusal and reset expiration", async () => 
     ),
   ).toBe("cu ✗");
 });
+test("a spent five-hour window still shows what the week has left", async () => {
+  const data = file();
+  data.providers.codex.fiveHour.used = 100;
+  expect(formatExternal(data, NOW)).toBe("cx ✗/21 oc 0/2 cu 15");
+  data.providers.codex.weekly.used = 100;
+  expect(formatExternal(data, NOW)).toBe("cx ✗ oc 0/2 cu 15");
+  data.providers.codex.weekly.used = 21;
+  data.providers.codex.refused = true;
+  expect(formatExternal(data, NOW)).toBe("cx ✗ oc 0/2 cu 15");
+  data.providers.codex.refused = false;
+  data.providers.codex.weekly.resetsAt = NOW;
+  expect(formatExternal(data, NOW)).toBe("cx ✗/- oc 0/2 cu 15");
+});
 test("floors percentages, handles missing windows and rejects unsafe values", async () => {
   const base = file();
   for (const [used, expected] of [
@@ -185,7 +198,7 @@ test("floors percentages, handles missing windows and rejects unsafe values", as
       },
     };
     const out = formatExternal(data, NOW);
-    expect(out).toBe(expected === "✗" ? "cx ✗" : `cx ${expected}/21`);
+    expect(out).toBe(expected === "✗" ? "cx ✗/21" : `cx ${expected}/21`);
     expect(/^[a-z ?✗/0-9-]*$/.test(out ?? "")).toBe(true);
     expect(
       [...(out ?? "")].some(
