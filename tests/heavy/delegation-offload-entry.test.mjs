@@ -87,18 +87,32 @@ function world(o = {}) {
     return text;
   };
   const text = w.writeExe(o.script ?? {});
+  const verifiedAt = new Date().toISOString();
+  const models = o.record?.models ?? [GLM, SAR, FREE];
   w.record = {
-    v: 1,
-    verifiedAt: new Date().toISOString(),
+    v: 2,
     realpath: w.exe,
     executableSha256: sha(text),
     targets: [],
     version: "2.2.0",
     configSha256: sha("{}\n"),
-    authProviders: [],
-    models: [GLM, SAR, FREE],
-    ...(o.record ?? {}),
+    rows: models.map((model) => ({ model, verifiedAt })),
+    ...Object.fromEntries(
+      Object.entries(o.record ?? {}).filter(([k]) => k !== "models"),
+    ),
   };
+  // Rows are usable only while their provider is stored (free models need none).
+  writeFileSync(
+    join(w.authDir, "auth.json"),
+    JSON.stringify(
+      Object.fromEntries(
+        (o.stored ?? ["zai-coding-plan", "sarashina", "opencode-go"]).map(
+          (p) => [p, { key: "fixture" }],
+        ),
+      ),
+    ),
+    { mode: 0o600 },
+  );
   w.writeRecord = (r = w.record) =>
     writeFileSync(w.recordPath, typeof r === "string" ? r : JSON.stringify(r));
   if (o.record !== null) w.writeRecord();
@@ -383,15 +397,26 @@ describe("delegation offload (process)", { concurrency: true }, () => {
       assert.equal(launched(w), true);
     }));
 
-  it("stored credentials: matching set passes, empty record fails, foreign id names itself", () =>
-    withWorld({ record: { authProviders: ["sarashina"] } }, async (w) => {
+  it("stored credentials: a row needs its provider stored, a new provider voids nothing, a foreign id names itself", () =>
+    withWorld({ stored: [], record: { models: [GLM, SAR] } }, async (w) => {
+      // nothing stored: no row is usable
+      const none = await run(w, baseArgs(w));
+      assert.equal(none.code, 1);
+      assert.match(none.stderr, /recovery: .*opencode-containment/);
+      // only sarashina stored: its row works, GLM's does not
       writeDb(w, ["sarashina"]);
+      const sar = await run(
+        w,
+        baseArgs(w).map((a) => (a === GLM ? SAR : a)),
+      );
+      assert.equal(sar.code, 0, everything(sar));
+      const glm = await run(w, baseArgs(w));
+      assert.equal(glm.code, 1);
+      // z.ai joins the set: both rows usable
+      rmSync(join(w.authDir, "opencode.db"));
+      writeDb(w, ["sarashina", "zai-coding-plan"]);
       const ok = await run(w, baseArgs(w));
       assert.equal(ok.code, 0, everything(ok));
-      w.writeRecord({ ...w.record, authProviders: [] });
-      const r = await run(w, baseArgs(w));
-      assert.equal(r.code, 1);
-      assert.match(r.stderr, /recovery: .*opencode-containment/);
       rmSync(join(w.authDir, "opencode.db"));
       writeDb(w, ["mcp-github"]);
       const foreign = await run(w, baseArgs(w));
@@ -401,6 +426,7 @@ describe("delegation offload (process)", { concurrency: true }, () => {
 
   it("loose database mode and symlinked auth.json are refused; the record stays", () =>
     withWorld({}, async (w) => {
+      rmSync(join(w.authDir, "auth.json"));
       const db = writeDb(w, [], 0o644);
       const r = await run(w, baseArgs(w));
       assert.equal(r.code, 1);
@@ -480,9 +506,9 @@ describe("delegation offload (process)", { concurrency: true }, () => {
       }
     }));
 
-  it("record problems keep the record: broken JSON and v=2", () =>
+  it("record problems keep the record: broken JSON and a v=1 record", () =>
     withWorld({}, async (w) => {
-      for (const text of ["{", JSON.stringify({ ...w.record, v: 2 })]) {
+      for (const text of ["{", JSON.stringify({ ...w.record, v: 1 })]) {
         w.writeRecord(text);
         const r = await run(w, baseArgs(w));
         assert.equal(r.code, 1);

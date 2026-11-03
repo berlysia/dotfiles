@@ -49,18 +49,29 @@ import { ensureOwnedDir, resolveDataDir } from "./store.ts";
 
 export type Env = Record<string, string | undefined>;
 
-/** What `verified.json` holds. Written by the verification script. */
-export type VerifiedRecord = {
-  v: 1;
-  verifiedAt: string;
+/**
+ * The part of `verified.json` shared by every model: what was checked
+ * (opencode itself and its config). A change in any of it voids every row.
+ */
+export type RecordBase = {
   realpath: string;
   executableSha256: string;
   targets: { path: string; sha256: string }[];
   version: string;
   configSha256: string;
-  /** Names from auth.json and the credential table, sorted, unique. */
-  authProviders: string[];
-  models: string[];
+};
+
+/** One model the verification script confirmed, and when. */
+export type VerifiedRow = { model: string; verifiedAt: string };
+
+/**
+ * What `verified.json` holds. Written by the verification script. The
+ * authenticated providers are not part of the base: logging in or out of one
+ * provider must not void the rows of the others (see `usableRows`).
+ */
+export type VerifiedRecord = RecordBase & {
+  v: 2;
+  rows: VerifiedRow[];
 };
 
 export type RecordState =
@@ -360,15 +371,14 @@ const KEY_REISSUE_NOTE =
   "緩いモードの間に鍵が他の利用者に読めた可能性がある。必要なら鍵を発行し直す";
 
 /**
- * Compare the stored credentials with the record's `authProviders`.
+ * Check the stored credentials and return the provider names they hold.
  * Returns ok only when the files are private, the directory is not writable
- * by others, and the name set equals the record and lies inside the
- * allowed providers.
+ * by others, and every name lies inside the allowed providers. Which rows
+ * those names make usable is decided by `usableRows`.
  */
 export function verifyAuthProviders(
   inputs: AuthInputs,
-  record: Pick<VerifiedRecord, "authProviders">,
-): { ok: true } | VerifyFailure {
+): { ok: true; providers: string[] } | VerifyFailure {
   const { authFiles, authDir, authFile, authDb } = inputs;
 
   const modeRecovery: string[] = [];
@@ -458,17 +468,7 @@ export function verifyAuthProviders(
     };
   }
 
-  const recorded = record.authProviders;
-  const same =
-    recorded.length === now.length && recorded.every((p, i) => p === now[i]);
-  if (!same) {
-    return {
-      ok: false,
-      reason: "保存済みの認証が記録の authProviders と違う",
-      recovery: [VERIFY_RECOVERY],
-    };
-  }
-  return { ok: true };
+  return { ok: true, providers: now };
 }
 
 // ---- arguments ------------------------------------------------------------
@@ -1266,10 +1266,6 @@ export function offloadLogPath(env: Env): string {
   return join(offloadDirPath(env), "offload.log");
 }
 
-function isStringArray(v: unknown): v is string[] {
-  return Array.isArray(v) && v.every((x) => typeof x === "string");
-}
-
 /** Parse verified.json bytes; a broken record is reported, never repaired. */
 export function parseVerifiedRecord(bytes: Buffer): RecordState {
   const rawSha256 = createHash("sha256").update(bytes).digest("hex");
@@ -1285,17 +1281,11 @@ export function parseVerifiedRecord(bytes: Buffer): RecordState {
   const o = value as Record<string, unknown>;
   if (typeof o.v !== "number")
     return { kind: "broken", reason: "v が数でない" };
-  if (o.v !== 1) return { kind: "version", v: o.v };
+  if (o.v !== 2) return { kind: "version", v: o.v };
   const broken = (field: string): RecordState => ({
     kind: "broken",
     reason: `${field} が欠けているか型が違う`,
   });
-  if (
-    typeof o.verifiedAt !== "string" ||
-    Number.isNaN(Date.parse(o.verifiedAt))
-  ) {
-    return broken("verifiedAt");
-  }
   if (typeof o.realpath !== "string" || !isAbsolute(o.realpath)) {
     return broken("realpath");
   }
@@ -1327,36 +1317,40 @@ export function parseVerifiedRecord(bytes: Buffer): RecordState {
   if (typeof o.configSha256 !== "string" || !HEX64.test(o.configSha256)) {
     return broken("configSha256");
   }
-  if (!isStringArray(o.authProviders)) return broken("authProviders");
-  const providers = o.authProviders;
-  for (let i = 1; i < providers.length; i++) {
-    if ((providers[i - 1] as string) >= (providers[i] as string)) {
-      return {
-        kind: "broken",
-        reason: "authProviders が昇順でないか重複している",
-      };
+  if (!Array.isArray(o.rows) || o.rows.length === 0) return broken("rows");
+  const rows: VerifiedRow[] = [];
+  for (const r of o.rows as unknown[]) {
+    const rr = r as Record<string, unknown> | null;
+    if (
+      typeof rr !== "object" ||
+      rr === null ||
+      typeof rr.model !== "string" ||
+      rr.model === "" ||
+      typeof rr.verifiedAt !== "string" ||
+      Number.isNaN(Date.parse(rr.verifiedAt)) ||
+      rows.some((x) => x.model === rr.model)
+    ) {
+      return broken("rows");
     }
+    rows.push({ model: rr.model, verifiedAt: rr.verifiedAt });
   }
-  if (!isStringArray(o.models) || o.models.length === 0)
-    return broken("models");
   return {
     kind: "ok",
     rawSha256,
     record: {
-      v: 1,
-      verifiedAt: o.verifiedAt,
+      v: 2,
       realpath: o.realpath,
       executableSha256: o.executableSha256,
       targets,
       version: o.version,
       configSha256: o.configSha256,
-      authProviders: providers,
-      models: o.models,
+      rows,
     },
   };
 }
 
-function readRecordState(env: Env): RecordState {
+/** Read and parse verified.json without judging it. */
+export function readRecordState(env: Env): RecordState {
   const dir = offloadDirPath(env);
   try {
     const dst = lstatSync(dir);
@@ -1633,19 +1627,79 @@ export function verifyOffload(inputs: OffloadInputs): VerifyResult {
       `記録に無い opencode の設定がある: ${inputs.foundConfigPaths.join(", ")}`,
     );
   }
-  const auth = verifyAuthProviders(inputs, record);
+  const auth = verifyAuthProviders(inputs);
   if (!auth.ok) return refuse(auth.reason, auth.recovery);
-  return { ok: true, models: [...record.models] };
+  const models = usableRows(record.rows, auth.providers).map((r) => r.model);
+  if (models.length === 0) {
+    return refuse("使える model の行が記録に無い");
+  }
+  return { ok: true, models };
 }
 
-/** Build the record the verification script writes (target hashes given). */
-export function buildVerifiedRecord(opts: {
+/** Models that need no stored credential (the free tier). */
+const FREE_MODELS: ReadonlySet<string> = new Set(
+  FREE_DESTINATIONS.flatMap((d) => (d.match.model ? [d.match.model] : [])),
+);
+
+/**
+ * Rows a run may use: the model's provider (the part before the first `/`)
+ * must hold a stored credential now. A free-tier model needs none.
+ */
+export function usableRows(
+  rows: readonly VerifiedRow[],
+  authProviders: readonly string[],
+): VerifiedRow[] {
+  const present = new Set(authProviders);
+  return rows.filter(
+    (r) => FREE_MODELS.has(r.model) || present.has(r.model.split("/")[0] ?? ""),
+  );
+}
+
+/** The base keys whose value differs between two bases. */
+export function recordBaseDiff(a: RecordBase, b: RecordBase): string[] {
+  const diff: string[] = [];
+  if (a.realpath !== b.realpath) diff.push("realpath");
+  if (a.executableSha256 !== b.executableSha256) diff.push("executableSha256");
+  if (a.version !== b.version) diff.push("version");
+  if (a.configSha256 !== b.configSha256) diff.push("configSha256");
+  const at = JSON.stringify(
+    [...a.targets].sort((x, y) => x.path.localeCompare(y.path)),
+  );
+  const bt = JSON.stringify(
+    [...b.targets].sort((x, y) => x.path.localeCompare(y.path)),
+  );
+  if (at !== bt) diff.push("targets");
+  return diff;
+}
+
+/** A record with `model` added, or its row replaced. Pure. */
+export function upsertRow(
+  record: VerifiedRecord,
+  model: string,
+  now: Date,
+): VerifiedRecord {
+  const row = { model, verifiedAt: now.toISOString() };
+  const rows = record.rows.some((r) => r.model === model)
+    ? record.rows.map((r) => (r.model === model ? row : r))
+    : [...record.rows, row];
+  return { ...record, rows };
+}
+
+/** A record without the row of `model`, or null when no row remains. Pure. */
+export function removeRow(
+  record: VerifiedRecord,
+  model: string,
+): VerifiedRecord | null {
+  const rows = record.rows.filter((r) => r.model !== model);
+  return rows.length === 0 ? null : { ...record, rows };
+}
+
+/** The shared base of a record, from the inputs of the verification run. */
+export function buildRecordBase(opts: {
   inputs: OffloadInputs;
   version: string;
-  models: string[];
   targets: { path: string; sha256: string }[];
-  now: Date;
-}): VerifiedRecord {
+}): RecordBase {
   const { inputs } = opts;
   if (
     inputs.realpath === null ||
@@ -1654,21 +1708,30 @@ export function buildVerifiedRecord(opts: {
   ) {
     throw new Error("cannot build a record: opencode or its config is missing");
   }
-  const names = new Set<string>();
-  if (inputs.authFile.kind === "ok")
-    for (const p of inputs.authFile.providers) names.add(p);
-  if (inputs.authDb.kind === "ok")
-    for (const id of inputs.authDb.ids) names.add(id);
   return {
-    v: 1,
-    verifiedAt: opts.now.toISOString(),
     realpath: inputs.realpath,
     executableSha256: inputs.executableSha256,
     targets: opts.targets.map((t) => ({ path: t.path, sha256: t.sha256 })),
     version: opts.version.trim(),
     configSha256: inputs.configSha256,
-    authProviders: [...names].sort(),
-    models: [...opts.models],
+  };
+}
+
+/** Build a record with one row per model, all verified at `now`. */
+export function buildVerifiedRecord(opts: {
+  inputs: OffloadInputs;
+  version: string;
+  models: string[];
+  targets: { path: string; sha256: string }[];
+  now: Date;
+}): VerifiedRecord {
+  return {
+    v: 2,
+    ...buildRecordBase(opts),
+    rows: opts.models.map((model) => ({
+      model,
+      verifiedAt: opts.now.toISOString(),
+    })),
   };
 }
 
@@ -1740,6 +1803,49 @@ export function deleteVerifiedRecord(env: Env): void {
   } catch (e) {
     if (errnoCode(e) !== "ENOENT") throw e;
   }
+}
+
+/**
+ * Add (or refresh) the row of `model`. The record is read again first: rows of
+ * other models are kept when its base equals `base`; otherwise it is replaced
+ * by a record holding this one row, since no old row is usable under another
+ * base.
+ */
+export function upsertVerifiedRow(
+  env: Env,
+  base: RecordBase,
+  model: string,
+  now: Date,
+): VerifiedRecord {
+  const state = readRecordState(env);
+  const current: VerifiedRecord | null =
+    state.kind === "ok" && recordBaseDiff(state.record, base).length === 0
+      ? state.record
+      : null;
+  const next = current
+    ? upsertRow(current, model, now)
+    : {
+        v: 2 as const,
+        ...base,
+        rows: [{ model, verifiedAt: now.toISOString() }],
+      };
+  writeVerifiedRecord(env, next);
+  return next;
+}
+
+/**
+ * Remove the row of `model` (re-reading the record first). Nothing else is
+ * touched; the file goes away when no row is left. A record that cannot be
+ * read is left alone. Returns whether a row was removed.
+ */
+export function removeVerifiedRow(env: Env, model: string): boolean {
+  const state = readRecordState(env);
+  if (state.kind !== "ok") return false;
+  if (!state.record.rows.some((r) => r.model === model)) return false;
+  const next = removeRow(state.record, model);
+  if (next === null) deleteVerifiedRecord(env);
+  else writeVerifiedRecord(env, next);
+  return true;
 }
 
 /** Append one JSON line to offload.log; returns an error text or null. */
