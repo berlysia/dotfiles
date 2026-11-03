@@ -247,6 +247,11 @@ describe("captureBash: delegation offload", () => {
     assert.equal(captureBash(`${OFFLOAD} --variant xhigh`).effort, "xhigh");
     assert.equal(captureBash(`${OFFLOAD} --variant turbo`).effort, "unknown");
     assert.equal(captureBash(OFFLOAD).effort, "unknown");
+    assert.equal(
+      captureBash(`${OFFLOAD} --variant max`).model,
+      captureBash(OFFLOAD).model,
+    );
+    assert.ok(!captureBash(`${OFFLOAD} --variant max`).model.includes("#"));
   });
   it("a private-ok launch is captured like an external-ok one", () => {
     const c = captureBash(

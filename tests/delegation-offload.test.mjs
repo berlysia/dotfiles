@@ -2659,12 +2659,11 @@ test("buildOpencodeArgv: variant goes right after the model, and only when given
     "--agent",
     "worktree-read",
     "-m",
-    GLM,
-    "--variant",
-    "high",
+    `${GLM}#high`,
     "--auto",
     brief,
   ]);
+  assert.ok(!withVariant.includes("--variant"));
 });
 
 test("parseOffloadArgs: --variant accepts the five efforts and nothing else", () => {
