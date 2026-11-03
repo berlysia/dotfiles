@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  appendFileSync,
   accessSync,
   chmodSync,
   constants as fsConstants,
@@ -169,6 +170,23 @@ const agent = (extra = {}) => ({
 const ID_RE = /^d-[0-9a-f]{12}$/;
 const idOf = (r) => r.stdout.trim().split(" ")[0];
 const REC = ["--kind", "impl", "--size", "M", "--verdict", "adopted"];
+const recordedRow = (id, verdict) => ({
+  v: 1,
+  type: "delegation",
+  id,
+  at: "2026-10-29T00:00:00.000Z",
+  harness: "claude-code-agent",
+  invocation: [],
+  model: "sonnet",
+  effort: "high",
+  kind: "impl",
+  size: "M",
+  sessionId: "s1",
+  manual: false,
+  durationMs: null,
+  endReason: null,
+  verdict,
+});
 const routeWindow = (usedPercent, resetsAt) => ({ usedPercent, resetsAt });
 const routeUsageEntry = (weekly, extra = {}) => ({
   ok: true,
@@ -1124,6 +1142,248 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
       const d = foldLedger(readLedger(sb.store()).rows).delegations[0];
       assert.equal(d.reworks, 1);
       assert.deepEqual(d.laterDefects, ["ci"]);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("amend --exclude records the reason and review lists the id", async () => {
+    const sb = sandbox();
+    try {
+      const id = idOf(await sb.open(agent()));
+      await sb.run(["record", id, ...REC]);
+      const amended = await sb.run(["amend", id, "--exclude", "comparison"]);
+      assert.equal(amended.status, 0, amended.stderr);
+      assert.equal(amended.stdout, `amended ${id}\n`);
+      const amendRows = readLedger(sb.store()).rows.filter(
+        (row) => row.type === "amend" && row.excluded !== undefined,
+      );
+      assert.equal(amendRows.length, 1);
+      assert.equal(amendRows[0].excluded.reason, "comparison");
+
+      const review = await sb.run(["review"]);
+      assert.equal(review.status, 0, review.stderr);
+      assert.match(review.stdout, /集計から外した: 1 件/);
+      assert.match(review.stdout, new RegExp(`${id}: comparison`));
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("amend --exclude accepts a lapse-only id", async () => {
+    const sb = sandbox();
+    try {
+      const id = idOf(await sb.open(agent()));
+      assert.equal((await sb.run(["lapse", id])).status, 0);
+      const amended = await sb.run(["amend", id, "--exclude", "comparison"]);
+      assert.equal(amended.status, 0, amended.stderr);
+      assert.equal(amended.stdout, `amended ${id}\n`);
+      assert.equal(foldLedger(readLedger(sb.store()).rows).excluded, 1);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("amend --exclude reports an already excluded id without appending", async () => {
+    const sb = sandbox();
+    try {
+      const id = idOf(await sb.open(agent()));
+      await sb.run(["record", id, ...REC]);
+      await sb.run(["amend", id, "--exclude", "comparison"]);
+      const rowCount = readLedger(sb.store()).rows.length;
+      const repeated = await sb.run(["amend", id, "--exclude", "comparison"]);
+      assert.equal(repeated.status, 0, repeated.stderr);
+      assert.equal(repeated.stdout, `already-excluded ${id}\n`);
+      assert.equal(readLedger(sb.store()).rows.length, rowCount);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("amend --exclude rejects an unknown id without appending", async () => {
+    const sb = sandbox();
+    try {
+      const id = "d-000000000000";
+      const before = readLedger(sb.store()).rows.length;
+      const result = await sb.run(["amend", id, "--exclude", "comparison"]);
+      assert.equal(result.status, 1);
+      assert.equal(readLedger(sb.store()).rows.length, before);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("amend exclusion validates its reason and accepts exactly one action", async () => {
+    const sb = sandbox();
+    try {
+      const id = idOf(await sb.open(agent()));
+      await sb.run(["record", id, ...REC]);
+      const before = readLedger(sb.store()).rows.length;
+      for (const args of [
+        ["--exclude", "Bad Reason"],
+        ["--exclude", "comparison\n"],
+        ["--exclude", "comparison", "--rework"],
+        ["--exclude", "comparison", "--later-defect", "main"],
+        ["--exclude", "comparison", "--exclude", "other"],
+      ]) {
+        assert.equal((await sb.run(["amend", id, ...args])).status, 1);
+        assert.equal(readLedger(sb.store()).rows.length, before);
+      }
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("route reports lower counts after excluding one of two same-cell rows", async () => {
+    const sb = sandbox();
+    try {
+      const store = sb.store();
+      const excludedId = "d-aaaaaaaaaaaa";
+      const adoptedId = "d-bbbbbbbbbbbb";
+      appendLedger(store, recordedRow(excludedId, "discarded"));
+      appendLedger(store, recordedRow(adoptedId, "adopted"));
+      const usageBin = seedRouteUsage(sb, {});
+      const opts = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };
+      const before = await sb.run(
+        ["route", "--kind", "impl", "--size", "M"],
+        opts,
+      );
+      assert.equal(before.status, 0, before.stderr);
+      assert.match(before.stdout, /claude-code-agent\/sonnet\/high: n=2/);
+      assert.doesNotMatch(before.stdout, /集計から外した/);
+
+      const amended = await sb.run([
+        "amend",
+        excludedId,
+        "--exclude",
+        "comparison",
+      ]);
+      assert.equal(amended.status, 0, amended.stderr);
+      const after = await sb.run(
+        ["route", "--kind", "impl", "--size", "M"],
+        opts,
+      );
+      assert.equal(after.status, 0, after.stderr);
+      assert.match(after.stdout, /claude-code-agent\/sonnet\/high: n=1/);
+      assert.match(after.stdout, /集計から外した: 1 件/);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("amend --unexclude restores route counts and removes the review listing", async () => {
+    const sb = sandbox();
+    try {
+      const store = sb.store();
+      const excludedId = "d-aaaaaaaaaaaa";
+      const adoptedId = "d-bbbbbbbbbbbb";
+      appendLedger(store, recordedRow(excludedId, "discarded"));
+      appendLedger(store, recordedRow(adoptedId, "adopted"));
+      await sb.run(["amend", excludedId, "--exclude", "comparison"]);
+
+      const amended = await sb.run(["amend", excludedId, "--unexclude"]);
+      assert.equal(amended.status, 0, amended.stderr);
+      assert.equal(amended.stdout, `amended ${excludedId}\n`);
+      const usageBin = seedRouteUsage(sb, {});
+      const route = await sb.run(["route", "--kind", "impl", "--size", "M"], {
+        extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin },
+      });
+      assert.equal(route.status, 0, route.stderr);
+      assert.match(route.stdout, /claude-code-agent\/sonnet\/high: n=2/);
+      assert.doesNotMatch(route.stdout, /集計から外した/);
+      const review = await sb.run(["review"]);
+      assert.equal(review.status, 0, review.stderr);
+      assert.doesNotMatch(
+        review.stdout,
+        new RegExp(`${excludedId}: comparison`),
+      );
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("amend --unexclude reports a non-excluded id without appending", async () => {
+    const sb = sandbox();
+    try {
+      const id = "d-aaaaaaaaaaaa";
+      appendLedger(sb.store(), recordedRow(id, "adopted"));
+      const rowCount = readLedger(sb.store()).rows.length;
+      const result = await sb.run(["amend", id, "--unexclude"]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, `not-excluded ${id}\n`);
+      assert.equal(readLedger(sb.store()).rows.length, rowCount);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("amend --unexclude restores a lapse-only id", async () => {
+    const sb = sandbox();
+    try {
+      const id = idOf(await sb.open(agent()));
+      await sb.run(["lapse", id]);
+      await sb.run(["amend", id, "--exclude", "comparison"]);
+      const restored = await sb.run(["amend", id, "--unexclude"]);
+      assert.equal(restored.status, 0, restored.stderr);
+      assert.equal(restored.stdout, `amended ${id}\n`);
+      assert.deepEqual(
+        foldLedger(readLedger(sb.store()).rows).lapses.map((l) => l.id),
+        [id],
+      );
+      const review = await sb.run(["review"]);
+      assert.doesNotMatch(review.stdout, /集計から外した/);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("review reports malformed exclusion amends", async () => {
+    const sb = sandbox();
+    try {
+      const store = sb.store();
+      const id = "d-aaaaaaaaaaaa";
+      appendLedger(store, recordedRow(id, "adopted"));
+      appendFileSync(
+        store.ledgerPath,
+        `${JSON.stringify({
+          v: 1,
+          type: "amend",
+          id,
+          at: "2026-10-29T00:00:00.000Z",
+          unexcluded: "yes",
+        })}\n`,
+      );
+      const review = await sb.run(["review"]);
+      assert.equal(review.status, 0, review.stderr);
+      assert.match(review.stdout, /読めない amend: 1 件/);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("review and route list the remaining exclusion after unexcluding one id", async () => {
+    const sb = sandbox();
+    try {
+      const store = sb.store();
+      const first = "d-aaaaaaaaaaaa";
+      const second = "d-bbbbbbbbbbbb";
+      appendLedger(store, recordedRow(first, "discarded"));
+      appendLedger(store, recordedRow(second, "adopted"));
+      await sb.run(["amend", first, "--exclude", "comparison"]);
+      await sb.run(["amend", second, "--exclude", "duplicate"]);
+      await sb.run(["amend", first, "--unexclude"]);
+
+      const review = await sb.run(["review"]);
+      assert.equal(review.status, 0, review.stderr);
+      assert.match(review.stdout, /集計から外した: 1 件/);
+      assert.match(review.stdout, new RegExp(`${second}: duplicate`));
+      assert.doesNotMatch(review.stdout, new RegExp(`${first}: comparison`));
+      const usageBin = seedRouteUsage(sb, {});
+      const route = await sb.run(["route", "--kind", "impl", "--size", "M"], {
+        extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin },
+      });
+      assert.equal(route.status, 0, route.stderr);
+      assert.match(route.stdout, /集計から外した: 1 件/);
     } finally {
       sb.done();
     }

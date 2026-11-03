@@ -3053,6 +3053,54 @@ describe("foldedAsOf / recordRuleOne", () => {
     ]);
     assert.equal(foldedAsOf(f, nowMs - 10 * DAY).delegations.length, 1);
   });
+  it("keeps a later exclusion effective at an earlier as-of date", () => {
+    const id = "d-000000000010";
+    const f = foldLedger([
+      dRow(id, ago(10)),
+      {
+        v: 1,
+        type: "amend",
+        id,
+        at: NOW,
+        excluded: { reason: "comparison" },
+      },
+    ]);
+    const out = foldedAsOf(f, nowMs - 5 * DAY);
+    assert.deepEqual(out.delegations, []);
+    assert.equal(out.excluded, 1);
+  });
+  it("route shows a smaller record count and the exclusion count", () => {
+    const excludedId = "d-000000000011";
+    const adoptedId = "d-000000000012";
+    const rows = [
+      { ...dRow(excludedId, ago(2)), kind: "impl", verdict: "discarded" },
+      { ...dRow(adoptedId, ago(1)), kind: "impl", verdict: "adopted" },
+    ];
+    const lineFor = (folded) =>
+      routeOut({ folded })
+        .split("\n")
+        .find((line) => line.includes("claude-code-agent/sonnet/high:"));
+    const before = lineFor(foldLedger(rows));
+    const after = routeOut({
+      folded: foldLedger([
+        ...rows,
+        {
+          v: 1,
+          type: "amend",
+          id: excludedId,
+          at: NOW,
+          excluded: { reason: "comparison" },
+        },
+      ]),
+    });
+    assert.match(before, /n=2/);
+    assert.match(after, /claude-code-agent\/sonnet\/high: n=1/);
+    assert.match(after, /集計から外した: 1 件/);
+    assert.doesNotMatch(
+      routeOut({ folded: foldLedger(rows) }),
+      /集計から外した/,
+    );
+  });
   it("does not change its argument", () => {
     const f = foldLedger([
       dRow("d-000000000008", ago(3)),

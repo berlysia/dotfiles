@@ -37,6 +37,7 @@ Tier の案は、この ADR の対象外とし、`docs/plans/reviewer-finding-ti
 - **K1: 委譲の結果は、追記だけの JSONL の台帳に記録する。learnings は使わない。**
   - 置き場は `$XDG_DATA_HOME/delegation-ledger/ledger.jsonl`（`XDG_DATA_HOME` が絶対パスでなければ `~/.local/share` の下）で、リポジトリの外にある。
   - 行の種類は、delegation（1 回の委譲）、amend（後から分かった欠陥ややり直し）、lapse（記録されずに閉じた委譲）、review（振り返りをした時刻）の 4 つ。
+  - 集計から外す amend は `excluded: { reason: string }` を持ち、取り消す amend は `unexcluded: true` を持つ。reason は `^[a-z0-9-]{1,32}$` とする。
   - learnings を使わないのは、1 ファイル 40 件を超えると古い学びが知らせなく消え（`home/dot_claude/hooks/lib/agent-learnings/core/ops.ts` の `MAX_ENTRIES`）、件数を並べた集計ができないため。
 - **K2: 委譲の識別は、ハーネス・モデル・effort・仕事の種類・規模で表す。**
   - 種類は research、impl、mechanical、review、triage、draft の 6 つ、規模は S、M、L の 3 つ。採否は adopted、patched、redone、discarded の 4 つ。
