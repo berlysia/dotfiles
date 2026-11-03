@@ -19,6 +19,7 @@ import {
 import {
   KNOWN_MODELS,
   PENDING_LIMIT,
+  EXPOSURES,
   isExposure,
   offloadAgentName,
 } from "../home/dot_local/share/delegation/constants.ts";
@@ -26,6 +27,8 @@ import {
   DESTINATIONS,
   FREE_DESTINATIONS,
   allowedAuthProviders,
+  exposureAllows,
+  privateOkModels,
   sendsOutModels,
 } from "../home/dot_local/share/delegation/destinations.ts";
 
@@ -201,10 +204,88 @@ test("offloadAgentName: write picks the edit agent", () => {
   assert.equal(offloadAgentName(true), "worktree-edit");
 });
 
-test("isExposure accepts exactly the two lowercase values", () => {
+test("isExposure accepts exactly the three lowercase values", () => {
+  assert.deepEqual([...EXPOSURES], ["closed", "private-ok", "external-ok"]);
   assert.equal(isExposure("closed"), true);
+  assert.equal(isExposure("private-ok"), true);
   assert.equal(isExposure("external-ok"), true);
-  for (const v of ["Closed", "", "public"]) assert.equal(isExposure(v), false);
+  for (const v of ["Closed", "Private-ok", "", "public"]) {
+    assert.equal(isExposure(v), false);
+  }
+});
+
+const SENDING_ROWS = [
+  ...Object.values(DESTINATIONS).filter((d) => d.sendsOut),
+  ...FREE_DESTINATIONS,
+];
+
+test("privateOk is a boolean on every row and true only for the two Go rows", () => {
+  const all = [...Object.values(DESTINATIONS), ...FREE_DESTINATIONS];
+  for (const d of all) assert.equal(typeof d.privateOk, "boolean", d.name);
+  assert.deepEqual(
+    all
+      .filter((d) => d.privateOk)
+      .map((d) => d.name)
+      .sort(),
+    ["opencode-go-flash", "opencode-go-kimi"],
+  );
+});
+
+test("privateOkModels: exactly the two Go models", () => {
+  assert.deepEqual(privateOkModels().sort(), [
+    "opencode-go/glm-5.3-flash",
+    "opencode-go/kimi-k2.7-code",
+  ]);
+});
+
+test("exposureAllows: 6 sending rows x 3 exposures", () => {
+  assert.equal(SENDING_ROWS.length, 6);
+  const allowedAt = (exposure) =>
+    SENDING_ROWS.filter((d) => exposureAllows(exposure, d))
+      .map((d) => d.name)
+      .sort();
+  assert.deepEqual(allowedAt("closed"), []);
+  assert.deepEqual(allowedAt("private-ok"), [
+    "opencode-go-flash",
+    "opencode-go-kimi",
+  ]);
+  assert.deepEqual(allowedAt("external-ok"), [
+    "opencode-free-deepseek",
+    "opencode-free-glm",
+    "opencode-go-flash",
+    "opencode-go-kimi",
+    "sarashina-mini",
+    "zai-glm",
+  ]);
+});
+
+test("exposureAllows: an unknown exposure is refused", () => {
+  const row = DESTINATIONS["opencode-go-kimi"];
+  for (const v of ["public", undefined, null, "Private-ok", ""]) {
+    assert.equal(exposureAllows(v, row), false);
+  }
+});
+
+test("privateOkModels throws on a table with privateOk but not sendsOut, or without a model", () => {
+  const good = {
+    name: "a",
+    sendsOut: true,
+    privateOk: true,
+    match: { model: "p/a" },
+  };
+  assert.deepEqual(privateOkModels([good]), ["p/a"]);
+  assert.throws(() =>
+    privateOkModels([
+      good,
+      { name: "b", sendsOut: false, privateOk: true, match: { model: "p/b" } },
+    ]),
+  );
+  assert.throws(() =>
+    privateOkModels([
+      good,
+      { name: "c", sendsOut: true, privateOk: true, match: {} },
+    ]),
+  );
 });
 
 test("free opencode models are shown verbatim and survive normalizeModel", () => {

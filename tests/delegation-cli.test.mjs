@@ -222,6 +222,26 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
     }
   });
 
+  it("open: a private-ok offload of a Go model becomes an opencode pending", async () => {
+    const sb = sandbox();
+    try {
+      const r = await sb.open({
+        tool: "Bash",
+        tool_use_id: "tu-priv",
+        sessionId: "s1",
+        command:
+          "delegation offload --exposure private-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(
+        r.stdout,
+        /^d-[0-9a-f]{12} opencode opencode-go\/kimi-k2\.7-code unknown\n$/,
+      );
+    } finally {
+      sb.done();
+    }
+  });
+
   it("open: delegation offload becomes an opencode pending that record accepts", async () => {
     const sb = sandbox();
     try {
@@ -396,7 +416,10 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
     const sb = sandbox();
     try {
       const help = await sb.run(["--help"]);
-      assert.match(help.stdout, /^\s*offload --exposure external-ok/m);
+      assert.match(
+        help.stdout,
+        /^\s*offload --exposure <private-ok\|external-ok>/m,
+      );
       const r = await sb.run(["offload"]);
       assert.equal(r.status, 1);
       assert.match(r.stderr, /拒否（args）/);
@@ -1270,6 +1293,10 @@ describe("delegation cli: model from the agent definition", () => {
         [...ROUTE, "--exposure", "Closed"],
         "closed",
         "external-ok",
+      );
+      await refused(
+        [...ROUTE, "--exposure", "Private-ok"],
+        "closed, private-ok, external-ok",
       );
     });
     it("--exposure twice", () =>

@@ -34,6 +34,8 @@ Codex の起動では、`-c` で上書きしてよいキーは `model_reasoning_
 
 非公開のもの（private リポジトリ、他人のリポジトリ、顧客の作業、`.tmp/`、記憶と学び、`.env`）を `--exposure external-ok` で外部へ送らない。
 
+OpenCode Go の有料 2 モデルへは、自分の非公開を `--exposure private-ok` で送ってよい。自分の非公開は、自分の private リポジトリ、`.tmp/`、未 commit の差分、記憶と学びである。他人のリポジトリ、顧客の作業、`.env` は送らない。
+
 ## メインループに残すもの — オフロード禁止
 
 - 設計判断、Document Workflow 成果物（spec/plan）の作成・改訂の判断

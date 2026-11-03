@@ -51,6 +51,8 @@ import {
 import { captureBash } from "../home/dot_local/share/delegation/capture.ts";
 import {
   FREE_DESTINATIONS,
+  exposureAllows,
+  privateOkModels,
   sendsOutModels,
 } from "../home/dot_local/share/delegation/destinations.ts";
 import { VERIFY_RECOVERY } from "../home/dot_local/share/delegation/offload.ts";
@@ -4517,6 +4519,292 @@ describe("route --exclude names", () => {
       }
       const refused = await sb.run([...ROUTE, "--exclude", "opencode"]);
       assert.equal(refused.status, 2);
+    } finally {
+      sb.done();
+    }
+  });
+});
+
+// ---- private-ok: the owner's own non-public content, paid Go models only ---
+
+describe("route output: private-ok", () => {
+  const KIMI = DESTINATIONS["opencode-go-kimi"].match.model;
+  const FLASH = DESTINATIONS["opencode-go-flash"].match.model;
+  const GO_MODELS = [KIMI, FLASH];
+  const pace = (weeklyLag, extra = {}) => ({
+    fiveHour: "under",
+    weekly: weeklyLag === null ? "unknown" : "under",
+    weeklyLag,
+    unmetered: false,
+    fiveHourResetsAt: null,
+    weeklyResetsAt: null,
+    ...extra,
+  });
+  const exhausted = pace(null, { fiveHour: "exhausted", weekly: "exhausted" });
+  const paces = (over = {}) => ({
+    claude: pace(-8),
+    codex: exhausted,
+    zai: pace(28),
+    sarashina: pace(null, { unmetered: true }),
+    "opencode-go": pace(7),
+    ...over,
+  });
+  const run = (over = {}) =>
+    routeOut({
+      exposure: "private-ok",
+      offload: () => ({ ok: true, models: GO_MODELS }),
+      paceOverride: paces(),
+      ...over,
+    });
+  const classification = (out) =>
+    out.split("\n").find((l) => l.startsWith("区分:")) ?? "";
+  const count = (verdict) => {
+    let calls = 0;
+    return {
+      fn: () => {
+        calls++;
+        return verdict;
+      },
+      calls: () => calls,
+    };
+  };
+
+  it("recommends a Go row with --exposure private-ok; z.ai is neither recommended nor offered", () => {
+    const out = run();
+    assert.match(
+      recommendation(out),
+      /^推奨: opencode-go kimi \(delegation offload --exposure private-ok --model opencode-go\/kimi-k2\.7-code /,
+    );
+    assert.doesNotMatch(out, /z\.ai [^5]|zai-coding-plan/);
+    assert.match(
+      classification(out),
+      /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: z\.ai, sarashina, opencode free deepseek, opencode free glm\)$/,
+    );
+  });
+
+  it("the same pace under external-ok still recommends z.ai", () => {
+    const out = run({
+      exposure: "external-ok",
+      offload: allModels,
+    });
+    assert.match(recommendation(out), /^推奨: z\.ai /);
+  });
+
+  it("Go on or ahead of its week line: sonnet by rule 3", () => {
+    const out = run({
+      paceOverride: paces({
+        claude: pace(10),
+        zai: pace(null),
+        "opencode-go": pace(0),
+      }),
+    });
+    assert.match(recommendation(out), /^推奨: sonnet /);
+    assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
+  });
+
+  it("recommendation line: private-ok text has no external-ok, external-ok text has no private-ok", () => {
+    for (const kind of ["impl", "mechanical", "research", "draft"]) {
+      const priv = run({ kind, size: "M" });
+      assert.match(recommendation(priv), /--exposure private-ok /, kind);
+      assert.doesNotMatch(priv, /external-ok/, kind);
+    }
+    const ext = run({
+      exposure: "external-ok",
+      offload: allModels,
+      paceOverride: paces({ zai: pace(null), "opencode-go": pace(30) }),
+    });
+    assert.match(recommendation(ext), /--exposure external-ok /);
+    assert.doesNotMatch(ext, /private-ok/);
+  });
+
+  it("failure line: private-ok text carries private-ok only; external-ok carries external-ok only", () => {
+    const folded = foldedWith({
+      harness: "opencode",
+      model: FLASH,
+      effort: "unknown",
+      adopted: 5,
+    });
+    const over = {
+      folded,
+      paceOverride: paces({
+        claude: pace(8),
+        zai: pace(null),
+        "opencode-go": pace(30),
+      }),
+    };
+    const priv = run(over);
+    assert.match(priv, /^失敗時: opencode-go flash .*--exposure private-ok /m);
+    assert.doesNotMatch(priv, /external-ok/);
+    const ext = run({ ...over, exposure: "external-ok", offload: allModels });
+    assert.match(ext, /^失敗時: opencode-go flash .*--exposure external-ok /m);
+    assert.doesNotMatch(ext, /private-ok/);
+  });
+
+  it("try-candidate line: private-ok text carries private-ok only", () => {
+    const over = {
+      size: "S",
+      folded: foldedWith({
+        harness: "opencode",
+        model: KIMI,
+        effort: "unknown",
+        size: "S",
+        adopted: 5,
+      }),
+      paceOverride: paces({
+        claude: pace(8),
+        codex: exhausted,
+        zai: pace(null),
+        "opencode-go": pace(30),
+      }),
+    };
+    const priv = run(over);
+    assert.match(
+      priv,
+      /^試す候補: opencode-go flash .*--exposure private-ok /m,
+    );
+    assert.doesNotMatch(priv, /external-ok/);
+    const ext = run({ ...over, exposure: "external-ok", offload: allModels });
+    assert.match(ext, /^試す候補: .*--exposure external-ok /m);
+    assert.doesNotMatch(ext, /private-ok/);
+  });
+
+  it("effort-trial line appears under private-ok and names neither exposure", () => {
+    const over = {
+      kind: "impl",
+      size: "S",
+      paceOverride: paces({
+        claude: pace(8),
+        codex: pace(30),
+        zai: pace(null),
+        "opencode-go": pace(null),
+      }),
+    };
+    const priv = run(over);
+    assert.match(priv, /^推奨: codex Luna max /m);
+    assert.match(priv, /^試す effort: /m);
+    assert.doesNotMatch(priv, /external-ok/);
+    const ext = run({ ...over, exposure: "external-ok", offload: allModels });
+    assert.match(ext, /^試す effort: /m);
+    assert.doesNotMatch(ext, /private-ok/);
+  });
+
+  it("Sarashina hold line: external-ok keeps it with its own exposure; private-ok prints none and lists sarashina as left out", () => {
+    const base = {
+      kind: "research",
+      size: "S",
+      isPublicRepo: () => false,
+      paceOverride: paces({
+        claude: pace(8),
+        codex: exhausted,
+        zai: pace(null),
+        "opencode-go": pace(null),
+        sarashina: pace(null, { unmetered: true, weekly: "under" }),
+      }),
+    };
+    const ext = run({
+      ...base,
+      exposure: "external-ok",
+      offload: () => ({
+        ok: true,
+        models: [DESTINATIONS["sarashina-mini"].match.model],
+      }),
+    });
+    const hold = ext.split("\n").filter((l) => l.startsWith("保留: sarashina"));
+    assert.equal(hold.length, 1, ext);
+    assert.match(hold[0], /--exposure external-ok /);
+    assert.doesNotMatch(ext, /private-ok/);
+    const priv = run(base);
+    assert.deepEqual(
+      priv.split("\n").filter((l) => l.startsWith("保留:")),
+      [],
+    );
+    assert.match(classification(priv), /除いた: .*sarashina/);
+    assert.doesNotMatch(priv, /external-ok/);
+  });
+
+  it("review: closed, and the verification is never asked, under either exposure", () => {
+    for (const exposure of ["private-ok", "external-ok"]) {
+      const c = count({ ok: true, models: GO_MODELS });
+      const out = run({ kind: "review", size: "S", exposure, offload: c.fn });
+      assert.equal(c.calls(), 0, exposure);
+      assert.match(
+        classification(out),
+        /^区分: closed \(review は外部へ送らない\)$/,
+      );
+      assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
+    }
+  });
+
+  it("closed never asks for the verification record; private-ok asks once", () => {
+    const closed = count({ ok: true, models: GO_MODELS });
+    run({ exposure: "closed", offload: closed.fn });
+    assert.equal(closed.calls(), 0);
+    const priv = count({ ok: true, models: GO_MODELS });
+    run({ offload: priv.fn });
+    assert.equal(priv.calls(), 1);
+  });
+
+  it("closed (the default) offers no Go row", () => {
+    const out = run({ exposure: undefined });
+    assert.doesNotMatch(out, /opencode-go (kimi|flash) \(/);
+    assert.match(classification(out), /^区分: closed /);
+  });
+
+  it("verification failed: no sending row, left-out line with reason and recovery, no external-ok", () => {
+    const out = run({
+      offload: () => ({
+        ok: false,
+        reason: "確認済みの記録が無い",
+        recovery: [VERIFY_RECOVERY],
+      }),
+    });
+    assert.doesNotMatch(recommendation(out), /--model/);
+    assert.match(
+      out,
+      /^  確認済みでない model の委譲先を除いた: opencode-go kimi, opencode-go flash$/m,
+    );
+    assert.match(out, /^  理由: 確認済みの記録が無い$/m);
+    assert.ok(out.includes(VERIFY_RECOVERY));
+    assert.doesNotMatch(out, /external-ok/);
+  });
+
+  it("only kimi verified: flash alone is left out", () => {
+    const out = run({ offload: () => ({ ok: true, models: [KIMI] }) });
+    assert.match(
+      out,
+      /確認済みでない model の委譲先を除いた: opencode-go flash$/m,
+    );
+    assert.match(recommendation(out), /--model opencode-go\/kimi-k2\.7-code/);
+  });
+
+  it("rule 0 stays external-ok only: private-ok skips free models and recommends Go", () => {
+    const out = run({
+      kind: "mechanical",
+      size: "S",
+      paceOverride: paces({ zai: pace(null), "opencode-go": pace(30) }),
+    });
+    assert.doesNotMatch(out, /規則 0/);
+    assert.match(recommendation(out), /^推奨: opencode-go /);
+    assert.doesNotMatch(out, /opencode\/(deepseek|glm)/);
+  });
+
+  it("exposureAllows refuses values other than the three", () => {
+    const row = DESTINATIONS["opencode-go-kimi"];
+    assert.equal(exposureAllows("public", row), false);
+    assert.equal(exposureAllows(undefined, row), false);
+  });
+
+  it("route and the offload entry agree on the private-ok model set", () => {
+    assert.deepEqual(privateOkModels().sort(), [FLASH, KIMI]);
+  });
+
+  it("process: --exposure Private-ok exits 1 and lists the three values", async () => {
+    const sb = sandbox();
+    try {
+      sb.setUsage(usageOf({}));
+      const r = await sb.run([...ROUTE, "--exposure", "Private-ok"]);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /closed, private-ok, external-ok/);
     } finally {
       sb.done();
     }

@@ -496,9 +496,108 @@ const parseArgs = (argv, env = {}) =>
 
 test("parseOffloadArgs: exposure", () => {
   assert.equal(parseArgs(argvOf()).ok, true);
-  for (const v of [null, "closed", "public"]) {
+  assert.equal(parseArgs(argvOf({ "--exposure": "private-ok" })).ok, false);
+  for (const v of [null, "closed", "public", "Private-ok"]) {
     assert.equal(parseArgs(argvOf({ "--exposure": v })).ok, false, String(v));
   }
+});
+
+const SENDING_MODELS = [
+  "zai-coding-plan/glm-5.3",
+  "sarashina/sarashina3.2-mini-thinking",
+  "opencode-go/kimi-k2.7-code",
+  "opencode-go/glm-5.3-flash",
+  "opencode/deepseek-v4.1-flash-free",
+  "opencode/glm-5.3-flash-free",
+];
+
+test("parseOffloadArgs: the accepted model set per exposure is a literal", () => {
+  const accepted = (exposure) =>
+    SENDING_MODELS.filter(
+      (m) => parseArgs(argvOf({ "--exposure": exposure, "--model": m })).ok,
+    ).sort();
+  assert.deepEqual(accepted("closed"), []);
+  assert.deepEqual(accepted("private-ok"), [
+    "opencode-go/glm-5.3-flash",
+    "opencode-go/kimi-k2.7-code",
+  ]);
+  assert.deepEqual(accepted("external-ok"), [
+    "opencode-go/glm-5.3-flash",
+    "opencode-go/kimi-k2.7-code",
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/glm-5.3-flash-free",
+    "sarashina/sarashina3.2-mini-thinking",
+    "zai-coding-plan/glm-5.3",
+  ]);
+});
+
+test("parseOffloadArgs: private-ok refuses every non-Go model with the reason", () => {
+  for (const m of [
+    GLM,
+    SARASHINA_MODEL,
+    FREE_GLM,
+    "opencode/deepseek-v4.1-flash-free",
+  ]) {
+    const r = parseArgs(argvOf({ "--exposure": "private-ok", "--model": m }));
+    assert.equal(r.ok, false, m);
+    assert.match(r.reason, /自分の非公開を渡せる/);
+    assert.equal(r.model, m);
+    assert.equal(r.exposure, "private-ok");
+  }
+  for (const m of GO_MODELS) {
+    const r = parseArgs(argvOf({ "--exposure": "private-ok", "--model": m }));
+    assert.equal(r.ok, true, m);
+    assert.equal(r.exposure, "private-ok");
+  }
+  const noModel = parseArgs(
+    argvOf({ "--exposure": "private-ok", "--model": null }),
+  );
+  assert.equal(noModel.ok, false);
+  assert.match(noModel.reason, /--model が要る/);
+});
+
+test("parseOffloadArgs: refusal messages for a missing and a closed exposure", () => {
+  assert.match(
+    parseArgs(argvOf({ "--exposure": null })).reason,
+    /--exposure private-ok か external-ok が要る/,
+  );
+  assert.match(
+    parseArgs(argvOf({ "--exposure": "closed" })).reason,
+    /--exposure closed では送れない/,
+  );
+});
+
+test("parseOffloadArgs: exposure in the result follows the null rules", () => {
+  assert.equal(parseArgs(argvOf()).exposure, "external-ok");
+  assert.equal(
+    parseArgs(argvOf({ "--exposure": "closed" })).exposure,
+    "closed",
+  );
+  assert.equal(parseArgs(argvOf({ "--exposure": null })).exposure, null);
+  assert.equal(
+    parseArgs(argvOf({ "--exposure": "Private-ok" })).exposure,
+    null,
+  );
+  assert.equal(
+    parseArgs([...argvOf({ "--exposure": "private-ok" }), "--bogus"]).exposure,
+    null,
+  );
+  assert.equal(
+    parseArgs([...argvOf({ "--exposure": "closed" }), "--bogus"]).exposure,
+    null,
+  );
+  assert.equal(
+    parseArgs([
+      ...argvOf({ "--exposure": "private-ok" }),
+      "--exposure",
+      "external-ok",
+    ]).exposure,
+    null,
+  );
+  assert.equal(
+    parseArgs(["--exposure", "private-ok", "--model"]).exposure,
+    null,
+  );
 });
 
 test("parseOffloadArgs: only sendsOut models, exactly once", () => {
@@ -1051,7 +1150,11 @@ process.exit(0);
     offloadModule.writeVerifiedRecord(w.env, record);
     return record;
   };
-  w.run = async () => {
+  w.run = async ({
+    exposure = "external-ok",
+    model = GLM,
+    brief = w.brief,
+  } = {}) => {
     let stderr = "";
     const originalWrite = process.stderr.write;
     process.stderr.write = (chunk) => {
@@ -1062,11 +1165,11 @@ process.exit(0);
       const code = await offloadModule.runOffload(
         [
           "--exposure",
-          "external-ok",
+          exposure,
           "--model",
-          GLM,
+          model,
           "--brief-file",
-          w.brief,
+          brief,
           "--dir",
           w.repo,
         ],
@@ -1215,6 +1318,107 @@ test("runOffload: an otherwise identical installer setup launches", async () => 
     assert.equal(result.code, 0, result.stderr);
     assert.equal(existsSync(w.marker), true);
     assert.equal(w.logResults().at(-1).result, "spawned");
+  });
+});
+
+test("runOffload: private-ok launches a Go model and logs the exposure", async () => {
+  for (const [exposure, model] of [
+    ["private-ok", "opencode-go/kimi-k2.7-code"],
+    ["external-ok", "opencode-go/kimi-k2.7-code"],
+  ]) {
+    await withOffloadWorld(async (w) => {
+      w.writeRecord([model]);
+      const result = await w.run({ exposure, model });
+      assert.equal(result.code, 0, result.stderr);
+      const last = w.logResults().at(-1);
+      assert.equal(last.result, "spawned");
+      assert.equal(last.exposure, exposure);
+      assert.equal(last.v, 1);
+    });
+  }
+});
+
+test("runOffload: private-ok with a non-Go model is refused with exposure and model in the log", async () => {
+  await withOffloadWorld(async (w) => {
+    w.writeRecord([GLM]);
+    const result = await w.run({ exposure: "private-ok", model: GLM });
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /拒否（args）/);
+    assert.match(result.stderr, /自分の非公開を渡せる/);
+    const last = w.logResults().at(-1);
+    assert.equal(last.result, "args");
+    assert.equal(last.exposure, "private-ok");
+    assert.equal(last.model, GLM);
+    assert.equal(existsSync(w.marker), false);
+  });
+});
+
+test("runOffload: private-ok without a verified record is refused", async () => {
+  await withOffloadWorld(async (w) => {
+    const result = await w.run({
+      exposure: "private-ok",
+      model: "opencode-go/kimi-k2.7-code",
+    });
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /拒否（verify）/);
+    assert.equal(w.logResults().at(-1).exposure, "private-ok");
+    assert.equal(existsSync(w.marker), false);
+  });
+});
+
+test("runOffload: private-ok refusals after parsing keep the exposure in the log (secret brief, foreign auth)", async () => {
+  await withOffloadWorld(async (w) => {
+    const model = "opencode-go/kimi-k2.7-code";
+    w.writeRecord([model]);
+    writeFileSync(w.brief, `token ghp_${"a".repeat(24)}\n`, { mode: 0o600 });
+    const result = await w.run({ exposure: "private-ok", model });
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /拒否（brief）/);
+    assert.match(result.stderr, /秘密/);
+    assert.equal(w.logResults().at(-1).exposure, "private-ok");
+    assert.equal(existsSync(w.marker), false);
+  });
+  await withOffloadWorld(async (w) => {
+    const model = "opencode-go/kimi-k2.7-code";
+    w.writeRecord([model]);
+    makeDb(join(w.authDir, "opencode.db"), [["google", 1]]).close();
+    const result = await w.run({ exposure: "private-ok", model });
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /拒否（verify）/);
+    assert.match(result.stderr, /許可されない provider/);
+    assert.equal(w.logResults().at(-1).exposure, "private-ok");
+    assert.equal(existsSync(w.marker), false);
+  });
+});
+
+test("runOffload: private-ok passes the stored-auth check with opencode-go and zai-coding-plan stored", async () => {
+  await withOffloadWorld(async (w) => {
+    const model = "opencode-go/kimi-k2.7-code";
+    makeDb(join(w.authDir, "opencode.db"), [
+      ["opencode-go", 1],
+      ["zai-coding-plan", 1],
+    ]).close();
+    w.writeRecord([model]);
+    const result = await w.run({ exposure: "private-ok", model });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(w.logResults().at(-1).result, "spawned");
+  });
+});
+
+test("runOffload: refusals of bad flags log a null exposure", async () => {
+  await withOffloadWorld(async (w) => {
+    const original = process.stderr.write;
+    process.stderr.write = () => true;
+    try {
+      const code = await offloadModule.runOffload(
+        ["--exposure", "closed", "--bogus"],
+        { env: w.env, cwd: w.root },
+      );
+      assert.equal(code, 1);
+    } finally {
+      process.stderr.write = original;
+    }
+    assert.equal(w.logResults().at(-1).exposure, null);
   });
 });
 
@@ -1733,6 +1937,7 @@ test("buildLogLine: shape, no brief text, bounded size", () => {
     dir: "/tmp/w",
     briefSha256: HEX("e"),
     planSha256: null,
+    exposure: "private-ok",
   });
   assert.ok(line.endsWith("\n"));
   const parsed = JSON.parse(line);
@@ -1745,7 +1950,10 @@ test("buildLogLine: shape, no brief text, bounded size", () => {
     "dir",
     "briefSha256",
     "planSha256",
+    "exposure",
   ]);
+  assert.equal(parsed.v, 1);
+  assert.equal(parsed.exposure, "private-ok");
   assert.equal(parsed.briefSha256, HEX("e"));
   assert.equal(line.includes(brief), false);
   const unknown = JSON.parse(
@@ -1757,8 +1965,10 @@ test("buildLogLine: shape, no brief text, bounded size", () => {
       dir: null,
       briefSha256: null,
       planSha256: null,
+      exposure: null,
     }),
   );
+  assert.equal(unknown.exposure, null);
   assert.equal(unknown.model, null);
   assert.equal(unknown.briefSha256, null);
   const wide = buildLogLine({
@@ -1769,8 +1979,13 @@ test("buildLogLine: shape, no brief text, bounded size", () => {
     dir: `/${"\u0001".repeat(1023)}`,
     briefSha256: HEX("e"),
     planSha256: HEX("f"),
+    exposure: "private-ok",
   });
   assert.ok(Buffer.byteLength(wide) <= 4096);
+  const wideParsed = JSON.parse(wide);
+  assert.equal(wideParsed.dir, null);
+  assert.equal(wideParsed.exposure, "private-ok");
+  assert.equal(wideParsed.v, 1);
   const atLine = buildLogLine({
     at: "t",
     result: "brief",
@@ -1779,6 +1994,7 @@ test("buildLogLine: shape, no brief text, bounded size", () => {
     dir: "/w",
     briefSha256: HEX("e"),
     planSha256: null,
+    exposure: "external-ok",
   });
   assert.equal(atLine.includes("@"), false);
 });

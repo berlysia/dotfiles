@@ -32,8 +32,18 @@ import {
 import { constants as osConstants, homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { OFFLOAD_DIR_NAME, isExposure, offloadAgentName } from "./constants.ts";
-import { allowedAuthProviders, sendsOutModels } from "./destinations.ts";
+import {
+  OFFLOAD_DIR_NAME,
+  isExposure,
+  offloadAgentName,
+  type Exposure,
+} from "./constants.ts";
+import {
+  DESTINATIONS,
+  FREE_DESTINATIONS,
+  allowedAuthProviders,
+  exposureAllows,
+} from "./destinations.ts";
 import { ensureOwnedDir, resolveDataDir } from "./store.ts";
 
 export type Env = Record<string, string | undefined>;
@@ -470,9 +480,18 @@ export type OffloadArgs = {
   write: boolean;
 };
 
+/**
+ * exposure is the parsed --exposure value for the log: null when the argument
+ * loop failed, or the flag is absent or not one of the three values.
+ */
 export type ArgsResult =
-  | { ok: true; args: OffloadArgs; model: string }
-  | { ok: false; reason: string; model: string | null };
+  | { ok: true; args: OffloadArgs; model: string; exposure: Exposure | null }
+  | {
+      ok: false;
+      reason: string;
+      model: string | null;
+      exposure: Exposure | null;
+    };
 
 const DIR_MAX_BYTES = 1024;
 const PROXY_VARS = [
@@ -488,6 +507,19 @@ const VALUE_FLAGS = new Set([
   "--dir",
   "--plan",
 ]);
+
+/** Models the entry accepts at an exposure: the rows exposureAllows lets through. */
+function acceptedModels(exposure: Exposure): string[] {
+  const models: string[] = [];
+  for (const row of [...Object.values(DESTINATIONS), ...FREE_DESTINATIONS]) {
+    if (!exposureAllows(exposure, row)) continue;
+    if (row.match.model === undefined) {
+      throw new Error(`sendsOut destination without a model: ${row.name}`);
+    }
+    models.push(row.match.model);
+  }
+  return models;
+}
 
 /** A proxy value is passed on only as a plain http(s) URL without userinfo. */
 export function proxyValueProblem(value: string): string | null {
@@ -516,10 +548,20 @@ export function parseOffloadArgs(
     } else if (VALUE_FLAGS.has(a)) {
       const v = argv[i + 1];
       if (v === undefined || v === "") {
-        return { ok: false, reason: `${a} に値が無い`, model: null };
+        return {
+          ok: false,
+          reason: `${a} に値が無い`,
+          model: null,
+          exposure: null,
+        };
       }
       if (seen.has(a)) {
-        return { ok: false, reason: `${a} が複数回指定された`, model: null };
+        return {
+          ok: false,
+          reason: `${a} が複数回指定された`,
+          model: null,
+          exposure: null,
+        };
       }
       seen.set(a, v);
       i++;
@@ -528,20 +570,33 @@ export function parseOffloadArgs(
         ok: false,
         reason: `知らない引数: ${displayArg(a)}`,
         model: null,
+        exposure: null,
       };
     }
   }
   const model = seen.get("--model") ?? null;
-  const fail = (reason: string): ArgsResult => ({ ok: false, reason, model });
+  const exposureValue = seen.get("--exposure");
+  const exposure: Exposure | null =
+    exposureValue !== undefined && isExposure(exposureValue)
+      ? exposureValue
+      : null;
+  const fail = (reason: string): ArgsResult => ({
+    ok: false,
+    reason,
+    model,
+    exposure,
+  });
 
-  const exposure = seen.get("--exposure");
-  if (exposure === undefined || !isExposure(exposure)) {
-    return fail("--exposure external-ok が要る");
-  }
-  if (exposure !== "external-ok") return fail("--exposure closed では送れない");
+  if (exposure === null)
+    return fail("--exposure private-ok か external-ok が要る");
+  if (exposure === "closed") return fail("--exposure closed では送れない");
   if (model === null) return fail("--model が要る");
-  if (!sendsOutModels().includes(model)) {
-    return fail("--model は外へ送る委譲先の model のどれかと一致しない");
+  if (!acceptedModels(exposure).includes(model)) {
+    return fail(
+      exposure === "private-ok"
+        ? "--model は自分の非公開を渡せる委譲先の model のどれとも一致しない"
+        : "--model は外へ送る委譲先の model のどれかと一致しない",
+    );
   }
   const briefFile = seen.get("--brief-file");
   if (briefFile === undefined || !isAbsolute(briefFile)) {
@@ -562,7 +617,12 @@ export function parseOffloadArgs(
     const problem = proxyValueProblem(value);
     if (problem !== null) return fail(`${name} の値が使えない（${problem}）`);
   }
-  return { ok: true, args: { model, briefFile, dir, plan, write }, model };
+  return {
+    ok: true,
+    args: { model, briefFile, dir, plan, write },
+    model,
+    exposure,
+  };
 }
 
 function displayArg(a: string): string {
@@ -1201,6 +1261,8 @@ export type LogFields = {
   dir: string | null;
   briefSha256: string | null;
   planSha256: string | null;
+  /** The --exposure the launch was asked with; null when it could not be read. */
+  exposure: Exposure | null;
 };
 
 export const LOG_LINE_MAX_BYTES = 4096;
@@ -1817,6 +1879,7 @@ export async function runOffload(
     dir: null,
     briefSha256: null,
     planSha256: null,
+    exposure: parsed.exposure,
   };
   const err = (text: string) => process.stderr.write(`${text}\n`);
 
