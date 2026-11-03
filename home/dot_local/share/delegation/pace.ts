@@ -151,7 +151,13 @@ export function paceProvider(
     return { fiveHour: "unknown", weekly: "unknown", ...metadata };
   }
   return {
-    fiveHour: paceFiveHour(usage.fiveHour, false, now),
+    // A plan that reports only a weekly window (Codex's weekly-only plans)
+    // has no 5h limit to pace; treating it as unknown would keep the provider
+    // out of every recommendation.
+    fiveHour:
+      usage.fiveHour === null && usage.weekly !== null
+        ? "under"
+        : paceFiveHour(usage.fiveHour, false, now),
     weekly: paceWeekly(usage.weekly, false, now, mins.weekMins),
     ...metadata,
   };

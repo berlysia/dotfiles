@@ -118,6 +118,21 @@ test("5h pace: a window not started yet (0%, no reset) is under", () => {
   );
 });
 
+test("paceProvider treats a missing 5h window as under when the week is read", () => {
+  // Codex's weekly-only plans report one 10080-minute window and no 5h one.
+  const weeklyOnly = {
+    fiveHour: null,
+    weekly: { usedPercent: 0, resetsAt: iso(nowMs + 6 * DAY) },
+    exhausted: false,
+  };
+  assert.equal(paceProvider(weeklyOnly, NOWD, MINS).fiveHour, "under");
+  // With neither window read, nothing is known.
+  assert.equal(
+    paceProvider({ ...weeklyOnly, weekly: null }, NOWD, MINS).fiveHour,
+    "unknown",
+  );
+});
+
 test("paceProvider reports raw weekly lag, metering and reset times", () => {
   const usage = (weekPercent, daysLeft, extra = {}) => ({
     fiveHour: { usedPercent: 10, resetsAt: iso(nowMs + 2 * HOUR) },
