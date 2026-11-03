@@ -16,13 +16,13 @@ export type ExternalFile = {
   /** When the mod wrote it, not ai-usage's own `fetchedAt`: one clock decides staleness. */
   fetchedAt: number;
   providers: Partial<
-    Record<"codex" | "zai" | "opencode-go" | "cursor", ExternalProvider>
+    Record<"codex" | "opencode-go" | "cursor", ExternalProvider>
   >;
 };
 
 // A fixed list, not Object.keys: a key in the file never becomes a label.
-const PROVIDERS = ["codex", "zai", "opencode-go", "cursor"] as const;
-const LABELS = { codex: "cx", zai: "zai", "opencode-go": "go", cursor: "cu" };
+const PROVIDERS = ["codex", "opencode-go", "cursor"] as const;
+const LABELS = { codex: "cx", "opencode-go": "go", cursor: "cu" };
 const MAX_STDOUT_BYTES = 64 * 1024;
 const FETCH_INTERVAL_MS = 300_000;
 // Five failed fetches in a row: past this the numbers are not shown as current.
@@ -78,6 +78,47 @@ export function buildExternalFile(
 }
 
 /**
+ * One fetch attempt, as kept in the store's `external-log:v1`. `started` is
+ * written before the run and replaced when it ends, so a run that never
+ * settles stays visible. No stderr or deny text: they may carry secrets.
+ */
+export type RunLogOutcome =
+  | "started"
+  | "written"
+  | "run-rejected"
+  | "bad-output"
+  | "write-rejected"
+  | "error";
+export type RunLogEntry = {
+  at: number;
+  session: string;
+  outcome: RunLogOutcome;
+  exitCode?: number;
+  ms?: number;
+};
+const RUN_LOG_MAX = 30;
+
+function runLogEntry(value: unknown): value is RunLogEntry {
+  return (
+    record(value) &&
+    finite(value.at) &&
+    typeof value.session === "string" &&
+    typeof value.outcome === "string"
+  );
+}
+
+/** The log with `entry` replacing the one of the same attempt, newest last. */
+export function appendRunLog(
+  value: unknown,
+  entry: RunLogEntry,
+): RunLogEntry[] {
+  const kept = (Array.isArray(value) ? value : [])
+    .filter(runLogEntry)
+    .filter((e) => !(e.at === entry.at && e.session === entry.session));
+  return [...kept, entry].slice(-RUN_LOG_MAX);
+}
+
+/**
  * Only a recent attempt in the past holds a fetch back. A future, missing or
  * broken `attemptAt` (a clock set back, a damaged store) would otherwise stop
  * every session from fetching for good.
@@ -104,7 +145,7 @@ function percent(window: ExternalWindow | null): string {
   return window === null ? "-" : String(Math.floor(Math.min(100, window.used)));
 }
 
-/** The line's tail (`cx ✗/21 zai 0/2 cu 15`), or null when there is nothing current to show. */
+/** The line's tail (`cx ✗/21 go 0/1 cu 15`), or null when there is nothing current to show. */
 export function formatExternal(value: unknown, now: number): string | null {
   if (
     !record(value) ||

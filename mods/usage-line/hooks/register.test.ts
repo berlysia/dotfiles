@@ -51,6 +51,7 @@ function setup(on: On, seed: Record<string, unknown> = {}) {
   const control = {
     id: "me",
     rejectSets: 0,
+    rejectLogSets: false,
     rejectGets: 0,
     rejectRuns: 0,
     external: false,
@@ -106,6 +107,8 @@ function setup(on: On, seed: Record<string, unknown> = {}) {
     return { value: store.get(e.key) };
   });
   on("store.set", (_, e) => {
+    if (control.rejectLogSets && e.key === "external-log:v1")
+      return { deny: "secret disk full" };
     if (control.rejectSets > 0) {
       control.rejectSets--;
       return { deny: "disk full" };
@@ -561,7 +564,6 @@ describe("external usage", () => {
         argv: [
           "ai-usage",
           "codex",
-          "zai",
           "opencode-go",
           "cursor",
           "--summary",
@@ -577,7 +579,63 @@ describe("external usage", () => {
       v: 1,
       fetchedAt: NOW,
     });
-    expect(calls.sets.map((s) => s.key)).toEqual(["external:v1"]);
+    expect(calls.sets.map((s) => s.key)).toEqual([
+      "external:v1",
+      "external-log:v1",
+      "external-log:v1",
+    ]);
+  });
+  test("each attempt leaves started, then how it ended, without stderr", async ($, on) => {
+    const { store, clock } = externalSetup(on);
+    await $.session.start(startArgs);
+    await clock.advance(0);
+    expect(store.get("external-log:v1")).toEqual([
+      { at: NOW, session: "me", outcome: "written", exitCode: 1, ms: 0 },
+    ]);
+    expect(JSON.stringify(store.get("external-log:v1"))).not.toContain(
+      "secret",
+    );
+  });
+  test("a run that has not settled stays visible as started", async ($, on) => {
+    const { store, clock, control } = externalSetup(on);
+    let release: () => void = () => {};
+    control.pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await $.session.start(startArgs);
+    await clock.advance(0);
+    expect(store.get("external-log:v1")).toEqual([
+      { at: NOW, session: "me", outcome: "started" },
+    ]);
+    release();
+    control.pending = null;
+    await clock.settle();
+    expect(store.get("external-log:v1")).toMatchObject([
+      { at: NOW, outcome: "written" },
+    ]);
+  });
+  test("failures are logged per attempt, deny text left out", async ($, on) => {
+    const { store, clock, control } = externalSetup(on);
+    control.rejectRuns = 1;
+    control.stdout = "broken";
+    await $.session.start(startArgs);
+    await clock.advance(0);
+    await clock.advance(5 * MIN);
+    expect(store.get("external-log:v1")).toMatchObject([
+      { at: NOW, outcome: "run-rejected" },
+      { at: NOW + 5 * MIN, outcome: "bad-output", exitCode: 1 },
+    ]);
+    expect(JSON.stringify(store.get("external-log:v1"))).not.toContain(
+      "secret",
+    );
+  });
+  test("a refused log write does not stop the fetch", async ($, on) => {
+    const { calls, clock, control } = externalSetup(on);
+    control.rejectLogSets = true;
+    await $.session.start(startArgs);
+    await clock.advance(0);
+    expect(calls.runs).toHaveLength(1);
+    expect(externalWrites(calls)).toHaveLength(1);
   });
   test("299 seconds skips, 301 seconds fetches at the first tick", async ($, on) => {
     const { calls, clock, store } = externalSetup(on, {
