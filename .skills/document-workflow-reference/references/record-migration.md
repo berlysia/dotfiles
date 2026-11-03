@@ -29,6 +29,16 @@ spec の Key Decisions を ADR へ移す前に、新規の ADR にするか、�
 
 単層モードの `plan.md` は spec と plan を兼ねるので、spec の行と plan の行の両方を当てる。
 
+### dotfiles リポジトリで ADR を移すとき
+
+`scripts/adr-judge.mjs` があるリポジトリ（dotfiles）では、ADR を移すタスクの commit の前に、意味の規則を判定器で確かめる。ほかのリポジトリでは判定器が無いので、意味の規則（ADR-W1、ADR-W3、ADR-S2）は人がレビューで確かめる。
+
+1. 対象を選ぶ。`git diff --name-only master...HEAD -- docs/decisions` で候補を出し、差分を見て、新しい ADR と、`## Decision` か `## Amendments` の中が変わった ADR を選ぶ。
+2. `ADR_JUDGE_ALLOWED_OWNERS=berlysia node scripts/adr-judge.mjs <ファイル>...` を実行する。
+3. 警告ごとに、直すか、直さない理由を commit の本文に書く。判定不能が 1 件以上あれば、その件数も commit の本文に書く。
+
+判定器は CI からは呼ばない。警告はテストを落とさない。
+
 ## ADR に書くもの
 
 この節は 3 つの部分からなる。dotfiles の書式、中身の規則の所在、規則ごとの執行である。
@@ -67,7 +77,7 @@ ADR に何を書き、何を書かないかは、adr-session スキルの `refer
 
 ### 規則ごとの執行
 
-「執行」は、規則を守らせる手段で、`deny`（テストが落ちる）か `レビュー`（人が確かめる）のどちらかを書く。「検査」の列には、`deny` の行が使う検査の関数名をバッククォートで囲み、`、` で区切って書く。`レビュー` の行は空にする。数値の上限は、dotfiles リポジトリのテスト支援ファイル `doc-structure-checks.ts` の定数が正である。
+「執行」は、規則を守らせる手段で、`deny`（テストが落ちる）、`警告`（判定器が警告を出すが、テストも CI も落とさない）、`レビュー`（人が確かめる）のどれかを書く。「検査」の列には、`deny` の行が使う検査の関数名、`警告` の行が使う質問の ID を、バッククォートで囲み、`、` で区切って書く。`レビュー` の行は空にする。質問の ID は、dotfiles リポジトリの `scripts/adr-judge.mjs` の `QUESTION_IDS` が正である。数値の上限は、dotfiles リポジトリのテスト支援ファイル `doc-structure-checks.ts` の定数が正である。
 
 | 規則 ID | 執行     | 検査                     |
 | ------- | -------- | ------------------------ |
@@ -82,11 +92,11 @@ ADR に何を書き、何を書かないかは、adr-session スキルの `refer
 | ADR-E9  | レビュー |                          |
 | ADR-E10 | レビュー |                          |
 | ADR-S1  | deny     | `checkSummaryParagraph`  |
-| ADR-S2  | レビュー |                          |
+| ADR-S2  | 警告     | `q-summary`              |
 | ADR-S3  | レビュー |                          |
-| ADR-W1  | レビュー |                          |
+| ADR-W1  | 警告     | `q-replace`              |
 | ADR-W2  | レビュー |                          |
-| ADR-W3  | レビュー |                          |
+| ADR-W3  | 警告     | `q-verify`               |
 | ADR-W4  | レビュー |                          |
 | ADR-N1  | deny     | `checkUndecidedSection`  |
 | ADR-N2  | レビュー |                          |
@@ -111,7 +121,7 @@ ADR に何を書き、何を書かないかは、adr-session スキルの `refer
 
 D-3、ADR-S1、D-9、D-10、ADR-E7、ADR-N1 の `deny` は、番号が 0068 以上の ADR だけに適用される。0067 以前の ADR には、この書式への移行を求めない。
 
-`deny` の行を追加するときは、検査の関数とテストを先に追加する。表と関数のずれは、dotfiles リポジトリの `doc-structure.test.ts`（heavy）が検知する。
+`deny` の行を追加するときは、検査の関数とテストを先に追加する。`警告` の行の質問の ID は、`QUESTION_IDS` のどれかでなければならず、`QUESTION_IDS` のどの ID も、どこかの `警告` の行になければならない。表と関数のずれは、dotfiles リポジトリの `doc-structure.test.ts`（heavy）が検知する。
 
 ADR を書かない作業では、表の「ADR の…」を「commit の本文」と読み替える。ADR も commit の本文の慣習も持たないプロジェクトでは、そのプロジェクトの記録の慣習に従う。
 

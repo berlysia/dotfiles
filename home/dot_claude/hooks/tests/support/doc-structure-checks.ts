@@ -541,3 +541,47 @@ export function parseEnforcementTable(text: string): EnforcementRow[] {
   }
   return rows;
 }
+
+/**
+ * Problems in the 執行 / 検査 columns. `deny` cells name exported check
+ * functions, `警告` cells name judge question IDs, `レビュー` cells are empty,
+ * and every question ID appears in some `警告` row.
+ */
+export function validateEnforcementRows(
+  rows: readonly EnforcementRow[],
+  exportedFunctions: readonly string[],
+  questionIds: readonly string[],
+): string[] {
+  const problems: string[] = [];
+  const listPattern = /^`[^`]+`(?:[、,]\s*`[^`]+`)*$/;
+  const warned = new Set<string>();
+  for (const row of rows) {
+    if (row.enforcement === "deny" || row.enforcement === "警告") {
+      if (!listPattern.test(row.checksCell)) {
+        problems.push(`${row.id}: 検査 must list backticked names`);
+      }
+    }
+    if (row.enforcement === "deny") {
+      for (const name of row.checks) {
+        if (!exportedFunctions.includes(name)) {
+          problems.push(`${row.id}: ${name} is not an exported function`);
+        }
+      }
+    } else if (row.enforcement === "警告") {
+      for (const name of row.checks) {
+        if (!questionIds.includes(name)) {
+          problems.push(`${row.id}: ${name} is not a judge question ID`);
+        }
+        warned.add(name);
+      }
+    } else if (row.enforcement === "レビュー") {
+      if (row.checksCell !== "") problems.push(`${row.id}: レビュー has 検査`);
+    } else {
+      problems.push(`${row.id}: unknown 執行 ${row.enforcement}`);
+    }
+  }
+  for (const id of questionIds) {
+    if (!warned.has(id)) problems.push(`question ID ${id} has no 警告 row`);
+  }
+  return problems;
+}
