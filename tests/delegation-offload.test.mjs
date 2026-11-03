@@ -653,7 +653,11 @@ const GLM = "zai-coding-plan/glm-5.3";
 const GO_KIMI = "opencode-go/kimi-k2.7-code";
 const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const FREE_GLM = "opencode/glm-5.3-flash-free";
-const GO_MODELS = ["opencode-go/kimi-k2.7-code", "opencode-go/glm-5.3-flash"];
+const GO_MODELS = [
+  "opencode-go/kimi-k2.7-code",
+  "opencode-go/glm-5.3-flash",
+  "opencode-go/deepseek-v4.1-flash",
+];
 
 function argvOf(over = {}) {
   const base = {
