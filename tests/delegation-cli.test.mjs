@@ -130,6 +130,8 @@ function seedVerifiedOpencode(sb, models) {
     targetSha256: {},
     configSha256: sha256(config),
     foundConfigPaths: [],
+    toolFilePath: join(configDir, "tools", "safe_grep.ts"),
+    toolsDir: { kind: "absent" },
     record: { kind: "missing" },
     authFile: { kind: "missing" },
     authDb: { kind: "missing" },

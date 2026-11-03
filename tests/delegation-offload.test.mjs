@@ -16,6 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import childProcess, { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
@@ -1121,6 +1122,7 @@ function goodRecord(over = {}) {
     ...over,
   };
 }
+const TOOL_PATH = "/h/.config/opencode/plugins/safe_grep.ts";
 const parseRec = (o) => parseVerifiedRecord(Buffer.from(JSON.stringify(o)));
 
 function inputsFor(record, over = {}) {
@@ -1132,6 +1134,8 @@ function inputsFor(record, over = {}) {
     ),
     configSha256: record.configSha256,
     foundConfigPaths: [],
+    pluginFilePath: TOOL_PATH,
+    pluginsDir: { kind: "absent" },
     record: parseRec(record),
     ...inputs({
       authFile: okFile(["zai-coding-plan"]),
@@ -1221,6 +1225,135 @@ test("verifyOffload: each mismatch is refused, a full match passes", () => {
       false,
       found[0],
     );
+  }
+});
+
+const toolEntry = (over = {}) => ({
+  name: "safe_grep.ts",
+  regular: true,
+  sha256: HEX("e"),
+  ...over,
+});
+const withTool = (over = {}) =>
+  goodRecord({
+    targets: [
+      { path: "/opt/opencode/real", sha256: HEX("b") },
+      { path: TOOL_PATH, sha256: HEX("e") },
+    ],
+    ...over,
+  });
+const toolInputs = (record, entries, over = {}) =>
+  inputsFor(record, {
+    pluginsDir: { kind: "listing", entries },
+    ...over,
+  });
+
+test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.ts", () => {
+  const rec = withTool();
+  assert.deepEqual(verifyOffload(toolInputs(rec, [toolEntry()])), {
+    ok: true,
+    models: [GLM],
+  });
+  const refused = (r, pattern, label) => {
+    assert.equal(r.ok, false, label);
+    assert.match(r.reason, pattern, label);
+  };
+  const hashLess = /ハッシュが記録に無い/;
+  refused(
+    verifyOffload(toolInputs(rec, [toolEntry({ sha256: HEX("f") })])),
+    /検索ツールのファイルが記録と違う|ハッシュが記録に無い/,
+    "different hash",
+  );
+  // A hash that matches the record but sits in an unlisted shape.
+  const tooMany = [toolEntry(), toolEntry({ name: "other.ts", sha256: null })];
+  refused(
+    verifyOffload(toolInputs(rec, tooMany)),
+    /ちょうど 1 つでない/,
+    "two files",
+  );
+  refused(
+    verifyOffload(toolInputs(rec, [toolEntry({ name: ".hidden" })])),
+    /safe_grep\.ts だけ/,
+    "hidden file",
+  );
+  refused(
+    verifyOffload(toolInputs(rec, [toolEntry({ name: "other.ts" })])),
+    /safe_grep\.ts だけ/,
+    "other name",
+  );
+  refused(
+    verifyOffload(toolInputs(rec, [toolEntry({ regular: false })])),
+    /safe_grep\.ts だけ/,
+    "symlink or directory",
+  );
+  refused(
+    verifyOffload(toolInputs(rec, [])),
+    /ちょうど 1 つでない（空）/,
+    "empty dir",
+  );
+  refused(
+    verifyOffload(
+      inputsFor(rec, { pluginsDir: { kind: "unusable", reason: "x" } }),
+    ),
+    /記録に無い opencode の設定がある/,
+    "unusable",
+  );
+  // The record does not carry the tool's hash.
+  refused(
+    verifyOffload(toolInputs(goodRecord(), [toolEntry()])),
+    hashLess,
+    "no target",
+  );
+  refused(
+    verifyOffload(
+      toolInputs(
+        goodRecord({
+          targets: [{ path: "/elsewhere/safe_grep.ts", sha256: HEX("e") }],
+        }),
+        [toolEntry()],
+      ),
+    ),
+    hashLess,
+    "target for another path",
+  );
+});
+
+test("verifyOffload: a recorded tool target with a changed or missing file names the tool, not the launcher", () => {
+  const rec = withTool();
+  const changed = verifyOffload(
+    toolInputs(rec, [toolEntry()], {
+      targetSha256: {
+        "/opt/opencode/real": HEX("b"),
+        [TOOL_PATH]: HEX("f"),
+      },
+    }),
+  );
+  assert.equal(changed.ok, false);
+  assert.match(changed.reason, /検索ツールのファイルが記録と違う/);
+  assert.doesNotMatch(changed.reason, /launcher/);
+  const gone = verifyOffload(
+    inputsFor(rec, {
+      targetSha256: { "/opt/opencode/real": HEX("b"), [TOOL_PATH]: null },
+    }),
+  );
+  assert.equal(gone.ok, false);
+  assert.match(gone.reason, /検索ツールのファイルが記録と違う/);
+  const launcher = verifyOffload(
+    toolInputs(rec, [toolEntry()], {
+      targetSha256: { "/opt/opencode/real": HEX("d"), [TOOL_PATH]: HEX("e") },
+    }),
+  );
+  assert.match(launcher.reason, /launcher の実体が記録と違う/);
+});
+
+test("verifyOffload: no plugins/ passes whether the record has targets or not", () => {
+  for (const rec of [goodRecord({ targets: [] }), goodRecord(), withTool()]) {
+    const inputs = inputsFor(rec, {
+      targetSha256: Object.fromEntries(
+        rec.targets.map((t) => [t.path, t.sha256]),
+      ),
+    });
+    assert.equal(verifyOffload(inputs).ok, true);
   }
 });
 
@@ -1398,6 +1531,116 @@ test("collectOffloadInputs and verifyOffload against a fake opencode", () => {
     rmSync(join(cfgDir, "plugin"), { recursive: true });
     writeFileSync(join(cfgDir, "opencode.jsonc"), "{ }\n");
     assert.equal(verifyOffload(collectOffloadInputs(env)).ok, false);
+  });
+});
+
+test("collectOffloadInputs reads plugins/ once into one snapshot", () => {
+  withHome(({ root }) => {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n", {
+      mode: 0o755,
+    });
+    const cfg = join(root, ".config", "opencode");
+    const plugins = join(cfg, "plugins");
+    mkdirSync(cfg, { recursive: true });
+    writeFileSync(join(cfg, "opencode.jsonc"), "{}\n");
+    const env = { HOME: root, PATH: bin };
+    const state = () => collectOffloadInputs(env).pluginsDir;
+    const sha = (text) => createHash("sha256").update(text).digest("hex");
+
+    assert.deepEqual(state(), { kind: "absent" });
+    assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, []);
+
+    mkdirSync(plugins);
+    assert.deepEqual(state(), { kind: "listing", entries: [] });
+    writeFileSync(join(plugins, "safe_grep.ts"), "tool\n");
+    assert.deepEqual(state(), {
+      kind: "listing",
+      entries: [{ name: "safe_grep.ts", regular: true, sha256: sha("tool\n") }],
+    });
+    assert.equal(
+      collectOffloadInputs(env).pluginFilePath,
+      join(plugins, "safe_grep.ts"),
+    );
+    // plugins/ does not count as an unrecorded config path by itself.
+    assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, []);
+
+    writeFileSync(join(plugins, ".hidden"), "x");
+    const two = state();
+    assert.equal(two.entries.length, 2);
+    assert.ok(two.entries.every((e) => e.sha256 === null));
+    rmSync(join(plugins, ".hidden"));
+    mkdirSync(join(plugins, "sub"));
+    assert.equal(state().entries.find((e) => e.name === "sub").regular, false);
+    rmSync(join(plugins, "sub"), { recursive: true });
+
+    // A symlink is listed as not regular and is not hashed.
+    rmSync(join(plugins, "safe_grep.ts"));
+    writeFileSync(join(root, "real.ts"), "tool\n");
+    symlinkSync(join(root, "real.ts"), join(plugins, "safe_grep.ts"));
+    assert.deepEqual(state(), {
+      kind: "listing",
+      entries: [{ name: "safe_grep.ts", regular: false, sha256: null }],
+    });
+
+    // plugins itself as a symlink or a file is unusable; tools and singular `tool` are refused.
+    rmSync(plugins, { recursive: true });
+    symlinkSync(join(root, "real.ts"), plugins);
+    assert.equal(state().kind, "unusable");
+    rmSync(plugins);
+    mkdirSync(join(cfg, "tools"));
+    assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, [
+      join(cfg, "tools"),
+    ]);
+    rmSync(join(cfg, "tools"), { recursive: true });
+    mkdirSync(join(cfg, "tool"));
+    assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, [
+      join(cfg, "tool"),
+    ]);
+  });
+});
+
+test("verifyOffload end to end: the recorded plugin passes, a changed or extra file does not", () => {
+  withHome(({ root }) => {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n", {
+      mode: 0o755,
+    });
+    const cfg = join(root, ".config", "opencode");
+    const plugins = join(cfg, "plugins");
+    const toolFile = join(plugins, "safe_grep.ts");
+    mkdirSync(plugins, { recursive: true });
+    writeFileSync(join(cfg, "opencode.jsonc"), "{}\n");
+    writeFileSync(toolFile, "tool v1\n");
+    const env = { HOME: root, PATH: bin };
+    const toolSha = (text) => createHash("sha256").update(text).digest("hex");
+    const record = buildVerifiedRecord({
+      inputs: collectOffloadInputs(env),
+      version: "2.2.0",
+      models: [GLM],
+      targets: [{ path: toolFile, sha256: toolSha("tool v1\n") }],
+      now: new Date(),
+    });
+    mkdirSync(offloadDirPath(env), { recursive: true, mode: 0o700 });
+    writeFileSync(offloadRecordPath(env), JSON.stringify(record));
+    writeFileSync(
+      join(root, ".local", "share", "opencode", "auth.json"),
+      JSON.stringify({ "zai-coding-plan": { key: "fixture" } }),
+      { mode: 0o600 },
+    );
+    const verdict = () => verifyOffload(collectOffloadInputs(env));
+    assert.equal(verdict().ok, true);
+    writeFileSync(join(plugins, "extra.ts"), "x");
+    assert.equal(verdict().ok, false);
+    rmSync(join(plugins, "extra.ts"));
+    writeFileSync(toolFile, "tool v2\n");
+    assert.match(verdict().reason, /検索ツールのファイルが記録と違う/);
+    writeFileSync(toolFile, "tool v1\n");
+    assert.equal(verdict().ok, true);
+    rmSync(toolFile);
+    assert.equal(verdict().ok, false);
   });
 });
 
@@ -2341,7 +2584,7 @@ test("opencode.jsonc: allowed under ~/.config/opencode (by hash), refused under 
   });
 });
 
-test("package.json: dependency names are limited to @opencode-ai/plugin, in all four fields", () => {
+test("package.json: only the two opencode plugin packages are allowed, in all four fields", () => {
   for (const dir of ["legacy", "config"]) {
     withLegacyDir(({ root, legacy, found }) => {
       const base =
@@ -2349,10 +2592,19 @@ test("package.json: dependency names are limited to @opencode-ai/plugin, in all 
       mkdirSync(base, { recursive: true });
       const pkg = join(base, "package.json");
       const put = (v) => writeFileSync(pkg, JSON.stringify(v));
-      put({ dependencies: { "@opencode-ai/plugin": "latest" } });
+      put({
+        dependencies: {
+          "@opencode-ai/plugin": "latest",
+          "@opencode/plugin": "2.2.0",
+        },
+      });
       assert.deepEqual(found(), [], dir);
       put({
-        dependencies: { "@opencode-ai/plugin": "1.0.0", "left-pad": "1" },
+        dependencies: {
+          "@opencode-ai/plugin": "1.0.0",
+          "@opencode/plugin": "2.2.0",
+          "left-pad": "1",
+        },
       });
       assert.ok(
         found().some((x) => x.includes("left-pad")),
@@ -2364,6 +2616,13 @@ test("package.json: dependency names are limited to @opencode-ai/plugin, in all 
         "optionalDependencies",
         "peerDependencies",
       ]) {
+        put({
+          [f]: {
+            "@opencode-ai/plugin": "latest",
+            "@opencode/plugin": "2.2.0",
+          },
+        });
+        assert.deepEqual(found(), [], `${dir} ${f}`);
         put({ [f]: { "left-pad": "1.0.0" } });
         const r = found();
         assert.equal(r.length, 1, `${dir} ${f}`);
@@ -2443,6 +2702,25 @@ test("package.json: the @opencode-ai/plugin spec is an allowlist of shapes", () 
     }
     spec(1);
     assert.equal(found().length, 1);
+  });
+});
+
+test("package.json: @opencode/plugin accepts only the exact 2.2.0 pin", () => {
+  withLegacyDir(({ legacy, found }) => {
+    const pkg = join(legacy, "package.json");
+    const spec = (v) =>
+      writeFileSync(
+        pkg,
+        JSON.stringify({ dependencies: { "@opencode/plugin": v } }),
+      );
+    spec("2.2.0");
+    assert.deepEqual(found(), []);
+    for (const bad of ["^2.2.0", "~2.2.0", "latest", "2.2.1", "2.2"]) {
+      spec(bad);
+      const problems = found();
+      assert.equal(problems.length, 1, bad);
+      assert.match(problems[0], /@opencode\/plugin/);
+    }
   });
 });
 
@@ -2888,6 +3166,8 @@ test("opencode.jsonc: the two offload agents are allowlists", () => {
     }
     assert.equal(Object.keys(perm.read)[0], "*");
     assert.equal(perm.read["*"], "allow");
+    assert.equal(perm.safe_grep, "allow", name);
+    assert.equal(perm.grep, "deny", name);
     assert.deepEqual(denyKeys(perm.read), RULES_FILE.readDeny, name);
   }
   const read = agent["worktree-read"].permission;

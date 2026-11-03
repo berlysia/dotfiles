@@ -541,6 +541,37 @@ describe("delegation offload (process)", { concurrency: true }, () => {
       },
     ));
 
+  it("plugins/ holding only the recorded safe_grep.ts launches; any other state is refused", () =>
+    withWorld({}, async (w) => {
+      const plugins = join(w.cfgDir, "plugins");
+      const file = join(plugins, "safe_grep.ts");
+      mkdirSync(plugins);
+      writeFileSync(file, "tool\n");
+      w.writeRecord({
+        ...w.record,
+        targets: [{ path: file, sha256: sha("tool\n") }],
+      });
+      assert.equal((await run(w, baseArgs(w))).code, 0);
+      rmSync(join(w.out, "argv"));
+
+      writeFileSync(join(plugins, "extra.ts"), "x");
+      const extra = await run(w, baseArgs(w));
+      assert.equal(extra.code, 1);
+      assert.equal(launched(w), false);
+      rmSync(join(plugins, "extra.ts"));
+
+      writeFileSync(file, "changed\n");
+      const changed = await run(w, baseArgs(w));
+      assert.equal(changed.code, 1);
+      assert.match(changed.stderr, /検索ツールのファイルが記録と違う/);
+      assert.equal(launched(w), false);
+      writeFileSync(file, "tool\n");
+      mkdirSync(join(w.cfgDir, "tools"));
+      const tools = await run(w, baseArgs(w));
+      assert.equal(tools.code, 1);
+      assert.equal(launched(w), false);
+    }));
+
   it("a record directory that is a symlink is refused; an unwritable log refuses the launch", () =>
     withWorld({}, async (w) => {
       rmSync(w.logPath, { force: true });
