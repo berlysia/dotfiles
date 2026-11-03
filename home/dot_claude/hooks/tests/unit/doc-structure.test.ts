@@ -11,6 +11,22 @@ import {
   createPathExists,
   checkMissingPaths,
   checkExceptionSet,
+  isNewFormatTarget,
+  violationKey,
+  checkDuplicateNumbers,
+  checkStatusLine,
+  checkSummaryParagraph,
+  checkBodyLength,
+  checkNewReason,
+  checkUndecidedSection,
+  checkAmendmentEntries,
+  checkSupersededTargets,
+  parseRuleIds,
+  parseEnforcementTable,
+  ADR_SUMMARY_MAX_CHARS,
+  ADR_SUMMARY_MAX_SENTENCES,
+  ADR_BODY_MAX_LINES,
+  ADR_AMENDMENT_MAX_LINES,
 } from "../support/doc-structure-checks.ts";
 
 // Structural checks for the docs in this repo (spec K9):
@@ -169,4 +185,344 @@ test("exception set: a violation outside the set is reported", () => {
     new Set(["new.md"]),
   );
   deepEqual(problems, ["unexpected violation: new.md"]);
+});
+
+// ---------------------------------------------------------------------------
+// ADR structure checks (plan-2 T1)
+// ---------------------------------------------------------------------------
+
+const idsOf = (violations: string[]): string[] =>
+  violations.map((violation) => violation.split(":")[0] ?? "");
+
+test("threshold: 0067 is out, 0068 is in, non-ADR names are out", () => {
+  equal(isNewFormatTarget("0067-a.md", 68), false);
+  equal(isNewFormatTarget("0068-a.md", 68), true);
+  equal(isNewFormatTarget("0068a-b.md", 68), false);
+  equal(isNewFormatTarget("0068-a.txt", 68), false);
+});
+
+test("(f) two files with one number: one violation keyed by both names", () => {
+  const violations = checkDuplicateNumbers(["0075-a.md", "0075-b.md"]);
+  deepEqual(violations.map(violationKey), ["0075-a.md,0075-b.md"]);
+  deepEqual(idsOf(violations), ["ADR-R2"]);
+});
+
+test("(f) a third file changes the key", () => {
+  const violations = checkDuplicateNumbers([
+    "0075-c.md",
+    "0075-a.md",
+    "0075-b.md",
+  ]);
+  deepEqual(violations.map(violationKey), ["0075-a.md,0075-b.md,0075-c.md"]);
+});
+
+test("(f) distinct numbers and non-ADR names: no violation", () => {
+  deepEqual(
+    checkDuplicateNumbers(["0075-a.md", "0076-a.md", "README.md", "x.md"]),
+    [],
+  );
+});
+
+test("(g) fixed Status forms pass", () => {
+  deepEqual(checkStatusLine("## Status\n\naccepted (2026-11-03)\n"), []);
+  deepEqual(checkStatusLine("## Status\nproposed (2026-11-03)\n"), []);
+  deepEqual(checkStatusLine("## Status\nrejected (2026-11-03)\n"), []);
+  deepEqual(
+    checkStatusLine("## Status\n\nsuperseded by ADR-0070 (2026-11-03)\n"),
+    [],
+  );
+});
+
+test("(g) malformed Status lines are reported with D-3", () => {
+  for (const status of [
+    "accepted",
+    "Accepted (2026-11-03)",
+    "accepted (2026-11-03)。注記",
+    "superseded by ADR-70 (2026-11-03)",
+  ]) {
+    deepEqual(
+      idsOf(checkStatusLine(`## Status\n\n${status}\n`)),
+      ["D-3"],
+      status,
+    );
+  }
+});
+
+test("(g) missing Status and a Status inside a fence are reported", () => {
+  deepEqual(idsOf(checkStatusLine("## Context\n")), ["D-3"]);
+  deepEqual(
+    idsOf(checkStatusLine("```\n## Status\naccepted (2026-11-03)\n```\n")),
+    ["D-3"],
+  );
+});
+
+const SUMMARY_EXAMPLE = [
+  "# ADR-0099: 通知の再送は送信側の台帳で 1 回だけ行う",
+  "",
+  "送信に失敗した通知は、送信側の台帳に記録して 1 回だけ再送する。受信側に重複の判定を持たせると、受信側が 3 つあるため同じ判定が 3 か所に要るからである。再送の間隔は決めない。",
+  "",
+  "## Status",
+].join("\n");
+
+test("(h) the canonical summary example passes", () => {
+  deepEqual(checkSummaryParagraph(SUMMARY_EXAMPLE), []);
+});
+
+test("(h) missing H1 is reported", () => {
+  deepEqual(idsOf(checkSummaryParagraph("本文。\n")), ["ADR-S1"]);
+});
+
+test("(h) a first block that is not a paragraph is reported with ADR-S1", () => {
+  for (const block of [
+    "## Status",
+    "- item",
+    "> quote",
+    "```",
+    "| a | b |",
+    "<!-- comment -->",
+  ]) {
+    deepEqual(
+      idsOf(checkSummaryParagraph(`# T\n\n${block}\n\n本文。\n`)),
+      ["ADR-S1"],
+      block,
+    );
+  }
+});
+
+test("(h) sentence count: 3 pass, 4 fail, no terminator is 1", () => {
+  deepEqual(checkSummaryParagraph("# T\n\nあ。い。う。\n"), []);
+  deepEqual(idsOf(checkSummaryParagraph("# T\n\nあ。い。う。え。\n")), ["D-9"]);
+  deepEqual(checkSummaryParagraph("# T\n\n終わりの記号が無い段落\n"), []);
+  equal(ADR_SUMMARY_MAX_SENTENCES, 3);
+});
+
+test("(h) text after the last terminator counts as a sentence", () => {
+  deepEqual(idsOf(checkSummaryParagraph("# T\n\nあ。い。う。え\n")), ["D-9"]);
+});
+
+test("(h) terminators inside inline code are not counted", () => {
+  deepEqual(checkSummaryParagraph("# T\n\n`a。b。c。d。` を使う。\n"), []);
+});
+
+test("(h) char count: 240 pass, 241 fail", () => {
+  equal(ADR_SUMMARY_MAX_CHARS, 240);
+  deepEqual(checkSummaryParagraph(`# T\n\n${"あ".repeat(239)}。\n`), []);
+  deepEqual(idsOf(checkSummaryParagraph(`# T\n\n${"あ".repeat(240)}。\n`)), [
+    "D-9",
+  ]);
+});
+
+test("(h) a two-line paragraph is joined without the newline", () => {
+  const half = "あ".repeat(120);
+  deepEqual(checkSummaryParagraph(`# T\n\n${half}\n${half}。\n`), [
+    `D-9: summary paragraph is 241 chars, limit 240`,
+  ]);
+});
+
+test("(i) body length: 120 pass, 121 fail, References not counted", () => {
+  equal(ADR_BODY_MAX_LINES, 120);
+  const body = (lines: number) =>
+    ["# T", ...Array.from({ length: lines - 1 }, () => "x")].join("\n");
+  deepEqual(checkBodyLength(`${body(120)}\n`), []);
+  deepEqual(idsOf(checkBodyLength(`${body(121)}\n`)), ["D-10"]);
+  deepEqual(
+    checkBodyLength(`${body(120)}\n## References\n${"y\n".repeat(50)}`),
+    [],
+  );
+});
+
+test("(i) lines inside a code fence count, a References heading in a fence does not end the body", () => {
+  const fenced = [
+    "# T",
+    "```",
+    "## References",
+    ...Array(118).fill("x"),
+    "```",
+  ];
+  equal(fenced.length, 122);
+  deepEqual(idsOf(checkBodyLength(`${fenced.join("\n")}\n`)), ["D-10"]);
+});
+
+const KNOWN = new Set([10, 20]);
+
+test("(j) a valid reason line passes", () => {
+  deepEqual(
+    checkNewReason(
+      "## Context\n\n新規にした理由: ADR-0010 は扱わない。\n",
+      30,
+      KNOWN,
+    ),
+    [],
+  );
+});
+
+test("(j) missing line, no ADR number, unknown, not earlier: all reported", () => {
+  deepEqual(idsOf(checkNewReason("## Context\n\n本文\n", 30, KNOWN)), [
+    "ADR-E7",
+  ]);
+  deepEqual(
+    idsOf(checkNewReason("## Context\n\n新規にした理由: 無い\n", 30, KNOWN)),
+    ["ADR-E7"],
+  );
+  deepEqual(
+    idsOf(
+      checkNewReason("## Context\n\n新規にした理由: ADR-0015\n", 30, KNOWN),
+    ),
+    ["ADR-E7"],
+  );
+  deepEqual(
+    idsOf(
+      checkNewReason("## Context\n\n新規にした理由: ADR-0020\n", 20, KNOWN),
+    ),
+    ["ADR-E7"],
+  );
+  deepEqual(
+    idsOf(
+      checkNewReason(
+        "## Context\n\n新規にした理由: ADR-0030\n",
+        20,
+        new Set([30]),
+      ),
+    ),
+    ["ADR-E7"],
+  );
+});
+
+test("(j) a reason line outside Context does not count", () => {
+  deepEqual(
+    idsOf(
+      checkNewReason("## Decision\n\n新規にした理由: ADR-0010\n", 30, KNOWN),
+    ),
+    ["ADR-E7"],
+  );
+});
+
+test("(k) the undecided heading must be inside Decision", () => {
+  deepEqual(idsOf(checkUndecidedSection("## Decision\n\n本文\n")), ["ADR-N1"]);
+  deepEqual(
+    idsOf(checkUndecidedSection("## Consequences\n\n### 決定しないこと\n")),
+    ["ADR-N1"],
+  );
+  deepEqual(
+    checkUndecidedSection("## Decision\n\n### 決定しないこと\n\n- x\n"),
+    [],
+  );
+});
+
+test("(k) a heading inside a code fence is ignored", () => {
+  deepEqual(
+    idsOf(checkUndecidedSection("## Decision\n```\n### 決定しないこと\n```\n")),
+    ["ADR-N1"],
+  );
+});
+
+const amendment = (heading: string, lines: number) =>
+  `### ${heading}\n${"x\n".repeat(lines)}`;
+
+test("(l) 5 lines pass, 6 fail with the heading as key", () => {
+  equal(ADR_AMENDMENT_MAX_LINES, 5);
+  deepEqual(
+    checkAmendmentEntries(
+      `## Amendments\n\n${amendment("2026-11-03 変更", 5)}`,
+    ),
+    [],
+  );
+  const violations = checkAmendmentEntries(
+    `## Amendments\n\n${amendment("2026-11-03 変更", 6)}`,
+  );
+  deepEqual(violations.map(violationKey), ["2026-11-03 変更"]);
+  deepEqual(idsOf(violations), ["D-11"]);
+});
+
+test("(l) blank lines are not counted; each entry is counted separately", () => {
+  const text = `## Amendments\n\n${amendment("a", 5)}\n\n${amendment("b", 6)}`;
+  deepEqual(checkAmendmentEntries(text).map(violationKey), ["b"]);
+});
+
+test("(l) lines before the first ### form one entry without a heading", () => {
+  const violations = checkAmendmentEntries(`## Amendments\n${"x\n".repeat(6)}`);
+  deepEqual(violations.map(violationKey), ["(見出し無し)"]);
+});
+
+test("(l) whitespace in the heading is collapsed in the key", () => {
+  const violations = checkAmendmentEntries(
+    `## Amendments\n### a   b \n${"x\n".repeat(6)}`,
+  );
+  deepEqual(violations.map(violationKey), ["a b"]);
+});
+
+test("(m) superseded target must exist; other sections are ignored", () => {
+  deepEqual(
+    idsOf(
+      checkSupersededTargets(
+        "## Status\n\nsuperseded by ADR-0099 (2026-11-03)\n",
+        KNOWN,
+      ),
+    ),
+    ["ADR-R3"],
+  );
+  deepEqual(
+    checkSupersededTargets(
+      "## Status\n\nsuperseded by ADR-0010 (2026-11-03)\n",
+      KNOWN,
+    ),
+    [],
+  );
+  deepEqual(
+    checkSupersededTargets("## Context\n\nsuperseded by ADR-0099\n", KNOWN),
+    [],
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Rule ID <-> enforcement table (plan-2 T4)
+// ---------------------------------------------------------------------------
+
+test("parseRuleIds collects two-digit numbers and ignores fenced lines", () => {
+  const text = [
+    "- **ADR-E1**（MUST）a",
+    "- **ADR-E10**（SHOULD）b",
+    "```",
+    "- **ADR-E2**（MUST）in a fence",
+    "```",
+    "- **ADR-E3**（MAY）not a rule",
+  ].join("\n");
+  deepEqual(parseRuleIds(text), ["ADR-E1", "ADR-E10"]);
+});
+
+test("parseEnforcementTable reads rows and splits the 検査 column", () => {
+  const text = [
+    "| 規則 ID | 執行 | 検査 |",
+    "| ------- | ---- | ---- |",
+    "| ADR-E1 | レビュー |  |",
+    "| D-3 | deny | `a`、`b` |",
+    "| D-4 | deny | `c`,`d` |",
+    "",
+    "| 他の表 | x | y |",
+  ].join("\n");
+  deepEqual(parseEnforcementTable(text), [
+    { id: "ADR-E1", enforcement: "レビュー", checksCell: "", checks: [] },
+    {
+      id: "D-3",
+      enforcement: "deny",
+      checksCell: "`a`、`b`",
+      checks: ["a", "b"],
+    },
+    {
+      id: "D-4",
+      enforcement: "deny",
+      checksCell: "`c`,`d`",
+      checks: ["c", "d"],
+    },
+  ]);
+});
+
+test("parseEnforcementTable ignores a table inside a code fence", () => {
+  const text = [
+    "```",
+    "| 規則 ID | 執行 | 検査 |",
+    "| D-1 | deny | `a` |",
+    "```",
+  ].join("\n");
+  deepEqual(parseEnforcementTable(text), []);
 });

@@ -39,15 +39,15 @@ spec の Key Decisions を ADR へ移す前に、新規の ADR にするか、�
 
 ADR の `##` 見出しは、次の 7 つに限る（D-1）。`###` 以下は自由に使ってよい。Status、Context、Decision は必ず書く（D-2）。
 
-| 見出し         | 書くもの                                                                                                        |
-| -------------- | --------------------------------------------------------------------------------------------------------------- |
-| Status         | 状態。他の ADR に改められたら、そのことを 1〜2 行のポインタで書く                                               |
-| Context        | 決定を必要にした力学。数値は結論を支えるものだけを、測った条件（版・対象）と一緒に書く                          |
-| Decision       | 決定と、その場で読むのに要る理由。決定の ID（K1 など）は振り直さない                                            |
-| 却下した代替案 | 1 案につき 1〜3 行で、案と却下した理由                                                                          |
-| Consequences   | 受け入れたトレードオフ、限界、再検討の条件。リスクの ID（R1 など）はここに置き、振り直さない                    |
-| Amendments     | 決定を変えた日付と理由を 1 件 3〜5 行で。変えた後の決定は Decision に反映し、後の改訂に置き換えられた改訂は消す |
-| References     | 他の ADR と外部の資料。実装のファイルとテストは並べない                                                         |
+| 見出し         | 書くもの                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status         | 状態。他の ADR に改められたら、そのことを 1〜2 行のポインタで書く                                                                           |
+| Context        | 決定を必要にした力学。数値は結論を支えるものだけを、測った条件（版・対象）と一緒に書く                                                      |
+| Decision       | 決定と、その場で読むのに要る理由。決定の ID（K1 など）は振り直さない                                                                        |
+| 却下した代替案 | 1 案につき 1〜3 行で、案と却下した理由                                                                                                      |
+| Consequences   | 受け入れたトレードオフ、限界、再検討の条件。リスクの ID（R1 など）はここに置き、振り直さない                                                |
+| Amendments     | 決定を変えた日付と理由を、1 件が `ADR_AMENDMENT_MAX_LINES` 行以内で。変えた後の決定は Decision に反映し、後の改訂に置き換えられた改訂は消す |
+| References     | 他の ADR と外部の資料。実装のファイルとテストは並べない                                                                                     |
 
 Status の最初の行は `accepted (YYYY-MM-DD)` の形で書き、後ろに文字を続けない。決める前は `proposed (YYYY-MM-DD)`、採らなかったら `rejected (YYYY-MM-DD)`、置き換えられたら `superseded by ADR-NNNN (YYYY-MM-DD)` と書く（D-3）。
 
@@ -57,6 +57,9 @@ Status の最初の行は `accepted (YYYY-MM-DD)` の形で書き、後ろに文
 - D-6: ADR への行番号の参照を書かない。
 - D-7: ソースへの行番号の参照を書かない。
 - D-8: 書いたパスは、リポジトリに実在させる。
+- D-9: 要点の段落は、`ADR_SUMMARY_MAX_CHARS` 字、`ADR_SUMMARY_MAX_SENTENCES` 文以内にする。
+- D-10: 本文（H1 から References の前まで）は、`ADR_BODY_MAX_LINES` 行以内にする。
+- D-11: 改訂の記録の 1 件（`###` で区切った単位）は、見出しの行を除いて `ADR_AMENDMENT_MAX_LINES` 行以内にする。
 
 ### 中身の規則
 
@@ -64,46 +67,51 @@ ADR に何を書き、何を書かないかは、adr-session スキルの `refer
 
 ### 規則ごとの執行
 
-「執行」は、規則を守らせる手段である。「検査」の列には、機械で確かめるテストの名前を書く。
+「執行」は、規則を守らせる手段で、`deny`（テストが落ちる）か `レビュー`（人が確かめる）のどちらかを書く。「検査」の列には、`deny` の行が使う検査の関数名をバッククォートで囲み、`、` で区切って書く。`レビュー` の行は空にする。数値の上限は、dotfiles リポジトリのテスト支援ファイル `doc-structure-checks.ts` の定数が正である。
 
-| 規則 ID | 執行     | 検査 |
-| ------- | -------- | ---- |
-| ADR-E1  | レビュー |      |
-| ADR-E2  | レビュー |      |
-| ADR-E3  | レビュー |      |
-| ADR-E4  | レビュー |      |
-| ADR-E5  | レビュー |      |
-| ADR-E6  | レビュー |      |
-| ADR-E7  | レビュー |      |
-| ADR-E8  | レビュー |      |
-| ADR-E9  | レビュー |      |
-| ADR-E10 | レビュー |      |
-| ADR-S1  | レビュー |      |
-| ADR-S2  | レビュー |      |
-| ADR-S3  | レビュー |      |
-| ADR-W1  | レビュー |      |
-| ADR-W2  | レビュー |      |
-| ADR-W3  | レビュー |      |
-| ADR-W4  | レビュー |      |
-| ADR-N1  | レビュー |      |
-| ADR-N2  | レビュー |      |
-| ADR-A1  | レビュー |      |
-| ADR-A2  | レビュー |      |
-| ADR-A3  | レビュー |      |
-| ADR-R1  | レビュー |      |
-| ADR-R2  | レビュー |      |
-| ADR-R3  | レビュー |      |
-| ADR-R4  | レビュー |      |
-| D-1     | レビュー |      |
-| D-2     | レビュー |      |
-| D-3     | レビュー |      |
-| D-4     | レビュー |      |
-| D-5     | レビュー |      |
-| D-6     | レビュー |      |
-| D-7     | レビュー |      |
-| D-8     | レビュー |      |
+| 規則 ID | 執行     | 検査                     |
+| ------- | -------- | ------------------------ |
+| ADR-E1  | レビュー |                          |
+| ADR-E2  | レビュー |                          |
+| ADR-E3  | レビュー |                          |
+| ADR-E4  | レビュー |                          |
+| ADR-E5  | レビュー |                          |
+| ADR-E6  | レビュー |                          |
+| ADR-E7  | deny     | `checkNewReason`         |
+| ADR-E8  | レビュー |                          |
+| ADR-E9  | レビュー |                          |
+| ADR-E10 | レビュー |                          |
+| ADR-S1  | deny     | `checkSummaryParagraph`  |
+| ADR-S2  | レビュー |                          |
+| ADR-S3  | レビュー |                          |
+| ADR-W1  | レビュー |                          |
+| ADR-W2  | レビュー |                          |
+| ADR-W3  | レビュー |                          |
+| ADR-W4  | レビュー |                          |
+| ADR-N1  | deny     | `checkUndecidedSection`  |
+| ADR-N2  | レビュー |                          |
+| ADR-A1  | レビュー |                          |
+| ADR-A2  | レビュー |                          |
+| ADR-A3  | レビュー |                          |
+| ADR-R1  | レビュー |                          |
+| ADR-R2  | deny     | `checkDuplicateNumbers`  |
+| ADR-R3  | deny     | `checkSupersededTargets` |
+| ADR-R4  | レビュー |                          |
+| D-1     | deny     | `checkAdrHeadings`       |
+| D-2     | deny     | `checkAdrHeadings`       |
+| D-3     | deny     | `checkStatusLine`        |
+| D-4     | レビュー |                          |
+| D-5     | deny     | `checkSessionPaths`      |
+| D-6     | deny     | `checkAdrLineRefs`       |
+| D-7     | deny     | `checkSourceLineRefs`    |
+| D-8     | deny     | `checkMissingPaths`      |
+| D-9     | deny     | `checkSummaryParagraph`  |
+| D-10    | deny     | `checkBodyLength`        |
+| D-11    | deny     | `checkAmendmentEntries`  |
 
-今は、すべての規則をレビューで守らせる。テストの名前は、テストを足したときに書く。
+D-3、ADR-S1、D-9、D-10、ADR-E7、ADR-N1 の `deny` は、番号が 0068 以上の ADR だけに適用される。0067 以前の ADR には、この書式への移行を求めない。
+
+`deny` の行を追加するときは、検査の関数とテストを先に追加する。表と関数のずれは、dotfiles リポジトリの `doc-structure.test.ts`（heavy）が検知する。
 
 ADR を書かない作業では、表の「ADR の…」を「commit の本文」と読み替える。ADR も commit の本文の慣習も持たないプロジェクトでは、そのプロジェクトの記録の慣習に従う。
 
