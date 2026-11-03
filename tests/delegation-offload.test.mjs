@@ -22,9 +22,6 @@ import { syncBuiltinESMExports } from "node:module";
 import { withHome } from "./lib/delegation-offload-home.mjs";
 import * as offloadModule from "../home/dot_local/share/delegation/offload.ts";
 import {
-  EDIT_DENY,
-  READ_DENY,
-  SECRET_FILE_PATTERNS,
   buildChildEnv,
   buildLogLine,
   buildOpencodeArgv,
@@ -32,16 +29,224 @@ import {
   checkLaunchDir,
   collectAuthInputs,
   collectOffloadInputs,
+  editDeny,
+  editDenyExtra,
   hashPlanFile,
   loadBrief,
+  loadExposureRules,
   offloadDirPath,
   offloadRecordPath,
+  parseExposureRules,
   parseOffloadArgs,
   parseVerifiedRecord,
+  readDeny,
   sameFileIdentity,
+  secretFilePatterns,
   verifyAuthProviders,
   verifyOffload,
 } from "../home/dot_local/share/delegation/offload.ts";
+
+// Values before the lists moved into exposure-rules.json (behavior must not change).
+const READ_DENY_BEFORE = [
+  ".git",
+  "**/.git",
+  ".git/**",
+  "**/.git/**",
+  ".tmp/**",
+  "**/.tmp/**",
+  "node_modules/**",
+  "**/node_modules/**",
+  ".env",
+  "**/.env",
+  ".env.*",
+  "**/.env.*",
+  "*.env",
+  "**/*.env",
+  ".envrc",
+  "**/.envrc",
+  ".dev.vars",
+  "**/.dev.vars",
+  "*.pem",
+  "**/*.pem",
+  "*.key",
+  "**/*.key",
+  "*.p12",
+  "**/*.p12",
+  "*.pfx",
+  "**/*.pfx",
+  "*.jks",
+  "**/*.jks",
+  "*.keystore",
+  "**/*.keystore",
+  "id_rsa*",
+  "**/id_rsa*",
+  "id_ed25519*",
+  "**/id_ed25519*",
+  ".npmrc",
+  "**/.npmrc",
+  ".pypirc",
+  "**/.pypirc",
+  ".netrc",
+  "**/.netrc",
+  ".git-credentials",
+  "**/.git-credentials",
+  "credentials*",
+  "**/credentials*",
+  "service-account*.json",
+  "**/service-account*.json",
+  "*.tfvars",
+  "**/*.tfvars",
+  "*.tfstate",
+  "**/*.tfstate",
+  "secrets/**",
+  "**/secrets/**",
+  ".ssh/**",
+  "**/.ssh/**",
+  ".aws/**",
+  "**/.aws/**",
+  ".kube/**",
+  "**/.kube/**",
+  ".gnupg/**",
+  "**/.gnupg/**",
+  ".docker/config.json",
+  "**/.docker/config.json",
+  ".mcp.json",
+  "**/.mcp.json",
+  ".claude/**",
+  "**/.claude/**",
+  ".codex/**",
+  "**/.codex/**",
+];
+const EDIT_DENY_EXTRA_BEFORE = [
+  "opencode.json",
+  "opencode.jsonc",
+  ".opencode/**",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "**/AGENTS.md",
+  "**/CLAUDE.md",
+  "mise.toml",
+  ".mise.toml",
+  ".husky/**",
+  ".github/**",
+  ".vscode/**",
+  ".devcontainer/**",
+  "lefthook.yml",
+  ".lefthook.yml",
+  ".pre-commit-config.yaml",
+  ".gitmodules",
+  ".gitattributes",
+  ".pnpmfile.cjs",
+  "bunfig.toml",
+  ".yarnrc*",
+  "pnpm-workspace.yaml",
+  "mise.local.toml",
+  ".mise.local.toml",
+  ".mise/**",
+  ".tool-versions",
+  ".githooks/**",
+  "package.json",
+  "**/package.json",
+  "pnpm-lock.yaml",
+  "package-lock.json",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "vitest.config.*",
+  "vite.config.*",
+  "jest.config.*",
+  "playwright.config.*",
+  "Makefile",
+  "justfile",
+  "pyproject.toml",
+  "setup.py",
+  "setup.cfg",
+  "conftest.py",
+  "**/conftest.py",
+  "tox.ini",
+  "pytest.ini",
+  "noxfile.py",
+  "Cargo.toml",
+  "build.rs",
+  ".cargo/**",
+  "Gemfile",
+  "Rakefile",
+  "composer.json",
+  "Dockerfile",
+  "docker-compose*.yml",
+  ".mocharc*",
+  ".eslintrc*",
+  "eslint.config.*",
+  "tsdown.config.*",
+  "rollup.config.*",
+  "webpack.config.*",
+];
+const SECRET_FILE_PATTERNS_BEFORE = [
+  ".env",
+  "**/.env",
+  ".env.*",
+  "**/.env.*",
+  "*.env",
+  "**/*.env",
+  ".envrc",
+  "**/.envrc",
+  ".dev.vars",
+  "**/.dev.vars",
+  "*.pem",
+  "**/*.pem",
+  "*.key",
+  "**/*.key",
+  "*.p12",
+  "**/*.p12",
+  "*.pfx",
+  "**/*.pfx",
+  "*.jks",
+  "**/*.jks",
+  "*.keystore",
+  "**/*.keystore",
+  "id_rsa*",
+  "**/id_rsa*",
+  "id_ed25519*",
+  "**/id_ed25519*",
+  ".npmrc",
+  "**/.npmrc",
+  ".pypirc",
+  "**/.pypirc",
+  ".netrc",
+  "**/.netrc",
+  ".git-credentials",
+  "**/.git-credentials",
+  "credentials*",
+  "**/credentials*",
+  "service-account*.json",
+  "**/service-account*.json",
+  "*.tfvars",
+  "**/*.tfvars",
+  "*.tfstate",
+  "**/*.tfstate",
+  "secrets/**",
+  "**/secrets/**",
+  ".ssh/**",
+  "**/.ssh/**",
+  ".aws/**",
+  "**/.aws/**",
+  ".kube/**",
+  "**/.kube/**",
+  ".gnupg/**",
+  "**/.gnupg/**",
+  ".docker/config.json",
+  "**/.docker/config.json",
+  ".mcp.json",
+  "**/.mcp.json",
+];
+const READ_DENY = readDeny();
+const EDIT_DENY = editDeny();
+const SECRET_FILE_PATTERNS = secretFilePatterns();
+const RULES_JSON_PATH = join(
+  import.meta.dirname,
+  "../home/dot_local/share/delegation/exposure-rules.json",
+);
+const RULES_FILE = JSON.parse(readFileSync(RULES_JSON_PATH, "utf8"));
 
 const OFFLOAD_SRC = join(
   import.meta.dirname,
@@ -702,6 +907,164 @@ test("loadBrief: secret shapes are refused without echoing them", () => {
   assert.equal(both.excerpt, undefined);
 });
 
+// Fake secrets are joined from pieces at run time so the repository's own
+// secret scanners do not see a whole one in this file.
+const j = (...parts) => parts.join("");
+const SHAPE_NAME = {
+  userinfo: /URL の userinfo の形/,
+  jwt: /JWT の形/,
+  google: /Google の API キーの形/,
+  sk: /sk- の鍵の形/,
+};
+
+test("loadBrief: URL userinfo with user and password is refused, naming the shape", () => {
+  for (const text of [
+    j("https://user:", "token123", "@github.com/x"),
+    j("https://user:", "token123", "\uff20github.com/x"),
+    j("git clone https://me:", "p%40ss", "@example.com/r.git"),
+    j("ssh://deploy:", "hunter2", "@host.example/x"),
+  ]) {
+    const r = loadText(text);
+    assert.equal(r.ok, false, text);
+    assert.match(r.reason, SHAPE_NAME.userinfo, text);
+    assert.equal(r.reason.includes("token123"), false);
+    assert.equal(r.excerpt, undefined);
+  }
+});
+
+test("loadBrief: URL userinfo that is a lone token of 20+ characters is refused", () => {
+  const token = "abcdefghijklmnopqrstuvwx";
+  assert.equal(token.length, 24);
+  for (const text of [
+    j("https://", token, "@github.com/x"),
+    j("https://", token, "\uff20github.com/x"),
+    j("https://", "A1_-".repeat(5), "@github.com/x"),
+  ]) {
+    const r = loadText(text);
+    assert.equal(r.ok, false, text);
+    assert.match(r.reason, SHAPE_NAME.userinfo, text);
+  }
+});
+
+test("loadBrief: short user names, ports and a query @ are not userinfo secrets", () => {
+  for (const text of [
+    "ssh://git@github.com/berlysia/x.git",
+    "https://example.com/?mail=a@b",
+    "https://example.com:8080?mail=a@b",
+    "https://example.com:8080/path",
+    "https://github.com/x",
+    j("https://", "abcdefghijklmnopqrs", "@github.com/x"),
+  ]) {
+    const r = loadText(text);
+    assert.equal(r.ok, true, `${text}: ${r.reason}`);
+  }
+});
+
+test("loadBrief: a JWT of three segments is refused", () => {
+  const jwt = j(
+    "eyJ",
+    "h".repeat(10),
+    ".",
+    "p".repeat(10),
+    ".",
+    "s".repeat(10),
+  );
+  const r = loadText(`Authorization: Bearer ${jwt}`);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, SHAPE_NAME.jwt);
+  assert.equal(r.reason.includes("eyJ"), false);
+  for (const text of [
+    j("eyJ", "h".repeat(10), ".", "p".repeat(10)),
+    "eyJ",
+    j("eyJ", "h".repeat(10), ".", ".", "s".repeat(10)),
+  ]) {
+    assert.equal(loadText(text).ok, true, text);
+  }
+});
+
+test("loadBrief: a Google API key with - or _ in its 35 characters is refused", () => {
+  for (const body of [
+    "a".repeat(35),
+    j("a".repeat(10), "-", "b".repeat(24)),
+    j("_", "c".repeat(34)),
+  ]) {
+    assert.equal(body.length, 35);
+    const r = loadText(j("key=", "AIza", body));
+    assert.equal(r.ok, false, body);
+    assert.match(r.reason, SHAPE_NAME.google);
+  }
+  assert.equal(loadText(j("AIza", "a".repeat(34))).ok, true);
+});
+
+test("loadBrief: an sk- key of 20+ characters is refused, including sk-proj-", () => {
+  for (const text of [
+    j("sk-proj-", "A1b2".repeat(10)),
+    j("OPENAI_API_KEY=sk-", "d".repeat(20)),
+    j("(sk-", "e".repeat(48), ")"),
+    j("sk-", "c".repeat(30)),
+  ]) {
+    const r = loadText(text);
+    assert.equal(r.ok, false, text);
+    assert.match(r.reason, SHAPE_NAME.sk, text);
+  }
+});
+
+test("loadBrief: words that merely contain sk- and short sk- text pass", () => {
+  for (const text of [
+    "risk-assessment",
+    "task-runner",
+    "https://github.com/x",
+    "disk-usage-report-for-the-whole-machine",
+    j("sk-", "c".repeat(19)),
+    "ask-me-anything-about-the-plan",
+  ]) {
+    assert.equal(loadText(text).ok, true, text);
+  }
+});
+
+test("secret shapes: no tracked docs/decisions document matches any shape", () => {
+  const loaded = loadExposureRules();
+  assert.equal(loaded.ok, true);
+  const dir = new URL("../docs/decisions/", import.meta.url);
+  const files = readdirSync(dir).filter((n) => n.endsWith(".md"));
+  assert.ok(files.length > 0);
+  const hits = [];
+  for (const name of files) {
+    const text = readFileSync(new URL(name, dir), "utf8");
+    for (const shape of loaded.rules.secretShapes) {
+      // names only: the matched text is never put into the message
+      if (shape.pattern.test(text)) hits.push(`${name}: ${shape.name}`);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
+test("checkBriefBytes: adversarial 100KB inputs finish within one second each", () => {
+  const size = 100 * 1024;
+  const fill = (unit) =>
+    unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+  const inputs = {
+    colons: ":".repeat(size),
+    "sk- repeated": fill("sk-"),
+    "sk-sk- with a leading letter": fill("xsk-"),
+    "eyJ repeated": fill("eyJ"),
+    "eyJ with dots": fill("eyJa."),
+    "scheme repeated": fill("://a:"),
+    "scheme with long user": fill(j("://", "a".repeat(300), ":")),
+    "scheme with long token": fill(j("://", "a".repeat(300))),
+    "AIza repeated": fill("AIza"),
+    "one long segment": j("eyJ", "a".repeat(size - 3)),
+  };
+  for (const [label, text] of Object.entries(inputs)) {
+    const bytes = Buffer.from(text);
+    assert.equal(bytes.length <= size, true, label);
+    const start = performance.now();
+    offloadModule.checkBriefBytes(bytes);
+    const ms = performance.now() - start;
+    assert.ok(ms < 1000, `${label}: ${ms.toFixed(0)} ms`);
+  }
+});
+
 test("loadBrief: attachment-looking @ is refused with an excerpt", () => {
   const refused = [
     "見て @/etc/hosts",
@@ -740,7 +1103,6 @@ test("loadBrief: attachment-looking @ is refused with an excerpt", () => {
 
 test("loadBrief: ordinary text passes", () => {
   for (const text of [
-    ["sk-", "c".repeat(30)].join(""),
     "password=x is only a word",
     "a@b.example",
     "user.name@host.example",
@@ -991,6 +1353,104 @@ test("SECRET_FILE_PATTERNS: every entry is a READ_DENY entry", () => {
   }
 });
 
+test("exposure rules: the lists loaded from the JSON equal the pre-move constants", () => {
+  assert.deepEqual([...readDeny()], READ_DENY_BEFORE);
+  assert.deepEqual([...editDenyExtra()], EDIT_DENY_EXTRA_BEFORE);
+  assert.deepEqual(
+    [...editDeny()],
+    [...READ_DENY_BEFORE, ...EDIT_DENY_EXTRA_BEFORE],
+  );
+  assert.deepEqual([...secretFilePatterns()], SECRET_FILE_PATTERNS_BEFORE);
+});
+
+test("exposure rules: the JSON has the agreed shape and the three original secret shapes", () => {
+  assert.equal(RULES_FILE.v, 1);
+  for (const key of ["readDeny", "editDenyExtra", "secretFilePatterns"]) {
+    assert.ok(Array.isArray(RULES_FILE[key]), key);
+  }
+  const names = RULES_FILE.secretShapes.map((x) => x.name);
+  for (const name of ["秘密鍵の形", "AWS のアクセスキーの形", "トークンの形"]) {
+    assert.ok(names.includes(name), name);
+  }
+  for (const shape of RULES_FILE.secretShapes) {
+    assert.equal(typeof shape.pattern, "string");
+    assert.equal(typeof shape.flags, "string");
+    assert.doesNotThrow(() => new RegExp(shape.pattern, shape.flags));
+  }
+});
+
+test("exposure rules: loaded once and the same object comes back", () => {
+  const a = loadExposureRules();
+  assert.equal(a.ok, true);
+  assert.equal(loadExposureRules(), a);
+});
+
+test("parseExposureRules: every malformed shape is a reason, never empty rules", () => {
+  const good = structuredClone(RULES_FILE);
+  assert.equal(parseExposureRules(good).ok, true);
+  const bad = (mutate, label) => {
+    const copy = structuredClone(good);
+    mutate(copy);
+    const r = parseExposureRules(copy);
+    assert.equal(r.ok, false, label);
+    assert.ok(r.reason.length > 0, label);
+  };
+  bad((r) => (r.v = 2), "v: 2");
+  bad((r) => delete r.v, "no v");
+  for (const key of [
+    "readDeny",
+    "editDenyExtra",
+    "secretFilePatterns",
+    "secretShapes",
+  ]) {
+    bad((r) => delete r[key], `no ${key}`);
+  }
+  bad((r) => (r.readDeny = []), "empty readDeny");
+  bad((r) => (r.secretFilePatterns = []), "empty secretFilePatterns");
+  bad((r) => (r.secretShapes = []), "empty secretShapes");
+  bad((r) => (r.readDeny = [1]), "non-string entry");
+  bad((r) => (r.readDeny = [""]), "empty-string entry");
+  bad(
+    (r) => (r.secretShapes = [{ name: "x", pattern: "(", flags: "" }]),
+    "uncompilable",
+  );
+  bad(
+    (r) => (r.secretShapes = [{ name: "x", pattern: "a", flags: "g" }]),
+    "stateful flag",
+  );
+  bad(
+    (r) => (r.secretShapes = [{ name: "", pattern: "a", flags: "" }]),
+    "nameless shape",
+  );
+  bad((r) => (r.secretShapes = [{ name: "x", pattern: "a" }]), "no flags");
+  for (const v of [null, [], "x", 3]) {
+    assert.equal(parseExposureRules(v).ok, false, String(v));
+  }
+  // editDenyExtra may be empty: only the three named lists must not be.
+  const noExtra = structuredClone(good);
+  noExtra.editDenyExtra = [];
+  assert.equal(parseExposureRules(noExtra).ok, true);
+});
+
+test("buildLogLine: rules and owner results round-trip as known results", () => {
+  for (const result of ["rules", "owner"]) {
+    const line = buildLogLine({
+      at: "2026-11-03T00:00:00.000Z",
+      result,
+      model: "opencode-go/gpt-6-luna",
+      agent: "worktree-read",
+      dir: "/x",
+      briefSha256: null,
+      planSha256: null,
+      exposure: "private-ok",
+    });
+    assert.equal(line.endsWith("\n"), true);
+    const parsed = JSON.parse(line);
+    assert.equal(parsed.result, result);
+    assert.equal(parsed.v, 1);
+  }
+});
+
 test("deny lists: patterns match like opencode's Wildcard.match", () => {
   // `**/` needs a `/`, so the root is covered only by the bare form
   assert.equal(offloadModule.globToRegExp("**/.env").test(".env"), false);
@@ -1054,9 +1514,28 @@ function isOffloadWorldEnv(key) {
   return OFFLOAD_WORLD_ENV_KEYS.has(key) || key.startsWith("OPENCODE_");
 }
 
-async function withGitTopLevelStub(repo, fn) {
+async function withGitTopLevelStub(repo, fn, getOrigin = () => null) {
   const original = childProcess.spawnSync;
   childProcess.spawnSync = (command, args, options) => {
+    // The owner check reads the origin with `git -C <root> remote get-url origin`.
+    if (
+      command === "git" &&
+      args?.[0] === "-C" &&
+      args?.[1] === repo &&
+      args?.[2] === "remote" &&
+      args?.[3] === "get-url"
+    ) {
+      const origin = getOrigin();
+      return {
+        error: undefined,
+        status: origin === null ? 2 : 0,
+        signal: null,
+        output: [],
+        pid: 0,
+        stdout: origin === null ? "" : `${origin}\n`,
+        stderr: "",
+      };
+    }
     if (
       command === "git" &&
       args?.[0] === "rev-parse" &&
@@ -1154,6 +1633,8 @@ process.exit(0);
     exposure = "external-ok",
     model = GLM,
     brief = w.brief,
+    dir = w.repo,
+    owner = {},
   } = {}) => {
     let stderr = "";
     const originalWrite = process.stderr.write;
@@ -1171,15 +1652,44 @@ process.exit(0);
           "--brief-file",
           brief,
           "--dir",
-          w.repo,
+          dir,
         ],
-        { env: w.env, cwd: w.root },
+        { env: w.env, cwd: w.root, owner: { gh: w.gh, ...owner } },
       );
       return { code, stderr };
     } finally {
       process.stderr.write = originalWrite;
     }
   };
+  // Fake gh for the private-ok owner check: `api user` prints the login, and
+  // `repo view` prints the JSON in `view` (null: exit 1). Calls are appended
+  // to w.ghLog, one line per call, with the working directory.
+  w.gh = join(root, "bin", "fake-gh");
+  w.ghLog = join(root, "gh-calls.log");
+  w.writeGh = ({ login = "berlysia", view = undefined, extra = "" } = {}) => {
+    const body =
+      view === undefined
+        ? JSON.stringify({
+            owner: { id: "x", login: "berlysia" },
+            isInOrganization: false,
+          })
+        : view;
+    writeFileSync(
+      w.gh,
+      `#!/bin/sh
+echo "$1 $2 $(pwd)" >> '${w.ghLog}'
+${extra}
+if [ "$1" = api ]; then echo '${login}'; exit 0; fi
+${body === null ? "exit 1" : `echo '${body}'`}
+`,
+      { mode: 0o755 },
+    );
+  };
+  w.ghCalls = () =>
+    existsSync(w.ghLog)
+      ? readFileSync(w.ghLog, "utf8").split("\n").filter(Boolean)
+      : [];
+  w.origin = "git@github.com:berlysia/dotfiles.git";
   w.logResults = () => {
     const path = join(offloadDirPath(w.env), "offload.log");
     return existsSync(path)
@@ -1206,7 +1716,12 @@ process.exit(0);
     writeFileSync(join(w.configDir, "opencode.jsonc"), "{}\n");
     writeFileSync(w.brief, "Reply with OK.\n", { mode: 0o600 });
     w.writeFake();
-    return await withGitTopLevelStub(w.repo, () => fn(w));
+    w.writeGh();
+    return await withGitTopLevelStub(
+      w.repo,
+      () => fn(w),
+      () => w.origin,
+    );
   } finally {
     for (const key of Object.keys(process.env)) {
       if (isOffloadWorldEnv(key)) delete process.env[key];
@@ -1402,6 +1917,130 @@ test("runOffload: private-ok passes the stored-auth check with opencode-go and z
     const result = await w.run({ exposure: "private-ok", model });
     assert.equal(result.code, 0, result.stderr);
     assert.equal(w.logResults().at(-1).result, "spawned");
+  });
+});
+
+const REASON_LINE = /^reason=(not-own-repo|owner-unverifiable)$/m;
+
+test("runOffload: private-ok with the owner's own repository launches and asks gh in the launch directory", async () => {
+  await withOffloadWorld(async (w) => {
+    const model = "opencode-go/kimi-k2.7-code";
+    w.writeRecord([model]);
+    const result = await w.run({ exposure: "private-ok", model });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(REASON_LINE.test(result.stderr), false);
+    assert.deepEqual(
+      w.ghCalls().map((c) => c.split(" ")[0]),
+      ["api", "repo"],
+    );
+  });
+});
+
+test("runOffload: private-ok asks gh in the resolved git root even through a symlinked --dir", async () => {
+  await withOffloadWorld(async (w) => {
+    const model = "opencode-go/kimi-k2.7-code";
+    w.writeRecord([model]);
+    const alias = join(w.root, "alias");
+    symlinkSync(w.repo, alias);
+    w.writeGh({ extra: `pwd -P >> '${join(w.root, "gh-pwd.log")}'` });
+    const result = await w.run({ exposure: "private-ok", model, dir: alias });
+    assert.equal(result.code, 0, result.stderr);
+    const pwds = readFileSync(join(w.root, "gh-pwd.log"), "utf8")
+      .split("\n")
+      .filter(Boolean);
+    assert.deepEqual(pwds, [w.repo, w.repo]);
+  });
+});
+
+test("runOffload: private-ok refuses another account's repository with one reason line", async () => {
+  await withOffloadWorld(async (w) => {
+    const model = "opencode-go/kimi-k2.7-code";
+    w.writeRecord([model]);
+    w.writeGh({
+      view: '{"owner":{"login":"someone"},"isInOrganization":false}',
+    });
+    const result = await w.run({ exposure: "private-ok", model });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /拒否（owner）/);
+    assert.equal(
+      result.stderr.split("\n").filter((l) => l.startsWith("reason=")).length,
+      1,
+    );
+    assert.match(result.stderr, /^reason=not-own-repo$/m);
+    assert.equal(existsSync(w.marker), false);
+    const last = w.logResults().at(-1);
+    assert.equal(last.result, "owner");
+    assert.equal(last.exposure, "private-ok");
+  });
+});
+
+test("runOffload: private-ok refuses an organization, a failing gh and a missing origin as unverifiable", async () => {
+  const cases = [
+    (w) =>
+      w.writeGh({
+        view: '{"owner":{"login":"berlysia"},"isInOrganization":true}',
+      }),
+    (w) => w.writeGh({ view: null }),
+    (w) => w.writeGh({ view: '{"owner":{"login":"berlysia"}}' }),
+    (w) => {
+      w.origin = null;
+    },
+  ];
+  for (const setup of cases) {
+    await withOffloadWorld(async (w) => {
+      const model = "opencode-go/kimi-k2.7-code";
+      w.writeRecord([model]);
+      setup(w);
+      const result = await w.run({ exposure: "private-ok", model });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /^reason=owner-unverifiable$/m);
+      assert.equal(w.logResults().at(-1).result, "owner");
+      assert.equal(existsSync(w.marker), false);
+    });
+  }
+});
+
+test("runOffload: external-ok does not run the owner check", async () => {
+  await withOffloadWorld(async (w) => {
+    const model = "opencode-go/kimi-k2.7-code";
+    w.writeRecord([model]);
+    w.writeGh({ view: null });
+    const result = await w.run({ exposure: "external-ok", model });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(w.ghCalls(), []);
+  });
+});
+
+test("runOffload: no other refusal prints a reason= line, even when a name carries one", async () => {
+  await withOffloadWorld(async (w) => {
+    w.writeRecord([GLM]);
+    // args refusal with a flag that contains a newline and the line shape
+    const original = process.stderr.write;
+    let stderr = "";
+    process.stderr.write = (chunk) => {
+      stderr += String(chunk);
+      return true;
+    };
+    try {
+      const code = await offloadModule.runOffload(
+        ["--exposure", "private-ok", "--bogus\nreason=owner-unverifiable"],
+        { env: w.env, cwd: w.root },
+      );
+      assert.equal(code, 1);
+    } finally {
+      process.stderr.write = original;
+    }
+    assert.match(stderr, /拒否（args）/);
+    assert.equal(/^reason=/m.test(stderr), false);
+  });
+  await withOffloadWorld(async (w) => {
+    // dir refusal whose file name carries a newline and the line shape
+    w.writeRecord([GLM]);
+    writeFileSync(join(w.repo, "x\nreason=not-own-repo.pem"), "k");
+    const result = await w.run({ exposure: "external-ok", model: GLM });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /拒否（dir）/);
+    assert.equal(/^reason=/m.test(result.stderr), false);
   });
 });
 
@@ -2094,7 +2733,7 @@ test("opencode.jsonc: the two offload agents are allowlists", () => {
     }
     assert.equal(Object.keys(perm.read)[0], "*");
     assert.equal(perm.read["*"], "allow");
-    assert.deepEqual(denyKeys(perm.read), [...READ_DENY], name);
+    assert.deepEqual(denyKeys(perm.read), RULES_FILE.readDeny, name);
   }
   const read = agent["worktree-read"].permission;
   for (const tool of ["edit", "write"]) {
@@ -2103,7 +2742,11 @@ test("opencode.jsonc: the two offload agents are allowlists", () => {
   const edit = agent["worktree-edit"].permission;
   for (const tool of ["edit", "write"]) {
     assert.equal(edit[tool]["*"], "allow", tool);
-    assert.deepEqual(denyKeys(edit[tool]), [...EDIT_DENY], tool);
+    assert.deepEqual(
+      denyKeys(edit[tool]),
+      [...RULES_FILE.readDeny, ...RULES_FILE.editDenyExtra],
+      tool,
+    );
     for (const p of denyKeys(edit.read)) {
       assert.ok(denyKeys(edit[tool]).includes(p), `${tool} lacks ${p}`);
     }
@@ -2118,7 +2761,12 @@ test("offload.ts source: imports, no hard-coded providers, SQL shape", () => {
   for (const t of targets) {
     assert.ok(
       t.startsWith("node:") ||
-        ["./constants.ts", "./destinations.ts", "./store.ts"].includes(t),
+        [
+          "./constants.ts",
+          "./destinations.ts",
+          "./owner-check.ts",
+          "./store.ts",
+        ].includes(t),
       t,
     );
   }

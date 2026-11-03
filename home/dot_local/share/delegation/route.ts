@@ -6,7 +6,6 @@ import {
   LAG_TIE_POINTS,
   RECORD_GAP_POINTS,
   WEEK_LOOKAHEAD_HOURS,
-  isExposure,
   type Exposure,
 } from "./constants.ts";
 import {
@@ -36,6 +35,7 @@ import {
 import {
   DESTINATIONS,
   FREE_DESTINATIONS,
+  effectiveExposure,
   effortTrialDisplay,
   exposureAllows,
   offloadDisplay,
@@ -70,14 +70,18 @@ function providerLabel(provider: ProviderName): string {
 }
 // Behind every existing row at any size: on equal lag the existing first
 // candidate stays first (rankLagCandidates breaks ties by this order).
-const GO_ORDER: DestinationName[] = ["opencode-go-kimi", "opencode-go-flash"];
+const GO_ORDER: DestinationName[] = [
+  "opencode-go-kimi",
+  "opencode-go-flash",
+  "opencode-go-luna",
+];
 const OPENCODE_FIRST = new Set(["mechanical", "triage"]);
 // Kinds whose work can wait for an idle quota at any size.
 
 /** Any row of either destination table: the fields route reads from both. */
 type Row = Pick<
   Destination,
-  "match" | "sendsOut" | "privateOk" | "label" | "display"
+  "match" | "sendsOut" | "privateOk" | "reviewOk" | "label" | "display"
 > & {
   name: string;
   displayNote?: string;
@@ -647,18 +651,22 @@ function classificationLines(
   verdict: OffloadVerdict | null,
   usable: Usable,
 ): string[] {
-  if (kind === "review") return ["区分: closed (review は外部へ送らない)"];
+  if (kind === "review" && exposure === "closed") {
+    return ["区分: closed (review は外部へ送らない)"];
+  }
   const sending: Row[] = [
     ...Object.values(DESTINATIONS),
     ...FREE_DESTINATIONS,
   ].filter((d) => d.sendsOut);
+  const allows = (d: Row) =>
+    exposureAllows(exposure, d) && (kind !== "review" || d.reviewOk);
   if (exposure === "closed") {
     return [
       `区分: closed (外部へ送る委譲先を除いた: ${sending.map((d) => d.label).join(", ")})`,
     ];
   }
-  const refused = sending.filter((d) => !exposureAllows(exposure, d));
-  const left = sending.filter((d) => exposureAllows(exposure, d) && !usable(d));
+  const refused = sending.filter((d) => !allows(d));
+  const left = sending.filter((d) => allows(d) && !usable(d));
   const labels = (rows: Row[]) => rows.map((d) => d.label).join(", ");
   const lines: string[] = [];
   if (exposure === "private-ok") {
@@ -810,12 +818,9 @@ export function buildRoute(input: RouteInput): string[] {
   if (input.ledgerLarge) out.push("台帳が大きい。分割を検討");
 
   const groups = groupsForCell(folded, kind, size, now, DEFAULT_SINCE_DAYS);
-  // review reads the workflow dir, which the offload agent cannot (K6).
-  // A value outside the three (a caller that skipped isExposure) is closed.
-  const exposure: Exposure =
-    kind === "review" || !isExposure(String(input.exposure))
-      ? "closed"
-      : (input.exposure ?? "closed");
+  // review goes out only at private-ok, to the reviewOk rows; a value outside
+  // the three (a caller that skipped isExposure) is closed.
+  const exposure = effectiveExposure(kind, input.exposure);
   const verdict: OffloadVerdict | null =
     exposure === "closed"
       ? null
@@ -826,6 +831,7 @@ export function buildRoute(input: RouteInput): string[] {
   const exposureUsable: Usable = (d) =>
     !d.sendsOut ||
     (exposureAllows(exposure, d) &&
+      (kind !== "review" || d.reviewOk) &&
       verdict !== null &&
       verdict.ok &&
       d.match.model !== undefined &&
