@@ -716,7 +716,9 @@ export default Plugin.define({
     if (identity === null) return;
     const registration = await ctx.tool.transform((editor) =>
       editor.add({
-        id: "safe_grep",
+        // Tool.Info in @opencode/schema 2.2.0 keys a tool by name; an id field
+        // here registers nothing the agent can call.
+        name: "safe_grep",
         description:
           "Search file contents under the working directory with a regular expression (JavaScript syntax). Returns one line per match as path:line:text. Paths on the read deny list, symbolic links, and lines that hold secrets or key material are not searched and never appear in the result.",
         input: {
