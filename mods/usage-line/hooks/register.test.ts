@@ -562,6 +562,7 @@ describe("external usage", () => {
           "ai-usage",
           "codex",
           "zai",
+          "opencode-go",
           "cursor",
           "--summary",
           "--timeout",
