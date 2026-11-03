@@ -5,7 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { fetchOpencodeGoUsage } from "../home/dot_local/share/ai-usage/providers/opencode-go.ts";
+import {
+  ERROR_ROW_USD,
+  fetchOpencodeGoUsage,
+} from "../home/dot_local/share/ai-usage/providers/opencode-go.ts";
 import { summarizeOpencodeGo } from "../home/dot_local/share/ai-usage/summary.ts";
 
 const main = new URL(
@@ -144,6 +147,14 @@ describe("cost estimate", () => {
       rows: [row({ at: NOW - HOUR, input: 1, output: 20, read: 12 })],
     });
     near((await fetchAt()).fiveHour.usedUsd, 10.51 / M, "usedUsd");
+  });
+
+  it("gpt-6-luna uses its listed prices at the heaviest weight: output 1M is $2", async () => {
+    writeDb({
+      rows: [row({ at: NOW - HOUR, model: "gpt-6-luna", output: M })],
+    });
+    // $0.5 per 1M output, scaled by 60 / 15
+    near((await fetchAt()).fiveHour.usedUsd, 2, "usedUsd");
   });
 
   it("cache.write falls back to the input price when no write price exists", async () => {
@@ -319,6 +330,48 @@ describe("failures", () => {
       const error = await rejection();
       assert.equal(error.message, UNREADABLE, JSON.stringify(tokens));
     }
+  });
+
+  it("a Go row that ended in an error without tokens counts as one heavy run", async () => {
+    writeDb({
+      rows: [
+        row({
+          at: NOW - HOUR,
+          raw: {
+            time: { created: NOW - HOUR },
+            model: { id: "gpt-6-luna", providerID: "opencode-go" },
+            content: "SECRET-CONTENT",
+            finish: "error",
+            error: {},
+          },
+        }),
+      ],
+    });
+    const data = await fetchAt();
+    near(data.fiveHour.usedUsd, ERROR_ROW_USD, "5h");
+    near(data.weekly.usedUsd, ERROR_ROW_USD, "weekly");
+  });
+
+  it("an error row that still has tokens is counted from its tokens", async () => {
+    writeDb({
+      rows: [
+        row({
+          at: NOW - HOUR,
+          raw: {
+            time: { created: NOW - HOUR },
+            model: { id: "glm-5.3-flash", providerID: "opencode-go" },
+            finish: "error",
+            tokens: {
+              input: M,
+              output: 0,
+              reasoning: 0,
+              cache: { read: 0, write: 0 },
+            },
+          },
+        }),
+      ],
+    });
+    near((await fetchAt()).fiveHour.usedUsd, 0.15, "5h");
   });
 
   it("unreadable JSON of another provider's row is ignored", async () => {
