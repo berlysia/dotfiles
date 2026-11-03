@@ -149,6 +149,14 @@ describe("cost estimate", () => {
     near((await fetchAt()).fiveHour.usedUsd, 10.51 / M, "usedUsd");
   });
 
+  it("gpt-6-luna uses its listed prices at the heaviest weight: output 1M is $2", async () => {
+    writeDb({
+      rows: [row({ at: NOW - HOUR, model: "gpt-6-luna", output: M })],
+    });
+    // $0.5 per 1M output, scaled by 60 / 15
+    near((await fetchAt()).fiveHour.usedUsd, 2, "usedUsd");
+  });
+
   it("cache.write falls back to the input price when no write price exists", async () => {
     writeDb({ rows: [row({ at: NOW - HOUR, write: M })] });
     near((await fetchAt()).fiveHour.usedUsd, 0.15, "usedUsd");

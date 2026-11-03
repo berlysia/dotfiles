@@ -49,6 +49,16 @@ const KNOWN_PRICES: Record<string, Prices> = {
     cacheWrite: 0.95,
     monthlyLimitUsd: 60,
   },
+  // Prices from opencode's model cache (the up-to-272k-context tier). Luna's
+  // row in the Go plan table is not known, so the heaviest weight ($15) applies
+  // as for an unknown model.
+  "gpt-6-luna": {
+    input: 0.1,
+    output: 0.5,
+    cacheRead: 0.01,
+    cacheWrite: 0.125,
+    monthlyLimitUsd: 15,
+  },
 };
 
 /**
@@ -67,10 +77,11 @@ const UNKNOWN_PRICES: Prices = {
 /**
  * Weighted USD charged for a Go row that ended in an error and carries no
  * token counts (an aborted or timed-out run). Its real charge is unknown, so it
- * is counted as one heavy run rather than skipped: about one review by
- * gpt-6-luna at effort max, measured on 2026-11-03 (3.5, rounded up).
+ * is counted as one heavy run rather than skipped: the largest review by
+ * gpt-6-luna at effort max measured on 2026-11-03 was about 0.12 at the prices
+ * below, so a row counts as 0.2.
  */
-export const ERROR_ROW_USD = 3.6;
+export const ERROR_ROW_USD = 0.2;
 
 const UNREADABLE = "opencode-go usage unreadable";
 const BUSY_TIMEOUT_MS = 200;
