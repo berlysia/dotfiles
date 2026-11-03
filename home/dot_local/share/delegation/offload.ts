@@ -479,6 +479,8 @@ export type OffloadArgs = {
   dir: string;
   plan: string | null;
   write: boolean;
+  /** opencode --variant (reasoning effort); null leaves opencode's default. */
+  variant: OffloadVariant | null;
 };
 
 /**
@@ -507,7 +509,19 @@ const VALUE_FLAGS = new Set([
   "--brief-file",
   "--dir",
   "--plan",
+  "--variant",
 ]);
+
+// The five efforts the reviewer entrances can ask for. Whether a given model
+// accepts a value is opencode's call; a refusal shows up as a non-zero exit.
+export const OFFLOAD_VARIANTS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+export type OffloadVariant = (typeof OFFLOAD_VARIANTS)[number];
 
 /** Models the entry accepts at an exposure: the rows exposureAllows lets through. */
 function acceptedModels(exposure: Exposure): string[] {
@@ -612,6 +626,14 @@ export function parseOffloadArgs(
   if (plan !== null && !isAbsolute(plan)) {
     return fail("--plan は絶対パスで指定する");
   }
+  const variantValue = seen.get("--variant");
+  if (
+    variantValue !== undefined &&
+    !(OFFLOAD_VARIANTS as readonly string[]).includes(variantValue)
+  ) {
+    return fail(`--variant は ${OFFLOAD_VARIANTS.join(" ")} のどれか`);
+  }
+  const variant = (variantValue as OffloadVariant | undefined) ?? null;
   for (const name of PROXY_VARS) {
     const value = ctx.env[name];
     if (value === undefined || value === "") continue;
@@ -620,7 +642,7 @@ export function parseOffloadArgs(
   }
   return {
     ok: true,
-    args: { model, briefFile, dir, plan, write },
+    args: { model, briefFile, dir, plan, write, variant },
     model,
     exposure,
   };
@@ -1180,6 +1202,7 @@ export function buildOpencodeArgv(opts: {
   model: string;
   write: boolean;
   brief: string;
+  variant?: OffloadVariant | null;
   /** Verification script only: JSON events and DEBUG logs. Never set by the entrance. */
   observe?: boolean;
 }): string[] {
@@ -1190,6 +1213,7 @@ export function buildOpencodeArgv(opts: {
     offloadAgentName(opts.write),
     "-m",
     opts.model,
+    ...(opts.variant != null ? ["--variant", opts.variant] : []),
     "--auto",
     ...(opts.observe === true
       ? ["--format", "json", "--print-logs", "--log-level", "debug"]
@@ -2116,6 +2140,7 @@ export async function runOffload(
         model: args.model,
         write: args.write,
         brief: brief.text,
+        variant: args.variant,
       }),
       {
         cwd: launch.realpath,

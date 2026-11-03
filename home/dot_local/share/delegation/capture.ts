@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { offloadAgentName } from "./constants.ts";
+import { DESTINATIONS } from "./destinations.ts";
 import {
   CLAUDE_MODELS,
   EFFORTS,
@@ -107,6 +108,55 @@ function effortOf(v: string | undefined): Effort {
   return isOneOf(EFFORTS, v) ? v : "unknown";
 }
 
+// executor value of the reviewer entrance (reviewer-run.ts) to the harness its
+// runner uses. A copy of the entrance's table (scripts and this CLI deploy to
+// different directories and cannot import each other); a test keeps them equal.
+export const ENTRANCE_HARNESSES: Readonly<Record<string, Harness>> = {
+  codex: "codex-cli",
+  opencode: "opencode",
+};
+
+/** Models a review may use: the destinations rows with reviewOk. */
+const reviewModels = (): string[] =>
+  Object.values(DESTINATIONS)
+    .filter((row) => row.reviewOk)
+    .map((row) => row.match.model)
+    .filter((model): model is string => model !== undefined);
+
+/**
+ * `bun .../reviewer-run.ts <executor> ...`. The entrance starts the runner and
+ * the runner starts `delegation offload`, but those are not Bash calls of their
+ * own, so this one command is the only row. Positional layout of the opencode
+ * runner: reviewer request root session layer exposure model effort.
+ */
+function captureEntrance(tokens: readonly string[]): Captured | null {
+  const executor = tokens[2];
+  if (executor === undefined) return null;
+  const harness = ENTRANCE_HARNESSES[executor];
+  if (harness === undefined || !Object.hasOwn(ENTRANCE_HARNESSES, executor))
+    return null;
+  const invocation = ["reviewer-run", `executor:${executor}`];
+  if (executor === "codex") {
+    const f = readFlags(tokens.slice(3));
+    return {
+      harness,
+      invocation,
+      model: normalizeModel(harness, f.model),
+      effort: effortOf(f.reasoningEffort),
+    };
+  }
+  const model = tokens[9];
+  return {
+    harness,
+    invocation,
+    model:
+      model !== undefined && reviewModels().includes(model)
+        ? normalizeModel(harness, model)
+        : "unknown",
+    effort: effortOf(tokens[10]),
+  };
+}
+
 function captureSegment(tokens: readonly string[]): Captured | null {
   const [first, second] = tokens;
   // The offload entry is matched by the basename of the command word, so both
@@ -125,7 +175,7 @@ function captureSegment(tokens: readonly string[]): Captured | null {
         `opencode:--agent=${offloadAgentName(f.write)}`,
       ],
       model: normalizeModel("opencode", f.model),
-      effort: "unknown",
+      effort: effortOf(f.variant),
     };
   }
   if (first === "opencode" && second === "run") {
@@ -138,6 +188,13 @@ function captureSegment(tokens: readonly string[]): Captured | null {
       model: normalizeModel("opencode", f.model),
       effort: effortOf(f.variant),
     };
+  }
+  if (
+    first === "bun" &&
+    second !== undefined &&
+    basename(second) === "reviewer-run.ts"
+  ) {
+    return captureEntrance(tokens);
   }
   const isCodexExec = first === "codex" && second === "exec";
   const isReviewer =

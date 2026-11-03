@@ -366,26 +366,120 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
     }
   });
 
-  it("capture reads the launch line written in the real agent definition", () => {
+  it("capture reads the launch lines written in the real agent definition", () => {
     const text = readFileSync(
       new URL("../home/dot_claude/agents/logic-validator.md", import.meta.url),
       "utf8",
     );
-    const template =
-      /`(bun ~\/\.claude\/scripts\/reviewer-codex-run\.ts [^`]+)`/.exec(
-        text,
-      )?.[1];
-    assert.ok(template, "launch template not found in agent definition");
-    const filled = template
-      .replace("<model の値>", "gpt-6.1-terra")
-      .replace("<effort の値>", "high")
-      .replace("<brief の値>", "/a")
-      .replace("<root の値>", "/b");
-    const c = captureBash(filled);
-    assert.equal(c.harness, "codex-cli");
-    assert.equal(c.model, "gpt-6.1-terra");
-    assert.equal(c.effort, "high");
-    assert.equal(c.invocation[0], "reviewer-codex-run");
+    const templates = [
+      ...text.matchAll(/`(bun ~\/\.claude\/scripts\/reviewer-run\.ts [^`]+)`/g),
+    ].map((m) => m[1]);
+    assert.equal(templates.length, 2, "codex and opencode templates");
+    const [codexTemplate, opencodeTemplate] = templates;
+    const codex = captureBash(
+      codexTemplate
+        .replace("<model の値>", "gpt-6.1-terra")
+        .replace("<effort の値>", "high")
+        .replace("<brief の値>", "/a")
+        .replace("<root の値>", "/b"),
+    );
+    assert.deepEqual(codex, {
+      harness: "codex-cli",
+      invocation: ["reviewer-run", "executor:codex"],
+      model: "gpt-6.1-terra",
+      effort: "high",
+    });
+    const opencode = captureBash(
+      opencodeTemplate
+        .replace("<brief の値>", "/a")
+        .replace("<root の値>", "/b")
+        .replace("<session の値>", "3236bb51")
+        .replace("<layer の値>", "plan-2")
+        .replace("<exposure の値>", "private-ok")
+        .replace("<model の値>", "opencode-go/gpt-6-luna")
+        .replace("<effort の値>", "xhigh"),
+    );
+    assert.deepEqual(opencode, {
+      harness: "opencode",
+      invocation: ["reviewer-run", "executor:opencode"],
+      model: "opencode-go/gpt-6-luna",
+      effort: "xhigh",
+    });
+  });
+
+  it("open: the reviewer entrance makes one pending per executor, none for an unknown one", async () => {
+    const sb = sandbox();
+    try {
+      const opencode = await sb.open({
+        tool: "Bash",
+        tool_use_id: "tu-ro",
+        sessionId: "s1",
+        command:
+          "bun ~/.claude/scripts/reviewer-run.ts opencode logic-validator /x/req /x 3236bb51 plan-2 private-ok opencode-go/gpt-6-luna high",
+      });
+      // The shown model is a hash until the name is in KNOWN_MODELS, so read
+      // the stored pending instead of the printed line.
+      const stored = (r) => {
+        const p = readPending(sb.store(), idOf(r));
+        return [p.harness, p.model, p.effort];
+      };
+      assert.deepEqual(stored(opencode), [
+        "opencode",
+        "opencode-go/gpt-6-luna",
+        "high",
+      ]);
+      const noEffort = await sb.open({
+        tool: "Bash",
+        tool_use_id: "tu-ro2",
+        sessionId: "s1",
+        command:
+          "bun ~/.claude/scripts/reviewer-run.ts opencode logic-validator /x/req /x 3236bb51 plan-2 private-ok opencode-go/gpt-6-luna default",
+      });
+      assert.deepEqual(stored(noEffort), [
+        "opencode",
+        "opencode-go/gpt-6-luna",
+        "unknown",
+      ]);
+      const notReviewOk = await sb.open({
+        tool: "Bash",
+        tool_use_id: "tu-ro3",
+        sessionId: "s1",
+        command:
+          "bun ~/.claude/scripts/reviewer-run.ts opencode logic-validator /x/req /x 3236bb51 plan-2 private-ok opencode-go/kimi-k2.7-code high",
+      });
+      assert.deepEqual(stored(notReviewOk), ["opencode", "unknown", "high"]);
+      const codex = await sb.open({
+        tool: "Bash",
+        tool_use_id: "tu-rc",
+        sessionId: "s1",
+        command:
+          "bun ~/.claude/scripts/reviewer-run.ts codex -m gpt-6-luna -c model_reasoning_effort=high logic-validator /a /b",
+      });
+      assert.match(codex.stdout, /codex-cli gpt-6-luna high\n$/);
+      const gemini = await sb.open({
+        tool: "Bash",
+        tool_use_id: "tu-rg",
+        sessionId: "s1",
+        command:
+          "bun ~/.claude/scripts/reviewer-run.ts gemini logic-validator /x/req /x",
+      });
+      assert.equal(gemini.status, 1);
+      const direct = await sb.open({
+        tool: "Bash",
+        tool_use_id: "tu-rd",
+        sessionId: "s1",
+        command:
+          "bun ~/.claude/scripts/reviewer-codex-run.ts -m gpt-6-luna -c model_reasoning_effort=high logic-validator /a /b",
+      });
+      assert.match(direct.stdout, /codex-cli gpt-6-luna high\n$/);
+      assert.equal(
+        readPending(sb.store(), idOf(direct)).invocation[0],
+        "reviewer-codex-run",
+      );
+      assert.equal(readPending(sb.store(), idOf(opencode)).harness, "opencode");
+    } finally {
+      sb.done();
+    }
   });
 
   it("open: non-target Bash is refused", async () => {
