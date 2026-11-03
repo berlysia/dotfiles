@@ -64,6 +64,14 @@ const UNKNOWN_PRICES: Prices = {
   monthlyLimitUsd: 15,
 };
 
+/**
+ * Weighted USD charged for a Go row that ended in an error and carries no
+ * token counts (an aborted or timed-out run). Its real charge is unknown, so it
+ * is counted as one heavy run rather than skipped: about one review by
+ * gpt-6-luna at effort max, measured on 2026-11-03 (3.5, rounded up).
+ */
+export const ERROR_ROW_USD = 3.6;
+
 const UNREADABLE = "opencode-go usage unreadable";
 const BUSY_TIMEOUT_MS = 200;
 
@@ -119,6 +127,9 @@ function rowCost(raw: string): number | null {
   if (!isRecord(model) || model.providerID !== OPENCODE_GO_PROVIDER_ID)
     return null;
   const tokens = parsed.tokens;
+  // A run cut off by an error or a timeout leaves a row with no tokens; failing
+  // the whole estimate on it would hide the Go window for 31 days.
+  if (tokens === undefined && parsed.finish === "error") return ERROR_ROW_USD;
   if (!isRecord(tokens) || !isRecord(tokens.cache)) throw new Error(UNREADABLE);
   const prices =
     (typeof model.id === "string" ? KNOWN_PRICES[model.id] : undefined) ??
