@@ -3841,7 +3841,7 @@ describe("route exposure and verification", () => {
     assert.equal(out, routeOut({ ...input, exposure: "closed" }));
     assert.match(
       classification(out),
-      /^区分: closed .*z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode free deepseek, opencode free glm/,
+      /^区分: closed .*z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode-go deepseek, opencode free deepseek, opencode free glm/,
     );
     assert.doesNotMatch(selected(out).join("\n"), /opencode|sarashina/);
     assert.match(recommendation(out), /^推奨: (codex|sonnet)/);
@@ -3916,7 +3916,7 @@ describe("route exposure and verification", () => {
     assert.deepEqual(selected(failure), selected(routeOut(base)));
     assert.match(
       classification(failure),
-      /z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode free deepseek, opencode free glm/,
+      /z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode-go deepseek, opencode free deepseek, opencode free glm/,
     );
     assert.match(failure, /^  理由: 確認済みの記録が無い$/m);
     assert.ok(failure.includes(VERIFY_RECOVERY));
@@ -4302,7 +4302,7 @@ describe("route rule 0: free models", () => {
     );
   });
 
-  it("the --model union across every kind and size equals sendsOutModels", () => {
+  it("the --model union across every kind and size is sendsOutModels without the trial-only DeepSeek", () => {
     const seeds = [];
     for (const kind of KINDS.filter((value) => value !== "review")) {
       for (const destination of [TERRA, LUNA, GLM]) {
@@ -4391,7 +4391,14 @@ describe("route rule 0: free models", () => {
     for (const match of lunaOut.matchAll(/--model ([^\s]+)/g)) {
       models.add(match[1]);
     }
-    assert.deepEqual([...models].sort(), sendsOutModels());
+    // DeepSeek is registered only for the reviewer comparison trial and is
+    // kept out of GO_ORDER, so route must never print it.
+    const trialOnly = DESTINATIONS["opencode-go-deepseek"].match.model;
+    assert.equal(models.has(trialOnly), false);
+    assert.deepEqual(
+      [...models].sort(),
+      sendsOutModels().filter((m) => m !== trialOnly),
+    );
   });
 });
 
@@ -4622,6 +4629,7 @@ describe("route output: private-ok", () => {
   const KIMI = DESTINATIONS["opencode-go-kimi"].match.model;
   const FLASH = DESTINATIONS["opencode-go-flash"].match.model;
   const LUNA = DESTINATIONS["opencode-go-luna"].match.model;
+  const DEEPSEEK = DESTINATIONS["opencode-go-deepseek"].match.model;
   const GO_MODELS = [KIMI, FLASH];
   const pace = (weeklyLag, extra = {}) => ({
     fiveHour: "under",
@@ -4860,7 +4868,7 @@ describe("route output: private-ok", () => {
     assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): .*(kimi|flash)/m);
     assert.match(
       classification(out),
-      /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm\)$/,
+      /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode-go deepseek, opencode free deepseek, opencode free glm\)$/,
     );
   });
 
@@ -4993,7 +5001,7 @@ describe("route output: private-ok", () => {
     });
     assert.match(
       unverified,
-      /^  確認済みでない model の委譲先を除いた: opencode-go luna$/m,
+      /^  確認済みでない model の委譲先を除いた: opencode-go luna, opencode-go deepseek$/m,
     );
     const only = run({
       kind: "impl",
@@ -5015,6 +5023,38 @@ describe("route output: private-ok", () => {
       offload: allModels,
     });
     assert.match(recommendation(ext), /^推奨: opencode-go luna /, ext);
+  });
+
+  it("DeepSeek is trial-only: verified and with a free window, route never proposes it", () => {
+    const proposing = /^(推奨|試す|失敗時|追加)/;
+    for (const kind of ["impl", "research", "mechanical", "triage", "draft"]) {
+      for (const size of ["S", "M", "L"]) {
+        for (const exposure of ["private-ok", "external-ok"]) {
+          const out = run({
+            kind,
+            size,
+            exposure,
+            excluded: new Set([
+              "opencode-go-kimi",
+              "opencode-go-flash",
+              "opencode-go-luna",
+            ]),
+            paceOverride: paces({ codex: exhausted, "opencode-go": pace(30) }),
+            offload: () => ({
+              ok: true,
+              models: [...GO_MODELS, LUNA, DEEPSEEK],
+            }),
+          });
+          for (const line of out.split("\n").filter((l) => proposing.test(l))) {
+            assert.doesNotMatch(
+              line,
+              /opencode-go[/ ]deepseek/,
+              `${kind} ${size} ${exposure}: ${line}`,
+            );
+          }
+        }
+      }
+    }
   });
 
   it("closed never asks for the verification record; private-ok asks once", () => {
@@ -5043,7 +5083,7 @@ describe("route output: private-ok", () => {
     assert.doesNotMatch(recommendation(out), /--model/);
     assert.match(
       out,
-      /^  確認済みでない model の委譲先を除いた: opencode-go kimi, opencode-go flash, opencode-go luna$/m,
+      /^  確認済みでない model の委譲先を除いた: opencode-go kimi, opencode-go flash, opencode-go luna, opencode-go deepseek$/m,
     );
     assert.match(out, /^  理由: 確認済みの記録が無い$/m);
     assert.ok(out.includes(VERIFY_RECOVERY));
@@ -5054,7 +5094,7 @@ describe("route output: private-ok", () => {
     const out = run({ offload: () => ({ ok: true, models: [KIMI] }) });
     assert.match(
       out,
-      /確認済みでない model の委譲先を除いた: opencode-go flash, opencode-go luna$/m,
+      /確認済みでない model の委譲先を除いた: opencode-go flash, opencode-go luna, opencode-go deepseek$/m,
     );
     assert.match(recommendation(out), /--model opencode-go\/kimi-k2\.7-code/);
   });
@@ -5077,7 +5117,10 @@ describe("route output: private-ok", () => {
   });
 
   it("route and the offload entry agree on the private-ok model set", () => {
-    assert.deepEqual(privateOkModels().sort(), [FLASH, LUNA, KIMI]);
+    assert.deepEqual(
+      privateOkModels().sort(),
+      [DEEPSEEK, FLASH, LUNA, KIMI].sort(),
+    );
   });
 
   it("process: --exposure Private-ok exits 1 and lists the three values", async () => {

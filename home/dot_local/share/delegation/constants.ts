@@ -82,6 +82,7 @@ export const KNOWN_MODELS: readonly string[] = [
   "opencode-go/kimi-k2.7-code",
   "opencode-go/glm-5.3-flash",
   "opencode-go/gpt-6-luna",
+  "opencode-go/deepseek-v4.1-flash",
   "opencode/deepseek-v4.1-flash-free",
   "opencode/glm-5.3-flash-free",
 ];

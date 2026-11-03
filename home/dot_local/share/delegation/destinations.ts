@@ -13,7 +13,8 @@ export type DestinationName =
   | "sarashina-mini"
   | "opencode-go-kimi"
   | "opencode-go-flash"
-  | "opencode-go-luna";
+  | "opencode-go-luna"
+  | "opencode-go-deepseek";
 export type Destination = {
   name: DestinationName;
   /** Which ai-usage window the destination draws on. */
@@ -121,6 +122,7 @@ const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const GO_KIMI_MODEL = "opencode-go/kimi-k2.7-code";
 const GO_FLASH_MODEL = "opencode-go/glm-5.3-flash";
 const GO_LUNA_MODEL = "opencode-go/gpt-6-luna";
+const GO_DEEPSEEK_MODEL = "opencode-go/deepseek-v4.1-flash";
 const FREE_DEEPSEEK_MODEL = "opencode/deepseek-v4.1-flash-free";
 const FREE_GLM_MODEL = "opencode/glm-5.3-flash-free";
 
@@ -222,6 +224,21 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     sendsOut: true,
     privateOk: true,
     reviewOk: true,
+  },
+  // Registered only so offload accepts it for the reviewer comparison trial.
+  // Not in route's GO_ORDER, so route never proposes it.
+  "opencode-go-deepseek": {
+    name: "opencode-go-deepseek",
+    provider: "opencode-go",
+    match: { harness: "opencode", model: GO_DEEPSEEK_MODEL },
+    display: offloadDisplay(
+      { label: "opencode-go deepseek", match: { model: GO_DEEPSEEK_MODEL } },
+      false,
+    ),
+    label: "opencode-go deepseek",
+    sendsOut: true,
+    privateOk: true,
+    reviewOk: false,
   },
 };
 
