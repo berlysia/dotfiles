@@ -4764,21 +4764,132 @@ describe("route output: private-ok", () => {
     }
   });
 
-  it("review at private-ok: only Luna is a candidate, with --exposure private-ok", () => {
-    const c = count({ ok: true, models: [...GO_MODELS, LUNA] });
+  const strip = (out) =>
+    out
+      .split("\n")
+      .filter((l) => !/^(窓|区分|追加|追加なし):/.test(l))
+      .join("\n");
+  const additional = (out) =>
+    out.split("\n").find((l) => /^追加(なし)?:/.test(l)) ?? "";
+  const codexLuna = {
+    harness: "codex-cli",
+    model: "gpt-6-luna",
+    effort: "max",
+  };
+  const goLuna = { harness: "opencode", model: LUNA, effort: "max" };
+  const reviewFolded = (...specs) =>
+    foldedWith(...specs.map((x) => ({ kind: "review", size: "M", ...x })));
+  const withLuna = () => ({ ok: true, models: [...GO_MODELS, LUNA] });
+
+  it("review at private-ok: the recommendation is the closed answer, Luna is a separate 追加 line", () => {
+    const c = count(withLuna());
     const out = run({ kind: "review", size: "M", offload: c.fn });
     assert.equal(c.calls(), 1);
-    assert.match(
-      recommendation(out),
-      /^推奨: opencode-go luna \(delegation offload --exposure private-ok --model opencode-go\/gpt-6-luna /,
-      out,
+    const closed = run({ kind: "review", size: "M", exposure: "closed" });
+    assert.equal(strip(out), strip(closed));
+    const lines = out.split("\n");
+    assert.equal(
+      lines[2],
+      "追加: opencode-go luna (executor: opencode, model: opencode-go/gpt-6-luna, effort: max) [review の追加の 1 名。round はこの結果を待たない]",
     );
-    assert.doesNotMatch(out, /opencode-go (kimi|flash) \(/);
+    assert.match(lines[1], /^推奨: /);
+    assert.doesNotMatch(lines[1], /opencode-go/);
     assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): .*(kimi|flash)/m);
     assert.match(
       classification(out),
       /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm\)$/,
     );
+  });
+
+  it("review at private-ok: a Codex-favoured ledger still recommends the closed answer, and 候補/失敗時 never show Luna", () => {
+    const folded = reviewFolded(
+      { ...codexLuna, adopted: 5 },
+      { ...goLuna, adopted: 20 },
+    );
+    for (const over of [
+      {},
+      {
+        paceOverride: paces({ claude: pace(8), codex: pace(3), zai: pace(12) }),
+      },
+      { paceOverride: paces({ codex: pace(3) }) },
+    ]) {
+      const out = run({
+        kind: "review",
+        size: "M",
+        folded,
+        offload: withLuna,
+        ...over,
+      });
+      const closed = run({
+        kind: "review",
+        size: "M",
+        folded,
+        exposure: "closed",
+        ...(over.paceOverride ? { paceOverride: over.paceOverride } : {}),
+      });
+      assert.equal(strip(out), strip(closed), out);
+      assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): .*opencode-go/m, out);
+      assert.match(additional(out), /^追加: opencode-go luna /);
+    }
+  });
+
+  it("review at private-ok: 追加 needs the Go weekly window under; other states print the reason", () => {
+    const cases = [
+      ["ahead", "追加なし: 週の枠が目標線を超えている"],
+      ["exhausted", "追加なし: 週の枠が尽きた"],
+      ["unknown", "追加なし: 週の枠が分からない"],
+    ];
+    const closed = run({ kind: "review", size: "M", exposure: "closed" });
+    for (const [weekly, line] of cases) {
+      const out = run({
+        kind: "review",
+        size: "M",
+        offload: withLuna,
+        paceOverride: paces({ "opencode-go": pace(7, { weekly }) }),
+      });
+      assert.equal(additional(out), line);
+      assert.equal(
+        out.split("\n").filter((l) => l.startsWith("追加:")).length,
+        0,
+      );
+      assert.equal(strip(out), strip(closed));
+    }
+    const unmetered = run({
+      kind: "review",
+      size: "M",
+      offload: withLuna,
+      paceOverride: paces({ "opencode-go": pace(null, { unmetered: true }) }),
+    });
+    assert.equal(additional(unmetered), "追加なし: 週の枠が分からない");
+  });
+
+  it("review at private-ok: an excluded Luna prints the reason", () => {
+    for (const excluded of [
+      new Set(["opencode-go-luna"]),
+      new Set(["opencode-go"]),
+    ]) {
+      const out = run({
+        kind: "review",
+        size: "M",
+        offload: withLuna,
+        excluded,
+      });
+      assert.equal(additional(out), "追加なし: 除外されている");
+    }
+  });
+
+  it("review closed and non-review kinds print no 追加 line", () => {
+    for (const exposure of ["closed", "external-ok", undefined]) {
+      const out = run({
+        kind: "review",
+        size: "M",
+        exposure,
+        offload: withLuna,
+      });
+      assert.equal(additional(out), "");
+    }
+    const impl = run({ kind: "impl", size: "M", offload: withLuna });
+    assert.equal(additional(impl), "");
   });
 
   it("review at private-ok without Luna in the record: Luna is left out with a reason", () => {
@@ -4797,12 +4908,14 @@ describe("route output: private-ok", () => {
       /^  確認済みでない model の委譲先を除いた: opencode-go luna$/m,
     );
     assert.match(out, /^  理由: 確認済みの記録が無い$/m);
+    assert.equal(additional(out), "追加なし: 実機確認の記録に無い");
     const kimiOnly = run({
       kind: "review",
       size: "M",
       offload: () => ({ ok: true, models: GO_MODELS }),
     });
     assert.doesNotMatch(kimiOnly, /^(推奨|失敗時|試す候補): opencode-go /m);
+    assert.equal(additional(kimiOnly), "追加なし: 実機確認の記録に無い");
     assert.match(
       kimiOnly,
       /^  確認済みでない model の委譲先を除いた: opencode-go luna$/m,
