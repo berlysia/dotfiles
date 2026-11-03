@@ -9,6 +9,7 @@ deps:
   - NNN # ADR number this depends on
 plan: plan-{slug}.md # relative path from docs/plans/
 substatus: investigating | blocked # optional free-text
+superseded-by: adr-NNN # optional
 ---
 ```
 
@@ -20,11 +21,12 @@ substatus: investigating | blocked # optional free-text
 
 ### Optional Fields
 
-| Field       | Type     | Description                                            |
-| ----------- | -------- | ------------------------------------------------------ |
-| `deps`      | number[] | ADR numbers this depends on                            |
-| `plan`      | string   | Plan filename (e.g., `plan-auth-system.md`)            |
-| `substatus` | string   | Free-text sub-state (e.g., `investigating`, `blocked`) |
+| Field           | Type     | Description                                                                                                                                                                                  |
+| --------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deps`          | number[] | ADR numbers this depends on                                                                                                                                                                  |
+| `plan`          | string   | Plan filename (e.g., `plan-auth-system.md`)                                                                                                                                                  |
+| `substatus`     | string   | Free-text sub-state (e.g., `investigating`, `blocked`)                                                                                                                                       |
+| `superseded-by` | string   | ADR that overturned this one's premise (e.g., `adr-012`). Documentation only: not used by the state machine, phase detection, or actionable determination, and `status` values do not change |
 
 ## Status Lifecycle
 
