@@ -854,6 +854,9 @@ export function buildRoute(input: RouteInput): string[] {
   const { kind, size, now, folded, paces } = input;
   const out: string[] = [ROUTE_HEADER];
   if (input.ledgerLarge) out.push("台帳が大きい。分割を検討");
+  if (folded.exclusions.length > 0) {
+    out.push(`集計から外した: ${folded.exclusions.length} 件`);
+  }
 
   const groups = groupsForCell(folded, kind, size, now, DEFAULT_SINCE_DAYS);
   // review goes out only at private-ok, to the reviewOk rows; a value outside

@@ -178,6 +178,12 @@ export function buildReview(input: ReviewInput): string[] {
   const out: string[] = [];
   if (input.ledgerLarge) out.push("台帳が大きい。分割を検討");
   out.push(`${REVIEW_HEADER} (直近 ${sinceDays} 日)`);
+  if (folded.exclusions.length > 0) {
+    out.push(`集計から外した: ${folded.exclusions.length} 件`);
+    for (const { id, reason } of folded.exclusions) {
+      out.push(`  ${id}: ${reason}`);
+    }
+  }
   out.push(`定数: ${constantsLine()}`);
   const cells = allCells(folded, now, sinceDays);
   if (cells.length === 0) out.push("(この範囲に記録なし)");
@@ -198,6 +204,9 @@ export function buildReview(input: ReviewInput): string[] {
   }
   if (folded.ignoredAmends > 0) {
     out.push(`対応する記録のない amend: ${folded.ignoredAmends}`);
+  }
+  if (folded.badAmends > 0) {
+    out.push(`読めない amend: ${folded.badAmends} 件`);
   }
   return out;
 }

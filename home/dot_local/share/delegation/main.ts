@@ -93,6 +93,7 @@ const VALUE_FLAGS = new Set([
   "model",
   "effort",
   "later-defect",
+  "exclude",
   "session",
   "since",
   "exposure",
@@ -100,7 +101,7 @@ const VALUE_FLAGS = new Set([
   "dir",
   "plan",
 ]);
-const BOOLEAN_FLAGS = new Set(["manual", "rework", "write"]);
+const BOOLEAN_FLAGS = new Set(["manual", "rework", "unexclude", "write"]);
 /** Value flags that refuse a missing, empty or repeated value. */
 const STRICT_FLAGS = new Set(["exposure", "brief-file", "dir", "plan"]);
 
@@ -131,6 +132,7 @@ const EXCLUDE_NAMES = new Set([
 function parseArgs(
   argv: readonly string[],
   collectExclusions = false,
+  rejectDuplicateExcludes = false,
 ): ParsedArgs {
   const positionals: string[] = [];
   const flags = new Map<string, string | true>();
@@ -162,7 +164,9 @@ function parseArgs(
     } else if (BOOLEAN_FLAGS.has(name)) {
       flags.set(name, true);
     } else if (VALUE_FLAGS.has(name)) {
-      const strict = STRICT_FLAGS.has(name);
+      const strict =
+        STRICT_FLAGS.has(name) ||
+        (rejectDuplicateExcludes && name === "exclude");
       if (strict && flags.has(name)) {
         return { ok: false, flag: name, reason: "duplicate" };
       }
@@ -523,11 +527,62 @@ function cmdAmend(args: Args, now: Date): number {
   if (!isDelegationId(id)) return 1;
   const defect = flagString(args, "later-defect");
   const rework = args.flags.has("rework");
-  if ((defect === undefined) === !rework) return 1;
+  const exclude = flagString(args, "exclude");
+  const unexclude = args.flags.has("unexclude");
+  const actionCount =
+    Number(defect !== undefined) +
+    Number(rework) +
+    Number(exclude !== undefined) +
+    Number(unexclude);
+  if (actionCount !== 1) return 1;
   if (defect !== undefined && !isOneOf(FOUND_BYS, defect)) return 1;
+  if (
+    exclude !== undefined &&
+    (!/^[a-z0-9-]{1,32}$/.test(exclude) || exclude.trimEnd() !== exclude)
+  ) {
+    return 1;
+  }
   const store = openStore();
-  const folded = foldLedger(readLedger(store).rows);
-  if (!folded.delegations.some((d) => d.id === id)) return 1;
+  const rows = readLedger(store).rows;
+  const folded = foldLedger(rows);
+  const hasDelegation = rows.some(
+    (row) => row.type === "delegation" && row.id === id,
+  );
+  const hasLapse = rows.some((row) => row.type === "lapse" && row.id === id);
+  const isExcluded = folded.exclusions.some((exclusion) => exclusion.id === id);
+
+  if (unexclude) {
+    if (!isExcluded) {
+      process.stdout.write(`not-excluded ${id}\n`);
+      return 0;
+    }
+    appendLedger(store, {
+      v: 1,
+      type: "amend",
+      id,
+      at: now.toISOString(),
+      unexcluded: true,
+    });
+    process.stdout.write(`amended ${id}\n`);
+    return 0;
+  }
+  if (exclude !== undefined) {
+    if (!hasDelegation && !hasLapse) return 1;
+    if (isExcluded) {
+      process.stdout.write(`already-excluded ${id}\n`);
+      return 0;
+    }
+    appendLedger(store, {
+      v: 1,
+      type: "amend",
+      id,
+      at: now.toISOString(),
+      excluded: { reason: exclude },
+    });
+    process.stdout.write(`amended ${id}\n`);
+    return 0;
+  }
+  if (!hasDelegation) return 1;
   appendLedger(
     store,
     defect !== undefined
@@ -676,7 +731,7 @@ Commands:
   record <id> --kind --size --verdict [--shape-errors N] [--reworks N]
          [--triage-excluded N] [--note T]
   record --manual --harness <h> [--model m] [--effort e] --kind --size --verdict
-  amend <id> (--later-defect <foundBy> | --rework)
+  amend <id> (--later-defect <foundBy> | --rework | --exclude <reason> | --unexclude)
   lapse <id>
   offload --exposure <private-ok|external-ok> --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write]
          start opencode for an outside destination after the checks
@@ -707,7 +762,7 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     process.stdout.write(USAGE);
     return 0;
   }
-  const parsed = parseArgs(rest, cmd === "route");
+  const parsed = parseArgs(rest, cmd === "route", cmd === "amend");
   if (!parsed.ok) {
     const detail =
       parsed.reason === "invalid"
@@ -716,7 +771,9 @@ async function dispatch(argv: readonly string[]): Promise<number> {
           ? "value is missing"
           : "duplicate (given more than once)";
     process.stderr.write(`delegation: --${parsed.flag}: ${detail}\n`);
-    return parsed.flag === "exclude" ? 2 : 1;
+    // route's --exclude names providers and reports a usage error with 2;
+    // amend's --exclude is a ledger action and fails with 1 like its other flags.
+    return parsed.flag === "exclude" && cmd === "route" ? 2 : 1;
   }
   const args = parsed.args;
   const now = nowFromEnv(process.env);

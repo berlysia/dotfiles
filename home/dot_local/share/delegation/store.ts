@@ -331,11 +331,15 @@ export type FoldedDelegation = DelegationRow & {
   /** foundBy of every amend, in record order. */
   laterDefects: string[];
 };
+export type ExcludedDelegation = { id: string; reason: string };
 export type Folded = {
   delegations: FoldedDelegation[];
   lapses: LapseRow[];
   reviews: ReviewRow[];
+  exclusions: ExcludedDelegation[];
+  excluded: number;
   ignoredAmends: number;
+  badAmends: number;
 };
 
 export function foldLedger(rows: readonly LedgerRow[]): Folded {
@@ -346,17 +350,38 @@ export function foldLedger(rows: readonly LedgerRow[]): Folded {
     }
   }
   const lapseById = new Map<string, LapseRow>();
-  const reviews: ReviewRow[] = [];
-  let ignoredAmends = 0;
   for (const row of rows) {
-    if (row.type === "lapse") {
-      if (!delegations.has(row.id) && !lapseById.has(row.id)) {
-        lapseById.set(row.id, row);
+    if (
+      row.type === "lapse" &&
+      !delegations.has(row.id) &&
+      !lapseById.has(row.id)
+    ) {
+      lapseById.set(row.id, row);
+    }
+  }
+  const reviews: ReviewRow[] = [];
+  const excludedById = new Map<string, string>();
+  let ignoredAmends = 0;
+  let badAmends = 0;
+  for (const row of rows) {
+    if (row.type === "amend") {
+      const hasExcluded = row.excluded !== undefined;
+      const hasUnexcluded = row.unexcluded === true;
+      const malformed =
+        row.malformed === true || (hasExcluded && hasUnexcluded);
+      if (malformed) badAmends++;
+      if (!malformed && row.excluded !== undefined) {
+        excludedById.set(row.id, row.excluded.reason);
+      } else if (!malformed && row.unexcluded === true) {
+        excludedById.delete(row.id);
       }
-    } else if (row.type === "amend") {
       const target = delegations.get(row.id);
       if (target === undefined) {
-        ignoredAmends++;
+        const exclusionAmend =
+          row.excluded !== undefined ||
+          row.unexcluded === true ||
+          row.malformed === true;
+        if (!lapseById.has(row.id) || !exclusionAmend) ignoredAmends++;
         continue;
       }
       if (row.reworks !== undefined) {
@@ -369,11 +394,20 @@ export function foldLedger(rows: readonly LedgerRow[]): Folded {
       reviews.push(row);
     }
   }
+  const exclusions = [...excludedById].flatMap(([id, reason]) =>
+    delegations.has(id) || lapseById.has(id) ? [{ id, reason }] : [],
+  );
+  const excludedIds = new Set(exclusions.map(({ id }) => id));
   return {
-    delegations: [...delegations.values()],
-    lapses: [...lapseById.values()],
+    delegations: [...delegations.values()].filter(
+      (row) => !excludedIds.has(row.id),
+    ),
+    lapses: [...lapseById.values()].filter((row) => !excludedIds.has(row.id)),
     reviews,
+    exclusions,
+    excluded: exclusions.length,
     ignoredAmends,
+    badAmends,
   };
 }
 
@@ -456,6 +490,7 @@ export function reviewDue(
   now: Date,
 ): ReviewDue | null {
   if (rows.length === 0) return null;
+  const excludedIds = new Set(foldLedger(rows).exclusions.map(({ id }) => id));
   let lastReview = -1;
   rows.forEach((row, i) => {
     if (row.type === "review") lastReview = i;
@@ -463,7 +498,11 @@ export function reviewDue(
   const seen = new Set<string>();
   let count = 0;
   rows.forEach((row, i) => {
-    if (row.type === "delegation" && !seen.has(row.id)) {
+    if (
+      row.type === "delegation" &&
+      !excludedIds.has(row.id) &&
+      !seen.has(row.id)
+    ) {
       seen.add(row.id);
       if (i > lastReview) count++;
     }

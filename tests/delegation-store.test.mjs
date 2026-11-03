@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { parseRow } from "../home/dot_local/share/delegation/schema.ts";
 import {
   StoreError,
   appendLedger,
@@ -27,6 +28,7 @@ import {
   readLedger,
   readPending,
   resolveDataDir,
+  reviewDue,
   updatePending,
   withPendingLock,
 } from "../home/dot_local/share/delegation/store.ts";
@@ -73,8 +75,37 @@ const delegationOf = (id, extra = {}) => ({
   verdict: "adopted",
   ...extra,
 });
+const lapseOf = (id, extra = {}) => ({
+  v: 1,
+  type: "lapse",
+  id,
+  at: "2026-10-29T00:00:00.000Z",
+  openedAt: null,
+  harness: "codex-cli",
+  invocation: [],
+  model: "unknown",
+  effort: "unknown",
+  sessionId: null,
+  durationMs: null,
+  endReason: null,
+  ...extra,
+});
+const amendOf = (id, extra = {}) => ({
+  v: 1,
+  type: "amend",
+  id,
+  at: "2026-10-29T00:00:00.000Z",
+  ...extra,
+});
+const parsedAmend = (id, extra) => {
+  const parsed = parseRow(JSON.stringify(amendOf(id, extra)));
+  assert.equal(parsed.ok, true);
+  return parsed.row;
+};
+const reviewOf = (at) => ({ v: 1, type: "review", at });
 const A = "d-aaaaaaaaaaaa";
 const B = "d-bbbbbbbbbbbb";
+const C = "d-cccccccccccc";
 const fast = { retryDelayMs: 0 };
 
 test("relative XDG_DATA_HOME is ignored", () => {
@@ -179,6 +210,20 @@ test("fold: first delegation row wins", () => {
   assert.equal(folded.delegations[0].verdict, "adopted");
 });
 
+test("fold without exclusions keeps the existing rows", () => {
+  const folded = foldLedger([delegationOf(A), lapseOf(C)]);
+  assert.deepEqual(
+    folded.delegations.map((row) => row.id),
+    [A],
+  );
+  assert.deepEqual(
+    folded.lapses.map((row) => row.id),
+    [C],
+  );
+  assert.deepEqual(folded.exclusions, []);
+  assert.equal(folded.excluded, 0);
+});
+
 test("fold: lapse rows collapse per id and lose to a delegation row", () => {
   const lapse = (id) => ({
     v: 1,
@@ -197,6 +242,228 @@ test("fold: lapse rows collapse per id and lose to a delegation row", () => {
   assert.equal(foldLedger([lapse(A), lapse(A)]).lapses.length, 1);
   assert.equal(foldLedger([lapse(A), delegationOf(A)]).lapses.length, 0);
   assert.equal(foldLedger([delegationOf(A), lapse(A)]).lapses.length, 0);
+});
+
+test("fold excludes a delegation from the returned delegations", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    delegationOf(B),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+  ]);
+  assert.deepEqual(
+    folded.delegations.map((row) => row.id),
+    [B],
+  );
+  assert.equal(folded.excluded, 1);
+  assert.deepEqual(folded.exclusions, [{ id: A, reason: "comparison" }]);
+});
+
+test("fold excludes a lapse and does not count the amend as ignored", () => {
+  const folded = foldLedger([
+    lapseOf(C),
+    amendOf(C, { excluded: { reason: "comparison" } }),
+  ]);
+  assert.deepEqual(folded.lapses, []);
+  assert.equal(folded.excluded, 1);
+  assert.equal(folded.ignoredAmends, 0);
+});
+
+test("fold applies exclusion amends before a delegation row", () => {
+  const folded = foldLedger([
+    amendOf(A, { excluded: { reason: "comparison" } }),
+    delegationOf(A),
+  ]);
+  assert.deepEqual(folded.delegations, []);
+  assert.equal(folded.excluded, 1);
+  assert.equal(folded.ignoredAmends, 0);
+});
+
+test("fold applies exclusion amends before a lapse row", () => {
+  const folded = foldLedger([
+    amendOf(C, { excluded: { reason: "comparison" } }),
+    lapseOf(C),
+  ]);
+  assert.deepEqual(folded.lapses, []);
+  assert.equal(folded.excluded, 1);
+  assert.equal(folded.ignoredAmends, 0);
+});
+
+test("fold counts exclusion amends without a corresponding row as ignored", () => {
+  const folded = foldLedger([
+    amendOf(C, { excluded: { reason: "comparison" } }),
+  ]);
+  assert.equal(folded.ignoredAmends, 1);
+  assert.equal(folded.excluded, 0);
+});
+
+test("fold ignores delegation exclusions that are later revoked", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+    amendOf(A, { unexcluded: true }),
+  ]);
+  assert.deepEqual(
+    folded.delegations.map((row) => row.id),
+    [A],
+  );
+  assert.equal(folded.excluded, 0);
+});
+
+test("fold applies a later exclusion after an unexclude amend", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    amendOf(A, { unexcluded: true }),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+  ]);
+  assert.deepEqual(folded.delegations, []);
+  assert.equal(folded.excluded, 1);
+});
+
+test("fold exclusions apply regardless of delegation or lapse row order", () => {
+  const delegationFirst = foldLedger([
+    delegationOf(A, { at: "2026-10-19T00:00:00.000Z" }),
+    amendOf(A, {
+      at: "2026-10-29T00:00:00.000Z",
+      excluded: { reason: "comparison" },
+    }),
+  ]);
+  const lapseFirst = foldLedger([
+    lapseOf(C),
+    amendOf(C, { excluded: { reason: "comparison" } }),
+  ]);
+  assert.deepEqual(delegationFirst.delegations, []);
+  assert.deepEqual(lapseFirst.lapses, []);
+});
+
+test("fold counts one exclusion when an id has both delegation and lapse rows", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    lapseOf(A),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+  ]);
+  assert.equal(folded.excluded, 1);
+  assert.deepEqual(folded.exclusions, [{ id: A, reason: "comparison" }]);
+});
+
+test("fold restores an excluded lapse after unexclude", () => {
+  const folded = foldLedger([
+    lapseOf(C),
+    amendOf(C, { excluded: { reason: "comparison" } }),
+    amendOf(C, { unexcluded: true }),
+  ]);
+  assert.deepEqual(
+    folded.lapses.map((row) => row.id),
+    [C],
+  );
+  assert.equal(folded.excluded, 0);
+  assert.equal(folded.ignoredAmends, 0);
+});
+
+test("fold keeps a final exclusion after exclude, unexclude, exclude", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+    amendOf(A, { unexcluded: true }),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+  ]);
+  assert.deepEqual(folded.delegations, []);
+  assert.equal(folded.excluded, 1);
+});
+
+test("fold lists only the id that remains excluded", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    delegationOf(B),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+    amendOf(B, { excluded: { reason: "duplicate" } }),
+    amendOf(A, { unexcluded: true }),
+  ]);
+  assert.deepEqual(folded.exclusions, [{ id: B, reason: "duplicate" }]);
+  assert.equal(folded.excluded, 1);
+});
+
+test("fold counts a malformed exclusion without applying it", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    parsedAmend(A, { excluded: { reason: "Has Space" } }),
+  ]);
+  assert.deepEqual(
+    folded.delegations.map((row) => row.id),
+    [A],
+  );
+  assert.equal(folded.badAmends, 1);
+});
+
+test("fold keeps an exclusion when a malformed unexclude follows", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+    parsedAmend(A, { unexcluded: "yes" }),
+  ]);
+  assert.deepEqual(folded.delegations, []);
+  assert.equal(folded.badAmends, 1);
+});
+
+test("fold does not apply an amend with both exclusion fields", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    parsedAmend(A, {
+      excluded: { reason: "comparison" },
+      unexcluded: true,
+    }),
+  ]);
+  assert.deepEqual(
+    folded.delegations.map((row) => row.id),
+    [A],
+  );
+  assert.equal(folded.badAmends, 1);
+});
+
+test("reviewDue counts a delegation after exclusion is revoked", () => {
+  const rows = [
+    reviewOf("2026-10-28T00:00:00.000Z"),
+    delegationOf(A),
+    delegationOf(B),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+    amendOf(A, { unexcluded: true }),
+  ];
+  assert.equal(reviewDue(rows, new Date("2026-10-29T00:00:00.000Z")).count, 2);
+});
+
+test("reviewDue excludes one delegation from three records", () => {
+  const rows = [
+    reviewOf("2026-10-28T00:00:00.000Z"),
+    delegationOf(A),
+    delegationOf(B),
+    delegationOf(C),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+  ];
+  assert.equal(reviewDue(rows, new Date("2026-10-29T00:00:00.000Z")).count, 2);
+});
+
+test("reviewDue applies an exclusion written before its delegation", () => {
+  const rows = [
+    reviewOf("2026-10-28T00:00:00.000Z"),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+    delegationOf(A),
+    delegationOf(B),
+  ];
+  assert.equal(reviewDue(rows, new Date("2026-10-29T00:00:00.000Z")).count, 1);
+});
+
+test("reviewDue keeps the day threshold when all records are excluded", () => {
+  const rows = [
+    reviewOf("2026-10-01T00:00:00.000Z"),
+    delegationOf(A),
+    delegationOf(B),
+    amendOf(A, { excluded: { reason: "comparison" } }),
+    amendOf(B, { excluded: { reason: "comparison" } }),
+  ];
+  assert.deepEqual(reviewDue(rows, new Date("2026-10-29T00:00:00.000Z")), {
+    due: true,
+    count: 0,
+    days: 28,
+  });
 });
 
 test("fold: amend reworks add up and cap at 999; orphan amends are counted", () => {

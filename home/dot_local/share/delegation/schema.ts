@@ -83,6 +83,9 @@ export type AmendRow = {
   at: string;
   laterDefect?: { foundBy: Loose<FoundBy> };
   reworks?: number;
+  excluded?: { reason: string };
+  unexcluded?: true;
+  malformed?: true;
 };
 export type LapseRow = {
   v: 1;
@@ -235,6 +238,29 @@ export function parseRow(line: string): ParseResult {
       }
       const n = countOrNull(raw.reworks);
       if (n !== null) row.reworks = n;
+      const hasExcluded = Object.prototype.hasOwnProperty.call(raw, "excluded");
+      const hasUnexcluded = Object.prototype.hasOwnProperty.call(
+        raw,
+        "unexcluded",
+      );
+      if (hasExcluded && hasUnexcluded) {
+        row.malformed = true;
+      } else if (hasExcluded) {
+        const excluded = raw.excluded;
+        if (
+          isObject(excluded) &&
+          typeof excluded.reason === "string" &&
+          /^[a-z0-9-]{1,32}$/.test(excluded.reason) &&
+          excluded.reason.trimEnd() === excluded.reason
+        ) {
+          row.excluded = { reason: excluded.reason };
+        } else {
+          row.malformed = true;
+        }
+      } else if (hasUnexcluded) {
+        if (raw.unexcluded === true) row.unexcluded = true;
+        else row.malformed = true;
+      }
       return { ok: true, row };
     }
     case "lapse": {

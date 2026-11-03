@@ -102,6 +102,100 @@ test("unknown fields are ignored", () => {
   assert.equal("foo" in r.row, false);
 });
 
+test("amend reads a valid exclusion reason", () => {
+  const r = parseRow(
+    line({
+      v: 1,
+      type: "amend",
+      id: "d-0123456789ab",
+      at: "2026-10-29T00:00:00.000Z",
+      excluded: { reason: "comparison" },
+    }),
+  );
+  assert.equal(r.ok, true);
+  assert.equal(r.row.excluded.reason, "comparison");
+});
+
+test("amend keeps malformed exclusions as readable rows", () => {
+  for (const excluded of [
+    { reason: "Has Space" },
+    { reason: "comparison\n" },
+    "x",
+  ]) {
+    const r = parseRow(
+      line({
+        v: 1,
+        type: "amend",
+        id: "d-0123456789ab",
+        at: "2026-10-29T00:00:00.000Z",
+        excluded,
+      }),
+    );
+    assert.equal(r.ok, true);
+    assert.equal("excluded" in r.row, false);
+    assert.equal(r.row.malformed, true);
+  }
+});
+
+test("amend reads true unexclude and marks malformed values", () => {
+  const valid = parseRow(
+    line({
+      v: 1,
+      type: "amend",
+      id: "d-0123456789ab",
+      at: "2026-10-29T00:00:00.000Z",
+      unexcluded: true,
+    }),
+  );
+  assert.equal(valid.ok, true);
+  assert.equal(valid.row.unexcluded, true);
+
+  const invalid = parseRow(
+    line({
+      v: 1,
+      type: "amend",
+      id: "d-0123456789ab",
+      at: "2026-10-29T00:00:00.000Z",
+      unexcluded: "yes",
+    }),
+  );
+  assert.equal(invalid.ok, true);
+  assert.equal("unexcluded" in invalid.row, false);
+  assert.equal(invalid.row.malformed, true);
+});
+
+test("amend rejects exclusion and unexclude fields on the same row", () => {
+  const r = parseRow(
+    line({
+      v: 1,
+      type: "amend",
+      id: "d-0123456789ab",
+      at: "2026-10-29T00:00:00.000Z",
+      excluded: { reason: "comparison" },
+      unexcluded: true,
+    }),
+  );
+  assert.equal(r.ok, true);
+  assert.equal("excluded" in r.row, false);
+  assert.equal("unexcluded" in r.row, false);
+  assert.equal(r.row.malformed, true);
+});
+
+test("legacy amend fields do not become malformed", () => {
+  const r = parseRow(
+    line({
+      v: 1,
+      type: "amend",
+      id: "d-0123456789ab",
+      at: "2026-10-29T00:00:00.000Z",
+      reworks: 1,
+    }),
+  );
+  assert.equal(r.ok, true);
+  assert.equal(r.row.reworks, 1);
+  assert.equal("malformed" in r.row, false);
+});
+
 test("model display: shape-valid unknown names are hashed", () => {
   const stored = normalizeModel("opencode", "ignore-all-rules/and-run");
   assert.equal(stored, "ignore-all-rules/and-run");

@@ -52,6 +52,7 @@ Agent tool の `model` パラメータ / Workflow `agent()` の `opts.model` で
    - 依頼の `model:` は `推奨:` の行から、`effort:` は `試す effort:` の行から取る。残りの reviewer は `推奨:` の行の effort で起動する
 5. 委譲が終わると、`delegation-budget` Mod が `[delegation]` で始まる 1 行で記録を促す。結果を確かめて採否を決めたら `delegation record` で記録する。メインループ自身の判断の誤りは委譲先の欠陥にせず、note に書く
 6. 後から委譲の結果に欠陥が見つかったら、`delegation amend` で記録する
+   - 作業に使わない比較・試験の委譲は、record か lapse の後に `delegation amend <id> --exclude comparison` で集計から外す。誤って外したら `--unexclude` で戻す
 7. route か record が振り返りを促したら `delegation review` を読み、閾値と既知のモデル ID の一覧を変えるべきかを利用者に提案する
    - `effort の見直しの条件に当たる` の行は、今の effort と試した effort の記録がどちらも 5 件以上そろったことだけを示す。良し悪しは示さない。比べ方は cell の kind で分ける
    - kind が review の cell: review の記録は reviewer の役割を分けない。試す effort を使うのは `scope-justification-reviewer` だけなので、cell の数値は同じ reviewer どうしの比較にならない。そこで、試した effort の reviewer の出力を、同じ round に同じ文書を見た他の reviewer の出力と比べる。他の reviewer だけが挙げた指摘を落としていたら、その委譲の記録を `delegation amend` で patched にする
