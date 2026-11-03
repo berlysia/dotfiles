@@ -218,7 +218,7 @@ operator guide の共通フロー 5.4 と 6 の詳細。
 
 - round ごとに、reviewer を起動する前に `delegation route --kind review --size <S|M|L>` を 1 回引く。規模は文書の最初の `## Reviewer Outputs` より前の行数で、150 行以下が S、400 行以下が M、それより長ければ L。round を重ねても規模が変わらないように、Reviewer Outputs は数えない。
 - 推奨が codex（Terra か Luna max）なら、帳簿に載る reviewer を次の節の `executor: codex` の経路で起動する。
-- 推奨が sonnet か、opencode で動く委譲先（`z.ai`、`opencode-go`、`sarashina`、`opencode free`）のとき、または route が 0 以外で終わったときは、今のとおり起動する。opencode で reviewer を動かす経路は無いので、これらを勧められても sonnet で起動する。
+- 推奨が sonnet のとき、または route が 0 以外で終わったときは、今のとおり起動する。review の推奨に opencode の委譲先は出ない。Go の Luna は推奨の代わりではなく、`追加:` の行で追加の 1 名として出る（「Luna を追加の 1 名として起動する」の節）。
 - 同じ round の全 reviewer に同じ推奨を使う。sonnet の reviewer が混ざるのは、Codex の実行に失敗して sonnet でやり直したときだけ。
 - 例外は、route が `試す effort:` の行を出したときである。その round に起動する reviewer が 2 名以上いて `scope-justification-reviewer` がその中にいれば、その 1 名だけ effort を下げる。依頼の `model:` は `推奨:` の行から、`effort:` は `試す effort:` の行から取る。前の round から引き継いだ reviewer は数えない。条件の理由は `~/.claude/rules/model-offloading.md` の手順 4 にある。
 - 試した effort を Codex が拒んだら、拒否された起動の行を `delegation lapse <id>` で閉じる。同じ reviewer は `推奨:` の行の effort で起動し直す。値を消す PR の扱いは、同じ rule の手順 3 の例外にある。
@@ -236,8 +236,31 @@ operator guide の共通フロー 5.4 と 6 の詳細。
 - Reviewer Outputs の各 reviewer に `- executor: codex <model>/<effort> (via haiku)` か `- executor: claude (sonnet)` の行を書く。実行し直したら `- note: codex failed (<理由>)` も書いてから stamp する。
 - 見出しは reviewer 名だけにする。hook が見出しを reviewer 名として読むため。
 - 採用率の記録は、reviewer の結果を確かめた後にメインループが `delegation record` で付ける。reviewer の背景の Bash `codex exec` は、親のセッションと同じ sessionId で pending に open の行を作る。`[delegation]` の行は出ず、id も返答に載らないので、次の手順で行を選ぶ。
-  - `~/.local/share/delegation-ledger/pending/*.json` から、次の 6 条件をすべて満たす行を選ぶ。sessionId が自分のセッションと等しい / `closedAt` が無い / harness が `codex-cli` / invocation の先頭が `reviewer-codex-run` / model と effort が依頼の値と等しい / `openedAt` が今回の reviewer を起動した時刻以降。reviewer の数より多ければ `openedAt` の新しい順に reviewer の数だけ取る。
+  - `~/.local/share/delegation-ledger/pending/*.json` から、次の 6 条件をすべて満たす行を選ぶ。sessionId が自分のセッションと等しい / `closedAt` が無い / harness が `codex-cli` / invocation の先頭が `reviewer-codex-run` か `reviewer-run`（logic-validator は起動口 `reviewer-run.ts` を通る） / model と effort が依頼の値と等しい / `openedAt` が今回の reviewer を起動した時刻以降。reviewer の数より多ければ `openedAt` の新しい順に reviewer の数だけ取る。
   - reviewer 1 名につき 1 行ずつ `delegation record <id> --kind review --size <S|M|L> --verdict <…>` を打つ。同じ round の reviewer には同じ `--size` を書く（size は route の集計の単位で、行ごとに変えると集計が割れる）。
   - `bad-arguments` で終わった起動の行は委譲先の結果ではないので、record せず `delegation lapse <id>` で閉じる。
   - 合う行が足りなければ、足りない分を `delegation record --manual --harness codex-cli --model <m> --effort <e> --kind review --size <S|M|L> --verdict <…>` で記録する。
   - record も lapse もしなかった行は 7 日で lapse になり、その委譲先の lapse 比を押し上げて、route の規則 1 から黙って外れうる。閉じ忘れないこと。
+
+## Luna を追加の 1 名として起動する
+
+OpenCode Go の Luna（effort max）は、今の reviewer に加える 1 名として走らせる。今の reviewer は置き換えない。試行では、Luna は sonnet が挙げなかった欠陥を挙げた。一方で、sonnet の指摘の多くは挙げなかった。
+
+- **使う場面**: 自分のリポジトリで、spec 層か単層の plan.md の round。`delegation route --kind review --size <S|M|L> --exposure private-ok` を引き、`追加:` の行が出たときだけ足す。plan-N の round では足さない（仮の決め。見直しで変えうる）。`追加なし:` の行が出たら、その理由のとおり足さない。
+- **依頼**: workflow dir の直下に依頼のファイルを Write で書く。見る観点として、送信と公開の範囲、パスと symlink、キャッシュと状態の鍵、権限と認証の照合、失敗の分類と数え方を挙げる。指摘は重い順に 6 件までとし、最後の行を `verdict: pass`、`needs-work`、`blocker` のどれか 1 行にするよう求める。
+- **起動**: logic-validator を Agent（`model: "haiku"`）で、今の reviewer と同時に起動する。依頼の先頭には次の 8 行を書く。
+  - `executor: opencode`
+  - `brief: <依頼のファイル>`
+  - `root: <git root>`
+  - `session: <workflow dir の 8 桁>`
+  - `layer: <spec か plan>`
+  - `exposure: private-ok`
+  - `model: <追加: の行の model>`
+  - `effort: max`
+- **古いセッション**: Agent の定義はセッションの起動時に読まれる。定義の更新より前に始まったセッションでは、Bash から起動口を `run_in_background` で呼ぶ。引数は `opencode logic-validator <依頼> <root> <session> <layer> private-ok <model> max` の順。起動は 1 つの Bash に 1 回だけにし、環境変数を前に付けない。どちらも台帳の行が正しくできなくなる。
+- **待たない**: 今の reviewer がそろったら、Luna を待たずに stamp と triage へ進む。stamp の `--reviewers` に Luna を入れない。Luna の verdict は stamp の verdict に入れない。Luna の指摘は、triage の途中に届いた場合も含めて、一律に次の round の修正に入れる。承認の後に届いたら、workflow dir の `followups/` に書く。
+- **失敗**: 返答が `reviewed-by: opencode failed` で始まったら、台帳の行を `delegation lapse <id>` で閉じる。sonnet で走らせ直さない。理由が `quota-exhausted`、`timeout`、`unparsable-output` のときは、その文書の残りの round で Luna を足さない。行は、harness が `opencode`、invocation の先頭が `reviewer-run` の pending の行から選ぶ。
+- **数え方**: 成功したら、Luna の行を `delegation record` で閉じ、note に `luna-only=<数> luna-off-lens=<数> secs=<秒>` を書く。
+  - `luna-only`: Luna の指摘のうち、次の 2 つを満たす数。Luna を起動した round のほかの reviewer の指摘と、同じ箇所の同じ種類の欠陥でない。文書と照らして誤りでないと、メインループが判断した。
+  - `luna-off-lens`: `luna-only` のうち、依頼の観点の外にある数。
+- **見直し**: Luna を足した文書が 5 件たまったら、note を集めて利用者に報告する。報告には、`luna-only` に数えた指摘の一覧と合計、所要時間、報告の時点の route の Go の枠の行を添える。合計が 3 件未満なら、追加をやめることを勧める。plan-N に広げるかもこのとき決める。

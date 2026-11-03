@@ -811,6 +811,44 @@ function failureLine(
   return ruleThree(now, paces).line.replace(/^推奨:/, "失敗時:");
 }
 
+const ADDITIONAL_WEEKLY_REASON = {
+  ahead: "週の枠が目標線を超えている",
+  exhausted: "週の枠が尽きた",
+  unknown: "週の枠が分からない",
+} as const;
+
+/**
+ * The line after a private-ok review's recommendation: one more reviewer the
+ * round does not wait for. Only the weekly window counts; a 5-hour window is
+ * waited out. Any weekly state but under (including an unmetered provider)
+ * prints the reason instead, so the absence is never silent.
+ */
+function additionalReviewerLine(
+  verified: ReadonlySet<string>,
+  verdict: OffloadVerdict | null,
+  notExcluded: Usable,
+  paces: Record<ProviderName, ProviderPace>,
+  exposure: Exposure,
+): string {
+  const rows = Object.values(DESTINATIONS).filter(
+    (d) =>
+      d.reviewOk &&
+      exposureAllows(exposure, d) &&
+      verdict?.ok === true &&
+      d.match.model !== undefined &&
+      verified.has(d.match.model),
+  );
+  if (rows.length === 0) return "追加なし: 実機確認の記録に無い";
+  const row = rows.find(notExcluded);
+  if (row === undefined) return "追加なし: 除外されている";
+  const weekly =
+    row.provider === undefined ? "unknown" : paces[row.provider].weekly;
+  if (weekly !== "under") {
+    return `追加なし: ${ADDITIONAL_WEEKLY_REASON[weekly]}`;
+  }
+  return `追加: ${row.label} (executor: opencode, model: ${row.match.model}, effort: max) [review の追加の 1 名。round はこの結果を待たない]`;
+}
+
 /** Everything printed is an enum, a number, or a display name: never stored free text. */
 export function buildRoute(input: RouteInput): string[] {
   const { kind, size, now, folded, paces } = input;
@@ -837,8 +875,16 @@ export function buildRoute(input: RouteInput): string[] {
       d.match.model !== undefined &&
       verified.has(d.match.model));
   const excluded = input.excluded;
+  const notExcluded: Usable = (d) =>
+    !excluded.has(d.name) &&
+    !(d.provider !== undefined && excluded.has(d.provider));
+  // A review's recommendation is always the closed answer: the reviewOk rows
+  // are offered only as the separate 追加 line, so they must not win a rule,
+  // fill 候補/失敗時 or take an effort trial. 区分 keeps exposureUsable.
+  const recommendable: Usable =
+    kind === "review" ? (d) => !d.sendsOut : exposureUsable;
   const usable: Usable = (d) =>
-    exposureUsable(d) &&
+    recommendable(d) &&
     !excluded.has(d.name) &&
     !(d.provider !== undefined && excluded.has(d.provider));
   const gate = sarashinaGate(input.isPublicRepo ?? (() => false));
@@ -864,6 +910,11 @@ export function buildRoute(input: RouteInput): string[] {
   const pick =
     freePick ?? recordPick ?? ruleTwoResult?.chosen ?? ruleThree(now, paces);
   out.push(pick.line);
+  if (kind === "review" && exposure === "private-ok") {
+    out.push(
+      additionalReviewerLine(verified, verdict, notExcluded, paces, exposure),
+    );
+  }
   if (
     ruleTwoResult !== null &&
     needsFailureLine(pick, groups) &&
