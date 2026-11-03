@@ -55,7 +55,7 @@ export const DEFAULT_LIMITS: SearchLimits = {
 };
 
 export type SearchRequest = {
-  /** Absolute launch directory (opencode `ctx.directory`). */
+  /** Absolute launch directory (opencode plugin `location.directory`). */
   launchDir: string;
   pattern: string;
   /** Relative path to narrow the search to. */
@@ -103,6 +103,48 @@ export function buildDenyMatcher(
 // ---- path handling --------------------------------------------------------
 
 type Start = { abs: string; rel: string };
+
+export type StartDirectoryIdentity = {
+  realpath: string;
+  dev: number;
+  ino: number;
+};
+
+/** Capture an absolute, non-symlinked directory for the plugin setup. */
+export function captureStartDirectoryIdentity(
+  directory: string,
+): StartDirectoryIdentity | null {
+  if (!isAbsolute(directory)) return null;
+  try {
+    const realpath = realpathSync(directory);
+    if (realpath !== directory) return null;
+    const st = lstatSync(directory);
+    if (!st.isDirectory()) return null;
+    return { realpath, dev: st.dev, ino: st.ino };
+  } catch {
+    return null;
+  }
+}
+
+/** Check that a setup directory still names the same ordinary directory. */
+export function matchesStartDirectoryIdentity(
+  directory: string,
+  identity: StartDirectoryIdentity,
+): boolean {
+  if (!isAbsolute(directory)) return false;
+  try {
+    const realpath = realpathSync(directory);
+    const st = lstatSync(directory);
+    return (
+      realpath === identity.realpath &&
+      st.isDirectory() &&
+      st.dev === identity.dev &&
+      st.ino === identity.ino
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The directory or file the search starts from. Every refusal (absolute,

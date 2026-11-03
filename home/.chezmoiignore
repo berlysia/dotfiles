@@ -8,13 +8,6 @@
 # Test files - exclude from deployment
 **/*.test.ts
 
-# safe_grep is written for the opencode v1 custom-tool layout; opencode 2.2
-# does not load ~/.config/opencode/tools, and the offload entrance refuses every
-# run while the directory exists without a recorded hash. Held back until the
-# tool is ported to a v2 plugin.
-.config/opencode/tools
-.config/opencode/tools/**
-
 # Patterns below match target paths (`.zsh/...`), not source names
 # (`dot_zsh/...`); a source-named line never matches anything.
 

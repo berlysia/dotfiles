@@ -1122,7 +1122,7 @@ function goodRecord(over = {}) {
     ...over,
   };
 }
-const TOOL_PATH = "/h/.config/opencode/tools/safe_grep.ts";
+const TOOL_PATH = "/h/.config/opencode/plugins/safe_grep.ts";
 const parseRec = (o) => parseVerifiedRecord(Buffer.from(JSON.stringify(o)));
 
 function inputsFor(record, over = {}) {
@@ -1134,8 +1134,8 @@ function inputsFor(record, over = {}) {
     ),
     configSha256: record.configSha256,
     foundConfigPaths: [],
-    toolFilePath: TOOL_PATH,
-    toolsDir: { kind: "absent" },
+    pluginFilePath: TOOL_PATH,
+    pluginsDir: { kind: "absent" },
     record: parseRec(record),
     ...inputs({
       authFile: okFile(["zai-coding-plan"]),
@@ -1244,11 +1244,11 @@ const withTool = (over = {}) =>
   });
 const toolInputs = (record, entries, over = {}) =>
   inputsFor(record, {
-    toolsDir: { kind: "listing", entries },
+    pluginsDir: { kind: "listing", entries },
     ...over,
   });
 
-test("verifyOffload: tools/ is allowed only as exactly the recorded safe_grep.ts", () => {
+test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.ts", () => {
   const rec = withTool();
   assert.deepEqual(verifyOffload(toolInputs(rec, [toolEntry()])), {
     ok: true,
@@ -1293,7 +1293,7 @@ test("verifyOffload: tools/ is allowed only as exactly the recorded safe_grep.ts
   );
   refused(
     verifyOffload(
-      inputsFor(rec, { toolsDir: { kind: "unusable", reason: "x" } }),
+      inputsFor(rec, { pluginsDir: { kind: "unusable", reason: "x" } }),
     ),
     /記録に無い opencode の設定がある/,
     "unusable",
@@ -1346,7 +1346,7 @@ test("verifyOffload: a recorded tool target with a changed or missing file names
   assert.match(launcher.reason, /launcher の実体が記録と違う/);
 });
 
-test("verifyOffload: no tools/ passes whether the record has targets or not", () => {
+test("verifyOffload: no plugins/ passes whether the record has targets or not", () => {
   for (const rec of [goodRecord({ targets: [] }), goodRecord(), withTool()]) {
     const inputs = inputsFor(rec, {
       targetSha256: Object.fromEntries(
@@ -1534,7 +1534,7 @@ test("collectOffloadInputs and verifyOffload against a fake opencode", () => {
   });
 });
 
-test("collectOffloadInputs reads tools/ once into one snapshot", () => {
+test("collectOffloadInputs reads plugins/ once into one snapshot", () => {
   withHome(({ root }) => {
     const bin = join(root, "bin");
     mkdirSync(bin);
@@ -1542,53 +1542,58 @@ test("collectOffloadInputs reads tools/ once into one snapshot", () => {
       mode: 0o755,
     });
     const cfg = join(root, ".config", "opencode");
-    const tools = join(cfg, "tools");
+    const plugins = join(cfg, "plugins");
     mkdirSync(cfg, { recursive: true });
     writeFileSync(join(cfg, "opencode.jsonc"), "{}\n");
     const env = { HOME: root, PATH: bin };
-    const state = () => collectOffloadInputs(env).toolsDir;
+    const state = () => collectOffloadInputs(env).pluginsDir;
     const sha = (text) => createHash("sha256").update(text).digest("hex");
 
     assert.deepEqual(state(), { kind: "absent" });
     assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, []);
 
-    mkdirSync(tools);
+    mkdirSync(plugins);
     assert.deepEqual(state(), { kind: "listing", entries: [] });
-    writeFileSync(join(tools, "safe_grep.ts"), "tool\n");
+    writeFileSync(join(plugins, "safe_grep.ts"), "tool\n");
     assert.deepEqual(state(), {
       kind: "listing",
       entries: [{ name: "safe_grep.ts", regular: true, sha256: sha("tool\n") }],
     });
     assert.equal(
-      collectOffloadInputs(env).toolFilePath,
-      join(tools, "safe_grep.ts"),
+      collectOffloadInputs(env).pluginFilePath,
+      join(plugins, "safe_grep.ts"),
     );
-    // tools/ no longer counts as an unrecorded config path by itself.
+    // plugins/ does not count as an unrecorded config path by itself.
     assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, []);
 
-    writeFileSync(join(tools, ".hidden"), "x");
+    writeFileSync(join(plugins, ".hidden"), "x");
     const two = state();
     assert.equal(two.entries.length, 2);
     assert.ok(two.entries.every((e) => e.sha256 === null));
-    rmSync(join(tools, ".hidden"));
-    mkdirSync(join(tools, "sub"));
+    rmSync(join(plugins, ".hidden"));
+    mkdirSync(join(plugins, "sub"));
     assert.equal(state().entries.find((e) => e.name === "sub").regular, false);
-    rmSync(join(tools, "sub"), { recursive: true });
+    rmSync(join(plugins, "sub"), { recursive: true });
 
     // A symlink is listed as not regular and is not hashed.
-    rmSync(join(tools, "safe_grep.ts"));
+    rmSync(join(plugins, "safe_grep.ts"));
     writeFileSync(join(root, "real.ts"), "tool\n");
-    symlinkSync(join(root, "real.ts"), join(tools, "safe_grep.ts"));
+    symlinkSync(join(root, "real.ts"), join(plugins, "safe_grep.ts"));
     assert.deepEqual(state(), {
       kind: "listing",
       entries: [{ name: "safe_grep.ts", regular: false, sha256: null }],
     });
 
-    // tools itself as a symlink or a file is unusable; singular `tool` is refused.
-    rmSync(tools, { recursive: true });
-    symlinkSync(join(root, "real.ts"), tools);
+    // plugins itself as a symlink or a file is unusable; tools and singular `tool` are refused.
+    rmSync(plugins, { recursive: true });
+    symlinkSync(join(root, "real.ts"), plugins);
     assert.equal(state().kind, "unusable");
-    rmSync(tools);
+    rmSync(plugins);
+    mkdirSync(join(cfg, "tools"));
+    assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, [
+      join(cfg, "tools"),
+    ]);
+    rmSync(join(cfg, "tools"), { recursive: true });
     mkdirSync(join(cfg, "tool"));
     assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, [
       join(cfg, "tool"),
@@ -1596,7 +1601,7 @@ test("collectOffloadInputs reads tools/ once into one snapshot", () => {
   });
 });
 
-test("verifyOffload end to end: the recorded tool passes, a changed or extra file does not", () => {
+test("verifyOffload end to end: the recorded plugin passes, a changed or extra file does not", () => {
   withHome(({ root }) => {
     const bin = join(root, "bin");
     mkdirSync(bin);
@@ -1604,9 +1609,9 @@ test("verifyOffload end to end: the recorded tool passes, a changed or extra fil
       mode: 0o755,
     });
     const cfg = join(root, ".config", "opencode");
-    const tools = join(cfg, "tools");
-    const toolFile = join(tools, "safe_grep.ts");
-    mkdirSync(tools, { recursive: true });
+    const plugins = join(cfg, "plugins");
+    const toolFile = join(plugins, "safe_grep.ts");
+    mkdirSync(plugins, { recursive: true });
     writeFileSync(join(cfg, "opencode.jsonc"), "{}\n");
     writeFileSync(toolFile, "tool v1\n");
     const env = { HOME: root, PATH: bin };
@@ -1627,9 +1632,9 @@ test("verifyOffload end to end: the recorded tool passes, a changed or extra fil
     );
     const verdict = () => verifyOffload(collectOffloadInputs(env));
     assert.equal(verdict().ok, true);
-    writeFileSync(join(tools, "extra.ts"), "x");
+    writeFileSync(join(plugins, "extra.ts"), "x");
     assert.equal(verdict().ok, false);
-    rmSync(join(tools, "extra.ts"));
+    rmSync(join(plugins, "extra.ts"));
     writeFileSync(toolFile, "tool v2\n");
     assert.match(verdict().reason, /検索ツールのファイルが記録と違う/);
     writeFileSync(toolFile, "tool v1\n");
@@ -2579,7 +2584,7 @@ test("opencode.jsonc: allowed under ~/.config/opencode (by hash), refused under 
   });
 });
 
-test("package.json: dependency names are limited to @opencode-ai/plugin, in all four fields", () => {
+test("package.json: only the two opencode plugin packages are allowed, in all four fields", () => {
   for (const dir of ["legacy", "config"]) {
     withLegacyDir(({ root, legacy, found }) => {
       const base =
@@ -2587,10 +2592,19 @@ test("package.json: dependency names are limited to @opencode-ai/plugin, in all 
       mkdirSync(base, { recursive: true });
       const pkg = join(base, "package.json");
       const put = (v) => writeFileSync(pkg, JSON.stringify(v));
-      put({ dependencies: { "@opencode-ai/plugin": "latest" } });
+      put({
+        dependencies: {
+          "@opencode-ai/plugin": "latest",
+          "@opencode/plugin": "2.2.0",
+        },
+      });
       assert.deepEqual(found(), [], dir);
       put({
-        dependencies: { "@opencode-ai/plugin": "1.0.0", "left-pad": "1" },
+        dependencies: {
+          "@opencode-ai/plugin": "1.0.0",
+          "@opencode/plugin": "2.2.0",
+          "left-pad": "1",
+        },
       });
       assert.ok(
         found().some((x) => x.includes("left-pad")),
@@ -2602,6 +2616,13 @@ test("package.json: dependency names are limited to @opencode-ai/plugin, in all 
         "optionalDependencies",
         "peerDependencies",
       ]) {
+        put({
+          [f]: {
+            "@opencode-ai/plugin": "latest",
+            "@opencode/plugin": "2.2.0",
+          },
+        });
+        assert.deepEqual(found(), [], `${dir} ${f}`);
         put({ [f]: { "left-pad": "1.0.0" } });
         const r = found();
         assert.equal(r.length, 1, `${dir} ${f}`);
@@ -2681,6 +2702,25 @@ test("package.json: the @opencode-ai/plugin spec is an allowlist of shapes", () 
     }
     spec(1);
     assert.equal(found().length, 1);
+  });
+});
+
+test("package.json: @opencode/plugin accepts only the exact 2.2.0 pin", () => {
+  withLegacyDir(({ legacy, found }) => {
+    const pkg = join(legacy, "package.json");
+    const spec = (v) =>
+      writeFileSync(
+        pkg,
+        JSON.stringify({ dependencies: { "@opencode/plugin": v } }),
+      );
+    spec("2.2.0");
+    assert.deepEqual(found(), []);
+    for (const bad of ["^2.2.0", "~2.2.0", "latest", "2.2.1", "2.2"]) {
+      spec(bad);
+      const problems = found();
+      assert.equal(problems.length, 1, bad);
+      assert.match(problems[0], /@opencode\/plugin/);
+    }
   });
 });
 

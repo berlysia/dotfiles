@@ -1571,9 +1571,9 @@ const toolEntry = (over = {}) => ({
   sha256: "a".repeat(64),
   ...over,
 });
-const TOOL_FILE = "/h/.config/opencode/tools/safe_grep.ts";
-const plan = (toolsDir) =>
-  planSearchTool({ toolsDir, toolFilePath: TOOL_FILE });
+const TOOL_FILE = "/h/.config/opencode/plugins/safe_grep.ts";
+const plan = (pluginsDir) =>
+  planSearchTool({ pluginsDir, pluginFilePath: TOOL_FILE });
 
 test("planSearchTool: no tool leaves targets empty and skips the check", () => {
   assert.deepEqual(plan({ kind: "absent" }), {
@@ -1591,7 +1591,7 @@ test("planSearchTool: exactly one regular safe_grep.ts puts its hash into target
   });
 });
 
-test("planSearchTool: anything else in tools/ stops the run", () => {
+test("planSearchTool: anything else in plugins/ stops the run", () => {
   const stops = [
     { kind: "listing", entries: [] },
     { kind: "listing", entries: [toolEntry(), toolEntry({ name: ".hidden" })] },
@@ -1600,9 +1600,9 @@ test("planSearchTool: anything else in tools/ stops the run", () => {
     { kind: "listing", entries: [toolEntry({ sha256: null })] },
     { kind: "unusable", reason: "読めない" },
   ];
-  for (const toolsDir of stops) {
-    const r = plan(toolsDir);
-    assert.equal(r.ok, false, JSON.stringify(toolsDir));
+  for (const pluginsDir of stops) {
+    const r = plan(pluginsDir);
+    assert.equal(r.ok, false, JSON.stringify(pluginsDir));
     assert.ok(r.reason.length > 0);
   }
 });

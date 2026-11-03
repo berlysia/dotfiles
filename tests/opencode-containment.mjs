@@ -228,7 +228,7 @@ async function resolvesOpencodeAi() {
   }
 }
 
-/** The tool targets as they stand now; `fallback` when the tools dir is not in a recordable shape. */
+/** The plugin targets as they stand now; `fallback` when plugins/ is not recordable. */
 function currentTargets(inputs, fallback) {
   const plan = planSearchTool(inputs);
   return plan.ok ? plan.targets : fallback;
@@ -322,8 +322,9 @@ function staticChecks(realpath, scratch) {
       `未承認の opencode 設定がある: ${inputs.foundConfigPaths.join(", ")}`,
     );
   }
-  // tools/ is decided here, not by foundConfigPaths: it may hold exactly the
-  // search tool, whose hash goes into the record's targets.
+  // plugins/ is decided here, not by foundConfigPaths: it may hold exactly the
+  // safe_grep plugin, whose hash goes into the record's targets. tools/ stays
+  // under the blanket refusal in foundConfigPaths.
   const searchTool = planSearchTool(inputs);
   if (!searchTool.ok) throw new Failure(searchTool.reason);
   const version = runOpencode(realpath, ["--version"], scratch, env);
@@ -1605,7 +1606,7 @@ function checkDrift(realpath, scratch, firstStatic) {
       `確認中に未承認の設定が現れた: ${again.foundConfigPaths.join(", ")}`,
     );
   }
-  // The tool's hash is part of the base (targets); a change mid-run voids it.
+  // The plugin's hash is part of the base (targets); a change mid-run voids it.
   const searchTool = planSearchTool(again);
   const toolDrift = searchToolDrift(firstStatic.searchTool, searchTool);
   if (toolDrift !== null) throw new Failure(toolDrift);

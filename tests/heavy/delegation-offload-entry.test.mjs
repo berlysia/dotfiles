@@ -541,11 +541,11 @@ describe("delegation offload (process)", { concurrency: true }, () => {
       },
     ));
 
-  it("tools/ holding only the recorded safe_grep.ts launches; any other state is refused", () =>
+  it("plugins/ holding only the recorded safe_grep.ts launches; any other state is refused", () =>
     withWorld({}, async (w) => {
-      const tools = join(w.cfgDir, "tools");
-      const file = join(tools, "safe_grep.ts");
-      mkdirSync(tools);
+      const plugins = join(w.cfgDir, "plugins");
+      const file = join(plugins, "safe_grep.ts");
+      mkdirSync(plugins);
       writeFileSync(file, "tool\n");
       w.writeRecord({
         ...w.record,
@@ -554,16 +554,21 @@ describe("delegation offload (process)", { concurrency: true }, () => {
       assert.equal((await run(w, baseArgs(w))).code, 0);
       rmSync(join(w.out, "argv"));
 
-      writeFileSync(join(tools, "extra.ts"), "x");
+      writeFileSync(join(plugins, "extra.ts"), "x");
       const extra = await run(w, baseArgs(w));
       assert.equal(extra.code, 1);
       assert.equal(launched(w), false);
-      rmSync(join(tools, "extra.ts"));
+      rmSync(join(plugins, "extra.ts"));
 
       writeFileSync(file, "changed\n");
       const changed = await run(w, baseArgs(w));
       assert.equal(changed.code, 1);
       assert.match(changed.stderr, /検索ツールのファイルが記録と違う/);
+      assert.equal(launched(w), false);
+      writeFileSync(file, "tool\n");
+      mkdirSync(join(w.cfgDir, "tools"));
+      const tools = await run(w, baseArgs(w));
+      assert.equal(tools.code, 1);
       assert.equal(launched(w), false);
     }));
 
