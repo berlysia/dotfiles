@@ -2640,6 +2640,50 @@ test("buildOpencodeArgv: observe adds five words before the brief and nothing el
   assert.equal(observed.at(-1), brief);
 });
 
+test("buildOpencodeArgv: variant goes right after the model, and only when given", () => {
+  const brief = "b";
+  const plain = buildOpencodeArgv({ model: GLM, write: false, brief });
+  assert.deepEqual(
+    buildOpencodeArgv({ model: GLM, write: false, brief, variant: null }),
+    plain,
+  );
+  const withVariant = buildOpencodeArgv({
+    model: GLM,
+    write: false,
+    brief,
+    variant: "high",
+  });
+  assert.deepEqual(withVariant, [
+    "run",
+    "--standalone",
+    "--agent",
+    "worktree-read",
+    "-m",
+    GLM,
+    "--variant",
+    "high",
+    "--auto",
+    brief,
+  ]);
+});
+
+test("parseOffloadArgs: --variant accepts the five efforts and nothing else", () => {
+  assert.equal(parseArgs(argvOf()).args.variant, null);
+  for (const v of ["low", "medium", "high", "xhigh", "max"]) {
+    const r = parseArgs([...argvOf(), "--variant", v]);
+    assert.equal(r.ok, true, v);
+    assert.equal(r.args.variant, v);
+  }
+  for (const v of ["turbo", "default", "High", "high "]) {
+    assert.equal(parseArgs([...argvOf(), "--variant", v]).ok, false, v);
+  }
+  assert.equal(
+    parseArgs([...argvOf(), "--variant", "low", "--variant", "high"]).ok,
+    false,
+  );
+  assert.equal(parseArgs([...argvOf(), "--variant"]).ok, false);
+});
+
 test("buildChildEnv: allowlist only", () => {
   const parent = {
     PATH: "/bin",

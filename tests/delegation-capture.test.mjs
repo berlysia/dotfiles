@@ -11,12 +11,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { EXECUTORS } from "../home/dot_claude/scripts/reviewer-run.ts";
 import {
   AGENT_DEF_MODELS,
   agentsDirFrom,
   captureAgent,
   captureBash,
   captureAgentFromDefinition,
+  ENTRANCE_HARNESSES,
   parseAgentModel,
   readAgentModel,
 } from "../home/dot_local/share/delegation/capture.ts";
@@ -241,6 +243,11 @@ describe("captureBash: delegation offload", () => {
     ]);
     assert.equal(c.model, "zai-coding-plan/glm-5.3");
   });
+  it("--variant is recorded as the effort", () => {
+    assert.equal(captureBash(`${OFFLOAD} --variant xhigh`).effort, "xhigh");
+    assert.equal(captureBash(`${OFFLOAD} --variant turbo`).effort, "unknown");
+    assert.equal(captureBash(OFFLOAD).effort, "unknown");
+  });
   it("a private-ok launch is captured like an external-ok one", () => {
     const c = captureBash(
       "delegation offload --exposure private-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
@@ -279,5 +286,14 @@ describe("captureBash: delegation offload", () => {
       const targets = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
       for (const t of targets) assert.equal(t.includes("offload"), false, t);
     }
+  });
+});
+
+describe("reviewer entrance table", () => {
+  it("capture's executor-to-harness mapping equals the entrance's table", () => {
+    assert.deepEqual(
+      ENTRANCE_HARNESSES,
+      Object.fromEntries(EXECUTORS.map((row) => [row.executor, row.harness])),
+    );
   });
 });
