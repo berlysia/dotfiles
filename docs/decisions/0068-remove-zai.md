@@ -1,5 +1,7 @@
 # ADR-0068: 解約した z.ai を ai-usage・delegation と周辺から消す
 
+z.ai を解約したので、ai-usage の provider、delegation の委譲先と窓、起動コマンド、鍵、opencode 隔離の通信許可から zai を消し、互換の層は作らない。保存済みの認証が残るとすべての opencode の委譲が止まるので、配置の直後に logout する。ほかの端末の後始末と、opencode.jsonc のコメントの修正はこの決定に含めない。
+
 ## Status
 
 accepted (2026-11-04)
@@ -24,6 +26,8 @@ usage-line の Mod からは、先に PR #571 で zai を消した。
 - テスト用の opencode 隔離の通信許可
 
 周辺の 3 つ（`claude-zai`、`ZAI_API_KEY`、通信許可）を消すかを尋ねると、利用者は「全部消す」を選んだ。
+
+新規にした理由: 解約は、z.ai の枠が使えるという前提を覆す。この前提に立つのは ADR-0056、ADR-0061、ADR-0065、ADR-0066、ADR-0067 である。消す範囲はこれらにまたがり、どの ADR も扱っていない認証と鍵の後始末を含む。
 
 消す前に、次のことを確かめた。
 
@@ -61,6 +65,12 @@ usage-line の Mod からは、先に PR #571 で zai を消した。
 - **K9: opencode.jsonc は変えない。**
   zai の記述はコメントの 1 行だけで、直すと hash が変わり、検証をやり直すまで opencode の委譲が止まる。
   検証のやり直しは時間がかかり外部へ送信するので、次に検証をやり直すときに直す。
+
+### 決定しないこと
+
+- ほかの端末の後始末。その端末で `docs/plans/zai-removal-other-machines.md` の手順を行う。
+- opencode.jsonc のコメントの修正。次に opencode の検証をやり直すときに直す。
+- 1Password に保存した z.ai の項目そのものの削除。
 
 ## 却下した代替案
 
