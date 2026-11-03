@@ -40,6 +40,10 @@ import {
   parseOffloadArgs,
   parseVerifiedRecord,
   readDeny,
+  recordBaseDiff,
+  removeRow,
+  upsertRow,
+  usableRows,
   sameFileIdentity,
   secretFilePatterns,
   verifyAuthProviders,
@@ -297,7 +301,6 @@ function inputs(over = {}) {
 }
 const okFile = (providers) => ({ kind: "ok", providers });
 const okDb = (ids) => ({ kind: "ok", ids });
-const rec = (authProviders) => ({ authProviders });
 const joined = (r) => [r.reason, ...r.recovery].join("\n");
 
 test("sameFileIdentity: dev and ino must both match", () => {
@@ -306,24 +309,24 @@ test("sameFileIdentity: dev and ino must both match", () => {
   assert.equal(sameFileIdentity({ dev: 1, ino: 2 }, { dev: 2, ino: 2 }), false);
 });
 
-test("verifyAuthProviders: auth.json names against the record", () => {
-  const ok = (names, recorded) =>
+test("verifyAuthProviders: returns the stored names, refuses names outside the allowed set", () => {
+  const ok = (names) =>
     verifyAuthProviders(
       inputs({ authFile: okFile(names), authFiles: [F(AUTH)] }),
-      rec(recorded),
     );
-  assert.equal(ok(["zai-coding-plan"], ["zai-coding-plan"]).ok, true);
-  assert.equal(
-    ok(["sarashina", "zai-coding-plan"], ["sarashina", "zai-coding-plan"]).ok,
-    true,
-  );
-  const added = ok(["sarashina", "zai-coding-plan"], ["zai-coding-plan"]);
-  assert.equal(added.ok, false);
-  assert.match(joined(added), /opencode-containment\.mjs/);
-  const outside = ok(["zai-coding-plan", "anthropic"], ["zai-coding-plan"]);
+  assert.deepEqual(ok(["zai-coding-plan"]), {
+    ok: true,
+    providers: ["zai-coding-plan"],
+  });
+  // a provider joining the set is not a failure here: usableRows decides
+  assert.deepEqual(ok(["sarashina", "zai-coding-plan"]), {
+    ok: true,
+    providers: ["sarashina", "zai-coding-plan"],
+  });
+  const outside = ok(["zai-coding-plan", "anthropic"]);
   assert.equal(outside.ok, false);
   assert.match(joined(outside), /opencode-containment\.mjs/);
-  const forged = ok(["anthropic"], ["anthropic"]);
+  const forged = ok(["anthropic"]);
   assert.equal(forged.ok, false);
   assert.match(joined(forged), /recovery: opencode auth logout anthropic/);
 });
@@ -332,7 +335,6 @@ test("verifyAuthProviders: file modes, symlinks and owners", () => {
   const withFile = (f, extra = {}) =>
     verifyAuthProviders(
       inputs({ authFile: okFile([]), authFiles: [f], ...extra }),
-      rec([]),
     );
   for (const mode of [0o644, 0o640, 0o606]) {
     const r = withFile(F(AUTH, mode));
@@ -345,7 +347,6 @@ test("verifyAuthProviders: file modes, symlinks and owners", () => {
   }
   const db = verifyAuthProviders(
     inputs({ authFiles: [F(AUTH), F(DB, 0o644)] }),
-    rec([]),
   );
   assert.equal(db.ok, false);
   assert.match(joined(db), new RegExp(`chmod 600 ${DB}`));
@@ -356,13 +357,12 @@ test("verifyAuthProviders: file modes, symlinks and owners", () => {
   ]) {
     const r = verifyAuthProviders(
       inputs({ authFiles: [F(DB), F(DB + suffix, mode)] }),
-      rec([]),
     );
     assert.equal(r.ok, false, suffix);
     assert.match(joined(r), new RegExp(`chmod 600 ${DB + suffix}`));
   }
   assert.equal(
-    verifyAuthProviders(inputs({ authFiles: [F(AUTH), F(DB)] }), rec([])).ok,
+    verifyAuthProviders(inputs({ authFiles: [F(AUTH), F(DB)] })).ok,
     true,
   );
   assert.equal(withFile(F(AUTH, 0o600, { symlink: true })).ok, false);
@@ -373,7 +373,7 @@ test("verifyAuthProviders: file modes, symlinks and owners", () => {
 
 test("verifyAuthProviders: the credential directory", () => {
   const dirCase = (authDir, over = {}) =>
-    verifyAuthProviders(inputs({ authDir, ...over }), rec([]));
+    verifyAuthProviders(inputs({ authDir, ...over }));
   const d = (mode, extra = {}) => ({
     mode,
     ownedBySelf: true,
@@ -393,14 +393,10 @@ test("verifyAuthProviders: the credential directory", () => {
     dirCase({ mode: null, ownedBySelf: null, symlink: false }).ok,
     true,
   );
-  // No credential files at all.
+  // No credential files at all: nothing stored, so no row is usable.
+  assert.deepEqual(verifyAuthProviders(inputs()), { ok: true, providers: [] });
   assert.equal(
-    verifyAuthProviders(inputs(), rec(["zai-coding-plan"])).ok,
-    false,
-  );
-  assert.equal(
-    verifyAuthProviders(inputs({ authFile: { kind: "unreadable" } }), rec([]))
-      .ok,
+    verifyAuthProviders(inputs({ authFile: { kind: "unreadable" } })).ok,
     false,
   );
 });
@@ -409,75 +405,57 @@ test("verifyAuthProviders: opencode-go alongside the existing provider passes th
   const names = ["opencode-go", "zai-coding-plan"];
   const r = verifyAuthProviders(
     inputs({ authFile: okFile(names), authFiles: [F(AUTH)] }),
-    rec(names),
   );
   assert.equal(r.ok, true, JSON.stringify(r));
 });
 
 test("verifyAuthProviders: the table names are unioned with auth.json", () => {
-  const both = ["sarashina", "zai-coding-plan"];
   assert.equal(
     verifyAuthProviders(
       inputs({
         authFile: okFile(["zai-coding-plan"]),
         authDb: okDb(["sarashina"]),
       }),
-      rec(both),
     ).ok,
     true,
   );
   assert.equal(
     verifyAuthProviders(
       inputs({ authDb: okDb(["sarashina", "zai-coding-plan"]) }),
-      rec(both),
     ).ok,
     true,
   );
-  const added = verifyAuthProviders(
-    inputs({ authDb: okDb(["sarashina"]) }),
-    rec([]),
+  assert.deepEqual(
+    verifyAuthProviders(inputs({ authDb: okDb(["sarashina"]) })).providers,
+    ["sarashina"],
   );
-  assert.equal(added.ok, false);
-  assert.match(joined(added), /opencode-containment\.mjs/);
-  const outside = verifyAuthProviders(
-    inputs({ authDb: okDb(["anthropic"]) }),
-    rec([]),
-  );
+  const outside = verifyAuthProviders(inputs({ authDb: okDb(["anthropic"]) }));
   assert.equal(outside.ok, false);
   assert.match(joined(outside), /opencode auth logout anthropic/);
   const notProvider = verifyAuthProviders(
     inputs({ authDb: okDb(["mcp-github"]) }),
-    rec([]),
   );
   assert.equal(notProvider.ok, false);
   assert.match(joined(notProvider), /mcp-github/);
   assert.equal(
-    verifyAuthProviders(inputs({ authDb: { kind: "missing" } }), rec([])).ok,
+    verifyAuthProviders(inputs({ authDb: { kind: "missing" } })).ok,
     true,
   );
   const unopenable = verifyAuthProviders(
     inputs({ authDb: { kind: "unopenable" } }),
-    rec([]),
   );
-  const noTable = verifyAuthProviders(
-    inputs({ authDb: { kind: "no-table" } }),
-    rec([]),
-  );
+  const noTable = verifyAuthProviders(inputs({ authDb: { kind: "no-table" } }));
   assert.equal(unopenable.ok, false);
   assert.equal(noTable.ok, false);
   assert.match(unopenable.reason, /開けない/);
   assert.match(noTable.reason, /テーブルが無い/);
   assert.notEqual(unopenable.reason, noTable.reason);
-  assert.equal(
-    verifyAuthProviders(inputs({ authDb: okDb([]) }), rec([])).ok,
-    true,
-  );
+  assert.equal(verifyAuthProviders(inputs({ authDb: okDb([]) })).ok, true);
 });
 
 test("verifyAuthProviders: names shown in recovery lines are sanitized", () => {
   const hostile = verifyAuthProviders(
     inputs({ authDb: okDb(["bad\u001b[31m\nname;$(id)"]) }),
-    rec([]),
   );
   assert.equal(hostile.ok, false);
   const text = joined(hostile);
@@ -490,19 +468,12 @@ test("verifyAuthProviders: names shown in recovery lines are sanitized", () => {
   assert.doesNotMatch(text, /auth logout/);
   const fromFile = verifyAuthProviders(
     inputs({ authFile: okFile(["a$(id)"]) }),
-    rec([]),
   );
   assert.match(joined(fromFile), /\(表示できない名前\)/);
   assert.doesNotMatch(joined(fromFile), /\$\(/);
-  const plain = verifyAuthProviders(
-    inputs({ authDb: okDb(["mcp-github"]) }),
-    rec([]),
-  );
+  const plain = verifyAuthProviders(inputs({ authDb: okDb(["mcp-github"]) }));
   assert.match(joined(plain), /auth logout mcp-github/);
-  const long = verifyAuthProviders(
-    inputs({ authDb: okDb(["a".repeat(65)]) }),
-    rec([]),
-  );
+  const long = verifyAuthProviders(inputs({ authDb: okDb(["a".repeat(65)]) }));
   assert.match(joined(long), /\(表示できない名前\)/);
   assert.doesNotMatch(joined(long), /a{65}/);
 });
@@ -634,7 +605,7 @@ test("collectAuthInputs: auth.json keys only, secrets stay out", () => {
     assert.deepEqual(broken.authFile, { kind: "unreadable" });
     assert.equal(JSON.stringify(broken).includes(FIXTURE_KEY), false);
     assert.equal(out.includes(FIXTURE_KEY), false);
-    const verdict = verifyAuthProviders(broken, rec([]));
+    const verdict = verifyAuthProviders(broken);
     assert.equal(verdict.reason, "auth.json unreadable");
     assert.equal(joined(verdict).includes(FIXTURE_KEY), false);
   });
@@ -678,6 +649,7 @@ test("collectAuthInputs ignores XDG and credential env vars", () => {
 // ---- arguments --------------------------------------------------------------
 
 const GLM = "zai-coding-plan/glm-5.3";
+const GO_KIMI = "opencode-go/kimi-k2.7-code";
 const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const FREE_GLM = "opencode/glm-5.3-flash-free";
 const GO_MODELS = ["opencode-go/kimi-k2.7-code", "opencode-go/glm-5.3-flash"];
@@ -1139,15 +1111,13 @@ test("loadBrief and hashPlanFile: only regular files read from one fd", () => {
 const HEX = (c) => c.repeat(64);
 function goodRecord(over = {}) {
   return {
-    v: 1,
-    verifiedAt: "2026-10-29T00:00:00.000Z",
+    v: 2,
     realpath: "/opt/opencode/bin/opencode",
     executableSha256: HEX("a"),
     targets: [{ path: "/opt/opencode/real", sha256: HEX("b") }],
     version: "2.2.0",
     configSha256: HEX("c"),
-    authProviders: [],
-    models: [GLM],
+    rows: [{ model: GLM, verifiedAt: "2026-10-29T00:00:00.000Z" }],
     ...over,
   };
 }
@@ -1163,7 +1133,10 @@ function inputsFor(record, over = {}) {
     configSha256: record.configSha256,
     foundConfigPaths: [],
     record: parseRec(record),
-    ...inputs(),
+    ...inputs({
+      authFile: okFile(["zai-coding-plan"]),
+      authFiles: [F(AUTH)],
+    }),
     ...over,
   };
 }
@@ -1171,27 +1144,34 @@ function inputsFor(record, over = {}) {
 test("parseVerifiedRecord: malformed records are broken, v mismatch is its own state", () => {
   assert.equal(parseRec(goodRecord()).kind, "ok");
   assert.equal(parseRec({ ...goodRecord(), note: "extra" }).kind, "ok");
-  assert.deepEqual(parseRec(goodRecord({ v: 2 })), { kind: "version", v: 2 });
+  assert.deepEqual(parseRec(goodRecord({ v: 1 })), { kind: "version", v: 1 });
+  assert.deepEqual(parseRec(goodRecord({ v: 3 })), { kind: "version", v: 3 });
   const without = (key) => {
     const r = goodRecord();
     delete r[key];
     return r;
   };
   const bad = [
-    without("models"),
-    goodRecord({ models: [] }),
+    without("rows"),
+    goodRecord({ rows: [] }),
+    goodRecord({ rows: "a" }),
+    goodRecord({ rows: [{ model: GLM }] }),
+    goodRecord({ rows: [{ model: "", verifiedAt: "2026-10-29T00:00:00Z" }] }),
+    goodRecord({ rows: [{ model: GLM, verifiedAt: "x" }] }),
+    goodRecord({
+      rows: [
+        { model: GLM, verifiedAt: "2026-10-29T00:00:00Z" },
+        { model: GLM, verifiedAt: "2026-10-29T00:00:00Z" },
+      ],
+    }),
     goodRecord({ executableSha256: 12 }),
     goodRecord({ executableSha256: "a".repeat(63) }),
     goodRecord({ executableSha256: HEX("A") }),
     goodRecord({ realpath: "relative/opencode" }),
     goodRecord({ targets: [{ path: "/x" }] }),
     goodRecord({ targets: [{ path: "x", sha256: HEX("b") }] }),
-    goodRecord({ verifiedAt: "x" }),
     goodRecord({ version: "" }),
     goodRecord({ version: "  " }),
-    goodRecord({ authProviders: ["b", "a"] }),
-    goodRecord({ authProviders: ["a", "a"] }),
-    goodRecord({ authProviders: "a" }),
     goodRecord({ v: "1" }),
     [1, 2],
   ];
@@ -1213,10 +1193,11 @@ test("verifyOffload: each mismatch is refused, a full match passes", () => {
   assert.equal(missing.check, "verify");
   assert.match(missing.recovery.join("\n"), /opencode-containment\.mjs/);
 
-  const v2 = verifyOffload(
-    inputsFor(rec0, { record: { kind: "version", v: 2 } }),
+  const v1 = verifyOffload(
+    inputsFor(rec0, { record: parseRec(goodRecord({ v: 1 })) }),
   );
-  assert.match(v2.reason, /形式の版が違う記録（v=2）/);
+  assert.equal(v1.ok, false);
+  assert.match(v1.reason, /形式の版が違う記録（v=1）/);
 
   for (const state of [
     { realpath: "/elsewhere/opencode" },
@@ -1265,6 +1246,77 @@ test("verifyOffload: the credential comparison is part of it", () => {
   assert.match(r.recovery.join("\n"), /auth logout anthropic/);
 });
 
+test("verifyOffload: rows are judged per model against the stored providers", () => {
+  const row = (model) => ({ model, verifiedAt: "2026-10-29T00:00:00.000Z" });
+  const two = goodRecord({ rows: [row(GLM), row(GO_KIMI)] });
+  const withAuth = (providers) =>
+    inputsFor(two, {
+      authFile: okFile(providers),
+      authFiles: [F(AUTH)],
+    });
+  // both rows usable
+  assert.deepEqual(
+    verifyOffload(withAuth(["opencode-go", "zai-coding-plan"])),
+    {
+      ok: true,
+      models: [GLM, GO_KIMI],
+    },
+  );
+  // Go is not stored now: only the z.ai row stays usable
+  assert.deepEqual(verifyOffload(withAuth(["zai-coding-plan"])), {
+    ok: true,
+    models: [GLM],
+  });
+  // a provider joining the set voids nothing
+  assert.deepEqual(
+    verifyOffload(withAuth(["opencode-go", "sarashina", "zai-coding-plan"])),
+    { ok: true, models: [GLM, GO_KIMI] },
+  );
+  // no row has its provider stored: nothing usable
+  const none = verifyOffload(withAuth(["sarashina"]));
+  assert.equal(none.ok, false);
+  assert.equal(none.check, "verify");
+  // the base differs: every row is void
+  const moved = verifyOffload({
+    ...withAuth(["opencode-go", "zai-coding-plan"]),
+    configSha256: HEX("d"),
+  });
+  assert.equal(moved.ok, false);
+  // a free-tier model needs no stored credential
+  assert.deepEqual(usableRows([row(FREE_GLM)], []), [row(FREE_GLM)]);
+});
+
+test("row operations: upsert and remove keep the other rows", () => {
+  const base = parseRec(goodRecord()).record;
+  const t1 = new Date("2026-11-01T00:00:00.000Z");
+  const added = upsertRow(base, GO_KIMI, t1);
+  assert.deepEqual(
+    added.rows.map((r) => r.model),
+    [GLM, GO_KIMI],
+  );
+  const refreshed = upsertRow(added, GLM, t1);
+  assert.deepEqual(
+    refreshed.rows.map((r) => [r.model, r.verifiedAt]),
+    [
+      [GLM, t1.toISOString()],
+      [GO_KIMI, t1.toISOString()],
+    ],
+  );
+  assert.deepEqual(
+    removeRow(added, GO_KIMI).rows.map((r) => r.model),
+    [GLM],
+  );
+  assert.equal(removeRow(base, GLM), null);
+  assert.deepEqual(recordBaseDiff(base, { ...base, version: "9" }), [
+    "version",
+  ]);
+  assert.deepEqual(
+    recordBaseDiff(base, { ...base, targets: [], configSha256: HEX("d") }),
+    ["configSha256", "targets"],
+  );
+  assert.deepEqual(recordBaseDiff(base, { ...base }), []);
+});
+
 test("buildVerifiedRecord output passes verifyOffload and parses back", () => {
   const rec0 = goodRecord();
   const base = inputsFor(rec0, {
@@ -1278,7 +1330,11 @@ test("buildVerifiedRecord output passes verifyOffload and parses back", () => {
     targets: rec0.targets,
     now: new Date("2026-10-29T00:00:00Z"),
   });
-  assert.deepEqual(built.authProviders, ["sarashina", "zai-coding-plan"]);
+  assert.equal(built.v, 2);
+  assert.deepEqual(
+    built.rows.map((r) => r.model),
+    [GLM],
+  );
   assert.equal(built.version, "2.2.0");
   const reparsed = parseRec(built);
   assert.equal(reparsed.kind, "ok");
@@ -1321,6 +1377,12 @@ test("collectOffloadInputs and verifyOffload against a fake opencode", () => {
     });
     mkdirSync(offloadDirPath(env), { recursive: true, mode: 0o700 });
     writeFileSync(offloadRecordPath(env), JSON.stringify(record));
+    const authDir = join(root, ".local", "share", "opencode");
+    writeFileSync(
+      join(authDir, "auth.json"),
+      JSON.stringify({ "zai-coding-plan": { key: "fixture" } }),
+      { mode: 0o600 },
+    );
     assert.deepEqual(verifyOffload(collectOffloadInputs(env)), {
       ok: true,
       models: [GLM],
@@ -1627,6 +1689,15 @@ process.exit(0);
       now: new Date("2026-10-30T00:00:00.000Z"),
     });
     offloadModule.writeVerifiedRecord(w.env, record);
+    // Rows are usable only while their provider is stored.
+    const stored = Object.fromEntries(
+      models
+        .map((m) => m.split("/")[0])
+        .map((provider) => [provider, { key: "fixture" }]),
+    );
+    writeFileSync(join(w.authDir, "auth.json"), JSON.stringify(stored), {
+      mode: 0o600,
+    });
     return record;
   };
   w.run = async ({
@@ -2377,7 +2448,12 @@ test("package.json: the @opencode-ai/plugin spec is an allowlist of shapes", () 
 
 // ---- writing and deleting the record ------------------------------------------------
 
-const { writeVerifiedRecord, deleteVerifiedRecord } = offloadModule;
+const {
+  writeVerifiedRecord,
+  deleteVerifiedRecord,
+  upsertVerifiedRow,
+  removeVerifiedRow,
+} = offloadModule;
 
 test("writeVerifiedRecord: reads back, unknown fields stay, mode 0600, no temp file", () => {
   withHome(({ root }) => {
@@ -2386,7 +2462,10 @@ test("writeVerifiedRecord: reads back, unknown fields stay, mode 0600, no temp f
     writeVerifiedRecord(env, record);
     const state = parseVerifiedRecord(readFileSync(offloadRecordPath(env)));
     assert.equal(state.kind, "ok");
-    assert.deepEqual(state.record.models, [GLM]);
+    assert.deepEqual(
+      state.record.rows.map((r) => r.model),
+      [GLM],
+    );
     assert.deepEqual(readdirSync(offloadDirPath(env)), ["verified.json"]);
     assert.equal(statSync(offloadRecordPath(env)).mode & 0o777, 0o600);
     // an unknown field does not stop verifyOffload
@@ -2401,6 +2480,39 @@ test("writeVerifiedRecord: reads back, unknown fields stay, mode 0600, no temp f
       parseVerifiedRecord(readFileSync(offloadRecordPath(env))).record.version,
       "9.9.9",
     );
+  });
+});
+
+test("upsertVerifiedRow and removeVerifiedRow: rows come and go, the base decides", () => {
+  withHome(({ root }) => {
+    const env = { HOME: root };
+    const read = () =>
+      parseVerifiedRecord(readFileSync(offloadRecordPath(env)));
+    const models = () => read().record.rows.map((r) => r.model);
+    const { rows: _rows, v: _v, ...base } = goodRecord();
+    const now = new Date("2026-11-01T00:00:00.000Z");
+    // no record yet: the first row creates it
+    upsertVerifiedRow(env, base, GLM, now);
+    assert.deepEqual(models(), [GLM]);
+    // a second model is added, the first stays
+    upsertVerifiedRow(env, base, GO_KIMI, now);
+    assert.deepEqual(models(), [GLM, GO_KIMI]);
+    assert.deepEqual(readdirSync(offloadDirPath(env)), ["verified.json"]);
+    // removing one row leaves the other
+    assert.equal(removeVerifiedRow(env, GLM), true);
+    assert.deepEqual(models(), [GO_KIMI]);
+    assert.equal(removeVerifiedRow(env, GLM), false);
+    // another base replaces the record: old rows are void under it
+    upsertVerifiedRow(env, { ...base, configSha256: HEX("d") }, GLM, now);
+    assert.deepEqual(models(), [GLM]);
+    assert.equal(read().record.configSha256, HEX("d"));
+    // the last row removed removes the file
+    assert.equal(removeVerifiedRow(env, GLM), true);
+    assert.equal(existsSync(offloadRecordPath(env)), false);
+    // a record that cannot be read is left alone
+    writeFileSync(offloadRecordPath(env), "{not json", { mode: 0o600 });
+    assert.equal(removeVerifiedRow(env, GLM), false);
+    assert.equal(readFileSync(offloadRecordPath(env), "utf8"), "{not json");
   });
 });
 
@@ -2419,7 +2531,7 @@ test("writeVerifiedRecord: creates the missing data dirs from the top", () => {
 test("writeVerifiedRecord: a broken record throws and leaves nothing", () => {
   withHome(({ root }) => {
     const env = { HOME: root };
-    assert.throws(() => writeVerifiedRecord(env, goodRecord({ models: [] })));
+    assert.throws(() => writeVerifiedRecord(env, goodRecord({ rows: [] })));
     assert.throws(() => writeVerifiedRecord(env, "nope"));
     assert.throws(() => statSync(offloadDirPath(env)));
   });

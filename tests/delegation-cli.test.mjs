@@ -144,6 +144,16 @@ function seedVerifiedOpencode(sb, models) {
     now: new Date("2026-10-29T00:00:00.000Z"),
   });
   writeVerifiedRecord(sb.env, record);
+  // A row is usable only while its provider has a stored credential.
+  writeFileSync(
+    join(authDir, "auth.json"),
+    JSON.stringify(
+      Object.fromEntries(
+        models.map((m) => [m.split("/")[0], { key: "fixture" }]),
+      ),
+    ),
+    { mode: 0o600 },
+  );
 }
 
 const agent = (extra = {}) => ({

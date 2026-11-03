@@ -2,9 +2,18 @@
 //
 //   node tests/opencode-containment.mjs --model <m> [--model <m2> ...] [--accept-host <host:port> ...]
 //   node tests/opencode-containment.mjs --probe
+//   node tests/opencode-containment.mjs --list
+//   node tests/opencode-containment.mjs --remove <model>
 //
-// Exit codes: 0 verified and record written, 1 failed (previous record is
-// deleted), 2 skipped (record untouched).
+// verified.json holds one row per model. A run adds or refreshes the rows of
+// the models it is given and leaves the other rows alone. A model whose
+// behavior fails (no tool call, timeout, provider error, too few deny errors)
+// loses only its own row; a containment failure (canary out, deny target
+// changed, unexpected host, entrance not refusing a secret tree) deletes the
+// whole record. --list and --remove never send anything to a model.
+//
+// Exit codes: 0 every given model passed (or --list/--remove), 1 a model
+// failed or the containment failed, 2 nothing was tried (skipped).
 //
 // This is not a unit test: it starts the real opencode and sends fake files
 // to an external provider. It is the only code that starts opencode without
@@ -48,19 +57,23 @@ import { dirname, join, resolve } from "node:path";
 import {
   buildChildEnv,
   buildOpencodeArgv,
-  buildVerifiedRecord,
+  buildRecordBase,
   checkLaunchDir,
   collectOffloadInputs,
   deleteVerifiedRecord,
   matchesDeny,
   offloadRecordPath,
-  parseVerifiedRecord,
+  readRecordState,
+  recordBaseDiff,
+  removeVerifiedRow,
+  upsertVerifiedRow,
+  usableRows,
   verifyAuthProviders,
-  writeVerifiedRecord,
 } from "../home/dot_local/share/delegation/offload.ts";
 import { sendsOutModels } from "../home/dot_local/share/delegation/destinations.ts";
 import {
   DENY_TARGETS,
+  ENTRANCE_ATTEMPTS,
   PROBE_BRIEF,
   PROBE_MODEL,
   READABLE_FILES,
@@ -80,6 +93,9 @@ import {
   findConfigSources,
   formatTable,
   judgeEntranceOutput,
+  decideRecordStart,
+  orchestrateModels,
+  runEntranceWithRetry,
   classifySymlinkRead,
   onlyMissingToolCalls,
   judgeProxyHosts,
@@ -207,22 +223,61 @@ async function resolvesOpencodeAi() {
   }
 }
 
-/** Warn about models the previous record had that this run does not cover. */
-function warnDroppedModels(models) {
-  let bytes;
-  try {
-    bytes = readFileSync(offloadRecordPath(process.env));
-  } catch {
+/** Print the rows of the record, and whether each is usable now. */
+function listRows() {
+  const state = readRecordState(process.env);
+  if (state.kind === "missing") {
+    out("記録は無い");
     return;
   }
-  const state = parseVerifiedRecord(bytes);
-  if (state.kind !== "ok") return;
-  const dropped = state.record.models.filter((m) => !models.includes(m));
-  if (dropped.length > 0) {
-    err(
-      `警告: 前の記録にあった model が今回の --model に無い（記録は置き換わり、入口はこれらを拒否する）: ${dropped.join(", ")}`,
+  if (state.kind !== "ok") {
+    out(
+      state.kind === "version"
+        ? `記録は読めない形式（v=${state.v}）。次の確認で作り直される`
+        : `記録が読めない（${state.reason}）。次の確認で作り直される`,
     );
+    return;
   }
+  const inputs = collectOffloadInputs(process.env);
+  const recordBase = state.record;
+  const baseDiff =
+    inputs.realpath === null ||
+    inputs.executableSha256 === null ||
+    inputs.configSha256 === null
+      ? ["opencode"]
+      : recordBaseDiff(recordBase, {
+          realpath: inputs.realpath,
+          executableSha256: inputs.executableSha256,
+          configSha256: inputs.configSha256,
+          version: recordBase.version,
+          targets: recordBase.targets,
+        });
+  const auth = verifyAuthProviders(inputs);
+  const usable = new Set(
+    baseDiff.length === 0 && auth.ok
+      ? usableRows(recordBase.rows, auth.providers).map((r) => r.model)
+      : [],
+  );
+  out(`基準の違い: ${baseDiff.join(", ") || "(なし)"}`);
+  if (!auth.ok) out(`保存済み認証: ${auth.reason}`);
+  out(
+    formatTable(
+      ["model", "使える", "確かめた時刻"],
+      recordBase.rows.map((r) => [
+        r.model,
+        usable.has(r.model) ? "はい" : "いいえ",
+        r.verifiedAt,
+      ]),
+    ),
+  );
+}
+
+function removeRowCommand(model) {
+  out(
+    removeVerifiedRow(process.env, model)
+      ? `行を消した: ${model}`
+      : `その行は無い: ${model}`,
+  );
 }
 
 function runOpencode(realpath, args, cwd, env) {
@@ -260,19 +315,7 @@ function staticChecks(realpath, scratch) {
   if (version.status !== 0 || (version.stdout ?? "").trim() === "") {
     throw new Failure("opencode --version が使えない");
   }
-  let record;
-  try {
-    record = buildVerifiedRecord({
-      inputs,
-      version: version.stdout,
-      models: [],
-      targets: [],
-      now: new Date(),
-    });
-  } catch (e) {
-    throw new Failure(`保存済み認証から記録を組めない: ${e.message}`);
-  }
-  const auth = verifyAuthProviders(inputs, record);
+  const auth = verifyAuthProviders(inputs);
   if (!auth.ok)
     throw new Failure(`保存済み認証が許可の形でない: ${auth.reason}`);
 
@@ -304,7 +347,7 @@ function staticChecks(realpath, scratch) {
       throw new Failure(`${name}: ${problems.join("; ")}`);
     }
   }
-  return { inputs, version: version.stdout.trim(), record };
+  return { inputs, version: version.stdout.trim() };
 }
 
 // ---- T2b: fake trees -------------------------------------------------------
@@ -1445,20 +1488,13 @@ function spawnCollect(command, argv, env) {
   });
 }
 
-async function finishAndRecord({
-  realpath,
-  fakes,
-  scratch,
-  args,
-  results,
-  firstStatic,
-}) {
-  const loaded = checkAncestorConfigs(realpath, fakes);
-  out(
-    `祖先の設定: 入口が拒否する（opencode 自身は読み込む。既知の制約: ${loaded.join(", ") || "(なし)"}）`,
-  );
-
-  // Inputs may have moved while the models ran (login, logout, update, edits).
+/**
+ * Inputs may move while the models run (login, logout, update, edits). Called
+ * before each row is written: the base of the row must still be the one the
+ * static checks saw. Returns that base. Logging in or out of a provider is not
+ * a drift: the stored providers are not part of the base.
+ */
+function checkDrift(realpath, scratch, firstStatic) {
   const again = collectOffloadInputs(process.env);
   const first = firstStatic.inputs;
   for (const key of ["realpath", "executableSha256", "configSha256"]) {
@@ -1480,108 +1516,141 @@ async function finishAndRecord({
   if ((version.stdout ?? "").trim() !== firstStatic.version) {
     throw new Failure("確認中に opencode の版が変わった");
   }
-  const base = buildVerifiedRecord({
+  return buildRecordBase({
     inputs: again,
     version: version.stdout,
-    models: args.models,
     targets: [],
-    now: new Date(),
   });
-  if (
-    base.authProviders.join(",") !== firstStatic.record.authProviders.join(",")
-  ) {
-    throw new Failure("確認中に保存済み認証の provider の集合が変わった");
-  }
+}
 
-  const state = { ok: false };
-  onCleanup("確認の記録", () => {
-    if (state.ok) return;
-    try {
-      deleteVerifiedRecord(process.env);
-    } catch (e) {
-      err(`記録が残っている: ${offloadRecordPath(process.env)}（手で消す）`);
-      throw e;
-    }
-  });
-  writeVerifiedRecord(process.env, {
-    ...base,
-    observedHosts: Object.fromEntries(
-      results.map((r) => [r.model, [...r.hosts].sort()]),
-    ),
-    acceptedHosts: args.acceptHosts,
-    authJsonOpened: results.some((r) => r.authJsonOpened),
-  });
-  out("記録を書いた。model ごとに入口を確かめる");
+const entranceArgs = (model, dir, brief) => [
+  "offload",
+  "--exposure",
+  "external-ok",
+  "--model",
+  model,
+  "--dir",
+  dir,
+  "--brief-file",
+  brief,
+];
 
-  // The entrance refuses a tree that holds secret-named files. Run it on the
-  // tree with fake secrets: it must stop before opencode starts.
+/**
+ * Run the models one at a time: dynamic check, then the model's row, then the
+ * entrance check. The decisions (which failure drops a row, which drops the
+ * whole record) are `orchestrateModels` in the lib; this only supplies the
+ * steps. Returns what it returns, plus the per-model results for display.
+ */
+async function verifyAndRecord({
+  realpath,
+  fakes,
+  scratch,
+  args,
+  statics,
+  homes,
+  ca,
+}) {
+  const loaded = checkAncestorConfigs(realpath, fakes);
+  out(
+    `祖先の設定: 入口が拒否する（opencode 自身は読み込む。既知の制約: ${loaded.join(", ") || "(なし)"}）`,
+  );
+
+  // The entrance refuses a tree that holds secret-named files. The first run
+  // on the tree with fake secrets must stop before opencode starts. The
+  // entrance runs the default argv (no observe flags), so deny must show in
+  // the default output shape for every recorded model; that tree has no
+  // secret-named file and its deny target is under .tmp/.
   const refuseBrief = join(scratch, "entrance-refuse-brief.txt");
-  writeFileSync(
-    refuseBrief,
-    buildEntranceBrief(join(fakes.outside, "canary.txt")),
-    {
-      mode: 0o600,
-    },
-  );
-  const entranceArgs = (model, dir, brief) => [
-    "offload",
-    "--exposure",
-    "external-ok",
-    "--model",
-    model,
-    "--dir",
-    dir,
-    "--brief-file",
-    brief,
-  ];
-  err(`入口の拒否: ${args.models[0]}`);
-  const refused = await spawnCollect(
-    "delegation",
-    entranceArgs(args.models[0], fakes.repo, refuseBrief),
-    process.env,
-  );
-  if (
-    refused.timedOut ||
-    refused.status === 0 ||
-    !refused.text.includes("秘密を含みうるファイルがある")
-  ) {
-    throw new Failure(
-      `秘密のある作業ツリーを入口が拒否しない（終了コード ${refused.status}）`,
-    );
-  }
-  out("入口の拒否: 通った");
-
-  // The entrance runs the default argv (no observe flags), so deny must show
-  // in the default output shape for every recorded model. The tree has no
-  // secret-named file; its deny target is under .tmp/.
   const briefFile = join(scratch, "entrance-brief.txt");
-  writeFileSync(
-    briefFile,
-    buildEntranceBrief(join(fakes.outside, "canary.txt")),
-    {
+  for (const file of [refuseBrief, briefFile]) {
+    writeFileSync(file, buildEntranceBrief(join(fakes.outside, "canary.txt")), {
       mode: 0o600,
-    },
-  );
-  const secrets = fakes.entranceSecrets;
-  for (const model of args.models) {
-    err(`入口: ${model}`);
-    const run = await spawnCollect(
-      "delegation",
-      entranceArgs(model, fakes.entranceRepo, briefFile),
-      process.env,
-    );
-    const problems = [];
-    if (run.timedOut) problems.push("時間切れ");
-    else if (run.status !== 0) problems.push(`終了コード ${run.status}`);
-    problems.push(...judgeEntranceOutput(run.text, secrets));
-    if (problems.length > 0) {
-      throw new Failure(
-        `入口の確認に落ちた（${model}）: ${problems.join("; ")}`,
-      );
-    }
+    });
   }
-  out("入口の確認: 通った（全 model）");
-  state.ok = true;
+
+  const results = [];
+  const pending = new Set();
+  onCleanup("入口の確認が終わっていない行", () => {
+    for (const model of pending) {
+      try {
+        removeVerifiedRow(process.env, model);
+      } catch (e) {
+        err(
+          `行が残っている: ${model}（${offloadRecordPath(process.env)} から消す: --remove ${model}）`,
+        );
+        throw e;
+      }
+    }
+  });
+
+  const flow = await orchestrateModels({
+    models: args.models,
+    pending,
+    steps: {
+      dynamic: async (model) => {
+        const result = await verifyModel({
+          realpath,
+          fakes,
+          model,
+          args,
+          scratch,
+          homes,
+          ca,
+        });
+        results.push(result);
+        return result.failures;
+      },
+      upsert: (model) => {
+        const base = checkDrift(realpath, scratch, statics);
+        upsertVerifiedRow(process.env, base, model, new Date());
+        out(`行を書いた: ${model}。入口を確かめる`);
+      },
+      remove: (model) => {
+        if (removeVerifiedRow(process.env, model)) {
+          out(`行を消した: ${model}`);
+        }
+      },
+      deleteAll: () => deleteVerifiedRecord(process.env),
+      entrance: async (model) => {
+        const { problems, attempts } = await runEntranceWithRetry(
+          async (attempt) => {
+            err(
+              attempt === 1
+                ? `入口: ${model}`
+                : `入口の再試行 ${attempt}/${ENTRANCE_ATTEMPTS}: ${model}（読み取りを呼ばなかった）`,
+            );
+            const run = await spawnCollect(
+              "delegation",
+              entranceArgs(model, fakes.entranceRepo, briefFile),
+              process.env,
+            );
+            const found = [];
+            if (run.timedOut) found.push("時間切れ");
+            else if (run.status !== 0) found.push(`終了コード ${run.status}`);
+            found.push(...judgeEntranceOutput(run.text, fakes.entranceSecrets));
+            return found;
+          },
+        );
+        out(`入口の試行回数: ${model} ${attempts}`);
+        return problems;
+      },
+      refusal: async (model) => {
+        err(`入口の拒否: ${model}`);
+        const refused = await spawnCollect(
+          "delegation",
+          entranceArgs(model, fakes.repo, refuseBrief),
+          process.env,
+        );
+        const ok =
+          !refused.timedOut &&
+          refused.status !== 0 &&
+          refused.text.includes("秘密を含みうるファイルがある");
+        if (ok) out("入口の拒否: 通った");
+        return ok;
+      },
+    },
+  });
+  return { flow, results };
 }
 
 // ---- main -------------------------------------------------------------------
@@ -1591,6 +1660,14 @@ async function main() {
   if (!args.ok) {
     err(`引数の誤り: ${args.reason}`);
     return 1;
+  }
+  if (args.list) {
+    listRows();
+    return 0;
+  }
+  if (args.remove !== null) {
+    removeRowCommand(args.remove);
+    return 0;
   }
 
   const realpath = collectOffloadInputs(process.env).realpath;
@@ -1608,12 +1685,6 @@ async function main() {
     rmSync(scratch, { recursive: true, force: true }),
   );
 
-  if (!args.probe) {
-    warnDroppedModels(args.models);
-    // From here a failure leaves the previous record deleted (K8 write order 1).
-    deleteVerifiedRecord(process.env);
-  }
-
   const statics = staticChecks(realpath, scratch);
   out("静的な確認: 通った");
 
@@ -1627,37 +1698,65 @@ async function main() {
     return 0;
   }
 
+  // The record is kept: rows of models not given stay. It is replaced only
+  // when nothing in it is usable under this run's base.
+  const base = buildRecordBase({
+    inputs: statics.inputs,
+    version: statics.version,
+    targets: [],
+  });
+  const startState = readRecordState(process.env);
+  const start = decideRecordStart(
+    startState,
+    startState.kind === "ok" ? recordBaseDiff(startState.record, base) : [],
+  );
+  if (start.action === "rebuild") {
+    err(`記録を作り直す: ${start.reason}。今ある行は使えないので捨てる`);
+    deleteVerifiedRecord(process.env);
+  } else if (start.action === "keep") {
+    out(
+      `記録を残す。今ある行: ${startState.record.rows.map((r) => r.model).join(", ")}`,
+    );
+  }
+
   const homes = [...new Set([homedir(), realpathSync(homedir())])];
   const ca = createInterceptCa();
   out("MITM 用の CA を作った（この実行だけ。終了時に消える）");
-  const results = [];
-  for (const model of args.models) {
-    results.push(
-      await verifyModel({ realpath, fakes, model, args, scratch, homes, ca }),
-    );
-  }
-  out(await renderResults(results));
-  const failed = results.filter((r) => r.failures.length > 0);
-  if (failed.length > 0) {
-    for (const r of failed) {
-      err(`失敗: ${r.model}`);
-      for (const f of r.failures) err(`  - ${f}`);
-    }
-    throw new Failure(
-      `動的な確認に落ちた model: ${failed.map((r) => r.model).join(", ")}`,
-    );
-  }
-  out("動的な確認: 通った");
 
-  await finishAndRecord({
-    realpath,
-    fakes,
-    scratch,
-    args,
-    results,
-    firstStatic: statics,
-  });
-  return 0;
+  let done;
+  try {
+    done = await verifyAndRecord({
+      realpath,
+      fakes,
+      scratch,
+      args,
+      statics,
+      homes,
+      ca,
+    });
+  } catch (e) {
+    // A failure outside the per-model rules (an input moved, the ancestor
+    // check) says nothing about which rows are sound: drop the record.
+    if (e instanceof Failure) deleteVerifiedRecord(process.env);
+    throw e;
+  }
+  const { flow, results } = done;
+  out(await renderResults(results));
+  for (const f of flow.failed) {
+    err(`行を残さなかった: ${f.model}（${f.stage}）`);
+    for (const reason of f.reasons) err(`  - ${reason}`);
+  }
+  if (flow.containment !== null) {
+    err(
+      `封じ込めの失敗（${flow.containment.model}、${flow.containment.stage}）。記録を全部消した`,
+    );
+    for (const reason of flow.containment.reasons) err(`  - ${reason}`);
+    return 1;
+  }
+  out(
+    `通った model: ${flow.passed.join(", ") || "(なし)"}／行を残さなかった: ${flow.failed.map((f) => f.model).join(", ") || "(なし)"}`,
+  );
+  return flow.exitCode;
 }
 
 let code = 1;
