@@ -14,8 +14,23 @@ import {
   createPathExists,
   isPathCheckTarget,
   checkExceptionSet,
+  adrNumberOf,
+  isNewFormatTarget,
+  violationKey,
+  linesOutsideFences,
+  checkDuplicateNumbers,
+  checkStatusLine,
+  checkSummaryParagraph,
+  checkBodyLength,
+  checkNewReason,
+  checkUndecidedSection,
+  checkAmendmentEntries,
+  checkSupersededTargets,
+  parseRuleIds,
+  parseEnforcementTable,
 } from "../support/doc-structure-checks.ts";
 import { fileURLToPath } from "node:url";
+import * as docStructureChecks from "../support/doc-structure-checks.ts";
 
 // Structural checks for the docs in this repo (spec K9):
 //   (a) ADR headings are the fixed set, and Status / Context / Decision exist
@@ -23,6 +38,10 @@ import { fileURLToPath } from "node:url";
 //   (c) nothing points into an ADR by line number
 //   (d) repo-relative paths written in backticks exist in the tracked tree
 //   (e) ADRs do not point into source files by line number
+//   (f)-(m) ADR structure (plan-2): duplicate numbers, Status line, summary
+//       paragraph, body length, new-ADR reason, undecided section, amendment
+//       entry length, superseded targets
+//   rule IDs <-> the enforcement table in record-migration.md
 //
 // Each check is a pure function (path + text -> violations). Reading files and
 // `git ls-files` stay at the edge so the checks can be unit-tested in memory.
@@ -45,6 +64,46 @@ const ADR_HEADING_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
 const ADR_SESSION_PATH_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
 const ADR_MISSING_PATH_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
 const ADR_SOURCE_LINE_REF_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
+
+// ADRs numbered at or above this follow the structure rules (f)-(m) that need a
+// new-format ADR. Older ADRs are only subject to the checks that hold for them.
+const NEW_FORMAT_THRESHOLD = 68;
+
+// (f): keys are `violationKey` of checkDuplicateNumbers (the file names sharing
+// a number, comma-joined). Known duplicates from parallel work; the set only
+// shrinks. A third file with the same number changes the key and fails.
+const ADR_DUPLICATE_NUMBER_EXCEPTIONS: ReadonlySet<string> = new Set([
+  "0018-agent-vm-orbstack.md,0018-workflow-gate-no-in-project-scratch-exemption.md",
+  "0032-agent-learnings-store.md,0032-plan-granularity-proportional-verification.md",
+  "0046-delivery-policy-ledger.md,0046-skill-requires-gate.md",
+  "0050-formal-check-skill.md,0050-word-lists-in-japanese-check.md",
+  "0055-delegation-ledger.md,0055-retire-insight-digest.md",
+  "0061-delegation-exposure.md,0061-jit-delivery-for-moved-rules.md",
+]);
+
+// (l): keys are `<file name>#<violationKey>`. An entry already over the limit
+// is allowed until it is shortened; an entry that grows further is not
+// detected (known limit).
+const ADR_AMENDMENT_LENGTH_EXCEPTIONS: ReadonlySet<string> = new Set([
+  "0006-document-workflow-two-layer.md#Amendment (2026-10-06): plan-N の承認を委任できる",
+  "0020-boundary-deny-rephrase.md#F3b: データとしてだけ使う heredoc の本文を判定から外す（2026-10-02）",
+  "0020-boundary-deny-rephrase.md#綴りの deny に何に当たったかを出し、案内を分ける（2026-10-06）",
+  "0020-boundary-deny-rephrase.md#deny-node-modules は ask を返さない（2026-10-10）",
+  "0020-boundary-deny-rephrase.md#自動承認の hook を止めて auto mode を観察する（2026-10-10）",
+  "0020-boundary-deny-rephrase.md#deny して別の方法に誘導する候補は足さない（2026-10-10）",
+  "0023-workflow-identity.md#改訂（2026-10-03）: 予約したプロンプトの承認（課題 J）",
+  "0023-workflow-identity.md#改訂（2026-10-03）: AskUserQuestion による承認の経路",
+  "0023-workflow-identity.md#改訂（2026-10-23）: 承認の質問に作業の識別と文書の題を載せる",
+  "0033-claude-worktrees-under-git-dir.md#2026-10-31: hook の経路でも依存を準備する",
+  "0039-actions-lint-jactionlint.md#2026-10-21: install-chezmoi の `unverified-download` を直した",
+  "0041-usage-line-mod.md#(見出し無し)",
+  "0046-delivery-policy-ledger.md#2026-10-25: Bot が付けた commit status を必須の context として数える",
+  "0046-delivery-policy-ledger.md#2026-10-29: merge は背景の 1 回の呼び出しで check の完了まで待つ",
+  "0046-delivery-policy-ledger.md#2026-10-31: 保護パスの PR は CI の後に権限プロンプトで merge する",
+  "0046-delivery-policy-ledger.md#2026-11-01: 範囲に `push` と `direct` を足し、PR なしの着地は `land` が判定する",
+  "0048-japanese-check-keep-markers.md#2026-10-25: dotfiles の注記を shiori の台帳で追い、CI で台帳と比べる",
+  "0056-codex-delegation-destinations.md#Sarashina を委譲先に加える (2026-10-29)",
+]);
 
 function listTrackedFiles(): string[] {
   const output = execFileSync("git", ["ls-files", "-z"], {
@@ -155,5 +214,201 @@ test("(d) docs other than ADRs reference only existing paths (no exceptions)", (
 test("(e) ADRs do not reference source files by line number (exceptions must shrink)", () => {
   assertAdrExceptions(ADR_SOURCE_LINE_REF_EXCEPTIONS, (_path, text) =>
     checkSourceLineRefs(text),
+  );
+});
+
+// ---------------------------------------------------------------------------
+// ADR structure (plan-2 T2): (f)(l)(m) on every ADR, (g)(h)(i)(j)(k) on ADRs
+// numbered at or above NEW_FORMAT_THRESHOLD
+// ---------------------------------------------------------------------------
+
+const adrNumbers: ReadonlySet<number> = new Set(
+  [...adrNames].flatMap((name) => {
+    const number = adrNumberOf(name);
+    return number === undefined ? [] : [number];
+  }),
+);
+
+function readAdrTexts(): Array<{ name: string; text: string }> {
+  const texts: Array<{ name: string; text: string }> = [];
+  for (const path of adrPaths) {
+    const text = readTrackedText(path);
+    if (text !== undefined) texts.push({ name: posix.basename(path), text });
+  }
+  return texts;
+}
+
+function assertNewFormat(
+  check: (text: string, number: number) => string[],
+): void {
+  const hits: string[] = [];
+  for (const { name, text } of readAdrTexts()) {
+    const number = adrNumberOf(name);
+    if (number === undefined || !isNewFormatTarget(name, NEW_FORMAT_THRESHOLD))
+      continue;
+    for (const violation of check(text, number)) {
+      hits.push(`${name}: ${violation}`);
+    }
+  }
+  deepEqual(hits, []);
+}
+
+test("(f) ADR numbers are not shared (exceptions must shrink)", () => {
+  ok(adrNames.size > 0, "expected to find ADRs");
+  const violating = new Set(
+    checkDuplicateNumbers([...adrNames]).map(violationKey),
+  );
+  deepEqual(
+    checkExceptionSet(
+      ADR_DUPLICATE_NUMBER_EXCEPTIONS,
+      violating,
+      new Set([...violating, ...ADR_DUPLICATE_NUMBER_EXCEPTIONS]),
+    ),
+    [],
+  );
+});
+
+test("(g) Status first line has the fixed form (new ADRs)", () => {
+  assertNewFormat((text) => checkStatusLine(text));
+});
+
+test("(h) the summary paragraph follows H1 within its limits (new ADRs)", () => {
+  assertNewFormat((text) => checkSummaryParagraph(text));
+});
+
+test("(i) the body stays within its line limit (new ADRs)", () => {
+  assertNewFormat((text) => checkBodyLength(text));
+});
+
+test("(j) a new ADR names the earlier ADRs it does not overlap (new ADRs)", () => {
+  assertNewFormat((text, number) => checkNewReason(text, number, adrNumbers));
+});
+
+test("(k) Decision has the undecided section (new ADRs)", () => {
+  assertNewFormat((text) => checkUndecidedSection(text));
+});
+
+test("(l) Amendments entries stay within their line limit (exceptions must shrink)", () => {
+  ok(adrPaths.length > 0, "expected to find ADRs");
+  const violating = new Set<string>();
+  for (const { name, text } of readAdrTexts()) {
+    for (const violation of checkAmendmentEntries(text)) {
+      violating.add(`${name}#${violationKey(violation)}`);
+    }
+  }
+  const existing = new Set(violating);
+  for (const entry of ADR_AMENDMENT_LENGTH_EXCEPTIONS) {
+    if (adrNames.has(entry.split("#")[0] ?? "")) existing.add(entry);
+  }
+  deepEqual(
+    checkExceptionSet(ADR_AMENDMENT_LENGTH_EXCEPTIONS, violating, existing),
+    [],
+  );
+});
+
+test("(m) superseded-by targets exist (no exceptions)", () => {
+  const hits: string[] = [];
+  for (const { name, text } of readAdrTexts()) {
+    for (const violation of checkSupersededTargets(text, adrNumbers)) {
+      hits.push(`${name}: ${violation}`);
+    }
+  }
+  deepEqual(hits, []);
+});
+
+// ---------------------------------------------------------------------------
+// Rule IDs <-> enforcement table (plan-2 T4)
+// ---------------------------------------------------------------------------
+
+const AUTHORING_PATH = ".skills/adr-session/references/adr-authoring.md";
+const MIGRATION_PATH =
+  ".skills/document-workflow-reference/references/record-migration.md";
+
+// `check*` exports that are helpers, not one rule's check.
+const NON_RULE_HELPERS: readonly string[] = [
+  "checkPattern",
+  "checkExceptionSet",
+];
+
+function readRepoFile(path: string): string {
+  return readFileSync(join(repoRoot, path), "utf-8");
+}
+
+function findDuplicates(values: readonly string[]): string[] {
+  return values.filter((value, index) => values.indexOf(value) !== index);
+}
+
+const exportedNames = Object.keys(docStructureChecks);
+const exportedFunctions = exportedNames.filter(
+  (name) =>
+    typeof (docStructureChecks as Record<string, unknown>)[name] === "function",
+);
+const checkFunctions = exportedFunctions.filter((name) =>
+  name.startsWith("check"),
+);
+
+test("rule IDs: the canonical file and the enforcement table list the same rules", () => {
+  const canonicalIds = parseRuleIds(readRepoFile(AUTHORING_PATH));
+  const rows = parseEnforcementTable(readRepoFile(MIGRATION_PATH));
+  const tableIds = rows.map((row) => row.id);
+  ok(canonicalIds.length > 0, "expected rule IDs in the canonical file");
+  ok(tableIds.length > 0, "expected rows in the enforcement table");
+  deepEqual(findDuplicates(canonicalIds), []);
+  deepEqual(findDuplicates(tableIds), []);
+  const expected = new Set([
+    ...canonicalIds,
+    ...tableIds.filter((id) => /^D-\d+$/.test(id)),
+  ]);
+  deepEqual([...new Set(tableIds)].sort(), [...expected].sort());
+});
+
+test("rule IDs: enforcement is deny or レビュー, and deny rows name exported checks", () => {
+  const rows = parseEnforcementTable(readRepoFile(MIGRATION_PATH));
+  const problems: string[] = [];
+  for (const row of rows) {
+    if (row.enforcement === "deny") {
+      if (!/^`[^`]+`(?:[、,]\s*`[^`]+`)*$/.test(row.checksCell)) {
+        problems.push(`${row.id}: 検査 must list backticked names`);
+      }
+      for (const name of row.checks) {
+        if (!exportedFunctions.includes(name)) {
+          problems.push(`${row.id}: ${name} is not an exported function`);
+        }
+      }
+    } else if (row.enforcement === "レビュー") {
+      if (row.checksCell !== "") problems.push(`${row.id}: レビュー has 検査`);
+    } else {
+      problems.push(`${row.id}: unknown 執行 ${row.enforcement}`);
+    }
+  }
+  deepEqual(problems, []);
+});
+
+test("rule IDs: every exported check is in the table or a listed helper", () => {
+  for (const name of NON_RULE_HELPERS) {
+    ok(checkFunctions.includes(name), `helper is not an export: ${name}`);
+  }
+  const referenced = new Set(
+    parseEnforcementTable(readRepoFile(MIGRATION_PATH)).flatMap(
+      (row) => row.checks,
+    ),
+  );
+  const orphans = checkFunctions.filter(
+    (name) => !NON_RULE_HELPERS.includes(name) && !referenced.has(name),
+  );
+  deepEqual(orphans, []);
+});
+
+test("rule IDs: constants named in record-migration are exported", () => {
+  const names = new Set<string>();
+  for (const { line } of linesOutsideFences(readRepoFile(MIGRATION_PATH))) {
+    for (const match of line.matchAll(/`(ADR_[A-Z_]+)`/g)) {
+      names.add(match[1] ?? "");
+    }
+  }
+  ok(names.size > 0, "expected constant names in record-migration");
+  deepEqual(
+    [...names].filter((name) => !exportedNames.includes(name)),
+    [],
   );
 });
