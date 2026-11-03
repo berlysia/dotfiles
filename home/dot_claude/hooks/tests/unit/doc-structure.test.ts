@@ -23,6 +23,7 @@ import {
   checkSupersededTargets,
   parseRuleIds,
   parseEnforcementTable,
+  validateEnforcementRows,
   ADR_SUMMARY_MAX_CHARS,
   ADR_SUMMARY_MAX_SENTENCES,
   ADR_BODY_MAX_LINES,
@@ -525,4 +526,44 @@ test("parseEnforcementTable ignores a table inside a code fence", () => {
     "```",
   ].join("\n");
   deepEqual(parseEnforcementTable(text), []);
+});
+
+const ROW_FNS = ["checkA"];
+const ROW_IDS = ["q-x"];
+const row = (enforcement: string, checks: string[]) => ({
+  id: "ADR-X1",
+  enforcement,
+  checksCell: checks.map((c) => `\`${c}\``).join("、"),
+  checks,
+});
+
+test("validateEnforcementRows accepts a 警告 row with a question ID", () => {
+  deepEqual(
+    validateEnforcementRows([row("警告", ["q-x"])], ROW_FNS, ROW_IDS),
+    [],
+  );
+});
+
+test("validateEnforcementRows rejects a function name in a 警告 row", () => {
+  const problems = validateEnforcementRows(
+    [row("警告", ["checkA"]), row("警告", ["q-x"])],
+    ROW_FNS,
+    ROW_IDS,
+  );
+  deepEqual(problems, ["ADR-X1: checkA is not a judge question ID"]);
+});
+
+test("validateEnforcementRows rejects a question ID in a deny row", () => {
+  const problems = validateEnforcementRows(
+    [row("deny", ["q-x"]), row("警告", ["q-x"])],
+    ROW_FNS,
+    ROW_IDS,
+  );
+  deepEqual(problems, ["ADR-X1: q-x is not an exported function"]);
+});
+
+test("validateEnforcementRows reports a question ID with no 警告 row", () => {
+  deepEqual(validateEnforcementRows([row("レビュー", [])], ROW_FNS, ROW_IDS), [
+    "question ID q-x has no 警告 row",
+  ]);
 });

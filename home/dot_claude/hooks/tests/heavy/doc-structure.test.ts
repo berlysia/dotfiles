@@ -28,9 +28,13 @@ import {
   checkSupersededTargets,
   parseRuleIds,
   parseEnforcementTable,
+  validateEnforcementRows,
 } from "../support/doc-structure-checks.ts";
 import { fileURLToPath } from "node:url";
 import * as docStructureChecks from "../support/doc-structure-checks.ts";
+// Import only: the judge is never run here (its main is guarded by import.meta.main).
+// @ts-expect-error -- plain .mjs without type declarations
+import { QUESTION_IDS } from "../../../../../scripts/adr-judge.mjs";
 
 // Structural checks for the docs in this repo (spec K9):
 //   (a) ADR headings are the fixed set, and Status / Context / Decision exist
@@ -362,26 +366,12 @@ test("rule IDs: the canonical file and the enforcement table list the same rules
   deepEqual([...new Set(tableIds)].sort(), [...expected].sort());
 });
 
-test("rule IDs: enforcement is deny or レビュー, and deny rows name exported checks", () => {
+test("rule IDs: enforcement is deny, 警告 or レビュー, and the 検査 cells match", () => {
   const rows = parseEnforcementTable(readRepoFile(MIGRATION_PATH));
-  const problems: string[] = [];
-  for (const row of rows) {
-    if (row.enforcement === "deny") {
-      if (!/^`[^`]+`(?:[、,]\s*`[^`]+`)*$/.test(row.checksCell)) {
-        problems.push(`${row.id}: 検査 must list backticked names`);
-      }
-      for (const name of row.checks) {
-        if (!exportedFunctions.includes(name)) {
-          problems.push(`${row.id}: ${name} is not an exported function`);
-        }
-      }
-    } else if (row.enforcement === "レビュー") {
-      if (row.checksCell !== "") problems.push(`${row.id}: レビュー has 検査`);
-    } else {
-      problems.push(`${row.id}: unknown 執行 ${row.enforcement}`);
-    }
-  }
-  deepEqual(problems, []);
+  deepEqual(
+    validateEnforcementRows(rows, exportedFunctions, QUESTION_IDS as string[]),
+    [],
+  );
 });
 
 test("rule IDs: every exported check is in the table or a listed helper", () => {
