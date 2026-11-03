@@ -26,7 +26,6 @@ describe("destination effort trials", () => {
       "high",
     ]);
     assert.deepEqual(DESTINATIONS["codex-terra"].effortTrials, ["medium"]);
-    assert.equal(DESTINATIONS["zai-glm"].effortTrials, undefined);
     assert.equal(DESTINATIONS["sarashina-mini"].effortTrials, undefined);
 
     for (const destination of Object.values(DESTINATIONS)) {
@@ -178,7 +177,6 @@ function routeOut({
     paces: {
       claude: pace({ weeklyLag: 0 }),
       codex: pace({ weeklyLag: 20 }),
-      zai: pace({ weeklyLag: -20 }),
       sarashina: pace({ weeklyLag: -30 }),
       "opencode-go": pace({ weeklyLag: -40 }),
       ...paces,
@@ -370,7 +368,6 @@ describe("route effort trials", () => {
       paces: {
         claude: unknown,
         codex: unknown,
-        zai: unknown,
         sarashina: unknown,
       },
     });
@@ -380,7 +377,6 @@ describe("route effort trials", () => {
       paces: {
         claude: unknown,
         codex: unknown,
-        zai: pace({ weeklyLag: 20 }),
         sarashina: unknown,
       },
       exposure: "external-ok",
@@ -396,7 +392,6 @@ describe("route effort trials", () => {
           fiveHourResetsAt: new Date(NOW.getTime() + 60_000).toISOString(),
         }),
         codex: unknown,
-        zai: unknown,
         sarashina: unknown,
       },
     });
@@ -458,7 +453,7 @@ describe("route effort trials", () => {
         }),
         ...delegationRows(5, {
           harness: "opencode",
-          model: "zai-coding-plan/glm-5.3",
+          model: "opencode-go/kimi-k2.7-code",
           effort: "unknown",
           adopted: 0,
           discarded: 5,

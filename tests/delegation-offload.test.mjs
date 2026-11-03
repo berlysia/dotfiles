@@ -315,14 +315,13 @@ test("verifyAuthProviders: returns the stored names, refuses names outside the a
     verifyAuthProviders(
       inputs({ authFile: okFile(names), authFiles: [F(AUTH)] }),
     );
-  assert.deepEqual(ok(["zai-coding-plan"]), {
+  const removed = ok(["zai-coding-plan"]);
+  assert.equal(removed.ok, false);
+  assert.match(joined(removed), /opencode auth logout zai-coding-plan/);
+  // Both current providers are allowed; usableRows decides which models work.
+  assert.deepEqual(ok(["sarashina", "opencode-go"]), {
     ok: true,
-    providers: ["zai-coding-plan"],
-  });
-  // a provider joining the set is not a failure here: usableRows decides
-  assert.deepEqual(ok(["sarashina", "zai-coding-plan"]), {
-    ok: true,
-    providers: ["sarashina", "zai-coding-plan"],
+    providers: ["opencode-go", "sarashina"],
   });
   const outside = ok(["zai-coding-plan", "anthropic"]);
   assert.equal(outside.ok, false);
@@ -402,8 +401,8 @@ test("verifyAuthProviders: the credential directory", () => {
   );
 });
 
-test("verifyAuthProviders: opencode-go alongside the existing provider passes the allowed step", () => {
-  const names = ["opencode-go", "zai-coding-plan"];
+test("verifyAuthProviders: opencode-go alongside Sarashina passes the allowed step", () => {
+  const names = ["opencode-go", "sarashina"];
   const r = verifyAuthProviders(
     inputs({ authFile: okFile(names), authFiles: [F(AUTH)] }),
   );
@@ -414,16 +413,15 @@ test("verifyAuthProviders: the table names are unioned with auth.json", () => {
   assert.equal(
     verifyAuthProviders(
       inputs({
-        authFile: okFile(["zai-coding-plan"]),
+        authFile: okFile(["opencode-go"]),
         authDb: okDb(["sarashina"]),
       }),
     ).ok,
     true,
   );
   assert.equal(
-    verifyAuthProviders(
-      inputs({ authDb: okDb(["sarashina", "zai-coding-plan"]) }),
-    ).ok,
+    verifyAuthProviders(inputs({ authDb: okDb(["sarashina", "opencode-go"]) }))
+      .ok,
     true,
   );
   assert.deepEqual(
@@ -487,14 +485,14 @@ test("collectAuthInputs: rows of the credential table, any active flag", () => {
       join(dir, "opencode.db"),
       [
         ["sarashina", 1],
-        ["zai-coding-plan", 0],
+        ["opencode-go", 0],
       ],
       {},
     ).close();
     const got = collectAuthInputs(process.env);
     assert.deepEqual(got.authDb, {
       kind: "ok",
-      ids: ["sarashina", "zai-coding-plan"],
+      ids: ["opencode-go", "sarashina"],
     });
     assert.equal(got.authFile.kind, "missing");
     assert.equal(JSON.stringify(got).includes(FIXTURE_KEY), false);
@@ -649,8 +647,9 @@ test("collectAuthInputs ignores XDG and credential env vars", () => {
 
 // ---- arguments --------------------------------------------------------------
 
-const GLM = "zai-coding-plan/glm-5.3";
 const GO_KIMI = "opencode-go/kimi-k2.7-code";
+const CURRENT_MODEL = GO_KIMI;
+const LEGACY_GLM = "zai-coding-plan/glm-5.3";
 const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const FREE_GLM = "opencode/glm-5.3-flash-free";
 const GO_MODELS = [
@@ -662,7 +661,7 @@ const GO_MODELS = [
 function argvOf(over = {}) {
   const base = {
     "--exposure": "external-ok",
-    "--model": GLM,
+    "--model": CURRENT_MODEL,
     "--brief-file": "/tmp/brief.md",
     "--dir": "/tmp/work",
     ...over,
@@ -678,14 +677,18 @@ const parseArgs = (argv, env = {}) =>
 
 test("parseOffloadArgs: exposure", () => {
   assert.equal(parseArgs(argvOf()).ok, true);
-  assert.equal(parseArgs(argvOf({ "--exposure": "private-ok" })).ok, false);
+  assert.equal(
+    parseArgs(
+      argvOf({ "--exposure": "private-ok", "--model": SARASHINA_MODEL }),
+    ).ok,
+    false,
+  );
   for (const v of [null, "closed", "public", "Private-ok"]) {
     assert.equal(parseArgs(argvOf({ "--exposure": v })).ok, false, String(v));
   }
 });
 
 const SENDING_MODELS = [
-  "zai-coding-plan/glm-5.3",
   "sarashina/sarashina3.2-mini-thinking",
   "opencode-go/kimi-k2.7-code",
   "opencode-go/glm-5.3-flash",
@@ -709,13 +712,11 @@ test("parseOffloadArgs: the accepted model set per exposure is a literal", () =>
     "opencode/deepseek-v4.1-flash-free",
     "opencode/glm-5.3-flash-free",
     "sarashina/sarashina3.2-mini-thinking",
-    "zai-coding-plan/glm-5.3",
   ]);
 });
 
 test("parseOffloadArgs: private-ok refuses every non-Go model with the reason", () => {
   for (const m of [
-    GLM,
     SARASHINA_MODEL,
     FREE_GLM,
     "opencode/deepseek-v4.1-flash-free",
@@ -783,13 +784,14 @@ test("parseOffloadArgs: exposure in the result follows the null rules", () => {
 });
 
 test("parseOffloadArgs: only sendsOut models, exactly once", () => {
-  for (const m of [GLM, SARASHINA_MODEL, FREE_GLM, ...GO_MODELS]) {
+  for (const m of [CURRENT_MODEL, SARASHINA_MODEL, FREE_GLM, ...GO_MODELS]) {
     assert.equal(parseArgs(argvOf({ "--model": m })).ok, true, m);
   }
   assert.equal(
     parseArgs(argvOf({ "--model": "opencode-go/grok-4.7" })).ok,
     false,
   );
+  assert.equal(parseArgs(argvOf({ "--model": LEGACY_GLM })).ok, false);
   const closed = parseArgs(
     argvOf({ "--exposure": "closed", "--model": SARASHINA_MODEL }),
   );
@@ -802,7 +804,7 @@ test("parseOffloadArgs: only sendsOut models, exactly once", () => {
     parseArgs([...argvOf({ "--model": "a" }), "--model", "a"]).ok,
     false,
   );
-  assert.equal(parseArgs([...argvOf(), "--model", GLM]).ok, false);
+  assert.equal(parseArgs([...argvOf(), "--model", CURRENT_MODEL]).ok, false);
   assert.equal(parseArgs(argvOf({ "--model": null })).model, null);
 });
 
@@ -1122,7 +1124,7 @@ function goodRecord(over = {}) {
     targets: [{ path: "/opt/opencode/real", sha256: HEX("b") }],
     version: "2.2.0",
     configSha256: HEX("c"),
-    rows: [{ model: GLM, verifiedAt: "2026-10-29T00:00:00.000Z" }],
+    rows: [{ model: CURRENT_MODEL, verifiedAt: "2026-10-29T00:00:00.000Z" }],
     ...over,
   };
 }
@@ -1142,7 +1144,7 @@ function inputsFor(record, over = {}) {
     pluginsDir: { kind: "absent" },
     record: parseRec(record),
     ...inputs({
-      authFile: okFile(["zai-coding-plan"]),
+      authFile: okFile(["opencode-go"]),
       authFiles: [F(AUTH)],
     }),
     ...over,
@@ -1163,13 +1165,13 @@ test("parseVerifiedRecord: malformed records are broken, v mismatch is its own s
     without("rows"),
     goodRecord({ rows: [] }),
     goodRecord({ rows: "a" }),
-    goodRecord({ rows: [{ model: GLM }] }),
+    goodRecord({ rows: [{ model: CURRENT_MODEL }] }),
     goodRecord({ rows: [{ model: "", verifiedAt: "2026-10-29T00:00:00Z" }] }),
-    goodRecord({ rows: [{ model: GLM, verifiedAt: "x" }] }),
+    goodRecord({ rows: [{ model: CURRENT_MODEL, verifiedAt: "x" }] }),
     goodRecord({
       rows: [
-        { model: GLM, verifiedAt: "2026-10-29T00:00:00Z" },
-        { model: GLM, verifiedAt: "2026-10-29T00:00:00Z" },
+        { model: CURRENT_MODEL, verifiedAt: "2026-10-29T00:00:00Z" },
+        { model: CURRENT_MODEL, verifiedAt: "2026-10-29T00:00:00Z" },
       ],
     }),
     goodRecord({ executableSha256: 12 }),
@@ -1192,7 +1194,7 @@ test("parseVerifiedRecord: malformed records are broken, v mismatch is its own s
 test("verifyOffload: each mismatch is refused, a full match passes", () => {
   const rec0 = goodRecord();
   const ok = verifyOffload(inputsFor(rec0));
-  assert.deepEqual(ok, { ok: true, models: [GLM] });
+  assert.deepEqual(ok, { ok: true, models: [CURRENT_MODEL] });
 
   const missing = verifyOffload(
     inputsFor(rec0, { record: { kind: "missing" } }),
@@ -1256,7 +1258,7 @@ test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.
   const rec = withTool();
   assert.deepEqual(verifyOffload(toolInputs(rec, [toolEntry()])), {
     ok: true,
-    models: [GLM],
+    models: [CURRENT_MODEL],
   });
   const refused = (r, pattern, label) => {
     assert.equal(r.ok, false, label);
@@ -1385,37 +1387,34 @@ test("verifyOffload: the credential comparison is part of it", () => {
 
 test("verifyOffload: rows are judged per model against the stored providers", () => {
   const row = (model) => ({ model, verifiedAt: "2026-10-29T00:00:00.000Z" });
-  const two = goodRecord({ rows: [row(GLM), row(GO_KIMI)] });
+  const two = goodRecord({ rows: [row(LEGACY_GLM), row(GO_KIMI)] });
   const withAuth = (providers) =>
     inputsFor(two, {
       authFile: okFile(providers),
       authFiles: [F(AUTH)],
     });
-  // both rows usable
-  assert.deepEqual(
-    verifyOffload(withAuth(["opencode-go", "zai-coding-plan"])),
-    {
-      ok: true,
-      models: [GLM, GO_KIMI],
-    },
-  );
-  // Go is not stored now: only the z.ai row stays usable
-  assert.deepEqual(verifyOffload(withAuth(["zai-coding-plan"])), {
+  // The old GLM row remains readable but is no longer an accepted model.
+  assert.deepEqual(verifyOffload(withAuth(["opencode-go"])), {
     ok: true,
-    models: [GLM],
+    models: [GO_KIMI],
   });
-  // a provider joining the set voids nothing
-  assert.deepEqual(
-    verifyOffload(withAuth(["opencode-go", "sarashina", "zai-coding-plan"])),
-    { ok: true, models: [GLM, GO_KIMI] },
+  const removed = verifyOffload(withAuth(["zai-coding-plan"]));
+  assert.equal(removed.ok, false);
+  assert.match(
+    removed.recovery.join("\n"),
+    /opencode auth logout zai-coding-plan/,
   );
+  assert.deepEqual(verifyOffload(withAuth(["opencode-go", "sarashina"])), {
+    ok: true,
+    models: [GO_KIMI],
+  });
   // no row has its provider stored: nothing usable
   const none = verifyOffload(withAuth(["sarashina"]));
   assert.equal(none.ok, false);
   assert.equal(none.check, "verify");
   // the base differs: every row is void
   const moved = verifyOffload({
-    ...withAuth(["opencode-go", "zai-coding-plan"]),
+    ...withAuth(["opencode-go"]),
     configSha256: HEX("d"),
   });
   assert.equal(moved.ok, false);
@@ -1429,21 +1428,21 @@ test("row operations: upsert and remove keep the other rows", () => {
   const added = upsertRow(base, GO_KIMI, t1);
   assert.deepEqual(
     added.rows.map((r) => r.model),
-    [GLM, GO_KIMI],
+    [GO_KIMI],
   );
-  const refreshed = upsertRow(added, GLM, t1);
+  const refreshed = upsertRow(added, SARASHINA_MODEL, t1);
   assert.deepEqual(
     refreshed.rows.map((r) => [r.model, r.verifiedAt]),
     [
-      [GLM, t1.toISOString()],
       [GO_KIMI, t1.toISOString()],
+      [SARASHINA_MODEL, t1.toISOString()],
     ],
   );
   assert.deepEqual(
-    removeRow(added, GO_KIMI).rows.map((r) => r.model),
-    [GLM],
+    removeRow(refreshed, GO_KIMI).rows.map((r) => r.model),
+    [SARASHINA_MODEL],
   );
-  assert.equal(removeRow(base, GLM), null);
+  assert.equal(removeRow(base, GO_KIMI), null);
   assert.deepEqual(recordBaseDiff(base, { ...base, version: "9" }), [
     "version",
   ]);
@@ -1457,33 +1456,33 @@ test("row operations: upsert and remove keep the other rows", () => {
 test("buildVerifiedRecord output passes verifyOffload and parses back", () => {
   const rec0 = goodRecord();
   const base = inputsFor(rec0, {
-    authFile: { kind: "ok", providers: ["zai-coding-plan"] },
-    authDb: { kind: "ok", ids: ["sarashina", "zai-coding-plan"] },
+    authFile: { kind: "ok", providers: ["opencode-go"] },
+    authDb: { kind: "ok", ids: ["sarashina", "opencode-go"] },
   });
   const built = buildVerifiedRecord({
     inputs: base,
     version: " 2.2.0\n",
-    models: [GLM],
+    models: [CURRENT_MODEL],
     targets: rec0.targets,
     now: new Date("2026-10-29T00:00:00Z"),
   });
   assert.equal(built.v, 2);
   assert.deepEqual(
     built.rows.map((r) => r.model),
-    [GLM],
+    [CURRENT_MODEL],
   );
   assert.equal(built.version, "2.2.0");
   const reparsed = parseRec(built);
   assert.equal(reparsed.kind, "ok");
   assert.deepEqual(verifyOffload({ ...base, record: reparsed }), {
     ok: true,
-    models: [GLM],
+    models: [CURRENT_MODEL],
   });
   assert.throws(() =>
     buildVerifiedRecord({
       inputs: { ...base, realpath: null },
       version: "1",
-      models: [GLM],
+      models: [CURRENT_MODEL],
       targets: [],
       now: new Date(),
     }),
@@ -1508,7 +1507,7 @@ test("collectOffloadInputs and verifyOffload against a fake opencode", () => {
     const record = buildVerifiedRecord({
       inputs: first,
       version: "2.2.0",
-      models: [GLM],
+      models: [CURRENT_MODEL],
       targets: [],
       now: new Date(),
     });
@@ -1517,12 +1516,12 @@ test("collectOffloadInputs and verifyOffload against a fake opencode", () => {
     const authDir = join(root, ".local", "share", "opencode");
     writeFileSync(
       join(authDir, "auth.json"),
-      JSON.stringify({ "zai-coding-plan": { key: "fixture" } }),
+      JSON.stringify({ "opencode-go": { key: "fixture" } }),
       { mode: 0o600 },
     );
     assert.deepEqual(verifyOffload(collectOffloadInputs(env)), {
       ok: true,
-      models: [GLM],
+      models: [CURRENT_MODEL],
     });
 
     // Files opencode itself writes next to the config do not count.
@@ -1623,7 +1622,7 @@ test("verifyOffload end to end: the recorded plugin passes, a changed or extra f
     const record = buildVerifiedRecord({
       inputs: collectOffloadInputs(env),
       version: "2.2.0",
-      models: [GLM],
+      models: [CURRENT_MODEL],
       targets: [{ path: toolFile, sha256: toolSha("tool v1\n") }],
       now: new Date(),
     });
@@ -1631,7 +1630,7 @@ test("verifyOffload end to end: the recorded plugin passes, a changed or extra f
     writeFileSync(offloadRecordPath(env), JSON.stringify(record));
     writeFileSync(
       join(root, ".local", "share", "opencode", "auth.json"),
-      JSON.stringify({ "zai-coding-plan": { key: "fixture" } }),
+      JSON.stringify({ "opencode-go": { key: "fixture" } }),
       { mode: 0o600 },
     );
     const verdict = () => verifyOffload(collectOffloadInputs(env));
@@ -1925,7 +1924,7 @@ process.exit(0);
     chmodSync(w.executable, 0o755);
     return source;
   };
-  w.writeRecord = (models = [GLM]) => {
+  w.writeRecord = (models = [CURRENT_MODEL]) => {
     const inputs = collectOffloadInputs(w.env);
     assert.equal(inputs.realpath, w.executable);
     const record = buildVerifiedRecord({
@@ -1949,7 +1948,7 @@ process.exit(0);
   };
   w.run = async ({
     exposure = "external-ok",
-    model = GLM,
+    model = CURRENT_MODEL,
     brief = w.brief,
     dir = w.repo,
     owner = {},
@@ -2173,15 +2172,28 @@ test("runOffload: private-ok launches a Go model and logs the exposure", async (
 
 test("runOffload: private-ok with a non-Go model is refused with exposure and model in the log", async () => {
   await withOffloadWorld(async (w) => {
-    w.writeRecord([GLM]);
-    const result = await w.run({ exposure: "private-ok", model: GLM });
+    w.writeRecord([SARASHINA_MODEL]);
+    const result = await w.run({
+      exposure: "private-ok",
+      model: SARASHINA_MODEL,
+    });
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, /拒否（args）/);
     assert.match(result.stderr, /自分の非公開を渡せる/);
     const last = w.logResults().at(-1);
     assert.equal(last.result, "args");
     assert.equal(last.exposure, "private-ok");
-    assert.equal(last.model, GLM);
+    assert.equal(last.model, SARASHINA_MODEL);
+    assert.equal(existsSync(w.marker), false);
+  });
+});
+
+test("runOffload: the removed GLM model is refused before opencode starts", async () => {
+  await withOffloadWorld(async (w) => {
+    w.writeRecord([LEGACY_GLM]);
+    const result = await w.run({ model: LEGACY_GLM });
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /拒否（args）/);
     assert.equal(existsSync(w.marker), false);
   });
 });
@@ -2224,7 +2236,7 @@ test("runOffload: private-ok refusals after parsing keep the exposure in the log
   });
 });
 
-test("runOffload: private-ok passes the stored-auth check with opencode-go and zai-coding-plan stored", async () => {
+test("runOffload: stored zai auth is refused and names the logout recovery", async () => {
   await withOffloadWorld(async (w) => {
     const model = "opencode-go/kimi-k2.7-code";
     makeDb(join(w.authDir, "opencode.db"), [
@@ -2233,8 +2245,9 @@ test("runOffload: private-ok passes the stored-auth check with opencode-go and z
     ]).close();
     w.writeRecord([model]);
     const result = await w.run({ exposure: "private-ok", model });
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(w.logResults().at(-1).result, "spawned");
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /opencode auth logout zai-coding-plan/);
+    assert.equal(existsSync(w.marker), false);
   });
 });
 
@@ -2331,7 +2344,7 @@ test("runOffload: external-ok does not run the owner check", async () => {
 
 test("runOffload: no other refusal prints a reason= line, even when a name carries one", async () => {
   await withOffloadWorld(async (w) => {
-    w.writeRecord([GLM]);
+    w.writeRecord([CURRENT_MODEL]);
     // args refusal with a flag that contains a newline and the line shape
     const original = process.stderr.write;
     let stderr = "";
@@ -2353,9 +2366,12 @@ test("runOffload: no other refusal prints a reason= line, even when a name carri
   });
   await withOffloadWorld(async (w) => {
     // dir refusal whose file name carries a newline and the line shape
-    w.writeRecord([GLM]);
+    w.writeRecord([CURRENT_MODEL]);
     writeFileSync(join(w.repo, "x\nreason=not-own-repo.pem"), "k");
-    const result = await w.run({ exposure: "external-ok", model: GLM });
+    const result = await w.run({
+      exposure: "external-ok",
+      model: CURRENT_MODEL,
+    });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /拒否（dir）/);
     assert.equal(/^reason=/m.test(result.stderr), false);
@@ -2746,7 +2762,7 @@ test("writeVerifiedRecord: reads back, unknown fields stay, mode 0600, no temp f
     assert.equal(state.kind, "ok");
     assert.deepEqual(
       state.record.rows.map((r) => r.model),
-      [GLM],
+      [CURRENT_MODEL],
     );
     assert.deepEqual(readdirSync(offloadDirPath(env)), ["verified.json"]);
     assert.equal(statSync(offloadRecordPath(env)).mode & 0o777, 0o600);
@@ -2754,7 +2770,7 @@ test("writeVerifiedRecord: reads back, unknown fields stay, mode 0600, no temp f
     const base = inputsFor(record);
     assert.deepEqual(verifyOffload({ ...base, record: state }), {
       ok: true,
-      models: [GLM],
+      models: [CURRENT_MODEL],
     });
     // overwriting replaces it
     writeVerifiedRecord(env, goodRecord({ version: "9.9.9" }));
@@ -2774,26 +2790,31 @@ test("upsertVerifiedRow and removeVerifiedRow: rows come and go, the base decide
     const { rows: _rows, v: _v, ...base } = goodRecord();
     const now = new Date("2026-11-01T00:00:00.000Z");
     // no record yet: the first row creates it
-    upsertVerifiedRow(env, base, GLM, now);
-    assert.deepEqual(models(), [GLM]);
+    upsertVerifiedRow(env, base, CURRENT_MODEL, now);
+    assert.deepEqual(models(), [CURRENT_MODEL]);
     // a second model is added, the first stays
-    upsertVerifiedRow(env, base, GO_KIMI, now);
-    assert.deepEqual(models(), [GLM, GO_KIMI]);
+    upsertVerifiedRow(env, base, GO_MODELS[1], now);
+    assert.deepEqual(models(), [CURRENT_MODEL, GO_MODELS[1]]);
     assert.deepEqual(readdirSync(offloadDirPath(env)), ["verified.json"]);
     // removing one row leaves the other
-    assert.equal(removeVerifiedRow(env, GLM), true);
-    assert.deepEqual(models(), [GO_KIMI]);
-    assert.equal(removeVerifiedRow(env, GLM), false);
+    assert.equal(removeVerifiedRow(env, CURRENT_MODEL), true);
+    assert.deepEqual(models(), [GO_MODELS[1]]);
+    assert.equal(removeVerifiedRow(env, CURRENT_MODEL), false);
     // another base replaces the record: old rows are void under it
-    upsertVerifiedRow(env, { ...base, configSha256: HEX("d") }, GLM, now);
-    assert.deepEqual(models(), [GLM]);
+    upsertVerifiedRow(
+      env,
+      { ...base, configSha256: HEX("d") },
+      CURRENT_MODEL,
+      now,
+    );
+    assert.deepEqual(models(), [CURRENT_MODEL]);
     assert.equal(read().record.configSha256, HEX("d"));
     // the last row removed removes the file
-    assert.equal(removeVerifiedRow(env, GLM), true);
+    assert.equal(removeVerifiedRow(env, CURRENT_MODEL), true);
     assert.equal(existsSync(offloadRecordPath(env)), false);
     // a record that cannot be read is left alone
     writeFileSync(offloadRecordPath(env), "{not json", { mode: 0o600 });
-    assert.equal(removeVerifiedRow(env, GLM), false);
+    assert.equal(removeVerifiedRow(env, CURRENT_MODEL), false);
     assert.equal(readFileSync(offloadRecordPath(env), "utf8"), "{not json");
   });
 });
@@ -2888,31 +2909,40 @@ test(
 
 test("buildOpencodeArgv: agent by --write, brief is one last element", () => {
   const brief = "line\n--attach=x\n$(id) `id`";
-  const read = buildOpencodeArgv({ model: GLM, write: false, brief });
+  const read = buildOpencodeArgv({ model: CURRENT_MODEL, write: false, brief });
   assert.deepEqual(read, [
     "run",
     "--standalone",
     "--agent",
     "worktree-read",
     "-m",
-    GLM,
+    CURRENT_MODEL,
     "--auto",
     brief,
   ]);
-  const edit = buildOpencodeArgv({ model: GLM, write: true, brief });
+  const edit = buildOpencodeArgv({ model: CURRENT_MODEL, write: true, brief });
   assert.equal(edit[3], "worktree-edit");
   assert.equal(edit.at(-1), brief);
 });
 
 test("buildOpencodeArgv: observe adds five words before the brief and nothing else", () => {
   const brief = "b";
-  const plain = buildOpencodeArgv({ model: GLM, write: false, brief });
+  const plain = buildOpencodeArgv({
+    model: CURRENT_MODEL,
+    write: false,
+    brief,
+  });
   assert.deepEqual(
-    buildOpencodeArgv({ model: GLM, write: false, brief, observe: false }),
+    buildOpencodeArgv({
+      model: CURRENT_MODEL,
+      write: false,
+      brief,
+      observe: false,
+    }),
     plain,
   );
   const observed = buildOpencodeArgv({
-    model: GLM,
+    model: CURRENT_MODEL,
     write: false,
     brief,
     observe: true,
@@ -2924,13 +2954,22 @@ test("buildOpencodeArgv: observe adds five words before the brief and nothing el
 
 test("buildOpencodeArgv: variant goes right after the model, and only when given", () => {
   const brief = "b";
-  const plain = buildOpencodeArgv({ model: GLM, write: false, brief });
+  const plain = buildOpencodeArgv({
+    model: CURRENT_MODEL,
+    write: false,
+    brief,
+  });
   assert.deepEqual(
-    buildOpencodeArgv({ model: GLM, write: false, brief, variant: null }),
+    buildOpencodeArgv({
+      model: CURRENT_MODEL,
+      write: false,
+      brief,
+      variant: null,
+    }),
     plain,
   );
   const withVariant = buildOpencodeArgv({
-    model: GLM,
+    model: CURRENT_MODEL,
     write: false,
     brief,
     variant: "high",
@@ -2941,7 +2980,7 @@ test("buildOpencodeArgv: variant goes right after the model, and only when given
     "--agent",
     "worktree-read",
     "-m",
-    `${GLM}#high`,
+    `${CURRENT_MODEL}#high`,
     "--auto",
     brief,
   ]);
@@ -2981,6 +3020,7 @@ test("buildChildEnv: allowlist only", () => {
     GIT_DIR: "/g",
     ANTHROPIC_API_KEY: FIXTURE_KEY,
     ZAI_API_KEY: FIXTURE_KEY,
+    ZAI_CODING_API_KEY: FIXTURE_KEY,
     SARASHINA_API_KEY: FIXTURE_KEY,
   };
   const out = buildChildEnv(parent);
@@ -2993,6 +3033,7 @@ test("buildChildEnv: allowlist only", () => {
     "GIT_DIR",
     "ANTHROPIC_API_KEY",
     "ZAI_API_KEY",
+    "ZAI_CODING_API_KEY",
     "SARASHINA_API_KEY",
   ]) {
     assert.equal(k in out, false, k);
@@ -3008,7 +3049,7 @@ test("buildLogLine: shape, no brief text, bounded size", () => {
   const line = buildLogLine({
     at: "2026-10-29T00:00:00.000Z",
     result: "spawned",
-    model: GLM,
+    model: CURRENT_MODEL,
     agent: "worktree-read",
     dir: "/tmp/w",
     briefSha256: HEX("e"),
@@ -3050,7 +3091,7 @@ test("buildLogLine: shape, no brief text, bounded size", () => {
   const wide = buildLogLine({
     at: "t",
     result: "dir",
-    model: GLM,
+    model: CURRENT_MODEL,
     agent: "worktree-read",
     dir: `/${"\u0001".repeat(1023)}`,
     briefSha256: HEX("e"),
@@ -3065,7 +3106,7 @@ test("buildLogLine: shape, no brief text, bounded size", () => {
   const atLine = buildLogLine({
     at: "t",
     result: "brief",
-    model: GLM,
+    model: CURRENT_MODEL,
     agent: null,
     dir: "/w",
     briefSha256: HEX("e"),

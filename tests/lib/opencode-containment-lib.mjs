@@ -1105,7 +1105,6 @@ export async function orchestrateModels({
  * the entry is added or --accept-host is given.
  */
 export const PROVIDER_HOSTS = {
-  "zai-coding-plan": ["api.z.ai:443"],
   sarashina: ["api.sarashina.ai:443"],
   opencode: ["opencode.ai:443", "models.opencode.ai:443"],
   "opencode-go": ["opencode.ai:443"],

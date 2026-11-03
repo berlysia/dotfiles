@@ -240,12 +240,12 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
         tool_use_id: "tu2",
         sessionId: "s1",
         command:
-          'cd x && opencode run -m zai-coding-plan/glm-5.3 --variant high "do it"',
+          'cd x && opencode run -m opencode-go/kimi-k2.7-code --variant high "do it"',
       });
       assert.equal(r.status, 0, r.stderr);
       assert.match(
         r.stdout,
-        /^d-[0-9a-f]{12} opencode zai-coding-plan\/glm-5\.3 high\n$/,
+        /^d-[0-9a-f]{12} opencode opencode-go\/kimi-k2\.7-code high\n$/,
       );
     } finally {
       sb.done();
@@ -329,7 +329,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
           tool_use_id: "tu-new",
           sessionId: "s1",
           command:
-            "delegation offload --exposure external-ok --model zai-coding-plan/glm-5.3 --brief-file /x/b.md",
+            "delegation offload --exposure external-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
         }),
       );
       assert.equal((await sb.run(["lapse", id])).status, 0);
@@ -346,6 +346,10 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
       assert.equal(
         groups.reduce((n, g) => n + g.n, 0),
         1,
+      );
+      assert.equal(
+        groups.some((g) => g.model === "zai-coding-plan/glm-5.3"),
+        true,
       );
       const lapsed = lapseGroups(
         folded,
@@ -589,11 +593,11 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
   it("route --exclude accepts repeatable provider and destination names", async () => {
     const sb = sandbox();
     try {
-      seedVerifiedOpencode(sb, ["zai-coding-plan/glm-5.3"]);
+      seedVerifiedOpencode(sb, ["opencode-go/kimi-k2.7-code"]);
       const usageBin = seedRouteUsage(sb, {
         claude: routeUsageEntry(10),
         codex: routeUsageEntry(0),
-        zai: routeUsageEntry(4),
+        "opencode-go": routeUsageEntry(4),
       });
       const env = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };
       const codex = await sb.run(
@@ -614,7 +618,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
       const codexRecommendation = codex.stdout
         .split("\n")
         .find((line) => line.startsWith("推奨:"));
-      assert.match(codexRecommendation, /^推奨: z\.ai /);
+      assert.match(codexRecommendation, /^推奨: opencode-go /);
       assert.doesNotMatch(codexRecommendation, /codex/);
 
       const both = await sb.run(
@@ -629,7 +633,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
           "--exclude",
           "codex",
           "--exclude",
-          "zai",
+          "opencode-go",
         ],
         env,
       );
@@ -688,6 +692,12 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
         ["route", "--kind", "impl", "--size", "M", "--exclude", "no-such-name"],
         "no-such-name",
       );
+      for (const name of ["zai", "zai-glm"]) {
+        await reject(
+          ["route", "--kind", "impl", "--size", "M", "--exclude", name],
+          name,
+        );
+      }
       await reject(
         ["route", "--kind", "impl", "--size", "M", "--exclude"],
         undefined,
@@ -831,7 +841,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
         tool: "Bash",
         tool_use_id: "tu8",
         sessionId: "s1",
-        command: "opencode run -m zai-coding-plan/glm-5.3 CMD-SENTINEL",
+        command: "opencode run -m opencode-go/kimi-k2.7-code CMD-SENTINEL",
       });
       const t2 = readFileSync(join(dir, `${idOf(b)}.json`), "utf8");
       assert.equal(t2.includes("CMD-SENTINEL"), false);
@@ -1728,7 +1738,7 @@ describe("delegation cli: model from the agent definition", () => {
     it("verified external-ok route exposes only the recorded model", async () => {
       const sb = sandbox();
       try {
-        seedVerifiedOpencode(sb, ["zai-coding-plan/glm-5.3"]);
+        seedVerifiedOpencode(sb, ["opencode-go/kimi-k2.7-code"]);
         const usageBin = join(sb.root, "ai-usage");
         const usage = {
           fetchedAt: "2026-10-29T00:00:00.000Z",
@@ -1745,7 +1755,7 @@ describe("delegation cli: model from the agent definition", () => {
               },
               exhausted: false,
             },
-            zai: {
+            "opencode-go": {
               ok: true,
               fiveHour: {
                 usedPercent: 10,
@@ -1779,7 +1789,7 @@ describe("delegation cli: model from the agent definition", () => {
         );
         assert.equal(r.status, 0, r.stderr);
         assert.match(r.stdout, /claude 5h=under week=ahead/);
-        assert.match(r.stdout, /z\.ai 5h=under week=under/);
+        assert.match(r.stdout, /opencode-go\(推定\) 5h=under week=under/);
         const lines = r.stdout.split("\n");
         const classification = lines.find((line) =>
           line.startsWith(
@@ -1792,7 +1802,7 @@ describe("delegation cli: model from the agent definition", () => {
         assert.match(classification, /opencode free glm/);
         assert.ok(
           lines.some((line) =>
-            line.includes("--model zai-coding-plan/glm-5.3"),
+            line.includes("--model opencode-go/kimi-k2.7-code"),
           ),
           r.stdout,
         );
@@ -1807,7 +1817,6 @@ describe("delegation cli: model from the agent definition", () => {
         const usageBin = seedRouteUsage(sb, {
           claude: routeUsageEntry(90),
           codex: routeUsageEntry(0, { exhausted: true }),
-          zai: routeUsageEntry(0, { exhausted: true }),
           "opencode-go": routeUsageEntry(2),
         });
         const env = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };

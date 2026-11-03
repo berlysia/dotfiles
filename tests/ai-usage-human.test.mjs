@@ -28,13 +28,13 @@ const localReset = new Date(RESET)
 test("uses a readable name and floors the percent", () => {
   const out = formatHuman([
     {
-      provider: "zai",
+      provider: "codex",
       ok: true,
       data: {},
       summary: summary(window(99.96, RESET), window(2)),
     },
   ]);
-  assert.equal(out, `Z.ai  5h 99% (${localReset})  week 2%\n`);
+  assert.equal(out, `Codex  5h 99% (${localReset})  week 2%\n`);
 });
 
 test("opencode-go is marked estimated and also shows the month", () => {
@@ -108,21 +108,26 @@ test("--json keeps the failure on stderr with exit code 1", () => {
   assert.match(run.stderr, /^ai-usage: opencode-go: /);
 });
 
-test("--summary stays JSON and keys the Z.ai provider as zai", () => {
+test("the removed provider name is rejected", () => {
   const run = runCli(["zai", "--summary"]);
-  assert.equal(run.status, 1);
-  const out = JSON.parse(run.stdout);
-  assert.deepEqual(Object.keys(out.providers), ["zai"]);
-  assert.equal(out.providers.zai.ok, false);
+  assert.equal(run.status, 2);
+  assert.equal(run.stdout, "");
+  assert.equal(run.stderr, "unknown argument: zai\n");
 });
 
 test("--json with several providers prints the envelope", () => {
-  const run = runCli(["zai", "opencode-go", "--json"]);
+  const run = runCli(["opencode-go", "sarashina", "--json"]);
   assert.equal(run.status, 1);
   assert.deepEqual(Object.keys(JSON.parse(run.stdout).providers), [
-    "zai",
     "opencode-go",
+    "sarashina",
   ]);
+});
+
+test("help does not list the removed provider", () => {
+  const run = runCli(["--help"]);
+  assert.equal(run.status, 0);
+  assert.doesNotMatch(run.stdout, /zai|z\.ai/i);
 });
 
 test("the removed names exit with 2", () => {

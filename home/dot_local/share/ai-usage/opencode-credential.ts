@@ -8,11 +8,9 @@ import { isRecord } from "./lib.ts";
  * The Go entry is only checked for existence; its key is never used.
  */
 export const SARASHINA_INTEGRATION_ID = "sarashina";
-export const ZAI_INTEGRATION_ID = "zai-coding-plan";
 export const OPENCODE_GO_INTEGRATION_ID = "opencode-go";
 export const OPENCODE_CREDENTIAL_PROVIDERS = [
   SARASHINA_INTEGRATION_ID,
-  ZAI_INTEGRATION_ID,
   OPENCODE_GO_INTEGRATION_ID,
 ] as const;
 

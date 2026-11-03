@@ -9,16 +9,10 @@ import {
 import type { ForecastRead } from "./forecast-file.ts";
 
 export type PaceState = "under" | "ahead" | "exhausted" | "unknown";
-export type ProviderName =
-  | "claude"
-  | "codex"
-  | "zai"
-  | "sarashina"
-  | "opencode-go";
+export type ProviderName = "claude" | "codex" | "sarashina" | "opencode-go";
 export const PROVIDERS: readonly ProviderName[] = [
   "claude",
   "codex",
-  "zai",
   "sarashina",
   "opencode-go",
 ];
@@ -90,7 +84,7 @@ export function paceFiveHour(
   if (exhausted) return "exhausted";
   if (w === null) return "unknown";
   if (w.usedPercent >= 100) return "exhausted";
-  // An unused window has not started, so it has no reset yet (Z.ai reports
+  // An unused window has not started, so it has no reset yet (OpenCode Go reports
   // this); nothing spent cannot be ahead. Any use without a reset stays unknown.
   if (w.usedPercent === 0 && w.resetsAt === null) return "under";
   if (resetsInFuture(w, now) === null) return "unknown";
@@ -303,7 +297,6 @@ export function parseUsageSummary(
   const out: Record<ProviderName, ProviderUsage | null> = {
     claude: null,
     codex: null,
-    zai: null,
     sarashina: null,
     "opencode-go": null,
   };

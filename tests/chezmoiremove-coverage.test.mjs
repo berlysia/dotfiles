@@ -169,13 +169,23 @@ test("findMissingRemovals: targets that are still managed are not leftovers", ()
   );
 });
 
-test("findMissingRemovals: conditional ignore lines do not hide leftovers", () => {
+test("findMissingRemovals: removed Z.ai sources need matching entries", () => {
   assert.deepEqual(
     missing({
-      deletedSources: ["home/dot_local/bin/executable_claude-zai"],
+      deletedSources: [
+        "home/dot_env.1password.tmpl",
+        "home/dot_local/bin/executable_claude-zai",
+        "home/dot_local/bin/executable_zai-usage",
+        "home/dot_local/share/ai-usage/providers/zai.ts",
+      ],
       ignoreLines: [],
     }),
-    [".local/bin/claude-zai"],
+    [
+      ".env.1password",
+      ".local/bin/claude-zai",
+      ".local/bin/zai-usage",
+      ".local/share/ai-usage/providers/zai.ts",
+    ],
   );
 });
 

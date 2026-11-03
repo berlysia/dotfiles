@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Unified usage CLI for Claude / Codex / Cursor / Z.ai (Coding Plan) / OpenCode Go (estimated) / Sarashina.
+ * Unified usage CLI for Claude / Codex / Cursor / OpenCode Go (estimated) / Sarashina.
  *
  *   ai-usage                 fetch every provider as readable text (partial failures OK)
- *   ai-usage claude|codex|cursor|zai|opencode-go|sarashina
+ *   ai-usage claude|codex|cursor|opencode-go|sarashina
  *   claude-usage|codex-usage|…  thin wrappers that pin the provider
  */
 
@@ -17,7 +17,6 @@ import {
   fetchSarashinaUsage,
   SARASHINA_MODELS_URL,
 } from "./providers/sarashina.ts";
-import { fetchZaiUsage } from "./providers/zai.ts";
 import {
   type ProviderSummary,
   summarizeClaude,
@@ -25,14 +24,12 @@ import {
   summarizeCursor,
   summarizeOpencodeGo,
   summarizeSarashina,
-  summarizeZai,
 } from "./summary.ts";
 
 export const PROVIDERS = [
   "claude",
   "codex",
   "cursor",
-  "zai",
   "opencode-go",
   "sarashina",
 ] as const;
@@ -52,7 +49,6 @@ const FETCHERS: Record<
   claude: fetchClaudeUsage,
   codex: fetchCodexUsage,
   cursor: fetchCursorUsage,
-  zai: fetchZaiUsage,
   "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
 };
@@ -64,7 +60,6 @@ const SUMMARIZERS: Record<
   claude: summarizeClaude,
   codex: summarizeCodex,
   cursor: summarizeCursor,
-  zai: summarizeZai,
   "opencode-go": summarizeOpencodeGo,
   sarashina: summarizeSarashina,
 };
@@ -72,14 +67,13 @@ const SUMMARIZERS: Record<
 function printHelp(): void {
   process.stdout.write(`Usage: ai-usage [provider...] [options]
 
-Fetch account usage for Claude, Codex, Cursor, Z.ai, OpenCode Go, and/or Sarashina.
+Fetch account usage for Claude, Codex, Cursor, OpenCode Go, and/or Sarashina.
 By default, prints one readable line per provider.
 
 Providers (default: all):
   claude     Anthropic OAuth /usage (5h + weekly)
   codex      Codex app-server account/rateLimits/read
   cursor     Cursor DashboardService period usage
-  zai        Z.ai Coding Plan quota (via OpenCode auth)
   opencode-go  OpenCode Go (ESTIMATED from local opencode.db token counts: 5h $12,
              weekly $30, monthly $60; other machines and Console use are not seen)
   sarashina  Reachability of api.sarashina.ai (key stored by opencode auth login); no
@@ -88,7 +82,7 @@ Providers (default: all):
 Options:
   --json               JSON instead of text (payload for one provider, envelope for several)
   --summary            JSON in the same shape for every provider (see below)
-  --details            JSON only. Codex: also token activity; Z.ai: also 24h model/tool
+  --details            JSON only. Codex: also token activity
   --timeout <seconds>  Per-request timeout (default: 20)
   --verbose            JSON only. Codex: keep app-server stderr
   --auth-file <path>   Override credentials path for the selected provider

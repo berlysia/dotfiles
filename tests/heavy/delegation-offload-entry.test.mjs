@@ -29,7 +29,8 @@ const MAIN = join(
   import.meta.dirname,
   "../../home/dot_local/share/delegation/main.ts",
 );
-const GLM = "zai-coding-plan/glm-5.3";
+const GO = "opencode-go/kimi-k2.7-code";
+const LEGACY_GLM = "zai-coding-plan/glm-5.3";
 const SAR = "sarashina/sarashina3.2-mini-thinking";
 const FREE = "opencode/glm-5.3-flash-free";
 const SYSTEM_PATH = "/usr/bin:/bin";
@@ -88,7 +89,7 @@ function world(o = {}) {
   };
   const text = w.writeExe(o.script ?? {});
   const verifiedAt = new Date().toISOString();
-  const models = o.record?.models ?? [GLM, SAR, FREE];
+  const models = o.record?.models ?? [GO, SAR, FREE];
   w.record = {
     v: 2,
     realpath: w.exe,
@@ -106,9 +107,10 @@ function world(o = {}) {
     join(w.authDir, "auth.json"),
     JSON.stringify(
       Object.fromEntries(
-        (o.stored ?? ["zai-coding-plan", "sarashina", "opencode-go"]).map(
-          (p) => [p, { key: "fixture" }],
-        ),
+        (o.stored ?? ["sarashina", "opencode-go"]).map((p) => [
+          p,
+          { key: "fixture" },
+        ]),
       ),
     ),
     { mode: 0o600 },
@@ -125,7 +127,7 @@ const baseArgs = (w, extra = []) => [
   "--exposure",
   "external-ok",
   "--model",
-  GLM,
+  GO,
   "--brief-file",
   w.brief,
   "--dir",
@@ -250,7 +252,7 @@ describe("delegation offload (process)", { concurrency: true }, () => {
         "--agent",
         "worktree-read",
         "-m",
-        GLM,
+        GO,
         "--auto",
         "Reply with OK.\n",
       ]);
@@ -360,10 +362,10 @@ describe("delegation offload (process)", { concurrency: true }, () => {
     }));
 
   it("a model missing from the record is refused with that model in recovery", () =>
-    withWorld({ record: { models: [GLM] } }, async (w) => {
+    withWorld({ record: { models: [GO] } }, async (w) => {
       const r = await run(
         w,
-        baseArgs(w).map((a) => (a === GLM ? SAR : a)),
+        baseArgs(w).map((a) => (a === GO ? SAR : a)),
       );
       assert.equal(r.code, 1);
       assert.ok(r.stderr.includes(`--model ${SAR}`), r.stderr);
@@ -371,6 +373,17 @@ describe("delegation offload (process)", { concurrency: true }, () => {
         logLines(w).map((l) => l.result),
         ["verify"],
       );
+      assert.equal(launched(w), false);
+    }));
+
+  it("the removed GLM model is refused before the fake starts", () =>
+    withWorld({ record: { models: [LEGACY_GLM] } }, async (w) => {
+      const r = await run(
+        w,
+        baseArgs(w).map((a) => (a === GO ? LEGACY_GLM : a)),
+      );
+      assert.equal(r.code, 1);
+      assert.match(r.stderr, /拒否（args）/);
       assert.equal(launched(w), false);
     }));
 
@@ -397,26 +410,27 @@ describe("delegation offload (process)", { concurrency: true }, () => {
       assert.equal(launched(w), true);
     }));
 
-  it("stored credentials: a row needs its provider stored, a new provider voids nothing, a foreign id names itself", () =>
-    withWorld({ stored: [], record: { models: [GLM, SAR] } }, async (w) => {
+  it("stored credentials: a row needs its provider stored; removed and foreign ids are refused", () =>
+    withWorld({ stored: [], record: { models: [GO, SAR] } }, async (w) => {
       // nothing stored: no row is usable
       const none = await run(w, baseArgs(w));
       assert.equal(none.code, 1);
       assert.match(none.stderr, /recovery: .*opencode-containment/);
-      // only sarashina stored: its row works, GLM's does not
+      // only sarashina stored: its row works, Go's does not
       writeDb(w, ["sarashina"]);
       const sar = await run(
         w,
-        baseArgs(w).map((a) => (a === GLM ? SAR : a)),
+        baseArgs(w).map((a) => (a === GO ? SAR : a)),
       );
       assert.equal(sar.code, 0, everything(sar));
-      const glm = await run(w, baseArgs(w));
-      assert.equal(glm.code, 1);
-      // z.ai joins the set: both rows usable
+      const go = await run(w, baseArgs(w));
+      assert.equal(go.code, 1);
+      // A stale z.ai credential remains an unallowed stored id.
       rmSync(join(w.authDir, "opencode.db"));
       writeDb(w, ["sarashina", "zai-coding-plan"]);
-      const ok = await run(w, baseArgs(w));
-      assert.equal(ok.code, 0, everything(ok));
+      const stale = await run(w, baseArgs(w));
+      assert.equal(stale.code, 1);
+      assert.match(stale.stderr, /opencode auth logout zai-coding-plan/);
       rmSync(join(w.authDir, "opencode.db"));
       writeDb(w, ["mcp-github"]);
       const foreign = await run(w, baseArgs(w));
@@ -782,7 +796,6 @@ describe("exposure rules (process)", { concurrency: true }, () => {
 
 // ---- private-ok owner check: a fake gh found on PATH (the default `gh`) ----
 
-const GO = "opencode-go/kimi-k2.7-code";
 const MINE = '{"owner":{"login":"berlysia"},"isInOrganization":false}';
 
 /** A world whose record accepts a Go model, whose repo has an origin, and whose PATH has a fake gh. */
@@ -826,9 +839,7 @@ async function withOwnerWorld(o, fn) {
   }
 }
 const privateArgs = (w) =>
-  baseArgs(w).map((a) =>
-    a === GLM ? GO : a === "external-ok" ? "private-ok" : a,
-  );
+  baseArgs(w).map((a) => (a === "external-ok" ? "private-ok" : a));
 const reasonLines = (r) =>
   r.stderr.split("\n").filter((l) => l.startsWith("reason="));
 
@@ -901,9 +912,7 @@ describe("owner check (process)", { concurrency: true }, () => {
   it("external-ok never calls gh", () =>
     withOwnerWorld({}, async (w) => {
       w.writeGh({ view: null });
-      const args = baseArgs(w).map((a) =>
-        a === GLM ? "opencode-go/kimi-k2.7-code" : a,
-      );
+      const args = baseArgs(w);
       const r = await run(w, args, envOf(w));
       assert.equal(r.code, 0, everything(r));
       assert.deepEqual(w.ghCalls(), []);
