@@ -3,11 +3,13 @@
 // throwaway trees under the temp directory; opencode itself is never started.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -411,20 +413,20 @@ test("a catastrophic pattern stops at the wall clock and leaves no child", async
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
 
-// ---- T2: the generated tool -----------------------------------------------
+// ---- generated v2 plugin ---------------------------------------------------
 
-test("safe_grep.ts equals a fresh build from core.ts and exposure-rules.json", () => {
-  assert.equal(readFileSync(TOOL_PATH, "utf8"), buildToolSource());
+test("plugins/safe_grep.ts equals a fresh build from core.ts and exposure-rules.json", async () => {
+  assert.equal(readFileSync(TOOL_PATH, "utf8"), await buildToolSource());
 });
 
-test("safe_grep.ts imports only node: modules and @opencode-ai/plugin", () => {
+test("plugins/safe_grep.ts imports only node: modules and @opencode/plugin", () => {
   const source = readFileSync(TOOL_PATH, "utf8");
   const specs = [
     ...source.matchAll(/^import\b[^;]*?\bfrom\s+"([^"]+)"/gms),
   ].map((m) => m[1]);
   assert.ok(specs.length > 0);
   for (const spec of specs) {
-    assert.ok(spec.startsWith("node:") || spec === "@opencode-ai/plugin", spec);
+    assert.ok(spec.startsWith("node:") || spec === "@opencode/plugin", spec);
   }
   assert.doesNotMatch(source, /\brequire\s*\(|\bimport\s*\(/);
 });
@@ -439,9 +441,9 @@ test("the built file carries the current readDeny and secretShapes", () => {
   }
 });
 
-test("a readDeny entry added without rebuilding makes the build differ", () => {
+test("a readDeny entry added without rebuilding makes the build differ", async () => {
   const committed = readFileSync(TOOL_PATH, "utf8");
-  const edited = buildToolSource({
+  const edited = await buildToolSource({
     ...RULES,
     readDeny: [...RULES.readDeny, "zz-new-entry"],
   });
@@ -449,27 +451,24 @@ test("a readDeny entry added without rebuilding makes the build differ", () => {
   assert.ok(edited.includes('"zz-new-entry"'));
 });
 
-/** The tool file loaded with a stand-in for @opencode-ai/plugin. */
-async function loadGeneratedTool() {
+/** The plugin loaded with a stand-in for @opencode/plugin. */
+async function loadGeneratedPlugin() {
   const stage = tmpTree("stage");
-  const pluginDir = join(stage, "node_modules", "@opencode-ai", "plugin");
+  const pluginDir = join(stage, "node_modules", "@opencode", "plugin");
   mkdirSync(pluginDir, { recursive: true });
   writeFileSync(
     join(pluginDir, "package.json"),
     JSON.stringify({
-      name: "@opencode-ai/plugin",
+      name: "@opencode/plugin",
       type: "module",
       exports: "./index.js",
     }),
   );
   writeFileSync(
     join(pluginDir, "index.js"),
-    [
-      "const chain = () => { const o = { optional: () => o, describe: () => o }; return o; };",
-      "export function tool(input) { return input; }",
-      "tool.schema = { string: chain, boolean: chain };",
-      "",
-    ].join("\n"),
+    ["export const Plugin = { define(input) { return input; } };", ""].join(
+      "\n",
+    ),
   );
   writeFileSync(join(stage, "package.json"), '{"type":"module"}');
   const toolFile = join(stage, "safe_grep.ts");
@@ -477,15 +476,119 @@ async function loadGeneratedTool() {
   return (await import(pathToFileURL(toolFile).href)).default;
 }
 
-test("the generated tool gives the same answers inside the stand-in plugin", async () => {
-  const def = await loadGeneratedTool();
-  assert.deepEqual(Object.keys(def.args).sort(), [
-    "ignoreCase",
-    "path",
-    "pattern",
-  ]);
-  assert.match(def.description, /read deny list/);
-  const run = (root, args) => def.execute(args, { directory: root });
+async function setupGeneratedTool(plugin, directory) {
+  const registered = [];
+  await plugin.setup({
+    location: { directory },
+    tool: {
+      transform(callback) {
+        callback({ add: (tool) => registered.push(tool) });
+        return Promise.resolve({ dispose() {} });
+      },
+    },
+  });
+  return registered;
+}
+
+test("setup registers one JSON Schema tool rooted at location.directory", async () => {
+  const plugin = await loadGeneratedPlugin();
+  const root = tmpTree("plugin-root");
+  put(root, "ok.txt");
+  const registered = await setupGeneratedTool(plugin, root);
+  assert.equal(registered.length, 1);
+  const [tool] = registered;
+  assert.equal(tool.id, "safe_grep");
+  assert.match(tool.description, /read deny list/);
+  assert.deepEqual(tool.input, {
+    type: "object",
+    properties: {
+      pattern: {
+        type: "string",
+        description: "Regular expression, matched against one line at a time",
+      },
+      path: {
+        type: "string",
+        description:
+          "Relative file or directory to search; defaults to everything",
+      },
+      ignoreCase: {
+        type: "boolean",
+        description: "Ignore letter case when true",
+      },
+    },
+    required: ["pattern"],
+    additionalProperties: false,
+  });
+  assert.deepEqual(tool.options, { permission: "safe_grep" });
+  assert.deepEqual(await tool.execute({ pattern: MARK }), {
+    content: `ok.txt:1:${MARK}`,
+  });
+});
+
+test("setup does not register when location.directory is relative or a symlink", async () => {
+  const plugin = await loadGeneratedPlugin();
+  const relative = await setupGeneratedTool(plugin, "relative/worktree");
+  assert.deepEqual(relative, []);
+
+  const outside = tmpTree("plugin-outside");
+  const link = join(tmpTree("plugin-link-parent"), "worktree");
+  symlinkSync(outside, link);
+  const linked = await setupGeneratedTool(plugin, link);
+  assert.deepEqual(linked, []);
+
+  const realParent = tmpTree("plugin-real-parent");
+  mkdirSync(join(realParent, "worktree"));
+  const linkedParent = join(tmpTree("plugin-linked-parent"), "parent");
+  symlinkSync(realParent, linkedParent);
+  const linkedAncestor = await setupGeneratedTool(
+    plugin,
+    join(linkedParent, "worktree"),
+  );
+  assert.deepEqual(linkedAncestor, []);
+});
+
+test("execute refuses a replaced start directory or parent directory", async () => {
+  const plugin = await loadGeneratedPlugin();
+
+  const linkedRootParent = tmpTree("root-link");
+  const linkedRoot = join(linkedRootParent, "worktree");
+  const linkedRootTarget = join(linkedRootParent, "original-worktree");
+  mkdirSync(linkedRoot);
+  const linkTool = (await setupGeneratedTool(plugin, linkedRoot))[0];
+  renameSync(linkedRoot, linkedRootTarget);
+  symlinkSync(linkedRootTarget, linkedRoot);
+  assert.deepEqual(await linkTool.execute({ pattern: MARK }), {
+    content: "検索を始められない",
+  });
+
+  const replacedRootParent = tmpTree("root-replaced");
+  const replacedRoot = join(replacedRootParent, "worktree");
+  const replacedRootSaved = join(replacedRootParent, "original-worktree");
+  mkdirSync(replacedRoot);
+  const replacedTool = (await setupGeneratedTool(plugin, replacedRoot))[0];
+  renameSync(replacedRoot, replacedRootSaved);
+  mkdirSync(replacedRoot);
+  assert.deepEqual(await replacedTool.execute({ pattern: MARK }), {
+    content: "検索を始められない",
+  });
+
+  const parentBase = tmpTree("parent-replaced");
+  const parent = join(parentBase, "parent");
+  const root = join(parent, "worktree");
+  mkdirSync(root, { recursive: true });
+  const parentTool = (await setupGeneratedTool(plugin, root))[0];
+  const savedParent = join(parentBase, "original-parent");
+  const replacementParent = join(parentBase, "replacement-parent");
+  mkdirSync(join(replacementParent, "worktree"), { recursive: true });
+  renameSync(parent, savedParent);
+  symlinkSync(replacementParent, parent);
+  assert.deepEqual(await parentTool.execute({ pattern: MARK }), {
+    content: "検索を始められない",
+  });
+});
+
+test("the generated plugin gives T1 search answers inside the stand-in plugin", async () => {
+  const plugin = await loadGeneratedPlugin();
 
   const root = tmpTree("gen");
   const outside = tmpTree("gen-out");
@@ -512,15 +615,18 @@ test("the generated tool gives the same answers inside the stand-in plugin", asy
     Array.from({ length: 300 }, (_, i) => `n${i} QQQ`).join("\n"),
   );
 
+  const [def] = await setupGeneratedTool(plugin, root);
+  const run = async (args) => (await def.execute(args)).content;
+
   const [all, envPath, gitPath, key, token, many, caseless] = await Promise.all(
     [
-      run(root, { pattern: MARK }),
-      run(root, { pattern: MARK, path: ".env" }),
-      run(root, { pattern: MARK, path: ".git" }),
-      run(root, { pattern: "^MIIEvQ" }),
-      run(root, { pattern: "^sk-" }),
-      run(root, { pattern: "QQQ" }),
-      run(root, { pattern: "zxqmarker", ignoreCase: true, path: "sub" }),
+      run({ pattern: MARK }),
+      run({ pattern: MARK, path: ".env" }),
+      run({ pattern: MARK, path: ".git" }),
+      run({ pattern: "^MIIEvQ" }),
+      run({ pattern: "^sk-" }),
+      run({ pattern: "QQQ" }),
+      run({ pattern: "zxqmarker", ignoreCase: true, path: "sub" }),
     ],
   );
   const lines = all.split("\n").sort();
@@ -539,4 +645,45 @@ test("the generated tool gives the same answers inside the stand-in plugin", asy
   assert.equal(many.split("\n").length, 201);
   assert.match(many, /\[truncated/);
   assert.equal(caseless, `sub/ok.txt:1:${MARK}`);
+});
+
+const PACKAGE_MODIFIER_PATH = join(
+  import.meta.dirname,
+  "..",
+  "home",
+  "dot_config",
+  "opencode",
+  "modify_package.json",
+);
+
+function runPackageModifier(input) {
+  const result = spawnSync(
+    "chezmoi",
+    ["execute-template", "--with-stdin", "--file", PACKAGE_MODIFIER_PATH],
+    { encoding: "utf8", input, timeout: 10_000 },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test("modify_package.json pins the plugin and preserves other package keys", () => {
+  const current = {
+    name: "opencode",
+    private: true,
+    dependencies: {
+      "@opencode-ai/plugin": "1.19.4",
+      unrelated: "3.1.0",
+    },
+    other: { enabled: true },
+  };
+  assert.deepEqual(runPackageModifier(JSON.stringify(current)), {
+    ...current,
+    dependencies: {
+      ...current.dependencies,
+      "@opencode/plugin": "2.2.0",
+    },
+  });
+  assert.deepEqual(runPackageModifier(""), {
+    dependencies: { "@opencode/plugin": "2.2.0" },
+  });
 });

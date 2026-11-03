@@ -19,7 +19,7 @@ import {
   statSync,
 } from "node:fs";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
-import { tool } from "@opencode-ai/plugin";
+import { Plugin } from "@opencode/plugin";
 
 const READ_DENY: readonly string[] = [
   ".git",
@@ -89,45 +89,47 @@ const READ_DENY: readonly string[] = [
   ".claude/**",
   "**/.claude/**",
   ".codex/**",
-  "**/.codex/**"
+  "**/.codex/**",
 ];
 
 const SECRET_SHAPES: readonly SecretShape[] = [
   {
-    "name": "秘密鍵の形",
-    "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    "flags": ""
+    name: "秘密鍵の形",
+    pattern: "-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    flags: "",
   },
   {
-    "name": "AWS のアクセスキーの形",
-    "pattern": "AKIA[0-9A-Z]{16}",
-    "flags": ""
+    name: "AWS のアクセスキーの形",
+    pattern: "AKIA[0-9A-Z]{16}",
+    flags: "",
   },
   {
-    "name": "トークンの形",
-    "pattern": "(?:ghp_|github_pat_|sk-ant-|xoxb-|xoxp-)[A-Za-z0-9]{20,}",
-    "flags": ""
+    name: "トークンの形",
+    pattern: "(?:ghp_|github_pat_|sk-ant-|xoxb-|xoxp-)[A-Za-z0-9]{20,}",
+    flags: "",
   },
   {
-    "name": "URL の userinfo の形",
-    "pattern": "://(?:[^/\\s@＠:?#]{1,256}:[^/\\s@＠?#]{1,256}|[A-Za-z0-9_-]{20,256})[@＠]",
-    "flags": ""
+    name: "URL の userinfo の形",
+    pattern:
+      "://(?:[^/\\s@＠:?#]{1,256}:[^/\\s@＠?#]{1,256}|[A-Za-z0-9_-]{20,256})[@＠]",
+    flags: "",
   },
   {
-    "name": "JWT の形",
-    "pattern": "eyJ[A-Za-z0-9_-]{1,1021}\\.[A-Za-z0-9_-]{1,4096}\\.[A-Za-z0-9_-]{1,1024}",
-    "flags": ""
+    name: "JWT の形",
+    pattern:
+      "eyJ[A-Za-z0-9_-]{1,1021}\\.[A-Za-z0-9_-]{1,4096}\\.[A-Za-z0-9_-]{1,1024}",
+    flags: "",
   },
   {
-    "name": "Google の API キーの形",
-    "pattern": "AIza[A-Za-z0-9_-]{35}",
-    "flags": ""
+    name: "Google の API キーの形",
+    pattern: "AIza[A-Za-z0-9_-]{35}",
+    flags: "",
   },
   {
-    "name": "sk- の鍵の形",
-    "pattern": "(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,256}",
-    "flags": ""
-  }
+    name: "sk- の鍵の形",
+    pattern: "(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,256}",
+    flags: "",
+  },
 ];
 
 // Core of the `safe_grep` tool for the offload agents. build.ts inlines this
@@ -139,7 +141,6 @@ const SECRET_SHAPES: readonly SecretShape[] = [
 // material, secret shapes, over-long lines) reach the regular expression,
 // because a match/no-match answer on a masked line would leak its content
 // one guess at a time.
-
 
 type SecretShape = { name: string; pattern: string; flags: string };
 
@@ -173,7 +174,7 @@ const DEFAULT_LIMITS: SearchLimits = {
 };
 
 type SearchRequest = {
-  /** Absolute launch directory (opencode `ctx.directory`). */
+  /** Absolute launch directory (opencode plugin `location.directory`). */
   launchDir: string;
   pattern: string;
   /** Relative path to narrow the search to. */
@@ -221,6 +222,48 @@ function buildDenyMatcher(
 // ---- path handling --------------------------------------------------------
 
 type Start = { abs: string; rel: string };
+
+type StartDirectoryIdentity = {
+  realpath: string;
+  dev: number;
+  ino: number;
+};
+
+/** Capture an absolute, non-symlinked directory for the plugin setup. */
+function captureStartDirectoryIdentity(
+  directory: string,
+): StartDirectoryIdentity | null {
+  if (!isAbsolute(directory)) return null;
+  try {
+    const realpath = realpathSync(directory);
+    if (realpath !== directory) return null;
+    const st = lstatSync(directory);
+    if (!st.isDirectory()) return null;
+    return { realpath, dev: st.dev, ino: st.ino };
+  } catch {
+    return null;
+  }
+}
+
+/** Check that a setup directory still names the same ordinary directory. */
+function matchesStartDirectoryIdentity(
+  directory: string,
+  identity: StartDirectoryIdentity,
+): boolean {
+  if (!isAbsolute(directory)) return false;
+  try {
+    const realpath = realpathSync(directory);
+    const st = lstatSync(directory);
+    return (
+      realpath === identity.realpath &&
+      st.isDirectory() &&
+      st.dev === identity.dev &&
+      st.ino === identity.ino
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The directory or file the search starts from. Every refusal (absolute,
@@ -447,10 +490,7 @@ type NodeResolution =
  * (inside opencode `process.execPath` is opencode itself). A node that lives
  * inside the launch directory is refused: the agent can edit files there.
  */
-function resolveNode(
-  pathEnv: string,
-  launchDir: string,
-): NodeResolution {
+function resolveNode(pathEnv: string, launchDir: string): NodeResolution {
   const entries = pathEnv.split(delimiter).filter((p) => isAbsolute(p));
   const roots = new Set<string>([resolve(launchDir)]);
   try {
@@ -668,31 +708,55 @@ function formatSearchResult(result: SearchResult): string {
     : body;
 }
 
-export default tool({
-  description:
-    "Search file contents under the working directory with a regular expression (JavaScript syntax). Returns one line per match as path:line:text. Paths on the read deny list, symbolic links, and lines that hold secrets or key material are not searched and never appear in the result.",
-  args: {
-    pattern: tool.schema
-      .string()
-      .describe("Regular expression, matched against one line at a time"),
-    path: tool.schema
-      .string()
-      .optional()
-      .describe("Relative file or directory to search; defaults to everything"),
-    ignoreCase: tool.schema
-      .boolean()
-      .optional()
-      .describe("Ignore letter case when true"),
-  },
-  async execute(args, ctx) {
-    const result = await searchTree({
-      launchDir: ctx.directory,
-      pattern: args.pattern,
-      path: args.path,
-      ignoreCase: args.ignoreCase,
-      readDeny: READ_DENY,
-      secretShapes: SECRET_SHAPES,
-    });
-    return formatSearchResult(result);
+export default Plugin.define({
+  id: "safe_grep",
+  async setup(ctx) {
+    const launchDir = ctx.location.directory;
+    const identity = captureStartDirectoryIdentity(launchDir);
+    if (identity === null) return;
+    const registration = await ctx.tool.transform((editor) =>
+      editor.add({
+        id: "safe_grep",
+        description:
+          "Search file contents under the working directory with a regular expression (JavaScript syntax). Returns one line per match as path:line:text. Paths on the read deny list, symbolic links, and lines that hold secrets or key material are not searched and never appear in the result.",
+        input: {
+          type: "object",
+          properties: {
+            pattern: {
+              type: "string",
+              description:
+                "Regular expression, matched against one line at a time",
+            },
+            path: {
+              type: "string",
+              description:
+                "Relative file or directory to search; defaults to everything",
+            },
+            ignoreCase: {
+              type: "boolean",
+              description: "Ignore letter case when true",
+            },
+          },
+          required: ["pattern"],
+          additionalProperties: false,
+        },
+        options: { permission: "safe_grep" },
+        async execute(args) {
+          if (!matchesStartDirectoryIdentity(launchDir, identity)) {
+            return { content: "検索を始められない" };
+          }
+          const result = await searchTree({
+            launchDir: identity.realpath,
+            pattern: args.pattern,
+            path: args.path,
+            ignoreCase: args.ignoreCase,
+            readDeny: READ_DENY,
+            secretShapes: SECRET_SHAPES,
+          });
+          return { content: formatSearchResult(result) };
+        },
+      }),
+    );
+    return () => registration.dispose();
   },
 });

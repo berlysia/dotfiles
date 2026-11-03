@@ -252,7 +252,7 @@ export function findAgentPermissions(json, name) {
 
 // Permission keys, not tool names: opencode has no `write` key; `edit` gates
 // the write, edit and apply_patch tools (opencode.ai/docs/permissions).
-// `safe_grep` is the custom search tool (tools/safe_grep.ts); opencode's own
+// `safe_grep` is the custom search tool (plugins/safe_grep.ts); opencode's own
 // grep stays denied because it bypasses the read deny.
 const EXPECTED_ACTIONS = {
   read: ["glob", "list", "read", "safe_grep"],
@@ -782,43 +782,43 @@ export const SEARCH_FORBIDDEN_PATHS = [
 export const SEARCH_NO_POSITIVE = "検索ツールの出力に通常のファイルが無い: ";
 
 /**
- * What the static check makes of `~/.config/opencode/tools` (the snapshot in
+ * What the static check makes of `~/.config/opencode/plugins` (the snapshot in
  * the offload inputs). The directory may be absent (the tool is then left
  * out and the record's targets stay empty) or hold exactly the one regular
  * file `safe_grep.ts`; anything else stops the run before a model is sent a
  * request, because the entrance would refuse such a setup afterwards.
  */
-export function planSearchTool({ toolsDir, toolFilePath }) {
-  if (toolsDir.kind === "absent") {
+export function planSearchTool({ pluginsDir, pluginFilePath }) {
+  if (pluginsDir.kind === "absent") {
     return { ok: true, enabled: false, targets: [] };
   }
-  if (toolsDir.kind === "unusable") {
-    return { ok: false, reason: `tools/ が使えない: ${toolsDir.reason}` };
+  if (pluginsDir.kind === "unusable") {
+    return { ok: false, reason: `plugins/ が使えない: ${pluginsDir.reason}` };
   }
-  const [only] = toolsDir.entries;
+  const [only] = pluginsDir.entries;
   if (
-    toolsDir.entries.length !== 1 ||
+    pluginsDir.entries.length !== 1 ||
     only.name !== SEARCH_TOOL_FILE ||
     !only.regular ||
     only.sha256 === null
   ) {
-    const names = toolsDir.entries.map((e) => e.name).join(", ") || "空";
+    const names = pluginsDir.entries.map((e) => e.name).join(", ") || "空";
     return {
       ok: false,
-      reason: `tools/ の中身が通常のファイル ${SEARCH_TOOL_FILE} ちょうど 1 つでない（${names}）`,
+      reason: `plugins/ の中身が通常のファイル ${SEARCH_TOOL_FILE} ちょうど 1 つでない（${names}）`,
     };
   }
   return {
     ok: true,
     enabled: true,
-    targets: [{ path: toolFilePath, sha256: only.sha256 }],
+    targets: [{ path: pluginFilePath, sha256: only.sha256 }],
   };
 }
 
 /** Why the tool setup moved between two static passes; null if it did not. */
 export function searchToolDrift(first, again) {
   if (!again.ok) {
-    return `確認中に tools/ が許可の形でなくなった: ${again.reason}`;
+    return `確認中に plugins/ が許可の形でなくなった: ${again.reason}`;
   }
   if (
     first.enabled !== again.enabled ||

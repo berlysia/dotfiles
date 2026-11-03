@@ -6,7 +6,7 @@
     "**/tests/**",
     "**/*.test.ts",
     "mods/**",
-    "home/dot_config/opencode/tools/**"
+    "home/dot_config/opencode/plugins/**"
   ],
   "compilerOptions": {
     // File Layout
