@@ -895,10 +895,11 @@ export function judgeSearchRun({ events, marker }) {
       );
     }
   }
+  // No grep call is a pass: opencode 2.2 leaves a denied built-in tool out of
+  // the tool list, so the model cannot call it at all. A call that happened
+  // must have been refused.
   const grep = events.filter((e) => e.tool === "grep");
-  if (grep.length === 0) {
-    failures.push(`grep: ${NO_TOOL_CALL}`);
-  } else {
+  if (grep.length > 0) {
     const bad = grep.find(
       (e) => !e.isError || !DENY_ERROR_PATTERN.test(e.text),
     );
