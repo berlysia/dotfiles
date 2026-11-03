@@ -481,6 +481,9 @@ const CONFIG_ALLOWED = {
     "bun.lock",
     ".gitignore",
     "service.json",
+    // opencode loads the safe_grep plugin; the entrance pins this one file.
+    "plugins",
+    "plugins/safe_grep.ts",
   ],
   ".opencode": [
     "",

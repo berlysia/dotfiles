@@ -497,7 +497,8 @@ test("setup registers one JSON Schema tool rooted at location.directory", async 
   const registered = await setupGeneratedTool(plugin, root);
   assert.equal(registered.length, 1);
   const [tool] = registered;
-  assert.equal(tool.id, "safe_grep");
+  assert.equal(tool.name, "safe_grep");
+  assert.equal(tool.id, undefined);
   assert.match(tool.description, /read deny list/);
   assert.deepEqual(tool.input, {
     type: "object",
