@@ -48,7 +48,9 @@
   // Agents used by `delegation offload`. Permissions are an allowlist: the
   // leading "*": "deny" is overridden only by the entries after it. The deny
   // lists mirror READ_DENY / EDIT_DENY in delegation/offload.ts (a test keeps
-  // them equal). grep is denied because it bypasses the read deny.
+  // them equal). grep is denied because it bypasses the read deny; search goes
+  // through safe_grep (tools/safe_grep.ts, generated from the same rules),
+  // which the offload entrance accepts only by its recorded hash.
   "agent": {
     "worktree-read": {
       "description": "Read-only agent for delegations that leave the machine",
@@ -129,6 +131,7 @@
         "glob": "allow",
         "list": "allow",
         "grep": "deny",
+        "safe_grep": "allow",
         "bash": "deny",
         "webfetch": "deny",
         "websearch": "deny",
@@ -484,6 +487,7 @@
         "glob": "allow",
         "list": "allow",
         "grep": "deny",
+        "safe_grep": "allow",
         "bash": "deny",
         "webfetch": "deny",
         "websearch": "deny",
