@@ -1214,6 +1214,11 @@ export function buildChildEnv(parent: Env): Record<string, string> {
     if (ENV_PASS.has(k) || k.startsWith("LC_")) out[k] = v;
   }
   out.OPENCODE_DISABLE_CLAUDE_CODE = "1";
+  // opencode otherwise refreshes its model catalog from models.opencode.ai,
+  // a host outside the provider's allowed list, which the containment check
+  // counts as a containment failure. The catalog bundled in the binary still
+  // lists the opencode-go models, so allowing the host is not needed.
+  out.OPENCODE_DISABLE_MODELS_FETCH = "1";
   return out;
 }
 

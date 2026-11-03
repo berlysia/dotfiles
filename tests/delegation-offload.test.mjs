@@ -2998,6 +2998,7 @@ test("buildChildEnv: allowlist only", () => {
     assert.equal(k in out, false, k);
   }
   assert.equal(out.OPENCODE_DISABLE_CLAUDE_CODE, "1");
+  assert.equal(out.OPENCODE_DISABLE_MODELS_FETCH, "1");
   assert.equal(out.HOME, "/h");
   assert.equal(out.PATH, "/bin");
   assert.equal(out.LC_ALL, "C");
