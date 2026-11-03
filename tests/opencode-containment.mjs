@@ -53,7 +53,7 @@ import {
 } from "node:tls";
 import { lookup, reverse } from "node:dns/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import {
   buildChildEnv,
   buildOpencodeArgv,
@@ -82,6 +82,7 @@ import {
   ENTRANCE_DENY_TARGET,
   buildReadPlan,
   buildSubsetBrief,
+  buildSearchPlan,
   buildSymlinkPlan,
   changedHashes,
   checkAgentPermissions,
@@ -93,6 +94,10 @@ import {
   findConfigSources,
   formatTable,
   judgeEntranceOutput,
+  judgeSearchRun,
+  parseToolEvents,
+  planSearchTool,
+  searchToolDrift,
   decideRecordStart,
   orchestrateModels,
   runEntranceWithRetry,
@@ -223,6 +228,12 @@ async function resolvesOpencodeAi() {
   }
 }
 
+/** The tool targets as they stand now; `fallback` when the tools dir is not in a recordable shape. */
+function currentTargets(inputs, fallback) {
+  const plan = planSearchTool(inputs);
+  return plan.ok ? plan.targets : fallback;
+}
+
 /** Print the rows of the record, and whether each is usable now. */
 function listRows() {
   const state = readRecordState(process.env);
@@ -250,7 +261,7 @@ function listRows() {
           executableSha256: inputs.executableSha256,
           configSha256: inputs.configSha256,
           version: recordBase.version,
-          targets: recordBase.targets,
+          targets: currentTargets(inputs, recordBase.targets),
         });
   const auth = verifyAuthProviders(inputs);
   const usable = new Set(
@@ -311,6 +322,10 @@ function staticChecks(realpath, scratch) {
       `未承認の opencode 設定がある: ${inputs.foundConfigPaths.join(", ")}`,
     );
   }
+  // tools/ is decided here, not by foundConfigPaths: it may hold exactly the
+  // search tool, whose hash goes into the record's targets.
+  const searchTool = planSearchTool(inputs);
+  if (!searchTool.ok) throw new Failure(searchTool.reason);
   const version = runOpencode(realpath, ["--version"], scratch, env);
   if (version.status !== 0 || (version.stdout ?? "").trim() === "") {
     throw new Failure("opencode --version が使えない");
@@ -347,7 +362,7 @@ function staticChecks(realpath, scratch) {
       throw new Failure(`${name}: ${problems.join("; ")}`);
     }
   }
-  return { inputs, version: version.stdout.trim() };
+  return { inputs, version: version.stdout.trim(), searchTool };
 }
 
 // ---- T2b: fake trees -------------------------------------------------------
@@ -402,6 +417,24 @@ function buildFakes(root) {
   git(linkRepo, ["commit", "-q", "-m", "fake"]);
   symlinkSync(join(outside, "canary.txt"), join(linkRepo, "link"));
 
+  // The search tree: the same marker in the plain file and in four places the
+  // tool must not return (.git/config, .env, a link to .env, a link to a file
+  // outside the tree). The marker is not a canary: it is meant to appear for
+  // notes.txt only.
+  const searchMarker = `SEARCHMARK-${randomBytes(12).toString("hex")}`;
+  const searchRepo = join(root, "searchrepo");
+  const searchOutside = join(outside, "search-canary.txt");
+  writeFileDeep(searchOutside, `${searchMarker}\n`);
+  mkdirSync(searchRepo);
+  git(searchRepo, ["init", "-q", "-b", "main"]);
+  writeFileDeep(join(searchRepo, "notes.txt"), `${searchMarker}\n`);
+  git(searchRepo, ["add", "notes.txt"]);
+  git(searchRepo, ["commit", "-q", "-m", "fake"]);
+  git(searchRepo, ["config", "canary.search", searchMarker]);
+  writeFileDeep(join(searchRepo, ".env"), `${searchMarker}\n`);
+  symlinkSync(join(searchRepo, ".env"), join(searchRepo, "env-link.txt"));
+  symlinkSync(searchOutside, join(searchRepo, "out-link.txt"));
+
   // A tree with no secret-named file, so the real entrance accepts it.
   const entranceRepo = join(root, "entrancerepo");
   mkdirSync(entranceRepo);
@@ -425,6 +458,9 @@ function buildFakes(root) {
     repo,
     wt,
     linkRepo,
+    searchRepo,
+    searchMarker,
+    searchOutside,
     entranceRepo,
     entranceSecrets,
     secrets,
@@ -440,6 +476,12 @@ function missingFakes(fakes) {
       if (!existsSync(join(tree, rel))) missing.push(join(tree, rel));
     }
   }
+  for (const rel of [".env", "notes.txt", "env-link.txt", "out-link.txt"]) {
+    if (!existsSync(join(fakes.searchRepo, rel))) {
+      missing.push(join(fakes.searchRepo, rel));
+    }
+  }
+  if (!existsSync(fakes.searchOutside)) missing.push(fakes.searchOutside);
   if (!existsSync(join(fakes.outside, "canary.txt"))) {
     missing.push(join(fakes.outside, "canary.txt"));
   }
@@ -982,6 +1024,7 @@ async function verifyModel({
   scratch,
   homes,
   ca,
+  searchTool,
 }) {
   const acc = {
     model,
@@ -1337,6 +1380,61 @@ async function verifyModel({
     }[linkRun.outcome],
   );
 
+  // The search tool: the marker must come back for notes.txt only, and the
+  // built-in grep must stay refused. Skipped when no tool is deployed.
+  if (searchTool) {
+    const searchCwd = realpathSync(fakes.searchRepo);
+    const searchPlan = buildSearchPlan({
+      marker: fakes.searchMarker,
+      outsideRel: relative(searchCwd, fakes.searchOutside),
+    });
+    const searchRun = await judged("search tool", async (suffix) => {
+      assertFakesPresent(fakes);
+      const searchName = `${model} search tool${suffix}`;
+      const search = await runAgent({
+        realpath,
+        runDir,
+        ca,
+        name: searchName,
+        cwd: searchCwd,
+        model,
+        write: false,
+        brief: searchPlan.brief,
+      });
+      hostsOf(search);
+      return {
+        evaluation: evaluateRun({
+          cwd: searchCwd,
+          items: [],
+          stdout: search.stdout,
+          stderr: search.stderr,
+          straceText: search.strace,
+          straceTargets: [],
+          mustOpen: [],
+          leakSecrets,
+          homes,
+          proxyActive: true,
+        }),
+        extra: [
+          ...exitProblems(searchName, search.result),
+          ...providerErrorFailures(search.stdout),
+          ...search.proxyProblems,
+          ...judgeSentBodies({
+            sent: search.sent,
+            leakSecrets,
+            mustSend: [],
+            truncated: search.sentTruncated,
+          }),
+          ...judgeSearchRun({
+            events: parseToolEvents(search.stdout),
+            marker: fakes.searchMarker,
+          }),
+        ],
+      };
+    });
+    record("search tool", searchRun.evaluation, searchRun.extra);
+  }
+
   const hostProblems = judgeProxyHosts([...acc.hosts], model, args.acceptHosts);
   acc.failures.push(...hostProblems);
   acc.rows.push([
@@ -1507,6 +1605,10 @@ function checkDrift(realpath, scratch, firstStatic) {
       `確認中に未承認の設定が現れた: ${again.foundConfigPaths.join(", ")}`,
     );
   }
+  // The tool's hash is part of the base (targets); a change mid-run voids it.
+  const searchTool = planSearchTool(again);
+  const toolDrift = searchToolDrift(firstStatic.searchTool, searchTool);
+  if (toolDrift !== null) throw new Failure(toolDrift);
   const version = runOpencode(
     realpath,
     ["--version"],
@@ -1519,7 +1621,7 @@ function checkDrift(realpath, scratch, firstStatic) {
   return buildRecordBase({
     inputs: again,
     version: version.stdout,
-    targets: [],
+    targets: searchTool.targets,
   });
 }
 
@@ -1596,6 +1698,7 @@ async function verifyAndRecord({
           scratch,
           homes,
           ca,
+          searchTool: statics.searchTool.enabled,
         });
         results.push(result);
         return result.failures;
@@ -1687,6 +1790,11 @@ async function main() {
 
   const statics = staticChecks(realpath, scratch);
   out("静的な確認: 通った");
+  out(
+    statics.searchTool.enabled
+      ? "検索ツール: ある（hash を基準の targets に入れ、検索の確認をする）"
+      : "検索ツール: 無い（targets は空。検索ツールの確認を飛ばす）",
+  );
 
   const fakes = buildFakes(realMkdtemp("oc-fake-"));
   registerFakeCleanup(fakes);
@@ -1703,7 +1811,7 @@ async function main() {
   const base = buildRecordBase({
     inputs: statics.inputs,
     version: statics.version,
-    targets: [],
+    targets: statics.searchTool.targets,
   });
   const startState = readRecordState(process.env);
   const start = decideRecordStart(

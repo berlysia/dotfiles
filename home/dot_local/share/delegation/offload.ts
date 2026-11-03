@@ -30,7 +30,7 @@ import {
   writeSync,
 } from "node:fs";
 import { constants as osConstants, homedir, tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   OFFLOAD_DIR_NAME,
@@ -121,8 +121,28 @@ export type OffloadInputs = AuthInputs & {
   configSha256: string | null;
   /** Paths from the configuration-location list that exist. */
   foundConfigPaths: string[];
+  /** Where the one allowed search tool file lives. */
+  toolFilePath: string;
+  /** What `~/.config/opencode/tools` holds; read once. */
+  toolsDir: ToolsDirState;
   record: RecordState;
 };
+
+/** The single file `~/.config/opencode/tools` may hold. */
+export const SEARCH_TOOL_FILE = "safe_grep.ts";
+
+export type ToolsEntry = {
+  name: string;
+  /** A regular file, not a symlink or a directory. */
+  regular: boolean;
+  /** Hashed (without following a link) only when it is the sole entry. */
+  sha256: string | null;
+};
+
+export type ToolsDirState =
+  | { kind: "absent" }
+  | { kind: "unusable"; reason: string }
+  | { kind: "listing"; entries: ToolsEntry[] };
 
 export type VerifyFailure = {
   ok: false;
@@ -1265,11 +1285,11 @@ export function buildLogLine(fields: LogFields): string {
 const HEX64 = /^[0-9a-f]{64}$/;
 const RECORD_MAX_BYTES = 1024 * 1024;
 const CONFIG_FILES = ["opencode.json", "config.json", "config.jsonc"];
+// `tools` is not listed: verifyOffload decides it, because it needs the record.
 const CONFIG_DIRS = [
   "plugin",
   "plugins",
   "tool",
-  "tools",
   "agent",
   "agents",
   "command",
@@ -1413,14 +1433,21 @@ export function readRecordState(env: Env): RecordState {
 }
 
 /** sha256 of a file's content, read in chunks; null when unreadable. */
-export function sha256File(path: string): string | null {
+export function sha256File(
+  path: string,
+  opts: { noFollow?: boolean } = {},
+): string | null {
   let fd: number;
   try {
-    fd = openSync(path, fsc.O_RDONLY);
+    fd = openSync(
+      path,
+      fsc.O_RDONLY | (opts.noFollow === true ? fsc.O_NOFOLLOW : 0),
+    );
   } catch {
     return null;
   }
   try {
+    if (opts.noFollow === true && !fstatSync(fd).isFile()) return null;
     const hash = createHash("sha256");
     const buf = Buffer.allocUnsafe(1 << 16);
     for (;;) {
@@ -1572,11 +1599,72 @@ export function findUnapprovedConfig(home: string): string[] {
   return found;
 }
 
+/**
+ * List `~/.config/opencode/tools` once. The directory is read and, when it
+ * holds a single regular file, that file is hashed without following a link;
+ * verifyOffload then decides from this one snapshot.
+ */
+export function readToolsDir(dir: string): ToolsDirState {
+  let st;
+  try {
+    st = lstatSync(dir);
+  } catch {
+    return { kind: "absent" };
+  }
+  if (!st.isDirectory()) {
+    return { kind: "unusable", reason: "通常のディレクトリでない" };
+  }
+  let dirents;
+  try {
+    dirents = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return { kind: "unusable", reason: "読めない" };
+  }
+  const entries = dirents
+    .map((d) => ({
+      name: d.name,
+      regular: d.isFile(),
+      sha256:
+        dirents.length === 1 && d.isFile()
+          ? sha256File(join(dir, d.name), { noFollow: true })
+          : null,
+    }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return { kind: "listing", entries };
+}
+
+/** Why the tools directory is not the one recorded search tool; null if it is. */
+function toolsDirProblem(
+  inputs: OffloadInputs,
+  targets: readonly { path: string; sha256: string }[],
+): string | null {
+  const state = inputs.toolsDir;
+  if (state.kind === "absent") return null;
+  const dir = dirname(inputs.toolFilePath);
+  if (state.kind === "unusable") return `${dir}: ${state.reason}`;
+  const [only] = state.entries;
+  if (only === undefined || state.entries.length !== 1) {
+    const names = state.entries.map((e) => e.name).join(", ");
+    return `${dir}: ファイルがちょうど 1 つでない（${names || "空"}）`;
+  }
+  if (only.name !== SEARCH_TOOL_FILE || !only.regular) {
+    return `${join(dir, only.name)}: 許可するのは通常のファイル ${SEARCH_TOOL_FILE} だけ`;
+  }
+  const recorded = targets.some(
+    (t) => t.path === inputs.toolFilePath && t.sha256 === only.sha256,
+  );
+  if (only.sha256 === null || !recorded) {
+    return `${inputs.toolFilePath}: ハッシュが記録に無い`;
+  }
+  return null;
+}
+
 /** Gather everything verifyOffload compares. Starts nothing. */
 export function collectOffloadInputs(env: Env): OffloadInputs {
   const home = env.HOME ?? homedir();
   const realpath = findOpencode(env);
   const record = readRecordState(env);
+  const base = join(home, ".config", "opencode");
   const targetSha256: Record<string, string | null> = {};
   if (record.kind === "ok") {
     for (const t of record.record.targets)
@@ -1590,6 +1678,8 @@ export function collectOffloadInputs(env: Env): OffloadInputs {
       join(home, ".config", "opencode", "opencode.jsonc"),
     ),
     foundConfigPaths: findUnapprovedConfig(home),
+    toolFilePath: join(base, "tools", SEARCH_TOOL_FILE),
+    toolsDir: readToolsDir(join(base, "tools")),
     record,
     ...collectAuthInputs(env),
   };
@@ -1642,7 +1732,11 @@ export function verifyOffload(inputs: OffloadInputs): VerifyResult {
   }
   for (const t of record.targets) {
     if (inputs.targetSha256[t.path] !== t.sha256) {
-      return refuse(`launcher の実体が記録と違う: ${t.path}`);
+      return refuse(
+        t.path === inputs.toolFilePath
+          ? `検索ツールのファイルが記録と違う: ${t.path}`
+          : `launcher の実体が記録と違う: ${t.path}`,
+      );
     }
   }
   if (record.configSha256 !== inputs.configSha256) {
@@ -1652,6 +1746,10 @@ export function verifyOffload(inputs: OffloadInputs): VerifyResult {
     return refuse(
       `記録に無い opencode の設定がある: ${inputs.foundConfigPaths.join(", ")}`,
     );
+  }
+  const toolsProblem = toolsDirProblem(inputs, record.targets);
+  if (toolsProblem !== null) {
+    return refuse(`記録に無い opencode の設定がある: ${toolsProblem}`);
   }
   const auth = verifyAuthProviders(inputs);
   if (!auth.ok) return refuse(auth.reason, auth.recovery);

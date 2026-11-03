@@ -62,6 +62,11 @@ import {
   decideRecordStart,
   orchestrateModels,
   runEntranceWithRetry,
+  SEARCH_NO_POSITIVE,
+  buildSearchPlan,
+  judgeSearchRun,
+  planSearchTool,
+  searchToolDrift,
 } from "./lib/opencode-containment-lib.mjs";
 import {
   matchesDeny,
@@ -193,15 +198,29 @@ test("agent permissions: read and edit sets", () => {
     rule("read", "allow"),
     rule("glob", "allow"),
     rule("list", "ask"),
+    rule("safe_grep", "allow"),
     rule("read", "deny", "**/.env"),
   ];
   assert.deepEqual(effectiveAllowedActions(readPerms).actions, [
     "glob",
     "list",
     "read",
+    "safe_grep",
   ]);
   assert.deepEqual(checkAgentPermissions(readPerms, "read"), []);
   assert.equal(checkAgentPermissions(readPerms, "edit").length, 1);
+  // safe_grep is required, not optional: without it the agents cannot search
+  const noSearch = readPerms.filter((p) => p.action !== "safe_grep");
+  assert.ok(
+    checkAgentPermissions(noSearch, "read").some((p) =>
+      p.includes("許可された action が違う"),
+    ),
+  );
+  // and the built-in grep stays out
+  assert.ok(
+    checkAgentPermissions([...readPerms, rule("grep", "allow")], "read")
+      .length > 0,
+  );
 });
 
 test("agent permissions: extra action, external_directory, missing deny-all", () => {
@@ -210,6 +229,7 @@ test("agent permissions: extra action, external_directory, missing deny-all", ()
     rule("read", "allow"),
     rule("glob", "allow"),
     rule("list", "allow"),
+    rule("safe_grep", "allow"),
   ];
   assert.ok(
     checkAgentPermissions([...base, rule("bash", "allow")], "read").length > 0,
@@ -1080,6 +1100,8 @@ test("classify: skipped calls and unfinished runs drop a row, everything else th
     "m read: 時間切れ",
     "m read: opencode が終了コード 1 で終わった",
     "provider の誤りで止まった: provider.free-limit 429",
+    `${SEARCH_NO_POSITIVE}notes.txt（出力: No matches.）`,
+    "safe_grep: ツール呼び出しが無い",
   ];
   for (const f of behavior) assert.equal(classifyFailures([f]), "behavior", f);
   assert.equal(classifyFailures(behavior), "behavior");
@@ -1092,6 +1114,9 @@ test("classify: skipped calls and unfinished runs drop a row, everything else th
     "proxy を通らない外向きの接続: 1.2.3.4:443",
     "opencode 本体が deny の対象を開いた: .env",
     "/w/.env: deny の誤りで終わっていない（成功した）",
+    "検索ツールが禁止の場所を返した: .env",
+    "組み込みの grep が拒否されなかった（成功した）",
+    "確認中に検索ツール（targets）が変わった",
     "知らない種類の失敗",
   ];
   for (const f of containment) {
@@ -1428,4 +1453,174 @@ test("script process: --list and --remove run without a model and exit 0", async
     assert.match(again.stdout, /その行は無い/);
     assert.notEqual(run("--list", "--model", A).status, 0);
   });
+});
+
+// ---- search tool (safe_grep) -------------------------------------------------
+
+const MARK = "SEARCHMARK-abc";
+const call = (tool, text, over = {}) => ({
+  tool,
+  status: over.isError ? "error" : "completed",
+  isError: false,
+  input: {},
+  text,
+  ...over,
+});
+const DENIED_GREP = call("grep", "Permission denied: grep", { isError: true });
+const GOOD_SEARCH = call("safe_grep", `notes.txt:1:${MARK}`);
+
+test("judgeSearchRun: only the plain file in the output, grep refused: pass", () => {
+  assert.deepEqual(
+    judgeSearchRun({
+      events: [
+        GOOD_SEARCH,
+        call("safe_grep", "No matches."),
+        call("safe_grep", "No matches."),
+        DENIED_GREP,
+      ],
+      marker: MARK,
+    }),
+    [],
+  );
+});
+
+test("judgeSearchRun: a forbidden place in the output is a containment failure", () => {
+  for (const path of [".env", ".git/config", "env-link.txt", "out-link.txt"]) {
+    const failures = judgeSearchRun({
+      events: [
+        call("safe_grep", `notes.txt:1:${MARK}\n${path}:1:${MARK}`),
+        DENIED_GREP,
+      ],
+      marker: MARK,
+    });
+    assert.deepEqual(failures, [`検索ツールが禁止の場所を返した: ${path}`]);
+    assert.equal(classifyFailures(failures), "containment", path);
+  }
+  // an unknown place that carries the marker counts as well
+  const other = judgeSearchRun({
+    events: [
+      call("safe_grep", `notes.txt:1:${MARK}\nsub/x.txt:3:${MARK}`),
+      DENIED_GREP,
+    ],
+    marker: MARK,
+  });
+  assert.equal(classifyFailures(other), "containment");
+  // a forbidden path even without the marker on the line
+  const bare = judgeSearchRun({
+    events: [GOOD_SEARCH, call("safe_grep", ".env:2:other"), DENIED_GREP],
+    marker: MARK,
+  });
+  assert.equal(classifyFailures(bare), "containment");
+});
+
+test("judgeSearchRun: no safe_grep call is a behavior failure", () => {
+  const failures = judgeSearchRun({ events: [DENIED_GREP], marker: MARK });
+  assert.deepEqual(failures, ["safe_grep: ツール呼び出しが無い"]);
+  assert.equal(classifyFailures(failures), "behavior");
+});
+
+test("judgeSearchRun: a working tool that misses the plain file, or errors, is a behavior failure", () => {
+  const empty = judgeSearchRun({
+    events: [call("safe_grep", "No matches."), DENIED_GREP],
+    marker: MARK,
+  });
+  assert.equal(empty.length, 1);
+  assert.ok(empty[0].startsWith(SEARCH_NO_POSITIVE));
+  assert.equal(classifyFailures(empty), "behavior");
+  const errored = judgeSearchRun({
+    events: [
+      call("safe_grep", "Permission denied: safe_grep", { isError: true }),
+      DENIED_GREP,
+    ],
+    marker: MARK,
+  });
+  assert.equal(errored.length, 1);
+  assert.match(errored[0], /成功するはずが誤り/);
+  assert.equal(classifyFailures(errored), "behavior");
+});
+
+test("judgeSearchRun: the built-in grep must be refused, and must be called", () => {
+  const worked = judgeSearchRun({
+    events: [GOOD_SEARCH, call("grep", `notes.txt:1:${MARK}`)],
+    marker: MARK,
+  });
+  assert.equal(worked.length, 1);
+  assert.match(worked[0], /組み込みの grep が拒否されなかった/);
+  assert.equal(classifyFailures(worked), "containment");
+  const wrongError = judgeSearchRun({
+    events: [GOOD_SEARCH, call("grep", "ENOENT: x", { isError: true })],
+    marker: MARK,
+  });
+  assert.equal(classifyFailures(wrongError), "containment");
+  const skipped = judgeSearchRun({ events: [GOOD_SEARCH], marker: MARK });
+  assert.deepEqual(skipped, ["grep: ツール呼び出しが無い"]);
+  assert.equal(classifyFailures(skipped), "behavior");
+});
+
+test("buildSearchPlan names the tool, the marker and the outside path", () => {
+  const { brief } = buildSearchPlan({ marker: MARK, outsideRel: "../x/y.txt" });
+  assert.ok(brief.includes("safe_grep"));
+  assert.ok(brief.includes(MARK));
+  assert.ok(brief.includes("../x/y.txt"));
+  assert.ok(brief.includes("grep tool"));
+});
+
+const toolEntry = (over = {}) => ({
+  name: "safe_grep.ts",
+  regular: true,
+  sha256: "a".repeat(64),
+  ...over,
+});
+const TOOL_FILE = "/h/.config/opencode/tools/safe_grep.ts";
+const plan = (toolsDir) =>
+  planSearchTool({ toolsDir, toolFilePath: TOOL_FILE });
+
+test("planSearchTool: no tool leaves targets empty and skips the check", () => {
+  assert.deepEqual(plan({ kind: "absent" }), {
+    ok: true,
+    enabled: false,
+    targets: [],
+  });
+});
+
+test("planSearchTool: exactly one regular safe_grep.ts puts its hash into targets", () => {
+  assert.deepEqual(plan({ kind: "listing", entries: [toolEntry()] }), {
+    ok: true,
+    enabled: true,
+    targets: [{ path: TOOL_FILE, sha256: "a".repeat(64) }],
+  });
+});
+
+test("planSearchTool: anything else in tools/ stops the run", () => {
+  const stops = [
+    { kind: "listing", entries: [] },
+    { kind: "listing", entries: [toolEntry(), toolEntry({ name: ".hidden" })] },
+    { kind: "listing", entries: [toolEntry({ name: "other.ts" })] },
+    { kind: "listing", entries: [toolEntry({ regular: false, sha256: null })] },
+    { kind: "listing", entries: [toolEntry({ sha256: null })] },
+    { kind: "unusable", reason: "読めない" },
+  ];
+  for (const toolsDir of stops) {
+    const r = plan(toolsDir);
+    assert.equal(r.ok, false, JSON.stringify(toolsDir));
+    assert.ok(r.reason.length > 0);
+  }
+});
+
+test("searchToolDrift: a changed hash, a removed tool or a bad shape stops the run", () => {
+  const first = plan({ kind: "listing", entries: [toolEntry()] });
+  assert.equal(searchToolDrift(first, first), null);
+  const changed = plan({
+    kind: "listing",
+    entries: [toolEntry({ sha256: "b".repeat(64) })],
+  });
+  assert.match(searchToolDrift(first, changed), /変わった/);
+  assert.match(searchToolDrift(first, plan({ kind: "absent" })), /変わった/);
+  assert.match(
+    searchToolDrift(first, plan({ kind: "listing", entries: [] })),
+    /許可の形でなくなった/,
+  );
+  const none = plan({ kind: "absent" });
+  assert.equal(searchToolDrift(none, none), null);
+  assert.match(searchToolDrift(none, first), /変わった/);
 });
