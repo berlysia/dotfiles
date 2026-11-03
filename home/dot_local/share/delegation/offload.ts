@@ -1212,8 +1212,10 @@ export function buildOpencodeArgv(opts: {
     "--agent",
     offloadAgentName(opts.write),
     "-m",
-    opts.model,
-    ...(opts.variant != null ? ["--variant", opts.variant] : []),
+    // opencode v2.2.0 has no --variant argument (it exits at once); a variant
+    // is part of the model reference. The checks before this use opts.model
+    // without the suffix.
+    opts.variant != null ? `${opts.model}#${opts.variant}` : opts.model,
     "--auto",
     ...(opts.observe === true
       ? ["--format", "json", "--print-logs", "--log-level", "debug"]
