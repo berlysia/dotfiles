@@ -3,7 +3,7 @@
  * read the tables without pulling in route.ts.
  */
 
-import type { Exposure } from "./constants.ts";
+import { isExposure, type Exposure } from "./constants.ts";
 import type { Effort } from "./schema.ts";
 
 export type DestinationName =
@@ -12,7 +12,8 @@ export type DestinationName =
   | "zai-glm"
   | "sarashina-mini"
   | "opencode-go-kimi"
-  | "opencode-go-flash";
+  | "opencode-go-flash"
+  | "opencode-go-luna";
 export type Destination = {
   name: DestinationName;
   /** Which ai-usage window the destination draws on. */
@@ -38,6 +39,12 @@ export type Destination = {
    * send out.
    */
   privateOk: boolean;
+  /**
+   * Whether a review may be sent here (only at private-ok, see
+   * effectiveExposure). A route-only constraint: the offload entry does not
+   * know the kind.
+   */
+  reviewOk: boolean;
 };
 
 /**
@@ -59,6 +66,17 @@ export function exposureAllows(
     default:
       return false;
   }
+}
+
+/**
+ * The exposure route works with: a review reads the workflow dir and goes out
+ * only at private-ok (to the rows with reviewOk); anything else, including
+ * external-ok and a value outside the three, is closed for it. Other kinds
+ * keep the exposure they were given.
+ */
+export function effectiveExposure(kind: string, exposure: unknown): Exposure {
+  if (kind === "review") return exposure === "private-ok" ? exposure : "closed";
+  return isExposure(String(exposure)) ? (exposure as Exposure) : "closed";
 }
 
 /**
@@ -102,6 +120,7 @@ const GLM_MODEL = "zai-coding-plan/glm-5.3";
 const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const GO_KIMI_MODEL = "opencode-go/kimi-k2.7-code";
 const GO_FLASH_MODEL = "opencode-go/glm-5.3-flash";
+const GO_LUNA_MODEL = "opencode-go/gpt-6-luna";
 const FREE_DEEPSEEK_MODEL = "opencode/deepseek-v4.1-flash-free";
 const FREE_GLM_MODEL = "opencode/glm-5.3-flash-free";
 
@@ -116,6 +135,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "codex Terra",
     sendsOut: false,
     privateOk: false,
+    reviewOk: false,
   },
   "codex-luna-max": {
     name: "codex-luna-max",
@@ -127,6 +147,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "codex Luna max",
     sendsOut: false,
     privateOk: false,
+    reviewOk: false,
   },
   "zai-glm": {
     name: "zai-glm",
@@ -140,6 +161,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "z.ai",
     sendsOut: true,
     privateOk: false,
+    reviewOk: false,
   },
   "sarashina-mini": {
     name: "sarashina-mini",
@@ -160,6 +182,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "sarashina",
     sendsOut: true,
     privateOk: false,
+    reviewOk: false,
   },
   "opencode-go-kimi": {
     name: "opencode-go-kimi",
@@ -172,6 +195,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "opencode-go kimi",
     sendsOut: true,
     privateOk: true,
+    reviewOk: false,
   },
   "opencode-go-flash": {
     name: "opencode-go-flash",
@@ -184,6 +208,20 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "opencode-go flash",
     sendsOut: true,
     privateOk: true,
+    reviewOk: false,
+  },
+  "opencode-go-luna": {
+    name: "opencode-go-luna",
+    provider: "opencode-go",
+    match: { harness: "opencode", model: GO_LUNA_MODEL },
+    display: offloadDisplay(
+      { label: "opencode-go luna", match: { model: GO_LUNA_MODEL } },
+      false,
+    ),
+    label: "opencode-go luna",
+    sendsOut: true,
+    privateOk: true,
+    reviewOk: true,
   },
 };
 
@@ -198,6 +236,7 @@ export type FreeDestination = {
   label: string;
   sendsOut: true;
   privateOk: false;
+  reviewOk: false;
 };
 
 export const FREE_DESTINATIONS: readonly FreeDestination[] = [
@@ -214,6 +253,7 @@ export const FREE_DESTINATIONS: readonly FreeDestination[] = [
     label: "opencode free deepseek",
     sendsOut: true,
     privateOk: false,
+    reviewOk: false,
   },
   {
     name: "opencode-free-glm",
@@ -228,6 +268,7 @@ export const FREE_DESTINATIONS: readonly FreeDestination[] = [
     label: "opencode free glm",
     sendsOut: true,
     privateOk: false,
+    reviewOk: false,
   },
 ];
 

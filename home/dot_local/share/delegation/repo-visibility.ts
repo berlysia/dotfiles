@@ -14,7 +14,7 @@ const SPAWN_MAX_BUFFER = 64 * 1024;
 const NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
 const SCP_PATTERN = /^git@github\.com:(.+)$/;
 // Variables that would make `git -C <cwd>` act on some other repository.
-const GIT_REPO_VARS = [
+export const GIT_REPO_VARS = [
   "GIT_DIR",
   "GIT_WORK_TREE",
   "GIT_INDEX_FILE",

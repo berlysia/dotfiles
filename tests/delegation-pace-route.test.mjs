@@ -3778,7 +3778,7 @@ describe("route exposure and verification", () => {
     assert.equal(out, routeOut({ ...input, exposure: "closed" }));
     assert.match(
       classification(out),
-      /^区分: closed .*z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm/,
+      /^区分: closed .*z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode free deepseek, opencode free glm/,
     );
     assert.doesNotMatch(selected(out).join("\n"), /opencode|sarashina/);
     assert.match(recommendation(out), /^推奨: (codex|sonnet)/);
@@ -3853,7 +3853,7 @@ describe("route exposure and verification", () => {
     assert.deepEqual(selected(failure), selected(routeOut(base)));
     assert.match(
       classification(failure),
-      /z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm/,
+      /z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode free deepseek, opencode free glm/,
     );
     assert.match(failure, /^  理由: 確認済みの記録が無い$/m);
     assert.ok(failure.includes(VERIFY_RECOVERY));
@@ -4300,6 +4300,34 @@ describe("route rule 0: free models", () => {
     for (const match of goOut.matchAll(/--model ([^\s]+)/g)) {
       models.add(match[1]);
     }
+    // Luna is the last Go row: it shows up as the trial candidate once kimi
+    // and flash both have records.
+    const lunaFolded = foldedOf(
+      ["opencode-go-kimi", "opencode-go-flash"].map((name) => ({
+        harness: "opencode",
+        model: DESTINATIONS[name].match.model,
+        effort: "unknown",
+        kind: "impl",
+        size: "S",
+        adopted: 5,
+      })),
+    );
+    const lunaOut = routeOut({
+      kind: "impl",
+      size: "S",
+      exposure: "external-ok",
+      offload: allModels,
+      usage: {
+        claude: { week: 90 },
+        codex: { exhausted: true },
+        zai: { exhausted: true },
+        opencodeGo: {},
+      },
+      folded: lunaFolded,
+    });
+    for (const match of lunaOut.matchAll(/--model ([^\s]+)/g)) {
+      models.add(match[1]);
+    }
     assert.deepEqual([...models].sort(), sendsOutModels());
   });
 });
@@ -4530,6 +4558,7 @@ describe("route --exclude names", () => {
 describe("route output: private-ok", () => {
   const KIMI = DESTINATIONS["opencode-go-kimi"].match.model;
   const FLASH = DESTINATIONS["opencode-go-flash"].match.model;
+  const LUNA = DESTINATIONS["opencode-go-luna"].match.model;
   const GO_MODELS = [KIMI, FLASH];
   const pace = (weeklyLag, extra = {}) => ({
     fiveHour: "under",
@@ -4722,17 +4751,94 @@ describe("route output: private-ok", () => {
     assert.doesNotMatch(priv, /external-ok/);
   });
 
-  it("review: closed, and the verification is never asked, under either exposure", () => {
-    for (const exposure of ["private-ok", "external-ok"]) {
-      const c = count({ ok: true, models: GO_MODELS });
+  it("review: external-ok and no exposure are closed, and the verification is never asked", () => {
+    for (const exposure of ["external-ok", "closed", undefined]) {
+      const c = count({ ok: true, models: [...GO_MODELS, LUNA] });
       const out = run({ kind: "review", size: "S", exposure, offload: c.fn });
-      assert.equal(c.calls(), 0, exposure);
+      assert.equal(c.calls(), 0, String(exposure));
       assert.match(
         classification(out),
         /^区分: closed \(review は外部へ送らない\)$/,
       );
       assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
     }
+  });
+
+  it("review at private-ok: only Luna is a candidate, with --exposure private-ok", () => {
+    const c = count({ ok: true, models: [...GO_MODELS, LUNA] });
+    const out = run({ kind: "review", size: "M", offload: c.fn });
+    assert.equal(c.calls(), 1);
+    assert.match(
+      recommendation(out),
+      /^推奨: opencode-go luna \(delegation offload --exposure private-ok --model opencode-go\/gpt-6-luna /,
+      out,
+    );
+    assert.doesNotMatch(out, /opencode-go (kimi|flash) \(/);
+    assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): .*(kimi|flash)/m);
+    assert.match(
+      classification(out),
+      /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: z\.ai, sarashina, opencode-go kimi, opencode-go flash, opencode free deepseek, opencode free glm\)$/,
+    );
+  });
+
+  it("review at private-ok without Luna in the record: Luna is left out with a reason", () => {
+    const out = run({
+      kind: "review",
+      size: "M",
+      offload: () => ({
+        ok: false,
+        reason: "確認済みの記録が無い",
+        recovery: [VERIFY_RECOVERY],
+      }),
+    });
+    assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
+    assert.match(
+      out,
+      /^  確認済みでない model の委譲先を除いた: opencode-go luna$/m,
+    );
+    assert.match(out, /^  理由: 確認済みの記録が無い$/m);
+    const kimiOnly = run({
+      kind: "review",
+      size: "M",
+      offload: () => ({ ok: true, models: GO_MODELS }),
+    });
+    assert.doesNotMatch(kimiOnly, /^(推奨|失敗時|試す候補): opencode-go /m);
+    assert.match(
+      kimiOnly,
+      /^  確認済みでない model の委譲先を除いた: opencode-go luna$/m,
+    );
+  });
+
+  it("non-review kinds: Luna is a privateOk row, left out until verified", () => {
+    const unverified = run({
+      kind: "impl",
+      size: "M",
+      offload: () => ({ ok: true, models: GO_MODELS }),
+    });
+    assert.match(
+      unverified,
+      /^  確認済みでない model の委譲先を除いた: opencode-go luna$/m,
+    );
+    const only = run({
+      kind: "impl",
+      size: "M",
+      excluded: new Set(["opencode-go-kimi", "opencode-go-flash"]),
+      offload: () => ({ ok: true, models: [...GO_MODELS, LUNA] }),
+    });
+    assert.match(
+      recommendation(only),
+      /^推奨: opencode-go luna \(delegation offload --exposure private-ok --model opencode-go\/gpt-6-luna /,
+      only,
+    );
+    const ext = run({
+      kind: "impl",
+      size: "M",
+      exposure: "external-ok",
+      excluded: new Set(["opencode-go-kimi", "opencode-go-flash", "zai-glm"]),
+      paceOverride: paces({ codex: exhausted, "opencode-go": pace(30) }),
+      offload: allModels,
+    });
+    assert.match(recommendation(ext), /^推奨: opencode-go luna /, ext);
   });
 
   it("closed never asks for the verification record; private-ok asks once", () => {
@@ -4761,7 +4867,7 @@ describe("route output: private-ok", () => {
     assert.doesNotMatch(recommendation(out), /--model/);
     assert.match(
       out,
-      /^  確認済みでない model の委譲先を除いた: opencode-go kimi, opencode-go flash$/m,
+      /^  確認済みでない model の委譲先を除いた: opencode-go kimi, opencode-go flash, opencode-go luna$/m,
     );
     assert.match(out, /^  理由: 確認済みの記録が無い$/m);
     assert.ok(out.includes(VERIFY_RECOVERY));
@@ -4772,7 +4878,7 @@ describe("route output: private-ok", () => {
     const out = run({ offload: () => ({ ok: true, models: [KIMI] }) });
     assert.match(
       out,
-      /確認済みでない model の委譲先を除いた: opencode-go flash$/m,
+      /確認済みでない model の委譲先を除いた: opencode-go flash, opencode-go luna$/m,
     );
     assert.match(recommendation(out), /--model opencode-go\/kimi-k2\.7-code/);
   });
@@ -4795,7 +4901,7 @@ describe("route output: private-ok", () => {
   });
 
   it("route and the offload entry agree on the private-ok model set", () => {
-    assert.deepEqual(privateOkModels().sort(), [FLASH, KIMI]);
+    assert.deepEqual(privateOkModels().sort(), [FLASH, LUNA, KIMI]);
   });
 
   it("process: --exposure Private-ok exits 1 and lists the three values", async () => {

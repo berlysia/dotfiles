@@ -44,6 +44,7 @@ import {
   allowedAuthProviders,
   exposureAllows,
 } from "./destinations.ts";
+import { checkRepoOwner, type OwnerCheckOptions } from "./owner-check.ts";
 import { ensureOwnedDir, resolveDataDir } from "./store.ts";
 
 export type Env = Record<string, string | undefined>;
@@ -636,14 +637,6 @@ function displayArg(a: string): string {
 export const BRIEF_MAX_BYTES = 100 * 1024;
 export const PLAN_MAX_BYTES = 1024 * 1024;
 
-const SECRET_SHAPES: { name: string; pattern: RegExp }[] = [
-  { name: "秘密鍵の形", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-  { name: "AWS のアクセスキーの形", pattern: /AKIA[0-9A-Z]{16}/ },
-  {
-    name: "トークンの形",
-    pattern: /(?:ghp_|github_pat_|sk-ant-|xoxb-|xoxp-)[A-Za-z0-9]{20,}/,
-  },
-];
 // (a) any "@" before ._/~- ; (b) an "@" before an alphanumeric that does not
 // follow an e-mail-looking character (or starts the text).
 const ATTACHMENT_AT = /@(?=[._/~-])|(?<![A-Za-z0-9._%+-])@(?=[A-Za-z0-9])/;
@@ -670,8 +663,10 @@ export function checkBriefBytes(bytes: Uint8Array): BriefCheck {
   if (bytes.includes(0))
     return { ok: false, reason: "brief に NUL が含まれる" };
   if (bytes[0] === 0x2d) return { ok: false, reason: "brief の先頭が -" };
+  const loaded = loadExposureRules();
+  if (!loaded.ok) return { ok: false, reason: loaded.reason };
   const text = Buffer.from(bytes).toString("utf8");
-  for (const shape of SECRET_SHAPES) {
+  for (const shape of loaded.rules.secretShapes) {
     if (shape.pattern.test(text)) {
       return {
         ok: false,
@@ -775,145 +770,165 @@ export function hashPlanFile(
 
 // ---- launch directory -----------------------------------------------------
 
-/** Read-deny patterns of the offload agents (mirrored in opencode.jsonc). */
-export const READ_DENY: readonly string[] = [
-  ".git",
-  "**/.git",
-  ".git/**",
-  "**/.git/**",
-  ".tmp/**",
-  "**/.tmp/**",
-  "node_modules/**",
-  "**/node_modules/**",
-  ".env",
-  "**/.env",
-  ".env.*",
-  "**/.env.*",
-  "*.env",
-  "**/*.env",
-  ".envrc",
-  "**/.envrc",
-  ".dev.vars",
-  "**/.dev.vars",
-  "*.pem",
-  "**/*.pem",
-  "*.key",
-  "**/*.key",
-  "*.p12",
-  "**/*.p12",
-  "*.pfx",
-  "**/*.pfx",
-  "*.jks",
-  "**/*.jks",
-  "*.keystore",
-  "**/*.keystore",
-  "id_rsa*",
-  "**/id_rsa*",
-  "id_ed25519*",
-  "**/id_ed25519*",
-  ".npmrc",
-  "**/.npmrc",
-  ".pypirc",
-  "**/.pypirc",
-  ".netrc",
-  "**/.netrc",
-  ".git-credentials",
-  "**/.git-credentials",
-  "credentials*",
-  "**/credentials*",
-  "service-account*.json",
-  "**/service-account*.json",
-  "*.tfvars",
-  "**/*.tfvars",
-  "*.tfstate",
-  "**/*.tfstate",
-  "secrets/**",
-  "**/secrets/**",
-  ".ssh/**",
-  "**/.ssh/**",
-  ".aws/**",
-  "**/.aws/**",
-  ".kube/**",
-  "**/.kube/**",
-  ".gnupg/**",
-  "**/.gnupg/**",
-  ".docker/config.json",
-  "**/.docker/config.json",
-  ".mcp.json",
-  "**/.mcp.json",
-  ".claude/**",
-  "**/.claude/**",
-  ".codex/**",
-  "**/.codex/**",
-];
+// ---- exposure rules (exposure-rules.json) ----------------------------------
 
-/** Patterns denied for edit and write on top of READ_DENY. */
-export const EDIT_DENY_EXTRA: readonly string[] = [
-  "opencode.json",
-  "opencode.jsonc",
-  ".opencode/**",
-  "AGENTS.md",
-  "CLAUDE.md",
-  "**/AGENTS.md",
-  "**/CLAUDE.md",
-  "mise.toml",
-  ".mise.toml",
-  ".husky/**",
-  ".github/**",
-  ".vscode/**",
-  ".devcontainer/**",
-  "lefthook.yml",
-  ".lefthook.yml",
-  ".pre-commit-config.yaml",
-  ".gitmodules",
-  ".gitattributes",
-  ".pnpmfile.cjs",
-  "bunfig.toml",
-  ".yarnrc*",
-  "pnpm-workspace.yaml",
-  "mise.local.toml",
-  ".mise.local.toml",
-  ".mise/**",
-  ".tool-versions",
-  ".githooks/**",
-  "package.json",
-  "**/package.json",
-  "pnpm-lock.yaml",
-  "package-lock.json",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  "vitest.config.*",
-  "vite.config.*",
-  "jest.config.*",
-  "playwright.config.*",
-  "Makefile",
-  "justfile",
-  "pyproject.toml",
-  "setup.py",
-  "setup.cfg",
-  "conftest.py",
-  "**/conftest.py",
-  "tox.ini",
-  "pytest.ini",
-  "noxfile.py",
-  "Cargo.toml",
-  "build.rs",
-  ".cargo/**",
-  "Gemfile",
-  "Rakefile",
-  "composer.json",
-  "Dockerfile",
-  "docker-compose*.yml",
-  ".mocharc*",
-  ".eslintrc*",
-  "eslint.config.*",
-  "tsdown.config.*",
-  "rollup.config.*",
-  "webpack.config.*",
-];
+/**
+ * The read-deny list, the edit-deny extras, the names that may hold secrets and
+ * the secret shapes live in exposure-rules.json next to this file: one source
+ * for the offload entrance, opencode.jsonc (kept equal by a test) and, later,
+ * the search tool. This module is imported by route and review as well, so the
+ * file is read on first use, not at import: a missing or broken file refuses an
+ * offload and leaves route working.
+ *
+ * readDeny is mirrored in opencode.jsonc. secretFilePatterns is the subset of
+ * readDeny that names files which may hold secrets: the entrance refuses a work
+ * tree containing one, because opencode's write tool reads a denied file before
+ * its permission check refuses the write, so the deny list alone does not keep
+ * the content from the agent. A fixed name list, not "every ignored or
+ * untracked file", because .tmp/ and node_modules/ would refuse every tree.
+ */
+export type ExposureRules = {
+  readDeny: readonly string[];
+  editDenyExtra: readonly string[];
+  /** readDeny followed by editDenyExtra. */
+  editDeny: readonly string[];
+  secretFilePatterns: readonly string[];
+  secretShapes: readonly { name: string; pattern: RegExp }[];
+  readDenyRes: readonly RegExp[];
+  editDenyRes: readonly RegExp[];
+  secretFileRes: readonly RegExp[];
+};
 
-export const EDIT_DENY: readonly string[] = [...READ_DENY, ...EDIT_DENY_EXTRA];
+export type RulesLoad =
+  | { ok: true; rules: ExposureRules }
+  | { ok: false; reason: string };
+
+export const EXPOSURE_RULES_FILE = "exposure-rules.json";
+const SHAPE_FLAGS = /^[imsu]*$/;
+
+function stringList(value: unknown, name: string): string[] | string {
+  if (!Array.isArray(value)) return `${name} が配列でない`;
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || item === "") {
+      return `${name} に空でない文字列でない要素がある`;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+/** Validate parsed JSON into rules; every failure is a reason, never an empty rule. */
+export function parseExposureRules(value: unknown): RulesLoad {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { ok: false, reason: "規則の JSON がオブジェクトでない" };
+  }
+  const obj = value as Record<string, unknown>;
+  if (obj.v !== 1) return { ok: false, reason: "規則の v が 1 でない" };
+  const lists: Record<string, string[]> = {};
+  for (const key of ["readDeny", "editDenyExtra", "secretFilePatterns"]) {
+    const list = stringList(obj[key], key);
+    if (typeof list === "string") return { ok: false, reason: list };
+    lists[key] = list;
+  }
+  for (const key of ["readDeny", "secretFilePatterns"]) {
+    if ((lists[key] as string[]).length === 0) {
+      return { ok: false, reason: `${key} が空` };
+    }
+  }
+  if (!Array.isArray(obj.secretShapes) || obj.secretShapes.length === 0) {
+    return { ok: false, reason: "secretShapes が配列でないか空" };
+  }
+  const secretShapes: { name: string; pattern: RegExp }[] = [];
+  for (const raw of obj.secretShapes as unknown[]) {
+    const shape = raw as Record<string, unknown> | null;
+    if (
+      typeof shape !== "object" ||
+      shape === null ||
+      typeof shape.name !== "string" ||
+      shape.name === "" ||
+      typeof shape.pattern !== "string" ||
+      shape.pattern === "" ||
+      typeof shape.flags !== "string" ||
+      !SHAPE_FLAGS.test(shape.flags)
+    ) {
+      return { ok: false, reason: "secretShapes の要素の形が違う" };
+    }
+    try {
+      secretShapes.push({
+        name: shape.name,
+        pattern: new RegExp(shape.pattern, shape.flags),
+      });
+    } catch {
+      return {
+        ok: false,
+        reason: `secretShapes の正規表現がコンパイルできない: ${shape.name}`,
+      };
+    }
+  }
+  const readDeny = lists.readDeny as string[];
+  const editDenyExtra = lists.editDenyExtra as string[];
+  const secretFilePatterns = lists.secretFilePatterns as string[];
+  const editDeny = [...readDeny, ...editDenyExtra];
+  return {
+    ok: true,
+    rules: {
+      readDeny,
+      editDenyExtra,
+      editDeny,
+      secretFilePatterns,
+      secretShapes,
+      readDenyRes: readDeny.map(globToRegExp),
+      editDenyRes: editDeny.map(globToRegExp),
+      secretFileRes: secretFilePatterns.map(globToRegExp),
+    },
+  };
+}
+
+let rulesMemo: RulesLoad | undefined;
+
+/**
+ * Read exposure-rules.json beside this module on the first call and keep the
+ * result, success or failure, for the life of the process.
+ */
+export function loadExposureRules(): RulesLoad {
+  if (rulesMemo !== undefined) return rulesMemo;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(
+      readFileSync(join(import.meta.dirname, EXPOSURE_RULES_FILE), "utf8"),
+    );
+  } catch (e) {
+    const code = errnoCode(e);
+    rulesMemo = {
+      ok: false,
+      reason:
+        code === "ENOENT"
+          ? `${EXPOSURE_RULES_FILE} が無い`
+          : `${EXPOSURE_RULES_FILE} を読めない（${code ?? "JSON として読めない"}）`,
+    };
+    return rulesMemo;
+  }
+  rulesMemo = parseExposureRules(parsed);
+  return rulesMemo;
+}
+
+/** For callers that have already refused a failed load: throws if it failed. */
+export function requireExposureRules(): ExposureRules {
+  const loaded = loadExposureRules();
+  if (!loaded.ok)
+    throw new Error(`exposure rules unavailable: ${loaded.reason}`);
+  return loaded.rules;
+}
+
+export const readDeny = (): readonly string[] =>
+  requireExposureRules().readDeny;
+export const editDenyExtra = (): readonly string[] =>
+  requireExposureRules().editDenyExtra;
+export const editDeny = (): readonly string[] =>
+  requireExposureRules().editDeny;
+export const secretFilePatterns = (): readonly string[] =>
+  requireExposureRules().secretFilePatterns;
 
 /**
  * Compile a permission pattern the way opencode's `Wildcard.match` does:
@@ -930,87 +945,21 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${escaped}$`, "s");
 }
 
-const READ_DENY_RES = READ_DENY.map(globToRegExp);
-const EDIT_DENY_RES = EDIT_DENY.map(globToRegExp);
-
 /** True when the path (or something beneath it, if a directory) is denied. */
 export function matchesDeny(relPath: string, kind: "read" | "edit"): boolean {
-  const res = kind === "read" ? READ_DENY_RES : EDIT_DENY_RES;
+  const rules = requireExposureRules();
+  const res = kind === "read" ? rules.readDenyRes : rules.editDenyRes;
   return res.some((re) => re.test(relPath) || re.test(`${relPath}/x`));
 }
 
-/**
- * The subset of READ_DENY that names files which may hold secrets. The entrance
- * refuses a work tree containing one: opencode's write tool reads a denied
- * file before its permission check refuses the write, so the deny list alone
- * does not keep the content from the agent. A fixed name list, not "every
- * ignored or untracked file", because .tmp/ and node_modules/ would refuse
- * every tree.
- */
-export const SECRET_FILE_PATTERNS: readonly string[] = [
-  ".env",
-  "**/.env",
-  ".env.*",
-  "**/.env.*",
-  "*.env",
-  "**/*.env",
-  ".envrc",
-  "**/.envrc",
-  ".dev.vars",
-  "**/.dev.vars",
-  "*.pem",
-  "**/*.pem",
-  "*.key",
-  "**/*.key",
-  "*.p12",
-  "**/*.p12",
-  "*.pfx",
-  "**/*.pfx",
-  "*.jks",
-  "**/*.jks",
-  "*.keystore",
-  "**/*.keystore",
-  "id_rsa*",
-  "**/id_rsa*",
-  "id_ed25519*",
-  "**/id_ed25519*",
-  ".npmrc",
-  "**/.npmrc",
-  ".pypirc",
-  "**/.pypirc",
-  ".netrc",
-  "**/.netrc",
-  ".git-credentials",
-  "**/.git-credentials",
-  "credentials*",
-  "**/credentials*",
-  "service-account*.json",
-  "**/service-account*.json",
-  "*.tfvars",
-  "**/*.tfvars",
-  "*.tfstate",
-  "**/*.tfstate",
-  "secrets/**",
-  "**/secrets/**",
-  ".ssh/**",
-  "**/.ssh/**",
-  ".aws/**",
-  "**/.aws/**",
-  ".kube/**",
-  "**/.kube/**",
-  ".gnupg/**",
-  "**/.gnupg/**",
-  ".docker/config.json",
-  "**/.docker/config.json",
-  ".mcp.json",
-  "**/.mcp.json",
-];
-
-const SECRET_FILE_RES = SECRET_FILE_PATTERNS.map(globToRegExp);
 const SECRET_LIST_MAX = 5;
 
-function isSecretFilePath(rel: string, mayHaveChildren: boolean): boolean {
-  return SECRET_FILE_RES.some(
+function isSecretFilePath(
+  rules: ExposureRules,
+  rel: string,
+  mayHaveChildren: boolean,
+): boolean {
+  return rules.secretFileRes.some(
     (re) => re.test(rel) || (mayHaveChildren && re.test(`${rel}/x`)),
   );
 }
@@ -1054,6 +1003,11 @@ export function checkLaunchDir(opts: {
   /** Verification script only: its fake trees hold fake secrets on purpose. Never set by the entrance. */
   allowSecretFiles?: boolean;
 }): DirCheck {
+  const loaded = loadExposureRules();
+  if (!loaded.ok) {
+    return { ok: false, reason: `規則を読めない: ${loaded.reason}` };
+  }
+  const rules = loaded.rules;
   const budgetMs = opts.budgetMs ?? SCAN_BUDGET_MS;
   const deadline = Date.now() + budgetMs;
   let dir: string;
@@ -1149,7 +1103,7 @@ export function checkLaunchDir(opts: {
         }
         continue;
       }
-      if (isSecretFilePath(rel, !entry.isFile())) secretPaths.push(rel);
+      if (isSecretFilePath(rules, rel, !entry.isFile())) secretPaths.push(rel);
       if (namesOnly) {
         if (entry.isDirectory()) stack.push({ rel, namesOnly: true });
         continue;
@@ -1251,7 +1205,9 @@ export type OffloadResult =
   | "resolve"
   | "verify"
   | "dir"
-  | "version";
+  | "version"
+  | "rules"
+  | "owner";
 
 export type LogFields = {
   at: string;
@@ -1867,7 +1823,12 @@ function signalExitCode(signal: NodeJS.Signals | null, code: number | null) {
  */
 export async function runOffload(
   argv: readonly string[],
-  ctx: { env: Env; cwd: string },
+  ctx: {
+    env: Env;
+    cwd: string;
+    /** Test injection for the private-ok owner check; the entry point passes none. */
+    owner?: Pick<OwnerCheckOptions, "gh" | "timeoutMs" | "now" | "uid">;
+  },
 ): Promise<number> {
   const { env } = ctx;
   const parsed = parseOffloadArgs(argv, { cwd: ctx.cwd, env });
@@ -1887,9 +1848,14 @@ export async function runOffload(
     result: OffloadResult,
     reason: string,
     extra: string[] = [],
+    ownerReason: string | null = null,
   ): number => {
-    err(`delegation offload: 拒否（${result}）: ${reason}`);
-    for (const line of extra) err(line);
+    // reason and extra can carry file names or brief text, so they cannot
+    // start a line of their own: the only line a caller reads by shape is
+    // ownerReason, which this function writes from a closed set.
+    err(`delegation offload: 拒否（${result}）: ${inertLine(reason)}`);
+    for (const line of extra) err(inertLine(line));
+    if (ownerReason !== null) err(`reason=${ownerReason}`);
     const failed = appendOffloadLog(env, { ...fields, result });
     if (failed !== null) {
       err(`delegation offload: offload.log に書けなかった（${failed}）`);
@@ -1901,6 +1867,11 @@ export async function runOffload(
   const args = parsed.args;
   fields.agent = offloadAgentName(args.write);
   fields.dir = args.dir;
+
+  // Before the first check that reads a rule: a rules file that is missing or
+  // broken refuses the launch instead of passing with empty rules.
+  const rules = loadExposureRules();
+  if (!rules.ok) return refuse("rules", rules.reason);
 
   const brief = loadBrief(args.briefFile);
   if (brief.sha256 !== undefined) fields.briefSha256 = brief.sha256;
@@ -1980,6 +1951,18 @@ export async function runOffload(
 
   const launch = checkLaunchDir({ dir: args.dir, write: args.write });
   if (!launch.ok) return refuse("dir", launch.reason);
+
+  // Only a private-ok launch sends non-public content, so only it needs to
+  // know whose repository this is. launch.realpath is the one root both the
+  // check and the spawn below use.
+  if (parsed.exposure === "private-ok") {
+    const owner = await checkRepoOwner({
+      root: launch.realpath,
+      env,
+      ...ctx.owner,
+    });
+    if (!owner.ok) return refuse("owner", owner.detail, [], owner.reason);
+  }
 
   let recheck: VerifyResult;
   try {

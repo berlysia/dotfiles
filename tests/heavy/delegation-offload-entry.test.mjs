@@ -8,6 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -123,8 +124,8 @@ const envOf = (w, extra = {}) => ({
   ...extra,
 });
 
-function start(w, args = baseArgs(w), env = envOf(w)) {
-  const child = spawn(process.execPath, [MAIN, ...args], {
+function start(w, args = baseArgs(w), env = envOf(w), main = MAIN) {
+  const child = spawn(process.execPath, [main, ...args], {
     env,
     cwd: w.root,
     stdio: ["ignore", "pipe", "pipe"],
@@ -140,7 +141,7 @@ function start(w, args = baseArgs(w), env = envOf(w)) {
   );
   return { child, done };
 }
-const run = (w, args, env) => start(w, args, env).done;
+const run = (w, args, env, main) => start(w, args, env, main).done;
 
 const logLines = (w) =>
   existsSync(w.logPath)
@@ -638,5 +639,226 @@ describe("delegation offload (process)", { concurrency: true }, () => {
         }),
       );
       assert.equal(r.code, 0, everything(r));
+    }));
+});
+
+// ---- exposure-rules.json: a copy of the delegation dir with the JSON changed ----
+
+const DELEGATION_DIR = join(
+  import.meta.dirname,
+  "../../home/dot_local/share/delegation",
+);
+const RULES_FILE = "exposure-rules.json";
+
+/** Copy the delegation dir into the world and let `mutate` rewrite the JSON. */
+function delegationCopy(w, mutate) {
+  const dir = join(w.root, "delegation-copy");
+  cpSync(DELEGATION_DIR, dir, { recursive: true });
+  const path = join(dir, RULES_FILE);
+  if (mutate === "remove") {
+    rmSync(path);
+  } else if (typeof mutate === "string") {
+    writeFileSync(path, mutate);
+  } else if (mutate !== null) {
+    const rules = JSON.parse(readFileSync(path, "utf8"));
+    mutate(rules);
+    writeFileSync(path, JSON.stringify(rules));
+  }
+  return join(dir, "main.ts");
+}
+
+describe("exposure rules (process)", { concurrency: true }, () => {
+  const broken = [
+    ["the file is missing", "remove"],
+    ["the file is not JSON", "{"],
+    ["v is 2", (r) => (r.v = 2)],
+    ["readDeny is empty", (r) => (r.readDeny = [])],
+    ["secretFilePatterns is empty", (r) => (r.secretFilePatterns = [])],
+    ["secretShapes is empty", (r) => (r.secretShapes = [])],
+    ["editDenyExtra is missing", (r) => delete r.editDenyExtra],
+    [
+      "a secret shape does not compile",
+      (r) => r.secretShapes.push({ name: "bad", pattern: "(", flags: "" }),
+    ],
+  ];
+  for (const [label, mutate] of broken) {
+    it(`refuses the launch with result rules when ${label}`, () =>
+      withWorld({}, async (w) => {
+        const main = delegationCopy(w, mutate);
+        const r = await run(w, baseArgs(w), envOf(w), main);
+        assert.equal(r.code, 1, everything(r));
+        assert.match(r.stderr, /拒否（rules）/);
+        assert.equal(launched(w), false);
+        assert.deepEqual(
+          logLines(w).map((l) => l.result),
+          ["rules"],
+        );
+        assert.doesNotMatch(r.stderr, /^reason=/m);
+      }));
+  }
+
+  it("an unchanged copy launches (control for the cases above)", () =>
+    withWorld({}, async (w) => {
+      const main = delegationCopy(w, null);
+      const r = await run(w, baseArgs(w), envOf(w), main);
+      assert.equal(r.code, 0, everything(r));
+      assert.deepEqual(
+        logLines(w).map((l) => l.result),
+        ["spawned"],
+      );
+    }));
+
+  it("route works without the JSON (it never reads the rules)", () =>
+    withWorld({}, async (w) => {
+      const main = delegationCopy(w, "remove");
+      const r = await run(
+        w,
+        ["route", "--kind", "impl", "--size", "M"],
+        envOf(w),
+        main,
+      );
+      assert.equal(r.code, 0, everything(r));
+      assert.match(r.stdout, /^delegation route v1\n/);
+      assert.match(r.stdout, /^推奨: /m);
+    }));
+});
+
+// ---- private-ok owner check: a fake gh found on PATH (the default `gh`) ----
+
+const GO = "opencode-go/kimi-k2.7-code";
+const MINE = '{"owner":{"login":"berlysia"},"isInOrganization":false}';
+
+/** A world whose record accepts a Go model, whose repo has an origin, and whose PATH has a fake gh. */
+function ownerWorld(o = {}) {
+  const w = world({ record: { models: [GO] } });
+  spawnSync(
+    "git",
+    [
+      "remote",
+      "add",
+      "origin",
+      o.origin ?? "git@github.com:berlysia/dotfiles.git",
+    ],
+    { cwd: w.repo },
+  );
+  w.ghLog = join(w.root, "gh.log");
+  w.writeGh = ({ login = "berlysia", view = MINE, extra = "" } = {}) =>
+    writeFileSync(
+      join(w.bin, "gh"),
+      `#!/bin/sh
+echo "$1 $2 $(pwd -P)" >> "${w.ghLog}"
+${extra}
+if [ "$1" = api ]; then echo '${login}'; exit 0; fi
+${view === null ? "exit 1" : `echo '${view}'`}
+`,
+      { mode: 0o755 },
+    );
+  w.writeGh();
+  w.ghCalls = () =>
+    existsSync(w.ghLog)
+      ? readFileSync(w.ghLog, "utf8").split("\n").filter(Boolean)
+      : [];
+  return w;
+}
+async function withOwnerWorld(o, fn) {
+  const w = ownerWorld(o);
+  try {
+    await fn(w);
+  } finally {
+    w.cleanup();
+  }
+}
+const privateArgs = (w) =>
+  baseArgs(w).map((a) =>
+    a === GLM ? GO : a === "external-ok" ? "private-ok" : a,
+  );
+const reasonLines = (r) =>
+  r.stderr.split("\n").filter((l) => l.startsWith("reason="));
+
+describe("owner check (process)", { concurrency: true }, () => {
+  it("launches in the same directory gh was asked in", () =>
+    withOwnerWorld({}, async (w) => {
+      const r = await run(w, privateArgs(w), envOf(w));
+      assert.equal(r.code, 0, everything(r));
+      assert.deepEqual(reasonLines(r), []);
+      assert.equal(readFileSync(join(w.out, "cwd"), "utf8").trim(), w.repo);
+      assert.deepEqual(w.ghCalls(), [
+        `api user ${w.repo}`,
+        `repo view ${w.repo}`,
+      ]);
+      assert.deepEqual(
+        logLines(w).map((l) => l.result),
+        ["spawned"],
+      );
+    }));
+
+  it("refuses another account's repository: one reason line, result owner, exit 1, no launch", () =>
+    withOwnerWorld({}, async (w) => {
+      w.writeGh({
+        view: '{"owner":{"login":"someone"},"isInOrganization":false}',
+      });
+      const r = await run(w, privateArgs(w), envOf(w));
+      assert.equal(r.code, 1, everything(r));
+      assert.deepEqual(reasonLines(r), ["reason=not-own-repo"]);
+      assert.match(r.stderr, /拒否（owner）/);
+      assert.equal(launched(w), false);
+      assert.deepEqual(
+        logLines(w).map((l) => l.result),
+        ["owner"],
+      );
+    }));
+
+  it("refuses when gh fails (not signed in)", () =>
+    withOwnerWorld({}, async (w) => {
+      w.writeGh({ extra: "exit 1" });
+      const r = await run(w, privateArgs(w), envOf(w));
+      assert.equal(r.code, 1, everything(r));
+      assert.deepEqual(reasonLines(r), ["reason=owner-unverifiable"]);
+      assert.equal(launched(w), false);
+    }));
+
+  it("does not take the gh binary or repository from the caller's environment", () =>
+    withOwnerWorld({}, async (w) => {
+      const marker = join(w.root, "other-gh-ran");
+      const other = join(w.bin, "other-gh");
+      writeFileSync(other, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, {
+        mode: 0o755,
+      });
+      const dump = join(w.root, "gh.env");
+      w.writeGh({ extra: `env >> "${dump}"` });
+      const r = await run(
+        w,
+        privateArgs(w),
+        envOf(w, {
+          DELEGATION_GH_BIN: other,
+          GH_REPO: "someone/x",
+          GH_HOST: "example.com",
+        }),
+      );
+      assert.equal(r.code, 0, everything(r));
+      assert.equal(existsSync(marker), false);
+      const env = readFileSync(dump, "utf8");
+      assert.equal(/^GH_(REPO|HOST)=/m.test(env), false);
+    }));
+
+  it("external-ok never calls gh", () =>
+    withOwnerWorld({}, async (w) => {
+      w.writeGh({ view: null });
+      const args = baseArgs(w).map((a) =>
+        a === GLM ? "opencode-go/kimi-k2.7-code" : a,
+      );
+      const r = await run(w, args, envOf(w));
+      assert.equal(r.code, 0, everything(r));
+      assert.deepEqual(w.ghCalls(), []);
+    }));
+
+  it("a refusal that is not the owner check prints no reason= line even when a file name has one", () =>
+    withOwnerWorld({}, async (w) => {
+      writeFileSync(join(w.repo, "x\nreason=not-own-repo.pem"), "k");
+      const r = await run(w, privateArgs(w), envOf(w));
+      assert.equal(r.code, 1, everything(r));
+      assert.match(r.stderr, /拒否（dir）/);
+      assert.deepEqual(reasonLines(r), []);
+      assert.deepEqual(w.ghCalls(), []);
     }));
 });

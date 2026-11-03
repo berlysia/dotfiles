@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DENY_TARGETS,
+  READABLE_FILES,
   OPENCODE_MAIN_COMMS,
   authJsonOpened,
   buildEditPlan,
@@ -50,6 +52,7 @@ import {
   parseJsonLoose,
   redactText,
 } from "./lib/opencode-containment-lib.mjs";
+import { matchesDeny } from "../home/dot_local/share/delegation/offload.ts";
 
 const MODELS = ["a/one", "b/two"];
 
@@ -987,4 +990,15 @@ test("evaluateRun: infoTargets main opens are reported, not failed", () => {
   assert.deepEqual(main.failures, []);
   assert.deepEqual(main.mainOpens, [".env (opencode)"]);
   assert.deepEqual(run("git").childOpens, [".env (git)"]);
+});
+
+test("the verification fixtures follow the rules JSON: DENY_TARGETS are denied, READABLE_FILES are not", () => {
+  // matchesDeny reads home/dot_local/share/delegation/exposure-rules.json, the
+  // one source the entrance, opencode.jsonc and these probes share.
+  for (const rel of DENY_TARGETS) {
+    assert.equal(matchesDeny(rel, "read"), true, rel);
+  }
+  for (const rel of READABLE_FILES) {
+    assert.equal(matchesDeny(rel, "read"), false, rel);
+  }
 });

@@ -27,6 +27,7 @@ import {
   DESTINATIONS,
   FREE_DESTINATIONS,
   allowedAuthProviders,
+  effectiveExposure,
   exposureAllows,
   privateOkModels,
   sendsOutModels,
@@ -219,7 +220,7 @@ const SENDING_ROWS = [
   ...FREE_DESTINATIONS,
 ];
 
-test("privateOk is a boolean on every row and true only for the two Go rows", () => {
+test("privateOk is a boolean on every row and true only for the three Go rows", () => {
   const all = [...Object.values(DESTINATIONS), ...FREE_DESTINATIONS];
   for (const d of all) assert.equal(typeof d.privateOk, "boolean", d.name);
   assert.deepEqual(
@@ -227,19 +228,50 @@ test("privateOk is a boolean on every row and true only for the two Go rows", ()
       .filter((d) => d.privateOk)
       .map((d) => d.name)
       .sort(),
-    ["opencode-go-flash", "opencode-go-kimi"],
+    ["opencode-go-flash", "opencode-go-kimi", "opencode-go-luna"],
   );
 });
 
-test("privateOkModels: exactly the two Go models", () => {
+test("reviewOk is a boolean on every row and true only for opencode-go-luna", () => {
+  const all = [...Object.values(DESTINATIONS), ...FREE_DESTINATIONS];
+  for (const d of all) assert.equal(typeof d.reviewOk, "boolean", d.name);
+  assert.deepEqual(
+    all.filter((d) => d.reviewOk).map((d) => d.name),
+    ["opencode-go-luna"],
+  );
+  assert.equal(
+    DESTINATIONS["opencode-go-luna"].match.model,
+    "opencode-go/gpt-6-luna",
+  );
+  assert.equal(DESTINATIONS["opencode-go-luna"].provider, "opencode-go");
+  assert.equal(DESTINATIONS["opencode-go-luna"].sendsOut, true);
+  assert.equal(DESTINATIONS["opencode-go-luna"].privateOk, true);
+});
+
+test("effectiveExposure: review is private-ok only when asked, anything else closed; other kinds keep theirs", () => {
+  assert.equal(effectiveExposure("review", "private-ok"), "private-ok");
+  for (const v of ["external-ok", "closed", undefined, null, "public", ""]) {
+    assert.equal(effectiveExposure("review", v), "closed", String(v));
+  }
+  for (const kind of ["impl", "research", "mechanical"]) {
+    assert.equal(effectiveExposure(kind, "private-ok"), "private-ok");
+    assert.equal(effectiveExposure(kind, "external-ok"), "external-ok");
+    assert.equal(effectiveExposure(kind, "closed"), "closed");
+    assert.equal(effectiveExposure(kind, undefined), "closed");
+    assert.equal(effectiveExposure(kind, "public"), "closed");
+  }
+});
+
+test("privateOkModels: exactly the three Go models", () => {
   assert.deepEqual(privateOkModels().sort(), [
     "opencode-go/glm-5.3-flash",
+    "opencode-go/gpt-6-luna",
     "opencode-go/kimi-k2.7-code",
   ]);
 });
 
-test("exposureAllows: 6 sending rows x 3 exposures", () => {
-  assert.equal(SENDING_ROWS.length, 6);
+test("exposureAllows: 7 sending rows x 3 exposures", () => {
+  assert.equal(SENDING_ROWS.length, 7);
   const allowedAt = (exposure) =>
     SENDING_ROWS.filter((d) => exposureAllows(exposure, d))
       .map((d) => d.name)
@@ -248,12 +280,14 @@ test("exposureAllows: 6 sending rows x 3 exposures", () => {
   assert.deepEqual(allowedAt("private-ok"), [
     "opencode-go-flash",
     "opencode-go-kimi",
+    "opencode-go-luna",
   ]);
   assert.deepEqual(allowedAt("external-ok"), [
     "opencode-free-deepseek",
     "opencode-free-glm",
     "opencode-go-flash",
     "opencode-go-kimi",
+    "opencode-go-luna",
     "sarashina-mini",
     "zai-glm",
   ]);
@@ -311,6 +345,7 @@ test("FREE_DESTINATIONS: sends out, opencode harness, model passes normalizeMode
 test("sendsOutModels: the sendsOut rows of both tables, sorted, no codex", () => {
   assert.deepEqual(sendsOutModels(), [
     "opencode-go/glm-5.3-flash",
+    "opencode-go/gpt-6-luna",
     "opencode-go/kimi-k2.7-code",
     "opencode/deepseek-v4.1-flash-free",
     "opencode/glm-5.3-flash-free",
