@@ -137,6 +137,40 @@ test("attempt timestamp throttles only finite recent past attempts", async () =>
   expect(externalFetchDue({ attemptAt: NOW - 299000 }, NOW)).toBe(false);
   expect(externalFetchDue({ attemptAt: NOW - 300000 }, NOW)).toBe(true);
 });
+test("opencode-go passes from summary to the line between zai and cursor", async () => {
+  const window = (usedPercent: number) => ({ usedPercent, resetsAt: RESET });
+  const go = (over: object) => {
+    const data = summary();
+    return buildExternalFile(
+      JSON.stringify({
+        ...data,
+        providers: {
+          ...data.providers,
+          "opencode-go": {
+            ok: true,
+            fiveHour: { usedPercent: 0, resetsAt: null },
+            weekly: window(1.39),
+            exhausted: false,
+            ...over,
+          },
+        },
+      }),
+      NOW,
+    );
+  };
+  expect(formatExternal(go({}), NOW)).toBe("cx 4/21 zai 0/2 go 0/1 cu 15");
+  // Only the month ($60) is spent: the summary says exhausted with no full window.
+  expect(formatExternal(go({ exhausted: true }), NOW)).toBe(
+    "cx 4/21 zai 0/2 go ✗ cu 15",
+  );
+  // No active credential: ai-usage fails rather than reporting 0%.
+  expect(
+    formatExternal(
+      go({ ok: false, error: "x", fiveHour: undefined, weekly: undefined }),
+      NOW,
+    ),
+  ).toBe("cx 4/21 zai 0/2 go ? cu 15");
+});
 test("fixed order, failure priority, refusal and reset expiration", async () => {
   expect(formatExternal(file(), NOW)).toBe("cx 4/21 zai 0/2 cu 15");
   const data = file();
