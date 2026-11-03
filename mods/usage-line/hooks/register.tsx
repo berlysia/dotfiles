@@ -3,7 +3,13 @@ import type { Timer } from "claude-code";
 import { type RateLimitSample, type RateLimitWindow } from "./forecast";
 import { buildLineInput } from "./line";
 import { externalFilePath, lineFilePath } from "./line-file";
-import { buildExternalFile, externalFetchDue } from "./external";
+import {
+  appendRunLog,
+  buildExternalFile,
+  externalFetchDue,
+  type RunLogEntry,
+  type RunLogOutcome,
+} from "./external";
 import type { ForecastFile } from "./status-input";
 import {
   collectWindows,
@@ -69,6 +75,44 @@ function logExternal(
   $.ui.log(`usage-line: external ${kind}`, { to: "debug" });
 }
 
+const RUN_LOG_KEY = "external-log:v1";
+
+/**
+ * Keeps the outcome of each fetch in the store, so a fetch that keeps failing
+ * in some session can be seen later without `--debug`:
+ * `jq '."external-log:v1"' ~/.claude/plugins/store/usage-line_*.json`.
+ * A failure to keep it must not stop the fetch.
+ */
+async function writeRunLog(
+  $: EngineInterface,
+  entry: RunLogEntry,
+): Promise<void> {
+  try {
+    const log = appendRunLog(await $.store.get(RUN_LOG_KEY), entry);
+    await $.store.set(RUN_LOG_KEY, log);
+  } catch {
+    // The log is a diagnostic; the line goes on without it.
+  }
+}
+
+/** Replaces the attempt's `started` entry with how it ended. */
+async function finishRun(
+  $: EngineInterface,
+  at: number,
+  session: string,
+  outcome: RunLogOutcome,
+  exitCode?: number,
+): Promise<void> {
+  const entry: RunLogEntry = {
+    at,
+    session,
+    outcome,
+    ms: (await $.clock.now()) - at,
+  };
+  if (exitCode !== undefined) entry.exitCode = exitCode;
+  await writeRunLog($, entry);
+}
+
 /**
  * Runs ai-usage at most once per 5 minutes across sessions and writes the
  * shared file. `attemptAt` is written before the run, so a failing fetch is not
@@ -81,6 +125,7 @@ async function fetchExternal(
 ): Promise<void> {
   if (state.externalInFlight) return;
   state.externalInFlight = true;
+  let started: RunLogEntry | null = null;
   try {
     const path = externalFilePath({
       XDG_RUNTIME_DIR: await $.env.get("XDG_RUNTIME_DIR"),
@@ -95,13 +140,16 @@ async function fetchExternal(
       logExternal($, state, "write-rejected");
       return;
     }
+    const session = await $.session.id();
+    started = { at: now, session, outcome: "started" };
+    await writeRunLog($, started);
     let stdout: string;
+    let exitCode: number;
     try {
       const result = await $.process.run(
         [
           "ai-usage",
           "codex",
-          "zai",
           "opencode-go",
           "cursor",
           "--summary",
@@ -111,20 +159,34 @@ async function fetchExternal(
         { timeoutMs: 60_000 },
       );
       stdout = result.stdout;
+      exitCode = result.exitCode;
     } catch {
       logExternal($, state, "run-rejected");
+      started = null;
+      await finishRun($, now, session, "run-rejected");
       return;
     }
     const file = buildExternalFile(stdout, await $.clock.now());
     if (file === null) {
       logExternal($, state, "bad-output");
+      started = null;
+      await finishRun($, now, session, "bad-output", exitCode);
       return;
     }
     try {
       await $.fs.write(path, JSON.stringify(file));
     } catch {
       logExternal($, state, "write-rejected");
+      started = null;
+      await finishRun($, now, session, "write-rejected", exitCode);
+      return;
     }
+    started = null;
+    await finishRun($, now, session, "written", exitCode);
+  } catch (error) {
+    if (started !== null)
+      await writeRunLog($, { ...started, outcome: "error" });
+    throw error;
   } finally {
     state.externalInFlight = false;
   }

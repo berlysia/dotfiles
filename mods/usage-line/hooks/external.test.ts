@@ -1,5 +1,6 @@
 import { expect, test } from "claude-code/testing";
 import {
+  appendRunLog,
   buildExternalFile,
   externalFetchDue,
   formatExternal,
@@ -16,12 +17,6 @@ function summary() {
         ok: true,
         fiveHour: window(4),
         weekly: window(21),
-        exhausted: false,
-      },
-      zai: {
-        ok: true,
-        fiveHour: window(0),
-        weekly: window(2),
         exhausted: false,
       },
       cursor: {
@@ -45,12 +40,6 @@ function file() {
         weekly: window(21),
         refused: false,
       },
-      zai: {
-        ok: true,
-        fiveHour: window(0),
-        weekly: window(2),
-        refused: false,
-      },
       cursor: {
         ok: true,
         fiveHour: null,
@@ -71,6 +60,16 @@ test("summary conversion stamps mod time, converts ISO resets and refusal", asyn
   expect(
     buildExternalFile(JSON.stringify(data), NOW)?.providers.codex?.refused,
   ).toBe(false);
+});
+test("a provider outside the fixed list, such as the cancelled zai, is dropped", async () => {
+  const data = summary();
+  const zai = { ...data.providers.codex };
+  const built = buildExternalFile(
+    JSON.stringify({ ...data, providers: { ...data.providers, zai } }),
+    NOW,
+  );
+  expect(built).toEqual(file());
+  expect(formatExternal(built, NOW)).toBe("cx 4/21 cu 15");
 });
 test("summary rejects invalid shapes, oversized bytes and invalid windows", async () => {
   for (const text of [
@@ -137,7 +136,7 @@ test("attempt timestamp throttles only finite recent past attempts", async () =>
   expect(externalFetchDue({ attemptAt: NOW - 299000 }, NOW)).toBe(false);
   expect(externalFetchDue({ attemptAt: NOW - 300000 }, NOW)).toBe(true);
 });
-test("opencode-go passes from summary to the line between zai and cursor", async () => {
+test("opencode-go passes from summary to the line between codex and cursor", async () => {
   const window = (usedPercent: number) => ({ usedPercent, resetsAt: RESET });
   const go = (over: object) => {
     const data = summary();
@@ -158,10 +157,10 @@ test("opencode-go passes from summary to the line between zai and cursor", async
       NOW,
     );
   };
-  expect(formatExternal(go({}), NOW)).toBe("cx 4/21 zai 0/2 go 0/1 cu 15");
+  expect(formatExternal(go({}), NOW)).toBe("cx 4/21 go 0/1 cu 15");
   // Only the month ($60) is spent: the summary says exhausted with no full window.
   expect(formatExternal(go({ exhausted: true }), NOW)).toBe(
-    "cx 4/21 zai 0/2 go ✗ cu 15",
+    "cx 4/21 go ✗ cu 15",
   );
   // No active credential: ai-usage fails rather than reporting 0%.
   expect(
@@ -169,24 +168,24 @@ test("opencode-go passes from summary to the line between zai and cursor", async
       go({ ok: false, error: "x", fiveHour: undefined, weekly: undefined }),
       NOW,
     ),
-  ).toBe("cx 4/21 zai 0/2 go ? cu 15");
+  ).toBe("cx 4/21 go ? cu 15");
 });
 test("fixed order, failure priority, refusal and reset expiration", async () => {
-  expect(formatExternal(file(), NOW)).toBe("cx 4/21 zai 0/2 cu 15");
+  expect(formatExternal(file(), NOW)).toBe("cx 4/21 cu 15");
   const data = file();
   data.providers.codex.ok = false;
-  expect(formatExternal(data, NOW)).toBe("cx ? zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ? cu 15");
   data.providers.codex.refused = true;
-  expect(formatExternal(data, NOW)).toBe("cx ? zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ? cu 15");
   data.providers.codex.ok = true;
-  expect(formatExternal(data, NOW)).toBe("cx ✗ zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗ cu 15");
   data.providers.codex.refused = false;
   data.providers.codex.weekly.used = 100;
-  expect(formatExternal(data, NOW)).toBe("cx ✗ zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗ cu 15");
   data.providers.codex.weekly.resetsAt = NOW;
-  expect(formatExternal(data, NOW)).toBe("cx 4/- zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx 4/- cu 15");
   data.providers.codex.weekly.resetsAt = NOW - 1;
-  expect(formatExternal(data, NOW)).toBe("cx 4/- zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx 4/- cu 15");
   expect(
     formatExternal(
       {
@@ -205,15 +204,15 @@ test("fixed order, failure priority, refusal and reset expiration", async () => 
 test("a spent five-hour window still shows what the week has left", async () => {
   const data = file();
   data.providers.codex.fiveHour.used = 100;
-  expect(formatExternal(data, NOW)).toBe("cx ✗/21 zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗/21 cu 15");
   data.providers.codex.weekly.used = 100;
-  expect(formatExternal(data, NOW)).toBe("cx ✗ zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗ cu 15");
   data.providers.codex.weekly.used = 21;
   data.providers.codex.refused = true;
-  expect(formatExternal(data, NOW)).toBe("cx ✗ zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗ cu 15");
   data.providers.codex.refused = false;
   data.providers.codex.weekly.resetsAt = NOW;
-  expect(formatExternal(data, NOW)).toBe("cx ✗/- zai 0/2 cu 15");
+  expect(formatExternal(data, NOW)).toBe("cx ✗/- cu 15");
 });
 test("floors percentages, handles missing windows and rejects unsafe values", async () => {
   const base = file();
@@ -260,7 +259,7 @@ test("floors percentages, handles missing windows and rejects unsafe values", as
       },
       NOW,
     ),
-  ).toBe("cx 4/21 zai 0/2");
+  ).toBe("cx 4/21");
   expect(
     formatExternal(
       {
@@ -287,11 +286,11 @@ test("floors percentages, handles missing windows and rejects unsafe values", as
       },
       NOW,
     ),
-  ).toBe("zai 0/2 cu 15");
+  ).toBe("cu 15");
   const infinity = JSON.parse(
     JSON.stringify(base).replace('"used":4', '"used":1e999'),
   );
-  expect(formatExternal(infinity, NOW)).toBe("cx -/21 zai 0/2 cu 15");
+  expect(formatExternal(infinity, NOW)).toBe("cx -/21 cu 15");
 });
 test("file version and age validation", async () => {
   for (const data of [
@@ -305,7 +304,27 @@ test("file version and age validation", async () => {
   ])
     expect(formatExternal(data, NOW)).toBeNull();
   for (const fetchedAt of [NOW - 30 * 60000, NOW + 60000])
-    expect(formatExternal({ ...file(), fetchedAt }, NOW)).toBe(
-      "cx 4/21 zai 0/2 cu 15",
-    );
+    expect(formatExternal({ ...file(), fetchedAt }, NOW)).toBe("cx 4/21 cu 15");
+});
+test("run log replaces the same attempt, keeps the newest 30, drops malformed", async () => {
+  const at = (n: number) => ({
+    at: n,
+    session: "s",
+    outcome: "written" as const,
+  });
+  expect(appendRunLog(undefined, at(1))).toEqual([at(1)]);
+  expect(
+    appendRunLog(
+      [{ at: 1, session: "s", outcome: "started" }, "x", { at: "2" }],
+      at(1),
+    ),
+  ).toEqual([at(1)]);
+  expect(
+    appendRunLog([{ at: 1, session: "t", outcome: "started" }], at(1)),
+  ).toHaveLength(2);
+  const full = Array.from({ length: 30 }, (_, i) => at(i));
+  const next = appendRunLog(full, at(30));
+  expect(next).toHaveLength(30);
+  expect(next[0]).toEqual(at(1));
+  expect(next.at(-1)).toEqual(at(30));
 });
