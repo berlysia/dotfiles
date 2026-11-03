@@ -6,6 +6,7 @@ import {
   LAG_TIE_POINTS,
   RECORD_GAP_POINTS,
   WEEK_LOOKAHEAD_HOURS,
+  isExposure,
   type Exposure,
 } from "./constants.ts";
 import {
@@ -36,6 +37,7 @@ import {
   DESTINATIONS,
   FREE_DESTINATIONS,
   effortTrialDisplay,
+  exposureAllows,
   offloadDisplay,
   type Destination,
   type DestinationName,
@@ -73,7 +75,10 @@ const OPENCODE_FIRST = new Set(["mechanical", "triage"]);
 // Kinds whose work can wait for an idle quota at any size.
 
 /** Any row of either destination table: the fields route reads from both. */
-type Row = Pick<Destination, "match" | "sendsOut" | "label" | "display"> & {
+type Row = Pick<
+  Destination,
+  "match" | "sendsOut" | "privateOk" | "label" | "display"
+> & {
   name: string;
   displayNote?: string;
   provider?: External;
@@ -108,11 +113,11 @@ export type RouteInput = {
   windowMinsMissing: boolean;
   /** ai-usage could not be run or its output could not be read. */
   usageMissing: boolean;
-  /** Whether the brief may leave the machine; omitted means closed. review is closed whatever is given (K6). */
+  /** How far the brief may leave the machine: closed, the owner's own non-public content to the paid Go models (private-ok), or everywhere (external-ok). Omitted means closed. review is closed whatever is given (K6). */
   exposure?: Exposure;
   /**
    * The offload entry's verification: which models it would accept. Called
-   * only when the effective exposure is external-ok, at most once per
+   * only when the effective exposure is private-ok or external-ok, at most once per
    * buildRoute call, because it hashes the opencode executable. Omitted means
    * no model passed: an unanswered safety check must not grant permission.
    */
@@ -256,6 +261,7 @@ function ruleZero(
   groups: GroupStats[],
   kind: string,
   usable: Usable,
+  exposure: Exposure,
 ): Chosen | null {
   const candidates = FREE_DESTINATIONS.flatMap((dest) => {
     if (!usable(dest)) return [];
@@ -309,7 +315,7 @@ function ruleZero(
   return {
     dest: null,
     destination: best.dest.name,
-    line: `推奨: ${displayFor(best.dest, kind)} [規則 0: 無料] ${evidence}`,
+    line: `推奨: ${displayFor(best.dest, kind, exposure)} [規則 0: 無料] ${evidence}`,
   };
 }
 
@@ -320,6 +326,7 @@ function ruleOne(
   size: string,
   usable: Usable,
   gate: SarashinaGate,
+  exposure: Exposure,
 ): Chosen | null {
   const best = pickByRecords(
     groups,
@@ -333,7 +340,7 @@ function ruleOne(
   return {
     dest: best.dest.provider,
     destination: best.dest.name,
-    line: `推奨: ${displayFor(best.dest, kind)} [規則 1: 記録] ${kind}×${size} の採用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が sonnet の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
+    line: `推奨: ${displayFor(best.dest, kind, exposure)} [規則 1: 記録] ${kind}×${size} の採用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が sonnet の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
   };
 }
 
@@ -420,6 +427,7 @@ function ruleTwo(
   size: string,
   usable: Usable,
   gate: SarashinaGate,
+  exposure: Exposure,
 ): RuleTwoResult {
   const claude = representative(
     groups.filter(
@@ -498,7 +506,7 @@ function ruleTwo(
       : {
           dest: DESTINATIONS[first.destination].provider,
           destination: first.destination,
-          line: `推奨: ${displayFor(DESTINATIONS[first.destination], kind)} [規則 2: 週枠の遅れ]${lagReason === "" ? "" : ` ${lagReason}`}`,
+          line: `推奨: ${displayFor(DESTINATIONS[first.destination], kind, exposure)} [規則 2: 週枠の遅れ]${lagReason === "" ? "" : ` ${lagReason}`}`,
         };
   return { chosen, candidates: ranked, reasons };
 }
@@ -511,6 +519,7 @@ function explore(
   now: Date,
   usable: Usable,
   gate: SarashinaGate,
+  exposure: Exposure,
 ): { name: External; destination: DestinationName; line: string } | null {
   if (size !== "S") return null;
   const groups = groupsForCell(folded, kind, "S", now, EXPLORE_WINDOW_DAYS);
@@ -533,7 +542,7 @@ function explore(
       return {
         name: least.dest.provider,
         destination: least.dest.name,
-        line: `試す候補: ${displayFor(least.dest, kind)} ${kind}×S の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${least.count}/${EXPLORE_MIN_RECORDS} 件。比較に件数が足りない`,
+        line: `試す候補: ${displayFor(least.dest, kind, exposure)} ${kind}×S の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${least.count}/${EXPLORE_MIN_RECORDS} 件。比較に件数が足りない`,
       };
     }
     skipped.add(least.dest.name);
@@ -584,9 +593,9 @@ function effortTrialLine(
  * The launch text for a row. Rows that send out are built from the table's
  * model, so what route shows is what the entry accepts; kind decides --write.
  */
-function displayFor(d: Row, kind: string): string {
+function displayFor(d: Row, kind: string, exposure: Exposure): string {
   if (!d.sendsOut) return d.display;
-  return offloadDisplay(d, WRITE_KINDS.has(kind));
+  return offloadDisplay(d, WRITE_KINDS.has(kind), exposure);
 }
 
 const LINE_MAX_CHARS = 200;
@@ -648,11 +657,25 @@ function classificationLines(
       `区分: closed (外部へ送る委譲先を除いた: ${sending.map((d) => d.label).join(", ")})`,
     ];
   }
-  const left = sending.filter((d) => !usable(d));
-  if (left.length === 0) return ["区分: external-ok"];
-  const lines = [
-    `区分: external-ok (確認済みでない model の委譲先を除いた: ${left.map((d) => d.label).join(", ")})`,
-  ];
+  const refused = sending.filter((d) => !exposureAllows(exposure, d));
+  const left = sending.filter((d) => exposureAllows(exposure, d) && !usable(d));
+  const labels = (rows: Row[]) => rows.map((d) => d.label).join(", ");
+  const lines: string[] = [];
+  if (exposure === "private-ok") {
+    lines.push(
+      `区分: private-ok (自分の非公開を渡せない委譲先を除いた: ${labels(refused)})`,
+    );
+    if (left.length > 0) {
+      lines.push(`  確認済みでない model の委譲先を除いた: ${labels(left)}`);
+    }
+  } else if (left.length === 0) {
+    return ["区分: external-ok"];
+  } else {
+    lines.push(
+      `区分: external-ok (確認済みでない model の委譲先を除いた: ${labels(left)})`,
+    );
+  }
+  if (left.length === 0) return lines;
   const recovery: readonly string[] =
     verdict?.ok === false ? verdict.recovery : [];
   if (verdict?.ok === false)
@@ -747,6 +770,7 @@ function failureLine(
   now: Date,
   paces: Record<ProviderName, ProviderPace>,
   gate: SarashinaGate,
+  exposure: Exposure,
 ): string {
   let remaining = ruleTwo.candidates.filter(
     (candidate) => candidate.destination !== pick.destination,
@@ -771,7 +795,7 @@ function failureLine(
       continue;
     }
     const dest = DESTINATIONS[next.destination];
-    return `失敗時: ${displayFor(dest, kind)}`;
+    return `失敗時: ${displayFor(dest, kind, exposure)}`;
   }
   if (remaining.some((candidate) => candidate.destination === "sonnet")) {
     return `失敗時: ${SONNET_DISPLAY}`;
@@ -787,18 +811,22 @@ export function buildRoute(input: RouteInput): string[] {
 
   const groups = groupsForCell(folded, kind, size, now, DEFAULT_SINCE_DAYS);
   // review reads the workflow dir, which the offload agent cannot (K6).
+  // A value outside the three (a caller that skipped isExposure) is closed.
   const exposure: Exposure =
-    kind === "review" ? "closed" : (input.exposure ?? "closed");
+    kind === "review" || !isExposure(String(input.exposure))
+      ? "closed"
+      : (input.exposure ?? "closed");
   const verdict: OffloadVerdict | null =
-    exposure === "external-ok"
-      ? (input.offload?.() ?? { ok: true, models: [] })
-      : null;
+    exposure === "closed"
+      ? null
+      : (input.offload?.() ?? { ok: true, models: [] });
   const verified = new Set(verdict?.ok ? verdict.models : []);
   // One predicate for every rule and candidate: a row that sends out is usable
-  // only when the brief may leave and the entry has verified its model.
+  // only when the exposure allows it and the entry has verified its model.
   const exposureUsable: Usable = (d) =>
     !d.sendsOut ||
-    (verdict !== null &&
+    (exposureAllows(exposure, d) &&
+      verdict !== null &&
       verdict.ok &&
       d.match.model !== undefined &&
       verified.has(d.match.model));
@@ -816,13 +844,16 @@ export function buildRoute(input: RouteInput): string[] {
           groupsForCell(folded, kind, "S", now, DEFAULT_SINCE_DAYS),
           kind,
           usable,
+          exposure,
         )
       : null;
   const recordPick =
-    freePick === null ? ruleOne(groups, paces, kind, size, usable, gate) : null;
+    freePick === null
+      ? ruleOne(groups, paces, kind, size, usable, gate, exposure)
+      : null;
   const ruleTwoResult =
     recordPick === null
-      ? ruleTwo(groups, paces, kind, size, usable, gate)
+      ? ruleTwo(groups, paces, kind, size, usable, gate, exposure)
       : null;
   const pick =
     freePick ?? recordPick ?? ruleTwoResult?.chosen ?? ruleThree(now, paces);
@@ -833,7 +864,17 @@ export function buildRoute(input: RouteInput): string[] {
     (freePick !== null || pick === ruleTwoResult.chosen)
   ) {
     out.push(
-      failureLine(pick, ruleTwoResult, groups, kind, size, now, paces, gate),
+      failureLine(
+        pick,
+        ruleTwoResult,
+        groups,
+        kind,
+        size,
+        now,
+        paces,
+        gate,
+        exposure,
+      ),
     );
   }
   if (
@@ -847,16 +888,21 @@ export function buildRoute(input: RouteInput): string[] {
   const candidate =
     pick.dest === "wait"
       ? null
-      : explore(folded, paces, kind, size, now, usable, gate);
+      : explore(folded, paces, kind, size, now, usable, gate, exposure);
   const candidateLines: string[] = [];
   if (candidate !== null && candidate.destination !== pick.destination) {
     candidateLines.push(candidate.line);
   }
   out.push(...classificationLines(kind, exposure, verdict, exposureUsable));
   // After the last rule that can ask, so the line reflects every refusal.
-  if (gate.refused) {
+  // Only where the exposure lets Sarashina receive a brief: the hold line
+  // names a launch that --exposure private-ok would not accept.
+  if (
+    gate.refused &&
+    exposureAllows(exposure, DESTINATIONS["sarashina-mini"])
+  ) {
     out.push(
-      `保留: ${DESTINATIONS["sarashina-mini"].display} ${SARASHINA_PRIVATE_REASON}`,
+      `保留: ${offloadDisplay(DESTINATIONS["sarashina-mini"], false, exposure)} ${SARASHINA_PRIVATE_REASON}`,
     );
   }
   out.push(...candidateLines);

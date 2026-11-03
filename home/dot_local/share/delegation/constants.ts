@@ -85,9 +85,17 @@ export const KNOWN_MODELS: readonly string[] = [
   "opencode/glm-5.3-flash-free",
 ];
 
-/** Whether a delegation's content may leave the machine. */
-export type Exposure = "closed" | "external-ok";
-export const EXPOSURES: readonly Exposure[] = ["closed", "external-ok"];
+/**
+ * Whether a delegation's content may leave the machine. Ordered by width:
+ * private-ok lets the owner's own non-public content go to the paid OpenCode
+ * Go models only; external-ok lets it go to every sending-out destination.
+ */
+export type Exposure = "closed" | "private-ok" | "external-ok";
+export const EXPOSURES: readonly Exposure[] = [
+  "closed",
+  "private-ok",
+  "external-ok",
+];
 export function isExposure(v: string): v is Exposure {
   return (EXPOSURES as readonly string[]).includes(v);
 }

@@ -3,6 +3,7 @@
  * read the tables without pulling in route.ts.
  */
 
+import type { Exposure } from "./constants.ts";
 import type { Effort } from "./schema.ts";
 
 export type DestinationName =
@@ -31,7 +32,34 @@ export type Destination = {
   label: string;
   /** Whether the brief and the working tree leave the machine (to Z.ai or Sarashina). */
   sendsOut: boolean;
+  /**
+   * Whether the owner's own non-public content may go here (exposure
+   * private-ok). Only the paid OpenCode Go rows; never a row that does not
+   * send out.
+   */
+  privateOk: boolean;
 };
+
+/**
+ * Whether a row that sends out may receive a brief at this exposure. The one
+ * predicate for route and the offload entry; any value other than the three
+ * (a caller that skipped isExposure) is refused.
+ */
+export function exposureAllows(
+  exposure: unknown,
+  row: { sendsOut: boolean; privateOk: boolean },
+): boolean {
+  switch (exposure as Exposure) {
+    case "external-ok":
+      return row.sendsOut;
+    case "private-ok":
+      return row.sendsOut && row.privateOk;
+    case "closed":
+      return false;
+    default:
+      return false;
+  }
+}
 
 /**
  * The launch text of a row that sends out, built from the table's model so it
@@ -44,12 +72,17 @@ export function offloadDisplay(
     displayNote?: string;
   },
   write: boolean,
+  exposure: Exposure = "external-ok",
 ): string {
+  // A row that sends out is never launched at closed.
+  if (exposure === "closed") {
+    throw new Error(`launch text requested at closed: ${d.label}`);
+  }
   if (d.match.model === undefined) {
     throw new Error(`sendsOut destination without a model: ${d.label}`);
   }
   const note = d.displayNote === undefined ? "" : `、${d.displayNote}`;
-  return `${d.label} (delegation offload --exposure external-ok --model ${d.match.model} --brief-file <絶対パス>${write ? " --write" : ""}。シェル無し。テストはメインループで${note})`;
+  return `${d.label} (delegation offload --exposure ${exposure} --model ${d.match.model} --brief-file <絶対パス>${write ? " --write" : ""}。シェル無し。テストはメインループで${note})`;
 }
 
 export function effortTrialDisplay(
@@ -82,6 +115,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
       "codex Terra (codex exec -m gpt-6.1-terra -c model_reasoning_effort=high)",
     label: "codex Terra",
     sendsOut: false,
+    privateOk: false,
   },
   "codex-luna-max": {
     name: "codex-luna-max",
@@ -92,6 +126,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
       "codex Luna max (codex exec -m gpt-6-luna -c model_reasoning_effort=max)",
     label: "codex Luna max",
     sendsOut: false,
+    privateOk: false,
   },
   "zai-glm": {
     name: "zai-glm",
@@ -104,6 +139,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     ),
     label: "z.ai",
     sendsOut: true,
+    privateOk: false,
   },
   "sarashina-mini": {
     name: "sarashina-mini",
@@ -123,6 +159,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     displayNote: "公開内容のみ",
     label: "sarashina",
     sendsOut: true,
+    privateOk: false,
   },
   "opencode-go-kimi": {
     name: "opencode-go-kimi",
@@ -134,6 +171,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     ),
     label: "opencode-go kimi",
     sendsOut: true,
+    privateOk: true,
   },
   "opencode-go-flash": {
     name: "opencode-go-flash",
@@ -145,6 +183,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     ),
     label: "opencode-go flash",
     sendsOut: true,
+    privateOk: true,
   },
 };
 
@@ -158,6 +197,7 @@ export type FreeDestination = {
   displayNote?: string;
   label: string;
   sendsOut: true;
+  privateOk: false;
 };
 
 export const FREE_DESTINATIONS: readonly FreeDestination[] = [
@@ -173,6 +213,7 @@ export const FREE_DESTINATIONS: readonly FreeDestination[] = [
     ),
     label: "opencode free deepseek",
     sendsOut: true,
+    privateOk: false,
   },
   {
     name: "opencode-free-glm",
@@ -186,6 +227,7 @@ export const FREE_DESTINATIONS: readonly FreeDestination[] = [
     ),
     label: "opencode free glm",
     sendsOut: true,
+    privateOk: false,
   },
 ];
 
@@ -220,6 +262,35 @@ export function sendsOutModels(): string[] {
     models.add(row.model);
   }
   return [...models].sort();
+}
+
+/**
+ * Models the offload entry accepts at exposure private-ok. Takes the rows so a
+ * malformed table can be tested: a privateOk row that does not send out, or has
+ * no model, is a table error and throws.
+ */
+export function privateOkModels(
+  rows: readonly {
+    name: string;
+    sendsOut: boolean;
+    privateOk: boolean;
+    match: { model?: string };
+  }[] = [...Object.values(DESTINATIONS), ...FREE_DESTINATIONS],
+): string[] {
+  const models: string[] = [];
+  for (const row of rows) {
+    if (!row.privateOk) continue;
+    if (!row.sendsOut) {
+      throw new Error(
+        `privateOk destination that does not send out: ${row.name}`,
+      );
+    }
+    if (row.match.model === undefined) {
+      throw new Error(`privateOk destination without a model: ${row.name}`);
+    }
+    models.push(row.match.model);
+  }
+  return models.sort();
 }
 
 /**

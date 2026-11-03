@@ -678,7 +678,7 @@ Commands:
   record --manual --harness <h> [--model m] [--effort e] --kind --size --verdict
   amend <id> (--later-defect <foundBy> | --rework)
   lapse <id>
-  offload --exposure external-ok --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write]
+  offload --exposure <private-ok|external-ok> --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write]
          start opencode for an outside destination after the checks
   review [--since <days>]
 

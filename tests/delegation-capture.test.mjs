@@ -241,6 +241,17 @@ describe("captureBash: delegation offload", () => {
     ]);
     assert.equal(c.model, "zai-coding-plan/glm-5.3");
   });
+  it("a private-ok launch is captured like an external-ok one", () => {
+    const c = captureBash(
+      "delegation offload --exposure private-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
+    );
+    assert.deepEqual(c, {
+      harness: "opencode",
+      invocation: ["delegation offload", "opencode:--agent=worktree-read"],
+      model: "opencode-go/kimi-k2.7-code",
+      effort: "unknown",
+    });
+  });
   it("other delegation subcommands are not delegations", () => {
     assert.equal(captureBash("delegation route --kind impl"), null);
     assert.equal(captureBash("delegation record d-000000000000"), null);

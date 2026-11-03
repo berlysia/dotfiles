@@ -102,6 +102,7 @@ describe("judgeOpencodeCommand", () => {
     "cd ~/.config/opencode && ls",
     "node tests/opencode-containment.mjs",
     "delegation offload --exposure external-ok --model sarashina/sarashina3.2-mini-thinking --brief-file /tmp/x/brief.md",
+    "delegation offload --exposure private-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
     "opencode --version && ls",
     "git commit -F - <<'EOF'\nopencode run x\nEOF",
   ];

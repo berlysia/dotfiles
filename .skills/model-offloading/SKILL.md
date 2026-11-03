@@ -68,30 +68,35 @@ Agent tool の `model` パラメータ / Workflow `agent()` の `opts.model` で
 - **OpenCode の GLM-5.3 と Sarashina**: どちらも `delegation offload` から起動する。Claude Code の Bash から `opencode` を直接起動すると、hook が拒否する。拒否されないのは読み取りだけの `opencode --version`・`opencode models`・`opencode debug config|agents|paths` である。手順は次のとおり
   1. brief を、作業ツリーの外（`mktemp -d` が出力したディレクトリ）にファイルで書く。自分が所有する通常のファイルにする。symlink は拒否される。秘密に見える文字列と、添付に見える `@` も拒否される
      入口は、秘密を含みうるファイル（`.env`、鍵、credentials など）がある作業ツリーも拒否する。委譲は `git-worktree-create` で作った worktree から行う
-  2. `delegation offload --exposure external-ok --model <model> --brief-file <brief の絶対パス>` を Bash で起動する。作業ツリーを指すときは `--dir <絶対パス>` を、plan を渡すときは `--plan <絶対パス>` を足す。GLM-5.3 の model は `zai-coding-plan/glm-5.3` である。Sarashina の model は `sarashina/sarashina3.2-mini-thinking` である。`--dir` を省くと cwd が起動ディレクトリになる。起動ディレクトリは git の作業ツリーの最上位でなければならない。書き込ませるときだけ `--write` を付ける
+  2. `delegation offload --exposure <private-ok|external-ok> --model <model> --brief-file <brief の絶対パス>` を Bash で起動する。`private-ok` を渡せるのは OpenCode Go の 2 モデルだけで、ほかの model は入口が拒否する。route が勧めた起動の文の値をそのまま使う。作業ツリーを指すときは `--dir <絶対パス>` を、plan を渡すときは `--plan <絶対パス>` を足す。GLM-5.3 の model は `zai-coding-plan/glm-5.3` である。Sarashina の model は `sarashina/sarashina3.2-mini-thinking` である。`--dir` を省くと cwd が起動ディレクトリになる。起動ディレクトリは git の作業ツリーの最上位でなければならない。書き込ませるときだけ `--write` を付ける
   3. 入口が起動を拒否すると、終了コード 1 で理由が stderr に出る。opencode の設定と保存済み認証を確かめた記録（`verified.json`）がまだ無いうちは、どの委譲も拒否される
   4. `--write` を付けた委譲が終わると、変わったファイルのパスが stderr に出る。メインループが差分を全部読んでから、テストや hook を起動する
   - GLM-5.3 は、route に `z.ai` と表示される。`--exclude` に渡す名前は、provider が `zai`、委譲先が `zai-glm` である。route の推奨か試す候補として出たら使う。route が使う ai-usage は `opencode` を起動せずに Z.ai の API を呼ぶので、CLI が無くても枠の状態は取れる
-  - OpenCode Go は、route の推奨か試す候補として出たら使う。model は `opencode-go/kimi-k2.7-code` と `opencode-go/glm-5.3-flash` である。route の窓の行の `opencode-go(推定)` は、この端末の opencode の記録から計算した推定で、他の端末と Console 側の使用を含まない。Go の委譲は Console の Extra Usage が無効である前提で、有効にしたら枠切れの後に残高から課金されうるので、`delegation route --exclude opencode-go` で外す
+  - OpenCode Go は、route の推奨か試す候補として出たら使う。自分のリポジトリで、顧客の作業でないと確かめたら、route に `--exposure private-ok` を渡して引く。確かめる例は、origin の持ち主が自分であることと、brief に顧客名や契約の情報が無いことである。model は `opencode-go/kimi-k2.7-code` と `opencode-go/glm-5.3-flash` である。route の窓の行の `opencode-go(推定)` は、この端末の opencode の記録から計算した推定で、他の端末と Console 側の使用を含まない。Go の委譲は Console の Extra Usage が無効である前提で、有効にしたら枠切れの後に残高から課金されうるので、`delegation route --exclude opencode-go` で外す
   - Sarashina は、route の推奨か試す候補に出たときだけ使う。出るのは規模 S の委譲で、route を起動した場所のリポジトリが github.com の公開リポジトリのときに限る。鍵は `opencode auth login` で保存しておく（opencode.db に入る）。環境変数の `SARASHINA_API_KEY` は読まれない。brief に入れてよいのは、push 済みの tracked ファイルと公開の情報だけである。`.tmp/`、`.env`、未 commit の差分、他のリポジトリと会話の非公開の内容は入れない。入力は学習に使われうる。route が判定するのは起動した場所のリポジトリだけなので、brief の中身はメインループが絞る
 
 #### 外部へ送ってよいかの判断
 
 OpenCode への委譲では、brief に加えて、agent が起動ディレクトリで読める範囲の全体が提供側へ送られる。未 push の差分と未追跡のファイルも含む。送った内容は提供側に学習され、保持されるものとして判断する。
 
-Document Workflow の外で `--exposure external-ok` を渡してよいのは、送られる範囲の全体と brief が、公開済みか公開してよいものだけのときである。範囲は次の 3 段で判断する。
+Document Workflow の外で `--exposure external-ok` を渡してよいのは、送られる範囲の全体と brief が、公開済みか公開してよいものだけのときである。`--exposure private-ok` を渡してよいのは、それに加えて自分の非公開までのときである。範囲は次の段で判断する。
 
-| 段       | 例                                               | 送ってよいか |
-| -------- | ------------------------------------------------ | ------------ |
-| 公開済み | push 済みの公開リポジトリの tracked ファイル     | よい         |
-| 公開予定 | 公開リポジトリでこれから push する差分           | よい         |
-| 非公開   | private リポジトリ、他人のリポジトリ、顧客の作業 | よくない     |
-| 非公開   | `.tmp/`、記憶と学び、`.env`                      | よくない     |
+| 段           | 例                                           | external-ok | private-ok |
+| ------------ | -------------------------------------------- | ----------- | ---------- |
+| 公開済み     | push 済みの公開リポジトリの tracked ファイル | よい        | よい       |
+| 公開予定     | 公開リポジトリでこれから push する差分       | よい        | よい       |
+| 自分の非公開 | 自分の private リポジトリ、未 commit の差分  | よくない    | よい       |
+| 自分の非公開 | `.tmp/`、記憶と学び                          | よくない    | よい       |
+| 他人の非公開 | 他人のリポジトリ、顧客の作業                 | よくない    | よくない   |
+| 秘密         | `.env`                                       | よくない    | よくない   |
 
-brief は、承認された Task の本文と、作業ツリーの中の内容だけで組む。research.md、ほかの workflow dir の文書、記憶と学び、`.env` の値は貼らない。これは規約で、仕組みでは防げない。
+`.tmp/` と記憶と学びは、agent の読み取り禁止に入っているので、agent は読めない。private-ok で渡せるのは、メインループが brief に書いた分だけである。
 
-Document Workflow では、承認済み plan-N の Task の `**外部送信**:` 行を見る。
-その値が `可` のときだけ、`--exposure external-ok` を渡せる。
+external-ok の brief は、承認された Task の本文と、作業ツリーの中の内容だけで組む。research.md、ほかの workflow dir の文書、記憶と学び、`.env` の値は貼らない。private-ok の brief には、自分の作業の research.md、workflow dir の文書、記憶と学びも貼ってよい。`.env` の値はどちらでも貼らない。これは規約で、仕組みでは防げない。
+
+Document Workflow では、承認済み plan-N の Task の `**外部送信**:` 行を確かめる。
+その値が `可` のときだけ、`--exposure external-ok` か `--exposure private-ok` を渡せる。
+`可` は公開範囲を区別しないので、private-ok で送る Task は `**外部送信**: 可 (private-ok)` と書き、承認する人がどちらで送るかを読めるようにする。
 値はその行だけから読み、「ただし Task 2 は可」のような別の行や文は許可として扱わない。
 `可` の Task を含む plan-N は委任で通らず、人間の承認が要る。
 送る範囲を公開済み・公開予定・非公開のどの段とするかは、Document Workflow の外と同じ表で判断する。

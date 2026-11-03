@@ -22,7 +22,7 @@ ADR-0056 に定めた送り先の表を変えずに、新しい外部送信の�
 ### Task 単位の判断と委任 gate
 
 - `plan-execution.md` の各 Task に `**外部送信**: 不可` を置く。`可` は、Task の本文と起動する作業ツリーの agent が読める範囲を提供側へ送る承認を表す。
-- `--exposure external-ok` を渡してよいのは、人間の承認を経た plan-N の Task にある `**外部送信**:` の行の値が `可` の場合だけである。可否はこの行の値だけから読み、ほかの行や文で値を上書きしない。
+- `--exposure external-ok` を渡してよいのは、人間の承認を経た plan-N の Task にある `**外部送信**:` の行の値が `可` の場合だけである。可否はこの行の値だけから読み、ほかの行や文で値を上書きしない。2026-11-03 に ADR-0067 で、この条件を `--exposure private-ok` にも広げた。
 - `可` の Task を含む plan-N は委任 gate を通さず、人間の承認を要する。値が無い、または表記が異なる場合は許可とみなさない。
 - 送る範囲を公開済み・公開予定・非公開のどの段とするかは、Document Workflow の外と同じ表で判断する。
 - `model-offloading.md` は、brief の不変条件と公開範囲の判断を定める。brief は承認済み Task の本文と作業ツリーの内容だけで組み、research、別の workflow 文書、記憶と学び、`.env` の値を含めない。この制約は規約であり、機構では検査しない。
@@ -68,7 +68,7 @@ R1(e) の主な露出面は、作業ツリー全体を読む research の委譲�
 - 台帳の invocation にある `opencode:--agent=` は、起動に使った agent を表す。値は読み取り用の `worktree-read` か、書き込み用の `worktree-edit` である。
 - #479 の commit にある “until delegations carry an exposure” は、「委譲が区分を route の入力として持つまで」と読む。
 - external-ok にできる委譲の件数は未知である。route の区分表示と台帳から後で確認する。
-- 効果は、台帳の harness `opencode` の行数、規則 0 の推奨が採用された件数、`offload.log` の `spawned` と拒否の件数で判断する。`offload.log` の形式版が異なる記録は集計から外す。
+- 効果は、台帳の harness `opencode` の行数、規則 0 の推奨が採用された件数、`offload.log` の `spawned` と拒否の件数で判断する。`offload.log` の形式版が異なる記録は集計から外す。2026-11-03 に ADR-0067 で各行に `exposure` を足した。`exposure` のキーが無い行と `null` の行は、区分不明として扱う。
 - `**外部送信**` の宣言に伴う承認の手間は意図した設計である。この gate は、宣言の無いまま external-ok を渡す起動を止めない。
 - これらの計測で外部への委譲がほとんど使われず、Claude の枠も減らないと分かった場合は、入口と hook を残したまま route の外部候補を止めるか見直す。
 
