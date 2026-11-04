@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   normalizeCurrent,
+  toSummary,
   unavailable,
 } from "../home/dot_local/share/ai-usage/current.ts";
 import { HistoryStore } from "../home/dot_local/share/ai-usage/history.ts";
@@ -381,4 +382,49 @@ test("separate CLI processes with different deadlines share one provider request
     });
   await Promise.all([run(20000), run(8000)]);
   assert.equal(fs.readFileSync(counter, "utf8"), "fetch\n");
+});
+
+test("history-backed summary CLI retains Go API and estimate provenance", (t) => {
+  for (const estimated of [false, true]) {
+    const store = fixture(t);
+    const at = Date.now();
+    const window = estimated
+      ? {
+          usedUsd: 1,
+          limitUsd: 10,
+          resetsAt: new Date(at + 86400000).toISOString(),
+        }
+      : {
+          usedPercent: 10,
+          limited: false,
+          resetsAt: new Date(at + 86400000).toISOString(),
+        };
+    const state = normalizeCurrent(
+      "opencode-go",
+      { estimated, fiveHour: window, weekly: window, monthly: window },
+      at,
+    );
+    store.transaction(() => {
+      store.insert(state.windows);
+      store.putState("opencode-go", state, "api");
+    });
+    const cli = new URL(
+      "../home/dot_local/share/ai-usage/main.ts",
+      import.meta.url,
+    ).pathname;
+    const result = spawnSync(
+      process.execPath,
+      [cli, "current", "opencode-go", "--summary", "--db", store.file],
+      { encoding: "utf8", timeout: 10000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const summary = JSON.parse(result.stdout).providers["opencode-go"];
+    assert.equal(summary.estimated, estimated);
+    assert.equal(summary.fiveHour.usedPercent, 10);
+  }
+  assert.equal(
+    "estimated" in toSummary(normalizeCurrent("claude", weekly, now)),
+    false,
+  );
+  assert.equal("estimated" in toSummary(unavailable(now, "missing")), false);
 });
