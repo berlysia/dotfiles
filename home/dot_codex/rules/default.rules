@@ -151,64 +151,38 @@ prefix_rule(
     justification = "Read-only format check",
 )
 
-prefix_rule(
-    pattern = ["agent-learnings", "show"],
-    decision = "allow",
-    justification = "Reads per-repository learnings",
-)
+# === Allow: all custom dotfiles CLIs (user-authorized, all subcommands) ===
 
 prefix_rule(
-    pattern = ["agent-learnings", "add"],
+    pattern = [[
+        "agent-learnings",
+        "agent-vm",
+        "agent-vm-node-modules",
+        "ai-usage",
+        "ask-grokbot",
+        "claude-rc-launch",
+        "claude-rc-sync",
+        "claude-sessions",
+        "claude-task-list-id",
+        "claude-usage",
+        "codex-usage",
+        "cursor-usage",
+        "delegation",
+        "delivery-policy",
+        "dotfiles-feedback",
+        "dotfiles-sync-doctor",
+        "gemini-polish",
+        "git-worktree-cleanup",
+        "git-worktree-create",
+        "git-worktree-deps",
+        "hook-timing",
+        "tailnet-ssh.mts",
+        "textlint-global",
+        "workflow-band-preview",
+        "workflow-cli",
+    ]],
     decision = "allow",
-    justification = "Records a learning through the sandboxed inbox",
-)
-
-prefix_rule(
-    pattern = ["agent-learnings", "remove"],
-    decision = "allow",
-    justification = "Removes a learning through the sandboxed inbox",
-)
-
-prefix_rule(
-    pattern = ["agent-learnings", "feedback"],
-    decision = "allow",
-    justification = "Records whether an injected learning fit the moment",
-)
-
-prefix_rule(
-    pattern = ["agent-learnings", "status"],
-    decision = "allow",
-    justification = "Shows the learnings store health",
-)
-
-prefix_rule(
-    pattern = ["agent-learnings", "path"],
-    decision = "allow",
-    justification = "Prints the learnings file path",
-)
-
-# dotfiles-feedback: only send / status / flush. A prefix rule matches any
-# trailing arguments, so `send --help` and `flush --retry <id>` are allowed too.
-# The destination repo is a constant in the CLI and cannot be changed by args or
-# env. list / show / triage / drop / refresh / ingest-vm stay unmatched: they read
-# other agents' text or move state, and allowed commands run outside the sandbox.
-# Do not widen these to `bash -c` / `bash -lc` prefixes.
-prefix_rule(
-    pattern = ["dotfiles-feedback", "send"],
-    decision = "allow",
-    justification = "Queues a feedback item for the owner's private dotfiles repo",
-)
-
-prefix_rule(
-    pattern = ["dotfiles-feedback", "status"],
-    decision = "allow",
-    justification = "Shows pending feedback counts without item text",
-)
-
-prefix_rule(
-    pattern = ["dotfiles-feedback", "flush"],
-    decision = "allow",
-    justification = "Sends pending feedback items to the fixed private repo",
+    justification = "The user authorizes all custom dotfiles CLI commands and arguments",
 )
 
 prefix_rule(

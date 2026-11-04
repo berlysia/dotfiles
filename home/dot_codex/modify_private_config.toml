@@ -1,11 +1,10 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /* Composes ~/.codex/config.toml from three layers (docs/codex-config.md):
      base (dot_codex/.config.toml) -> host overlay (dot_codex/.config.<hostname>.toml, optional)
-     -> the current file on stdin, whose keys survive except the forced and deprecated ones.
+     -> the current file on stdin, whose keys survive except the forced ones.
      Forced keys are security and infrastructure settings: they always come from base + overlay, and an
      overlay may set nothing else. Unreadable input stops the apply instead of silently dropping settings. */ -}}
 {{- $forcedKeys := list "mcp_servers" "sandbox_mode" "sandbox_workspace_write" "shell_environment_policy" "allow_login_shell" "approval_policy" "network_access" -}}
-{{- $deprecatedKeys := list "features" -}}
 {{- /* The forced keys a [profiles.*] table can also carry. codex lets the active profile win over the top-level
      value, and -p selects a profile even without a top-level `profile`, so these are removed from every profile. */ -}}
 {{- $profileForcedKeys := list "sandbox_mode" "approval_policy" -}}
@@ -42,9 +41,13 @@
 {{-   end -}}
 {{- end -}}
 {{- range $key, $value := $current -}}
-{{-   if not (or (has $key $forcedKeys) (has $key $deprecatedKeys)) -}}
+{{-   if not (has $key $forcedKeys) -}}
 {{-     $_ := set $merged $key $value -}}
 {{-   end -}}
+{{- end -}}
+{{- /* Keep base feature defaults when the current file sets other feature flags. */ -}}
+{{- if hasKey $base "features" -}}
+{{-   $_ := set $merged "features" (mergeOverwrite (deepCopy (get $base "features")) (deepCopy (get $current "features" | default dict))) -}}
 {{- end -}}
 {{- range $key, $value := $forced -}}
 {{-   $_ := set $merged $key $value -}}
