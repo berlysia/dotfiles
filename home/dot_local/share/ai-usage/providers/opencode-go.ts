@@ -7,13 +7,14 @@ import {
 } from "../opencode-credential.ts";
 
 /**
- * OpenCode Go publishes no usage API and opencode stores neither the
- * `allowance` of a response nor a non-zero `cost` for Go rows, so the window
- * consumption is estimated from the token counts opencode keeps in
- * `session_message`. Other machines and Console-side use are not seen, so the
- * figures can only be too low, never too high, apart from the price table.
+ * Prefer Go's authenticated usage endpoint. If it is unavailable, estimate
+ * consumption from local session_message tokens. That fallback cannot see
+ * other machines and uses approximate prices, weights and reset times.
  */
 export const OPENCODE_GO_PROVIDER_ID = "opencode-go";
+export const OPENCODE_GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
+const MAX_BODY_BYTES = 65_536;
+const KEY_PATTERN = /^[\x21-\x7e]{1,512}$/;
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -95,21 +96,124 @@ export type OpencodeGoWindow = {
   resetsAt: string | null;
 };
 
-export type OpencodeGoUsage = {
+type OpencodeGoEstimate = {
   configured: true;
   /** The figures are derived from local rows, not reported by OpenCode. */
   estimated: true;
+  fallbackReason: string;
   fiveHour: OpencodeGoWindow;
   weekly: OpencodeGoWindow;
   monthly: OpencodeGoWindow;
 };
+
+type ReportedWindow = {
+  usedPercent: number;
+  limited: boolean;
+  resetsAt: string;
+};
+type OpencodeGoReportedUsage = {
+  configured: true;
+  estimated: false;
+  fiveHour: ReportedWindow;
+  weekly: ReportedWindow;
+  monthly: ReportedWindow;
+};
+export type OpencodeGoUsage = OpencodeGoEstimate | OpencodeGoReportedUsage;
 
 export type OpencodeGoDeps = {
   /** Injectable so window tests do not wait; defaults to the wall clock. */
   now?: () => number;
   /** Test seam; the CLI path always derives the path from HOME. */
   dbPath?: string;
+  /** Test seam; production always calls the fixed URL above. */
+  fetch?: typeof globalThis.fetch;
 };
+
+function reportedWindow(raw: unknown): ReportedWindow {
+  if (
+    !isRecord(raw) ||
+    (raw.status !== "ok" && raw.status !== "rate-limited") ||
+    typeof raw.percent !== "number" ||
+    !Number.isFinite(raw.percent) ||
+    raw.percent < 0 ||
+    raw.percent > 100 ||
+    typeof raw.resetsAt !== "string"
+  )
+    throw new Error("invalid_response");
+  const reset = Date.parse(raw.resetsAt);
+  if (!Number.isSafeInteger(reset) || reset <= 0)
+    throw new Error("invalid_response");
+  return {
+    usedPercent: raw.percent,
+    limited: raw.status === "rate-limited",
+    resetsAt: new Date(reset).toISOString(),
+  };
+}
+
+async function reportedUsage(
+  key: string,
+  opts: FetchOpts,
+  request: typeof globalThis.fetch,
+): Promise<{ data: OpencodeGoReportedUsage } | { reason: string }> {
+  if (!KEY_PATTERN.test(key)) return { reason: "invalid_credential" };
+  let res: Response;
+  try {
+    res = await request(OPENCODE_GO_USAGE_URL, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${key}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(opts.timeoutMs),
+    });
+  } catch {
+    // Never carry fetch's message or cause: they may echo the credential.
+    return { reason: "request_failed" };
+  }
+  try {
+    if (res.status !== 200) return { reason: `http_${res.status}` };
+    const declared = res.headers.get("content-length");
+    if (declared !== null && Number(declared) > MAX_BODY_BYTES)
+      return { reason: "invalid_response" };
+    if (!res.body) return { reason: "invalid_response" };
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_BODY_BYTES) return { reason: "invalid_response" };
+        chunks.push(value);
+      }
+    } finally {
+      await reader.cancel();
+      reader.releaseLock();
+    }
+    const raw: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!isRecord(raw) || !isRecord(raw.usage))
+      return { reason: "invalid_response" };
+    return {
+      data: {
+        configured: true,
+        estimated: false,
+        fiveHour: reportedWindow(raw.usage.rolling),
+        weekly: reportedWindow(raw.usage.weekly),
+        monthly: reportedWindow(raw.usage.monthly),
+      },
+    };
+  } catch {
+    return { reason: "invalid_response" };
+  } finally {
+    // No error body or upstream free text leaves this provider.
+    if (res.body && !res.body.locked) {
+      try {
+        await res.body.cancel();
+      } catch {
+        // Cleanup failure cannot invalidate a complete usage response.
+      }
+    }
+  }
+}
 
 function loadSqlite(): typeof import("node:sqlite") {
   const mod = process.getBuiltinModule("node:sqlite");
@@ -216,7 +320,7 @@ function windowOf(
 }
 
 export async function fetchOpencodeGoUsage(
-  _opts: FetchOpts,
+  opts: FetchOpts,
   deps: OpencodeGoDeps = {},
 ): Promise<OpencodeGoUsage> {
   const now = (deps.now ?? Date.now)();
@@ -229,10 +333,17 @@ export async function fetchOpencodeGoUsage(
       `opencode-go is not configured: ${dbPath} has no active opencode-go credential (run opencode auth login)`,
     );
   }
+  const reported = await reportedUsage(
+    key,
+    opts,
+    deps.fetch ?? globalThis.fetch,
+  );
+  if ("data" in reported) return reported.data;
   const usages = readRows(dbPath, now - 30 * DAY_MS);
   return {
     configured: true,
     estimated: true,
+    fallbackReason: reported.reason,
     fiveHour: windowOf(usages, now, 5 * HOUR_MS, FIVE_HOUR_LIMIT_USD, null),
     // An unused week still reports a reset so a caller that reads a null as
     // "unknown" (delegation's pace) treats it as a fresh window.

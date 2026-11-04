@@ -42,13 +42,33 @@ test("opencode-go is marked estimated and also shows the month", () => {
     {
       provider: "opencode-go",
       ok: true,
-      data: { monthly: { usedUsd: 15, limitUsd: 60, resetsAt: RESET } },
+      data: {
+        estimated: true,
+        monthly: { usedUsd: 15, limitUsd: 60, resetsAt: RESET },
+      },
       summary: summary(window(1), window(2)),
     },
   ]);
   assert.equal(
     out,
     `OpenCode Go (estimated)  5h 1%  week 2%  month 25% (${localReset})\n`,
+  );
+});
+
+test("server Go usage is not labelled estimated and includes the month", () => {
+  assert.equal(
+    formatHuman([
+      {
+        provider: "opencode-go",
+        ok: true,
+        data: {
+          estimated: false,
+          monthly: { usedPercent: 6, resetsAt: RESET },
+        },
+        summary: summary(window(0), window(12)),
+      },
+    ]),
+    `OpenCode Go  5h 0%  week 12%  month 6% (${localReset})\n`,
   );
 });
 
@@ -97,7 +117,7 @@ function runCli(args) {
 test("the default output is text and keeps the failure exit code", () => {
   const run = runCli(["opencode-go"]);
   assert.equal(run.status, 1);
-  assert.match(run.stdout, /^OpenCode Go \(estimated\) {2}failed: /);
+  assert.match(run.stdout, /^OpenCode Go {2}failed: /);
   assert.equal(run.stderr, "");
 });
 

@@ -92,7 +92,11 @@ function writeDb({ rows = [], credential = true, sessionTable = true } = {}) {
   db.close();
 }
 
-const fetchAt = (now = clock) => fetchOpencodeGoUsage(OPTS, { now });
+const offline = async () => {
+  throw new TypeError("offline");
+};
+const fetchAt = (now = clock) =>
+  fetchOpencodeGoUsage(OPTS, { now, fetch: offline });
 const summaryOf = async (rows) => {
   writeDb({ rows });
   return summarizeOpencodeGo(await fetchAt());
@@ -110,6 +114,98 @@ const near = (actual, expected, label) =>
     Math.abs(actual - expected) < 1e-6,
     `${label}: ${actual} vs ${expected}`,
   );
+
+const apiUsage = () => ({
+  usage: {
+    rolling: { status: "ok", percent: 0, resetsAt: iso(NOW + HOUR) },
+    weekly: { status: "ok", percent: 12, resetsAt: iso(NOW + DAY) },
+    monthly: { status: "ok", percent: 6, resetsAt: iso(NOW + 20 * DAY) },
+  },
+});
+
+describe("server usage", () => {
+  it("uses the Go key and server windows even without local messages", async () => {
+    writeDb({ sessionTable: false });
+    const data = await fetchOpencodeGoUsage(OPTS, {
+      now: clock,
+      fetch: async (url, init) => {
+        assert.equal(url, "https://opencode.ai/zen/go/v1/usage");
+        assert.equal(init.headers.Authorization, `Bearer ${KEY}`);
+        assert.equal(init.redirect, "error");
+        assert.ok(init.signal instanceof AbortSignal);
+        return Response.json(apiUsage());
+      },
+    });
+    assert.equal(data.estimated, false);
+    assert.deepEqual(data.fiveHour, {
+      usedPercent: 0,
+      limited: false,
+      resetsAt: iso(NOW + HOUR),
+    });
+    assert.equal(data.weekly.usedPercent, 12);
+    assert.equal(data.monthly.usedPercent, 6);
+    assert.equal("usedUsd" in data.weekly, false);
+    assert.equal(JSON.stringify(data).includes(KEY), false);
+    assert.deepEqual(summarizeOpencodeGo(data), {
+      fiveHour: { usedPercent: 0, resetsAt: iso(NOW + HOUR) },
+      weekly: { usedPercent: 12, resetsAt: iso(NOW + DAY) },
+      exhausted: false,
+    });
+  });
+
+  it("a server refusal exhausts Go even if its reported percent is below 100", async () => {
+    writeDb();
+    const body = apiUsage();
+    body.usage.monthly.status = "rate-limited";
+    const data = await fetchOpencodeGoUsage(OPTS, {
+      fetch: async () => Response.json(body),
+    });
+    assert.equal(data.monthly.limited, true);
+    assert.equal(summarizeOpencodeGo(data).exhausted, true);
+  });
+
+  it("an unavailable or invalid API response falls back to a marked local estimate", async () => {
+    writeDb({ rows: [row({ at: NOW - HOUR, input: M })] });
+    const invalid = apiUsage();
+    invalid.usage.weekly.percent = -1;
+    const badDate = apiUsage();
+    badDate.usage.monthly.resetsAt = "not-a-date";
+    for (const mock of [
+      offline,
+      async () => new Response("secret", { status: 403 }),
+      async () => new Response("secret", { status: 503 }),
+      async () => Response.json({}),
+      async () => Response.json(invalid),
+      async () => Response.json(badDate),
+      async () => new Response("not-json"),
+      async () => new Response("x".repeat(65_537)),
+    ]) {
+      const data = await fetchOpencodeGoUsage(OPTS, {
+        now: clock,
+        fetch: mock,
+      });
+      assert.equal(data.estimated, true);
+      assert.equal(typeof data.fallbackReason, "string");
+      near(data.fiveHour.usedUsd, 0.15, "fallback cost");
+      assert.doesNotMatch(JSON.stringify(data), /secret|not-a-date/);
+    }
+  });
+
+  it("invalid credentials are never sent to the API", async () => {
+    writeDb();
+    const db = new DatabaseSync(dbPath);
+    db.prepare("UPDATE credential SET value = ?").run(
+      JSON.stringify({ key: "bad\nkey" }),
+    );
+    db.close();
+    const data = await fetchOpencodeGoUsage(OPTS, {
+      now: clock,
+      fetch: async () => assert.fail("invalid key sent"),
+    });
+    assert.equal(data.estimated, true);
+    assert.equal(data.fallbackReason, "invalid_credential");
+  });
+});
 
 describe("cost estimate", () => {
   it("glm-5.3-flash input 1M costs $0.15 = 1.25% of the 5h window", async () => {
@@ -401,11 +497,20 @@ describe("ai-usage opencode-go (process)", () => {
       XDG_STATE_HOME: join(fakeHome, ".local", "state"),
       XDG_CACHE_HOME: join(fakeHome, ".cache"),
     };
-    return spawnSync(process.execPath, [main, ...args], {
-      encoding: "utf8",
-      env,
-      timeout: 30_000,
-    });
+    return spawnSync(
+      process.execPath,
+      [
+        "--import",
+        new URL("./fixtures/ai-usage-go-offline.mjs", import.meta.url).href,
+        main,
+        ...args,
+      ],
+      {
+        encoding: "utf8",
+        env,
+        timeout: 30_000,
+      },
+    );
   };
 
   it("--summary prints the windows and never the key or the content", () => {

@@ -17,6 +17,86 @@ import {
 const now = 1_793_700_000_000;
 const opts = { timeoutMs: 1000, details: false, verbose: false };
 
+test("Go API observations preserve server resets, including zero use, without an estimate flag", () => {
+  const data = {
+    estimated: false,
+    fiveHour: {
+      usedPercent: 0,
+      limited: false,
+      resetsAt: new Date(now + 1000).toISOString(),
+    },
+    weekly: {
+      usedPercent: 12,
+      limited: false,
+      resetsAt: new Date(now + 5000).toISOString(),
+    },
+    monthly: {
+      usedPercent: 6,
+      limited: false,
+      resetsAt: new Date(now + 10000).toISOString(),
+    },
+  };
+  const state = normalizeCurrent("opencode-go", data, now);
+  assert.deepEqual(
+    state.windows.map((w) => [w.usedPercent, w.resetsAt, w.estimated]),
+    [
+      [0, now + 1000, false],
+      [12, now + 5000, false],
+      [6, now + 10000, false],
+    ],
+  );
+  assert.equal(state.exhausted, false);
+  data.monthly.limited = true;
+  assert.equal(normalizeCurrent("opencode-go", data, now).exhausted, true);
+  // A period refusal is cleared when that window resets, not persisted as an
+  // unconditional provider refusal in the history cache.
+  assert.equal(normalizeCurrent("opencode-go", data, now).refused, false);
+});
+
+test("cached Go server refusals expire with their window without changing its percentage", (t) => {
+  const store = fixture(t);
+  const state = normalizeCurrent(
+    "opencode-go",
+    {
+      estimated: false,
+      fiveHour: {
+        usedPercent: 20,
+        limited: true,
+        resetsAt: new Date(now + 1000).toISOString(),
+      },
+      weekly: {
+        usedPercent: 12,
+        limited: false,
+        resetsAt: new Date(now + 5000).toISOString(),
+      },
+      monthly: {
+        usedPercent: 6,
+        limited: false,
+        resetsAt: new Date(now + 10000).toISOString(),
+      },
+    },
+    now,
+  );
+  store.transaction(() => {
+    store.insert(state.windows);
+    store.putState("opencode-go", state, "api");
+  });
+  assert.equal(
+    store.response(["opencode-go"], now).providers["opencode-go"].exhausted,
+    true,
+  );
+  assert.equal(
+    store.response(["opencode-go"], now).providers["opencode-go"].windows[0]
+      .usedPercent,
+    20,
+  );
+  assert.equal(
+    store.response(["opencode-go"], now + 1001).providers["opencode-go"]
+      .exhausted,
+    false,
+  );
+});
+
 test("resetting a full window clears aggregate exhaustion while preserving explicit refusal", (t) => {
   const store = fixture(t);
   const state = normalizeCurrent(
