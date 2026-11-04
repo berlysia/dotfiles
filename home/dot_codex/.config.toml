@@ -1,5 +1,6 @@
 allow_login_shell = false
 approval_policy = 'on-request'
+approvals_reviewer = 'auto_review'
 hide_agent_reasoning = true
 model_reasoning_effort = 'high'
 network_access = true
