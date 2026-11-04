@@ -5,7 +5,7 @@ import { isRecord } from "./lib.ts";
  * Providers whose key ai-usage reads from opencode's stored credentials.
  * delegation's offload check must accept every one of them (a test walks this
  * list), so a provider added here cannot silently become a refusal there.
- * The Go entry is only checked for existence; its key is never used.
+ * The Go key also authenticates the read-only usage endpoint on opencode.ai.
  */
 export const SARASHINA_INTEGRATION_ID = "sarashina";
 export const OPENCODE_GO_INTEGRATION_ID = "opencode-go";

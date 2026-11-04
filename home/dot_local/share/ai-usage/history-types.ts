@@ -19,6 +19,8 @@ export type Observation = {
   usedPercent: number;
   resetsAt: number | null;
   estimated: boolean;
+  /** An explicit upstream refusal of this window, retained in current state. */
+  limited?: boolean;
 };
 export type ProviderState = {
   checkedAt: number;

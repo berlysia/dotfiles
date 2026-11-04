@@ -72,7 +72,8 @@ export function validObservation(row: Observation): boolean {
       (Number.isSafeInteger(row.resetsAt) &&
         row.resetsAt > 0 &&
         row.resetsAt <= 8_640_000_000_000_000)) &&
-    typeof row.estimated === "boolean"
+    typeof row.estimated === "boolean" &&
+    (row.limited === undefined || typeof row.limited === "boolean")
   );
 }
 export function fromLegacy(row: RateLimitSample): Observation {
@@ -176,7 +177,7 @@ export class HistoryStore {
        (SELECT MAX(sampled_at) FROM observations WHERE provider=o.provider AND id=o.id AND sampled_at < ?))
       ORDER BY sampled_at,provider,id`)
         .all(now, since, since) as Array<
-        Omit<Observation, "estimated"> & { estimated: number }
+        Omit<Observation, "estimated" | "limited"> & { estimated: number }
       >
     ).map((row) => ({ ...row, estimated: row.estimated === 1 }));
   }
@@ -307,7 +308,7 @@ export class HistoryStore {
           (state.refused ??
             (state.exhausted &&
               !state.windows.some((w) => w.usedPercent >= 100))) ||
-          windows.some((w) => w.usedPercent >= 100),
+          windows.some((w) => w.limited || w.usedPercent >= 100),
       };
     }
     return {

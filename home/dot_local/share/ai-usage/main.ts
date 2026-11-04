@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Unified usage CLI for Claude / Codex / Cursor / OpenCode Go (estimated) / Sarashina.
+ * Unified usage CLI for Claude / Codex / Cursor / OpenCode Go / Sarashina.
  *
  *   ai-usage                 fetch every provider as readable text (partial failures OK)
  *   ai-usage claude|codex|cursor|opencode-go|sarashina
@@ -74,8 +74,8 @@ Providers (default: all):
   claude     Anthropic OAuth /usage (5h + weekly)
   codex      Codex app-server account/rateLimits/read
   cursor     Cursor DashboardService period usage
-  opencode-go  OpenCode Go (ESTIMATED from local opencode.db token counts: 5h $12,
-             weekly $30, monthly $60; other machines and Console use are not seen)
+  opencode-go  OpenCode Go usage API (5h, weekly, monthly); falls back to an
+             ESTIMATED local token count when the API is unavailable
   sarashina  Reachability of api.sarashina.ai (key stored by opencode auth login); no
              usage API exists, and the chat RPM is not observed
 
@@ -108,7 +108,9 @@ Cursor reports the weekly window when its plan identifies it. Sarashina has
 neither window; it adds "unmetered": true when /v1/models lists the model (or answers
 429, which also sets exhausted). Without a stored sarashina key it is ok with no
 windows and no "unmetered".
-OpenCode Go is estimated; its month ($60) is only in the --json payload and
+OpenCode Go uses server percentages and reset times. If the API is unavailable,
+its payload has "estimated": true and a safe "fallbackReason"; the local estimate
+cannot see other machines or Console use. The month is in the --json payload and
 sets "exhausted" in the summary. Without an active opencode-go credential it fails
 (not configured) rather than reporting 0%.
 Failures are written on the provider's line in text and on stderr in JSON.

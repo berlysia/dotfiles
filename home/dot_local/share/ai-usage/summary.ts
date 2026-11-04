@@ -128,7 +128,7 @@ export function summarizeSarashina(
 }
 
 /**
- * OpenCode Go figures are estimated from local rows (providers/opencode-go.ts).
+ * OpenCode Go uses server percentages, or a marked local cost estimate.
  * The month has no window in this shape; it only feeds `exhausted`, so a spent
  * month stops route from recommending Go.
  */
@@ -137,6 +137,15 @@ export function summarizeOpencodeGo(
 ): ProviderSummary {
   const pick = (raw: unknown): (UsageWindow & { full: boolean }) | null => {
     if (!isRecord(raw)) return null;
+    if (data.estimated === false) {
+      const usedPercent = finitePercent(raw.usedPercent);
+      if (usedPercent === null) return null;
+      return {
+        usedPercent,
+        resetsAt: typeof raw.resetsAt === "string" ? raw.resetsAt : null,
+        full: raw.limited === true || usedPercent >= 100,
+      };
+    }
     const used = finitePercent(raw.usedUsd);
     const limit = finitePercent(raw.limitUsd);
     if (used === null || limit === null || limit <= 0) return null;
@@ -152,5 +161,9 @@ export function summarizeOpencodeGo(
   const monthly = pick(data.monthly);
   const strip = (w: (UsageWindow & { full: boolean }) | null) =>
     w === null ? null : { usedPercent: w.usedPercent, resetsAt: w.resetsAt };
-  return finish(strip(fiveHour), strip(weekly), monthly?.full === true);
+  return finish(
+    strip(fiveHour),
+    strip(weekly),
+    [fiveHour, weekly, monthly].some((w) => w?.full === true),
+  );
 }

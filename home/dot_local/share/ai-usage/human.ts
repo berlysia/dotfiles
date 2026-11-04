@@ -7,7 +7,7 @@ const NAMES: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   cursor: "Cursor",
-  "opencode-go": "OpenCode Go (estimated)",
+  "opencode-go": "OpenCode Go",
   sarashina: "Sarashina",
 };
 
@@ -41,6 +41,16 @@ function formatWindow(label: string, window: UsageWindow): string {
 function goMonth(data: Record<string, unknown>): UsageWindow | null {
   const month = data.monthly;
   if (
+    data.estimated === false &&
+    isRecord(month) &&
+    typeof month.usedPercent === "number"
+  ) {
+    return {
+      usedPercent: month.usedPercent,
+      resetsAt: typeof month.resetsAt === "string" ? month.resetsAt : null,
+    };
+  }
+  if (
     !isRecord(month) ||
     typeof month.usedUsd !== "number" ||
     typeof month.limitUsd !== "number" ||
@@ -72,7 +82,14 @@ function describeRow(row: HumanRow): string {
 }
 
 export function formatHuman(rows: readonly HumanRow[]): string {
-  const names = rows.map((row) => NAMES[row.provider] ?? row.provider);
+  const names = rows.map((row) => {
+    const name = NAMES[row.provider] ?? row.provider;
+    return row.provider === "opencode-go" &&
+      row.ok &&
+      row.data.estimated === true
+      ? `${name} (estimated)`
+      : name;
+  });
   const width = Math.max(0, ...names.map((name) => name.length));
   return rows
     .map((row, i) => `${(names[i] ?? "").padEnd(width)}  ${describeRow(row)}\n`)

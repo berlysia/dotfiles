@@ -57,6 +57,7 @@ export function normalizeCurrent(
     used: unknown,
     resetsAt: number | null,
     durationMs: number | null,
+    limited = false,
   ) => {
     windows.push({
       provider,
@@ -65,7 +66,8 @@ export function normalizeCurrent(
       sampledAt: now,
       usedPercent: percent(used),
       resetsAt,
-      estimated: provider === "opencode-go",
+      estimated: provider === "opencode-go" && data.estimated === true,
+      ...(limited ? { limited: true } : {}),
     });
   };
   let refused = false;
@@ -119,13 +121,25 @@ export function normalizeCurrent(
       DURATIONS.seven_day,
     );
   } else if (provider === "opencode-go") {
-    if (data.estimated !== true) throw new Error("invalid_data");
+    if (typeof data.estimated !== "boolean") throw new Error("invalid_data");
     for (const [key, id] of [
       ["fiveHour", "five_hour"],
       ["weekly", "seven_day"],
       ["monthly", "monthly"],
     ] as const) {
       const row = data[key];
+      if (data.estimated === false) {
+        if (!isRecord(row) || typeof row.limited !== "boolean")
+          throw new Error("invalid_data");
+        add(
+          id,
+          row.usedPercent,
+          reset(row.resetsAt),
+          DURATIONS[id],
+          row.limited,
+        );
+        continue;
+      }
       if (
         !isRecord(row) ||
         typeof row.limitUsd !== "number" ||
@@ -154,7 +168,8 @@ export function normalizeCurrent(
     reason: windows.length ? "observed" : "no_windows",
     activeWindows: windows.map((w) => w.id),
     windows,
-    exhausted: refused || windows.some((w) => w.usedPercent >= 100),
+    exhausted:
+      refused || windows.some((w) => w.limited || w.usedPercent >= 100),
     refused,
     ...(unmetered ? { unmetered } : {}),
   };
