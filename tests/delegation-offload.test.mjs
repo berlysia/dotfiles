@@ -23,6 +23,10 @@ import { syncBuiltinESMExports } from "node:module";
 import { withHome } from "./lib/delegation-offload-home.mjs";
 import * as offloadModule from "../home/dot_local/share/delegation/offload.ts";
 import {
+  listPending,
+  openStore,
+} from "../home/dot_local/share/delegation/store.ts";
+import {
   buildChildEnv,
   buildLogLine,
   buildOpencodeArgv,
@@ -1952,6 +1956,8 @@ process.exit(0);
     brief = w.brief,
     dir = w.repo,
     owner = {},
+    harness,
+    session,
   } = {}) => {
     let stderr = "";
     const originalWrite = process.stderr.write;
@@ -1970,6 +1976,8 @@ process.exit(0);
           brief,
           "--dir",
           dir,
+          ...(harness === undefined ? [] : ["--harness", harness]),
+          ...(session === undefined ? [] : ["--session", session]),
         ],
         { env: w.env, cwd: w.root, owner: { gh: w.gh, ...owner } },
       );
@@ -2150,6 +2158,69 @@ test("runOffload: an otherwise identical installer setup launches", async () => 
     assert.equal(result.code, 0, result.stderr);
     assert.equal(existsSync(w.marker), true);
     assert.equal(w.logResults().at(-1).result, "spawned");
+  });
+});
+
+test("runOffload: Codex owns one completed pending and emits its adoption ID", async () => {
+  await withOffloadWorld(async (w) => {
+    w.writeRecord();
+    w.env.CODEX_THREAD_ID = "codex-session";
+    const result = await w.run();
+    assert.equal(result.code, 0, result.stderr);
+    const pending = listPending(openStore(w.env));
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].sessionId, "codex-session");
+    assert.equal(pending[0].harness, "opencode");
+    assert.equal(pending[0].endReason, "answer");
+    assert.ok(pending[0].closedAt);
+    assert.match(result.stderr, new RegExp(pending[0].id));
+  });
+});
+
+test("runOffload: explicit harness overrides Codex detection without a duplicate pending", async () => {
+  await withOffloadWorld(async (w) => {
+    w.writeRecord();
+    w.env.CODEX_THREAD_ID = "codex-session";
+    const result = await w.run({ harness: "claude" });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(listPending(openStore(w.env)).length, 0);
+  });
+});
+
+test("runOffload: explicit session wins and nonzero exit records error", async () => {
+  await withOffloadWorld(async (w) => {
+    w.env.CODEX_THREAD_ID = "codex-session";
+    writeFileSync(
+      w.executable,
+      w.fakeSource().replace(/process.exit\(0\);\n$/, "process.exit(3);\n"),
+    );
+    w.writeRecord();
+    const result = await w.run({ session: "explicit-session" });
+    assert.equal(result.code, 3, result.stderr);
+    const pending = listPending(openStore(w.env));
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].sessionId, "explicit-session");
+    assert.equal(pending[0].endReason, "error");
+  });
+});
+
+test("runOffload: Codex timeout closes the pending as aborted", async () => {
+  await withOffloadWorld(async (w) => {
+    w.env.CODEX_THREAD_ID = "codex-session";
+    w.env.DELEGATION_OFFLOAD_TIMEOUT_MS = "30";
+    writeFileSync(
+      w.executable,
+      w
+        .fakeSource()
+        .replace(/process.exit\(0\);\n$/, "setInterval(() => {}, 1000);\n"),
+    );
+    w.writeRecord();
+    const result = await w.run();
+    assert.equal(result.code, 124, result.stderr);
+    const pending = listPending(openStore(w.env));
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].endReason, "aborted");
+    assert.ok(pending[0].closedAt);
   });
 });
 
@@ -2397,6 +2468,7 @@ test("runOffload: refusals of bad flags log a null exposure", async () => {
 
 test("runOffload: a spawn error after the checks exits 1 without starting opencode", async () => {
   await withOffloadWorld(async (w) => {
+    w.env.CODEX_THREAD_ID = "codex-session";
     w.writeRecord();
     const original = childProcess.spawn;
     childProcess.spawn = (command, args, options) => {
@@ -2416,6 +2488,9 @@ test("runOffload: a spawn error after the checks exits 1 without starting openco
     try {
       const result = await w.run();
       assert.equal(result.code, 1);
+      const pending = listPending(openStore(w.env));
+      assert.equal(pending.length, 1);
+      assert.equal(pending[0].endReason, "error");
       assert.match(result.stderr, /opencode を起動できなかった（EACCES）/);
       assert.equal(existsSync(w.marker), false);
     } finally {
@@ -3247,6 +3322,7 @@ test("offload.ts source: imports, no hard-coded providers, SQL shape", () => {
           "./destinations.ts",
           "./owner-check.ts",
           "./store.ts",
+          "./schema.ts",
         ].includes(t),
       t,
     );

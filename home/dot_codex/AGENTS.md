@@ -21,6 +21,13 @@
 - **Format**: `npx oxfmt --write .`
 - **Dev server**: when `PORTLESS_PORT` is set (agent-vm), start it with `portless run <dev command>` and use the URL it prints. Do not pick a port yourself. If `portless` fails, report it instead of starting the server on another port
 
+## 委譲と Document Workflow
+
+- 委譲前に model-offloading skill を読み、`delegation route --harness codex --kind <種類> --size <S|M|L>` で選ぶ。Codex の比較基準は codex-luna-max。Claude の Sonnet/haiku/Agent を前提にせず、route 自体の失敗時はメインループで続ける。
+- OpenCode Go は `delegation offload` の検査を通して起動し、返された ID で `delegation record` を行う。保存済み認証による拒否を回避せず、認証を勝手に削除しない。外部送信の条件は model-offloading skill に従う。
+- Document Workflow は document-workflow-operator skill を読み、`workflow-cli dir` で初期化する。実 session は `CODEX_THREAD_ID` と rollout で照合する。Claude 専用の環境変数を代入して代用しない。
+- native reviewer は起動前に `workflow-cli review-request <doc> --reviewer <slug>` で順次登録し、返却の `task_name` を変えずに起動する。followup 前も `--target <既存 agent>` で登録する。完了後は `sync <doc>` → `stamp` → `triage`。詳細は reference skill に従う。承認は `ask-approval` の文書名・hash を提示し、利用者の `approve <文書名>` の後に `sync <doc>` → `status` で確認する。台帳・marker・承認行を手で補わない。
+
 ## Quality Gates
 
 - ファイル編集後、必ず該当ファイルに対してlint/formatを実行し、エラーがあれば修正する

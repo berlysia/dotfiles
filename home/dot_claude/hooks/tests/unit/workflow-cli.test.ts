@@ -1740,6 +1740,7 @@ describe("workflow-cli: resolveCliDeps (spec K3)", () => {
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "cli-deps-")));
+    envHelper.set("CODEX_THREAD_ID", undefined);
     envHelper.set("CLAUDE_TEST_CWD", undefined);
     envHelper.set("CLAUDE_PROJECT_DIR", root);
     envHelper.set("CLAUDE_CODE_SESSION_ID", "abcdef1234567890");
@@ -1813,6 +1814,401 @@ describe("workflow-cli: resolveCliDeps (spec K3)", () => {
     );
     assert.ok("deps" in withFlag);
     assert.equal(withFlag.deps.wfDirSource, "none");
+  });
+});
+
+describe("workflow-cli: Codex scoped reviewer evidence", () => {
+  function codexApprovalFixture() {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-approval-")));
+    const id = "11111111-1111-4111-8111-111111111111";
+    const wf = join(root, ".tmp", "sessions", id.slice(0, 8));
+    const codexHome = join(root, "codex");
+    const folder = join(codexHome, "sessions", "2026", "09", "10");
+    mkdirSync(wf, { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    const rolloutPath = join(folder, `rollout-test-${id}.jsonl`);
+    const meta = {
+      type: "session_meta",
+      timestamp: NOW.toISOString(),
+      payload: { id, source: "cli", cwd: root },
+    };
+    writeFileSync(rolloutPath, `${JSON.stringify(meta)}\n`);
+    writeFileSync(
+      join(wf, "plan.md"),
+      `${buildPlanContent({ planStatus: "complete", approvalStatus: "pending", review: { verdict: "pass" } })}\n## Reviewer Outputs (Round 1)\n`,
+    );
+    writeFileSync(join(wf, ".round-baseline"), `1\t${NOW.toISOString()}\n`);
+    const deps = {
+      cwd: root,
+      wfDir: wf,
+      wfDirSource: "derived" as const,
+      sessionId: id,
+      now: NOW,
+      codexSession: { sessionId: id, root, rolloutPath, codexHome },
+    };
+    const approve = (
+      text = "approve plan.md",
+      at = new Date(NOW.getTime() + 1000).toISOString(),
+    ) =>
+      writeFileSync(
+        rolloutPath,
+        `${JSON.stringify(meta)}\n${JSON.stringify({ type: "response_item", timestamp: at, payload: { type: "message", id: "user-approval-1", role: "user", content: [{ type: "input_text", text }] } })}\n`,
+      );
+    return { wf, deps, approve };
+  }
+
+  it("imports a user's post-request approval at its presented hash, idempotently", () => {
+    const { wf, deps, approve } = codexApprovalFixture();
+    const ask = runWorkflowCli(["ask-approval"], deps);
+    assert.equal(ask.exitCode, 0, ask.stderr);
+    approve();
+    const sync = runWorkflowCli(["sync", "plan.md"], deps);
+    assert.equal(sync.exitCode, 0, sync.stderr);
+    assert.match(sync.stdout, /approved: plan.md/);
+    const ledger = readFileSync(join(wf, "approvals.log"), "utf8");
+    assert.equal(
+      JSON.parse(ledger).hash,
+      JSON.parse(ask.stdout).documents[0].hash,
+    );
+    assert.match(
+      readFileSync(join(wf, "plan.md"), "utf8"),
+      /Approval Status: approved/,
+    );
+    assert.equal(runWorkflowCli(["sync", "plan.md"], deps).exitCode, 0);
+    assert.equal(readFileSync(join(wf, "approvals.log"), "utf8"), ledger);
+    writeFileSync(
+      join(wf, "plan.md"),
+      readFileSync(join(wf, "plan.md"), "utf8").replace(
+        "Approval Status: approved",
+        "Approval Status: pending",
+      ),
+    );
+    assert.equal(runWorkflowCli(["sync", "plan.md"], deps).exitCode, 0);
+    assert.match(
+      readFileSync(join(wf, "plan.md"), "utf8"),
+      /Approval Status: pending/,
+    );
+    assert.equal(readFileSync(join(wf, "approvals.log"), "utf8"), ledger);
+  });
+
+  it("registers an assignment without treating the request as a completed review", () => {
+    const { wf, deps } = codexApprovalFixture();
+    const registered = runWorkflowCli(
+      ["review-request", "plan.md", "--reviewer", "logic-validator"],
+      deps,
+    );
+    assert.equal(registered.exitCode, 0, registered.stderr);
+    const assignment = JSON.parse(registered.stdout);
+    assert.match(assignment.task_name, /^wf_[0-9a-f]{32}_logic_validator$/);
+    const request = JSON.parse(
+      readFileSync(join(wf, "reviewer-requests.codex.jsonl"), "utf8"),
+    );
+    assert.equal(request.doc, join(wf, "plan.md"));
+    assert.equal(request.session, deps.sessionId);
+    assert.equal(request.round, 1);
+    assert.equal(request.taskName, assignment.task_name);
+    assert.equal(runWorkflowCli(["sync", "plan.md"], deps).exitCode, 0);
+    assert.equal(
+      readFileSync(join(wf, "reviewer-runs.codex.jsonl"), "utf8"),
+      "",
+    );
+    const stamp = runWorkflowCli(
+      [
+        "stamp",
+        "plan.md",
+        "--verdict",
+        "pass",
+        "--reviewers",
+        "logic-validator",
+      ],
+      deps,
+    );
+    assert.equal(stamp.exitCode, 1);
+    assert.match(stamp.stderr, /missing reviewer/);
+    const followup = runWorkflowCli(
+      [
+        "review-request",
+        "plan.md",
+        "--reviewer",
+        "logic-validator",
+        "--target",
+        "/root/logic_validator",
+      ],
+      deps,
+    );
+    assert.equal(followup.exitCode, 0, followup.stderr);
+    assert.equal(JSON.parse(followup.stdout).target, "/root/logic_validator");
+    assert.equal(
+      runWorkflowCli(
+        [
+          "review-request",
+          "plan.md",
+          "--reviewer",
+          "logic-validator",
+          "--target",
+          "wrong_reviewer",
+        ],
+        deps,
+      ).exitCode,
+      1,
+    );
+  });
+
+  it("uses scoped Codex reframer evidence for a budget extension", () => {
+    const wf = seedReframed({ round: 6, sectionRound: 6 });
+    const deps = {
+      cwd: wf,
+      wfDir: wf,
+      wfDirSource: "derived" as const,
+      sessionId: "codex-session",
+      now: NOW,
+      codexSession: {
+        sessionId: "codex-session",
+        root: wf,
+        rolloutPath: join(wf, "parent.jsonl"),
+        codexHome: wf,
+      },
+    };
+    const extend = () =>
+      runWorkflowCli(
+        [
+          "round",
+          PLAN,
+          "--reframer-extend",
+          "--reason",
+          "reframer found a smaller fix",
+        ],
+        deps,
+      );
+    // Claude's already seeded reframer launch cannot satisfy Codex.
+    assert.equal(extend().exitCode, 1);
+    const evidence = {
+      session: deps.sessionId,
+      doc: join(wf, "another-plan.md"),
+      round: 6,
+      reviewer: "review-reframer",
+      at: LAUNCH_AT,
+      callId: "reframer-call",
+    };
+    writeFileSync(
+      join(wf, "reviewer-runs.codex.jsonl"),
+      `${JSON.stringify(evidence)}\n`,
+    );
+    assert.equal(extend().exitCode, 1);
+    writeFileSync(
+      join(wf, "reviewer-runs.codex.jsonl"),
+      `${JSON.stringify({ ...evidence, doc: join(wf, PLAN) })}\n`,
+    );
+    const result = extend();
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.match(
+      readFileSync(join(wf, PLAN), "utf8"),
+      /Reviewer Outputs \(Round 7\)/,
+    );
+  });
+
+  it("rejects approval after an edit and ignores pre-request or conditional approval", () => {
+    for (const scenario of ["edited", "early", "conditional"]) {
+      const { wf, deps, approve } = codexApprovalFixture();
+      assert.equal(runWorkflowCli(["ask-approval"], deps).exitCode, 0);
+      if (scenario === "edited") {
+        writeFileSync(
+          join(wf, "plan.md"),
+          `changed requirement\n${readFileSync(join(wf, "plan.md"), "utf8")}`,
+        );
+        approve();
+      } else if (scenario === "early")
+        approve(
+          "approve plan.md",
+          new Date(NOW.getTime() - 1000).toISOString(),
+        );
+      else approve("approve plan.md, but change the scope");
+      const result = runWorkflowCli(["sync", "plan.md"], deps);
+      if (scenario === "edited")
+        assert.equal(result.exitCode, 1, result.stdout);
+      else assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(existsSync(join(wf, "approvals.log")), false, scenario);
+      assert.doesNotMatch(
+        readFileSync(join(wf, "plan.md"), "utf8"),
+        /Approval Status: approved/,
+      );
+    }
+  });
+
+  it("persists the presented document hashes instead of asking for a Claude tool", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-ask-")));
+    const wf = join(root, ".tmp", "sessions", "codex123");
+    mkdirSync(wf, { recursive: true });
+    writeFileSync(
+      join(wf, "plan.md"),
+      buildPlanContent({
+        planStatus: "complete",
+        approvalStatus: "pending",
+        review: { verdict: "pass" },
+      }),
+    );
+    const result = runWorkflowCli(["ask-approval"], {
+      cwd: root,
+      wfDir: wf,
+      wfDirSource: "derived",
+      sessionId: "codex-session",
+      now: NOW,
+      codexSession: {
+        sessionId: "codex-session",
+        root,
+        rolloutPath: join(root, "parent.jsonl"),
+        codexHome: root,
+      },
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    const presented = JSON.parse(result.stdout);
+    const request = JSON.parse(
+      readFileSync(join(wf, "approval-request.codex.json"), "utf8"),
+    );
+    assert.equal(presented.harness, "codex");
+    assert.deepEqual(
+      request.docs,
+      presented.documents.map((item: { name: string; hash: string }) => ({
+        name: item.name,
+        hash: item.hash,
+      })),
+    );
+    assert.equal(request.session, "codex-session");
+    assert.equal(request.at, NOW.toISOString());
+    assert.doesNotMatch(result.stdout, /AskUserQuestion/);
+    assert.doesNotMatch(
+      readFileSync(join(wf, "plan.md"), "utf8"),
+      /Approval Status: approved/,
+    );
+  });
+
+  it("refuses symlinked Codex reviewer evidence", () => {
+    const { wf } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 1,
+      ledgerSlugs: [],
+    });
+    const target = join(wf, "untrusted.jsonl");
+    writeFileSync(target, "");
+    symlinkSync(target, join(wf, "reviewer-runs.codex.jsonl"));
+    const result = runWorkflowCli(
+      [
+        "stamp",
+        "plan-1.md",
+        "--verdict",
+        "pass",
+        "--reviewers",
+        "logic-validator+scope-justification-reviewer",
+      ],
+      {
+        cwd: wf,
+        wfDir: wf,
+        wfDirSource: "derived",
+        sessionId: "codex-session",
+        now: NOW,
+        codexSession: {
+          sessionId: "codex-session",
+          root: wf,
+          rolloutPath: join(wf, "parent.jsonl"),
+          codexHome: wf,
+        },
+      },
+    );
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stderr, /cannot read Codex reviewer evidence/);
+  });
+
+  it("does not credit Claude ledger rows to a Codex stamp", () => {
+    const { wf } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 1,
+      ledgerSlugs: ["logic-validator", "scope-justification-reviewer"],
+    });
+    const result = runWorkflowCli(
+      [
+        "stamp",
+        "plan-1.md",
+        "--verdict",
+        "pass",
+        "--reviewers",
+        "logic-validator+scope-justification-reviewer",
+      ],
+      {
+        cwd: wf,
+        wfDir: wf,
+        wfDirSource: "derived",
+        sessionId: "codex-session",
+        now: NOW,
+        codexSession: {
+          sessionId: "codex-session",
+          root: wf,
+          rolloutPath: join(wf, "parent.jsonl"),
+          codexHome: wf,
+        },
+      },
+    );
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stderr, /missing reviewer/);
+  });
+
+  it("keeps overlapping document and round evidence separate", () => {
+    const { wf } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 1,
+      ledgerSlugs: [],
+    });
+    writeFileSync(join(wf, "plan-2.md"), readFileSync(join(wf, "plan-1.md")));
+    writeFileSync(join(wf, ".round-baseline"), `1\t${NOW.toISOString()}\n`);
+    writeFileSync(
+      join(wf, "reviewer-runs.codex.jsonl"),
+      `${["logic-validator", "scope-justification-reviewer"]
+        .map((reviewer) =>
+          JSON.stringify({
+            session: "codex-session",
+            doc: join(wf, "plan-1.md"),
+            round: 1,
+            reviewer,
+            at: NOW.toISOString(),
+            callId: reviewer,
+            agentPath: `/root/${reviewer}`,
+            childSessionId: reviewer,
+          }),
+        )
+        .join("\n")}\n`,
+    );
+    const deps = {
+      cwd: wf,
+      wfDir: wf,
+      wfDirSource: "derived" as const,
+      sessionId: "codex-session",
+      now: NOW,
+      codexSession: {
+        sessionId: "codex-session",
+        root: wf,
+        rolloutPath: join(wf, "parent.jsonl"),
+        codexHome: wf,
+      },
+    };
+    const stamp = (doc: string) =>
+      runWorkflowCli(
+        [
+          "stamp",
+          doc,
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        deps,
+      );
+    assert.equal(stamp("plan-1.md").exitCode, 0);
+    assert.equal(stamp("plan-2.md").exitCode, 1);
+    const content = readFileSync(join(wf, "plan-1.md"), "utf8");
+    writeFileSync(
+      join(wf, "plan-1.md"),
+      `${content}\n## Reviewer Outputs (Round 2)\n`,
+    );
+    assert.equal(stamp("plan-1.md").exitCode, 1);
   });
 });
 

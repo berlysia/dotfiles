@@ -622,7 +622,18 @@ function offloadVerdict(): OffloadVerdict {
 async function cmdRoute(args: Args, now: Date): Promise<number> {
   const kind = flagString(args, "kind");
   const size = flagString(args, "size");
-  const session = flagString(args, "session");
+  const harness =
+    flagString(args, "harness") ??
+    (process.env.CODEX_THREAD_ID ? "codex" : "claude");
+  if (harness !== "claude" && harness !== "codex") {
+    process.stderr.write("delegation: --harness must be claude or codex\n");
+    return 1;
+  }
+  const session =
+    flagString(args, "session") ??
+    (harness === "codex"
+      ? process.env.CODEX_THREAD_ID
+      : process.env.CLAUDE_CODE_SESSION_ID);
   if (!isOneOf(KINDS, kind) || !isOneOf(SIZES, size)) return 1;
   if (session !== undefined && !isToolUseId(session)) return 1;
   const exposureFlag = flagString(args, "exposure");
@@ -666,6 +677,7 @@ async function cmdRoute(args: Args, now: Date): Promise<number> {
     "opencode-go": paceProvider(usage["opencode-go"], now, mins),
   };
   const lines = buildRoute({
+    harness,
     kind,
     size,
     now,
@@ -721,7 +733,7 @@ function cmdReview(args: Args, now: Date): number {
 const USAGE = `Usage: delegation <command> [args]
 
 Commands:
-  route --kind <k> --size <S|M|L> [--session <id>]   where to delegate
+  route --kind <k> --size <S|M|L> [--session <id>] [--harness <claude|codex>]   where to delegate
   open                         stdin JSON (v:1) -> "<id> <harness> <model> <effort>"
   bind <id> --agent-id <a>
   close (<id> | --agent-id <a>) --reason <r> --duration-ms <n>
@@ -730,7 +742,7 @@ Commands:
   record --manual --harness <h> [--model m] [--effort e] --kind --size --verdict
   amend <id> (--later-defect <foundBy> | --rework | --exclude <reason> | --unexclude)
   lapse <id>
-  offload --exposure <private-ok|external-ok> --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write]
+  offload --exposure <private-ok|external-ok> --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write] [--harness <claude|codex>] [--session <id>]
          start opencode for an outside destination after the checks
   review [--since <days>]
 

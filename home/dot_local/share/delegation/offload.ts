@@ -45,7 +45,17 @@ import {
   exposureAllows,
 } from "./destinations.ts";
 import { checkRepoOwner, type OwnerCheckOptions } from "./owner-check.ts";
-import { ensureOwnedDir, resolveDataDir } from "./store.ts";
+import {
+  createPending,
+  ensureOwnedDir,
+  ledgerIds,
+  newDelegationId,
+  openStore,
+  readLedger,
+  resolveDataDir,
+  updatePending,
+} from "./store.ts";
+import { isToolUseId, type Pending } from "./schema.ts";
 
 export type Env = Record<string, string | undefined>;
 
@@ -494,6 +504,8 @@ export function verifyAuthProviders(
 // ---- arguments ------------------------------------------------------------
 
 export type OffloadArgs = {
+  harness?: "claude" | "codex";
+  session?: string;
   model: string;
   briefFile: string;
   dir: string;
@@ -524,6 +536,8 @@ const PROXY_VARS = [
   "HTTPS_PROXY",
 ] as const;
 const VALUE_FLAGS = new Set([
+  "--harness",
+  "--session",
   "--exposure",
   "--model",
   "--brief-file",
@@ -654,6 +668,16 @@ export function parseOffloadArgs(
     return fail(`--variant は ${OFFLOAD_VARIANTS.join(" ")} のどれか`);
   }
   const variant = (variantValue as OffloadVariant | undefined) ?? null;
+  const harnessValue = seen.get("--harness");
+  if (
+    harnessValue !== undefined &&
+    harnessValue !== "claude" &&
+    harnessValue !== "codex"
+  )
+    return fail("--harness は claude か codex");
+  const session = seen.get("--session");
+  if (session !== undefined && !isToolUseId(session))
+    return fail("--session が不正");
   for (const name of PROXY_VARS) {
     const value = ctx.env[name];
     if (value === undefined || value === "") continue;
@@ -662,7 +686,16 @@ export function parseOffloadArgs(
   }
   return {
     ok: true,
-    args: { model, briefFile, dir, plan, write, variant },
+    args: {
+      model,
+      briefFile,
+      dir,
+      plan,
+      write,
+      variant,
+      ...(harnessValue === undefined ? {} : { harness: harnessValue }),
+      ...(session === undefined ? {} : { session }),
+    },
     model,
     exposure,
   };
@@ -2107,6 +2140,15 @@ export async function runOffload(
 
   if (!parsed.ok) return refuse("args", parsed.reason);
   const args = parsed.args;
+  const harness = args.harness ?? (env.CODEX_THREAD_ID ? "codex" : "claude");
+  const session =
+    args.session ??
+    (harness === "codex" ? env.CODEX_THREAD_ID : env.CLAUDE_CODE_SESSION_ID);
+  if (harness === "codex" && !isToolUseId(session))
+    return refuse(
+      "args",
+      "Codex の実行には --session または CODEX_THREAD_ID が要る",
+    );
   fields.agent = offloadAgentName(args.write);
   fields.dir = args.dir;
 
@@ -2245,66 +2287,122 @@ export async function runOffload(
     "DELEGATION_OFFLOAD_KILL_GRACE_MS",
     KILL_GRACE_MS,
   );
-  const code = await new Promise<number>((resolve) => {
-    const child = spawn(
-      realpath,
-      buildOpencodeArgv({
-        model: args.model,
-        write: args.write,
-        brief: brief.text,
-        variant: args.variant,
-      }),
-      {
-        cwd: launch.realpath,
-        env: buildChildEnv(env),
-        shell: false,
-        detached: true,
-        stdio: "inherit",
-      },
-    );
-    let forced: number | null = null;
-    let settled = false;
-    const timers: NodeJS.Timeout[] = [];
-    const killGroup = (signal: NodeJS.Signals) => {
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, signal);
-      } catch {
-        // the group is already gone
-      }
+  // Claude's Mod owns its pending row. Codex has no such Mod, so the
+  // entrance records only that caller; no prompt or brief enters the ledger.
+  const startedAt = new Date();
+  const store = harness === "codex" ? openStore(env) : null;
+  let pending: Pending | null = null;
+  if (store !== null && session !== undefined) {
+    const id = newDelegationId(store, ledgerIds(readLedger(store).rows));
+    pending = {
+      v: 1,
+      id,
+      openedAt: startedAt.toISOString(),
+      sessionId: session,
+      toolUseId: `offload-${id}`,
+      harness: "opencode",
+      invocation: ["delegation", "offload"],
+      model: args.model,
+      effort: args.variant ?? "unknown",
+      agentId: null,
+      closedAt: null,
+      endReason: null,
+      durationMs: null,
     };
-    const terminate = (signal: NodeJS.Signals, exitCode: number) => {
-      if (forced !== null) return;
-      forced = exitCode;
-      killGroup(signal);
-      timers.push(setTimeout(() => killGroup("SIGKILL"), grace));
-    };
-    const forwarded: [NodeJS.Signals, number][] = [
-      ["SIGINT", 130],
-      ["SIGTERM", 143],
-      ["SIGHUP", 129],
-    ];
-    for (const [signal, exitCode] of forwarded) {
-      process.on(signal, () => terminate(signal, exitCode));
-    }
-    timers.push(setTimeout(() => terminate("SIGTERM", 124), runTimeout));
-    const finish = (exitCode: number) => {
-      if (settled) return;
-      settled = true;
-      for (const t of timers) clearTimeout(t);
-      resolve(exitCode);
-    };
-    child.on("error", (e) => {
-      err(
-        `delegation offload: opencode を起動できなかった（${errnoCode(e) ?? e.name}）`,
+    if (!createPending(store, pending))
+      throw new Error("could not create offload pending");
+    err(`[delegation] ${id} (opencode/${args.model}) 開始`);
+  }
+  let code: number;
+  try {
+    code = await new Promise<number>((resolve) => {
+      const child = spawn(
+        realpath,
+        buildOpencodeArgv({
+          model: args.model,
+          write: args.write,
+          brief: brief.text,
+          variant: args.variant,
+        }),
+        {
+          cwd: launch.realpath,
+          env: buildChildEnv(env),
+          shell: false,
+          detached: true,
+          stdio: "inherit",
+        },
       );
-      finish(1);
+      let forced: number | null = null;
+      let settled = false;
+      const timers: NodeJS.Timeout[] = [];
+      const killGroup = (signal: NodeJS.Signals) => {
+        if (child.pid === undefined) return;
+        try {
+          process.kill(-child.pid, signal);
+        } catch {
+          // the group is already gone
+        }
+      };
+      const terminate = (signal: NodeJS.Signals, exitCode: number) => {
+        if (forced !== null) return;
+        forced = exitCode;
+        killGroup(signal);
+        timers.push(setTimeout(() => killGroup("SIGKILL"), grace));
+      };
+      const forwarded: [NodeJS.Signals, number][] = [
+        ["SIGINT", 130],
+        ["SIGTERM", 143],
+        ["SIGHUP", 129],
+      ];
+      for (const [signal, exitCode] of forwarded) {
+        process.on(signal, () => terminate(signal, exitCode));
+      }
+      timers.push(setTimeout(() => terminate("SIGTERM", 124), runTimeout));
+      const finish = (exitCode: number) => {
+        if (settled) return;
+        settled = true;
+        for (const t of timers) clearTimeout(t);
+        resolve(exitCode);
+      };
+      child.on("error", (e) => {
+        err(
+          `delegation offload: opencode を起動できなかった（${errnoCode(e) ?? e.name}）`,
+        );
+        finish(1);
+      });
+      child.on("exit", (status, signal) => {
+        if (forced !== null) killGroup("SIGKILL");
+        finish(forced ?? signalExitCode(signal, status));
+      });
     });
-    child.on("exit", (status, signal) => {
-      if (forced !== null) killGroup("SIGKILL");
-      finish(forced ?? signalExitCode(signal, status));
-    });
-  });
+  } catch (error) {
+    err("delegation offload: 起動処理中に例外が起きた。終了情報を記録する");
+    if (store !== null && pending !== null) {
+      updatePending(store, pending.id, (p) => ({
+        ...p,
+        closedAt: new Date().toISOString(),
+        endReason: "error",
+        durationMs: Date.now() - startedAt.getTime(),
+      }));
+    }
+    throw error;
+  }
+  if (store !== null && pending !== null) {
+    updatePending(store, pending.id, (p) => ({
+      ...p,
+      closedAt: new Date().toISOString(),
+      endReason:
+        code === 0
+          ? "answer"
+          : code === 124 || code >= 128
+            ? "aborted"
+            : "error",
+      durationMs: Date.now() - startedAt.getTime(),
+    }));
+    err(
+      `[delegation] ${pending.id} (opencode/${args.model}) 完了。採否を delegation record で記録`,
+    );
+  }
 
   if (args.write) {
     for (const line of writeChangeReport(launch.realpath)) err(line);
