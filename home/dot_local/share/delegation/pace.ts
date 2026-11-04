@@ -19,6 +19,7 @@ export const PROVIDERS: readonly ProviderName[] = [
 
 export type Window = { usedPercent: number; resetsAt: string | null };
 export type ProviderUsage = {
+  estimated?: boolean;
   fiveHour: Window | null;
   weekly: Window | null;
   exhausted: boolean;
@@ -26,6 +27,7 @@ export type ProviderUsage = {
   unmetered?: boolean;
 };
 export type ProviderPace = {
+  estimated?: boolean;
   fiveHour: PaceState;
   weekly: PaceState;
   weeklyLag: number | null;
@@ -111,6 +113,9 @@ export function paceProvider(
           return elapsedPercent - usage.weekly.usedPercent;
         })();
   const metadata = {
+    ...(typeof usage?.estimated === "boolean"
+      ? { estimated: usage.estimated }
+      : {}),
     weeklyLag,
     unmetered,
     fiveHourResetsAt,
@@ -313,6 +318,7 @@ export function parseUsageSummary(
       weekly: validWindow(e.weekly),
       exhausted: e.exhausted === true,
       unmetered: e.unmetered === true,
+      ...(typeof e.estimated === "boolean" ? { estimated: e.estimated } : {}),
     };
   }
   return out;
