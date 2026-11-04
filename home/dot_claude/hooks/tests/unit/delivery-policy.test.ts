@@ -24,6 +24,7 @@ import {
   isDeliveryPolicyQuestion,
   isProtectedPath,
   judgeDeliveryPolicyBash,
+  ledgerDir,
   ledgerPath,
   mergeRequiredContexts,
   parseLedger,
@@ -188,6 +189,23 @@ describe("ledger", () => {
     assert.equal(ledger.latest.size, 0);
     assert.deepEqual(ledger.invalid, []);
     assert.equal(ledger.readError, undefined);
+  });
+
+  it("does not steal an existing writer lock or append while it is held", () => {
+    mkdirSync(ledgerDir(home), { recursive: true, mode: 0o700 });
+    const lockPath = join(ledgerDir(home), ".write-lock");
+    appendFileSync(lockPath, "active writer\n");
+    assert.throws(
+      () =>
+        appendLedger(home, {
+          repo: "a/b",
+          scope: "commit",
+          at: "2026-01-01T00:00:00Z",
+        }),
+      /verify no writer is active/,
+    );
+    assert.equal(readFileSync(lockPath, "utf-8"), "active writer\n");
+    assert.equal(readLedger(home).latest.size, 0);
   });
 
   it("a ledger path that cannot be read is reported and stops merge with 40", () => {
@@ -796,6 +814,14 @@ describe("protected paths", () => {
       isProtectedPath("home/dot_claude/hooks/lib/delivery-policy.ts"),
       true,
     );
+    assert.equal(
+      isProtectedPath("home/dot_claude/hooks/lib/delivery-policy-codex.ts"),
+      true,
+    );
+    assert.equal(
+      isProtectedPath("home/dot_claude/hooks/lib/workflow-codex.ts"),
+      true,
+    );
     assert.equal(isProtectedPath("home/dot_claude/rules/workflow.md"), false);
     assert.equal(isProtectedPath("docs/a.md"), false);
     const d = decideMerge(
@@ -894,6 +920,18 @@ describe("judgeDeliveryPolicyBash", () => {
       judgeDeliveryPolicyBash("~/.local/bin/delivery-policy ask", home, false),
       null,
     );
+    assert.equal(
+      judgeDeliveryPolicyBash("~/.local/bin/delivery-policy sync", home, false),
+      null,
+    );
+    assert.equal(
+      judgeDeliveryPolicyBash(
+        `${home}/.local/bin/delivery-policy sync`,
+        home,
+        false,
+      ),
+      null,
+    );
   });
 
   it("refuses a foreground merge and says how to restart it", () => {
@@ -913,6 +951,9 @@ describe("judgeDeliveryPolicyBash", () => {
       "~/.local/bin/delivery-policy merge 0",
       "~/.local/bin/delivery-policy merge 012",
       "~/.local/bin/delivery-policy merge 12 --x",
+      "~/.local/bin/delivery-policy sync --x",
+      "~/.local/bin/delivery-policy sync; rm -rf x",
+      "~/.local/bin/delivery-policy sync > /tmp/result",
       "bash -c '~/.local/bin/delivery-policy merge 3'",
       "env X=1 ~/.local/bin/delivery-policy merge 3",
     ]) {

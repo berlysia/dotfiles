@@ -17,28 +17,36 @@ PATH=/usr/bin:/bin
 export PATH
 
 user="$(id -un)"
-home=""
+policy_home=""
 if command -v getent >/dev/null 2>&1; then
-  home="$(getent passwd "$user" | cut -d: -f6)"
+	policy_home="$(getent passwd "$user" | cut -d: -f6)"
 elif command -v dscl >/dev/null 2>&1; then
-  home="$(dscl . -read "/Users/$user" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')"
+	policy_home="$(dscl . -read "/Users/$user" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')"
 fi
-case "$home" in
-  /*) ;;
-  *)
-    echo "delivery-policy: 40: cannot determine the home directory from the passwd database" >&2
-    exit 40
-    ;;
+case "$policy_home" in
+	/*) ;;
+	*)
+		echo "delivery-policy: 40: cannot determine the home directory from the passwd database" >&2
+		exit 40
+		;;
 esac
 
 original_cwd="$PWD"
-cd "$home/.claude/hooks" || {
-  echo "delivery-policy: 40: $home/.claude/hooks is missing" >&2
-  exit 40
+cd "$policy_home/.claude/hooks" || {
+	echo "delivery-policy: 40: $policy_home/.claude/hooks is missing" >&2
+	exit 40
 }
 
+# A selector only: the CLI verifies the parent rollout in the passwd home's
+# .codex directory. Do not inherit CODEX_HOME or other caller-chosen paths.
+codex_env=()
+if [[ -n ${CODEX_THREAD_ID+x} ]]; then
+	codex_env=("CODEX_THREAD_ID=$CODEX_THREAD_ID")
+fi
+
 exec env -i \
-  HOME="$home" \
-  PATH="$home/.local/share/mise/shims:/usr/bin:/bin" \
-  LANG="C.UTF-8" \
-  bun run --silent "$home/.claude/hooks/cli/delivery-policy.ts" --cwd "$original_cwd" "$@"
+	HOME="$policy_home" \
+	PATH="$policy_home/.local/share/mise/shims:/usr/bin:/bin" \
+	LANG="C.UTF-8" \
+	"${codex_env[@]}" \
+	bun run --silent "$policy_home/.claude/hooks/cli/delivery-policy.ts" --cwd "$original_cwd" "$@"

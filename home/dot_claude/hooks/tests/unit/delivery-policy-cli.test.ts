@@ -29,6 +29,7 @@ import {
   waitsPath,
   type GhResult,
 } from "../../lib/delivery-policy.ts";
+import { resolveCodexSession } from "../../lib/workflow-codex.ts";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -290,8 +291,75 @@ describe("delivery-policy CLI", () => {
     assert.equal(await run("merge"), 2);
     assert.equal(await run("show", "x"), 2);
     assert.equal(await run("ask", "--cwd", "/tmp"), 2);
+    assert.equal(await run("sync", "merge"), 2);
     assert.equal(await run(), 2);
     assert.equal(calls.length, 0);
+  });
+
+  it("sync without a verified Codex session refuses with a recovery hint", async () => {
+    assert.equal(await run("sync"), 40);
+    assert.match(err, /Codex/);
+    assert.equal(existsSync(ledgerPath(home)), false);
+  });
+
+  it("records a Codex user's reply and leaves a later narrowed scope intact on retry", async () => {
+    const id = "01a1a56b-fc9e-77d3-86c3-51453de75951";
+    const dir = join(home, ".codex", "sessions", "2026", "10", "23");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `rollout-test-${id}.jsonl`);
+    const rows = [
+      {
+        timestamp: new Date(T0 - 1000).toISOString(),
+        type: "session_meta",
+        payload: { id, cwd: home, source: "cli" },
+      },
+    ];
+    writeFileSync(path, `${JSON.stringify(rows[0])}\n`);
+    const codexSession = resolveCodexSession({
+      threadId: id,
+      codexHome: join(home, ".codex"),
+    });
+    const codexDeps: DeliveryPolicyCliDeps = { ...deps(), codexSession };
+    assert.equal(await runDeliveryPolicyCli(["ask"], codexDeps), 0);
+    const question = JSON.parse(out) as { nonce: string; reply: string };
+    assert.match(question.nonce, /^[a-f0-9]{32}$/);
+    assert.equal(
+      question.reply,
+      `delivery-policy berlysia/dotfiles <scope> ${question.nonce}`,
+    );
+    out = "";
+    assert.equal(await runDeliveryPolicyCli(["sync"], codexDeps), 20);
+    assert.equal(existsSync(ledgerPath(home)), false);
+    writeFileSync(
+      path,
+      `${JSON.stringify(rows[0])}\n${JSON.stringify({
+        timestamp: new Date(T0 + 1000).toISOString(),
+        type: "response_item",
+        payload: {
+          type: "message",
+          role: "user",
+          id: "user-delivery-answer",
+          content: [
+            {
+              type: "input_text",
+              text: `delivery-policy berlysia/dotfiles merge ${question.nonce}`,
+            },
+          ],
+        },
+      })}\n`,
+    );
+    out = "";
+    wall = T0 + 2000;
+    assert.equal(await runDeliveryPolicyCli(["sync"], codexDeps), 0);
+    assert.match(out, /recorded.*berlysia\/dotfiles.*merge/);
+    out = "";
+    assert.equal(await run("show"), 0);
+    assert.match(out, /scope: merge/);
+    assert.equal(await run("merge", "1"), 0);
+    record("commit");
+    const narrowed = readFileSync(ledgerPath(home), "utf8");
+    assert.equal(await runDeliveryPolicyCli(["sync"], codexDeps), 0);
+    assert.equal(readFileSync(ledgerPath(home), "utf8"), narrowed);
   });
 
   it("prints usage to stdout with 0 for a lone --help or -h", async () => {

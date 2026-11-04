@@ -22,6 +22,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { join } from "node:path";
 import {
   mkdirSync,
   readFileSync,
@@ -69,6 +70,14 @@ import {
   type StatusContext,
   waitsPath,
 } from "../lib/delivery-policy.ts";
+import {
+  createCodexDeliveryPolicyRequest,
+  syncCodexDeliveryPolicyAnswer,
+} from "../lib/delivery-policy-codex.ts";
+import {
+  resolveCodexSession,
+  type CodexSession,
+} from "../lib/workflow-codex.ts";
 
 const WAIT_INTERVAL_MS = 15_000;
 const PER_CALL_TIMEOUT_MS = 10_000;
@@ -92,6 +101,8 @@ export type Git = (args: string[]) => Promise<GhResult>;
 export interface DeliveryPolicyCliDeps {
   /** The passwd home. */
   home: string;
+  codexSession?: CodexSession;
+  codexSessionError?: string;
   gh: Gh;
   git: Git;
   /** Wall clock, ms. */
@@ -159,6 +170,7 @@ export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 type Parsed =
   | { kind: "show" }
   | { kind: "ask" }
+  | { kind: "sync" }
   | { kind: "merge"; pr: number }
   | { kind: "wait"; pr: number }
   | { kind: "land"; sha: string }
@@ -166,12 +178,15 @@ type Parsed =
   | { kind: "usage" };
 
 const USAGE_LINE =
-  "delivery-policy: usage: delivery-policy show | ask | land <sha> | merge <PR number> | wait <PR number>\n";
+  "delivery-policy: usage: delivery-policy show | ask | sync | land <sha> | merge <PR number> | wait <PR number>\n";
 
-const HELP_TEXT = `usage: delivery-policy show | ask | land <sha> | merge <PR number> | wait <PR number>
+const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | merge <PR number> | wait <PR number>
 
   show               print the recorded delivery scope
-  ask                print the scope question to pass to AskUserQuestion
+  ask                Claude: print the AskUserQuestion input; Codex: create a
+                     session-bound request and print the exact reply template
+  sync               verify the Codex user's reply and record it once; then show
+                     the recorded scope with show. No scope/transcript argument
   land <sha>         judge a direct push of <sha> (40 hex digits) to the default
                      branch; pushes nothing, prints the git push to start (32)
   merge <PR number>  merge the PR once every required check is green; a PR
@@ -185,6 +200,7 @@ exit codes:
   11  head changed while waiting; run it once more, no more than once
   12  wait budget used up; hand back to the human
   20  recorded scope is not merge (land: not direct); run ask
+      sync: no matching user reply yet; show ask's reply template to the user
   30  a merge condition is not met; hand back to the human
   31  protected path, all checks passed: start the printed gh pr merge (before
       the first ";") in the foreground; the user's permission prompt confirms
@@ -204,6 +220,7 @@ function parseArgs(args: readonly string[]): Parsed {
   if (isHelpRequest(args)) return { kind: "help" };
   if (args.length === 1 && args[0] === "show") return { kind: "show" };
   if (args.length === 1 && args[0] === "ask") return { kind: "ask" };
+  if (args.length === 1 && args[0] === "sync") return { kind: "sync" };
   if (
     args.length === 2 &&
     args[0] === "land" &&
@@ -656,6 +673,10 @@ async function runShow(deps: DeliveryPolicyCliDeps): Promise<number> {
 }
 
 async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
+  if (deps.codexSessionError !== undefined) {
+    deps.err(`delivery-policy: 40: ${sanitizeLine(deps.codexSessionError)}\n`);
+    return 40;
+  }
   const resolved = await resolveRepo(deps.gh);
   if (!resolved.ok) {
     deps.err(`delivery-policy: ${resolved.reason}\n`);
@@ -665,8 +686,100 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
     resolved.repo.nameWithOwner,
     resolved.repo.url,
   );
+  if (deps.codexSession !== undefined) {
+    try {
+      const request = createCodexDeliveryPolicyRequest({
+        home: deps.home,
+        repo: resolved.repo.nameWithOwner,
+        session: deps.codexSession,
+        at: new Date(deps.now()).toISOString(),
+      });
+      deps.out(
+        `${JSON.stringify({
+          harness: "codex",
+          repo: resolved.repo.nameWithOwner,
+          question: questions[0]?.question,
+          nonce: request.nonce,
+          reply: `delivery-policy ${resolved.repo.nameWithOwner} <scope> ${request.nonce}`,
+          scopes: [
+            ...(questions[0]?.options ?? []).map((option) =>
+              option.label === "merge"
+                ? {
+                    label: "merge",
+                    description:
+                      "PR を作り、CI が通ったら agent が確認なしで merge する",
+                  }
+                : option,
+            ),
+            {
+              label: "direct",
+              description:
+                "PR を作らず default branch へ直接 push する。取り込み前に CI で確かめられない。PR や必須 check の規則がある branch では止まる",
+            },
+          ],
+          instruction:
+            "Show the repo, scopes and reply template to the user. Ask for the exact one-line reply with <scope> replaced by commit, push, pr, merge or direct. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.",
+        })}\n`,
+      );
+      return 0;
+    } catch (error) {
+      deps.err(
+        `delivery-policy: 40: ${sanitizeLine(String(error))}; run ask again after resolving the error\n`,
+      );
+      return 40;
+    }
+  }
   deps.out(`${JSON.stringify({ questions })}\n`);
   return 0;
+}
+
+async function runSync(deps: DeliveryPolicyCliDeps): Promise<number> {
+  if (deps.codexSession === undefined || deps.codexSessionError !== undefined) {
+    deps.err(
+      `delivery-policy: 40: ${sanitizeLine(deps.codexSessionError ?? "sync requires a verified Codex parent session (CODEX_THREAD_ID); use ask in that session")}\n`,
+    );
+    return 40;
+  }
+  const resolved = await resolveRepo(deps.gh);
+  if (!resolved.ok) {
+    deps.err(`delivery-policy: 40: ${sanitizeLine(resolved.reason)}\n`);
+    return 40;
+  }
+  try {
+    const result = syncCodexDeliveryPolicyAnswer({
+      home: deps.home,
+      repo: resolved.repo.nameWithOwner,
+      session: deps.codexSession,
+      at: new Date(deps.now()).toISOString(),
+    });
+    switch (result.kind) {
+      case "pending":
+        deps.out(
+          "delivery-policy: 20: no matching user reply yet; show ask's reply template and wait for the user\n",
+        );
+        return 20;
+      case "stale":
+        deps.err(
+          `delivery-policy: 40: ${sanitizeLine(result.reason)}; run ask again\n`,
+        );
+        return 40;
+      case "consumed":
+        deps.out(
+          `delivery-policy: already recorded this request for ${resolved.repo.nameWithOwner}; use show for the current scope\n`,
+        );
+        return 0;
+      case "recorded":
+        deps.out(
+          `delivery-policy: recorded ${resolved.repo.nameWithOwner} scope ${result.scope}\n`,
+        );
+        return 0;
+    }
+  } catch (error) {
+    deps.err(
+      `delivery-policy: 40: ${sanitizeLine(String(error))}; resolve the error and run ask again\n`,
+    );
+    return 40;
+  }
 }
 
 function alreadyMergedReason(sha: string): string {
@@ -1292,6 +1405,8 @@ export async function runDeliveryPolicyCli(
       return runShow(deps);
     case "ask":
       return runAsk(deps);
+    case "sync":
+      return runSync(deps);
     case "land":
       return runLand(deps, parsed.sha);
     case "merge":
@@ -1343,11 +1458,28 @@ export function resolveCliDeps(
   if (home === null) {
     return { ok: false, exitCode: 40, error: "cannot determine passwd home" };
   }
+  let codexSession: CodexSession | undefined;
+  let codexSessionError: string | undefined;
+  if (
+    (argv[2] === "ask" || argv[2] === "sync") &&
+    process.env.CODEX_THREAD_ID !== undefined
+  ) {
+    try {
+      codexSession = resolveCodexSession({
+        threadId: process.env.CODEX_THREAD_ID,
+        codexHome: join(home, ".codex"),
+      });
+    } catch (error) {
+      codexSessionError = `Codex session could not be verified: ${String(error)}`;
+    }
+  }
   return {
     ok: true,
     args: argv.slice(2),
     deps: {
       home,
+      ...(codexSession === undefined ? {} : { codexSession }),
+      ...(codexSessionError === undefined ? {} : { codexSessionError }),
       gh: createGh(cwd),
       git: createGit(cwd),
       now: () => Date.now(),

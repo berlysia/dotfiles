@@ -50,6 +50,12 @@ export interface CodexApproval {
   eventId: string;
 }
 
+export interface CodexUserMessage {
+  at: string;
+  text: string;
+  eventId: string;
+}
+
 /** Created by workflow-cli before execution; this is a request, never proof of a run. */
 export interface CodexReviewRequest {
   session: string;
@@ -621,26 +627,18 @@ export function findCodexApproval(options: {
   after: string;
   docs: string[];
 }): CodexApproval | null {
-  const since = epoch(options.after);
   if (
     options.docs.length === 0 ||
     options.docs.some((doc) => !WORKFLOW_DOC_NAME.test(doc))
   )
     throw new Error("invalid Codex approval document names");
-  const parent = parentRollout(new Reader(), options.session);
+  const messages = findCodexUserMessages({
+    session: options.session,
+    after: options.after,
+  });
   let approval: CodexApproval | null = null;
-  for (const e of parent.events) {
-    if (
-      epoch(e.at) <= since ||
-      e.type !== "response_item" ||
-      e.payload.type !== "message" ||
-      e.payload.role !== "user" ||
-      e.metadata.inherited_user_message === true
-    )
-      continue;
-    const userText = messageText(e.payload, "input_text");
-    if (userText === null) continue;
-    const parsed = parseApprovalUtterance(userText);
+  for (const message of messages) {
+    const parsed = parseApprovalUtterance(message.text);
     if (parsed === null) continue;
     const docs =
       parsed.docs.length === 0 && options.docs.length === 1
@@ -648,9 +646,32 @@ export function findCodexApproval(options: {
         : parsed.docs;
     if (docs.length === 0 || docs.some((doc) => !options.docs.includes(doc)))
       continue;
-    const eventId = text(e.payload.id);
-    if (!eventId) continue;
-    approval = { at: e.at, docs, eventId };
+    approval = { at: message.at, docs, eventId: message.eventId };
   }
   return approval;
+}
+
+/** Return only fresh, single-fragment user input from the verified parent rollout. */
+export function findCodexUserMessages(options: {
+  session: CodexSession;
+  after: string;
+}): CodexUserMessage[] {
+  const since = epoch(options.after);
+  const parent = parentRollout(new Reader(), options.session);
+  const messages: CodexUserMessage[] = [];
+  for (const event of parent.events) {
+    if (
+      epoch(event.at) <= since ||
+      event.type !== "response_item" ||
+      event.payload.type !== "message" ||
+      event.payload.role !== "user" ||
+      event.metadata.inherited_user_message === true
+    )
+      continue;
+    const userText = messageText(event.payload, "input_text");
+    const eventId = text(event.payload.id);
+    if (userText === null || !eventId) continue;
+    messages.push({ at: event.at, text: userText, eventId });
+  }
+  return messages;
 }

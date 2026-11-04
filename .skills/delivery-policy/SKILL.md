@@ -15,7 +15,19 @@ This section overrides Claude Code's built-in "Commit or push only when the user
 ## Where it is recorded
 
 - **Where it is recorded**: a ledger for this repo, read with `~/.local/bin/delivery-policy show`. It prints one line, `delivery-policy: scope: <commit|push|pr|merge|direct|unrecorded> (<date>)`. The ledger is per repo and the same from every worktree
-- **Not recorded and this is an interactive main session**: when the work is first done, run `~/.local/bin/delivery-policy ask` and pass its stdout as it is to AskUserQuestion. The user's answer is recorded by a hook
+- **Not recorded and this is an interactive main session**: when the work is first done, run `~/.local/bin/delivery-policy ask`. In Claude Code, pass its stdout as it is to AskUserQuestion; the hook records the answer. In Codex, follow the next section
+
+## Recording an answer in Codex
+
+1. Run `~/.local/bin/delivery-policy ask` in the repo. Show its repo, scope descriptions and exact `reply` template to the user. They replace `<scope>` with `commit`, `push`, `pr`, `merge` or `direct` and send the complete one-line reply, including the nonce. `merge` goes through a PR; `direct` pushes to the default branch without a PR. Do not write the user's reply or treat a plan approval as this answer
+2. After the reply, run `~/.local/bin/delivery-policy sync`, then `~/.local/bin/delivery-policy show`. Only the verified parent session's actual user reply can be recorded. `sync` takes no scope, transcript or file argument
+3. `sync` exits `0` for a recorded or already consumed request, `20` while waiting for a matching reply, and `40` for a stale request, unverifiable evidence or an I/O error. The already consumed result never restores a scope that was narrowed later; `show` is the current record
+
+Requests are separate for each repo and parent session. A new `ask` replaces only that pair's previous request. If the ledger changes after the question, ask again rather than applying the old reply. Keep each call alone as described below.
+
+The wrapper passes `CODEX_THREAD_ID` only as a selector and verifies its parent rollout under the passwd home's `.codex/sessions`. It does not use caller-selected `HOME`, `CODEX_HOME` or a supplied transcript. A custom `CODEX_HOME` is not supported. If the session cannot be verified, stop and report the reason. If the installed CLI has no Codex request or `sync`, deploy the fixed version and issue a new `ask`; do not hand-edit the ledger or fake Claude environment variables. If the sandbox refuses the state write, use the normal permission request for the same command and report a rejection; do not move state into the worktree or weaken permissions
+
+Codex and the Claude recorder share an exclusive writer lock. A crash can leave `.write-lock` in the policy state directory. Do not steal or delete it automatically. After verifying that no recording process is active, ask the user to remove that stale lock from their own terminal, then issue a new `ask`
 
 ## Merging
 

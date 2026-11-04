@@ -12,12 +12,17 @@ import { execFile, execFileSync } from "node:child_process";
 import {
   closeSync,
   constants as fsConstants,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readSync,
+  unlinkSync,
+  fsyncSync,
   writeSync,
+  type Stats,
 } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 export type Scope = "commit" | "push" | "pr" | "merge" | "direct";
 export const SCOPES: readonly Scope[] = [
@@ -49,6 +54,237 @@ export function ledgerPath(home: string): string {
 
 export function waitsPath(home: string): string {
   return join(ledgerDir(home), "waits.json");
+}
+
+const LEDGER_DIRECTORY_PARTS = [".claude", "state", "delivery-policy"];
+const MAX_LEDGER_BYTES = 16 * 1024 * 1024;
+const MAX_LOCK_BYTES = 1024;
+const activeLedgerLocks = new WeakMap<object, string>();
+
+export interface LedgerWriteLock {
+  readonly home: string;
+}
+
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | null)?.code;
+}
+
+function maybeLstat(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return null;
+    throw new Error(
+      `could not inspect delivery-policy state: ${String(error)}`,
+      {
+        cause: error,
+      },
+    );
+  }
+}
+
+function assertOwnedDirectory(
+  path: string,
+  label: string,
+  privateDirectory = false,
+): void {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink() || !stat.isDirectory())
+    throw new Error(`${label} is not a regular directory`);
+  if (process.getuid && stat.uid !== process.getuid())
+    throw new Error(`${label} is not owned by the current user`);
+  if (privateDirectory && (stat.mode & 0o022) !== 0)
+    throw new Error(`${label} is writable by another user`);
+}
+
+function assertOwnedRegularFile(
+  stat: Stats,
+  label: string,
+  maxBytes: number,
+): void {
+  if (stat.isSymbolicLink() || !stat.isFile())
+    throw new Error(`${label} is not a regular file`);
+  if (process.getuid && stat.uid !== process.getuid())
+    throw new Error(`${label} is not owned by the current user`);
+  if (stat.nlink !== 1) throw new Error(`${label} has unexpected hard links`);
+  if ((stat.mode & 0o022) !== 0)
+    throw new Error(`${label} is writable by another user`);
+  if (stat.size > maxBytes) throw new Error(`${label} exceeds its size limit`);
+}
+
+function normalizedHome(home: string): string {
+  if (!isAbsolute(home) || resolve(home) !== home)
+    throw new Error("delivery-policy home must be a normalized absolute path");
+  return home;
+}
+
+/** Validate the fixed state path and create only its known directory components. */
+function ensureLedgerDirectory(home: string, create: boolean): boolean {
+  normalizedHome(home);
+  const homeStat = maybeLstat(home);
+  if (homeStat === null) {
+    if (create) throw new Error("delivery-policy home does not exist");
+    return false;
+  }
+  assertOwnedDirectory(home, "delivery-policy home");
+  let current = home;
+  for (const [index, part] of LEDGER_DIRECTORY_PARTS.entries()) {
+    current = join(current, part);
+    const stat = maybeLstat(current);
+    if (stat === null) {
+      if (!create) return false;
+      mkdirSync(current, { mode: 0o700 });
+    }
+    assertOwnedDirectory(
+      current,
+      "delivery-policy state directory",
+      index === LEDGER_DIRECTORY_PARTS.length - 1,
+    );
+  }
+  return true;
+}
+
+function writeAll(fd: number, bytes: Buffer): void {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = writeSync(fd, bytes, offset, bytes.length - offset);
+    if (written <= 0) throw new Error("delivery-policy write made no progress");
+    offset += written;
+  }
+}
+
+function releaseLedgerLock(path: string, fd: number, identity: Stats): void {
+  closeSync(fd);
+  const current = maybeLstat(path);
+  if (
+    current === null ||
+    current.isSymbolicLink() ||
+    current.dev !== identity.dev ||
+    current.ino !== identity.ino
+  )
+    throw new Error("delivery-policy writer lock changed while held");
+  unlinkSync(path);
+}
+
+/**
+ * Serialize all ledger and Codex request writes. A lock left by a crashed
+ * process is never stolen: verify that no writer is active, then remove it
+ * manually before retrying.
+ */
+export function withLedgerWriteLock<T>(
+  home: string,
+  action: (lock: LedgerWriteLock) => T,
+): T {
+  const fixedHome = normalizedHome(home);
+  ensureLedgerDirectory(fixedHome, true);
+  const path = join(ledgerDir(fixedHome), ".write-lock");
+  let fd: number;
+  try {
+    fd = openSync(
+      path,
+      fsConstants.O_WRONLY |
+        fsConstants.O_CREAT |
+        fsConstants.O_EXCL |
+        fsConstants.O_NOFOLLOW,
+      0o600,
+    );
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") {
+      const current = maybeLstat(path);
+      if (current !== null)
+        assertOwnedRegularFile(
+          current,
+          "delivery-policy writer lock",
+          MAX_LOCK_BYTES,
+        );
+      throw new Error(
+        "delivery-policy writer lock exists; verify no writer is active and remove a stale lock manually before retrying",
+      );
+    }
+    throw new Error(
+      `could not create delivery-policy writer lock: ${String(error)}`,
+      {
+        cause: error,
+      },
+    );
+  }
+  let identity: Stats | null = null;
+  try {
+    identity = fstatSync(fd);
+    assertOwnedRegularFile(
+      identity,
+      "delivery-policy writer lock",
+      MAX_LOCK_BYTES,
+    );
+    writeAll(
+      fd,
+      Buffer.from(`${process.pid} ${new Date().toISOString()}\n`, "utf8"),
+    );
+    fsyncSync(fd);
+  } catch (error) {
+    let cleanupError: unknown;
+    try {
+      closeSync(fd);
+      const created = maybeLstat(path);
+      if (
+        identity &&
+        created &&
+        !created.isSymbolicLink() &&
+        created.dev === identity.dev &&
+        created.ino === identity.ino
+      )
+        unlinkSync(path);
+    } catch (failure) {
+      cleanupError = failure;
+    }
+    if (cleanupError !== undefined)
+      throw new AggregateError(
+        [error, cleanupError],
+        "delivery-policy writer lock initialization and cleanup failed",
+      );
+    throw new Error(
+      `could not initialize delivery-policy writer lock: ${String(error)}`,
+      {
+        cause: error,
+      },
+    );
+  }
+
+  const lock: LedgerWriteLock = Object.freeze({ home: fixedHome });
+  activeLedgerLocks.set(lock, fixedHome);
+  let result!: T;
+  let actionFailed = false;
+  let actionError: unknown;
+  try {
+    result = action(lock);
+  } catch (error) {
+    actionFailed = true;
+    actionError = error;
+  }
+  activeLedgerLocks.delete(lock);
+  try {
+    releaseLedgerLock(path, fd, identity);
+  } catch (releaseError) {
+    if (actionFailed)
+      throw new AggregateError(
+        [actionError, releaseError],
+        "delivery-policy action failed and its writer lock could not be released",
+      );
+    throw new Error(
+      `could not release delivery-policy writer lock: ${String(releaseError)}`,
+      {
+        cause: releaseError,
+      },
+    );
+  }
+  if (actionFailed)
+    throw new Error(
+      `delivery-policy locked action failed: ${String(actionError)}`,
+      {
+        cause: actionError,
+      },
+    );
+  return result;
 }
 
 // --- passwd home -----------------------------------------------------------
@@ -128,30 +364,55 @@ export interface Ledger {
   readError?: string;
 }
 
+/** Append while a caller already holds the shared delivery-policy write lock. */
+export function appendLedgerUnderLock(
+  home: string,
+  record: { repo: string; scope: Scope; at: string },
+  lock: LedgerWriteLock,
+): void {
+  const fixedHome = normalizedHome(home);
+  if (activeLedgerLocks.get(lock) !== fixedHome || lock.home !== fixedHome)
+    throw new Error("delivery-policy ledger write requires its active lock");
+  ensureLedgerDirectory(fixedHome, true);
+  if (!record.repo || !isScope(record.scope) || typeof record.at !== "string")
+    throw new Error("invalid delivery-policy ledger record");
+
+  const fd = openSync(
+    ledgerPath(fixedHome),
+    fsConstants.O_WRONLY |
+      fsConstants.O_APPEND |
+      fsConstants.O_CREAT |
+      fsConstants.O_NOFOLLOW |
+      fsConstants.O_NONBLOCK,
+    0o600,
+  );
+  try {
+    assertOwnedRegularFile(
+      fstatSync(fd),
+      "delivery-policy ledger",
+      MAX_LEDGER_BYTES,
+    );
+    writeAll(
+      fd,
+      Buffer.from(`\n${JSON.stringify({ v: 1, ...record })}`, "utf8"),
+    );
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
- * One write on an O_APPEND descriptor with the newline first: a line cut off
- * by a crash is then followed by a fresh line instead of being extended into
- * a different, possibly valid, record. O_NOFOLLOW: a symlink planted at the
- * ledger's name makes the append fail instead of writing elsewhere.
+ * Append with O_APPEND and the newline first, so a crash cannot extend a
+ * truncated tail into another record. Claude and Codex writers share a lock.
  */
 export function appendLedger(
   home: string,
   record: { repo: string; scope: Scope; at: string },
 ): void {
-  mkdirSync(ledgerDir(home), { recursive: true, mode: 0o700 });
-  const fd = openSync(
-    ledgerPath(home),
-    fsConstants.O_WRONLY |
-      fsConstants.O_APPEND |
-      fsConstants.O_CREAT |
-      fsConstants.O_NOFOLLOW,
-    0o600,
+  withLedgerWriteLock(home, (lock) =>
+    appendLedgerUnderLock(home, record, lock),
   );
-  try {
-    writeSync(fd, `\n${JSON.stringify({ v: 1, ...record })}`);
-  } finally {
-    closeSync(fd);
-  }
 }
 
 function classifyLine(line: string): LedgerRecord | InvalidLine["reason"] {
@@ -198,20 +459,47 @@ export function parseLedger(text: string): Ledger {
   return { latest, invalid };
 }
 
-export function readLedger(home: string): Ledger {
-  let text: string;
+/** Read a bounded snapshot without following symlinks or accepting hard links. */
+export function readLedgerSnapshot(home: string): Buffer {
+  const fixedHome = normalizedHome(home);
+  if (!ensureLedgerDirectory(fixedHome, false)) return Buffer.alloc(0);
+  const path = ledgerPath(fixedHome);
+  const before = maybeLstat(path);
+  if (before === null) return Buffer.alloc(0);
+  assertOwnedRegularFile(before, "delivery-policy ledger", MAX_LEDGER_BYTES);
+  const fd = openSync(
+    path,
+    fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+  );
   try {
-    text = readFileSync(ledgerPath(home), "utf-8");
+    const stat = fstatSync(fd);
+    assertOwnedRegularFile(stat, "delivery-policy ledger", MAX_LEDGER_BYTES);
+    if (stat.dev !== before.dev || stat.ino !== before.ino)
+      throw new Error("delivery-policy ledger changed while opening");
+    const bytes = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (count === 0)
+        throw new Error("delivery-policy ledger changed while reading");
+      offset += count;
+    }
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function readLedger(home: string): Ledger {
+  try {
+    return parseLedger(readLedgerSnapshot(home).toString("utf8"));
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { latest: new Map(), invalid: [] };
     return {
       latest: new Map(),
       invalid: [],
-      readError: code ?? String(error),
+      readError: errorCode(error) ?? String(error),
     };
   }
-  return parseLedger(text);
 }
 
 // --- question --------------------------------------------------------------
@@ -569,6 +857,7 @@ function outcomeOfContext(
 export const PROTECTED_PATHS: readonly string[] = [
   ".github/",
   "home/dot_claude/hooks/lib/delivery-policy.ts",
+  "home/dot_claude/hooks/lib/delivery-policy-codex.ts",
   "home/dot_claude/hooks/implementations/delivery-policy-recorder.ts",
   "home/dot_claude/hooks/cli/delivery-policy.ts",
   "home/dot_local/bin/executable_delivery-policy",
@@ -590,6 +879,7 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/dot_claude/hooks/lib/bash-parser.ts",
   "home/dot_claude/hooks/lib/command-parsing.ts",
   "home/dot_claude/hooks/lib/context-helpers.ts",
+  "home/dot_claude/hooks/lib/design-baseline.ts",
   "home/dot_claude/hooks/lib/deny-input.ts",
   "home/dot_claude/hooks/lib/document-hash.ts",
   "home/dot_claude/hooks/lib/guarded-tools.ts",
@@ -598,10 +888,12 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/dot_claude/hooks/lib/path-containment.ts",
   "home/dot_claude/hooks/lib/path-utils.ts",
   "home/dot_claude/hooks/lib/project-root.ts",
+  "home/dot_claude/hooks/lib/round-extension-log.ts",
   "home/dot_claude/hooks/lib/sanitize-display.ts",
   "home/dot_claude/hooks/lib/temp-roots.ts",
   "home/dot_claude/hooks/lib/workflow-approval-record.ts",
   "home/dot_claude/hooks/lib/workflow-approval.ts",
+  "home/dot_claude/hooks/lib/workflow-codex.ts",
   "home/dot_claude/hooks/lib/workflow-audit-log.ts",
   "home/dot_claude/hooks/lib/workflow-files.ts",
   "home/dot_claude/hooks/lib/workflow-fs.ts",
@@ -609,6 +901,7 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/dot_claude/hooks/lib/workflow-marker.ts",
   "home/dot_claude/hooks/lib/workflow-paths.ts",
   "home/dot_claude/hooks/lib/workflow-resolve.ts",
+  "home/dot_claude/hooks/lib/workflow-review-core.ts",
   "home/dot_claude/hooks/types/project-types.ts",
   "home/dot_claude/hooks/types/tool-schemas.ts",
 ];
@@ -672,6 +965,7 @@ const MERGE_FOREGROUND_REASON =
 /**
  * Why a Bash command must be refused because it names the ledger or the
  * wrapper, or null. Only the exact forms `<wrapper> show`, `<wrapper> ask`,
+ * `<wrapper> sync`,
  * `<wrapper> land <40 hex>`, `<wrapper> merge <N>` and `<wrapper> wait <N>`
  * pass, the last two only in the background (`land` reads a few things and
  * waits for no check, so it does not need the background):
@@ -696,7 +990,7 @@ export function judgeDeliveryPolicyBash(
       const rest = trimmed.startsWith(`${wrapper} `)
         ? trimmed.slice(wrapper.length + 1)
         : null;
-      if (rest === "show" || rest === "ask") {
+      if (rest === "show" || rest === "ask" || rest === "sync") {
         return null;
       }
       if (rest !== null && LAND_SHAPE.test(rest)) return null;
@@ -707,7 +1001,7 @@ export function judgeDeliveryPolicyBash(
       }
     }
   }
-  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `land <40 hex sha>`, `merge <PR number>` or `wait <PR number>`, with no redirection, chaining or extra arguments.";
+  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `sync`, `land <40 hex sha>`, `merge <PR number>` or `wait <PR number>`, with no redirection, chaining or extra arguments.";
 }
 
 // --- land decision ---------------------------------------------------------

@@ -13,6 +13,7 @@ import { afterEach, describe, it } from "node:test";
 import {
   collectCodexReviewRuns,
   findCodexApproval,
+  findCodexUserMessages,
   resolveCodexSession,
   type CodexReviewRequest,
 } from "../../lib/workflow-codex.ts";
@@ -533,19 +534,47 @@ describe("Codex workflow session and review evidence", () => {
 });
 
 describe("Codex explicit approval evidence", () => {
-  const user = (text: string, at = FINISH, role = "user") =>
+  const user = (text: string, at = FINISH, role = "user", id = "user-1") =>
     row(
       "response_item",
       {
         type: "message",
         role,
-        id: "user-1",
+        id,
         content: [{ type: "input_text", text }],
       },
       at,
     );
   const approval = (f: ReturnType<typeof fixture>, docs = ["plan.md"]) =>
     findCodexApproval({ session: f.session, after: BASELINE, docs });
+  it("exposes only fresh single-fragment input from real parent user messages", () => {
+    const f = fixture([
+      user("eligible", FINISH, "user", "user-2"),
+      user("too early", "2026-11-04T07:19:00.000Z", "user", "user-3"),
+      user("assistant text", FINISH, "assistant", "assistant-1"),
+      {
+        ...user("inherited", FINISH, "user", "inherited-1"),
+        metadata: { inherited_user_message: true },
+      },
+      row(
+        "response_item",
+        {
+          type: "message",
+          role: "user",
+          id: "multi-1",
+          content: [
+            { type: "input_text", text: "first" },
+            { type: "input_text", text: "second" },
+          ],
+        },
+        FINISH,
+      ),
+    ]);
+    assert.deepEqual(
+      findCodexUserMessages({ session: f.session, after: BASELINE }),
+      [{ at: FINISH, text: "eligible", eventId: "user-2" }],
+    );
+  });
   it("reads a user's exact approval after the presentation", () => {
     const f = fixture([user("approve plan.md")]);
     assert.deepEqual(approval(f), {
