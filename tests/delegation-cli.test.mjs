@@ -593,7 +593,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
   it("route --exclude accepts repeatable provider and destination names", async () => {
     const sb = sandbox();
     try {
-      seedVerifiedOpencode(sb, ["opencode-go/kimi-k2.7-code"]);
+      seedVerifiedOpencode(sb, ["opencode-go/glm-5.3-flash"]);
       const usageBin = seedRouteUsage(sb, {
         claude: routeUsageEntry(10),
         codex: routeUsageEntry(0),
@@ -1738,7 +1738,7 @@ describe("delegation cli: model from the agent definition", () => {
     it("verified external-ok route exposes only the recorded model", async () => {
       const sb = sandbox();
       try {
-        seedVerifiedOpencode(sb, ["opencode-go/kimi-k2.7-code"]);
+        seedVerifiedOpencode(sb, ["opencode-go/glm-5.3-flash"]);
         const usageBin = join(sb.root, "ai-usage");
         const usage = {
           fetchedAt: "2026-10-29T00:00:00.000Z",
@@ -1802,7 +1802,7 @@ describe("delegation cli: model from the agent definition", () => {
         assert.match(classification, /opencode free glm/);
         assert.ok(
           lines.some((line) =>
-            line.includes("--model opencode-go/kimi-k2.7-code"),
+            line.includes("--model opencode-go/glm-5.3-flash"),
           ),
           r.stdout,
         );

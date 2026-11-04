@@ -209,8 +209,7 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     privateOk: true,
     reviewOk: true,
   },
-  // Registered only so offload accepts it for the reviewer comparison trial.
-  // Not in route's GO_ORDER, so route never proposes it.
+  // An ordinary implementation destination; review eligibility is unchanged.
   "opencode-go-deepseek": {
     name: "opencode-go-deepseek",
     provider: "opencode-go",

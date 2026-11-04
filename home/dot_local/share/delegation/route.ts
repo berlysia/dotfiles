@@ -80,9 +80,8 @@ const GO_WINDOW_LABEL = "opencode-go(推定)";
 // Behind every existing row at any size: on equal lag the existing first
 // candidate stays first (rankLagCandidates breaks ties by this order).
 const GO_ORDER: DestinationName[] = [
-  "opencode-go-kimi",
   "opencode-go-flash",
-  "opencode-go-luna",
+  "opencode-go-deepseek",
 ];
 // Kinds whose work can wait for an idle quota at any size.
 
