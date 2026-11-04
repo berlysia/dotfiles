@@ -139,10 +139,11 @@ JSON が無い場合のスキップは、何も表示されずに行われる。
 原因は、`claude()` の判定 (ゲート。2 変数が両方あるかの条件) が `ANTHROPIC_BASE_URL` の **宛先** までは確かめないことである。
 対処は、gateway のキーを持つシェルで BASE_URL を別ホストに変えて起動する前に、`LLM_GATEWAY_API_KEY` を unset することである。
 
-具体例として、`claude-zai` のセッション内から起動された zsh は、gateway のキーと ZAI 側の BASE_URL を両方継承しうる。
-そこで `claude` を呼ぶと gateway のキーが ZAI 側に渡る。
+具体例として、`ANTHROPIC_BASE_URL` を別のホストに向けて Claude Code を起動するコマンドを考える。
+そのセッション内から起動された zsh は、gateway のキーと別のホストの BASE_URL を両方継承しうる。
+そこで `claude` を呼ぶと gateway のキーが別のホストに渡る。
 宛先の照合には社内 URL が要り公開リポジトリには置けないので、ゲートには入れていない。
-なお `claude-zai` 自体は bash の非対話スクリプトで、`functions.sh` を読まないため `claude()` を通らない。
+なお、その起動コマンドが bash の非対話スクリプトなら、`functions.sh` を読まないため `claude()` を通らない。
 
 ## statusline
 

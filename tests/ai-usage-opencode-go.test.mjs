@@ -172,9 +172,7 @@ describe("cost estimate", () => {
 
   it("rows of another provider are not counted", async () => {
     writeDb({
-      rows: [
-        row({ at: NOW - HOUR, provider: "zai-coding-plan", input: 100 * M }),
-      ],
+      rows: [row({ at: NOW - HOUR, provider: "sarashina", input: 100 * M })],
     });
     const data = await fetchAt();
     assert.equal(data.fiveHour.usedUsd, 0);

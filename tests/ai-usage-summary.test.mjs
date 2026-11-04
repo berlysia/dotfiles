@@ -5,7 +5,6 @@ import {
   summarizeClaude,
   summarizeCodex,
   summarizeCursor,
-  summarizeZai,
   summarizeSarashina,
 } from "../home/dot_local/share/ai-usage/summary.ts";
 
@@ -66,34 +65,6 @@ test("codex: ordinaryUsageAllowed false -> exhausted even below 100%", () => {
     rateLimits: { primary: { usedPercent: 50, windowDurationMins: 300 } },
   });
   assert.equal(summary.exhausted, true);
-});
-
-test("zai: picks 5h and weekly, ignores mcp-monthly", () => {
-  const summary = summarizeZai({
-    quota: {
-      limits: [
-        { window: "mcp-monthly", percentage: 100, nextResetTime: 1 },
-        { window: "5h", percentage: 6, nextResetTime: 1793115095368 },
-        { window: "weekly", percentage: 2, nextResetTime: 1793498412983 },
-      ],
-    },
-  });
-  assert.deepEqual(summary, {
-    fiveHour: {
-      usedPercent: 6,
-      resetsAt: new Date(1793115095368).toISOString(),
-    },
-    weekly: { usedPercent: 2, resetsAt: new Date(1793498412983).toISOString() },
-    exhausted: false,
-  });
-});
-
-test("zai: missing quota -> both windows null", () => {
-  assert.deepEqual(summarizeZai({}), {
-    fiveHour: null,
-    weekly: null,
-    exhausted: false,
-  });
 });
 
 test("cursor: no 5-hour or weekly windows", () => {

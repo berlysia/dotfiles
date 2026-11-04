@@ -235,13 +235,13 @@ describe("captureBash: delegation offload", () => {
   });
   it("without --write the agent is worktree-read, whatever the path to the command", () => {
     const c = captureBash(
-      "~/.local/bin/delegation offload --exposure external-ok --model zai-coding-plan/glm-5.3 --brief-file /x/b.md",
+      "~/.local/bin/delegation offload --exposure external-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
     );
     assert.deepEqual(c.invocation, [
       "delegation offload",
       "opencode:--agent=worktree-read",
     ]);
-    assert.equal(c.model, "zai-coding-plan/glm-5.3");
+    assert.equal(c.model, "opencode-go/kimi-k2.7-code");
   });
   it("--variant is recorded as the effort", () => {
     assert.equal(captureBash(`${OFFLOAD} --variant xhigh`).effort, "xhigh");

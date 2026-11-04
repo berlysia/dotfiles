@@ -389,7 +389,7 @@ describe("argument and file checks", () => {
     for (const model of [
       "opencode-go/kimi-k2.7-code",
       "opencode-go/glm-5.3-flash",
-      "zai/x",
+      "opencode-go/kimi-k2.7-code",
       "gpt-6-luna",
       "",
     ])

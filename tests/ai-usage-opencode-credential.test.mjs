@@ -17,22 +17,18 @@ import {
   OPENCODE_CREDENTIAL_PROVIDERS,
   readOpencodeCredentialKey,
 } from "../home/dot_local/share/ai-usage/opencode-credential.ts";
-import { resolveApiKey } from "../home/dot_local/share/ai-usage/providers/zai.ts";
 import { allowedAuthProviders } from "../home/dot_local/share/delegation/destinations.ts";
 import { collectAuthInputs } from "../home/dot_local/share/delegation/offload.ts";
 
 const UNREADABLE = "opencode credential store unreadable";
 // Low-entropy on purpose so the secret scanner does not flag the fixture.
 const KEY = "fixture".repeat(3);
-const OPTS = { timeoutMs: 1000, verbose: false, details: false };
 const SAVED_ENV = [
   "HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
   "XDG_STATE_HOME",
   "XDG_CACHE_HOME",
-  "ZAI_API_KEY",
-  "ZAI_CODING_API_KEY",
   "SARASHINA_API_KEY",
   "OPENCODE_CONFIG",
   "OPENCODE_CONFIG_DIR",
@@ -89,15 +85,12 @@ afterEach(() => {
 describe("readOpencodeCredentialKey", () => {
   it("returns the key of the newest active row", () => {
     makeDb([
-      { id: "zai-coding-plan", value: { key: "old" + KEY }, t: 1 },
-      { id: "zai-coding-plan", value: { key: "new" + KEY }, t: 5 },
-      { id: "zai-coding-plan", value: { key: "off" + KEY }, active: 0, t: 9 },
+      { id: "opencode-go", value: { key: "old" + KEY }, t: 1 },
+      { id: "opencode-go", value: { key: "new" + KEY }, t: 5 },
+      { id: "opencode-go", value: { key: "off" + KEY }, active: 0, t: 9 },
       { id: "sarashina", value: { key: "other" + KEY }, t: 9 },
     ]);
-    assert.equal(
-      readOpencodeCredentialKey(dbPath, "zai-coding-plan"),
-      "new" + KEY,
-    );
+    assert.equal(readOpencodeCredentialKey(dbPath, "opencode-go"), "new" + KEY);
   });
 
   it("is undefined without a matching active row or without a database", () => {
@@ -192,60 +185,6 @@ describe("readOpencodeCredentialKey", () => {
   });
 });
 
-describe("resolveApiKey (Z.ai) lookup order", () => {
-  const writeAuth = (path, key) =>
-    writeFileSync(path, JSON.stringify({ "zai-coding-plan": { key } }));
-
-  it("env ZAI_CODING_API_KEY beats the database", () => {
-    makeDb([{ id: "zai-coding-plan", value: { key: "db" + KEY } }]);
-    process.env.ZAI_CODING_API_KEY = "env" + KEY;
-    process.env.ZAI_API_KEY = "envb" + KEY;
-    const got = resolveApiKey(OPTS);
-    assert.equal(got.key, "env" + KEY);
-    assert.equal(got.source, "ZAI_CODING_API_KEY");
-  });
-
-  it("ZAI_API_KEY is used when ZAI_CODING_API_KEY is absent", () => {
-    process.env.ZAI_API_KEY = "envb" + KEY;
-    const got = resolveApiKey(OPTS);
-    assert.equal(got.key, "envb" + KEY);
-    assert.equal(got.source, "ZAI_API_KEY");
-  });
-
-  it("the database beats auth.json", () => {
-    makeDb([{ id: "zai-coding-plan", value: { key: "db" + KEY } }]);
-    writeAuth(join(dataDir, "auth.json"), "file" + KEY);
-    const got = resolveApiKey(OPTS);
-    assert.equal(got.key, "db" + KEY);
-    assert.equal(got.source, `${dbPath}#credential`);
-  });
-
-  it("auth.json is used when env and the database have no key", () => {
-    writeAuth(join(dataDir, "auth.json"), "file" + KEY);
-    let got = resolveApiKey(OPTS);
-    assert.equal(got.key, "file" + KEY);
-    assert.equal(got.source, `${join(dataDir, "auth.json")}#zai-coding-plan`);
-    // A store that throws counts as "no key in the database".
-    const broken = new DatabaseSync(dbPath);
-    broken.exec("CREATE TABLE other (x TEXT)");
-    broken.close();
-    got = resolveApiKey(OPTS);
-    assert.equal(got.key, "file" + KEY);
-  });
-
-  it("--auth-file is used before the database", () => {
-    makeDb([{ id: "zai-coding-plan", value: { key: "db" + KEY } }]);
-    const custom = join(home, "custom-auth.json");
-    writeAuth(custom, "custom" + KEY);
-    const got = resolveApiKey({ ...OPTS, authFile: custom });
-    assert.equal(got.key, "custom" + KEY);
-  });
-
-  it("nothing anywhere: the same message as before", () => {
-    assert.throws(() => resolveApiKey(OPTS), /^Error: No Z\.ai credentials\./);
-  });
-});
-
 describe("boundaries between ai-usage and delegation", () => {
   it("no delegation source imports the credential reader or a provider (pace.ts may import ai-usage/summary.ts)", () => {
     const dir = new URL("../home/dot_local/share/delegation/", import.meta.url);
@@ -269,7 +208,6 @@ describe("boundaries between ai-usage and delegation", () => {
         id,
         value: { key: KEY },
       })),
-      { id: "zai-coding-plan", value: { key: KEY }, active: 0 },
       { id: "opencode", value: { key: KEY }, active: 0 },
     ];
     makeDb(rows);

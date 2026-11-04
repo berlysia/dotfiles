@@ -9,7 +9,6 @@ import type { Effort } from "./schema.ts";
 export type DestinationName =
   | "codex-terra"
   | "codex-luna-max"
-  | "zai-glm"
   | "sarashina-mini"
   | "opencode-go-kimi"
   | "opencode-go-flash"
@@ -18,7 +17,7 @@ export type DestinationName =
 export type Destination = {
   name: DestinationName;
   /** Which ai-usage window the destination draws on. */
-  provider: "codex" | "zai" | "sarashina" | "opencode-go";
+  provider: "codex" | "sarashina" | "opencode-go";
   /** Records counted for the destination: every field given must equal. */
   match: { harness: string; model?: string; effort?: string };
   effortTrials?: readonly Effort[];
@@ -32,7 +31,7 @@ export type Destination = {
   displayNote?: string;
   /** Fixed short name for review lines; never built from records. */
   label: string;
-  /** Whether the brief and the working tree leave the machine (to Z.ai or Sarashina). */
+  /** Whether the brief and the working tree leave the machine. */
   sendsOut: boolean;
   /**
    * Whether the owner's own non-public content may go here (exposure
@@ -117,7 +116,6 @@ export function effortTrialDisplay(
   return d.display.replace(/(model_reasoning_effort=)[^ )]*/, `$1${effort}`);
 }
 
-const GLM_MODEL = "zai-coding-plan/glm-5.3";
 const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const GO_KIMI_MODEL = "opencode-go/kimi-k2.7-code";
 const GO_FLASH_MODEL = "opencode-go/glm-5.3-flash";
@@ -148,20 +146,6 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
       "codex Luna max (codex exec -m gpt-6-luna -c model_reasoning_effort=max)",
     label: "codex Luna max",
     sendsOut: false,
-    privateOk: false,
-    reviewOk: false,
-  },
-  "zai-glm": {
-    name: "zai-glm",
-    provider: "zai",
-    // Pinned to GLM so Sarashina's records (same harness) do not count here.
-    match: { harness: "opencode", model: GLM_MODEL },
-    display: offloadDisplay(
-      { label: "z.ai", match: { model: GLM_MODEL } },
-      false,
-    ),
-    label: "z.ai",
-    sendsOut: true,
     privateOk: false,
     reviewOk: false,
   },

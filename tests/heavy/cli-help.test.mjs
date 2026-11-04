@@ -54,11 +54,6 @@ const ROWS = [
   { key: "claude-sessions", expect: "claude-sessions" },
   { key: "claude-task-list-id", expect: "claude-task-list-id" },
   { key: "claude-usage", ...AI_USAGE },
-  {
-    key: "claude-zai.tmpl",
-    exclude:
-      "chezmoi template rendered only on only_private machines; rendering needs chezmoi execute-template and the result depends on machine config (help is at tmpl:28-55)",
-  },
   { key: "codex-usage", ...AI_USAGE },
   { key: "cursor-usage", ...AI_USAGE },
   { key: "delegation", expect: "delegation", subs: ["route", "record"] },
@@ -81,7 +76,6 @@ const ROWS = [
   { key: "git-worktree-create", expect: "git-worktree-create" },
   { key: "git-worktree-deps", expect: "git-worktree-deps" },
   { key: "hook-timing", expect: "hook-timing" },
-  { key: "zai-usage", ...AI_USAGE },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
   { key: "workflow-band-preview", expect: "workflow-band-preview" },
@@ -278,7 +272,6 @@ before(() => {
   for (const f of readdirSync(BIN_SRC)) {
     if (!f.startsWith("executable_")) continue;
     const name = f.slice("executable_".length);
-    if (name === "claude-zai.tmpl") continue;
     // Copied, not linked: chezmoi's executable_ prefix sets the mode on deploy,
     // but some sources are 0644 in git, so a link would fail with EACCES.
     const dest = join(fakeHome, ".local/bin", name);

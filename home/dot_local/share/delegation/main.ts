@@ -121,7 +121,6 @@ type ParsedArgs =
 
 const EXCLUDE_NAMES = new Set([
   "codex",
-  "zai",
   "sarashina",
   "opencode-go",
   ...Object.keys(DESTINATIONS),
@@ -663,7 +662,6 @@ async function cmdRoute(args: Args, now: Date): Promise<number> {
   const paces = {
     claude: applied.pace,
     codex: paceProvider(usage.codex, now, mins),
-    zai: paceProvider(usage.zai, now, mins),
     sarashina: paceProvider(usage.sarashina, now, mins),
     "opencode-go": paceProvider(usage["opencode-go"], now, mins),
   };
@@ -688,7 +686,6 @@ async function cmdRoute(args: Args, now: Date): Promise<number> {
     usageMissing:
       usage.claude === null &&
       usage.codex === null &&
-      usage.zai === null &&
       usage.sarashina === null &&
       usage["opencode-go"] === null,
     ...(exposure === undefined ? {} : { exposure }),

@@ -38,3 +38,7 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .claude/hooks/tests/fixtures/sessions/dir-basic/201.0000000000000000000000000000000000000000000000000000000000000000.key
 .local/bin/agy-polish
 .config/opencode/tools/safe_grep.ts
+.env.1password
+.local/bin/claude-zai
+.local/bin/zai-usage
+.local/share/ai-usage/providers/zai.ts

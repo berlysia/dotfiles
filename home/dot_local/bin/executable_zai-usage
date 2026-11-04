@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# zai-usage: thin wrapper around ai-usage zai.
-exec "$(dirname "$0")/ai-usage" zai "$@"

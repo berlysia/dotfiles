@@ -415,7 +415,6 @@ test("exposureAllows: every sending row x 3 exposures", () => {
     "opencode-go-kimi",
     "opencode-go-luna",
     "sarashina-mini",
-    "zai-glm",
   ]);
 });
 
@@ -476,7 +475,6 @@ test("sendsOutModels: the sendsOut rows of both tables, sorted, no codex", () =>
     "opencode/deepseek-v4.1-flash-free",
     "opencode/glm-5.3-flash-free",
     "sarashina/sarashina3.2-mini-thinking",
-    "zai-coding-plan/glm-5.3",
   ]);
 });
 
@@ -485,7 +483,6 @@ test("allowedAuthProviders: the part before the first slash, sorted, unique", ()
     "opencode",
     "opencode-go",
     "sarashina",
-    "zai-coding-plan",
   ]);
 });
 

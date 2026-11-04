@@ -89,19 +89,6 @@ export function summarizeCodex(data: Record<string, unknown>): ProviderSummary {
   return finish(fiveHour, weekly, data.ordinaryUsageAllowed === false);
 }
 
-export function summarizeZai(data: Record<string, unknown>): ProviderSummary {
-  const quota = isRecord(data.quota) ? data.quota : {};
-  const limits = Array.isArray(quota.limits) ? quota.limits : [];
-  const pick = (window: string): UsageWindow | null => {
-    const limit = limits.find((l) => isRecord(l) && l.window === window);
-    if (!isRecord(limit)) return null;
-    const usedPercent = finitePercent(limit.percentage);
-    if (usedPercent === null) return null;
-    return { usedPercent, resetsAt: isoFromMs(limit.nextResetTime) };
-  };
-  return finish(pick("5h"), pick("weekly"));
-}
-
 export function summarizeCursor(
   data: Record<string, unknown>,
 ): ProviderSummary {

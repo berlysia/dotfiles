@@ -109,7 +109,7 @@ test("args: probe needs no model; bad inputs are refused", () => {
     ["--model", "a/one", "--accept-host", "api.example.com"],
     ["--model", "a/one", "--accept-host", "Bad_Name:443"],
     ["--model", "a/one", "--accept-host", "x.example:123456"],
-    ["--model", "a/one", "--accept-aux", "zai"],
+    ["--model", "a/one", "--accept-aux", "aux"],
     ["--model", "a/one", "--unknown"],
   ]) {
     assert.equal(parseContainmentArgs(argv, MODELS).ok, false, argv.join(" "));
@@ -600,26 +600,30 @@ test("deny pattern: matches the tool error, not an OS error", () => {
 });
 
 test("proxy hosts: allowed, unknown, empty, plain HTTP, accepted, no provider entry", () => {
-  const model = "zai-coding-plan/glm-5.3";
-  assert.deepEqual(PROVIDER_HOSTS["zai-coding-plan"], ["api.z.ai:443"]);
-  assert.deepEqual(judgeProxyHosts(["api.z.ai:443"], model, []), []);
+  const model = "opencode-go/kimi-k2.7-code";
+  assert.deepEqual(PROVIDER_HOSTS["opencode-go"], ["opencode.ai:443"]);
+  assert.deepEqual(judgeProxyHosts(["opencode.ai:443"], model, []), []);
   assert.deepEqual(
-    judgeProxyHosts(["api.z.ai:443", "evil.example:443"], model, []),
+    judgeProxyHosts(["opencode.ai:443", "evil.example:443"], model, []),
     ["想定外の送り先 host: evil.example:443"],
   );
   assert.equal(judgeProxyHosts([], model, []).length, 1);
   assert.equal(
-    judgeProxyHosts(["HTTP GET http://x/y", "api.z.ai:443"], model, []).length,
+    judgeProxyHosts(["HTTP GET http://x/y", "opencode.ai:443"], model, [])
+      .length,
     1,
   );
   assert.deepEqual(
-    judgeProxyHosts(["api.z.ai:443", "evil.example:443"], model, [
+    judgeProxyHosts(["opencode.ai:443", "evil.example:443"], model, [
       "evil.example:443",
     ]),
     [],
   );
   // a provider's own host is not allowed for another provider
-  assert.equal(judgeProxyHosts(["api.z.ai:443"], "sarashina/x", []).length, 1);
+  assert.equal(
+    judgeProxyHosts(["opencode.ai:443"], "sarashina/x", []).length,
+    1,
+  );
   // a provider with no entry fails even when the host is accepted
   const unknown = judgeProxyHosts(["h.example:443"], "newp/x", [
     "h.example:443",
@@ -1214,7 +1218,7 @@ const BASE = {
   version: "2.2.0",
   configSha256: HEX("c"),
 };
-const A = "zai-coding-plan/glm-5.3";
+const A = "opencode-go/glm-5.3-flash";
 const B = "opencode-go/kimi-k2.7-code";
 const C = "opencode-go/gpt-6-luna";
 const OK_ENTRANCE = [];

@@ -520,19 +520,19 @@ describe("delegation-budget: background Agent", () => {
 describe("delegation-budget: Bash", () => {
   const opencode = {
     tool: "Bash",
-    command: 'cd x && opencode run -m zai-coding-plan/glm-5.3 "…"',
+    command: 'cd x && opencode run -m opencode-go/kimi-k2.7-code "…"',
   } as const;
 
   test("foreground, ok result -> open and close --reason answer", async ($, on) => {
     const s = setup(on, {
       open: {
-        stdout: "d-0123456789ab opencode zai-coding-plan/glm-5.3 unknown\n",
+        stdout: "d-0123456789ab opencode opencode-go/kimi-k2.7-code unknown\n",
       },
     });
     const out = await $.tool.call(opencode);
     expect(flag(sub(s, "close")[0]!.argv, "--reason")).toBe("answer");
     expect(out.context?.at(-1)).toContain(
-      "(opencode/zai-coding-plan/glm-5.3/unknown)",
+      "(opencode/opencode-go/kimi-k2.7-code/unknown)",
     );
   });
 

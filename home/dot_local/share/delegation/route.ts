@@ -63,11 +63,6 @@ const SARASHINA_SIZE = "S";
 const SONNET_DISPLAY = 'sonnet (Agent の model: "sonnet")';
 // Go publishes no usage API; its windows are estimated from local token counts.
 const GO_WINDOW_LABEL = "opencode-go(推定)";
-// The "zai" provider's quota is the Z.ai Coding Plan, which opencode only uses
-// as a client. `--exclude zai` drops the provider; `--exclude zai-glm` one destination.
-function providerLabel(provider: ProviderName): string {
-  return provider === "zai" ? "z.ai" : provider;
-}
 // Behind every existing row at any size: on equal lag the existing first
 // candidate stays first (rankLagCandidates breaks ties by this order).
 const GO_ORDER: DestinationName[] = [
@@ -75,7 +70,6 @@ const GO_ORDER: DestinationName[] = [
   "opencode-go-flash",
   "opencode-go-luna",
 ];
-const OPENCODE_FIRST = new Set(["mechanical", "triage"]);
 // Kinds whose work can wait for an idle quota at any size.
 
 /** Any row of either destination table: the fields route reads from both. */
@@ -149,25 +143,15 @@ const bothUnder = (p: ProviderPace) =>
 const label = (s: PaceState) => s;
 
 function externalOrder(
-  kind: string,
   size: string,
   usable: Usable = anyUsable,
 ): Destination[] {
-  const names: DestinationName[] = OPENCODE_FIRST.has(kind)
-    ? [
-        "zai-glm",
-        "codex-luna-max",
-        "codex-terra",
-        "sarashina-mini",
-        ...GO_ORDER,
-      ]
-    : [
-        "codex-luna-max",
-        "codex-terra",
-        "zai-glm",
-        "sarashina-mini",
-        ...GO_ORDER,
-      ];
+  const names: DestinationName[] = [
+    "codex-luna-max",
+    "codex-terra",
+    "sarashina-mini",
+    ...GO_ORDER,
+  ];
   return names
     .map((n) => DESTINATIONS[n])
     .filter(
@@ -235,7 +219,7 @@ function pickByRecords(
   const skipped = new Set<DestinationName>();
   for (;;) {
     let best: { dest: Destination; rep: GroupStats } | null = null;
-    for (const dest of externalOrder(kind, size)) {
+    for (const dest of externalOrder(size)) {
       if (skipped.has(dest.name)) continue;
       const rep = destinationStats(dest, groups);
       if (rep === null || !enoughRecords(rep) || lapseTooHigh(rep)) continue;
@@ -420,7 +404,7 @@ function lagSummary(
   return PROVIDERS.flatMap((provider) => {
     if (!providers.has(provider)) return [];
     const lag = paces[provider].weeklyLag;
-    return lag === null ? [] : [`${providerLabel(provider)} ${formatLag(lag)}`];
+    return lag === null ? [] : [`${provider} ${formatLag(lag)}`];
   }).join("、");
 }
 
@@ -438,7 +422,7 @@ function ruleTwo(
       (g) => g.harness === "claude-code-agent" && g.model === "sonnet",
     ),
   );
-  const ordered = externalOrder(kind, size, usable);
+  const ordered = externalOrder(size, usable);
   const reasons: string[] = [];
   const reasonedProviders = new Set<ProviderName>();
   const providerNames = [
@@ -448,7 +432,7 @@ function ruleTwo(
   for (const provider of providerNames) {
     const reason = paceExclusionReason(paces[provider]);
     if (reason !== null) {
-      reasons.push(`${providerLabel(provider)}: ${reason}`);
+      reasons.push(`${provider}: ${reason}`);
       reasonedProviders.add(provider);
     }
   }
@@ -462,7 +446,7 @@ function ruleTwo(
       if (!reasonedProviders.has(dest.provider)) {
         const reason = paceExclusionReason(paces[dest.provider]);
         if (reason !== null) {
-          reasons.push(`${providerLabel(dest.provider)}: ${reason}`);
+          reasons.push(`${dest.provider}: ${reason}`);
           reasonedProviders.add(dest.provider);
         }
       }
@@ -531,7 +515,7 @@ function explore(
   for (;;) {
     // Least-recorded first; strict < keeps the default order on equal counts.
     let least: { dest: Destination; count: number } | null = null;
-    for (const dest of externalOrder(kind, size, usable)) {
+    for (const dest of externalOrder(size, usable)) {
       if (skipped.has(dest.name) || !bothUnder(paces[dest.provider])) continue;
       const count = destinationStats(dest, groups)?.n ?? 0;
       if (
@@ -783,7 +767,7 @@ function failureLine(
   let remaining = ruleTwo.candidates.filter(
     (candidate) => candidate.destination !== pick.destination,
   );
-  const order = externalOrder(kind, size);
+  const order = externalOrder(size);
   for (;;) {
     const ranked = rankLagCandidates(remaining, order);
     const next = ranked.find(
@@ -975,7 +959,7 @@ export function buildRoute(input: RouteInput): string[] {
 
   const windows = PROVIDERS.map(
     (n) =>
-      `${n === "opencode-go" ? GO_WINDOW_LABEL : providerLabel(n)} 5h=${label(paces[n].fiveHour)} week=${label(paces[n].weekly)}`,
+      `${n === "opencode-go" ? GO_WINDOW_LABEL : n} 5h=${label(paces[n].fiveHour)} week=${label(paces[n].weekly)}`,
   ).join(" | ");
   out.push(`窓: ${windows}`);
   if (input.lookahead !== null) out.push(lookaheadLine(input.lookahead));
@@ -983,7 +967,7 @@ export function buildRoute(input: RouteInput): string[] {
   // a stale deployment from a provider outage.
   if (input.usageMissing) {
     out.push(
-      "  窓の注意: ai-usage を起動できない、または結果を読めない。ai-usage claude codex zai --summary を手で確かめる",
+      "  窓の注意: ai-usage を起動できない、または結果を読めない。ai-usage claude codex --summary を手で確かめる",
     );
   }
   if (input.windowMinsMissing) {
