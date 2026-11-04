@@ -1578,7 +1578,94 @@ const routeKind = (kind, size) => ["route", "--kind", kind, "--size", size];
 const noFile = { ok: false, reason: "no-file" };
 
 /** main.ts's wiring without the process: same functions, same order. */
+test("Codex route excludes Sonnet even from the default and failure paths", () => {
+  const lines = routeOut({ harness: "codex" });
+  assert.doesNotMatch(lines, /sonnet|Agent の model/);
+  assert.match(lines, /推奨: (待機|codex)/);
+});
+
+test("Codex route respects provider and destination exclusions in its default", () => {
+  for (const excluded of [
+    new Set(["codex"]),
+    new Set(["codex-luna-max", "codex-terra"]),
+  ]) {
+    const lines = routeOut({ harness: "codex", excluded });
+    assert.match(lines, /推奨: 待機/);
+  }
+});
+
+test("Codex route compares adoption against Luna max instead of Sonnet", () => {
+  const folded = foldedWith(
+    { adopted: 5 },
+    { harness: "codex-cli", model: "gpt-6-luna", effort: "max", discarded: 5 },
+    {
+      harness: "codex-cli",
+      model: "gpt-6.1-terra",
+      effort: "high",
+      adopted: 5,
+    },
+  );
+  const out = routeOut({ harness: "codex", folded });
+  assert.match(recommendation(out), /codex Terra.*規則 1.*codex Luna max/);
+  assert.doesNotMatch(recommendation(out), /sonnet/);
+});
+
+test("Codex route gates Go on verification and respects Codex quota exhaustion", () => {
+  const usage = {
+    codex: { exhausted: true },
+    opencodeGo: { five: 10, week: 5 },
+  };
+  const input = { harness: "codex", exposure: "private-ok", usage };
+  assert.match(
+    recommendation(
+      routeOut({ ...input, offload: () => ({ ok: true, models: [] }) }),
+    ),
+    /待機/,
+  );
+  const out = routeOut({
+    ...input,
+    offload: () => ({
+      ok: true,
+      models: [DESTINATIONS["opencode-go-kimi"].match.model],
+    }),
+  });
+  assert.match(recommendation(out), /opencode-go kimi/);
+  assert.doesNotMatch(out, /失敗時: sonnet/);
+});
+
+test("route detects Codex, honors explicit Claude and rejects an unknown harness", async () => {
+  const sb = sandbox();
+  try {
+    const args = [
+      "route",
+      "--kind",
+      "impl",
+      "--size",
+      "M",
+      "--exclude",
+      "codex",
+    ];
+    const detected = await sb.run(args, NOW, {
+      CODEX_THREAD_ID: "codex-session",
+    });
+    assert.equal(detected.status, 0, detected.stderr);
+    assert.match(recommendation(detected.stdout), /待機/);
+    assert.match(detected.stdout, /記録待ち: このセッション 0/);
+    const explicit = await sb.run([...args, "--harness", "claude"], NOW, {
+      CODEX_THREAD_ID: "codex-session",
+    });
+    assert.equal(explicit.status, 0, explicit.stderr);
+    assert.match(recommendation(explicit.stdout), /sonnet/);
+    const bad = await sb.run([...args, "--harness", "unknown"]);
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /--harness/);
+  } finally {
+    sb.done();
+  }
+});
+
 function routeOut({
+  harness,
   kind = "impl",
   size = "M",
   usage = {},
@@ -1600,6 +1687,7 @@ function routeOut({
     MINS,
   );
   return buildRoute({
+    harness,
     kind,
     size,
     now: NOWD,

@@ -17,12 +17,14 @@
  * environment; `runWorkflowCli` itself stays pure.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
   constants as fsConstants,
   existsSync,
+  fstatSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -90,6 +92,7 @@ import {
   getRoundBudgetPhase,
   getRoundsInCycle,
   isExtensionAllowed,
+  isRecordedAgentSlug,
   PLAN_NORMALIZERS,
   parseLatestReframerReview,
   planRoundReviewers,
@@ -104,6 +107,14 @@ import {
   SPEC_NORMALIZERS,
 } from "../lib/workflow-review-core.ts";
 import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
+import {
+  collectCodexReviewRuns,
+  findCodexApproval,
+  resolveCodexSession,
+  type CodexSession,
+  type CodexReviewRequest,
+} from "../lib/workflow-codex.ts";
+import { recordOne } from "../lib/workflow-approval-record.ts";
 
 /** Where a workflow dir came from. `override` is a --wf-dir flag. */
 export type WfDirSource = "derived" | "env" | "override";
@@ -120,6 +131,7 @@ export interface RunWorkflowCliDeps {
   wfDirSource: Exclude<WfDirSource, "override"> | "none";
   sessionId: string;
   now: Date;
+  codexSession?: CodexSession;
   /** Test-only override for the ledger path; defaults to `<wfDir>/reviewer-runs.log`. */
   ledgerPath?: string | undefined;
   /** Test-only override for `reset`'s rename, so a mid-way failure can be injected; defaults to `renameSync`. */
@@ -157,6 +169,41 @@ const RESTART_HINT =
  */
 export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
   const hasWfDirFlag = Boolean(parseArgs(argv).flags["wf-dir"]);
+  if (process.env.CODEX_THREAD_ID) {
+    try {
+      const session = resolveCodexSession({
+        threadId: process.env.CODEX_THREAD_ID,
+        ...(process.env.CODEX_HOME
+          ? { codexHome: process.env.CODEX_HOME }
+          : {}),
+      });
+      const resolution = resolveWorkflowDir({
+        cwd: session.root,
+        sessionId: session.sessionId,
+      });
+      if (resolution.source === "unresolvable") {
+        return {
+          error: "could not verify the Codex workflow directory containment",
+        };
+      }
+      return {
+        deps: {
+          cwd: session.root,
+          sessionId: session.sessionId,
+          now,
+          wfDir: resolution.dir,
+          wfDirSource: resolution.source === "env" ? "env" : "derived",
+          codexSession: session,
+        },
+        warning:
+          resolution.source === "env-rejected"
+            ? "DOCUMENT_WORKFLOW_DIR rejected; using the Codex session directory"
+            : null,
+      };
+    } catch (error) {
+      return { error: `Codex session could not be verified: ${String(error)}` };
+    }
+  }
   const rootEnv = process.env.CLAUDE_TEST_CWD || process.env.CLAUDE_PROJECT_DIR;
   if (!rootEnv && !hasWfDirFlag) {
     return {
@@ -234,6 +281,10 @@ export function runWorkflowCli(
       return cmdRound(rest, deps);
     case "stamp":
       return cmdStamp(rest, deps);
+    case "sync":
+      return cmdSync(rest, deps);
+    case "review-request":
+      return cmdReviewRequest(rest, deps);
     case "triage":
       return cmdTriage(rest, deps);
     case "ask-approval":
@@ -242,7 +293,7 @@ export function runWorkflowCli(
       return cmdReset(rest, deps);
     default:
       return err(
-        `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|triage|ask-approval|reset> [doc] [--flags]`,
+        `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|sync|review-request|triage|ask-approval|reset> [doc] [--flags]`,
       );
   }
 }
@@ -277,6 +328,8 @@ commands:
   stamp <doc>                 record the round verdict and hash
   triage <doc>                record the intent alignment triage result
   ask-approval                print the approval question text
+  sync <doc>                  import verified Codex reviews and user approval
+  review-request <doc>        register a Codex reviewer assignment before launch
   reset                       archive the workflow dir contents (needs --confirm)
 
 flags:
@@ -639,6 +692,23 @@ function checkReframerBacking(
     return `baseline missing for round ${review.round}, so the ${REFRAMER_AGENT} launch cannot be verified`;
   }
   const ledgerPath = deps.ledgerPath ?? resolve(wfDir, "reviewer-runs.log");
+  if (deps.codexSession) {
+    try {
+      const backed = readCodexRuns(wfDir).some(
+        (row) =>
+          row.session === deps.sessionId &&
+          row.doc === resolve(wfDir, docName) &&
+          row.round === review.round &&
+          row.at >= baseline &&
+          row.reviewer === REFRAMER_AGENT,
+      );
+      return backed
+        ? null
+        : `no scoped Codex ${REFRAMER_AGENT} run for round ${review.round}; complete it and run workflow-cli sync ${docName}`;
+    } catch (error) {
+      return `cannot read Codex reframer evidence: ${String(error)}`;
+    }
+  }
   if (!readLedgerSlugsAtOrAfter(ledgerPath, baseline).has(REFRAMER_AGENT)) {
     return `no ${REFRAMER_AGENT} run recorded since the round ${review.round} baseline; launch it with the Agent tool`;
   }
@@ -972,6 +1042,23 @@ function cmdStamp(
   const baselineTime = baselineFromRound ?? sessionWideBaseline();
 
   const ranSlugs = readLedgerSlugsAtOrAfter(ledgerPath, baselineTime);
+  if (deps.codexSession) {
+    ranSlugs.clear();
+    try {
+      for (const row of readCodexRuns(wfDir)) {
+        if (
+          row.session === deps.sessionId &&
+          row.doc === docPath &&
+          row.round === currentRound &&
+          row.at >= baselineTime
+        ) {
+          ranSlugs.add(row.reviewer);
+        }
+      }
+    } catch (error) {
+      return err(`cannot read Codex reviewer evidence: ${String(error)}`);
+    }
+  }
   const missing = mandatorySlugs.filter((slug) => !ranSlugs.has(slug));
 
   const stderrParts: string[] = [];
@@ -984,7 +1071,7 @@ function cmdStamp(
 
   if (missing.length > 0) {
     stderrParts.push(
-      `missing reviewer run(s) in the ledger for round ${currentRound}: ${missing.join(", ")}. Run them via Agent tool (reviewer-run-recorder logs each run), then retry — do not hand-edit reviewer-runs.log.`,
+      `missing reviewer run(s) in the ledger for round ${currentRound}: ${missing.join(", ")}. ${deps.codexSession ? "Complete the Codex reviewers with workflow-review metadata, then run workflow-cli sync <doc>." : "Run them via Agent tool (reviewer-run-recorder logs each run), then retry"} — do not hand-edit reviewer ledgers.`,
     );
     return { exitCode: 1, stdout: "", stderr: `${stderrParts.join("\n")}\n` };
   }
@@ -1038,6 +1125,407 @@ function cmdStamp(
 }
 
 // ---------------------------------------------------------------------------
+// Codex evidence synchronization
+// ---------------------------------------------------------------------------
+
+const CODEX_RUNS = "reviewer-runs.codex.jsonl";
+const CODEX_REQUESTS = "reviewer-requests.codex.jsonl";
+const CODEX_APPROVAL_REQUEST = "approval-request.codex.json";
+const CODEX_STATE_LIMIT = 4 * 1024 * 1024;
+
+interface CodexRunRow {
+  session: string;
+  doc: string;
+  round: number;
+  reviewer: string;
+  at: string;
+  callId: string;
+}
+
+interface CodexApprovalRequest {
+  v: 1;
+  session: string;
+  at: string;
+  docs: { name: string; hash: string }[];
+  consumed: string[];
+}
+
+/** Metadata only; neither state file contains conversation text. */
+function readCodexState(path: string): string | null {
+  let fd: number;
+  try {
+    fd = openSync(
+      path,
+      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (
+      !stat.isFile() ||
+      stat.size > CODEX_STATE_LIMIT ||
+      (process.getuid && stat.uid !== process.getuid())
+    ) {
+      throw new Error("Codex state must be an owned, bounded regular file");
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function writeCodexState(path: string, text: string): void {
+  if (Buffer.byteLength(text) > CODEX_STATE_LIMIT)
+    throw new Error("Codex state exceeds its size limit");
+  const fd = openSync(
+    path,
+    fsConstants.O_WRONLY |
+      fsConstants.O_CREAT |
+      fsConstants.O_NOFOLLOW |
+      fsConstants.O_NONBLOCK,
+    0o600,
+  );
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid())) {
+      throw new Error("Codex state must be an owned regular file");
+    }
+    // Write the replacement before truncating; callers never accept malformed state.
+    writeSync(fd, text, 0, "utf8");
+    ftruncateSync(fd, Buffer.byteLength(text));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readCodexRuns(wfDir: string): CodexRunRow[] {
+  const text = readCodexState(resolve(wfDir, CODEX_RUNS));
+  if (text === null) return [];
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const value: unknown = JSON.parse(line);
+      if (typeof value !== "object" || value === null)
+        throw new Error("invalid Codex reviewer row");
+      const row = value as Record<string, unknown>;
+      if (
+        typeof row.session !== "string" ||
+        typeof row.doc !== "string" ||
+        !isAbsolute(row.doc) ||
+        typeof row.round !== "number" ||
+        !Number.isSafeInteger(row.round) ||
+        row.round < 1 ||
+        typeof row.reviewer !== "string" ||
+        typeof row.at !== "string" ||
+        !Number.isFinite(Date.parse(row.at)) ||
+        typeof row.callId !== "string"
+      ) {
+        throw new Error("invalid Codex reviewer row");
+      }
+      return {
+        session: row.session,
+        doc: row.doc,
+        round: row.round,
+        reviewer: row.reviewer,
+        at: row.at,
+        callId: row.callId,
+      };
+    });
+}
+
+function readCodexRequests(wfDir: string): CodexReviewRequest[] {
+  const text = readCodexState(resolve(wfDir, CODEX_REQUESTS));
+  if (text === null) return [];
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const value: unknown = JSON.parse(line);
+      if (typeof value !== "object" || value === null)
+        throw new Error("invalid Codex reviewer request");
+      const row = value as Record<string, unknown>;
+      if (
+        typeof row.session !== "string" ||
+        typeof row.doc !== "string" ||
+        !isAbsolute(row.doc) ||
+        typeof row.round !== "number" ||
+        !Number.isSafeInteger(row.round) ||
+        row.round < 1 ||
+        typeof row.reviewer !== "string" ||
+        !isRecordedAgentSlug(row.reviewer) ||
+        typeof row.baseline !== "string" ||
+        !Number.isFinite(Date.parse(row.baseline)) ||
+        typeof row.at !== "string" ||
+        !Number.isFinite(Date.parse(row.at)) ||
+        typeof row.nonce !== "string" ||
+        !/^[0-9a-f]{32}$/.test(row.nonce) ||
+        typeof row.taskName !== "string" ||
+        (row.target !== undefined && typeof row.target !== "string")
+      ) {
+        throw new Error("invalid Codex reviewer request");
+      }
+      return {
+        session: row.session,
+        doc: row.doc,
+        round: row.round,
+        reviewer: row.reviewer,
+        baseline: row.baseline,
+        at: row.at,
+        nonce: row.nonce,
+        taskName: row.taskName,
+        ...(typeof row.target === "string" ? { target: row.target } : {}),
+      };
+    });
+}
+
+function cmdReviewRequest(
+  args: string[],
+  deps: RunWorkflowCliDeps,
+): RunWorkflowCliResult {
+  if (!deps.codexSession)
+    return err("review-request requires a verified Codex session");
+  const { positional, flags } = parseArgs(args);
+  const doc = positional[0];
+  const reviewer = flags.reviewer;
+  if (!doc || bareDocumentNameError(doc))
+    return err("review-request requires a bare document name");
+  if (!reviewer || !isRecordedAgentSlug(reviewer))
+    return err("review-request requires --reviewer <known reviewer slug>");
+  const resolvedDir = resolveTargetWfDir(flags, deps);
+  if (resolvedDir.error !== undefined) return err(resolvedDir.error);
+  const { wfDir, warning } = resolvedDir;
+  try {
+    const docPath = resolve(wfDir, doc);
+    const round = countReviewerOutputsRounds(readFileSync(docPath, "utf8"));
+    const baseline = readRoundBaselineTime(wfDir, round);
+    if (baseline === null)
+      return err("review-request requires a recorded round baseline");
+    const target = flags.target;
+    if (
+      target !== undefined &&
+      (!/^(?:\/root\/)?[a-z0-9_-]+$/.test(target) ||
+        !basename(target).replaceAll("_", "-").endsWith(reviewer))
+    ) {
+      return err(
+        "--target must name an existing reviewer agent with the matching reviewer suffix",
+      );
+    }
+    const nonce = randomBytes(16).toString("hex");
+    const taskName =
+      target === undefined
+        ? `wf_${nonce}_${reviewer.replaceAll("-", "_")}`
+        : basename(target);
+    const request: CodexReviewRequest = {
+      session: deps.sessionId,
+      doc: docPath,
+      round,
+      reviewer,
+      baseline,
+      at: deps.now.toISOString(),
+      nonce,
+      taskName,
+      ...(target === undefined ? {} : { target }),
+    };
+    const requests = [...readCodexRequests(wfDir), request];
+    writeCodexState(
+      resolve(wfDir, CODEX_REQUESTS),
+      `${requests.map((row) => JSON.stringify(row)).join("\n")}\n`,
+    );
+    return ok(
+      `${JSON.stringify({
+        task_name: taskName,
+        ...(target === undefined ? {} : { target }),
+        message_prefix: `workflow-review: ${JSON.stringify({ doc: docPath, round, reviewer })}`,
+        instruction:
+          target === undefined
+            ? "Use this exact task_name with collaboration.spawn_agent; complete the independent review, then sync."
+            : "Use this exact target with collaboration.followup_task; complete the independent review, then sync.",
+      })}\n`,
+      warning,
+    );
+  } catch (error) {
+    return err(`Codex review request failed: ${String(error)}`);
+  }
+}
+
+function readCodexApprovalRequest(wfDir: string): CodexApprovalRequest | null {
+  const text = readCodexState(resolve(wfDir, CODEX_APPROVAL_REQUEST));
+  if (text === null) return null;
+  const value: unknown = JSON.parse(text);
+  if (typeof value !== "object" || value === null)
+    throw new Error("invalid Codex approval request");
+  const row = value as Record<string, unknown>;
+  if (
+    row.v !== 1 ||
+    typeof row.session !== "string" ||
+    typeof row.at !== "string" ||
+    !Number.isFinite(Date.parse(row.at)) ||
+    !Array.isArray(row.docs) ||
+    row.docs.length < 1
+  ) {
+    throw new Error("invalid Codex approval request");
+  }
+  const docs = row.docs.map((item: unknown) => {
+    if (typeof item !== "object" || item === null)
+      throw new Error("invalid Codex approval document");
+    const doc = item as Record<string, unknown>;
+    if (
+      typeof doc.name !== "string" ||
+      bareDocumentNameError(doc.name) !== null ||
+      typeof doc.hash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(doc.hash)
+    ) {
+      throw new Error("invalid Codex approval document");
+    }
+    return { name: doc.name, hash: doc.hash };
+  });
+  if (
+    row.consumed !== undefined &&
+    (!Array.isArray(row.consumed) ||
+      row.consumed.some((item: unknown) => typeof item !== "string"))
+  ) {
+    throw new Error("invalid Codex approval consumption record");
+  }
+  return {
+    v: 1,
+    session: row.session,
+    at: row.at,
+    docs,
+    consumed: (row.consumed ?? []) as string[],
+  };
+}
+
+function cmdSync(
+  args: string[],
+  deps: RunWorkflowCliDeps,
+): RunWorkflowCliResult {
+  if (!deps.codexSession)
+    return err("sync requires a verified Codex session (CODEX_THREAD_ID)");
+  const { positional, flags } = parseArgs(args);
+  const doc = positional[0];
+  if (!doc) return err("sync requires a document name");
+  const nameError = bareDocumentNameError(doc);
+  if (nameError) return err(nameError);
+  const resolvedDir = resolveTargetWfDir(flags, deps);
+  if (resolvedDir.error !== undefined) return err(resolvedDir.error);
+  const { wfDir, warning } = resolvedDir;
+  try {
+    const docPath = resolve(wfDir, doc);
+    const round = countReviewerOutputsRounds(readFileSync(docPath, "utf8"));
+    const baseline = readRoundBaselineTime(wfDir, round);
+    if (baseline === null)
+      return err(
+        "sync requires a recorded round baseline; run workflow-cli round first",
+      );
+    const runs = collectCodexReviewRuns({
+      session: deps.codexSession,
+      doc: docPath,
+      round,
+      baseline,
+      requests: readCodexRequests(wfDir),
+    });
+    const existing = readCodexRuns(wfDir);
+    const identity = (row: CodexRunRow) =>
+      JSON.stringify([row.session, row.doc, row.round, row.callId]);
+    const seen = new Set(existing.map(identity));
+    for (const run of runs) {
+      if (!seen.has(identity(run))) {
+        // Keep metadata only. Review text stays in the harness transcript.
+        existing.push({
+          session: run.session,
+          doc: run.doc,
+          round: run.round,
+          reviewer: run.reviewer,
+          at: run.at,
+          callId: run.callId,
+        });
+        seen.add(identity(run));
+      }
+    }
+    writeCodexState(
+      resolve(wfDir, CODEX_RUNS),
+      existing.map((row) => JSON.stringify(row)).join("\n") +
+        (existing.length ? "\n" : ""),
+    );
+    const notes = [
+      `verified Codex reviewer runs: ${runs.length} for ${doc} round ${round}`,
+    ];
+    const request = readCodexApprovalRequest(wfDir);
+    if (request !== null) {
+      if (request.session !== deps.sessionId)
+        return err(
+          "approval request belongs to another Codex session; ask-approval again",
+        );
+      const approval = findCodexApproval({
+        session: deps.codexSession,
+        after: request.at,
+        docs: request.docs.map((item) => item.name),
+      });
+      if (approval !== null) {
+        const consumptionKey = (name: string) =>
+          JSON.stringify([approval.eventId, name]);
+        const targets = request.docs.filter(
+          (item) =>
+            approval.docs.includes(item.name) &&
+            !request.consumed.includes(consumptionKey(item.name)),
+        );
+        if (targets.length === 0)
+          notes.push(
+            "user approval already consumed; a revocation remains in effect",
+          );
+        const ready = targets.map((item) => ({
+          ...item,
+          readiness: evaluateApprovalReadiness(wfDir, item.name),
+        }));
+        if (
+          ready.some(
+            (item) =>
+              item.readiness.hash !== item.hash ||
+              (!item.readiness.ready && !item.readiness.alreadyApproved),
+          )
+        ) {
+          return err(
+            "approval rejected: document changed or is not ready; review and ask-approval again",
+          );
+        }
+        for (const item of ready) {
+          // Consume first: a crash must require a fresh approval, never replay a revoked one.
+          request.consumed.push(consumptionKey(item.name));
+          writeCodexState(
+            resolve(wfDir, CODEX_APPROVAL_REQUEST),
+            `${JSON.stringify(request)}\n`,
+          );
+          if (item.readiness.alreadyApproved) {
+            notes.push(`already approved: ${item.name}`);
+            continue;
+          }
+          const result = recordOne(
+            wfDir,
+            item.name,
+            item.hash,
+            deps.sessionId,
+            approval.at,
+            "utterance",
+          );
+          if (result.state !== "recorded")
+            return err(
+              `approval could not be recorded: ${item.name} (${result.detail})`,
+            );
+          notes.push(`approved: ${item.name} hash=${item.hash}`);
+        }
+      } else notes.push("no matching user approval after the request");
+    }
+    return ok(`${notes.join("\n")}\n`, warning);
+  } catch (error) {
+    return err(`Codex sync failed: ${String(error)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // triage
 // ---------------------------------------------------------------------------
 
@@ -1078,7 +1566,7 @@ function cmdTriage(
 
   writeFileSync(docPath, newContent);
   return ok(
-    `appended intent-triage marker to ${docName}\nnext: pass the output of \`workflow-cli ask-approval\` to AskUserQuestion to ask for approval\n${provenanceLines(wfDir, source, docPath)}`,
+    `appended intent-triage marker to ${docName}\nnext: ${deps.codexSession ? "run workflow-cli ask-approval, show its documents and hashes in chat, then import the user's approve reply with workflow-cli sync" : "pass the output of `workflow-cli ask-approval` to AskUserQuestion to ask for approval"}\n${provenanceLines(wfDir, source, docPath)}`,
     warning,
   );
 }
@@ -1112,6 +1600,40 @@ function cmdAskApproval(
     return err("no documents are waiting for approval");
   }
   const asked = ready.slice(0, MAX_DOCS_PER_QUESTION);
+  if (deps.codexSession) {
+    try {
+      const request: CodexApprovalRequest = {
+        v: 1,
+        session: deps.sessionId,
+        at: deps.now.toISOString(),
+        docs: asked.map(({ name, hash }) => ({ name, hash })),
+        consumed: [],
+      };
+      writeCodexState(
+        resolve(wfDir, CODEX_APPROVAL_REQUEST),
+        `${JSON.stringify(request)}\n`,
+      );
+      return {
+        exitCode: 0,
+        stdout: `${JSON.stringify({
+          harness: "codex",
+          documents: asked,
+          instruction:
+            "Show these documents and hashes to the user. Ask them to reply with the exact text approve <document-name...>. After their reply, run workflow-cli sync <doc> and workflow-cli status. Approval is not recorded until sync verifies the user message.",
+        })}\n`,
+        stderr: `${[
+          ...asked.flatMap(({ name }) => {
+            const line = extensionCountLine(wfDir, name);
+            return line ? [line] : [];
+          }),
+          ...APPROVAL_SUMMARY_RULE_LINES,
+          ...(warning ? [warning] : []),
+        ].join("\n")}\n`,
+      };
+    } catch (error) {
+      return err(`could not save Codex approval request: ${String(error)}`);
+    }
+  }
   const rest = ready.length - asked.length;
   const notes = [
     "After the answer, an [approval-answer-recorder] reply confirms the record; if there is none, nothing was recorded. Check with workflow-cli status.",

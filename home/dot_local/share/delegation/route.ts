@@ -61,6 +61,20 @@ const SARASHINA_PRIVATE_REASON =
 // Output cap (8000 tokens) and 30 RPM: only small delegations fit.
 const SARASHINA_SIZE = "S";
 const SONNET_DISPLAY = 'sonnet (Agent の model: "sonnet")';
+export type CallerHarness = "claude" | "codex";
+
+function baselineStats(
+  groups: GroupStats[],
+  harness: CallerHarness,
+): GroupStats | null {
+  return harness === "codex"
+    ? destinationStats(DESTINATIONS["codex-luna-max"], groups)
+    : representative(
+        groups.filter(
+          (g) => g.harness === "claude-code-agent" && g.model === "sonnet",
+        ),
+      );
+}
 // Go publishes no usage API; its windows are estimated from local token counts.
 const GO_WINDOW_LABEL = "opencode-go(推定)";
 // Behind every existing row at any size: on equal lag the existing first
@@ -92,6 +106,7 @@ const destinationStats = (
 ) => mergeGroups(groups.filter((g) => inDestination(d, g)));
 
 export type RouteInput = {
+  harness?: CallerHarness;
   kind: string;
   size: string;
   now: Date;
@@ -207,12 +222,9 @@ function pickByRecords(
   size: string,
   allowed: (dest: Destination) => boolean,
   gate?: SarashinaGate,
+  harness: CallerHarness = "claude",
 ): RecordPick | null {
-  const claude = representative(
-    groups.filter(
-      (g) => g.harness === "claude-code-agent" && g.model === "sonnet",
-    ),
-  );
+  const claude = baselineStats(groups, harness);
   if (claude === null || !enoughRecords(claude)) return null;
   // The public-repo check runs only for a winner, never while comparing, so a
   // refused Sarashina is dropped and the best of the rest is chosen again.
@@ -250,6 +262,7 @@ function ruleZero(
   kind: string,
   usable: Usable,
   exposure: Exposure,
+  harness: CallerHarness,
 ): Chosen | null {
   const candidates = FREE_DESTINATIONS.flatMap((dest) => {
     if (!usable(dest)) return [];
@@ -257,11 +270,7 @@ function ruleZero(
   });
   if (candidates.length === 0) return null;
 
-  const claude = representative(
-    groups.filter(
-      (g) => g.harness === "claude-code-agent" && g.model === "sonnet",
-    ),
-  );
+  const claude = baselineStats(groups, harness);
   const enoughClaude = claude !== null && enoughRecords(claude);
   const remaining = candidates.filter(({ rep }) => {
     if (rep === null || !enoughRecords(rep)) return true;
@@ -315,6 +324,7 @@ function ruleOne(
   usable: Usable,
   gate: SarashinaGate,
   exposure: Exposure,
+  harness: CallerHarness,
 ): Chosen | null {
   const best = pickByRecords(
     groups,
@@ -322,13 +332,14 @@ function ruleOne(
     size,
     (d) => usable(d) && bothUnder(paces[d.provider]),
     gate,
+    harness,
   );
   if (best === null) return null;
   const { claude } = best;
   return {
     dest: best.dest.provider,
     destination: best.dest.name,
-    line: `推奨: ${displayFor(best.dest, kind, exposure)} [規則 1: 記録] ${kind}×${size} の採用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が sonnet の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
+    line: `推奨: ${displayFor(best.dest, kind, exposure)} [規則 1: 記録] ${kind}×${size} の採用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が ${harness === "codex" ? "codex Luna max" : "sonnet"} の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
   };
 }
 
@@ -416,17 +427,14 @@ function ruleTwo(
   usable: Usable,
   gate: SarashinaGate,
   exposure: Exposure,
+  harness: CallerHarness,
 ): RuleTwoResult {
-  const claude = representative(
-    groups.filter(
-      (g) => g.harness === "claude-code-agent" && g.model === "sonnet",
-    ),
-  );
+  const claude = baselineStats(groups, harness);
   const ordered = externalOrder(size, usable);
   const reasons: string[] = [];
   const reasonedProviders = new Set<ProviderName>();
   const providerNames = [
-    "claude",
+    ...(harness === "claude" ? ["claude" as const] : []),
     ...new Set(ordered.map((dest) => dest.provider)),
   ] as ProviderName[];
   for (const provider of providerNames) {
@@ -439,7 +447,7 @@ function ruleTwo(
 
   const candidates: LagCandidate[] = [];
   const sonnet = lagCandidate("sonnet", paces);
-  if (sonnet !== null) candidates.push(sonnet);
+  if (harness === "claude" && sonnet !== null) candidates.push(sonnet);
   for (const dest of ordered) {
     const candidate = lagCandidate(dest.name, paces);
     if (candidate === null) {
@@ -480,7 +488,7 @@ function ruleTwo(
   if (first === undefined) return { chosen: null, candidates: ranked, reasons };
 
   const comparedProviders = new Set<ProviderName>([
-    "claude",
+    ...(harness === "claude" ? ["claude" as const] : []),
     ...ordered.map((dest) => dest.provider),
   ]);
   const lagReason = lagSummary(paces, comparedProviders);
@@ -689,7 +697,27 @@ function localResetTime(at: number, weekly: boolean): string {
 function ruleThree(
   now: Date,
   paces: Record<ProviderName, ProviderPace>,
+  harness: CallerHarness = "claude",
+  usable: Usable = () => true,
 ): Chosen {
+  if (harness === "codex") {
+    const dest = [
+      DESTINATIONS["codex-luna-max"],
+      DESTINATIONS["codex-terra"],
+    ].find(usable);
+    if (dest !== undefined && bothUnder(paces.codex)) {
+      return {
+        dest: "codex",
+        destination: dest.name,
+        line: `推奨: ${dest.display} [規則 3: 既定]`,
+      };
+    }
+    return {
+      dest: "wait",
+      destination: null,
+      line: "推奨: 待機 [規則 3: 使える委譲先が無い] codex の枠または除外指定を確認",
+    };
+  }
   const claude = paces.claude;
   const blocks: { at: string | null; weekly: boolean }[] = [];
   if (claude.fiveHour === "ahead" || claude.fiveHour === "exhausted") {
@@ -763,6 +791,8 @@ function failureLine(
   paces: Record<ProviderName, ProviderPace>,
   gate: SarashinaGate,
   exposure: Exposure,
+  harness: CallerHarness,
+  usable: Usable,
 ): string {
   let remaining = ruleTwo.candidates.filter(
     (candidate) => candidate.destination !== pick.destination,
@@ -792,7 +822,12 @@ function failureLine(
   if (remaining.some((candidate) => candidate.destination === "sonnet")) {
     return `失敗時: ${SONNET_DISPLAY}`;
   }
-  return ruleThree(now, paces).line.replace(/^推奨:/, "失敗時:");
+  return ruleThree(
+    now,
+    paces,
+    harness,
+    (d) => usable(d) && d.name !== pick.destination,
+  ).line.replace(/^推奨:/, "失敗時:");
 }
 
 const ADDITIONAL_WEEKLY_REASON = {
@@ -836,6 +871,7 @@ function additionalReviewerLine(
 /** Everything printed is an enum, a number, or a display name: never stored free text. */
 export function buildRoute(input: RouteInput): string[] {
   const { kind, size, now, folded, paces } = input;
+  const harness = input.harness ?? "claude";
   const out: string[] = [ROUTE_HEADER];
   if (input.ledgerLarge) out.push("台帳が大きい。分割を検討");
   if (folded.exclusions.length > 0) {
@@ -884,18 +920,22 @@ export function buildRoute(input: RouteInput): string[] {
           kind,
           usable,
           exposure,
+          harness,
         )
       : null;
   const recordPick =
     freePick === null
-      ? ruleOne(groups, paces, kind, size, usable, gate, exposure)
+      ? ruleOne(groups, paces, kind, size, usable, gate, exposure, harness)
       : null;
   const ruleTwoResult =
     recordPick === null
-      ? ruleTwo(groups, paces, kind, size, usable, gate, exposure)
+      ? ruleTwo(groups, paces, kind, size, usable, gate, exposure, harness)
       : null;
   const pick =
-    freePick ?? recordPick ?? ruleTwoResult?.chosen ?? ruleThree(now, paces);
+    freePick ??
+    recordPick ??
+    ruleTwoResult?.chosen ??
+    ruleThree(now, paces, harness, usable);
   out.push(pick.line);
   if (kind === "review" && exposure === "private-ok") {
     out.push(
@@ -918,6 +958,8 @@ export function buildRoute(input: RouteInput): string[] {
         paces,
         gate,
         exposure,
+        harness,
+        usable,
       ),
     );
   }
