@@ -26,6 +26,19 @@ base と overlay の `__CHEZMOI_HOME__` は、ホームディレクトリの絶�
   - 強制キーのうち他の 5 つは、codex の profile に書けないキーなので対象にしない。
   - 新しい codex の `--profile` が重ねる `<name>.config.toml` と、強制キーに入っていない `default_permissions` は、この合成では制御できていない（未確認の穴として #198 に記録）。
 
+## worktree の書き込み許可
+
+worktree は `~/worktrees/<repo>/<branch>` に作られますが、常設の `writable_roots` には追加しません。
+`~/worktrees` 全体を許可すると、他リポジトリの worktree にも書き込めるためです。
+登録先を確認し、対象 worktree を `codex -C <対象の絶対パス>` で作業ルートにします。
+本体 checkout を作業ルートにする場合は `codex -C <本体の絶対パス> --add-dir <対象の絶対パス>` で、その対象だけを追加します。
+これらは起動時の指定で、既存セッションの権限を後付けで変えるものではありません。
+
+Codex CLI 0.166.0 / WSL Linux で、両方の起動方法を試しました。
+対象内の一時ファイルは作成・編集・内容確認・削除に成功し、別リポジトリと対象の兄弟ディレクトリへの作成は `EROFS` で拒否されました。
+Git commit や Git に登録した兄弟 worktree の操作まで確認した結果ではありません。
+詳細な作成手順は [git-worktree-create](commands/git-worktree-create.md) にあります。
+
 ## apply が止まったとき
 
 読めない入力があると、ファイルを変えずに apply を止める。chezmoi は失敗した対象で打ち切るので、`~/.codex` より後の対象も適用されない。
