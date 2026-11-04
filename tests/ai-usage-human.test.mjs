@@ -37,24 +37,6 @@ test("uses a readable name and floors the percent", () => {
   assert.equal(out, `Codex  5h 99% (${localReset})  week 2%\n`);
 });
 
-test("opencode-go is marked estimated and also shows the month", () => {
-  const out = formatHuman([
-    {
-      provider: "opencode-go",
-      ok: true,
-      data: {
-        estimated: true,
-        monthly: { usedUsd: 15, limitUsd: 60, resetsAt: RESET },
-      },
-      summary: summary(window(1), window(2)),
-    },
-  ]);
-  assert.equal(
-    out,
-    `OpenCode Go (estimated)  5h 1%  week 2%  month 25% (${localReset})\n`,
-  );
-});
-
 test("server Go usage is not labelled estimated and includes the month", () => {
   assert.equal(
     formatHuman([
@@ -62,7 +44,6 @@ test("server Go usage is not labelled estimated and includes the month", () => {
         provider: "opencode-go",
         ok: true,
         data: {
-          estimated: false,
           monthly: { usedPercent: 6, resetsAt: RESET },
         },
         summary: summary(window(0), window(12)),

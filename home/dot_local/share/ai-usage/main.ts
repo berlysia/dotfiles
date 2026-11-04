@@ -108,9 +108,7 @@ Cursor reports the weekly window when its plan identifies it. Sarashina has
 neither window; it adds "unmetered": true when /v1/models lists the model (or answers
 429, which also sets exhausted). Without a stored sarashina key it is ok with no
 windows and no "unmetered".
-OpenCode Go uses server percentages and reset times. If the API is unavailable,
-its payload has "estimated": true and a safe "fallbackReason"; the local estimate
-cannot see other machines or Console use. The month is in the --json payload and
+OpenCode Go uses server percentages and reset times. The month is in the --json payload and
 sets "exhausted" in the summary. Without an active opencode-go credential it fails
 (not configured) rather than reporting 0%.
 Failures are written on the provider's line in text and on stderr in JSON.

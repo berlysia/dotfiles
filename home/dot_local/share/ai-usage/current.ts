@@ -66,7 +66,7 @@ export function normalizeCurrent(
       sampledAt: now,
       usedPercent: percent(used),
       resetsAt,
-      estimated: provider === "opencode-go" && data.estimated === true,
+      estimated: false,
       ...(limited ? { limited: true } : {}),
     });
   };
@@ -121,40 +121,16 @@ export function normalizeCurrent(
       DURATIONS.seven_day,
     );
   } else if (provider === "opencode-go") {
-    if (typeof data.estimated !== "boolean") throw new Error("invalid_data");
+    if (data.estimated === true) throw new Error("invalid_data");
     for (const [key, id] of [
       ["fiveHour", "five_hour"],
       ["weekly", "seven_day"],
       ["monthly", "monthly"],
     ] as const) {
       const row = data[key];
-      if (data.estimated === false) {
-        if (!isRecord(row) || typeof row.limited !== "boolean")
-          throw new Error("invalid_data");
-        add(
-          id,
-          row.usedPercent,
-          reset(row.resetsAt),
-          DURATIONS[id],
-          row.limited,
-        );
-        continue;
-      }
-      if (
-        !isRecord(row) ||
-        typeof row.limitUsd !== "number" ||
-        !Number.isFinite(row.limitUsd) ||
-        row.limitUsd <= 0
-      )
+      if (!isRecord(row) || typeof row.limited !== "boolean")
         throw new Error("invalid_data");
-      const used = percent(row.usedUsd);
-      // No first use exists in an unused rolling window.
-      add(
-        id,
-        (used / row.limitUsd) * 100,
-        used === 0 ? null : reset(row.resetsAt),
-        DURATIONS[id],
-      );
+      add(id, row.usedPercent, reset(row.resetsAt), DURATIONS[id], row.limited);
     }
   } else {
     if (data.configured !== true) return unavailable(now, "not_configured");
@@ -176,9 +152,6 @@ export function normalizeCurrent(
 }
 
 export function toSummary(state: ProviderState) {
-  const goWindows = state.windows.filter(
-    (row) => row.provider === "opencode-go",
-  );
   const pick = (id: WindowId) => {
     const row = state.windows.find((w) => w.id === id);
     return row
@@ -193,9 +166,6 @@ export function toSummary(state: ProviderState) {
     fiveHour: pick("five_hour"),
     weekly: pick("seven_day"),
     exhausted: state.exhausted,
-    ...(goWindows.length > 0
-      ? { estimated: goWindows.some((row) => row.estimated) }
-      : {}),
     ...(state.unmetered ? { unmetered: true } : {}),
   };
 }

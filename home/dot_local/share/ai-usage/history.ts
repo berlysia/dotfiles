@@ -221,7 +221,15 @@ export class HistoryStore {
   ): { token?: string; cached?: ProviderState } {
     return this.transaction(() => {
       const state = this.state(provider, "api");
-      if (state && state.checkedAt <= now && now - state.checkedAt < ttlMs)
+      if (
+        state &&
+        state.checkedAt <= now &&
+        now - state.checkedAt < ttlMs &&
+        !(
+          provider === "opencode-go" &&
+          state.windows.some((row) => row.estimated)
+        )
+      )
         return { cached: state };
       const lease = this.db
         .prepare("SELECT expires_at,started_at FROM leases WHERE provider=?")

@@ -166,7 +166,7 @@ test("weekly-only, unknown reset and unknown duration stay distinct", () => {
   assert.equal(codex.windows[0].durationMs, 900 * 60_000);
   assert.equal(codex.windows[0].id, "minutes_900");
 });
-test("Cursor uses explicit weekly reset and Go keeps all estimates without unused resets", () => {
+test("Cursor uses explicit weekly reset", () => {
   const cursor = normalizeCurrent(
     "cursor",
     {
@@ -182,23 +182,6 @@ test("Cursor uses explicit weekly reset and Go keeps all estimates without unuse
     now,
   );
   assert.equal(cursor.windows[0].resetsAt, now + 1000);
-  const go = normalizeCurrent(
-    "opencode-go",
-    {
-      estimated: true,
-      fiveHour: { usedUsd: 0, limitUsd: 12 },
-      weekly: {
-        usedUsd: 0,
-        limitUsd: 30,
-        resetsAt: new Date(now + 5000).toISOString(),
-      },
-      monthly: { usedUsd: 90, limitUsd: 60, resetsAt: null },
-    },
-    now,
-  );
-  assert.equal(go.windows.length, 3);
-  assert.ok(go.windows.every((w) => w.estimated && w.resetsAt === null));
-  assert.equal(go.windows[2].usedPercent, 150);
 });
 test("explicit unsupported, no windows, malformed and auth failures have separate results", async () => {
   assert.equal(
@@ -384,47 +367,84 @@ test("separate CLI processes with different deadlines share one provider request
   assert.equal(fs.readFileSync(counter, "utf8"), "fetch\n");
 });
 
-test("history-backed summary CLI retains Go API and estimate provenance", (t) => {
-  for (const estimated of [false, true]) {
-    const store = fixture(t);
-    const at = Date.now();
-    const window = estimated
-      ? {
-          usedUsd: 1,
-          limitUsd: 10,
-          resetsAt: new Date(at + 86400000).toISOString(),
-        }
-      : {
-          usedPercent: 10,
-          limited: false,
-          resetsAt: new Date(at + 86400000).toISOString(),
-        };
-    const state = normalizeCurrent(
-      "opencode-go",
-      { estimated, fiveHour: window, weekly: window, monthly: window },
-      at,
-    );
-    store.transaction(() => {
-      store.insert(state.windows);
-      store.putState("opencode-go", state, "api");
-    });
-    const cli = new URL(
-      "../home/dot_local/share/ai-usage/main.ts",
-      import.meta.url,
-    ).pathname;
-    const result = spawnSync(
-      process.execPath,
-      [cli, "current", "opencode-go", "--summary", "--db", store.file],
-      { encoding: "utf8", timeout: 10000 },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    const summary = JSON.parse(result.stdout).providers["opencode-go"];
-    assert.equal(summary.estimated, estimated);
-    assert.equal(summary.fiveHour.usedPercent, 10);
-  }
-  assert.equal(
-    "estimated" in toSummary(normalizeCurrent("claude", weekly, now)),
-    false,
+test("history-backed summary CLI returns API usage without provenance annotations", (t) => {
+  const store = fixture(t);
+  const at = Date.now();
+  const window = {
+    usedPercent: 10,
+    limited: false,
+    resetsAt: new Date(at + 86400000).toISOString(),
+  };
+  const state = normalizeCurrent(
+    "opencode-go",
+    { fiveHour: window, weekly: window, monthly: window },
+    at,
   );
+  store.transaction(() => {
+    store.insert(state.windows);
+    store.putState("opencode-go", state, "api");
+  });
+  const cli = new URL(
+    "../home/dot_local/share/ai-usage/main.ts",
+    import.meta.url,
+  ).pathname;
+  const result = spawnSync(
+    process.execPath,
+    [cli, "current", "opencode-go", "--summary", "--db", store.file],
+    { encoding: "utf8", timeout: 10000 },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const summary = JSON.parse(result.stdout).providers["opencode-go"];
+  assert.equal("estimated" in summary, false);
+  assert.equal(summary.fiveHour.usedPercent, 10);
   assert.equal("estimated" in toSummary(unavailable(now, "missing")), false);
+});
+
+test("legacy Go estimates are rejected and their cached state is refreshed", async (t) => {
+  const oldWindow = { usedUsd: 1, limitUsd: 10, resetsAt: null };
+  assert.throws(
+    () =>
+      normalizeCurrent(
+        "opencode-go",
+        {
+          estimated: true,
+          fiveHour: oldWindow,
+          weekly: oldWindow,
+          monthly: oldWindow,
+        },
+        now,
+      ),
+    /invalid_data/,
+  );
+  for (const succeeds of [false, true]) {
+    const store = fixture(t);
+    const window = {
+      usedPercent: 12,
+      limited: false,
+      resetsAt: new Date(now + 86400000).toISOString(),
+    };
+    const data = { fiveHour: window, weekly: window, monthly: window };
+    const old = normalizeCurrent("opencode-go", data, now);
+    old.windows = old.windows.map((row) => ({ ...row, estimated: true }));
+    store.transaction(() => {
+      store.insert(old.windows);
+      store.putState("opencode-go", old, "api");
+    });
+    let calls = 0;
+    const result = await cachedCurrent(store, ["opencode-go"], opts, {
+      clock: () => now,
+      fetchers: {
+        "opencode-go": async () => {
+          calls++;
+          if (!succeeds) throw new Error("offline");
+          return data;
+        },
+      },
+    });
+    assert.equal(calls, 1);
+    const actual = result.providers["opencode-go"];
+    assert.equal(actual.status, succeeds ? "supported" : "error");
+    assert.ok(actual.windows.every((row) => row.estimated === false));
+    if (!succeeds) assert.deepEqual(actual.windows, []);
+  }
 });
