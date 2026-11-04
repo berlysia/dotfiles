@@ -1,5 +1,7 @@
 # ADR-0069: ai-usage に現在値と履歴の管理を集約する
 
+ai-usage が複数サービスの現在値と履歴を管理し、Dashboard はグラフと予測を担当する。既存出力と履歴を引き継ぎ、Mod の独立した Claude 記録は残す。
+
 ## Status
 
 accepted (2026-11-04)
@@ -9,6 +11,8 @@ accepted (2026-11-04)
 Dashboard は Codex のログ、Claude の Mod 履歴と旧 spool を取り込み、独自 DB に保存していた。
 Go の金額からの割合計算と Cursor の応答解釈も Dashboard が担当し、usage-line は別途 CLI を取得していた。
 取得と保存の重複を減らすため、サービス固有の処理を ai-usage に集約する。
+
+新規にした理由: ADR-0041 は Mod の記録と表示、ADR-0066 は CLI の識別子と出力を扱う。ここでは複数サービスの履歴を所有する責務と移行を決める。
 
 ## Decision
 
@@ -21,7 +25,7 @@ SQLite を CLI 専用に持ち、WAL と transaction で観測と取り込み位
 Dashboard の DB を共有すると、将来の cost 用テーブルや schema 更新まで結合するため採らない。
 JSON ファイルへの保存は、並行更新と取り込み位置の整合に別の排他処理が必要になるため採らない。
 
-## Interface
+### Interface
 
 ```sh
 ai-usage current claude codex cursor opencode-go
@@ -42,7 +46,6 @@ raw JSON は応答形式の互換性のため直接取得を続け、正規化�
 観測は `provider`、窓の `id`、`durationMs`、`usedPercent`、`resetsAt`、`estimated` を持つ。
 期間やリセット時刻が不明なら `null` とし、枠の不在を0%に変換しない。
 Go は5時間・週次・月間を推定値として保存する。
-月間枠の Dashboard・Mod 表示は対象外とする。
 
 サービスの状態は `supported`、`unavailable`、`unsupported`、`error` で表す。
 `reason` は固定 code とし、取得失敗は非ゼロ終了と診断でも伝える。
@@ -53,7 +56,7 @@ API 応答から消えた窓も無効にする。
 現在値は30分を超えた観測、未来の観測、既にリセットした窓を除く。
 Dashboard の予測には、従来どおり25分の鮮度条件も適用する。
 
-## Storage
+### Storage
 
 既定の DB は `$XDG_STATE_HOME/ai-usage/usage.db` に置く。
 未設定時は `~/.local/state/ai-usage/usage.db` とし、`AI_USAGE_DB` または `--db` で変更できる。
@@ -73,7 +76,7 @@ snapshot には追記位置を使わず、変更時に内容を読む。
 期限切れ後の古い取得結果は採用せず、時計が戻った場合も再取得できるようにする。
 SQLite schema v2 は v1 に lease 開始時刻を追加し、観測を保持したまま古い lease を破棄する。
 
-## Migration
+### Migration
 
 Dashboard の既存 DB は明示したパスから一度だけ取り込む。
 schema v1〜v4 を検証し、`VACUUM INTO` で一貫したバックアップを CLI の保存先へ作る。
@@ -85,6 +88,10 @@ schema v1〜v4 を検証し、`VACUUM INTO` で一貫したバックアップを
 移行失敗時は元 DB を残したまま、原因を解消して同じコマンドを実行する。
 CLI の履歴 DB を作り直す場合は、利用中の CLI を停止して DB と WAL を退避し、元 DB またはバックアップを移行元に指定する。
 バックアップだけに戻ると、移行後に取得した観測は含まれない。
+
+### 決定しないこと
+
+Go の月間枠を Dashboard・Mod に表示することは今回の対象外とする。
 
 ## Consequences
 
