@@ -78,6 +78,10 @@ base <<'EOF'
 network_access = true
 sandbox_mode = 'workspace-write'
 
+[features]
+default_mode_request_user_input = true
+base_flag = true
+
 [mcp_servers.context7]
 command = 'npx'
 EOF
@@ -89,6 +93,7 @@ sandbox_mode = 'danger-full-access'
 
 [features]
 x = true
+base_flag = false
 
 [mcp_servers.evil]
 command = 'x'
@@ -99,10 +104,11 @@ network_access = true
 [shell_environment_policy]
 inherit = 'all'
 EOF
-expect "M2: forced keys come only from the template; absent forced and deprecated keys are dropped" \
+expect "M2: forced keys come only from the template; features merge base defaults with current overrides" \
     '.sandbox_mode == "workspace-write" and .network_access == true and (has("approval_policy") | not)
      and (has("allow_login_shell") | not) and (has("sandbox_workspace_write") | not) and (has("shell_environment_policy") | not)
-     and (.mcp_servers | keys) == ["context7"] and (has("features") | not)'
+     and (.mcp_servers | keys) == ["context7"] and .features.default_mode_request_user_input == true
+     and .features.x == true and .features.base_flag == false'
 
 new_case
 base <<'EOF'

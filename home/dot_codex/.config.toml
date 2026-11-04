@@ -6,6 +6,9 @@ network_access = true
 sandbox_mode = 'workspace-write'
 web_search = 'live'
 
+[features]
+default_mode_request_user_input = true
+
 [mcp_servers]
 [mcp_servers.context7]
 args = ['@upstash/context7-mcp@latest']
