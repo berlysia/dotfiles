@@ -4612,7 +4612,7 @@ describe("route output: opencode-go", () => {
     const line = run()
       .split("\n")
       .find((l) => l.startsWith("窓:"));
-    assert.match(line, /opencode-go\(取得元不明\) 5h=under week=under/);
+    assert.match(line, /opencode-go 5h=under week=under/);
   });
 
   it("process: --exclude opencode-go is an accepted name; an unknown name is refused", async () => {
@@ -5257,21 +5257,8 @@ describe("Go implementation model policy", () => {
   });
 });
 
-test("Go window label preserves API, local estimate and unknown provenance", () => {
-  for (const [estimated, expected] of [
-    [false, "API"],
-    [true, "推定"],
-    [undefined, "取得元不明"],
-    ["false", "取得元不明"],
-  ]) {
-    const parsed = parseUsageSummary({
-      providers: { "opencode-go": { ...provider({}), estimated } },
-    });
-    const go = paceProvider(parsed["opencode-go"], NOWD, MINS);
-    const out = routeOut({ paceOverride: { "opencode-go": go } });
-    assert.ok(
-      out.includes(`opencode-go(${expected}) 5h=under week=under`),
-      out,
-    );
-  }
+test("Go window uses its provider name without provenance annotations", () => {
+  const out = routeOut({ usage: { opencodeGo: {} } });
+  assert.match(out, /opencode-go 5h=under week=under/);
+  assert.doesNotMatch(out, /opencode-go\(/);
 });

@@ -75,7 +75,7 @@ Claude 内で迷ったら sonnet。sonnet の結果が明らかに力不足だ�
   2. `delegation offload --exposure <private-ok|external-ok> --model <model> --brief-file <brief の絶対パス>` を shell tool で起動する。`private-ok` は入口が認める OpenCode Go のモデルだけに渡せる。route が勧めた値をそのまま使う。作業ツリーを指すときは `--dir <絶対パス>`、plan を渡すときは `--plan <絶対パス>` を足す。Sarashina の model は `sarashina/sarashina3.2-mini-thinking` である。`--dir` を省くと cwd が起動ディレクトリになる。起動ディレクトリは git の作業ツリーの最上位でなければならない。書き込ませるときだけ `--write` を付ける
   3. 入口が起動を拒否すると、終了コード 1 で理由が stderr に出る。opencode の設定と保存済み認証を確かめた記録（`verified.json`）がまだ無いうちは、どの委譲も拒否される。許可外 provider の保存済み認証で止まった場合も検査を緩めず、認証を勝手に消さず、理由と復旧に必要な判断を利用者へ返す
   4. `--write` を付けた委譲が終わると、変わったファイルのパスが stderr に出る。メインループが差分を全部読んでから、テストや hook を起動する
-  - OpenCode Go は、route の推奨か試す候補として出たら使う。自分のリポジトリで、顧客の作業でないと確かめたら、route に `--exposure private-ok` を渡して引く。確かめる例は、origin の持ち主が自分であることと、brief に顧客名や契約の情報が無いことである。model は route と入口が認める値を使う（実装・調査では `opencode-go/glm-5.3-flash`、`opencode-go/deepseek-v4.1-flash`）。Go の使用量は公式 API を優先し、取得できない場合にこの端末の opencode の記録から推定する。ローカル推定は他の端末と Console 側の使用を含まない。
+  - OpenCode Go は、route の推奨か試す候補として出たら使う。自分のリポジトリで、顧客の作業でないと確かめたら、route に `--exposure private-ok` を渡して引く。確かめる例は、origin の持ち主が自分であることと、brief に顧客名や契約の情報が無いことである。model は route と入口が認める値を使う（実装・調査では `opencode-go/glm-5.3-flash`、`opencode-go/deepseek-v4.1-flash`）。Go の使用量は公式 API から取得する。
   - Sarashina は、route の推奨か試す候補に出たときだけ使う。出るのは規模 S の委譲で、route を起動した場所のリポジトリが github.com の公開リポジトリのときに限る。鍵は `opencode auth login` で保存しておく（opencode.db に入る）。環境変数の `SARASHINA_API_KEY` は読まれない。brief に入れてよいのは、push 済みの tracked ファイルと公開の情報だけである。`.tmp/`、`.env`、未 commit の差分、他のリポジトリと会話の非公開の内容は入れない。入力は学習に使われうる。route が判定するのは起動した場所のリポジトリだけなので、brief の中身はメインループが絞る
 
 #### 外部へ送ってよいかの判断
