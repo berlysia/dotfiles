@@ -1,4 +1,6 @@
-# ADR-0046: 済んだ作業の範囲を hook だけが書く台帳に置き、merge はラッパーが条件を確かめて行う
+# ADR-0046: 済んだ作業の範囲を利用者の回答から台帳に記録し、merge はラッパーが条件を確かめて行う
+
+作業の完了範囲は、検証した利用者の回答だけを共有の台帳へ記録する。Claude と Codex で回答の取得方法を分け、エージェントの自己申告を merge の根拠にしない。
 
 ## Status
 
@@ -19,12 +21,14 @@ Claude Code の Bash ツールの説明文には `Commit or push only when the u
 
 既存の Document Workflow の承認は、同じ脅威にすでに対処している。`tool_response` だけを読む、`answers` を先に埋めた質問を拒否する、台帳への Write/Edit を guard が拒否する、の 3 つである。
 
+Codex の回答は AskUserQuestion の hook を通らず、利用者が範囲を答えても台帳に記録できなかった。Codex でも、実際の利用者発言とエージェントの自己申告を区別する記録方法が必要になった。
+
 ## Decision
 
 - **D1 台帳**: 範囲の記録は `~/.claude/state/delivery-policy/ledger.jsonl` の 1 か所に置き、CONTEXT.md の Delivery policy 区分は廃止する。1 行は `{v:1, repo, scope, at}` で、repo ごとに最後の有効な行が効く。順序は追記の順だけで決め、`at` は表示にだけ使う。無効な行が 1 行でもあれば merge は止まる。範囲を狭めた記録が壊れていたときに、古い `merge` が生き返らないようにするためである。無効な行は利用者が手で消す。出力に出す行番号は、エディタで見える物理行とする。
-- **D2 記録するのは hook だけ**: 質問は lib が repo 名から決まった形で作る。PostToolUse(AskUserQuestion) の hook が `tool_response` を、自分で作り直した質問と比べ、一致したときだけ追記する。subagent、afk の時間切れ、自由記述、notes 付きの回答は記録しない。
-- **D3 書き込みの拒否**: guard と permissions の deny で、台帳の dir、配布先の hooks、ラッパー、`settings.json` への Write/Edit を拒否する。ラッパーの bun と CLI が読む設定と依存（global の bunfig、mise の設定と配置先、`node_modules`、`package.json`、`tsconfig.json`）も拒否する。Bash は、台帳の dir かラッパーのパスを含むコマンドを、`~/.local/bin/delivery-policy show|ask|merge <PR>` と完全に一致する形でなければ拒否する。
-- **D4 ラッパーの起動環境**: allow rule は classifier を飛ばすので、ラッパーは呼び出し元の cwd・env・PATH を使わない。shebang は `/bin/bash` で、最初に PATH を固定する。home は passwd から取り、`~/.claude/hooks` に `cd` してから `env -i` で bun を起動する。bun の `os.userInfo().homedir` は `HOME` を読むので、CLI・recorder・guard も passwd（linux は `getent`、darwin は `dscl`）から home を取る。
+- **D2 利用者の回答だけを記録する**: Claude では、PostToolUse(AskUserQuestion) の hook が `tool_response` を自分で作り直した質問と比べ、一致したときだけ追記する。subagent、afk の時間切れ、自由記述、notes 付きの回答は記録しない。Codex では、質問の repo・親セッション・発行時刻・識別値・台帳の状態を保存し、その後の実ユーザー発言を実セッションの記録から確認する。指定した repo・範囲・識別値の完全な1行が一致した場合だけ、`sync` が一度追記する。依頼は repo と親セッションの組で管理し、再発行は同じ組だけを失効させる。台帳が変わった依頼と消費済みの回答は再適用しない。Claude の hook と Codex の CLI は、依頼の発行・消費・追記を排他する。
+- **D3 書き込みの拒否**: guard と permissions の deny で、台帳の dir、配布先の hooks、ラッパー、`settings.json` への Write/Edit を拒否する。ラッパーの bun と CLI が読む設定と依存（global の bunfig、mise の設定と配置先、`node_modules`、`package.json`、`tsconfig.json`）も拒否する。Bash は、台帳の dir かラッパーのパスを含むコマンドを、許可した単独の show・ask・sync・land・merge・wait の形でなければ拒否する。
+- **D4 ラッパーの起動環境**: allow rule は classifier を飛ばすので、ラッパーは実行時の cwd と PATH を固定し、環境変数を許可リストで渡す。shebang は `/bin/bash` で、最初に PATH を固定する。home は passwd から取り、`~/.claude/hooks` に `cd` してから `env -i` で bun を起動する。Codex のセッション識別値だけを引き継ぎ、passwd home 配下の実記録と照合する。呼び出し元の HOME や CODEX_HOME で証跡の場所を替えない。bun の `os.userInfo().homedir` は `HOME` を読むので、CLI・recorder・guard も passwd（linux は `getent`、darwin は `dscl`）から home を取る。
 - **D5 merge の条件**: 次がすべてそろったときだけ、`gh pr merge <N> -R <repo> --merge --match-head-commit <sha>` を実行する。
   - 台帳でその repo が `merge`
   - 実行者が repo の owner（個人アカウント）で、PR の author も実行者
@@ -36,7 +40,7 @@ Claude Code の Bash ツールの説明文には `Commit or push only when the u
   判定は 10 行の表で順序を決め、失敗は待つより先に判定する。
 
 - **D6 待ち方**: 1 回の呼び出しは開始から 100 秒で打ち切り、gh の各呼び出しの timeout は 10 秒と残り時間の短い方にする。Bash ツールの既定のタイムアウトが 2 分で、打ち切られると終了コードも理由も出ないためである。(repo, PR, head sha) ごとに最初に待った時刻を記録し、20 分以上たったら止める。待つ間に head の sha が変わったら止める。
-- **D7 保護パス**: guard と delivery-policy の実行、またはその登録に入るファイルに触れる PR は、merge せず人間に戻す。対象は `.github/`、delivery-policy の lib・hook・CLI・ラッパー、guard と run-guard、settings と permissions の断片と統合の script、hook の依存、hook を配る経路（`.chezmoiscripts/`、`.chezmoiignore`、`.chezmoitemplates/`、`.chezmoiexternal*`、`mods/`）である。guard・recorder・CLI から import でたどれるファイル 28 件（入口を含む）も入れ、閉包がすべて定数に入っていることを unit test で確かめる。
+- **D7 保護パス**: guard と delivery-policy の実行、またはその登録に入るファイルに触れる PR は、merge せず人間に戻す。対象は `.github/`、delivery-policy の lib・hook・CLI・ラッパー、guard と run-guard、settings と permissions の断片と統合の script、hook の依存、hook を配置する設定とスクリプト（`.chezmoiscripts/`、`.chezmoiignore`、`.chezmoitemplates/`、`.chezmoiexternal*`、`mods/`）である。guard・recorder・CLI から import でたどれる証跡の読み取り処理などの依存も含める。
 
 ## 却下した代替案
 
@@ -45,6 +49,7 @@ Claude Code の Bash ツールの説明文には `Commit or push only when the u
 - **`merge` だけを台帳に置き、`commit` / `pr` は CONTEXT.md に残す**: 範囲の読み方が 2 段になり、食い違ったときの優先順を決める規則が増える。
 - **PR ごとの承認**: 強いが、merge のたびに質問が出る。利用者は repo ごとの永続の許可を選んだ。
 - **`--admin` / `--auto`**: 前者は保護を回避し、後者は無人の merge を予約する。
+- **任意の範囲を書ける record コマンド**: 回答の出所を確認できず、エージェントの自己申告を台帳にできてしまう。
 
 ## Consequences
 
@@ -56,11 +61,17 @@ Claude Code の Bash ツールの説明文には `Commit or push only when the u
   - 必須の check が実行するテストや script は、保護パスの外なら PR 自身が書き換えられる。
 - 台帳のパスかラッパーのパスを文字列に含む Bash は、`git commit -m` の本文であっても guard に拒否される。commit の本文にはこれらのパスを書かない。
 - 台帳は手元の machine にあるので、別の環境では未記録になり、環境ごとに 1 回聞かれる。
+- Codex の実セッションを読めない場合と、sandbox が状態への書き込みを拒否した場合は記録しない。任意の CODEX_HOME の利用や書き込み範囲の拡大は扱わない。操作と復旧は delivery-policy スキルで案内する。
+- 記録処理が異常終了してロックが残った場合は、自動で奪わず記録を止める。競合した処理を古いものと誤認しないためであり、稼働中の処理が無いと確認してから利用者が復旧する。
 - 台帳の `v` を上げるときは、新しい版を読める CLI を先に配り、書く hook を後に配る。古い CLI は未知の `v` を無効な行として扱い、merge を止める。
 - 他の project の `.tmp/docs/CONTEXT.md` に PR #367 の `## Delivery policy` が残っていても、読まれない。
 - delivery-policy 自身を変える PR は保護パスに当たるので、このラッパーでは merge できない。人間か従来の `gh pr merge` で merge する。
 
 ## Amendments
+
+### 2026-11-05: Codex の実ユーザー発言を回答として記録する
+
+Claude 専用の質問 hook では Codex の回答を記録できないため、検証済みの実セッションから記録する方法を追加した。
 
 ### 2026-10-25: Bot が付けた commit status を必須の context として数える
 

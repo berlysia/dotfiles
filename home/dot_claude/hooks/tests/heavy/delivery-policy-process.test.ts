@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -30,6 +31,14 @@ const RECORDER = join(
   "delivery-policy-recorder.ts",
 );
 const CLI = join(HOOKS_DIR, "cli", "delivery-policy.ts");
+const WRAPPER = join(
+  HOOKS_DIR,
+  "..",
+  "..",
+  "dot_local",
+  "bin",
+  "executable_delivery-policy",
+);
 const roots: string[] = [];
 
 function freshDir(prefix: string): string {
@@ -49,6 +58,131 @@ const VIEW = JSON.stringify({
   defaultBranchRef: { name: "main" },
   url: "https://github.com/berlysia/dotfiles",
 });
+
+describe("delivery-policy wrapper's clean environment", () => {
+  it("passes only the Codex selector through env -i and keeps Claude's absence distinct", () => {
+    const home = freshDir("dp-wrapper-home-");
+    const repo = freshDir("dp-wrapper-repo-");
+    mkdirSync(join(home, ".claude", "hooks"), { recursive: true });
+    const shims = join(home, ".local", "share", "mise", "shims");
+    mkdirSync(shims, { recursive: true });
+    writeFileSync(
+      join(shims, "bun"),
+      '#!/bin/bash\nprintf "thread=%s\\nhome=%s\\ncodex_home=%s\\ncwd=%s\\n" "$(printenv CODEX_THREAD_ID || printf unset)" "$HOME" "$(printenv CODEX_HOME || printf unset)" "$PWD"\n',
+      { mode: 0o755 },
+    );
+    const source = readFileSync(WRAPPER, "utf8");
+    const start = source.indexOf('original_cwd="$PWD"');
+    assert.ok(start > 0);
+    // The passwd lookup is covered separately. Run the actual execution suffix
+    // with a fixture home so no installed code or real policy state is touched.
+    const script = `set -euo pipefail\nPATH=/usr/bin:/bin\npolicy_home='${home}'\n${source.slice(start)}`;
+    for (const thread of [
+      undefined,
+      "01a1a56b-fc9e-77d3-86c3-51453de75951",
+      "",
+    ]) {
+      const r = spawnSync("/bin/bash", ["-c", script, "wrapper", "ask"], {
+        cwd: repo,
+        env: {
+          HOME: "/untrusted-home",
+          CODEX_HOME: "/untrusted-codex",
+          ...(thread === undefined ? {} : { CODEX_THREAD_ID: thread }),
+        },
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(
+        r.stdout,
+        `thread=${thread ?? "unset"}\nhome=${home}\ncodex_home=unset\ncwd=${join(home, ".claude", "hooks")}\n`,
+      );
+    }
+  });
+});
+
+const CODEX_ENTRY = `
+const { runCliMain } = await import(${JSON.stringify(CLI)});
+process.exitCode = await runCliMain(
+  ["--cwd", process.env.DP_REPO, process.env.DP_COMMAND],
+  { home: process.env.DP_HOME },
+);
+`;
+
+describe(
+  "delivery-policy Codex entry",
+  { skip: !hasBun && "bun is not on PATH" },
+  () => {
+    it("resolves the verified parent under the fixed home, records once and shows the scope", () => {
+      const home = freshDir("dp-codex-home-");
+      const repo = freshDir("dp-codex-repo-");
+      const bin = freshDir("dp-codex-bin-");
+      const id = "01a1a56b-fc9e-77d3-86c3-51453de75951";
+      const dir = join(home, ".codex", "sessions", "2026", "11", "05");
+      mkdirSync(dir, { recursive: true });
+      const rollout = join(dir, `rollout-test-${id}.jsonl`);
+      const header = JSON.stringify({
+        timestamp: new Date().toISOString(),
+        type: "session_meta",
+        payload: { id, cwd: repo, source: "cli" },
+      });
+      writeFileSync(rollout, `${header}\n`);
+      writeFileSync(
+        join(bin, "gh"),
+        `#!/bin/bash\nprintf '%s\\n' '${VIEW}'\n`,
+        { mode: 0o755 },
+      );
+      const run = (command: string, selectedId = id) =>
+        spawnSync("bun", ["-e", CODEX_ENTRY], {
+          cwd: HOOKS_DIR,
+          env: {
+            PATH: `${bin}:${process.env.PATH ?? ""}`,
+            HOME: "/untrusted-home",
+            CODEX_HOME: "/untrusted-codex",
+            CODEX_THREAD_ID: selectedId,
+            DP_HOME: home,
+            DP_REPO: repo,
+            DP_COMMAND: command,
+          },
+          encoding: "utf8",
+        });
+      const bad = run("ask", "invalid-session");
+      assert.equal(bad.status, 40, `${bad.stdout}${bad.stderr}`);
+      assert.match(bad.stderr, /Codex/);
+      assert.equal(existsSync(ledgerPath(home)), false);
+      const ask = run("ask");
+      assert.equal(ask.status, 0, `${ask.stdout}${ask.stderr}`);
+      const request = JSON.parse(ask.stdout) as { nonce: string };
+      const pending = run("sync");
+      assert.equal(pending.status, 20, `${pending.stdout}${pending.stderr}`);
+      writeFileSync(
+        rollout,
+        `${header}\n${JSON.stringify({
+          timestamp: new Date().toISOString(),
+          type: "response_item",
+          payload: {
+            id: "codex-user-answer",
+            type: "message",
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: `delivery-policy berlysia/dotfiles pr ${request.nonce}`,
+              },
+            ],
+          },
+        })}\n`,
+      );
+      const synced = run("sync");
+      assert.equal(synced.status, 0, `${synced.stdout}${synced.stderr}`);
+      const before = readFileSync(ledgerPath(home), "utf8");
+      assert.equal(run("sync").status, 0);
+      assert.equal(readFileSync(ledgerPath(home), "utf8"), before);
+      const shown = run("show");
+      assert.equal(shown.status, 0, shown.stderr);
+      assert.match(shown.stdout, /scope: pr/);
+    });
+  },
+);
 
 // The real entry builds its deps from the passwd home and the real gh. This
 // small entry runs the same hook through cc-hooks-ts's runHook with a temp
