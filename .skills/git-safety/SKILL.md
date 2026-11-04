@@ -49,10 +49,18 @@ read-before: ["Bash(git-worktree-create)", "Bash(git worktree add)"]
 - Use separate worktrees for concurrent sessions, since switching branches moves shared HEAD. Confirm cwd, git-dir and common-dir; give delegates an explicit cwd.
 - Prepare dependencies before completion checks, keeping the lockfile fixed. In a VM, confirm dependency isolation succeeded before installing, to avoid changing host dependencies.
 
-- **Path**: Always place worktrees at `<repo-root>/.git/worktree/<branch-name>` (singular `worktree`, inside `.git/` so no gitignore entry is needed)
+- **Path**: The CLI and Claude WorktreeCreate hook create worktrees at `~/worktrees/<repo>/<branch-name>`. Use their shared location rule; do not move worktrees merely to obtain sandbox write access. A different repository nested in the current checkout can inherit its lint configuration, and `.git/` paths can be excluded by development servers.
 - **Tools**: Use `git-worktree-create` / `git-worktree-cleanup` (`~/.local/bin/`). Do **not** invoke `git worktree add` directly
-- **Claude Code's own worktrees** (`claude --worktree`, subagent `isolation: "worktree"`, `claude remote-control --spawn worktree`): the `WorktreeCreate` hook creates them at `<repo>/.git/worktree/worktree-<name>` on branch `worktree-<name>`, and the `WorktreeRemove` / `SubagentStop` hooks remove them when they hold no new work. They are not created under `.claude/worktrees/`. A worktree with commits or uncommitted changes is kept, and so is its branch; remove it with `git-worktree-cleanup` or `git worktree remove` + `git branch -D` once its work is merged
+- **Claude Code's own worktrees** (`claude --worktree`, subagent `isolation: "worktree"`, `claude remote-control --spawn worktree`): the `WorktreeCreate` hook creates them at `~/worktrees/<repo>/worktree-<name>` on branch `worktree-<name>`, and the `WorktreeRemove` / `SubagentStop` hooks remove them when they hold no new work. They are not created under `.claude/worktrees/`. A worktree with commits or uncommitted changes is kept, and so is its branch; remove it with `git-worktree-cleanup` or `git worktree remove` + `git branch -D` once its work is merged
 - **Restarting Remote Control for a folder listed in `~/.config/claude-rc/projects`**: tell the user to run `claude-rc-sync restart <name>`. Never suggest `claude remote-control --continue` there, least of all from one of its worktrees: it registers a single-session (capacity 1) server on the same environment, and the app then shows the folder as full until that session is archived
+
+## Codex から worktree を扱う
+
+- 作成前に現在の書き込み許可を確認する。`git-worktree-create` が成功しても、その場所を現在の Codex が編集できるとは限らない。
+- `git worktree list --porcelain` の登録先と `realpath` を照合し、対象の絶対パスを使う。通常は `codex -C <対象worktree>` で起動する。本体 checkout を作業ルートにする場合の対象限定の追加指定は `docs/commands/git-worktree-create.md` に従う。この節は Codex の主セッションの起動手順であり、Claude からの委譲の許可規則は変更しない。
+- `~/worktrees` 全体や repo の親ディレクトリを常設の writable_roots に追加しない。必要な worktree だけを指定する。
+- 起動時の指定は既存セッションに後付けされない。途中で作った worktree が許可外なら、対象への必要な操作だけ昇格するか、その worktree を指定した新しい Codex を起動する。書き込み許可を得るための移設を既定の対処にしない。
+- ファイルの編集可否と Git 管理領域への書き込み可否は別に確認する。起動時の対象指定だけで commit まで可能になったと推測しない。
 
 ## 届く経路
 

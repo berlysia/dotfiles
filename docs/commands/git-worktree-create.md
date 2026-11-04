@@ -4,7 +4,27 @@ Create a new git worktree in `~/worktrees/<repo>/`
 
 ## 概要
 
-`git-worktree-create` は、gitリポジトリ内で複数のブランチを同時に作業できるworktreeを簡単に作成するコマンドです。worktreeは`.git/worktree/<branch-name>`ディレクトリに作成され、一貫した場所に配置されます。
+`git-worktree-create` は、gitリポジトリ内で複数のブランチを同時に作業できるworktreeを簡単に作成するコマンドです。worktree は `~/worktrees/<repo>/<branch-name>` に作成されます。
+
+## Codex で作業するとき
+
+作成と、その Codex セッションからの編集可否は別です。
+登録済み worktree の絶対パスを `git worktree list --porcelain` と `realpath` で確認し、通常は次の形で起動します。
+
+```bash
+codex -C <対象worktreeの絶対パス>
+```
+
+本体 checkout を作業ルートにする必要がある場合は、対象だけを追加します。
+
+```bash
+codex -C <本体checkoutの絶対パス> --add-dir <対象worktreeの絶対パス>
+```
+
+この指定は新しく起動するセッションに適用されます。
+すでに動いているセッションで許可外なら、必要な操作だけ昇格するか、対象を指定した新しいセッションを起動します。
+`~/worktrees` 全体への常設許可や、別 repo の内側への移設で対処しません。
+Git の管理領域への書き込み許可は別に確認します。
 
 ## 使用方法
 
@@ -37,7 +57,7 @@ git-worktree-create --help
 - 3 つ目以降の位置引数は、`Too many arguments` で終了コード 1 になる。以前は黙って捨てていた。
 - 2 つ目の位置にある `help` は `<base>` として扱う。以前は help を出して終了コード 0 で終わった。先頭の `help` と `--help`、`-h` は今までどおり help である。
 - `<base>` を渡して作った新しいブランチには upstream が付かない。`git worktree add` に解決した SHA を渡すためである。最初の push には `git push -u` か `push.autoSetupRemote` が要る。`<base>` を渡さなければ、upstream の扱いは変わらない。
-- 検査はどれも `.git/worktree` を作る前に行う。ブランチ名が ref として不正（`a/../x`、`@{-1}`、`HEAD` など）なら、`Not a valid branch name` で終了コード 1 になる。`<base>` をコミットに解決できないときも、`Not a commit` で終了コード 1 になる。
+- 検査はどれも worktree の保存先を作る前に行う。ブランチ名が ref として不正（`a/../x`、`@{-1}`、`HEAD` など）なら、`Not a valid branch name` で終了コード 1 になる。`<base>` をコミットに解決できないときも、`Not a commit` で終了コード 1 になる。
 
 ### fetch と既定の起点
 
