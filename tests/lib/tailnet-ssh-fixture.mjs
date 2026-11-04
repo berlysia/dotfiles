@@ -19,6 +19,26 @@ import {
   localKeyPath,
 } from "../../home/dot_local/bin/executable_tailnet-ssh.mts";
 
+export function legacyInventoryItem(inventory) {
+  return {
+    id: "inventory-item-id",
+    title: "Tailnet SSH inventory",
+    category: "SECURE_NOTE",
+    vault: { id: "vault-id", name: inventory.vault },
+    tags: ["tailnet-ssh"],
+    sections: [],
+    fields: [
+      {
+        id: "notesPlain",
+        type: "STRING",
+        label: "notesPlain",
+        value: JSON.stringify(inventory),
+        purpose: "NOTES",
+      },
+    ],
+  };
+}
+
 // Fixtures shared by tests/tailnet-ssh.test.mjs and tests/heavy/tailnet-ssh.test.mjs.
 // The key store is a factory: each test file creates its own and removes it in
 // its own after(), so the two files share no module state.
@@ -27,13 +47,14 @@ export function createTailnetFixture() {
     mkdtempSync(join(tmpdir(), "tailnet-ssh-test-keys-")),
   );
   const testKeys = new Map();
-  function key(number) {
+  function key(number, algorithm = "ed25519") {
+    if (algorithm !== "ed25519") number = `${number}-${algorithm}`;
     if (!testKeys.has(number)) {
       const file = join(keyDirectory, `test-${number}`);
       execFileSync("ssh-keygen", [
         "-q",
         "-t",
-        "ed25519",
+        algorithm,
         "-N",
         "",
         "-C",
@@ -127,18 +148,18 @@ export function createTailnetFixture() {
       unavailable: new Set(),
       beforeUpload: undefined,
       beforeRead: undefined,
+      opItem: undefined,
     };
     model.run = (command, args, options) => {
       if (command === "op") {
-        assert.ok(args.includes("--format") && args.includes("json"));
-        const label = args[args.indexOf("--fields") + 1];
-        assert.ok(
-          label === "label=notesPlain",
-          "only the public-key inventory may be requested",
-        );
-        return JSON.stringify({
-          value: JSON.stringify(inventory),
-        });
+        assert.deepEqual(args, [
+          "item",
+          "get",
+          "Tailnet SSH inventory",
+          "--format",
+          "json",
+        ]);
+        return JSON.stringify(model.opItem ?? legacyInventoryItem(inventory));
       }
       assert.equal(command, "ssh");
       assert.ok(args.includes("StrictHostKeyChecking=yes"));

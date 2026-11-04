@@ -16,7 +16,7 @@ import {
   execFileSync,
   type ExecFileSyncOptionsWithStringEncoding,
 } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, ECDH } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -42,13 +42,21 @@ type RegisteredKey = KeyReference;
 interface Machine extends Host {
   platform: "darwin" | "linux";
   localHostname: string;
+  keyName: string;
   key: RegisteredKey;
   previousKeys: RegisteredKey[];
+}
+interface InventoryKey {
+  name: string;
+  key: RegisteredKey;
+  previousKeys: RegisteredKey[];
+  sourceOnly: boolean;
 }
 interface Inventory {
   version: 3;
   vault: string;
   machines: Machine[];
+  keys: InventoryKey[];
 }
 interface Snapshot {
   config: string;
@@ -103,6 +111,31 @@ function publicKey(value: unknown): string {
   return value;
 }
 
+function authorizedPublicKey(value: unknown): string {
+  if (typeof value === "string" && value.startsWith("ssh-ed25519 "))
+    return publicKey(value);
+  if (
+    typeof value !== "string" ||
+    !/^ecdsa-sha2-nistp256 [A-Za-z0-9+/]+={0,2}$/.test(value)
+  )
+    throw new Error(
+      "An Ed25519 or ECDSA P-256 public key without a comment is required",
+    );
+  const blob = Buffer.from(value.slice(value.indexOf(" ") + 1), "base64");
+  if (
+    blob.length !== 104 ||
+    blob.readUInt32BE(0) !== 19 ||
+    blob.subarray(4, 23).toString() !== "ecdsa-sha2-nistp256" ||
+    blob.readUInt32BE(23) !== 8 ||
+    blob.subarray(27, 35).toString() !== "nistp256" ||
+    blob.readUInt32BE(35) !== 65 ||
+    blob[39] !== 4
+  )
+    throw new Error("Invalid ECDSA P-256 public key");
+  ECDH.convertKey(blob.subarray(39), "prime256v1");
+  return value;
+}
+
 function token(
   value: unknown,
   label: string,
@@ -125,7 +158,9 @@ export function validateSettings(value: unknown): Settings {
   if (identityMode !== "local" && identityMode !== "legacy-agent")
     throw new Error("Invalid identity mode");
   const clientPublicKey = publicKey(input.clientPublicKey);
-  const authorizedKeys = [...new Set(input.authorizedKeys.map(publicKey))];
+  const authorizedKeys = [
+    ...new Set(input.authorizedKeys.map(authorizedPublicKey)),
+  ];
   const names = new Set<string>();
   const hosts = input.hosts.map((value) => {
     const host = record(value);
@@ -316,8 +351,8 @@ function hash(value: string): string {
 }
 
 export function fingerprint(value: unknown): string {
-  const key = publicKey(value);
-  const blob = Buffer.from(key.slice("ssh-ed25519 ".length), "base64");
+  const key = authorizedPublicKey(value);
+  const blob = Buffer.from(key.slice(key.indexOf(" ") + 1), "base64");
   return `SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/, "")}`;
 }
 
@@ -394,44 +429,173 @@ function shellQuote(value: string) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function read1PasswordField(
-  run: CommandRunner,
-  item: string,
-  label: string,
-  vault?: string,
-): string {
-  const args = [
-    "item",
-    "get",
-    item,
-    "--fields",
-    `label=${label}`,
-    "--format",
-    "json",
-  ];
-  if (vault) args.push("--vault", vault);
-  const result: unknown = JSON.parse(run("op", args, { encoding: "utf8" }));
-  const field = isArray(result)
-    ? result.find((entry) => {
-        const field = record(entry);
-        return field.label === label || field.id === label;
-      })
-    : result;
-  const value =
-    typeof field === "string"
-      ? field
-      : field === undefined
-        ? undefined
-        : record(field).value;
-  if (typeof value !== "string" || !value.trim())
-    throw new Error(`1Password field is empty or invalid: ${label}`);
-  return value;
+interface InventoryKeyInput {
+  name: unknown;
+  publicKey: unknown;
+  keyFingerprint: unknown;
+  previousKeys: unknown;
+}
+interface InventoryHostInput {
+  name: unknown;
+  hostname: unknown;
+  user: unknown;
+  platform: unknown;
+  localHostname: unknown;
+  keyName: unknown;
+}
+type InventoryFieldMap = Map<string, string>;
+
+function buildInventory(
+  vaultValue: unknown,
+  hostValues: unknown[],
+  keyValues: unknown[],
+): Inventory {
+  const vault = token(vaultValue, "vault");
+  if (hostValues.length === 0)
+    throw new Error("The private inventory must contain hosts");
+  if (keyValues.length === 0)
+    throw new Error("The private inventory must contain keys");
+
+  const registered = new Set<string>();
+  const keyNames = new Set<string>();
+  const inventoryKeys: InventoryKey[] = keyValues.map((value) => {
+    const input = record(value);
+    const allowed = new Set([
+      "name",
+      "publicKey",
+      "keyFingerprint",
+      "previousKeys",
+    ]);
+    if (Object.keys(input).some((field) => !allowed.has(field)))
+      throw new Error("Key registrations must contain public information only");
+    const name = token(input.name, "key name");
+    if (keyNames.has(name)) throw new Error(`Duplicate key name: ${name}`);
+    keyNames.add(name);
+    const readKey = (value: unknown, previous = false): RegisteredKey => {
+      const entry = record(value);
+      const entryFields = new Set([
+        "publicKey",
+        "keyFingerprint",
+        ...(previous ? ["legacyAgent"] : []),
+      ]);
+      if (Object.keys(entry).some((field) => !entryFields.has(field)))
+        throw new Error(
+          "Key registrations must contain public information only",
+        );
+      const keyFingerprint = token(
+        entry.keyFingerprint,
+        "key fingerprint",
+        /^SHA256:[A-Za-z0-9+/]{43}$/,
+      );
+      const key = authorizedPublicKey(entry.publicKey);
+      if (fingerprint(key) !== keyFingerprint)
+        throw new Error("Registered public key fingerprint mismatch");
+      if (registered.has(keyFingerprint))
+        throw new Error(
+          `A key is registered more than once: ${keyFingerprint}`,
+        );
+      if (
+        entry.legacyAgent !== undefined &&
+        (!previous || entry.legacyAgent !== true)
+      )
+        throw new Error(
+          "Legacy agents are only permitted for explicitly registered previous keys during migration",
+        );
+      registered.add(keyFingerprint);
+      return {
+        publicKey: key,
+        keyFingerprint,
+        ...(entry.legacyAgent === true ? { legacyAgent: true } : {}),
+      };
+    };
+    const key = readKey({
+      publicKey: input.publicKey,
+      keyFingerprint: input.keyFingerprint,
+    });
+    if (!isArray(input.previousKeys))
+      throw new Error(`previousKeys must be an array: ${name}`);
+    const previousKeys = input.previousKeys.map((entry) =>
+      readKey(entry, true),
+    );
+    return { name, key, previousKeys, sourceOnly: false };
+  });
+
+  const keysByName = new Map(inventoryKeys.map((entry) => [entry.name, entry]));
+  const hostNames = new Set<string>();
+  const destinations = new Set<string>();
+  const identities = new Set<string>();
+  const references = new Set<string>();
+  const machines = hostValues.map((value): Machine => {
+    const input = record(value);
+    const allowed = new Set([
+      "name",
+      "hostname",
+      "user",
+      "platform",
+      "localHostname",
+      "keyName",
+    ]);
+    if (Object.keys(input).some((field) => !allowed.has(field)))
+      throw new Error(
+        "Host registrations must contain public information only",
+      );
+    const name = token(input.name, "machine name");
+    const address = token(
+      input.hostname,
+      "hostname",
+      /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/,
+    );
+    const user = token(input.user, "login user");
+    const platform = input.platform;
+    if (platform !== "darwin" && platform !== "linux")
+      throw new Error(`Unsupported platform: ${name}`);
+    const localHostname = token(input.localHostname, "local hostname");
+    const keyName = token(input.keyName, "key name");
+    const identity = `${platform}/${normalizeHostname(localHostname)}`;
+    const destination = `${user}@${address.toLowerCase()}`;
+    if (
+      hostNames.has(name) ||
+      destinations.has(destination) ||
+      identities.has(identity)
+    )
+      throw new Error(`Duplicate machine registration: ${name}`);
+    hostNames.add(name);
+    destinations.add(destination);
+    identities.add(identity);
+    const key = keysByName.get(keyName);
+    if (!key) throw new Error(`Unknown keyName: ${keyName}`);
+    // Managed hosts generate and rotate their own Ed25519 identities.
+    publicKey(key.key.publicKey);
+    for (const previous of key.previousKeys) publicKey(previous.publicKey);
+    if (references.has(keyName))
+      throw new Error(`A key may be referenced by only one host: ${keyName}`);
+    references.add(keyName);
+    return {
+      name,
+      hostname: address,
+      user,
+      platform,
+      localHostname,
+      keyName,
+      key: key.key,
+      previousKeys: key.previousKeys,
+    };
+  });
+  for (const entry of inventoryKeys) {
+    entry.sourceOnly = !references.has(entry.name);
+    if (
+      entry.sourceOnly &&
+      entry.previousKeys.some((key) => key.legacyAgent === true)
+    )
+      throw new Error(
+        `Source-only keys cannot use legacy agents: ${entry.name}`,
+      );
+  }
+  return { version: 3, vault, machines, keys: inventoryKeys };
 }
 
-function loadInventory(run: CommandRunner): Inventory {
-  const input = record(
-    JSON.parse(read1PasswordField(run, "Tailnet SSH inventory", "notesPlain")),
-  );
+function legacyInventory(value: unknown): Inventory {
+  const input = record(value);
   if (
     Object.keys(input).some(
       (field) => !["version", "vault", "machines"].includes(field),
@@ -442,51 +606,14 @@ function loadInventory(run: CommandRunner): Inventory {
     throw new Error(
       "Inventory version 3 with public keys and pinned fingerprints is required",
     );
-  const vault = token(input.vault, "vault");
-  if (!isArray(input.machines) || !input.machines.length)
+  if (!isArray(input.machines) || input.machines.length === 0)
     throw new Error("The private inventory must contain machines");
-  const registered = new Set<string>();
-  const readKey = (
-    input: Record<string, unknown>,
-    previous = false,
-  ): RegisteredKey => {
-    const allowed = new Set([
-      "publicKey",
-      "keyFingerprint",
-      ...(previous ? ["legacyAgent"] : []),
-    ]);
-    if (previous && Object.keys(input).some((field) => !allowed.has(field)))
-      throw new Error("Previous keys must contain public information only");
-    const keyFingerprint = token(
-      input.keyFingerprint,
-      "key fingerprint",
-      /^SHA256:[A-Za-z0-9+/]{43}$/,
-    );
-    const key = publicKey(input.publicKey);
-    if (fingerprint(key) !== keyFingerprint)
-      throw new Error("Registered public key fingerprint mismatch");
-    if (registered.has(keyFingerprint))
-      throw new Error(`A key is registered more than once: ${keyFingerprint}`);
-    if (
-      input.legacyAgent !== undefined &&
-      (!previous || input.legacyAgent !== true)
-    )
-      throw new Error(
-        "Legacy agents are only permitted for explicitly registered previous keys during migration",
-      );
-    registered.add(keyFingerprint);
-    return {
-      publicKey: key,
-      keyFingerprint,
-      ...(input.legacyAgent === true ? { legacyAgent: true } : {}),
-    };
-  };
-  const names = new Set<string>();
-  const destinations = new Set<string>();
-  const identities = new Set<string>();
-  const machines = input.machines.map((value): Machine => {
+  const hosts: InventoryHostInput[] = [];
+  const keys: InventoryKeyInput[] = [];
+  const machineNames = new Set<string>();
+  for (const value of input.machines) {
     const machine = record(value);
-    const fields = new Set([
+    const allowed = new Set([
       "name",
       "hostname",
       "user",
@@ -496,46 +623,333 @@ function loadInventory(run: CommandRunner): Inventory {
       "keyFingerprint",
       "previousKeys",
     ]);
-    if (Object.keys(machine).some((field) => !fields.has(field)))
+    if (Object.keys(machine).some((field) => !allowed.has(field)))
       throw new Error(
         "Machine registrations must contain public information only",
       );
     const name = token(machine.name, "machine name");
-    const address = token(
-      machine.hostname,
-      "hostname",
-      /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/,
-    );
-    const user = token(machine.user, "login user");
-    const platform = machine.platform;
-    if (platform !== "darwin" && platform !== "linux")
-      throw new Error(`Unsupported platform: ${name}`);
-    const localHostname = token(machine.localHostname, "local hostname");
-    const identity = `${platform}/${normalizeHostname(localHostname)}`;
-    const destination = `${user}@${address.toLowerCase()}`;
-    if (
-      names.has(name) ||
-      destinations.has(destination) ||
-      identities.has(identity)
-    )
+    if (machineNames.has(name))
       throw new Error(`Duplicate machine registration: ${name}`);
-    names.add(name);
-    destinations.add(destination);
-    identities.add(identity);
+    machineNames.add(name);
     const previous = machine.previousKeys ?? [];
     if (!isArray(previous))
       throw new Error(`previousKeys must be an array: ${name}`);
-    return {
+    hosts.push({
+      name: machine.name,
+      hostname: machine.hostname,
+      user: machine.user,
+      platform: machine.platform,
+      localHostname: machine.localHostname,
+      keyName: name,
+    });
+    keys.push({
       name,
-      hostname: address,
-      user,
-      platform,
-      localHostname,
-      key: readKey(machine),
-      previousKeys: previous.map((entry) => readKey(record(entry), true)),
-    };
+      publicKey: machine.publicKey,
+      keyFingerprint: machine.keyFingerprint,
+      previousKeys: previous,
+    });
+  }
+  return buildInventory(input.vault, hosts, keys);
+}
+
+function isNotesField(field: Record<string, unknown>): boolean {
+  if (field.section !== undefined && field.section !== null) return false;
+  return (
+    field.label === "notesPlain" ||
+    field.id === "notesPlain" ||
+    field.purpose === "NOTES"
+  );
+}
+
+function isNewInventoryItem(item: Record<string, unknown>): boolean {
+  const sections = item.sections;
+  if (sections !== undefined && !isArray(sections))
+    throw new Error("1Password item sections must be an array");
+  if (isArray(sections) && sections.length > 0) return true;
+  if (!isArray(item.fields)) return false;
+  return item.fields.some((value) => !isNotesField(record(value)));
+}
+
+function parseInventorySections(item: Record<string, unknown>): Inventory {
+  if (item.category !== undefined && item.category !== "SECURE_NOTE")
+    throw new Error("Tailnet SSH inventory must be a Secure Note");
+  if (!isArray(item.fields) || !isArray(item.sections))
+    throw new Error("Section inventory requires fields and sections");
+
+  const sections = new Map<string, string>();
+  for (const value of item.sections) {
+    const section = record(value);
+    if (typeof section.id !== "string" || !section.id)
+      throw new Error("Inventory sections require an id");
+    if (typeof section.label !== "string")
+      throw new Error("Inventory sections require a display label");
+    if (sections.has(section.id))
+      throw new Error(`Duplicate inventory section id: ${section.id}`);
+    sections.set(section.id, section.label);
+  }
+
+  const rootFields = new Map<string, string>();
+  const fieldsBySection = new Map<string, InventoryFieldMap>();
+  let notesCount = 0;
+  for (const value of item.fields) {
+    const field = record(value);
+    if (isNotesField(field)) {
+      notesCount++;
+      if (notesCount > 1) throw new Error("Duplicate notesPlain fields");
+      if (
+        field.type !== "STRING" ||
+        (field.value !== undefined && typeof field.value !== "string")
+      )
+        throw new Error("notesPlain must be a STRING field");
+      continue;
+    }
+    if (typeof field.label !== "string" || !field.label)
+      throw new Error("Inventory fields require a label");
+    if (
+      field.type !== "STRING" ||
+      (field.value !== undefined && typeof field.value !== "string")
+    )
+      throw new Error("Inventory fields must be STRING values");
+    const fieldValue = typeof field.value === "string" ? field.value : "";
+    if (field.section === undefined || field.section === null) {
+      if (field.label !== "version" && field.label !== "vault")
+        throw new Error(`Unknown inventory root field: ${field.label}`);
+      if (rootFields.has(field.label))
+        throw new Error(`Duplicate inventory root field: ${field.label}`);
+      rootFields.set(field.label, fieldValue);
+      continue;
+    }
+    const section = record(field.section);
+    if (typeof section.id !== "string" || !sections.has(section.id))
+      throw new Error("Unknown inventory section reference");
+    let sectionFields = fieldsBySection.get(section.id);
+    if (!sectionFields) {
+      sectionFields = new Map();
+      fieldsBySection.set(section.id, sectionFields);
+    }
+    if (sectionFields.has(field.label))
+      throw new Error(`Duplicate field in inventory section: ${field.label}`);
+    sectionFields.set(field.label, fieldValue);
+  }
+
+  if (rootFields.get("version") !== "4")
+    throw new Error("Section inventory version 4 is required");
+  if (!rootFields.has("vault"))
+    throw new Error("Section inventory requires a vault field");
+
+  const hosts: InventoryHostInput[] = [];
+  const keys: InventoryKeyInput[] = [];
+  for (const [id, label] of sections) {
+    const values = fieldsBySection.get(id);
+    if (!values || values.size === 0)
+      throw new Error(`Inventory section is empty: ${label}`);
+    const type = values.get("type");
+    if (type === "host") {
+      const allowed = new Set([
+        "type",
+        "name",
+        "hostname",
+        "user",
+        "platform",
+        "localHostname",
+        "keyName",
+      ]);
+      for (const field of values.keys()) {
+        if (!allowed.has(field))
+          throw new Error(`Unknown host inventory field: ${field}`);
+      }
+      hosts.push({
+        name: values.get("name"),
+        hostname: values.get("hostname"),
+        user: values.get("user"),
+        platform: values.get("platform"),
+        localHostname: values.get("localHostname"),
+        keyName: values.get("keyName"),
+      });
+      continue;
+    }
+    if (type !== "key")
+      throw new Error(`Inventory section type must be host or key: ${label}`);
+
+    const allowed = new Set(["type", "name", "publicKey", "keyFingerprint"]);
+    const previous = new Map<number, Map<string, string>>();
+    for (const field of values.keys()) {
+      if (allowed.has(field)) continue;
+      const match =
+        /^(previousPublicKey|previousKeyFingerprint|previousLegacyAgent)([1-9]\d*)$/.exec(
+          field,
+        );
+      const kind = match?.[1];
+      const suffix = match?.[2];
+      if (!kind || !suffix)
+        throw new Error(`Unknown key inventory field: ${field}`);
+      const number = Number(suffix);
+      let group = previous.get(number);
+      if (!group) {
+        group = new Map();
+        previous.set(number, group);
+      }
+      group.set(kind, values.get(field) ?? "");
+    }
+    const previousKeys: Record<string, unknown>[] = [];
+    const numbers = [...previous.keys()].sort((left, right) => left - right);
+    for (let index = 0; index < numbers.length; index++) {
+      const number = numbers[index];
+      if (number !== index + 1)
+        throw new Error("Previous key fields must be numbered consecutively");
+      const group = previous.get(number);
+      if (
+        !group?.has("previousPublicKey") ||
+        !group.has("previousKeyFingerprint")
+      )
+        throw new Error("Previous public keys and fingerprints must be paired");
+      const oldPublicKey = group.get("previousPublicKey");
+      const oldFingerprint = group.get("previousKeyFingerprint");
+      if (!oldPublicKey || !oldFingerprint)
+        throw new Error(
+          "Previous public keys and fingerprints must be non-empty",
+        );
+      const legacyAgent = group.get("previousLegacyAgent");
+      if (
+        legacyAgent !== undefined &&
+        legacyAgent !== "" &&
+        legacyAgent !== "true"
+      )
+        throw new Error("previousLegacyAgent must be empty or true");
+      previousKeys.push({
+        publicKey: oldPublicKey,
+        keyFingerprint: oldFingerprint,
+        ...(legacyAgent === "true" ? { legacyAgent: true } : {}),
+      });
+    }
+    keys.push({
+      name: values.get("name"),
+      publicKey: values.get("publicKey"),
+      keyFingerprint: values.get("keyFingerprint"),
+      previousKeys,
+    });
+  }
+  return buildInventory(rootFields.get("vault"), hosts, keys);
+}
+
+function notesPlainValue(item: Record<string, unknown>): string {
+  if (!isArray(item.fields)) throw new Error("1Password item requires fields");
+  const notes = item.fields.filter((value) => isNotesField(record(value)));
+  if (notes.length !== 1)
+    throw new Error("Legacy inventory requires exactly one notesPlain field");
+  const field = record(notes[0]);
+  if (field.type !== "STRING" || typeof field.value !== "string")
+    throw new Error("notesPlain must be a STRING field");
+  return field.value;
+}
+
+export function parseInventoryItem(value: unknown): Inventory {
+  const item = record(value);
+  if (isNewInventoryItem(item)) return parseInventorySections(item);
+  if (item.category !== undefined && item.category !== "SECURE_NOTE")
+    throw new Error("Tailnet SSH inventory must be a Secure Note");
+  return legacyInventory(JSON.parse(notesPlainValue(item)));
+}
+
+export function inventoryTemplate(value: unknown): Record<string, unknown> {
+  const item = record(value);
+  const inventory = parseInventoryItem(item);
+  if (isNewInventoryItem(item))
+    return JSON.parse(JSON.stringify(item)) as Record<string, unknown>;
+
+  if (!isArray(item.fields)) throw new Error("1Password item requires fields");
+  const fields: Record<string, unknown>[] = item.fields.map((value) => {
+    const field = record(value);
+    if (!isNotesField(field)) return { ...field };
+    const blank = { ...field };
+    delete blank.value;
+    return blank;
   });
-  return { version: 3, vault, machines };
+  const sections: Record<string, string>[] = [];
+  const makeSection = (
+    kind: "host" | "key",
+    name: string,
+    values: Record<string, string>,
+  ) => {
+    const id = `tailnet-${kind}-${createHash("sha256")
+      .update(`${kind}\0${name}`)
+      .digest("hex")
+      .slice(0, 20)}`;
+    const label = `${kind === "host" ? "Host" : "Key"} ${name}`;
+    sections.push({ id, label });
+    for (const [fieldLabel, fieldValue] of Object.entries(values)) {
+      fields.push({
+        id: `field-${createHash("sha256")
+          .update(`${id}\0${fieldLabel}`)
+          .digest("hex")
+          .slice(0, 20)}`,
+        type: "STRING",
+        label: fieldLabel,
+        value: fieldValue,
+        section: { id, label },
+      });
+    }
+  };
+  const rootField = (label: string, fieldValue: string) => {
+    fields.push({
+      id: `field-${createHash("sha256")
+        .update(`root\0${label}`)
+        .digest("hex")
+        .slice(0, 20)}`,
+      type: "STRING",
+      label,
+      value: fieldValue,
+    });
+  };
+  rootField("version", "4");
+  rootField("vault", inventory.vault);
+  for (const machine of inventory.machines) {
+    makeSection("host", machine.name, {
+      type: "host",
+      name: machine.name,
+      hostname: machine.hostname,
+      user: machine.user,
+      platform: machine.platform,
+      localHostname: machine.localHostname,
+      keyName: machine.keyName,
+    });
+  }
+  for (const entry of inventory.keys) {
+    const values: Record<string, string> = {
+      type: "key",
+      name: entry.name,
+      publicKey: entry.key.publicKey,
+      keyFingerprint: entry.key.keyFingerprint,
+    };
+    entry.previousKeys.forEach((previous, index) => {
+      const number = index + 1;
+      values[`previousPublicKey${number}`] = previous.publicKey;
+      values[`previousKeyFingerprint${number}`] = previous.keyFingerprint;
+      if (previous.legacyAgent) values[`previousLegacyAgent${number}`] = "true";
+    });
+    makeSection("key", entry.name, values);
+  }
+  const output: Record<string, unknown> = {
+    ...item,
+    fields,
+    sections,
+  };
+  if (typeof output.notesPlain === "string") output.notesPlain = "";
+  return output;
+}
+
+function read1PasswordItem(run: CommandRunner): Record<string, unknown> {
+  return record(
+    JSON.parse(
+      run("op", ["item", "get", "Tailnet SSH inventory", "--format", "json"], {
+        encoding: "utf8",
+      }),
+    ),
+  );
+}
+
+function loadInventory(run: CommandRunner): Inventory {
+  return parseInventoryItem(read1PasswordItem(run));
 }
 
 function normalizeHostname(value: string): string {
@@ -566,9 +980,9 @@ function settingsFor(
     clientPublicKey: machine.key.publicKey,
     identityMode: "local",
     localName: machine.name,
-    authorizedKeys: inventory.machines.flatMap((entry) => [
+    authorizedKeys: inventory.keys.flatMap((entry) => [
       entry.key.publicKey,
-      ...(includePrevious
+      ...(includePrevious || entry.sourceOnly
         ? entry.previousKeys.map((key) => key.publicKey)
         : []),
     ]),
@@ -685,14 +1099,14 @@ function keysInBlock(content: string): string[] {
     .filter((line) => line.trim())
     .map((line) => {
       const match =
-        /^(?:from="100\.64\.0\.0\/10,fd7a:115c:a1e0::\/48" )?(ssh-ed25519 [A-Za-z0-9+/]+={0,2})$/.exec(
+        /^(?:from="100\.64\.0\.0\/10,fd7a:115c:a1e0::\/48" )?((?:ssh-ed25519|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+={0,2})$/.exec(
           line,
         );
       if (!match)
         throw new Error(
           "Unexpected directive in managed authorized_keys block",
         );
-      return publicKey(match[1]);
+      return authorizedPublicKey(match[1]);
     });
 }
 
@@ -970,6 +1384,7 @@ Commands:
   keygen                         generate the local key and print it as JSON
   import                         read private settings JSON from stdin and apply
   bootstrap <machine>            print bootstrap data for a registered machine
+  inventory-template            print the validated 1Password item as JSON
   plan                           show the planned sync from 1Password
   sync --approve <plan hash>     apply the planned sync
   check                          check connections to the configured hosts
@@ -1012,11 +1427,17 @@ function main() {
     process.stdout.write(
       `${JSON.stringify(bootstrapFrom1Password(name), null, 2)}\n`,
     );
+  } else if (command === "inventory-template") {
+    if (process.argv.length !== 3)
+      throw new Error("Usage: tailnet-ssh inventory-template");
+    process.stdout.write(
+      `${JSON.stringify(inventoryTemplate(read1PasswordItem(execFileSync)), null, 2)}\n`,
+    );
   } else if (command === "check") {
     checkConnections(home);
   } else {
     throw new Error(
-      "Usage: tailnet-ssh [keygen|apply|import|bootstrap <machine>|plan|sync --approve <hash>|check]",
+      "Usage: tailnet-ssh [keygen|apply|import|bootstrap <machine>|inventory-template|plan|sync --approve <hash>|check]",
     );
   }
 }
