@@ -343,7 +343,7 @@ describe("Codex delivery-policy answer recording", () => {
       "delivery-policy",
       ".write-lock",
     );
-    appendFileSync(lockPath, "other writer\n");
+    appendFileSync(lockPath, "other writer\n", { mode: 0o600 });
 
     assert.throws(() => sync(f), /verify no writer is active/);
     assert.equal(readLedger(f.home).latest.size, 0);
@@ -354,6 +354,7 @@ describe("Codex delivery-policy answer recording", () => {
     const path = ledgerPath(f.home);
     mkdirSync(join(f.home, ".claude", "state", "delivery-policy"), {
       recursive: true,
+      mode: 0o700,
     });
     const outside = join(f.home, "outside-ledger");
     writeFileSync(outside, "protected outside file");

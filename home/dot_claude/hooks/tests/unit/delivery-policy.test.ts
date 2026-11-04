@@ -194,7 +194,7 @@ describe("ledger", () => {
   it("does not steal an existing writer lock or append while it is held", () => {
     mkdirSync(ledgerDir(home), { recursive: true, mode: 0o700 });
     const lockPath = join(ledgerDir(home), ".write-lock");
-    appendFileSync(lockPath, "active writer\n");
+    appendFileSync(lockPath, "active writer\n", { mode: 0o600 });
     assert.throws(
       () =>
         appendLedger(home, {
