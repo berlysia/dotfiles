@@ -12,7 +12,8 @@ read-before: ["Bash(git commit)"]
 
 ## Git Commit & PR Standards
 
-- Keep moves separate from behavior changes so each commit passes checks and its description stands alone. Stage the next group only after the preceding commit succeeds; do not bypass signing without permission.
+- Keep moves separate from behavior changes so each commit passes checks and its description stands alone. Stage the next group only after the preceding commit succeeds.
+- Require commit signing only when the repository's policy or local Git configuration requires it; do not bypass that requirement without permission.
 - Check document formatting even when hooks omit it.
 
 - Conventional Commit format: `<type>(<scope>): <description>`

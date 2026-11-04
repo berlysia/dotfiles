@@ -4,10 +4,10 @@
      -> the current file on stdin, whose keys survive except the forced ones.
      Forced keys are security and infrastructure settings: they always come from base + overlay, and an
      overlay may set nothing else. Unreadable input stops the apply instead of silently dropping settings. */ -}}
-{{- $forcedKeys := list "mcp_servers" "sandbox_mode" "sandbox_workspace_write" "shell_environment_policy" "allow_login_shell" "approval_policy" "network_access" -}}
+{{- $forcedKeys := list "mcp_servers" "sandbox_mode" "sandbox_workspace_write" "shell_environment_policy" "allow_login_shell" "approval_policy" "approvals_reviewer" "network_access" -}}
 {{- /* The forced keys a [profiles.*] table can also carry. codex lets the active profile win over the top-level
      value, and -p selects a profile even without a top-level `profile`, so these are removed from every profile. */ -}}
-{{- $profileForcedKeys := list "sandbox_mode" "approval_policy" -}}
+{{- $profileForcedKeys := list "sandbox_mode" "approval_policy" "approvals_reviewer" -}}
 {{- $base := include "dot_codex/.config.toml" | replace "__CHEZMOI_HOME__" .chezmoi.homeDir | fromToml -}}
 {{- if not $base -}}
 {{-   fail "dot_codex/.config.toml has no keys; an empty base would drop every forced key from ~/.codex/config.toml" -}}
