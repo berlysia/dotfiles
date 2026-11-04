@@ -176,6 +176,9 @@ export function normalizeCurrent(
 }
 
 export function toSummary(state: ProviderState) {
+  const goWindows = state.windows.filter(
+    (row) => row.provider === "opencode-go",
+  );
   const pick = (id: WindowId) => {
     const row = state.windows.find((w) => w.id === id);
     return row
@@ -190,6 +193,9 @@ export function toSummary(state: ProviderState) {
     fiveHour: pick("five_hour"),
     weekly: pick("seven_day"),
     exhausted: state.exhausted,
+    ...(goWindows.length > 0
+      ? { estimated: goWindows.some((row) => row.estimated) }
+      : {}),
     ...(state.unmetered ? { unmetered: true } : {}),
   };
 }
