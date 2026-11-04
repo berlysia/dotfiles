@@ -137,6 +137,7 @@ describe("server usage", () => {
       },
     });
     assert.equal(data.estimated, false);
+    assert.equal(summarizeOpencodeGo(data).estimated, false);
     assert.deepEqual(data.fiveHour, {
       usedPercent: 0,
       limited: false,
@@ -147,6 +148,7 @@ describe("server usage", () => {
     assert.equal("usedUsd" in data.weekly, false);
     assert.equal(JSON.stringify(data).includes(KEY), false);
     assert.deepEqual(summarizeOpencodeGo(data), {
+      estimated: false,
       fiveHour: { usedPercent: 0, resetsAt: iso(NOW + HOUR) },
       weekly: { usedPercent: 12, resetsAt: iso(NOW + DAY) },
       exhausted: false,
@@ -185,6 +187,7 @@ describe("server usage", () => {
         fetch: mock,
       });
       assert.equal(data.estimated, true);
+      assert.equal(summarizeOpencodeGo(data).estimated, true);
       assert.equal(typeof data.fallbackReason, "string");
       near(data.fiveHour.usedUsd, 0.15, "fallback cost");
       assert.doesNotMatch(JSON.stringify(data), /secret|not-a-date/);
@@ -357,6 +360,7 @@ describe("windows", () => {
   it("the summary payload carries no month window", async () => {
     const s = await summaryOf([row({ at: NOW - HOUR, output: M })]);
     assert.deepEqual(Object.keys(s).sort(), [
+      "estimated",
       "exhausted",
       "fiveHour",
       "weekly",

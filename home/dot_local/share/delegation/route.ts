@@ -75,8 +75,8 @@ function baselineStats(
         ),
       );
 }
-// Go publishes no usage API; its windows are estimated from local token counts.
-const GO_WINDOW_LABEL = "opencode-go(推定)";
+const goWindowLabel = (pace: ProviderPace): string =>
+  `opencode-go(${pace.estimated === true ? "推定" : pace.estimated === false ? "API" : "取得元不明"})`;
 // Behind every existing row at any size: on equal lag the existing first
 // candidate stays first (rankLagCandidates breaks ties by this order).
 const GO_ORDER: DestinationName[] = [
@@ -1000,7 +1000,7 @@ export function buildRoute(input: RouteInput): string[] {
 
   const windows = PROVIDERS.map(
     (n) =>
-      `${n === "opencode-go" ? GO_WINDOW_LABEL : n} 5h=${label(paces[n].fiveHour)} week=${label(paces[n].weekly)}`,
+      `${n === "opencode-go" ? goWindowLabel(paces[n]) : n} 5h=${label(paces[n].fiveHour)} week=${label(paces[n].weekly)}`,
   ).join(" | ");
   out.push(`窓: ${windows}`);
   if (input.lookahead !== null) out.push(lookaheadLine(input.lookahead));

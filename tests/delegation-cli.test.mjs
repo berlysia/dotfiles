@@ -1789,7 +1789,7 @@ describe("delegation cli: model from the agent definition", () => {
         );
         assert.equal(r.status, 0, r.stderr);
         assert.match(r.stdout, /claude 5h=under week=ahead/);
-        assert.match(r.stdout, /opencode-go\(推定\) 5h=under week=under/);
+        assert.match(r.stdout, /opencode-go\(取得元不明\) 5h=under week=under/);
         const lines = r.stdout.split("\n");
         const classification = lines.find((line) =>
           line.startsWith(
@@ -1838,7 +1838,10 @@ describe("delegation cli: model from the agent definition", () => {
           recommendation,
           /^推奨: opencode-go flash .*--model opencode-go\/glm-5\.3-flash /,
         );
-        assert.match(shown.stdout, /opencode-go\(推定\) 5h=under week=under/);
+        assert.match(
+          shown.stdout,
+          /opencode-go\(取得元不明\) 5h=under week=under/,
+        );
         const excluded = await sb.run(
           [...args, "--exclude", "opencode-go"],
           env,

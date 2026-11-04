@@ -13,6 +13,8 @@ export type UsageWindow = {
 };
 
 export type ProviderSummary = {
+  /** Present when the provider distinguishes reported usage from a local estimate. */
+  estimated?: boolean;
   fiveHour: UsageWindow | null;
   weekly: UsageWindow | null;
   /** True when a window is at 100% or the provider refuses ordinary use. */
@@ -161,9 +163,14 @@ export function summarizeOpencodeGo(
   const monthly = pick(data.monthly);
   const strip = (w: (UsageWindow & { full: boolean }) | null) =>
     w === null ? null : { usedPercent: w.usedPercent, resetsAt: w.resetsAt };
-  return finish(
-    strip(fiveHour),
-    strip(weekly),
-    [fiveHour, weekly, monthly].some((w) => w?.full === true),
-  );
+  return {
+    ...finish(
+      strip(fiveHour),
+      strip(weekly),
+      [fiveHour, weekly, monthly].some((w) => w?.full === true),
+    ),
+    ...(typeof data.estimated === "boolean"
+      ? { estimated: data.estimated }
+      : {}),
+  };
 }
