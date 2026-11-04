@@ -8,6 +8,34 @@ import {
 
 const NOW = Date.parse("2026-10-28T00:00:00Z");
 const RESET = "2026-11-03T05:01:32.690Z";
+test("common current values preserve weekly-only and clear unsupported or failed providers", () => {
+  const common = {
+    v: 1,
+    providers: {
+      codex: {
+        status: "supported",
+        activeWindows: ["seven_day"],
+        windows: [
+          {
+            provider: "codex",
+            id: "seven_day",
+            usedPercent: 21,
+            sampledAt: NOW,
+            resetsAt: Date.parse(RESET),
+          },
+        ],
+        exhausted: false,
+      },
+      cursor: { status: "unsupported" },
+      "opencode-go": { status: "error" },
+    },
+  };
+  const file = buildExternalFile(JSON.stringify(common), NOW);
+  expect(file?.providers.codex?.fiveHour).toBe(null);
+  expect(formatExternal(file, NOW)).toBe("cx -/21 go ?");
+  expect(formatExternal(buildExternalFile("", NOW), NOW)).toBe(null);
+  expect(buildExternalFile("", NOW, true)).toBe(null);
+});
 function summary() {
   const window = (usedPercent: number) => ({ usedPercent, resetsAt: RESET });
   return {

@@ -7,6 +7,7 @@ import {
   appendRunLog,
   buildExternalFile,
   externalFetchDue,
+  failedExternalFile,
   type RunLogEntry,
   type RunLogOutcome,
 } from "./external";
@@ -149,10 +150,10 @@ async function fetchExternal(
       const result = await $.process.run(
         [
           "ai-usage",
+          "current",
           "codex",
           "opencode-go",
           "cursor",
-          "--summary",
           "--timeout",
           "8",
         ],
@@ -162,13 +163,29 @@ async function fetchExternal(
       exitCode = result.exitCode;
     } catch {
       logExternal($, state, "run-rejected");
+      try {
+        await $.fs.write(
+          path,
+          JSON.stringify(failedExternalFile(await $.clock.now())),
+        );
+      } catch {
+        logExternal($, state, "write-rejected");
+      }
       started = null;
       await finishRun($, now, session, "run-rejected");
       return;
     }
-    const file = buildExternalFile(stdout, await $.clock.now());
+    const file = buildExternalFile(stdout, await $.clock.now(), exitCode !== 0);
     if (file === null) {
       logExternal($, state, "bad-output");
+      try {
+        await $.fs.write(
+          path,
+          JSON.stringify(failedExternalFile(await $.clock.now())),
+        );
+      } catch {
+        logExternal($, state, "write-rejected");
+      }
       started = null;
       await finishRun($, now, session, "bad-output", exitCode);
       return;
