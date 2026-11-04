@@ -27,6 +27,8 @@ export type ProviderState = {
   activeWindows: WindowId[];
   windows: Observation[];
   exhausted: boolean;
+  /** Upstream refusal independent of a window's reset. */
+  refused?: boolean;
   unmetered?: true;
 };
 export type UsageResponse = {

@@ -16,6 +16,42 @@ import {
 
 const now = 1_793_700_000_000;
 const opts = { timeoutMs: 1000, details: false, verbose: false };
+
+test("resetting a full window clears aggregate exhaustion while preserving explicit refusal", (t) => {
+  const store = fixture(t);
+  const state = normalizeCurrent(
+    "codex",
+    {
+      rateLimits: {
+        primary: {
+          usedPercent: 100,
+          resetsAt: (now + 1000) / 1000,
+          windowDurationMins: 300,
+        },
+        secondary: {
+          usedPercent: 20,
+          resetsAt: (now + 86400000) / 1000,
+          windowDurationMins: 10080,
+        },
+      },
+    },
+    now,
+  );
+  store.transaction(() => {
+    store.insert(state.windows);
+    store.putState("codex", state, "api");
+  });
+  const response = store.response(["codex"], now + 1001);
+  assert.deepEqual(response.providers.codex.activeWindows, ["seven_day"]);
+  assert.equal(response.providers.codex.exhausted, false);
+  store.transaction(() =>
+    store.putState("codex", { ...state, refused: true }, "api"),
+  );
+  assert.equal(
+    store.response(["codex"], now + 1001).providers.codex.exhausted,
+    true,
+  );
+});
 const weekly = {
   seven_day: {
     utilization: 12,

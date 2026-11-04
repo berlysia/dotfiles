@@ -303,6 +303,11 @@ export class HistoryStore {
         ...state,
         windows,
         activeWindows: windows.map((w) => w.id),
+        exhausted:
+          (state.refused ??
+            (state.exhausted &&
+              !state.windows.some((w) => w.usedPercent >= 100))) ||
+          windows.some((w) => w.usedPercent >= 100),
       };
     }
     return {

@@ -155,6 +155,7 @@ export function normalizeCurrent(
     activeWindows: windows.map((w) => w.id),
     windows,
     exhausted: refused || windows.some((w) => w.usedPercent >= 100),
+    refused,
     ...(unmetered ? { unmetered } : {}),
   };
 }
