@@ -563,10 +563,10 @@ describe("external usage", () => {
       {
         argv: [
           "ai-usage",
+          "current",
           "codex",
           "opencode-go",
           "cursor",
-          "--summary",
           "--timeout",
           "8",
         ],
@@ -704,7 +704,10 @@ describe("external usage", () => {
     control.rejectRuns = 2;
     await $.session.start(startArgs);
     await clock.advance(0);
-    expect(externalWrites(calls)).toHaveLength(0);
+    expect(externalWrites(calls)).toHaveLength(1);
+    expect(
+      JSON.parse(externalWrites(calls)[0]?.text ?? "null").providers.codex.ok,
+    ).toBe(false);
     expect(store.get("external:v1")).toEqual({ attemptAt: NOW });
     await clock.advance(5 * MIN);
     expect(calls.runs).toHaveLength(2);
@@ -719,7 +722,7 @@ describe("external usage", () => {
     await $.session.start(startArgs);
     await clock.advance(0);
     await clock.advance(5 * MIN);
-    expect(externalWrites(calls)).toHaveLength(0);
+    expect(externalWrites(calls)).toHaveLength(2);
     expect(calls.logs.filter((l) => l.includes("bad-output"))).toHaveLength(1);
     control.stdout = '{"providers":{}}';
     control.rejectWrites = 1;

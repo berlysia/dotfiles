@@ -80,6 +80,12 @@ Providers (default: all):
              usage API exists, and the chat RPM is not observed
 
 Options:
+  current [provider...]  Normalized current values (shared 5 minute cache)
+  history [provider...]  Normalized history and current support states; no network
+    --db <path>         Override AI_USAGE_DB / XDG_STATE_HOME/ai-usage/usage.db
+    --since <epoch-ms>  History range (default: 7 days, plus preceding observations)
+    --migrate-dashboard <path>  Back up and import a legacy Dashboard usage.db once
+    --spool-dir <path>  Incrementally import a legacy Claude spool directory
   --json               JSON instead of text (payload for one provider, envelope for several)
   --summary            JSON in the same shape for every provider (see below)
   --details            JSON only. Codex: also token activity
@@ -98,8 +104,8 @@ and each successful entry is
     "fiveHour": { "usedPercent", "resetsAt" } | null,
     "weekly":   { "usedPercent", "resetsAt" } | null,
     "exhausted": true when a window is at 100% or the provider refuses use }
-Cursor has neither window, so both are null. Sarashina has neither window
-either; it adds "unmetered": true when /v1/models lists the model (or answers
+Cursor reports the weekly window when its plan identifies it. Sarashina has
+neither window; it adds "unmetered": true when /v1/models lists the model (or answers
 429, which also sets exhausted). Without a stored sarashina key it is ok with no
 windows and no "unmetered".
 OpenCode Go is estimated; its month ($60) is only in the --json payload and
@@ -196,6 +202,22 @@ async function fetchOne(
 }
 
 async function main(): Promise<void> {
+  const command = process.argv[2];
+  if (
+    (command === "current" || command === "history") &&
+    !process.argv.includes("--help")
+  ) {
+    const { runHistoryCommand } = await import("./history-command.ts");
+    await runHistoryCommand(command, process.argv.slice(3));
+    return;
+  }
+  if (
+    (command === "current" || command === "history") &&
+    process.argv.includes("--help")
+  ) {
+    printHelp();
+    return;
+  }
   let opts: CliOptions;
   try {
     opts = parseArgs(process.argv.slice(2));
@@ -212,6 +234,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (opts.summary && !opts.authFile) {
+    const { runHistoryCommand } = await import("./history-command.ts");
+    await runHistoryCommand("current", process.argv.slice(2));
+    return;
+  }
+
   const ids: ProviderId[] =
     opts.providers === "all" ? [...PROVIDERS] : opts.providers;
   const fetchOpts: FetchOpts = {
@@ -222,6 +250,36 @@ async function main(): Promise<void> {
   };
 
   const results = await Promise.all(ids.map((id) => fetchOne(id, fetchOpts)));
+
+  if (!opts.authFile) {
+    const { HistoryStore } = await import("./history.ts");
+    const { normalizeCurrent, unavailable } = await import("./current.ts");
+    const { errorCode } = await import("./history-command.ts");
+    let store: InstanceType<typeof HistoryStore> | undefined;
+    try {
+      store = new HistoryStore();
+      const activeStore = store;
+      activeStore.transaction(() => {
+        for (const result of results) {
+          const now = Date.now();
+          let state;
+          try {
+            state = result.ok
+              ? normalizeCurrent(result.provider, result.data, now)
+              : unavailable(now, errorCode(result.error), "error");
+          } catch (error) {
+            state = unavailable(now, errorCode(error), "error");
+          }
+          activeStore.insert(state.windows);
+          activeStore.putState(result.provider, state, "api");
+        }
+      });
+    } catch {
+      process.stderr.write("ai-usage: history persistence failed\n");
+    } finally {
+      store?.close();
+    }
+  }
 
   if (!opts.summary && !opts.json) {
     process.stdout.write(

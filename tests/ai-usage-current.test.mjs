@@ -1,0 +1,304 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import {
+  normalizeCurrent,
+  unavailable,
+} from "../home/dot_local/share/ai-usage/current.ts";
+import { HistoryStore } from "../home/dot_local/share/ai-usage/history.ts";
+import {
+  cachedCurrent,
+  fetchState,
+} from "../home/dot_local/share/ai-usage/history-command.ts";
+
+const now = 1_793_700_000_000;
+const opts = { timeoutMs: 1000, details: false, verbose: false };
+
+test("resetting a full window clears aggregate exhaustion while preserving explicit refusal", (t) => {
+  const store = fixture(t);
+  const state = normalizeCurrent(
+    "codex",
+    {
+      rateLimits: {
+        primary: {
+          usedPercent: 100,
+          resetsAt: (now + 1000) / 1000,
+          windowDurationMins: 300,
+        },
+        secondary: {
+          usedPercent: 20,
+          resetsAt: (now + 86400000) / 1000,
+          windowDurationMins: 10080,
+        },
+      },
+    },
+    now,
+  );
+  store.transaction(() => {
+    store.insert(state.windows);
+    store.putState("codex", state, "api");
+  });
+  const response = store.response(["codex"], now + 1001);
+  assert.deepEqual(response.providers.codex.activeWindows, ["seven_day"]);
+  assert.equal(response.providers.codex.exhausted, false);
+  store.transaction(() =>
+    store.putState("codex", { ...state, refused: true }, "api"),
+  );
+  assert.equal(
+    store.response(["codex"], now + 1001).providers.codex.exhausted,
+    true,
+  );
+});
+const weekly = {
+  seven_day: {
+    utilization: 12,
+    resets_at: new Date(now + 86_400_000).toISOString(),
+  },
+};
+function fixture(t) {
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "usage-current-")),
+  );
+  const store = new HistoryStore(path.join(root, "usage.db"));
+  t.after(() => {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  return store;
+}
+test("weekly-only, unknown reset and unknown duration stay distinct", () => {
+  const claude = normalizeCurrent("claude", weekly, now);
+  assert.deepEqual(claude.activeWindows, ["seven_day"]);
+  const codex = normalizeCurrent(
+    "codex",
+    {
+      rateLimits: {
+        secondary: { usedPercent: 23, resetsAt: null, windowDurationMins: 900 },
+      },
+    },
+    now,
+  );
+  assert.equal(codex.windows[0].resetsAt, null);
+  assert.equal(codex.windows[0].durationMs, 900 * 60_000);
+  assert.equal(codex.windows[0].id, "minutes_900");
+});
+test("Cursor uses explicit weekly reset and Go keeps all estimates without unused resets", () => {
+  const cursor = normalizeCurrent(
+    "cursor",
+    {
+      planInfo: {
+        includedUsagePeriod: "INCLUDED_USAGE_PERIOD_WEEKLY",
+        includedUsageResetsAt: String(now + 1000),
+      },
+      periodUsage: {
+        billingCycleEnd: String(now + 5000),
+        planUsage: { totalPercentUsed: 10 },
+      },
+    },
+    now,
+  );
+  assert.equal(cursor.windows[0].resetsAt, now + 1000);
+  const go = normalizeCurrent(
+    "opencode-go",
+    {
+      estimated: true,
+      fiveHour: { usedUsd: 0, limitUsd: 12 },
+      weekly: {
+        usedUsd: 0,
+        limitUsd: 30,
+        resetsAt: new Date(now + 5000).toISOString(),
+      },
+      monthly: { usedUsd: 90, limitUsd: 60, resetsAt: null },
+    },
+    now,
+  );
+  assert.equal(go.windows.length, 3);
+  assert.ok(go.windows.every((w) => w.estimated && w.resetsAt === null));
+  assert.equal(go.windows[2].usedPercent, 150);
+});
+test("explicit unsupported, no windows, malformed and auth failures have separate results", async () => {
+  assert.equal(
+    normalizeCurrent("claude", { supported: false }, now).status,
+    "unsupported",
+  );
+  assert.equal(
+    normalizeCurrent("claude", { five_hour: null, seven_day: null }, now)
+      .reason,
+    "no_windows",
+  );
+  assert.equal(
+    (
+      await fetchState(
+        "claude",
+        opts,
+        async () => ({}),
+        () => now,
+      )
+    ).reason,
+    "invalid_data",
+  );
+  const failed = await fetchState(
+    "claude",
+    opts,
+    async () => {
+      throw new Error("401 token=private-marker");
+    },
+    () => now,
+  );
+  assert.equal(failed.reason, "authentication");
+  assert.ok(!JSON.stringify(failed).includes("private-marker"));
+});
+test("concurrent current calls share fetches, partial failure is persisted without reviving logs", async (t) => {
+  const store = fixture(t);
+  let calls = 0;
+  const fetchers = {
+    claude: async () => {
+      calls++;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return weekly;
+    },
+    cursor: async () => {
+      throw new Error("private failure");
+    },
+  };
+  const results = await Promise.all([
+    cachedCurrent(store, ["claude", "cursor"], opts, {
+      fetchers,
+      clock: () => now,
+    }),
+    cachedCurrent(store, ["claude"], opts, { fetchers, clock: () => now }),
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(results[0].providers.cursor.status, "error");
+  assert.equal(results[0].providers.claude.status, "supported");
+  store.transaction(() =>
+    store.putState(
+      "claude",
+      unavailable(now + 1, "authentication", "error"),
+      "api",
+    ),
+  );
+  store.transaction(() =>
+    store.putState(
+      "claude",
+      normalizeCurrent("claude", weekly, now + 2),
+      "log",
+    ),
+  );
+  assert.equal(
+    store.response(["claude"], now + 2, 0).providers.claude.status,
+    "error",
+  );
+  assert.equal(store.response(["claude"], now + 2, 0).observations.length, 1);
+});
+test("fencing rejects delayed old worker and abandoned lease recovers", (t) => {
+  const store = fixture(t);
+  const old = store.claim("claude", now, 0, 1000);
+  const fresh = store.claim("claude", now + 1001, 0, 1000);
+  assert.notEqual(old.token, fresh.token);
+  assert.equal(
+    store.finish(
+      "claude",
+      fresh.token,
+      normalizeCurrent("claude", weekly, now + 1001),
+      now + 1001,
+    ),
+    true,
+  );
+  assert.equal(
+    store.finish(
+      "claude",
+      old.token,
+      unavailable(now + 2000, "fetch_failed", "error"),
+      now + 2000,
+    ),
+    false,
+  );
+  assert.equal(
+    store.response(["claude"], now + 2000).providers.claude.status,
+    "supported",
+  );
+});
+
+test("different request timeouts do not steal leases, and a backwards clock can recover", async (t) => {
+  const store = fixture(t);
+  const first = store.claim("claude", now, 0, 70000);
+  assert.deepEqual(store.claim("claude", now + 1000, 0, 34000), {});
+  store.finish(
+    "claude",
+    first.token,
+    normalizeCurrent("claude", weekly, now + 1000),
+    now + 1000,
+  );
+  const result = await cachedCurrent(store, ["claude"], opts, {
+    clock: () => now - 1000,
+    fetchers: { claude: async () => weekly },
+  });
+  assert.equal(result.providers.claude.status, "supported");
+  assert.equal(result.providers.claude.checkedAt, now - 1000);
+  const backwards = store.claim("codex", now, 0, 70000);
+  assert.ok(backwards.token);
+  assert.ok(store.claim("codex", now - 1000, 0, 34000).token);
+});
+test("disappeared windows and stale state cannot return through history", (t) => {
+  const store = fixture(t);
+  const both = normalizeCurrent(
+    "claude",
+    { ...weekly, five_hour: { utilization: 30, resets_at: null } },
+    now,
+  );
+  store.transaction(() => {
+    store.insert(both.windows);
+    store.putState("claude", both, "api");
+  });
+  const one = normalizeCurrent("claude", weekly, now + 1);
+  store.transaction(() => {
+    store.insert(one.windows);
+    store.putState("claude", one, "api");
+  });
+  const response = store.response(["claude"], now + 2, 0);
+  assert.deepEqual(response.providers.claude.activeWindows, ["seven_day"]);
+  assert.equal(response.observations.length, 3);
+  assert.equal(
+    store.response(["claude"], now + 31 * 60_000).providers.claude.reason,
+    "stale",
+  );
+});
+
+test("separate CLI processes with different deadlines share one provider request", async (t) => {
+  const store = fixture(t);
+  const counter = path.join(path.dirname(store.file), "fetches.ndjson");
+  const historyModule = new URL(
+    "../home/dot_local/share/ai-usage/history.ts",
+    import.meta.url,
+  ).href;
+  const currentModule = new URL(
+    "../home/dot_local/share/ai-usage/history-command.ts",
+    import.meta.url,
+  ).href;
+  const run = (timeout) =>
+    new Promise((resolve, reject) => {
+      const code = `import fs from 'node:fs'; import { HistoryStore } from ${JSON.stringify(historyModule)}; import { cachedCurrent } from ${JSON.stringify(currentModule)};
+      const store=new HistoryStore(${JSON.stringify(store.file)});
+      const result=await cachedCurrent(store,['claude'],{timeoutMs:${timeout},details:false,verbose:false},{fetchers:{claude:async()=>{fs.appendFileSync(${JSON.stringify(counter)},'fetch\\n');await new Promise(r=>setTimeout(r,150));return {seven_day:{utilization:12,resets_at:null}};}}});
+      store.close();if(result.providers.claude.status!=='supported')process.exitCode=1;`;
+      const child = spawn(
+        process.execPath,
+        ["--input-type=module", "-e", code],
+        { stdio: ["ignore", "ignore", "pipe"] },
+      );
+      let error = "";
+      child.stderr.on("data", (data) => {
+        error += data;
+      });
+      child.on("error", reject);
+      child.on("exit", (status) =>
+        status === 0 ? resolve() : reject(new Error(error)),
+      );
+    });
+  await Promise.all([run(20000), run(8000)]);
+  assert.equal(fs.readFileSync(counter, "utf8"), "fetch\n");
+});

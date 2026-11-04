@@ -51,11 +51,13 @@ function summaryWindow(value: unknown): ExternalWindow | null {
 export function buildExternalFile(
   stdout: string,
   now: number,
+  failed = false,
 ): ExternalFile | null {
+  if (failed && stdout.trim() === "") return null;
   if (new TextEncoder().encode(stdout).length > MAX_STDOUT_BYTES) return null;
   let data: unknown;
   try {
-    data = JSON.parse(stdout);
+    data = stdout.trim() === "" ? { v: 1, providers: {} } : JSON.parse(stdout);
   } catch {
     return null;
   }
@@ -63,6 +65,54 @@ export function buildExternalFile(
   const providers: ExternalFile["providers"] = {};
   for (const name of PROVIDERS) {
     const raw = data.providers[name];
+    if (data.v === 1) {
+      if (!record(raw)) continue;
+      if (raw.status === "unsupported" || raw.status === "unavailable")
+        continue;
+      if (raw.status === "error") {
+        providers[name] = {
+          ok: false,
+          fiveHour: null,
+          weekly: null,
+          refused: false,
+        };
+        continue;
+      }
+      if (
+        raw.status !== "supported" ||
+        !Array.isArray(raw.windows) ||
+        !Array.isArray(raw.activeWindows)
+      )
+        return null;
+      const pick = (id: string): ExternalWindow | null => {
+        const window = (raw.windows as unknown[]).find(
+          (w) => record(w) && w.id === id && w.provider === name,
+        );
+        if (
+          !record(window) ||
+          !(raw.activeWindows as unknown[]).includes(id) ||
+          !finite(window.sampledAt) ||
+          window.sampledAt > now ||
+          now - window.sampledAt > MAX_AGE_MS ||
+          !finite(window.usedPercent) ||
+          window.usedPercent < 0 ||
+          (window.resetsAt !== null &&
+            (!finite(window.resetsAt) || window.resetsAt <= now))
+        )
+          return null;
+        return { used: window.usedPercent, resetsAt: window.resetsAt };
+      };
+      const fiveHour = pick("five_hour");
+      const weekly = pick("seven_day");
+      const full = [fiveHour, weekly].some((w) => w !== null && w.used >= 100);
+      providers[name] = {
+        ok: true,
+        fiveHour,
+        weekly,
+        refused: raw.exhausted === true && !full,
+      };
+      continue;
+    }
     if (!record(raw) || (raw.ok !== true && raw.ok !== false)) continue;
     const fiveHour = summaryWindow(raw.fiveHour);
     const weekly = summaryWindow(raw.weekly);
@@ -74,6 +124,18 @@ export function buildExternalFile(
       refused: raw.exhausted === true && !full,
     };
   }
+  return { v: 1, fetchedAt: now, providers };
+}
+
+export function failedExternalFile(now: number): ExternalFile {
+  const providers: ExternalFile["providers"] = {};
+  for (const name of PROVIDERS)
+    providers[name] = {
+      ok: false,
+      fiveHour: null,
+      weekly: null,
+      refused: false,
+    };
   return { v: 1, fetchedAt: now, providers };
 }
 
