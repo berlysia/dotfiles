@@ -102,7 +102,9 @@ test("no-answer: a server that never replies returns within the 500 ms default",
   const reply = await getToken("org", agent.sock);
   const elapsed = Date.now() - started;
   assert.deepEqual(reply, { kind: "no-answer" });
-  assert.ok(elapsed < 1_000, `took ${elapsed} ms`);
+  // The bound only proves it does not hang; a loaded machine (load average
+  // around 30 during the full suite) delays the 500 ms timer itself.
+  assert.ok(elapsed < 3_000, `took ${elapsed} ms`);
   assert.ok(elapsed >= 400, `returned after ${elapsed} ms, before the timeout`);
 });
 

@@ -272,7 +272,14 @@ describe("ptyUnlock under a real script", { concurrency: true }, () => {
     opts,
     () =>
       withFixture("twice", async (fx) => {
-        assert.deepEqual(await runPty(fx, FAST), { kind: "second-prompt" });
+        // The second prompt ends the run at once; the longer finish limit only
+        // keeps a loaded machine from turning it into a timeout.
+        assert.deepEqual(
+          await runPty(fx, { ...FAST, finishTimeoutMs: 5_000 }),
+          {
+            kind: "second-prompt",
+          },
+        );
         assert.equal(recorded(fx, "received"), `${PASSPHRASE}\n`);
         assert.equal(recorded(fx, "received2"), null, "written a second time");
         assert.deepEqual(leftovers(fx.root), []);
