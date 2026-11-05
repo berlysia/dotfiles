@@ -39,55 +39,62 @@ function runShell(shell, env) {
   return result;
 }
 
+// The unit CI job has no zsh; the zsh cases run wherever zsh is installed (WSL, where this matters).
+const hasShell = (shell) => spawnSync(shell, ["-c", ":"]).status === 0;
+
 for (const shell of ["sh", "zsh"]) {
-  describe(`wslg_health.sh (${shell})`, () => {
-    it("warns with the count when weston crashed 3 times", () => {
-      const log = writeLog(`three-${shell}`, [
-        westonCrash(1),
-        msrdcExit,
-        westonCrash(2),
-        westonCrash(3),
-      ]);
-      const { stderr, stdout } = runShell(shell, {
-        WSL_DISTRO_NAME: "Ubuntu",
-        WSLG_HEALTH_LOG: log,
+  describe(
+    `wslg_health.sh (${shell})`,
+    { skip: !hasShell(shell) && `${shell} is not installed` },
+    () => {
+      it("warns with the count when weston crashed 3 times", () => {
+        const log = writeLog(`three-${shell}`, [
+          westonCrash(1),
+          msrdcExit,
+          westonCrash(2),
+          westonCrash(3),
+        ]);
+        const { stderr, stdout } = runShell(shell, {
+          WSL_DISTRO_NAME: "Ubuntu",
+          WSLG_HEALTH_LOG: log,
+        });
+        assert.match(stderr, /3 回異常終了/);
+        assert.match(stderr, /wsl --shutdown/);
+        assert.equal(stdout.trim(), "leak=[]");
       });
-      assert.match(stderr, /3 回異常終了/);
-      assert.match(stderr, /wsl --shutdown/);
-      assert.equal(stdout.trim(), "leak=[]");
-    });
 
-    it("stays silent at 2 weston crashes and ignores other processes", () => {
-      const log = writeLog(`two-${shell}`, [
-        westonCrash(1),
-        otherCrash,
-        otherCrash,
-        westonCrash(2),
-      ]);
-      const { stderr } = runShell(shell, {
-        WSL_DISTRO_NAME: "Ubuntu",
-        WSLG_HEALTH_LOG: log,
+      it("stays silent at 2 weston crashes and ignores other processes", () => {
+        const log = writeLog(`two-${shell}`, [
+          westonCrash(1),
+          otherCrash,
+          otherCrash,
+          westonCrash(2),
+        ]);
+        const { stderr } = runShell(shell, {
+          WSL_DISTRO_NAME: "Ubuntu",
+          WSLG_HEALTH_LOG: log,
+        });
+        assert.equal(stderr, "");
       });
-      assert.equal(stderr, "");
-    });
 
-    it("stays silent outside WSL even with a crashing log", () => {
-      const log = writeLog(`nowsl-${shell}`, [
-        westonCrash(1),
-        westonCrash(2),
-        westonCrash(3),
-      ]);
-      const { stderr } = runShell(shell, { WSLG_HEALTH_LOG: log });
-      assert.equal(stderr, "");
-    });
-
-    it("stays silent when the log does not exist", () => {
-      const { stderr, stdout } = runShell(shell, {
-        WSL_DISTRO_NAME: "Ubuntu",
-        WSLG_HEALTH_LOG: join(dir, "missing.log"),
+      it("stays silent outside WSL even with a crashing log", () => {
+        const log = writeLog(`nowsl-${shell}`, [
+          westonCrash(1),
+          westonCrash(2),
+          westonCrash(3),
+        ]);
+        const { stderr } = runShell(shell, { WSLG_HEALTH_LOG: log });
+        assert.equal(stderr, "");
       });
-      assert.equal(stderr, "");
-      assert.equal(stdout.trim(), "leak=[]");
-    });
-  });
+
+      it("stays silent when the log does not exist", () => {
+        const { stderr, stdout } = runShell(shell, {
+          WSL_DISTRO_NAME: "Ubuntu",
+          WSLG_HEALTH_LOG: join(dir, "missing.log"),
+        });
+        assert.equal(stderr, "");
+        assert.equal(stdout.trim(), "leak=[]");
+      });
+    },
+  );
 }
