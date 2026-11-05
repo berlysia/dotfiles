@@ -272,6 +272,73 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
     }
   });
 
+  it("open: the route's DeepSeek launch is captured and counted at effort high", async () => {
+    const sb = sandbox();
+    try {
+      seedVerifiedOpencode(sb, [
+        "opencode-go/deepseek-v4.1-flash",
+        "opencode-go/glm-5.3-flash",
+      ]);
+      const usageBin = seedRouteUsage(sb, {
+        claude: routeUsageEntry(90),
+        codex: routeUsageEntry(0, { exhausted: true }),
+        "opencode-go": routeUsageEntry(2),
+      });
+      const opts = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };
+      const route = await sb.run(
+        ["route", "--kind", "impl", "--size", "S", "--exposure", "private-ok"],
+        opts,
+      );
+      assert.equal(route.status, 0, route.stderr);
+      const recommendation = route.stdout
+        .split("\n")
+        .find((line) => line.startsWith("推奨:"));
+      assert.match(
+        recommendation,
+        /^推奨: opencode-go deepseek .*--variant high --brief-file/,
+      );
+      const launch = /\((delegation offload [^。]+)/.exec(recommendation)?.[1];
+      assert.ok(launch, recommendation);
+      const opened = await sb.open({
+        tool: "Bash",
+        tool_use_id: "tu-deepseek-route",
+        sessionId: "s1",
+        command: launch,
+      });
+      assert.equal(opened.status, 0, opened.stderr);
+      const pending = readPending(sb.store(), idOf(opened));
+      assert.equal(pending.model, "opencode-go/deepseek-v4.1-flash");
+      assert.equal(pending.effort, "high");
+
+      const recorded = await sb.run([
+        "record",
+        pending.id,
+        "--verdict",
+        "adopted",
+        "--kind",
+        "impl",
+        "--size",
+        "S",
+      ]);
+      assert.equal(recorded.status, 0, recorded.stderr);
+      const groups = groupsForCell(
+        foldLedger(readLedger(sb.store()).rows),
+        "impl",
+        "S",
+        new Date("2026-10-29T00:00:00.000Z"),
+        30,
+      );
+      assert.equal(
+        groups.reduce((n, group) => n + group.n, 0),
+        1,
+      );
+      assert.equal(groups[0].model, "opencode-go/deepseek-v4.1-flash");
+      assert.equal(groups[0].effort, "high");
+    } finally {
+      sb.done();
+    }
+  });
+
   it("open: delegation offload becomes an opencode pending that record accepts", async () => {
     const sb = sandbox();
     try {
@@ -398,8 +465,8 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
     const templates = [
       ...text.matchAll(/`(bun ~\/\.claude\/scripts\/reviewer-run\.ts [^`]+)`/g),
     ].map((m) => m[1]);
-    assert.equal(templates.length, 2, "codex and opencode templates");
-    const [codexTemplate, opencodeTemplate] = templates;
+    assert.equal(templates.length, 1, "codex template");
+    const codexTemplate = templates[0];
     const codex = captureBash(
       codexTemplate
         .replace("<model の値>", "gpt-6.1-terra")
@@ -413,65 +480,11 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
       model: "gpt-6.1-terra",
       effort: "high",
     });
-    const opencode = captureBash(
-      opencodeTemplate
-        .replace("<brief の値>", "/a")
-        .replace("<root の値>", "/b")
-        .replace("<session の値>", "3236bb51")
-        .replace("<layer の値>", "plan-2")
-        .replace("<exposure の値>", "private-ok")
-        .replace("<model の値>", "opencode-go/gpt-6-luna")
-        .replace("<effort の値>", "xhigh"),
-    );
-    assert.deepEqual(opencode, {
-      harness: "opencode",
-      invocation: ["reviewer-run", "executor:opencode"],
-      model: "opencode-go/gpt-6-luna",
-      effort: "xhigh",
-    });
   });
 
-  it("open: the reviewer entrance makes one pending per executor, none for an unknown one", async () => {
+  it("open: reviewer entrance accepts Codex and refuses OpenCode like an unknown executor", async () => {
     const sb = sandbox();
     try {
-      const opencode = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu-ro",
-        sessionId: "s1",
-        command:
-          "bun ~/.claude/scripts/reviewer-run.ts opencode logic-validator /x/req /x 3236bb51 plan-2 private-ok opencode-go/gpt-6-luna high",
-      });
-      // The shown model is a hash until the name is in KNOWN_MODELS, so read
-      // the stored pending instead of the printed line.
-      const stored = (r) => {
-        const p = readPending(sb.store(), idOf(r));
-        return [p.harness, p.model, p.effort];
-      };
-      assert.deepEqual(stored(opencode), [
-        "opencode",
-        "opencode-go/gpt-6-luna",
-        "high",
-      ]);
-      const noEffort = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu-ro2",
-        sessionId: "s1",
-        command:
-          "bun ~/.claude/scripts/reviewer-run.ts opencode logic-validator /x/req /x 3236bb51 plan-2 private-ok opencode-go/gpt-6-luna default",
-      });
-      assert.deepEqual(stored(noEffort), [
-        "opencode",
-        "opencode-go/gpt-6-luna",
-        "unknown",
-      ]);
-      const notReviewOk = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu-ro3",
-        sessionId: "s1",
-        command:
-          "bun ~/.claude/scripts/reviewer-run.ts opencode logic-validator /x/req /x 3236bb51 plan-2 private-ok opencode-go/kimi-k2.7-code high",
-      });
-      assert.deepEqual(stored(notReviewOk), ["opencode", "unknown", "high"]);
       const codex = await sb.open({
         tool: "Bash",
         tool_use_id: "tu-rc",
@@ -480,14 +493,31 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
           "bun ~/.claude/scripts/reviewer-run.ts codex -m gpt-6-luna -c model_reasoning_effort=high logic-validator /a /b",
       });
       assert.match(codex.stdout, /codex-cli gpt-6-luna high\n$/);
-      const gemini = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu-rg",
-        sessionId: "s1",
-        command:
-          "bun ~/.claude/scripts/reviewer-run.ts gemini logic-validator /x/req /x",
-      });
-      assert.equal(gemini.status, 1);
+      assert.equal(readPending(sb.store(), idOf(codex)).harness, "codex-cli");
+
+      const open = (executor, toolUseId) =>
+        sb.open({
+          tool: "Bash",
+          tool_use_id: toolUseId,
+          sessionId: "s1",
+          command: `bun ~/.claude/scripts/reviewer-run.ts ${executor} logic-validator /x/req /x`,
+        });
+      const opencode = await open("opencode", "tu-ro");
+      const unknown = await open("gemini", "tu-rg");
+      assert.equal(opencode.status, 1);
+      assert.deepEqual(
+        [opencode.status, opencode.stdout, opencode.stderr],
+        [unknown.status, unknown.stdout, unknown.stderr],
+      );
+      assert.equal(listPending(sb.store()).length, 1);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open: the direct reviewer-codex runner remains captured", async () => {
+    const sb = sandbox();
+    try {
       const direct = await sb.open({
         tool: "Bash",
         tool_use_id: "tu-rd",
@@ -500,7 +530,6 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
         readPending(sb.store(), idOf(direct)).invocation[0],
         "reviewer-codex-run",
       );
-      assert.equal(readPending(sb.store(), idOf(opencode)).harness, "opencode");
     } finally {
       sb.done();
     }
@@ -593,7 +622,10 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
   it("route --exclude accepts repeatable provider and destination names", async () => {
     const sb = sandbox();
     try {
-      seedVerifiedOpencode(sb, ["opencode-go/glm-5.3-flash"]);
+      seedVerifiedOpencode(sb, [
+        "opencode-go/deepseek-v4.1-flash",
+        "opencode-go/glm-5.3-flash",
+      ]);
       const usageBin = seedRouteUsage(sb, {
         claude: routeUsageEntry(10),
         codex: routeUsageEntry(0),
@@ -1738,7 +1770,10 @@ describe("delegation cli: model from the agent definition", () => {
     it("verified external-ok route exposes only the recorded model", async () => {
       const sb = sandbox();
       try {
-        seedVerifiedOpencode(sb, ["opencode-go/glm-5.3-flash"]);
+        seedVerifiedOpencode(sb, [
+          "opencode-go/deepseek-v4.1-flash",
+          "opencode-go/glm-5.3-flash",
+        ]);
         const usageBin = join(sb.root, "ai-usage");
         const usage = {
           fetchedAt: "2026-10-29T00:00:00.000Z",
@@ -1802,10 +1837,13 @@ describe("delegation cli: model from the agent definition", () => {
         assert.match(classification, /opencode free glm/);
         assert.ok(
           lines.some((line) =>
-            line.includes("--model opencode-go/glm-5.3-flash"),
+            line.includes(
+              "--model opencode-go/deepseek-v4.1-flash --variant high",
+            ),
           ),
           r.stdout,
         );
+        assert.doesNotMatch(r.stdout, /opencode-go flash \(delegation offload/);
       } finally {
         sb.done();
       }
@@ -1813,7 +1851,10 @@ describe("delegation cli: model from the agent definition", () => {
     it("verified opencode-go model: route shows the Go row; --exclude opencode-go removes it", async () => {
       const sb = sandbox();
       try {
-        seedVerifiedOpencode(sb, ["opencode-go/glm-5.3-flash"]);
+        seedVerifiedOpencode(sb, [
+          "opencode-go/deepseek-v4.1-flash",
+          "opencode-go/glm-5.3-flash",
+        ]);
         const usageBin = seedRouteUsage(sb, {
           claude: routeUsageEntry(90),
           codex: routeUsageEntry(0, { exhausted: true }),
@@ -1836,7 +1877,7 @@ describe("delegation cli: model from the agent definition", () => {
           .find((line) => line.startsWith("推奨:"));
         assert.match(
           recommendation,
-          /^推奨: opencode-go flash .*--model opencode-go\/glm-5\.3-flash /,
+          /^推奨: opencode-go deepseek .*--model opencode-go\/deepseek-v4\.1-flash --variant high --brief-file/,
         );
         assert.match(shown.stdout, /opencode-go 5h=under week=under/);
         const excluded = await sb.run(
@@ -1846,6 +1887,15 @@ describe("delegation cli: model from the agent definition", () => {
         assert.equal(excluded.status, 0, excluded.stderr);
         assert.doesNotMatch(excluded.stdout, /--model opencode-go\//);
         assert.match(excluded.stdout, /^推奨: sonnet /m);
+        const excludedDeepSeek = await sb.run(
+          [...args, "--exclude", "opencode-go-deepseek"],
+          env,
+        );
+        assert.equal(excludedDeepSeek.status, 0, excludedDeepSeek.stderr);
+        assert.doesNotMatch(
+          excludedDeepSeek.stdout,
+          /^(推奨|失敗時|試す候補): opencode-go flash /m,
+        );
       } finally {
         sb.done();
       }

@@ -45,3 +45,4 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .claude/hooks/lib/auto-mode-experiment.ts
 .claude/scripts/auto-mode-experiment-report.ts
 .claude/logs/auto-mode-experiment/deployed-at
+.claude/scripts/reviewer-opencode-run.ts

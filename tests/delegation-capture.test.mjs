@@ -24,6 +24,7 @@ import {
 } from "../home/dot_local/share/delegation/capture.ts";
 import { normalizeModel } from "../home/dot_local/share/delegation/schema.ts";
 import { offloadAgentName } from "../home/dot_local/share/delegation/constants.ts";
+import { DESTINATIONS } from "../home/dot_local/share/delegation/destinations.ts";
 import { buildOpencodeArgv } from "../home/dot_local/share/delegation/offload.ts";
 
 const fm = (...lines) => ["---", ...lines, "---", "body"].join("\n");
@@ -252,6 +253,14 @@ describe("captureBash: delegation offload", () => {
       captureBash(OFFLOAD).model,
     );
     assert.ok(!captureBash(`${OFFLOAD} --variant max`).model.includes("#"));
+  });
+  it("the DeepSeek route launch records effort high", () => {
+    const display = DESTINATIONS["opencode-go-deepseek"].display;
+    const launch = /\((delegation offload [^。]+)/.exec(display)?.[1];
+    assert.ok(launch, display);
+    const captured = captureBash(launch.replace("<絶対パス>", "/x/b.md"));
+    assert.equal(captured.model, "opencode-go/deepseek-v4.1-flash");
+    assert.equal(captured.effort, "high");
   });
   it("a private-ok launch is captured like an external-ok one", () => {
     const c = captureBash(
