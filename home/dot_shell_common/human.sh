@@ -33,3 +33,9 @@ esac
 
 # shellcheck source=/dev/null
 [ -f "$SHELL_COMMON/wslg_health.sh" ] && . "$SHELL_COMMON/wslg_health.sh"
+
+# shellcheck source=/dev/null
+[ -f "$SHELL_COMMON/keyring_health.sh" ] && . "$SHELL_COMMON/keyring_health.sh"
+
+# shellcheck source=/dev/null
+[ -f "$SHELL_COMMON/gh_auth_unlock.sh" ] && . "$SHELL_COMMON/gh_auth_unlock.sh"

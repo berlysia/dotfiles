@@ -8,6 +8,11 @@ This directory contains common shell configuration files that are shared between
 - `test_suite.sh` is the testing and health check system. `core/` holds its engine (8 test categories), reporter, and validators, and `adapters/` holds the environment-specific adapters.
 - `executable_doctor` is deployed as `doctor`, a thin wrapper around `test_suite.sh` that supplies default arguments.
 
+- `human.sh` is read only by human shells. Besides aliases, it runs three start-up checks that print only when something needs attention:
+  - `wslg_health.sh` warns when WSLg's compositor keeps crashing, which hides the keyring unlock dialog.
+  - `keyring_health.sh` warns when the Secret Service does not answer within `KEYRING_HEALTH_TIMEOUT` seconds (default 1). It stays silent where there is no keyring.
+  - `gh_auth_unlock.sh` offers to unlock the gh credential agents (`ghtkn-unlock`, `gh-unlock-org`) when `~/.config/gh-auth/config.json` sets `promptOnShellStart` to true. Enter skips.
+
 Use `git ls-files home/dot_shell_common` for the file list.
 
 ## Usage
