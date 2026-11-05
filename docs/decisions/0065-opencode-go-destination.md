@@ -45,6 +45,7 @@ Console の表示について、利用者は次のことを確かめた。
   Luna と Haiku は Codex や Claude でも使えるうえ、30 日保持されるので外した。
   DeepSeek は Global の設定が要るので外した。
   この 2 つは仮の選択で、`delegation review` の記録で決め直す。
+  （ADR-0070 で置き換えた。route が勧める Go の委譲先は DeepSeek だけである。）
 - **K5: 公開範囲は既存の外部委譲先と同じにする。**
   external-ok のときだけ候補にする。
   文書にある保持 0 日の記載は route の判定に使わず、ADR-0061 のとおり学習・保持される前提で判断する。

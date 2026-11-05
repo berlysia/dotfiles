@@ -35,6 +35,7 @@ route は作業の持ち主を判定できない（`repo-visibility.ts` は公�
   ADR-0061 の規約と、`可` の Task を含む plan を委任で通さない gate をそのまま使う。
   `可` は公開範囲を区別しないので、private-ok で送る Task は `可 (private-ok)` と書く。
 - **K7: review は今のまま常に closed。** offload の agent は workflow dir を読めない。
+  （Go Luna を追加の reviewer にした間は合っていなかった。ADR-0070 でその仕組みを外し、この扱いに戻した。）
 - **K8: 無料モデルの規則 0 は external-ok のときだけ。**
 - **K9: offload.log の各行に `exposure` を足す。**
   送信は戻せず、後から公開範囲を区別できる手がかりは log だけである。
