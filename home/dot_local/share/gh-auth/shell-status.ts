@@ -47,13 +47,23 @@ function ghtknState(): Promise<string> {
   });
 }
 
+// Local wall-clock time ("2026-11-06 15:16"), so the line reads at a glance.
+function localTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 const [ghtkn, org] = await Promise.all([ghtknState(), getToken("org")]);
 
 if (process.argv.includes("--human")) {
   // `ghk status`: three lines, never a token value. Always exits 0; the state
   // is in the text.
   const orgLine =
-    org.kind === "token" ? `open until ${org.expiresAt}` : org.kind;
+    org.kind === "token"
+      ? `open (token valid until ${localTime(org.expiresAt)})`
+      : org.kind;
   const marker = readMarker();
   process.stdout.write(`mine (ghtkn): ${ghtkn}\n`);
   process.stdout.write(`org: ${orgLine}\n`);
