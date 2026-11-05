@@ -79,6 +79,7 @@ const ROWS = [
   { key: "git-worktree-create", expect: "git-worktree-create" },
   { key: "git-worktree-deps", expect: "git-worktree-deps" },
   { key: "hook-timing", expect: "hook-timing" },
+  { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
   { key: "workflow-band-preview", expect: "workflow-band-preview" },

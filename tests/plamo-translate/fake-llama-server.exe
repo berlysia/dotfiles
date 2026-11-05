@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2154
+set -euo pipefail
+
+python3 - "$FAKE_LLAMA_ARGS_LOG" "$FAKE_LLAMA_PID_LOG" "$$" "$@" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+args_path, pid_path, pid, *args = sys.argv[1:]
+for path, value in ((args_path, args), (pid_path, pid)):
+    target = Path(path)
+    if path == args_path:
+        try:
+            values = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            values = []
+        values.append(value)
+        target.write_text(json.dumps(values), encoding="utf-8")
+    else:
+        with target.open("a", encoding="utf-8") as output:
+            output.write(f"{value}\n")
+PY
+
+port=""
+while (($# > 0)); do
+    if [[ "$1" == "--port" && $# -ge 2 ]]; then
+        port=$2
+        break
+    fi
+    shift
+done
+[[ -n "$port" ]]
+
+if [[ -n "${FAKE_LLAMA_START_DELAY:-}" ]]; then
+    python3 -c 'import sys,time; time.sleep(float(sys.argv[1]))' "$FAKE_LLAMA_START_DELAY"
+fi
+
+exec python3 "$FAKE_LLAMA_STUB" \
+    --port "$port" \
+    --control "$FAKE_STUB_CONTROL" \
+    --requests-log "$FAKE_REQUESTS_LOG" \
+    --downloads-log "$FAKE_DOWNLOADS_LOG" \
+    --fixture-dir "$FAKE_FIXTURE_DIR"
