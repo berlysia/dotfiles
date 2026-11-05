@@ -18,10 +18,12 @@
 
 ## Commands
 
-- **Test**: `pnpm test`
-- **Typecheck**: `pnpm typecheck`
-- **Lint**: `pnpm lint` or `npx oxlint .`
-- **Format**: `npx oxfmt --write .`
+package manager はプロジェクトの設定（lockfile / `packageManager` フィールド）に従う。以下は `pnpm` / `bun` 併記。
+
+- **Test**: `pnpm run test` / `bun run test`
+- **Typecheck**: `pnpm run typecheck` / `bun run typecheck`
+- **Lint**: `pnpm run lint` / `bun run lint`
+- **Format**: プロジェクトの format のスクリプト。無ければ `npx oxfmt --write .`
 - **Dev server**: when `PORTLESS_PORT` is set (agent-vm), start it with `portless run <dev command>` and use the URL it prints. Do not pick a port yourself. If `portless` fails, report it instead of starting the server on another port
 
 ## 委譲と Document Workflow
@@ -34,8 +36,8 @@
 ## Quality Gates
 
 - ファイル編集後、必ず該当ファイルに対してlint/formatを実行し、エラーがあれば修正する
-- タスク完了前に `pnpm test && pnpm typecheck` を実行し、両方成功するまで完了としない
-- コミット前に `pnpm lint` を実行する
+- タスク完了前に、上の Commands の Test と Typecheck を実行し、両方成功するまで完了としない
+- コミット前に、上の Commands の Lint を実行する
 
 ## Prohibitions
 
