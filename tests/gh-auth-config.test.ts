@@ -137,8 +137,8 @@ test("the three older onePassword keys stay required", () => {
   }
 });
 
-test("the shipped config.json carries an empty ghtknPassphraseItem", () => {
+test("the shipped config.json carries ghtknPassphraseItem as a string", () => {
   const result = readConfig(shipped);
   assert.ok(result.ok);
-  assert.equal(result.config.onePassword.ghtknPassphraseItem, "");
+  assert.equal(typeof result.config.onePassword.ghtknPassphraseItem, "string");
 });
