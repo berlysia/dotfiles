@@ -1,0 +1,159 @@
+// lib/agent-client.ts against small in-process unix-socket servers that play
+// the agent's side (the real agent is covered in gh-auth-agent.test.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import {
+  agentSocketPath,
+  getToken,
+  loadTokens,
+} from "../home/dot_local/share/gh-auth/lib/agent-client.ts";
+
+type Cleanup = { after: (fn: () => void) => void };
+
+const EXPIRES = "2099-01-01T00:00:00.000Z";
+
+function tempDir(t: Cleanup): string {
+  const dir = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-client-")),
+  );
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// A server that reads one line, records it, and calls reply(socket).
+async function fakeAgent(
+  t: Cleanup,
+  reply: (socket: net.Socket, line: string) => void,
+): Promise<{ sock: string; lines: string[] }> {
+  const sock = path.join(tempDir(t), "agent.sock");
+  const lines: string[] = [];
+  const open = new Set<net.Socket>();
+  const server = net.createServer((s) => {
+    open.add(s);
+    s.on("close", () => open.delete(s));
+    s.on("error", () => {});
+    let buf = "";
+    s.on("data", (c) => {
+      buf += c.toString("utf8");
+      const nl = buf.indexOf("\n");
+      if (nl < 0) return;
+      lines.push(buf.slice(0, nl));
+      reply(s, buf.slice(0, nl));
+    });
+  });
+  await new Promise<void>((r) => server.listen(sock, r));
+  t.after(() => {
+    for (const s of open) s.destroy();
+    server.close();
+  });
+  return { sock, lines };
+}
+
+test("the socket path is under XDG_RUNTIME_DIR/gh-auth", () => {
+  assert.equal(
+    agentSocketPath({ XDG_RUNTIME_DIR: "/run/user/1000" }),
+    "/run/user/1000/gh-auth/agent.sock",
+  );
+  assert.throws(() => agentSocketPath({}), /XDG_RUNTIME_DIR/);
+});
+
+test("token: an ok reply carries the token and its expiry", async (t) => {
+  const agent = await fakeAgent(t, (s) =>
+    s.end(
+      `${JSON.stringify({ ok: true, token: "gho_x", expiresAt: EXPIRES })}\n`,
+    ),
+  );
+  assert.deepEqual(await getToken("org", agent.sock), {
+    kind: "token",
+    token: "gho_x",
+    expiresAt: EXPIRES,
+  });
+  assert.deepEqual(agent.lines, ['{"op":"get","kind":"org"}']);
+});
+
+test("token: the kind asked for goes on the wire", async (t) => {
+  const agent = await fakeAgent(t, (s) => s.end('{"closed":true}\n'));
+  await getToken("default", agent.sock);
+  assert.deepEqual(agent.lines, ['{"op":"get","kind":"default"}']);
+});
+
+test("closed: a closed reply is kind closed", async (t) => {
+  const agent = await fakeAgent(t, (s) => s.end('{"closed":true}\n'));
+  assert.deepEqual(await getToken("org", agent.sock), { kind: "closed" });
+});
+
+test("stopped: no socket file, and a path that is not a socket", async (t) => {
+  const dir = tempDir(t);
+  assert.deepEqual(await getToken("org", path.join(dir, "missing.sock")), {
+    kind: "stopped",
+  });
+  const plain = path.join(dir, "plain");
+  fs.writeFileSync(plain, "");
+  assert.deepEqual(await getToken("org", plain), { kind: "stopped" });
+});
+
+test("no-answer: a server that never replies returns within the 500 ms default", async (t) => {
+  const agent = await fakeAgent(t, () => {});
+  const started = Date.now();
+  const reply = await getToken("org", agent.sock);
+  const elapsed = Date.now() - started;
+  assert.deepEqual(reply, { kind: "no-answer" });
+  assert.ok(elapsed < 1_000, `took ${elapsed} ms`);
+  assert.ok(elapsed >= 400, `returned after ${elapsed} ms, before the timeout`);
+});
+
+test("no-answer: a shorter timeout is honoured", async (t) => {
+  const agent = await fakeAgent(t, () => {});
+  const started = Date.now();
+  assert.deepEqual(await getToken("org", agent.sock, 100), {
+    kind: "no-answer",
+  });
+  assert.ok(Date.now() - started < 400);
+});
+
+test("no-answer: a closed connection or a malformed reply", async (t) => {
+  const hangup = await fakeAgent(t, (s) => s.end());
+  assert.deepEqual(await getToken("org", hangup.sock), { kind: "no-answer" });
+  const junk = await fakeAgent(t, (s) => s.end("not json\n"));
+  assert.deepEqual(await getToken("org", junk.sock), { kind: "no-answer" });
+  const error = await fakeAgent(t, (s) => s.end('{"error":"bad_kind"}\n'));
+  assert.deepEqual(await getToken("org", error.sock), { kind: "no-answer" });
+  const partial = await fakeAgent(t, (s) => s.end('{"ok":true,"token":"a"}\n'));
+  assert.deepEqual(await getToken("org", partial.sock), { kind: "no-answer" });
+});
+
+test("loadTokens: ok, refused, stopped and no answer", async (t) => {
+  const org = { token: "gho_o", expiresAt: EXPIRES };
+  const pat = { token: "ghp_p", expiresAt: EXPIRES };
+  const okAgent = await fakeAgent(t, (s) => s.end('{"ok":true}\n'));
+  assert.deepEqual(await loadTokens(org, pat, okAgent.sock), { ok: true });
+  assert.deepEqual(JSON.parse(okAgent.lines[0] ?? ""), {
+    op: "load",
+    org,
+    default: pat,
+  });
+
+  const refusing = await fakeAgent(t, (s) =>
+    s.end('{"error":"already_loaded"}\n'),
+  );
+  const refused = await loadTokens(org, pat, refusing.sock);
+  assert.equal(refused.ok, false);
+  assert.match(refused.ok ? "" : refused.reason, /already_loaded/);
+
+  const gone = await loadTokens(
+    org,
+    pat,
+    path.join(tempDir(t), "missing.sock"),
+  );
+  assert.equal(gone.ok, false);
+  assert.match(gone.ok ? "" : gone.reason, /not running/);
+
+  const silent = await fakeAgent(t, () => {});
+  const unanswered = await loadTokens(org, pat, silent.sock, 100);
+  assert.equal(unanswered.ok, false);
+  assert.match(unanswered.ok ? "" : unanswered.reason, /did not answer/);
+});

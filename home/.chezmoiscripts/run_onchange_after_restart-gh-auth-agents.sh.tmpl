@@ -1,0 +1,22 @@
+{{ if eq .chezmoi.os "linux" -}}
+#!/bin/bash
+# Restart the gh credential agents when their version or lifetime N changes, so
+# a running agent never keeps an old binary or an old RuntimeMaxSec. A restart
+# locks the agent again (intended). Runs after reload-gh-auth-units.sh.
+# gh-auth.toml: {{ include "dot_config/mise/conf.d/gh-auth.toml" | sha256sum }}
+# config.json: {{ include "dot_config/gh-auth/config.json" | sha256sum }}
+# ghtkn-agent.service.tmpl: {{ include "dot_config/systemd/user/ghtkn-agent.service.tmpl" | sha256sum }}
+# gh-org-agent.service.tmpl: {{ include "dot_config/systemd/user/gh-org-agent.service.tmpl" | sha256sum }}
+# agent.ts: {{ include "dot_local/share/gh-auth/agent.ts" | sha256sum }}
+# agent-client.ts: {{ include "dot_local/share/gh-auth/lib/agent-client.ts" | sha256sum }}
+set -uo pipefail
+units=(ghtkn-agent.service gh-org-agent.service)
+for unit in "${units[@]}"; do
+    if systemctl --user is-active --quiet "$unit" 2>/dev/null; then
+        if ! systemctl --user restart "$unit"; then
+            echo "[gh-auth] WARNING: could not restart $unit" >&2
+        fi
+    fi
+done
+exit 0
+{{ end -}}

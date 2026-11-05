@@ -839,6 +839,37 @@ describe("protected paths", () => {
       paths: ["home/dot_claude/hooks/lib/delivery-policy.ts"],
     });
   });
+
+  it("protects every gh credential source and not its neighbours", () => {
+    const protectedSources = [
+      "home/dot_local/share/gh-auth/bin/executable_gh",
+      "home/dot_local/share/gh-auth/lib/config.ts",
+      "home/dot_config/ghtkn/config.yaml",
+      "home/dot_config/gh-auth/config.json",
+      "home/dot_config/systemd/user/ghtkn-agent.service.tmpl",
+      "home/dot_config/systemd/user/ghtkn-agent.service.d/override.conf",
+      "home/dot_config/systemd/user/gh-org-agent.service.tmpl",
+      "home/dot_config/systemd/user/gh-org-agent.service.d/override.conf",
+      "home/dot_local/bin/executable_ghtkn-unlock",
+      "home/dot_local/bin/executable_gh-unlock-org",
+      "home/dot_local/bin/executable_gh-auth-login-org",
+      "home/dot_local/bin/executable_gh-auth-revoke-old",
+      "home/dot_shell_common/gh_auth_unlock.sh",
+      "home/dot_config/mise/conf.d/gh-auth.toml",
+    ];
+    for (const path of protectedSources) {
+      assert.equal(isProtectedPath(path), true, path);
+    }
+    const neighbours = [
+      "home/dot_config/systemd/user/happy-daemon.service",
+      "home/dot_local/bin/executable_gh-dash",
+      "home/dot_config/mise/conf.d/other.toml",
+      "home/dot_shell_common/aliases.sh",
+    ];
+    for (const path of neighbours) {
+      assert.equal(isProtectedPath(path), false, path);
+    }
+  });
 });
 
 describe("guarded home paths", () => {

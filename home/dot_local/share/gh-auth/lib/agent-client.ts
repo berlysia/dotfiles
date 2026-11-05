@@ -1,0 +1,110 @@
+import net from "node:net";
+import path from "node:path";
+
+// The org agent's wire format, fixed for plan-2 and the shell: one request
+// and one reply per connection, each a single line of JSON.
+//   {"op":"get","kind":"org"|"default"}  -> {"ok":true,"token":..,"expiresAt":..} | {"closed":true}
+//   {"op":"load","org":{token,expiresAt},"default":{token,expiresAt}} -> {"ok":true} | {"error":..}
+// Anything else gets {"error":...} or a closed connection.
+
+export type TokenKind = "org" | "default";
+export type HeldToken = { token: string; expiresAt: string };
+
+export type AgentReply =
+  | { kind: "token"; token: string; expiresAt: string }
+  | { kind: "closed" }
+  | { kind: "stopped" }
+  | { kind: "no-answer" };
+
+export function agentSocketPath(env: NodeJS.ProcessEnv = process.env): string {
+  const run = env.XDG_RUNTIME_DIR;
+  if (!run) throw new Error("XDG_RUNTIME_DIR is not set");
+  return path.join(run, "gh-auth", "agent.sock");
+}
+
+// Sends one line and resolves with the reply line, null on no answer within
+// timeoutMs, or "stopped" when nothing listens on the socket.
+export function exchange(
+  request: unknown,
+  socketPath: string = agentSocketPath(),
+  timeoutMs = 500,
+): Promise<string | null | "stopped"> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let data = "";
+    const done = (value: string | null | "stopped") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(value);
+    };
+    const socket = net.createConnection(socketPath);
+    const timer = setTimeout(() => done(null), timeoutMs);
+    socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.on("data", (chunk) => {
+      data += chunk.toString("utf8");
+      const nl = data.indexOf("\n");
+      if (nl >= 0) done(data.slice(0, nl));
+    });
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      done(
+        error.code === "ENOENT" || error.code === "ECONNREFUSED"
+          ? "stopped"
+          : null,
+      );
+    });
+    socket.on("close", () => done(data === "" ? null : data));
+  });
+}
+
+export async function getToken(
+  kind: TokenKind,
+  socketPath?: string,
+  timeoutMs = 500,
+): Promise<AgentReply> {
+  const line = await exchange({ op: "get", kind }, socketPath, timeoutMs);
+  if (line === "stopped") return { kind: "stopped" };
+  if (line === null) return { kind: "no-answer" };
+  try {
+    const reply = JSON.parse(line) as Record<string, unknown>;
+    if (
+      reply.ok === true &&
+      typeof reply.token === "string" &&
+      typeof reply.expiresAt === "string"
+    ) {
+      return { kind: "token", token: reply.token, expiresAt: reply.expiresAt };
+    }
+    if (reply.closed === true) return { kind: "closed" };
+  } catch {
+    // a malformed reply is treated like no answer
+  }
+  return { kind: "no-answer" };
+}
+
+export async function loadTokens(
+  org: HeldToken,
+  defaultPat: HeldToken,
+  socketPath?: string,
+  timeoutMs = 2_000,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const line = await exchange(
+    { op: "load", org, default: defaultPat },
+    socketPath,
+    timeoutMs,
+  );
+  if (line === "stopped")
+    return { ok: false, reason: "the org agent is not running" };
+  if (line === null)
+    return { ok: false, reason: "the org agent did not answer" };
+  try {
+    const reply = JSON.parse(line) as Record<string, unknown>;
+    if (reply.ok === true) return { ok: true };
+    return {
+      ok: false,
+      reason: `the org agent refused the load: ${String(reply.error)}`,
+    };
+  } catch {
+    return { ok: false, reason: "the org agent answered with malformed JSON" };
+  }
+}
