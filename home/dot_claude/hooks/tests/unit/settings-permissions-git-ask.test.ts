@@ -10,10 +10,15 @@ const PERMISSIONS = JSON.parse(
     join(import.meta.dirname, "..", "..", "..", ".settings.permissions.json"),
     "utf-8",
   ),
-) as { allow: string[]; ask: string[] };
+) as { allow: string[]; ask: string[]; deny: string[] };
 
+// Mirrors Claude Code 2.1.318: a trailing `:*` is the legacy prefix syntax and
+// turns the whole rule into a literal prefix, so any other `*` in it stops
+// being a wildcard. Modelling every `*` as a wildcard here once let
+// `Bash(git push * :*)` pass this test while it never matched in Claude Code.
 const matches = (rule: string, command: string): boolean => {
   const body = /^Bash\((.*)\)$/.exec(rule)?.[1] ?? "";
+  if (body.endsWith(":*")) return command.startsWith(body.slice(0, -2));
   const source = body
     .split("*")
     .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
@@ -77,8 +82,6 @@ const positiveCommands = withGitC([
       (option) => `git push origin b ${option}`,
     ],
   ),
-  "git push origin :b",
-  "git push origin a :b",
   "git push --prune origin b",
   "git push origin --prune b",
   "git push --prune",
@@ -113,6 +116,35 @@ const negativeCommands = withGitC([
   "git worktree list",
   "git worktree add /p -b b",
 ]);
+
+// Claude Code warns at startup about these Bash rule shapes and does not
+// match them the way they read: `*` before a trailing `:*` is literal, and a
+// `:*` anywhere but the end is a plain wildcard. A rule needing a literal `:`
+// right before a wildcard (e.g. `git push origin :b`) cannot be written
+// without a warning, so that deletion form is a known gap alongside `git -c`
+// and `bash -c`.
+describe("Bash permission rule syntax", () => {
+  const bashRules = [
+    ...PERMISSIONS.allow,
+    ...PERMISSIONS.ask,
+    ...PERMISSIONS.deny,
+  ].filter((rule) => rule.startsWith("Bash("));
+
+  it("does not mix * with the trailing :* prefix syntax", () => {
+    for (const rule of bashRules) {
+      const body = rule.slice("Bash(".length, -1);
+      if (!body.endsWith(":*")) continue;
+      assert.equal(body.slice(0, -2).includes("*"), false, rule);
+    }
+  });
+
+  it("uses :* only at the end", () => {
+    for (const rule of bashRules) {
+      const body = rule.slice("Bash(".length, -1);
+      assert.equal(body.slice(0, -2).includes(":*"), false, rule);
+    }
+  });
+});
 
 describe("git permission asks", () => {
   it("asks for every generated irreversible git command", () => {
