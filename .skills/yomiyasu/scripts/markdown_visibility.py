@@ -812,7 +812,7 @@ def context_label(doc_type, reader):
 
 # ---- 語の一覧（.yomiyasu-words/ の allow.txt と flag.txt）----
 # lint、diff、check、フックの4本が同じ探し方と読み方を使うので、ここに1つだけ置く。
-# 探し方は状態フォルダ（check の state_dir_for）と同じたどり方で、.yomiyasu/ の中は探さない。
+# 探すのは作業ディレクトリの直下だけで（check の state_dir_for と同じく、.git を上へたどらない）、.yomiyasu/ の中は探さない。
 
 WORDS_FOLDER = ".yomiyasu-words"
 # (キーの先頭に付ける語, ファイルの名前)。context.words のキーと出力の行の順もこの順
@@ -845,9 +845,8 @@ def find_words_folder(cwd, option=None):
     """語の一覧のフォルダの絶対パスか None（フォルダがない）。
 
     1 option（--words）があれば、そのフォルダ（相対パスは cwd から。ないかフォルダでなければ WordsError）。
-    2 cwd から上へたどり、.git（フォルダでもファイルでもよい）がある最初のフォルダの .yomiyasu-words/。
-    3 git の外では cwd の .yomiyasu-words/。2と3は、フォルダがなければ None。cwd が None（作業ディレクトリを
-    読めない）ときは、2と3を探さずに None、相対パスの option は WordsError。"""
+    2 cwd の .yomiyasu-words/。フォルダがなければ None。.git を上へたどらない（理由は yomiyasu_check の
+    state_dir_for）。cwd が None（作業ディレクトリを読めない）ときは、2を探さずに None、相対パスの option は WordsError。"""
     if option is not None:
         value = _words_home(option)
         if not str(value).strip():
@@ -863,17 +862,7 @@ def find_words_folder(cwd, option=None):
         return folder
     if cwd is None:
         return None
-    cwd = os.path.abspath(cwd)
-    current = cwd
-    while True:
-        if os.path.exists(os.path.join(current, ".git")):
-            folder = os.path.join(current, WORDS_FOLDER)
-            break
-        parent = os.path.dirname(current)
-        if parent == current:
-            folder = os.path.join(cwd, WORDS_FOLDER)
-            break
-        current = parent
+    folder = os.path.join(os.path.abspath(cwd), WORDS_FOLDER)
     return folder if os.path.isdir(folder) else None
 
 
