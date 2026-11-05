@@ -42,3 +42,6 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .local/bin/claude-zai
 .local/bin/zai-usage
 .local/share/ai-usage/providers/zai.ts
+.claude/hooks/lib/auto-mode-experiment.ts
+.claude/scripts/auto-mode-experiment-report.ts
+.claude/logs/auto-mode-experiment/deployed-at
