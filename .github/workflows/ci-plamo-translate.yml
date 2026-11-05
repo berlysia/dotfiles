@@ -1,0 +1,44 @@
+name: plamo-translate Tests
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - "home/dot_local/bin/executable_plamo-translate"
+      - "tests/plamo-translate/**"
+      - ".github/workflows/ci-plamo-translate.yml"
+      - "package.json"
+  pull_request:
+    branches: [master, main]
+    paths:
+      - "home/dot_local/bin/executable_plamo-translate"
+      - "tests/plamo-translate/**"
+      - ".github/workflows/ci-plamo-translate.yml"
+      - "package.json"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: plamo-translate tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require test tools
+        run: |
+          command -v jq
+          command -v curl
+          command -v flock
+          command -v python3
+      - name: Run plamo-translate tests
+        run: bash tests/plamo-translate/run.sh

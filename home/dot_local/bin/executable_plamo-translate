@@ -1,0 +1,644 @@
+#!/usr/bin/env bash
+
+# BEGIN PLAMO_TRANSLATE_CONSTANTS
+MODEL_REVISION="c420296e9694ccb2455f038b3f29eee5a2200217"
+GGUF_NAME="plamo-3-translate-8b-Q4_K_M.gguf"
+GGUF_SIZE=5280435168
+GGUF_SHA256="6b429549113ce0a61281ac72be195697241f89266f4247efec4893e4f580cf10"
+TEMPLATE_NAME="chat_template.jinja"
+TEMPLATE_SIZE=6339
+TEMPLATE_SHA256="c9139ab4d8be258257f56c6ce6a0b4848f812fe495a86657c1e139d6b0d5819a"
+MODEL_HF_BASE="https://huggingface.co/pfnet/plamo-3-translate-8b-GGUF/resolve/${MODEL_REVISION}"
+WINDOWS_LOCALAPPDATA="$(cmd.exe /C 'echo %LOCALAPPDATA%' 2>/dev/null)"
+WINDOWS_LOCALAPPDATA="${WINDOWS_LOCALAPPDATA//$'\r'/}"
+if command -v wslpath >/dev/null 2>&1; then
+    MODEL_ROOT="$(wslpath -u "$WINDOWS_LOCALAPPDATA" 2>/dev/null || printf '%s' "$WINDOWS_LOCALAPPDATA")/plamo-translate"
+else
+    MODEL_ROOT="${WINDOWS_LOCALAPPDATA}/plamo-translate"
+fi
+MODEL_ALIAS="plamo-3-translate"
+DEFAULT_PORT=18089
+CONTEXT_SIZE=16384
+READY_TIMEOUT_SECONDS=120
+HTTP_TIMEOUT_SECONDS=5
+CHAT_TIMEOUT_SECONDS=600
+# END PLAMO_TRANSLATE_CONSTANTS
+
+set -euo pipefail
+
+PROGRAM="plamo-translate"
+ACTION="translate"
+ACTION_SET=0
+INPUT_TEXT=""
+INPUT_TEXT_SET=0
+INPUT_FILE=""
+INPUT_FILE_COUNT=0
+TARGET_LANG=""
+TARGET_LANG_SET=0
+SOURCE_LANG=""
+SOURCE_LANG_SET=0
+CONTEXT_TEXT=""
+CONTEXT_SET=0
+FORM=""
+FORM_SET=0
+
+usage() {
+    cat <<'EOF'
+plamo-translate - PLaMo 3 Translate 8B による翻訳
+
+使い方:
+  plamo-translate [options] [file]
+  plamo-translate [options] --text "翻訳する文章"
+  cat file.txt | plamo-translate [options]
+  plamo-translate --setup
+  plamo-translate --stop
+
+Options:
+  --to <lang>       翻訳先の言語コード
+  --from <lang>     翻訳元の言語コード
+  --context <text>  翻訳の背景情報
+  --form <form>     polite または plain
+  --text <text>     翻訳する文章
+  --setup           モデルを取得して検証
+  --stop            この CLI が起動したサーバーを停止
+  -h, --help        このヘルプを表示
+
+PLAMO_TRANSLATE_URL を設定すると、その URL に直接要求します。
+EOF
+}
+
+error() {
+    local code=$1
+    shift
+    printf '%s: %s\n' "$PROGRAM" "$*" >&2
+    exit "$code"
+}
+
+usage_error() {
+    error 2 "$*"
+}
+
+environment_error() {
+    error 3 "$*"
+}
+
+while (($# > 0)); do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --setup)
+            ((ACTION_SET == 0)) || usage_error "--setup と --stop は同時に指定できません。"
+            ACTION="setup"
+            ACTION_SET=1
+            shift
+            ;;
+        --stop)
+            ((ACTION_SET == 0)) || usage_error "--setup と --stop は同時に指定できません。"
+            ACTION="stop"
+            ACTION_SET=1
+            shift
+            ;;
+        --text)
+            (($# >= 2)) || usage_error "--text には値が必要です。"
+            ((INPUT_TEXT_SET == 0)) || usage_error "--text は 1 回だけ指定できます。"
+            INPUT_TEXT=$2
+            INPUT_TEXT_SET=1
+            shift 2
+            ;;
+        --to)
+            (($# >= 2)) || usage_error "--to には値が必要です。"
+            TARGET_LANG=$2
+            TARGET_LANG_SET=1
+            shift 2
+            ;;
+        --from)
+            (($# >= 2)) || usage_error "--from には値が必要です。"
+            SOURCE_LANG=$2
+            SOURCE_LANG_SET=1
+            shift 2
+            ;;
+        --context)
+            (($# >= 2)) || usage_error "--context には値が必要です。"
+            CONTEXT_TEXT=$2
+            CONTEXT_SET=1
+            shift 2
+            ;;
+        --form)
+            (($# >= 2)) || usage_error "--form には値が必要です。"
+            FORM=$2
+            FORM_SET=1
+            shift 2
+            ;;
+        --)
+            shift
+            while (($# > 0)); do
+                INPUT_FILE_COUNT=$((INPUT_FILE_COUNT + 1))
+                INPUT_FILE=$1
+                shift
+            done
+            ;;
+        -* )
+            usage_error "不明なオプションです: $1"
+            ;;
+        *)
+            INPUT_FILE_COUNT=$((INPUT_FILE_COUNT + 1))
+            INPUT_FILE=$1
+            shift
+            ;;
+    esac
+done
+
+acquire_input() {
+    if ((INPUT_TEXT_SET == 1 && INPUT_FILE_COUNT > 0)); then
+        usage_error "--text とファイルは同時に指定できません。"
+    fi
+    ((INPUT_FILE_COUNT <= 1)) || usage_error "入力ファイルは 1 つだけ指定できます。"
+
+    if ((INPUT_TEXT_SET == 1)); then
+        :
+    elif ((INPUT_FILE_COUNT == 1)); then
+        if [[ "$INPUT_FILE" == "-" ]]; then
+            [[ ! -t 0 ]] || usage_error "標準入力に文章がありません。"
+            INPUT_TEXT="$(cat)"
+        else
+            [[ -f "$INPUT_FILE" && -r "$INPUT_FILE" ]] || usage_error "入力ファイルを読めません: $INPUT_FILE"
+            INPUT_TEXT="$(cat -- "$INPUT_FILE")"
+        fi
+    elif [[ ! -t 0 ]]; then
+        INPUT_TEXT="$(cat)"
+    else
+        usage_error "翻訳する文章を --text、ファイル、標準入力のいずれかで指定してください。"
+    fi
+
+    while [[ "$INPUT_TEXT" == *$'\n' ]]; do
+        INPUT_TEXT=${INPUT_TEXT%$'\n'}
+    done
+    [[ -n "${INPUT_TEXT//[[:space:]]/}" ]] || usage_error "入力が空です。"
+}
+
+state_directory() {
+    if [[ -n "${XDG_STATE_HOME:-}" ]]; then
+        printf '%s/plamo-translate' "${XDG_STATE_HOME%/}"
+    else
+        printf '%s/.local/state/plamo-translate' "${HOME%/}"
+    fi
+}
+
+file_size() {
+    stat -c '%s' -- "$1" 2>/dev/null
+}
+
+file_sha256() {
+    local result
+    result=$(sha256sum -- "$1") || return 1
+    printf '%s' "${result%% *}"
+}
+
+valid_file() {
+    local path=$1 size=$2 digest=$3
+    [[ -f "$path" ]] || return 1
+    [[ "$(file_size "$path")" == "$size" ]] || return 1
+    [[ "$(file_sha256 "$path")" == "$digest" ]]
+}
+
+download_model_file() {
+    local name=$1 size=$2 digest=$3 final_path="$4" part_path="${4}.part"
+    rm -f -- "$part_path"
+    if valid_file "$final_path" "$size" "$digest"; then
+        return 0
+    fi
+    rm -f -- "$final_path"
+    if ! curl --fail --location --silent --show-error \
+        --connect-timeout 10 --max-time 600 \
+        --output "$part_path" "$MODEL_HF_BASE/$name"; then
+        rm -f -- "$part_path"
+        printf '%s: ダウンロードに失敗しました: %s\n' "$PROGRAM" "$name" >&2
+        return 1
+    fi
+    if ! valid_file "$part_path" "$size" "$digest"; then
+        rm -f -- "$part_path"
+        printf '%s: サイズまたは SHA-256 が一致しません: %s\n' "$PROGRAM" "$name" >&2
+        return 1
+    fi
+    mv -- "$part_path" "$final_path"
+}
+
+setup_model() {
+    local model_dir marker lock_path marker_tmp
+    model_dir="$MODEL_ROOT/$MODEL_REVISION"
+    marker="$model_dir/.verified.json"
+    lock_path="$MODEL_ROOT/.setup.lock"
+    mkdir -p -- "$model_dir" || error 1 "モデル保存先を作成できません: $model_dir"
+    exec 8>"$lock_path"
+    flock -x 8
+    rm -f -- "$marker" "${marker}.part"
+
+    download_model_file "$GGUF_NAME" "$GGUF_SIZE" "$GGUF_SHA256" "$model_dir/$GGUF_NAME" || {
+        flock -u 8
+        error 1 "モデルを検証できませんでした。"
+    }
+    download_model_file "$TEMPLATE_NAME" "$TEMPLATE_SIZE" "$TEMPLATE_SHA256" "$model_dir/$TEMPLATE_NAME" || {
+        flock -u 8
+        error 1 "翻訳テンプレートを検証できませんでした。"
+    }
+
+    marker_tmp="${marker}.part"
+    jq -n \
+        --arg revision "$MODEL_REVISION" \
+        --arg gguf "$GGUF_NAME" --argjson gguf_size "$GGUF_SIZE" --arg gguf_sha "$GGUF_SHA256" \
+        --arg template "$TEMPLATE_NAME" --argjson template_size "$TEMPLATE_SIZE" --arg template_sha "$TEMPLATE_SHA256" \
+        '{revision:$revision,files:{($gguf):{size:$gguf_size,sha256:$gguf_sha},($template):{size:$template_size,sha256:$template_sha}}}' \
+        >"$marker_tmp"
+    mv -- "$marker_tmp" "$marker"
+    flock -u 8
+    printf 'モデルを検証しました: %s\n' "$model_dir"
+}
+
+model_is_ready() {
+    local model_dir="$MODEL_ROOT/$MODEL_REVISION" marker="$MODEL_ROOT/$MODEL_REVISION/.verified.json"
+    [[ -f "$marker" ]] || return 1
+    jq -e \
+        --arg revision "$MODEL_REVISION" \
+        --arg gguf "$GGUF_NAME" --argjson gguf_size "$GGUF_SIZE" --arg gguf_sha "$GGUF_SHA256" \
+        --arg template "$TEMPLATE_NAME" --argjson template_size "$TEMPLATE_SIZE" --arg template_sha "$TEMPLATE_SHA256" \
+        '.revision == $revision and .files[$gguf].size == $gguf_size and .files[$gguf].sha256 == $gguf_sha and .files[$template].size == $template_size and .files[$template].sha256 == $template_sha' \
+        "$marker" >/dev/null 2>&1 || return 1
+    [[ "$(file_size "$model_dir/$GGUF_NAME")" == "$GGUF_SIZE" ]] || return 1
+    [[ "$(file_size "$model_dir/$TEMPLATE_NAME")" == "$TEMPLATE_SIZE" ]]
+}
+
+now_milliseconds() {
+    local stamp seconds fraction
+    stamp=$EPOCHREALTIME
+    seconds=${stamp%%.*}
+    fraction=${stamp#*.}
+    printf '%s%03d' "$seconds" "$((10#$fraction / 1000))"
+}
+
+milliseconds_as_seconds() {
+    printf '%d.%03d' "$(($1 / 1000))" "$(($1 % 1000))"
+}
+
+process_starttime() {
+    local pid=$1 stat_line stat_rest
+    local -a fields
+    [[ -r "/proc/$pid/stat" ]] || return 1
+    IFS= read -r stat_line <"/proc/$pid/stat" || return 1
+    stat_rest=${stat_line##*) }
+    read -r -a fields <<<"$stat_rest"
+    ((${#fields[@]} >= 20)) || return 1
+    [[ "${fields[0]}" != "Z" ]] || return 1
+    printf '%s' "${fields[19]}"
+}
+
+process_identity_alive() {
+    local pid=$1 starttime=$2 current
+    kill -0 "$pid" 2>/dev/null || return 1
+    current=$(process_starttime "$pid") || return 1
+    [[ "$current" == "$starttime" ]]
+}
+
+read_state_file() {
+    local file=$1
+    jq -e '
+        (.pid | type) == "number" and (.pid == (.pid | floor)) and .pid > 0 and
+        (.starttime | type) == "string" and (.starttime | length) > 0 and
+        (.port | type) == "number" and (.port == (.port | floor)) and .port > 0 and .port <= 65535 and
+        (.revision | type) == "string" and (.revision | length) > 0
+    ' "$file" >/dev/null 2>&1 || return 1
+    STATE_PID=$(jq -r '.pid' "$file") || return 1
+    STATE_STARTTIME=$(jq -r '.starttime' "$file") || return 1
+    STATE_PORT=$(jq -r '.port' "$file") || return 1
+    STATE_REVISION=$(jq -r '.revision' "$file") || return 1
+}
+
+acquire_state_lock() {
+    STATE_DIR=$(state_directory)
+    mkdir -p -- "$STATE_DIR" || environment_error "状態ディレクトリを作成できません: $STATE_DIR"
+    exec 9>"$STATE_DIR/lock"
+    flock -x 9
+}
+
+release_state_lock() {
+    flock -u 9
+    exec 9>&-
+}
+
+port_has_listener() {
+    local port=$1
+    curl --silent --output /dev/null --connect-timeout 2 --max-time 2 \
+        "http://127.0.0.1:$port/health" >/dev/null 2>&1
+}
+
+to_windows_path() {
+    if command -v wslpath >/dev/null 2>&1; then
+        wslpath -w "$1" 2>/dev/null || printf '%s' "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+prepare_server() {
+    local port=$1 state_file pid starttime gguf_windows template_windows
+    STATE_DIR=$(state_directory)
+    mkdir -p -- "$STATE_DIR" || environment_error "状態ディレクトリを作成できません: $STATE_DIR"
+    state_file="$STATE_DIR/server-$port"
+
+    exec 9>"$STATE_DIR/lock"
+    flock -x 9
+    if [[ -f "$state_file" ]] && read_state_file "$state_file" \
+        && [[ "$STATE_PORT" == "$port" ]] \
+        && process_identity_alive "$STATE_PID" "$STATE_STARTTIME"; then
+        if [[ "$STATE_REVISION" != "$MODEL_REVISION" ]]; then
+            flock -u 9
+            exec 9>&-
+            environment_error "別 revision のサーバーが動作中です。plamo-translate --stop を実行してください。"
+        fi
+        SERVER_PID=$STATE_PID
+        SERVER_STARTTIME=$STATE_STARTTIME
+        SERVER_STARTED_HERE=0
+        flock -u 9
+        exec 9>&-
+        return 0
+    fi
+
+    if port_has_listener "$port"; then
+        rm -f -- "$state_file"
+        flock -u 9
+        exec 9>&-
+        environment_error "ポート $port はこの CLI が起動していないサーバーに使われています。本文は送信しません。"
+    fi
+    rm -f -- "$state_file"
+
+    command -v llama-server.exe >/dev/null 2>&1 || {
+        flock -u 9
+        exec 9>&-
+        environment_error "llama-server.exe がありません。winget install ggml.llamacpp を実行してください。"
+    }
+    gguf_windows=$(to_windows_path "$MODEL_ROOT/$MODEL_REVISION/$GGUF_NAME")
+    template_windows=$(to_windows_path "$MODEL_ROOT/$MODEL_REVISION/$TEMPLATE_NAME")
+    setsid nohup llama-server.exe \
+        -m "$gguf_windows" \
+        -c "$CONTEXT_SIZE" \
+        --host 127.0.0.1 \
+        --port "$port" \
+        --alias "$MODEL_ALIAS" \
+        --chat-template-file "$template_windows" \
+        --no-prefill-assistant \
+        -ngl 99 \
+        9>&- </dev/null >"$STATE_DIR/server-$port.log" 2>&1 &
+    pid=$!
+    starttime=""
+    local starttime_attempt=0
+    while ((starttime_attempt < 20)); do
+        starttime=$(process_starttime "$pid" 2>/dev/null || true)
+        [[ -n "$starttime" ]] && break
+        starttime_attempt=$((starttime_attempt + 1))
+        sleep 0.05
+    done
+    if [[ -z "$starttime" ]]; then
+        kill "$pid" 2>/dev/null || true
+        flock -u 9
+        exec 9>&-
+        environment_error "llama-server.exe を起動できませんでした。"
+    fi
+    jq -n \
+        --argjson pid "$pid" \
+        --arg starttime "$starttime" \
+        --argjson port "$port" \
+        --arg revision "$MODEL_REVISION" \
+        '{pid:$pid,starttime:$starttime,port:$port,revision:$revision}' \
+        >"$state_file.part"
+    mv -- "$state_file.part" "$state_file"
+    SERVER_PID=$pid
+    SERVER_STARTTIME=$starttime
+    SERVER_STARTED_HERE=1
+    flock -u 9
+    exec 9>&-
+}
+
+wait_for_server() {
+    local port=$1 deadline remaining timeout response status rc
+    deadline=$(( $(now_milliseconds) + READY_TIMEOUT_SECONDS * 1000 ))
+    while :; do
+        remaining=$((deadline - $(now_milliseconds)))
+        ((remaining > 0)) || break
+        process_identity_alive "$SERVER_PID" "$SERVER_STARTTIME" || return 1
+        ((remaining <= HTTP_TIMEOUT_SECONDS * 1000)) || remaining=$((HTTP_TIMEOUT_SECONDS * 1000))
+        timeout=$(milliseconds_as_seconds "$remaining")
+        response=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --connect-timeout "$timeout" --max-time "$timeout" \
+            "http://127.0.0.1:$port/health" 2>/dev/null) && rc=0 || rc=$?
+        status=$response
+        if ((rc == 0)) && [[ "$status" == "200" ]]; then
+            return 0
+        fi
+        remaining=$((deadline - $(now_milliseconds)))
+        ((remaining > 0)) || break
+        ((remaining <= 1000)) || remaining=1000
+        sleep "$(milliseconds_as_seconds "$remaining")"
+    done
+
+    if ((SERVER_STARTED_HERE == 1)); then
+        STATE_DIR=$(state_directory)
+        local state_file="$STATE_DIR/server-$port"
+        exec 9>"$STATE_DIR/lock"
+        flock -x 9
+        if [[ -f "$state_file" ]] && read_state_file "$state_file" \
+            && [[ "$STATE_PID" == "$SERVER_PID" && "$STATE_STARTTIME" == "$SERVER_STARTTIME" && "$STATE_PORT" == "$port" ]]; then
+            kill "$SERVER_PID" 2>/dev/null || true
+            local kill_deadline=$(( $(now_milliseconds) + 5000 ))
+            while process_identity_alive "$SERVER_PID" "$SERVER_STARTTIME" && (( $(now_milliseconds) < kill_deadline )); do
+                sleep 0.1
+            done
+            if process_identity_alive "$SERVER_PID" "$SERVER_STARTTIME"; then
+                kill -KILL "$SERVER_PID" 2>/dev/null || true
+            fi
+            rm -f -- "$state_file"
+        fi
+        flock -u 9
+        exec 9>&-
+    fi
+    return 1
+}
+
+server_has_alias() {
+    local port=$1 response="$2" status rc
+    status=$(curl --silent --output "$response" --write-out '%{http_code}' \
+        --connect-timeout "$HTTP_TIMEOUT_SECONDS" --max-time "$HTTP_TIMEOUT_SECONDS" \
+        "http://127.0.0.1:$port/v1/models" 2>/dev/null) && rc=0 || rc=$?
+    ((rc == 0)) && [[ "$status" == "200" ]] || return 1
+    jq -e --arg alias "$MODEL_ALIAS" '.data | type == "array" and any(.[]; .id == $alias)' "$response" >/dev/null 2>&1
+}
+
+stop_servers() {
+    local dir state_file port pid starttime alive
+    dir=$(state_directory)
+    [[ -d "$dir" ]] || return 0
+    exec 9>"$dir/lock"
+    flock -x 9
+    for state_file in "$dir"/server-*; do
+        [[ -f "$state_file" ]] || continue
+        port=${state_file##*/server-}
+        [[ "$port" =~ ^[0-9]+$ ]] || continue
+        pid=""
+        starttime=""
+        state_revision=""
+        alive=0
+        if read_state_file "$state_file" && [[ "$STATE_PORT" == "$port" ]]; then
+            pid=$STATE_PID
+            starttime=$STATE_STARTTIME
+            if process_identity_alive "$pid" "$starttime"; then
+                alive=1
+            fi
+        fi
+        if ((alive == 1)); then
+            kill "$pid" 2>/dev/null || true
+            local stop_deadline=$(( $(now_milliseconds) + 5000 ))
+            while process_identity_alive "$pid" "$starttime" && (( $(now_milliseconds) < stop_deadline )); do
+                sleep 0.1
+            done
+            if process_identity_alive "$pid" "$starttime"; then
+                kill -KILL "$pid" 2>/dev/null || true
+            fi
+        elif port_has_listener "$port"; then
+            printf '%s: この CLI が起動したサーバーではないので止めません (port %s)。\n' "$PROGRAM" "$port" >&2
+        fi
+        rm -f -- "$state_file"
+    done
+    flock -u 9
+    exec 9>&-
+}
+
+validate_remote_url() {
+    local url=$1 port
+    if [[ "$url" =~ ^http://(127\.0\.0\.1|localhost):([0-9]+)$ ]]; then
+        port=${BASH_REMATCH[2]}
+        ((${#port} <= 5)) || usage_error "PLAMO_TRANSLATE_URL のポートが不正です。"
+        ((10#$port >= 1 && 10#$port <= 65535)) || usage_error "PLAMO_TRANSLATE_URL のポートが不正です。"
+        printf '%s' "${url%/}"
+    elif [[ "$url" == https://* ]]; then
+        printf '%s' "${url%/}"
+    else
+        usage_error "PLAMO_TRANSLATE_URL は loopback の HTTP または HTTPS を指定してください。"
+    fi
+}
+
+post_translation() {
+    local base_url=$1 payload=$2 response_file=$3 http_status curl_rc message content_file finish_reason
+    http_status=$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+        --connect-timeout "$HTTP_TIMEOUT_SECONDS" --max-time "$CHAT_TIMEOUT_SECONDS" \
+        --header 'Content-Type: application/json' --data-binary "$payload" \
+        "$base_url/v1/chat/completions") && curl_rc=0 || curl_rc=$?
+    if ((curl_rc != 0)); then
+        printf '%s: 翻訳サーバーとの通信に失敗しました (curl %s)。\n' "$PROGRAM" "$curl_rc" >&2
+        return 1
+    fi
+    if [[ ! "$http_status" =~ ^2[0-9][0-9]$ ]]; then
+        message=$(jq -r '.error.message // empty' "$response_file" 2>/dev/null || true)
+        if [[ -n "$message" ]]; then
+            printf '%s: %s\n' "$PROGRAM" "$message" >&2
+        else
+            printf '%s: 翻訳サーバーが HTTP %s を返しました。\n' "$PROGRAM" "$http_status" >&2
+        fi
+        return 1
+    fi
+    if ! jq -e '.choices[0].message.content | type == "string"' "$response_file" >/dev/null 2>&1; then
+        printf '%s: 翻訳サーバーの応答に choices[0].message.content がありません。\n' "$PROGRAM" >&2
+        return 1
+    fi
+
+    content_file="${response_file}.content"
+    jq -j '.choices[0].message.content' "$response_file" >"$content_file" || {
+        printf '%s: 翻訳サーバーの応答を読み取れません。\n' "$PROGRAM" >&2
+        rm -f -- "$content_file"
+        return 1
+    }
+    cat -- "$content_file"
+    printf '\n'
+    finish_reason=$(jq -r '.choices[0].finish_reason // empty' "$response_file" 2>/dev/null || true)
+    rm -f -- "$content_file"
+    if [[ "$finish_reason" == "length" ]]; then
+        printf '%s: 出力が max_tokens で途中までになりました。\n' "$PROGRAM" >&2
+        return 4
+    fi
+    return 0
+}
+
+# bash の [ぁ-ん] のような範囲は C.UTF-8 で日本語に一致しないため、ロケールに依らない jq (Oniguruma) の Unicode 文字種で判定する。
+contains_japanese() {
+    jq -en --arg text "$1" '$text | test("[\\p{Hiragana}\\p{Katakana}\\p{Han}]")' >/dev/null
+}
+
+translate() {
+    local port base_url target_lang char_count max_tokens kwargs payload response_models url_override
+    acquire_input
+    if ((TARGET_LANG_SET == 1)); then
+        target_lang=$TARGET_LANG
+    elif contains_japanese "$INPUT_TEXT"; then
+        target_lang="en"
+    else
+        target_lang="ja"
+    fi
+
+    char_count=${#INPUT_TEXT}
+    max_tokens=$((char_count * 4))
+    ((max_tokens >= 512)) || max_tokens=512
+    ((max_tokens <= 8192)) || max_tokens=8192
+    kwargs=$(jq -cn \
+        --arg target "$target_lang" --arg source "$SOURCE_LANG" --arg context "$CONTEXT_TEXT" --arg form "$FORM" \
+        --argjson source_set "$SOURCE_LANG_SET" --argjson context_set "$CONTEXT_SET" --argjson form_set "$FORM_SET" \
+        '{target_lang:$target} + (if $source_set == 1 then {source_lang:$source} else {} end) + (if $context_set == 1 then {context:$context} else {} end) + (if $form_set == 1 then {form:$form} else {} end)')
+    payload=$(jq -cn \
+        --arg model "$MODEL_ALIAS" --arg text "$INPUT_TEXT" --argjson kwargs "$kwargs" --argjson max_tokens "$max_tokens" \
+        '{model:$model,messages:[{role:"user",content:$text}],chat_template_kwargs:$kwargs,temperature:0,max_tokens:$max_tokens}')
+
+    response_file=$(mktemp)
+    trap 'rm -f -- "$response_file" "${response_file}.content"' EXIT
+    if [[ -n ${PLAMO_TRANSLATE_URL+x} ]]; then
+        url_override=$(validate_remote_url "$PLAMO_TRANSLATE_URL")
+        if post_translation "$url_override" "$payload" "$response_file"; then
+            return 0
+        else
+            return $?
+        fi
+    fi
+
+    if ! model_is_ready; then
+        environment_error "モデルがありません。plamo-translate --setup を実行してください。"
+    fi
+    port=${PLAMO_TRANSLATE_PORT:-$DEFAULT_PORT}
+    [[ "$port" =~ ^[0-9]+$ ]] || usage_error "PLAMO_TRANSLATE_PORT は 1〜65535 の整数で指定してください。"
+    ((${#port} <= 5)) || usage_error "PLAMO_TRANSLATE_PORT は 1〜65535 の整数で指定してください。"
+    ((10#$port >= 1 && 10#$port <= 65535)) || usage_error "PLAMO_TRANSLATE_PORT は 1〜65535 の整数で指定してください。"
+    prepare_server "$port"
+    if ! wait_for_server "$port"; then
+        environment_error "サーバーが ${READY_TIMEOUT_SECONDS} 秒以内に準備できませんでした。必要なら plamo-translate --stop で再試行してください。"
+    fi
+    process_identity_alive "$SERVER_PID" "$SERVER_STARTTIME" || environment_error "サーバーが停止しました。"
+    response_models=$(mktemp)
+    if ! server_has_alias "$port" "$response_models"; then
+        rm -f -- "$response_models"
+        environment_error "サーバーにモデル alias $MODEL_ALIAS がありません。本文は送信しません。"
+    fi
+    rm -f -- "$response_models"
+    process_identity_alive "$SERVER_PID" "$SERVER_STARTTIME" || environment_error "サーバーが停止しました。"
+    base_url="http://127.0.0.1:$port"
+    post_translation "$base_url" "$payload" "$response_file"
+}
+
+if [[ -n ${PLAMO_TRANSLATE_URL+x} && "$ACTION" != "translate" ]]; then
+    usage_error "PLAMO_TRANSLATE_URL の設定中は --setup と --stop を使えません。"
+fi
+
+if [[ "$ACTION" == "setup" ]]; then
+    ((INPUT_TEXT_SET == 0 && INPUT_FILE_COUNT == 0 && TARGET_LANG_SET == 0 && SOURCE_LANG_SET == 0 && CONTEXT_SET == 0 && FORM_SET == 0)) || usage_error "--setup または --stop と翻訳オプションは同時に使えません。"
+    setup_model
+elif [[ "$ACTION" == "stop" ]]; then
+    ((INPUT_TEXT_SET == 0 && INPUT_FILE_COUNT == 0 && TARGET_LANG_SET == 0 && SOURCE_LANG_SET == 0 && CONTEXT_SET == 0 && FORM_SET == 0)) || usage_error "--setup または --stop と翻訳オプションは同時に使えません。"
+    stop_servers
+else
+    translate
+fi
