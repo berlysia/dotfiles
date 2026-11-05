@@ -118,3 +118,91 @@ test(
     }
   },
 );
+
+const homeSrc = path.join(import.meta.dirname, "../home");
+
+// Renders a template from a copy of the needed sources, with config.json's
+// lifetime replaced, so N's single home is what the units and the restart hash read.
+function render(template, minutes = 450) {
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-render-")),
+  );
+  try {
+    const src = path.join(root, "src");
+    for (const rel of [
+      template,
+      "dot_config/mise/conf.d/gh-auth.toml",
+      "dot_config/systemd/user/ghtkn-agent.service.tmpl",
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true });
+      fs.copyFileSync(path.join(homeSrc, rel), path.join(src, rel));
+    }
+    const config = JSON.parse(
+      fs.readFileSync(
+        path.join(homeSrc, "dot_config/gh-auth/config.json"),
+        "utf8",
+      ),
+    );
+    config.agentLifetimeMinutes = minutes;
+    fs.mkdirSync(path.join(src, "dot_config/gh-auth"), { recursive: true });
+    fs.writeFileSync(
+      path.join(src, "dot_config/gh-auth/config.json"),
+      JSON.stringify(config, null, 2),
+    );
+    const chezmoiConfig = path.join(root, "chezmoi.json");
+    fs.writeFileSync(chezmoiConfig, "{}");
+    const result = spawnSync(
+      "chezmoi",
+      [
+        "execute-template",
+        "--source",
+        src,
+        "--config",
+        chezmoiConfig,
+        "--override-data",
+        JSON.stringify({ chezmoi: { os: "linux" } }),
+      ],
+      {
+        input: fs.readFileSync(path.join(src, template), "utf8"),
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: root },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("the ghtkn unit takes N from config.json", { skip: !hasChezmoi }, () => {
+  const unit = render("dot_config/systemd/user/ghtkn-agent.service.tmpl");
+  assert.match(unit, /^RuntimeMaxSec=450min$/m);
+  assert.match(unit, /^Restart=on-failure$/m);
+  assert.match(unit, /^LimitCORE=0$/m);
+  assert.match(
+    render("dot_config/systemd/user/ghtkn-agent.service.tmpl", 2),
+    /^RuntimeMaxSec=2min$/m,
+  );
+});
+
+test(
+  "the restart script changes when N changes and only then",
+  { skip: !hasChezmoi },
+  () => {
+    const script =
+      ".chezmoiscripts/run_onchange_after_restart-gh-auth-agents.sh.tmpl";
+    const a = render(script);
+    assert.equal(render(script), a);
+    assert.notEqual(render(script, 2), a);
+  },
+);
+
+test("ghtkn is pinned to an exact version with its publish date", () => {
+  const toml = fs.readFileSync(
+    path.join(homeSrc, "dot_config/mise/conf.d/gh-auth.toml"),
+    "utf8",
+  );
+  assert.match(toml, /^# v\d+\.\d+\.\d+ published \d{4}-\d{2}-\d{2}$/m);
+  assert.match(toml, /^"aqua:suzuki-shunsuke\/ghtkn" = "\d+\.\d+\.\d+"$/m);
+});

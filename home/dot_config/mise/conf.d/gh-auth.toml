@@ -1,0 +1,7 @@
+# gh credentials: ghtkn serves GitHub App user tokens for the user's own repos
+# from its agent backend (~/.config/ghtkn/ghtkn.yaml, ghtkn-agent.service).
+# Linux hosts only (home/.chezmoiignore). Exact version: the agent keeps running
+# the binary it started with, so an upgrade restarts it (run_onchange).
+[tools]
+# v0.4.3 published 2026-10-26
+"aqua:suzuki-shunsuke/ghtkn" = "0.4.3"
