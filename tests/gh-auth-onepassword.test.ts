@@ -10,6 +10,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   chooseOpCommand,
+  opNotice,
+  resolveOpCommand,
   MAX_PASSPHRASE_BYTES,
   normalizePassphrase,
   OnePassword,
@@ -497,4 +499,41 @@ test("readPassphrase on an unknown item fails without running anything else", ()
   const fixture = passphraseFixture([{ id: "password", value: "x" }]);
   const reason = failReason(readWithFake(fixture, "vault1", "nope"));
   assert.match(reason, /item get/);
+});
+
+test("GH_AUTH_OP picks the tool and never falls back silently", () => {
+  const yes = () => true;
+  const no = () => false;
+  assert.deepEqual(resolveOpCommand({}, yes, yes), {
+    ok: true,
+    value: "op.exe",
+  });
+  assert.deepEqual(resolveOpCommand({ GH_AUTH_OP: "op" }, yes, yes), {
+    ok: true,
+    value: "op",
+  });
+  assert.deepEqual(resolveOpCommand({ GH_AUTH_OP: "op.exe" }, yes, no), {
+    ok: true,
+    value: "op.exe",
+  });
+  assert.equal(resolveOpCommand({ GH_AUTH_OP: "op" }, yes, no).ok, false);
+  assert.equal(resolveOpCommand({ GH_AUTH_OP: "op.exe" }, no, yes).ok, false);
+  assert.equal(
+    resolveOpCommand({ GH_AUTH_OP: "1password" }, yes, yes).ok,
+    false,
+  );
+  // Unset or empty keeps the automatic choice, SSH included.
+  assert.deepEqual(
+    resolveOpCommand({ GH_AUTH_OP: "", SSH_CONNECTION: "1 2 3 4" }, yes, yes),
+    {
+      ok: true,
+      value: "op",
+    },
+  );
+});
+
+test("the notice says where the approval happens", () => {
+  assert.match(opNotice("op.exe"), /Windows Hello/);
+  assert.match(opNotice("op.exe"), /GH_AUTH_OP=op/);
+  assert.match(opNotice("op"), /Linux op/);
 });

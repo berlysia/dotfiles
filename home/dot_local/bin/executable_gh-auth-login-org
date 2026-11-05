@@ -11,6 +11,7 @@ case "${1:-}" in
 Usage: gh-auth-login-org
 Sign in with the GitHub CLI OAuth app (device flow, expiring token) and store the token pair in 1Password.
 Takes no arguments. Runs only for a human at a terminal.
+GH_AUTH_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
 Exit codes: 0 stored, 2 config, 4 sign-in failed, 5 not a human, 6 core dumps on, 7 1Password failed.
 USAGE
     exit 0

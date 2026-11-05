@@ -5,7 +5,12 @@ import path from "node:path";
 import { readConfig } from "./lib/config.ts";
 import { coreLimitIsZero } from "./lib/core-limit.ts";
 import { isHuman } from "./lib/human.ts";
-import { chooseOpCommand, OnePassword, opExeRuns } from "./lib/onepassword.ts";
+import {
+  opNotice,
+  resolveOpCommand,
+  OnePassword,
+  opExeRuns,
+} from "./lib/onepassword.ts";
 import { ptyUnlock } from "./lib/pty-unlock.ts";
 import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 
@@ -139,7 +144,10 @@ if (commandPath("script") === null)
 const ghtknPath = commandPath("ghtkn");
 if (ghtknPath === null) typeByHand("ghtkn is not on PATH");
 
-const op = new OnePassword(chooseOpCommand(process.env, opExeRuns));
+const opChoice = resolveOpCommand(process.env, opExeRuns);
+if (!opChoice.ok) fail(2, opChoice.reason);
+process.stderr.write(`${opNotice(opChoice.value)}\n`);
+const op = new OnePassword(opChoice.value);
 const opHint =
   op.command === "op"
     ? "sign in to the Linux op in this terminal (op signin)"

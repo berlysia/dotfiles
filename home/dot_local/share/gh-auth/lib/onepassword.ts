@@ -19,6 +19,46 @@ export function chooseOpCommand(
   return opExeRuns() ? "op.exe" : "op";
 }
 
+// GH_AUTH_OP picks the tool explicitly ("op" or "op.exe"), ahead of the
+// automatic choice. A tool that was asked for but cannot run is an error: we
+// never fall back to the other one silently.
+export function resolveOpCommand(
+  env: NodeJS.ProcessEnv,
+  opExeRuns: () => boolean,
+  opRuns: () => boolean = linuxOpRuns,
+): OpResult<OpCommand> {
+  const wanted = env.GH_AUTH_OP ?? "";
+  if (wanted === "")
+    return { ok: true, value: chooseOpCommand(env, opExeRuns) };
+  if (wanted === "op.exe") {
+    return opExeRuns()
+      ? { ok: true, value: "op.exe" }
+      : { ok: false, reason: "GH_AUTH_OP=op.exe but op.exe cannot run here" };
+  }
+  if (wanted === "op") {
+    return opRuns()
+      ? { ok: true, value: "op" }
+      : { ok: false, reason: "GH_AUTH_OP=op but the Linux op cannot run here" };
+  }
+  return { ok: false, reason: 'GH_AUTH_OP must be "op" or "op.exe"' };
+}
+
+// Said before 1Password is opened, so a silent wait for Windows Hello (or a
+// password prompt) is not mistaken for a hang.
+export function opNotice(command: OpCommand): string {
+  return command === "op.exe"
+    ? "gh-auth: waiting for 1Password approval on Windows (Windows Hello); set GH_AUTH_OP=op to use the Linux op instead"
+    : "gh-auth: using the Linux op (1Password master password in this terminal)";
+}
+
+export function linuxOpRuns(): boolean {
+  const r = spawnSync("op", ["--version"], {
+    stdio: "ignore",
+    timeout: 15_000,
+  });
+  return r.status === 0;
+}
+
 export function opExeRuns(): boolean {
   const r = spawnSync("op.exe", ["--version"], {
     stdio: "ignore",

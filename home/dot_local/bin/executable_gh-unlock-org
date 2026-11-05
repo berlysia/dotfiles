@@ -12,6 +12,7 @@ case "${1:-}" in
 Usage: gh-unlock-org
 Read the org OAuth token and the default PAT from 1Password (refreshing the OAuth pair when needed), restart the org agent, check its lifetime cap, and hand both tokens to it.
 Takes no arguments. Runs only for a human at a terminal.
+GH_AUTH_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
 Exit codes: 0 loaded, 2 config, 3 cap, 4 refresh token rejected, 5 not a human, 6 refresh pending, 7 token too short-lived, 8 core dumps on, 10 1Password, 11 store failed, 12 GitHub unreachable, 13 agent.
 USAGE
     exit 0
