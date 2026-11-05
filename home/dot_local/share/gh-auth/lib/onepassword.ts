@@ -166,17 +166,17 @@ export class OnePassword {
   readPassphrase(vault: string, item: string): OpResult<string> {
     const got = this.getItem(vault, item);
     if (!got.ok) return got;
-    const field = (got.value.fields ?? []).find(
-      (f) => f.id === "password" || f.label === "password",
-    );
-    if (typeof field?.value !== "string") {
+    const password = fieldValue(got.value.fields ?? [], "password");
+    if (password === undefined) {
       return { ok: false, reason: "the passphrase item has no password field" };
     }
-    return normalizePassphrase(field.value);
+    return normalizePassphrase(password);
   }
 
-  // The PAT item is made by hand: the token in "credential" and its expiry
-  // (ISO date) in a field labelled "expires_at".
+  // The PAT item is made by hand as an API Credential item: the token in its
+  // built-in credential field (id "credential", shown as "認証情報" in the
+  // Japanese app) or a custom field labelled "credential", and its expiry in a
+  // field labelled "expires_at" (a date field or an ISO date).
   readPat(
     vault: string,
     item: string,
@@ -184,20 +184,16 @@ export class OnePassword {
     const got = this.getItem(vault, item);
     if (!got.ok) return got;
     const fields = got.value.fields ?? [];
-    const find = (name: string) =>
-      fields.find((f) => f.id === name || f.label === name)?.value;
-    const token = find("credential");
-    const expiresAt = find("expires_at");
-    if (typeof token !== "string" || token === "") {
+    const token = fieldValue(fields, "credential");
+    const expiresRaw = fieldValue(fields, "expires_at");
+    if (token === undefined || token === "") {
       return { ok: false, reason: "the PAT item has no credential field" };
     }
-    if (typeof expiresAt !== "string" || Number.isNaN(Date.parse(expiresAt))) {
+    const expiresAt = expiresRaw === undefined ? null : parseExpiry(expiresRaw);
+    if (expiresAt === null) {
       return { ok: false, reason: "the PAT item has no expires_at date" };
     }
-    return {
-      ok: true,
-      value: { token, expiresAt: new Date(expiresAt).toISOString() },
-    };
+    return { ok: true, value: { token, expiresAt } };
   }
 
   createOAuth(
@@ -287,16 +283,39 @@ export function normalizePassphrase(raw: string): OpResult<string> {
   return { ok: true, value };
 }
 
+// Items made by hand can carry two fields that answer to one name: an API
+// Credential item's built-in field (id "credential", its label translated by
+// the app, e.g. "認証情報") and a custom field labelled "credential" that a
+// user adds when the built-in one does not show that name. The filled one wins.
+export function fieldValue(
+  fields: readonly ItemField[],
+  name: string,
+): string | undefined {
+  const matches = fields.filter((f) => f.id === name || f.label === name);
+  const filled = matches.find(
+    (f) => typeof f.value === "string" && f.value !== "",
+  );
+  const value = (filled ?? matches[0])?.value;
+  return typeof value === "string" ? value : undefined;
+}
+
+// 1Password DATE fields come back as Unix seconds ("1801656060"); text fields
+// may hold an ISO date. Returns an ISO string, or null when neither parses.
+export function parseExpiry(value: string): string | null {
+  if (/^\d{1,11}$/.test(value))
+    return new Date(Number(value) * 1000).toISOString();
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
 export function oauthFromItem(item: ItemJson): OpResult<OAuthTokens> {
   const out: Partial<OAuthTokens> = {};
   for (const [key, label] of Object.entries(OAUTH_FIELDS)) {
-    const field = (item.fields ?? []).find(
-      (f) => f.id === label || f.label === label,
-    );
-    if (typeof field?.value !== "string" || field.value === "") {
+    const value = fieldValue(item.fields ?? [], label);
+    if (value === undefined || value === "") {
       return { ok: false, reason: `the OAuth item has no ${label}` };
     }
-    out[key as keyof OAuthTokens] = field.value;
+    out[key as keyof OAuthTokens] = value;
   }
   return { ok: true, value: out as OAuthTokens };
 }
