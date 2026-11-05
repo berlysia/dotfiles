@@ -17,7 +17,7 @@ if [ -r "$_gh_auth_config" ] &&
       *ghtkn=locked*)
         printf 'gh-auth: ghtkn (your repos) is locked. Unlock now? [y/N] ' >&2
         read -r _ans || _ans=
-        case "$_ans" in [yY]*) ghtkn-unlock ;; esac
+        case "$_ans" in [yY]*) ghk unlock mine ;; esac
         ;;
       *ghtkn=stopped*)
         echo "gh-auth: the ghtkn agent is not running; start it with: systemctl --user start ghtkn-agent.service" >&2
@@ -27,7 +27,7 @@ if [ -r "$_gh_auth_config" ] &&
       *org=closed*)
         printf 'gh-auth: the org token is not loaded. Unlock now? [y/N] ' >&2
         read -r _ans || _ans=
-        case "$_ans" in [yY]*) gh-unlock-org ;; esac
+        case "$_ans" in [yY]*) ghk unlock org ;; esac
         ;;
       *org=stopped*)
         echo "gh-auth: the org agent is not running; start it with: systemctl --user start gh-org-agent.service" >&2

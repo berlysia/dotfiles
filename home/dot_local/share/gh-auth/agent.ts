@@ -4,7 +4,7 @@ import path from "node:path";
 import { agentSocketPath, type HeldToken } from "./lib/agent-client.ts";
 
 // Holds the org access token and the default PAT in memory, handed over once
-// by gh-unlock-org right after this process starts. It never refreshes and
+// by `ghk unlock org` right after this process starts. It never refreshes and
 // never sees a refresh token; systemd's RuntimeMaxSec ends it, and with it
 // the tokens. Wire format: lib/agent-client.ts.
 
@@ -115,8 +115,11 @@ if (import.meta.main) {
     process.stderr.write(`gh-org-agent: ${error.message}\n`);
     process.exit(1);
   });
-  server.listen(socketPath, () => chmodSync(socketPath, 0o600));
+  // Handlers go in before listen: a client can connect (and systemd or a test
+  // can send SIGTERM) as soon as the socket is bound, and a signal that lands
+  // before the handler exists kills the process instead of a clean exit 0.
   const stop = () => server.close(() => process.exit(0));
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
+  server.listen(socketPath, () => chmodSync(socketPath, 0o600));
 }

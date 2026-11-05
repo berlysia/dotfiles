@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { getToken } from "./lib/agent-client.ts";
+import { markerLine, readMarker } from "./lib/pending-marker.ts";
 
-// One line for gh_auth_unlock.sh: "ghtkn=<state> org=<state>". Both agents
+// One line for gh_auth_unlock.sh: "ghtkn=<state> org=<state>"; with --human,
+// the three lines of `ghk status`. Both agents
 // are asked at once and each answer is capped at 0.5 s, so a shell start
 // never waits on a stuck agent.
 //   ghtkn: unlocked | locked | stopped | unknown
@@ -45,8 +47,21 @@ function ghtknState(): Promise<string> {
   });
 }
 
-const [ghtkn, org] = await Promise.all([
-  ghtknState(),
-  getToken("org").then((r) => r.kind),
-]);
-process.stdout.write(`ghtkn=${ghtkn} org=${org}\n`);
+const [ghtkn, org] = await Promise.all([ghtknState(), getToken("org")]);
+
+if (process.argv.includes("--human")) {
+  // `ghk status`: three lines, never a token value. Always exits 0; the state
+  // is in the text.
+  const orgLine =
+    org.kind === "token" ? `open until ${org.expiresAt}` : org.kind;
+  const marker = readMarker();
+  process.stdout.write(`mine (ghtkn): ${ghtkn}\n`);
+  process.stdout.write(`org: ${orgLine}\n`);
+  process.stdout.write(
+    marker
+      ? `refresh-pending: ${markerLine(marker)}\n`
+      : "refresh-pending: none\n",
+  );
+} else {
+  process.stdout.write(`ghtkn=${ghtkn} org=${org.kind}\n`);
+}

@@ -23,7 +23,13 @@ case "$FAKE_GHTKN" in
   *) echo '{"agent":{"running":false}}' ;;
 esac
 `;
-const LOGGER = (name) => `#!/bin/sh\necho ${name} >> "$FAKE_LOG"\n`;
+// A fake ghk that logs its arguments; FAKE_GHK_MINE_EXIT is the exit code of
+// "unlock mine" (ghk's 9 and 10 are the ones the shell must survive).
+const FAKE_GHK = `#!/bin/sh
+echo "ghk $*" >> "$FAKE_LOG"
+[ "$*" = "unlock mine" ] && exit "\${FAKE_GHK_MINE_EXIT:-0}"
+exit 0
+`;
 
 const cleanups = [];
 afterEach(() => {
@@ -43,9 +49,7 @@ function setup({ prompt = true } = {}) {
   fs.mkdirSync(bin);
   fs.mkdirSync(run, { mode: 0o700 });
   fs.writeFileSync(path.join(bin, "ghtkn"), FAKE_GHTKN, { mode: 0o755 });
-  for (const name of ["ghtkn-unlock", "gh-unlock-org"]) {
-    fs.writeFileSync(path.join(bin, name), LOGGER(name), { mode: 0o755 });
-  }
+  fs.writeFileSync(path.join(bin, "ghk"), FAKE_GHK, { mode: 0o755 });
   const config = JSON.parse(
     fs.readFileSync(
       path.join(repo, "home/dot_config/gh-auth/config.json"),
@@ -166,14 +170,14 @@ test("both agents open: no question, quickly", opts, async () => {
 });
 
 test(
-  "a locked ghtkn offers ghtkn-unlock; y runs it, Enter skips",
+  "a locked ghtkn offers ghk unlock mine; y runs it, Enter skips",
   opts,
   async () => {
     const yes = setup();
     await startAgent(yes, true);
     const r1 = await source(yes, { ghtkn: "locked", input: "y\n" });
     assert.match(r1.out, /ghtkn \(your repos\) is locked/);
-    assert.deepEqual(yes.calls(), ["ghtkn-unlock"]);
+    assert.deepEqual(yes.calls(), ["ghk unlock mine"]);
 
     const skip = setup();
     await startAgent(skip, true);
@@ -182,13 +186,31 @@ test(
   },
 );
 
-test("an empty org agent offers gh-unlock-org", opts, async () => {
+test("an empty org agent offers ghk unlock org", opts, async () => {
   const ctx = setup();
   await startAgent(ctx, false);
   const r = await source(ctx, { input: "y\n" });
   assert.match(r.out, /org token is not loaded/);
-  assert.deepEqual(ctx.calls(), ["gh-unlock-org"]);
+  assert.deepEqual(ctx.calls(), ["ghk unlock org"]);
 });
+
+for (const code of ["9", "10"]) {
+  test(
+    `ghk unlock mine ending with ${code} does not stop the org offer`,
+    opts,
+    async () => {
+      const ctx = setup();
+      await startAgent(ctx, false);
+      const r = await source(ctx, {
+        ghtkn: "locked",
+        input: "y\ny\n",
+        extraEnv: { FAKE_GHK_MINE_EXIT: code },
+      });
+      assert.match(r.out, /org token is not loaded/);
+      assert.deepEqual(ctx.calls(), ["ghk unlock mine", "ghk unlock org"]);
+    },
+  );
+}
 
 test("a stopped org agent gets a one-line start hint", opts, async () => {
   const ctx = setup();

@@ -11,7 +11,7 @@ This directory contains common shell configuration files that are shared between
 - `human.sh` is read only by human shells. Besides aliases, it runs three start-up checks that print only when something needs attention:
   - `wslg_health.sh` warns when WSLg's compositor keeps crashing, which hides the keyring unlock dialog.
   - `keyring_health.sh` warns when the Secret Service does not answer within `KEYRING_HEALTH_TIMEOUT` seconds (default 1). It stays silent where there is no keyring.
-  - `gh_auth_unlock.sh` offers to unlock the gh credential agents (`ghtkn-unlock`, `gh-unlock-org`) when `~/.config/gh-auth/config.json` sets `promptOnShellStart` to true. Enter skips.
+  - `gh_auth_unlock.sh` offers to unlock the gh credential agents (`ghk unlock mine`, `ghk unlock org`) when `~/.config/gh-auth/config.json` sets `promptOnShellStart` to true. Enter skips.
 
 Use `git ls-files home/dot_shell_common` for the file list.
 

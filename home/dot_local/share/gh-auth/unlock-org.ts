@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { getToken, loadTokens } from "./lib/agent-client.ts";
+import { CMD } from "./lib/commands.ts";
 import { readConfig } from "./lib/config.ts";
 import { coreLimitIsZero } from "./lib/core-limit.ts";
 import { isHuman } from "./lib/human.ts";
@@ -22,7 +23,7 @@ import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 // Exit codes:
 //   0 the org agent holds the tokens (or already did)
 //   2 config unreadable          3 lifetime cap check failed (nothing handed over)
-//   4 refresh token rejected (sign in again with gh-auth-login-org)
+//   4 refresh token rejected (sign in again with ghk login-org)
 //   5 not a human                6 a refresh is pending (see the printed line)
 //   7 the access token would expire before the agent stops
 //   8 core dumps not disabled    10 1Password could not be opened or read
@@ -30,28 +31,25 @@ import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 //   12 GitHub could not be reached for the refresh
 //   13 the org agent could not be restarted or did not take the tokens
 const UNIT = "gh-org-agent.service";
-const RETRY_LOGIN = "gh-auth-login-org";
+const RETRY_LOGIN = CMD.loginOrg;
 const MINUTE = 60_000;
 const PAT_WARN_DAYS = 14;
 
 function fail(code: number, message: string): never {
-  process.stderr.write(`gh-unlock-org: ${message}\n`);
+  process.stderr.write(`${CMD.unlockOrg}: ${message}\n`);
   process.exit(code);
 }
 
 function opGuidance(command: string): string {
   return command === "op"
-    ? "sign in to the Linux op in this terminal (op signin) and run gh-unlock-org again"
-    : "approve the 1Password prompt on Windows (op.exe) and run gh-unlock-org again";
+    ? `sign in to the Linux op in this terminal (op signin) and run ${CMD.unlockOrg} again`
+    : `approve the 1Password prompt on Windows (op.exe) and run ${CMD.unlockOrg} again`;
 }
 
 if (!isHuman())
   fail(5, "refusing: only a human at a terminal unlocks the org token");
 if (!coreLimitIsZero())
-  fail(
-    8,
-    "core dumps are not disabled; run it through ~/.local/bin/gh-unlock-org",
-  );
+  fail(8, `core dumps are not disabled; run it through ${CMD.unlockOrg}`);
 
 const config = readConfig();
 if (!config.ok) fail(2, config.reason);
@@ -90,7 +88,7 @@ if (remaining(tokens.accessExpiresAt) < (agentLifetimeMinutes + 10) * MINUTE) {
   // The marker comes first: if this process dies anywhere after the refresh
   // request, the next run sees it and does not spend the refresh token again.
   try {
-    writeMarker("gh-unlock-org refreshed the org token", RETRY_LOGIN);
+    writeMarker(`${CMD.unlockOrg} refreshed the org token`, RETRY_LOGIN);
   } catch (error) {
     fail(
       11,
@@ -103,7 +101,7 @@ if (remaining(tokens.accessExpiresAt) < (agentLifetimeMinutes + 10) * MINUTE) {
       clearMarker();
       fail(
         12,
-        "GitHub could not be reached; nothing changed, run gh-unlock-org again later",
+        `GitHub could not be reached; nothing changed, run ${CMD.unlockOrg} again later`,
       );
     }
     // A definite rejection: the refresh token was not rotated. GitHub answers
@@ -174,9 +172,9 @@ if (!loaded.ok) fail(13, loaded.reason);
 
 if (remaining(pat.value.expiresAt) <= PAT_WARN_DAYS * 24 * 60 * MINUTE) {
   process.stderr.write(
-    `gh-unlock-org: the default PAT expires at ${pat.value.expiresAt}; create a new public_repo PAT on GitHub and update its 1Password item\n`,
+    `${CMD.unlockOrg}: the default PAT expires at ${pat.value.expiresAt}; create a new public_repo PAT on GitHub and update its 1Password item\n`,
   );
 }
 process.stderr.write(
-  `gh-unlock-org: the org agent holds the tokens until it stops (${agentLifetimeMinutes} min)\n`,
+  `${CMD.unlockOrg}: the org agent holds the tokens until it stops (${agentLifetimeMinutes} min)\n`,
 );

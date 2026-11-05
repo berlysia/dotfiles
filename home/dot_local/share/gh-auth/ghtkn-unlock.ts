@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { CMD } from "./lib/commands.ts";
 import { readConfig } from "./lib/config.ts";
 import { coreLimitIsZero } from "./lib/core-limit.ts";
 import { isHuman } from "./lib/human.ts";
@@ -47,12 +48,12 @@ function readAgentState(): AgentState {
 }
 
 function fail(code: number, message: string): never {
-  process.stderr.write(`ghtkn-unlock: ${message}\n`);
+  process.stderr.write(`${CMD.unlockMine}: ${message}\n`);
   process.exit(code);
 }
 
 function note(message: string): void {
-  process.stderr.write(`ghtkn-unlock: ${message}\n`);
+  process.stderr.write(`${CMD.unlockMine}: ${message}\n`);
 }
 
 function keyFileExists(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -87,10 +88,7 @@ const manual = process.argv.slice(2).includes("--manual");
 if (!isHuman())
   fail(5, "refusing: only a human at a terminal unlocks the agent");
 if (!coreLimitIsZero()) {
-  fail(
-    8,
-    "core dumps are not disabled; run it through ~/.local/bin/ghtkn-unlock",
-  );
+  fail(8, `core dumps are not disabled; run it through ${CMD.unlockMine}`);
 }
 
 // 3. Config. 4. Nothing to do when already unlocked.
@@ -173,7 +171,7 @@ if (result.kind === "cannot-start")
 if (readAgentState() === "unlocked") process.exit(0);
 const guidance = [
   "fix the 1Password item to hold the current passphrase",
-  "or run 'ghtkn-unlock --manual' to type it",
+  `or run '${CMD.unlockMineManual}' to type it`,
   "check the agent with 'ghtkn info'",
 ].join("; ");
 if (result.kind === "timeout")

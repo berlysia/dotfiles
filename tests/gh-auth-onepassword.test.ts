@@ -1,4 +1,4 @@
-// 1Password access, the refresh-pending marker, and gh-auth-login-org run as a
+// 1Password access, the refresh-pending marker, and `ghk login-org` run as a
 // process against a fake `op` and a local fake GitHub.
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -29,10 +29,7 @@ import { GH_OAUTH_CLIENT_SECRET } from "../home/dot_local/share/gh-auth/lib/oaut
 
 const repo = path.join(import.meta.dirname, "..");
 const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
-const wrapper = path.join(
-  repo,
-  "home/dot_local/bin/executable_gh-auth-login-org",
-);
+const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
 const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
@@ -76,7 +73,7 @@ test("the marker holds three fields, mode 600 under a 700 directory", () => {
   );
   writeMarker(
     "refresh failed",
-    "gh-unlock-org",
+    "ghk unlock org",
     file,
     new Date("2026-11-05T00:00:00Z"),
   );
@@ -89,9 +86,27 @@ test("the marker holds three fields, mode 600 under a 700 directory", () => {
   ]);
   const marker = readMarker(file);
   assert.ok(marker);
-  assert.match(markerLine(marker), /run: gh-unlock-org$/);
+  assert.match(markerLine(marker), /run: ghk unlock org$/);
   clearMarker(file);
   assert.equal(readMarker(file), null);
+});
+
+test("a marker written under an old command name is read under the new one", () => {
+  const file = path.join(
+    tempRoot("gh-auth-marker-"),
+    "state/gh-auth/refresh-pending",
+  );
+  for (const [old, current] of [
+    ["gh-auth-login-org", "ghk login-org"],
+    ["gh-unlock-org", "ghk unlock org"],
+    ["ghtkn-unlock", "ghk unlock mine"],
+  ]) {
+    writeMarker("refresh failed", old, file);
+    const marker = readMarker(file);
+    assert.ok(marker);
+    assert.equal(marker.retryCommand, current);
+    assert.match(markerLine(marker), new RegExp(`run: ${current}$`));
+  }
 });
 
 test("the core limit check reads both soft and hard", () => {
@@ -221,7 +236,7 @@ function runLogin(
   return new Promise((resolve) => {
     const child = spawn(
       "script",
-      ["-qec", `exec bash ${wrapper}`, "/dev/null"],
+      ["-qec", `exec bash ${wrapper} login-org`, "/dev/null"],
       {
         env: { ...ctx.env, ...extraEnv },
         stdio: ["ignore", "pipe", "pipe"],
@@ -286,7 +301,7 @@ test(
       });
       assert.equal(r.status, 7, r.out);
       const marker = JSON.parse(fs.readFileSync(ctx.marker, "utf8"));
-      assert.equal(marker.retryCommand, "gh-auth-login-org");
+      assert.equal(marker.retryCommand, "ghk login-org");
       assertNoSecrets(ctx, r.out);
     } finally {
       gh.close();
