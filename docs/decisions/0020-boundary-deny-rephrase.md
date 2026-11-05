@@ -96,6 +96,15 @@ ask の理由文は hook ごとに並べ方が違っていた。固定のメッ�
 - **恒久の修正**: 分類器の環境の記述（利用者の設定の `autoMode.environment`）が特定の repo を信頼する記述で全プロジェクトに効いていたので、組み込みの既定（`"$defaults"`）と個人のヘルパーの 1 行に書き換えた。実験の状態ではないので、切り替えの値を戻しても戻さない。
 - **見直す条件**: 2026-10-24 の報告を見て、3 つとも戻すか、止めたままにするか、deny だけ戻すかを利用者が決める。そのとき、上の「deny-node-modules は ask を返さない」の `tee`・`sort -o`・`uniq` の deny と、`xargs`・`find` の許可規則の削除も見直す（前者は `auto-approve` が allow を返すことを前提にしている）。hook なら deny だった呼び出しが実行されていたと分かったとき、または分類器の reject や人間への確認で作業が進まないと分かったときは、その場で利用者に報告し、戻すかどうかは利用者が決める。
 
+### 実験を閉じる（2026-11-05）
+
+自動承認 hook 3 つは停止したままにする。実験の通知、報告、replay、`deployed-at` の同期は削除する。guard と `auto_approval` の切り替えは残す。
+
+- **理由**: 利用者の方針は「auto mode を続ける（旧 auto-approve hook には戻さない）」である。2026-10-27 の報告には `wouldDenyAccepted: 121`、`wouldDenyRejected: 35` と記録されている。これは実験の計器が得た値として扱う。
+- **削除したもの**: `auto-mode-experiment.ts`、`auto-mode-experiment-report.ts`、`sync-experiment-deployed-at.sh` を削除した。関連するテスト（unit、heavy、perf）も削除した。削除した commit は `git log --diff-filter=D -1 --format=%H -- <path>` で調べる。ファイルは、その commit の親から `git show <commit>^:<path>` で取り出せる。
+- **残す報告**: `~/.claude/logs/auto-mode-experiment/` の `report-*.md` と `summary.json` は消さない。auto mode の棚卸し（戻せない操作が今の hook と許可規則で止まるか、auto mode が誤って止めた呼び出しをどの層が止めたか）の元データにする。広い `.chezmoiremove` の行で消されないよう、`tests/lib/chezmoiremove-coverage.mjs` の `KEEP` に入れた。消す手順は [残件](../plans/deny-node-modules-no-ask-followups.md) の「片付け」にある。
+- **却下した案**: 報告スクリプトと replay のテストを残すと、知らせと再生成の契機がなくなった後も replay のテストを保守する。報告スクリプトを lib から切り離して残すには改修が要る。どちらも採らない。
+
 ### deny して別の方法に誘導する候補は足さない（2026-10-10）
 
 ask をやめて判定なしにした綴りのうち、deny して別の方法を示す候補が 3 つあった。評価して、どれも足さないと決めた。

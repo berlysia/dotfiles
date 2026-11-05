@@ -2,14 +2,14 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Targets that stay deployed although no source file maps to them: a run
-// script under home/.chezmoiscripts creates or refreshes them on every apply.
-// A .chezmoiremove line for one of these would delete it on every apply, so
-// findLiveRemovals treats them like managed targets. Entries are glob patterns
-// but deliberately specific (no `.claude/.*`): a broad glob would also hide a
-// leftover from a deleted `home/dot_claude/dot_foo`. Delete an entry together
-// with its reason. This list is maintained by hand, so a new run script that
-// writes somewhere needs a new entry here.
+// Targets that stay deployed although no source file maps to them: some are
+// created or refreshed by run scripts, while others are runtime data we retain.
+// A .chezmoiremove line for one of these would delete it, so findLiveRemovals
+// treats them like managed targets. Entries are glob patterns but deliberately
+// specific (no `.claude/.*`): a broad glob would also hide a leftover from a
+// deleted `home/dot_claude/dot_foo`. Delete an entry together with its reason.
+// This list is maintained by hand, so a new run script that writes somewhere
+// needs a new entry here.
 export const KEEP = [
   // run_after_10-install-hook-deps.sh.tmpl: `bun install` in ~/.claude
   ".claude/bun.lock",
@@ -21,8 +21,10 @@ export const KEEP = [
   ".claude/mods/**",
   // run_onchange_update-settings-json.sh.tmpl: assembled with jq from the .settings.*.json parts
   ".claude/settings.json",
-  // run_onchange_update-settings-json.sh.tmpl: records when the auto-mode experiment was deployed
-  ".claude/logs/auto-mode-experiment/deployed-at",
+  // Reports of the closed auto-mode experiment: runtime data kept until the inventory in
+  // docs/plans/deny-node-modules-no-ask-followups.md is done. Not restorable once deleted.
+  ".claude/logs/auto-mode-experiment/report-*.md",
+  ".claude/logs/auto-mode-experiment/summary.json",
   // run_after_gc.sh.tmpl: timestamp of the last garbage collection
   ".claude/.last-gc",
   // run_after_10-install-apm-skills.sh.tmpl: records the installed external skill set

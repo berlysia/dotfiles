@@ -903,7 +903,7 @@ esac
   });
 });
 
-describe("auto-mode experiment notice", () => {
+describe("guard が登録されていても実験の通知を出さない", () => {
   const envHelper = new EnvironmentHelper();
   const dirs: string[] = [];
   afterEach(() => {
@@ -912,28 +912,56 @@ describe("auto-mode experiment notice", () => {
       rmSync(dir, { recursive: true, force: true });
   });
 
-  function homeWithSettings(settings: unknown): string {
-    const home = realpathSync(
-      mkdtempSync(join(tmpdir(), "session-experiment-home-")),
-    );
-    dirs.push(home);
-    mkdirSync(join(home, ".claude", "logs", "auto-mode-experiment"), {
+  function homeWithExperimentState(
+    guardRegistered: boolean,
+    existingHome?: string,
+  ): string {
+    const home =
+      existingHome ??
+      realpathSync(mkdtempSync(join(tmpdir(), "session-experiment-home-")));
+    if (existingHome === undefined) dirs.push(home);
+    const experimentDir = join(home, ".claude", "logs", "auto-mode-experiment");
+    mkdirSync(experimentDir, {
       recursive: true,
     });
+    writeFileSync(join(experimentDir, "deployed-at"), "2026-10-10T00:00:00Z\n");
+    writeFileSync(
+      join(experimentDir, "summary.json"),
+      JSON.stringify({
+        generatedAt: "2026-10-27T13:24:55.707Z",
+        reportDate: "2026-10-27",
+        wouldDenyAccepted: 121,
+        wouldDenyRejected: 35,
+      }),
+    );
     writeFileSync(
       join(home, ".claude", "settings.json"),
-      JSON.stringify(settings),
+      JSON.stringify({
+        hooks: guardRegistered
+          ? {
+              PreToolUse: [
+                {
+                  hooks: [
+                    {
+                      command: "sh x implementations/home-destruction-guard.ts",
+                    },
+                  ],
+                },
+              ],
+            }
+          : {},
+      }),
     );
     envHelper.set("HOME", home);
     envHelper.set("CLAUDE_ENV_FILE", undefined);
     return home;
   }
 
-  async function systemMessageAtStart(): Promise<string> {
-    const cwd = realpathSync(
-      mkdtempSync(join(tmpdir(), "session-experiment-cwd-")),
-    );
-    dirs.push(cwd);
+  async function systemMessageAtStart(existingCwd?: string): Promise<string> {
+    const cwd =
+      existingCwd ??
+      realpathSync(mkdtempSync(join(tmpdir(), "session-experiment-cwd-")));
+    if (existingCwd === undefined) dirs.push(cwd);
     const before = process.cwd();
     process.chdir(cwd);
     try {
@@ -947,31 +975,26 @@ describe("auto-mode experiment notice", () => {
     }
   }
 
-  it("shows the notice while the guard is registered", async () => {
-    homeWithSettings({
-      hooks: {
-        PreToolUse: [
-          {
-            hooks: [
-              { command: "sh x implementations/home-destruction-guard.ts" },
-            ],
-          },
-        ],
-      },
-    });
-    ok(
-      (await systemMessageAtStart()).includes(
-        "[auto-mode experiment] cannot read the deployment time",
-      ),
-    );
+  it("omits experiment notices with valid state and the guard registered", async () => {
+    homeWithExperimentState(true);
+    const systemMessage = await systemMessageAtStart();
+
+    strictEqual(systemMessage.includes("[auto-mode experiment]"), false);
+    strictEqual(systemMessage.includes("要確認:"), false);
   });
 
-  it("adds no notice when the guard is not registered", async () => {
-    homeWithSettings({ hooks: {} });
-    strictEqual(
-      (await systemMessageAtStart()).includes("[auto-mode experiment]"),
-      false,
+  it("keeps the full system message unchanged when the guard is absent", async () => {
+    // Same home and cwd for both runs: the message embeds both paths.
+    const home = homeWithExperimentState(true);
+    const cwd = realpathSync(
+      mkdtempSync(join(tmpdir(), "session-experiment-cwd-")),
     );
+    dirs.push(cwd);
+    const withGuard = await systemMessageAtStart(cwd);
+    homeWithExperimentState(false, home);
+    const withoutGuard = await systemMessageAtStart(cwd);
+
+    strictEqual(withGuard, withoutGuard);
   });
 });
 

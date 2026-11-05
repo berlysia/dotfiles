@@ -4,7 +4,6 @@
 
 ## 対策を入れたもの
 
-- `tests/perf/auto-mode-replay.test.ts`: `replayOne` の子プロセスは preload なしで、本番の解析予算（100 ms）で動く。判定の確認は、直列で流れる perf へ移した。落ちたときは判定をまるごと表示する。`denySource` が `parser-give-up` なら見立てどおり
 - `tests/unit/agent-learnings-worker.test.ts` の「completes with opsApplied 0 when the only op was dropped」: `initStore` が `ok: false` を返していた。`runGit` は git の呼び出しを 1 回ごとに 5 秒で kill する。このテストだけ 60 秒版（`tests/support/patient-git.ts`）に替えた。落ちたときは `initStore` の reason を表示する
 
 ## このファイルを消す条件

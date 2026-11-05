@@ -3,7 +3,7 @@
 #        are not registered, and home-destruction-guard.ts is registered instead.
 # true (or key missing): the three hooks are registered, the guard is not.
 #
-# The experiment runs until 2026-10-24. To roll back: set auto_approval to true,
-# then run `chezmoi apply` (no arguments) from a terminal.
+# Set auto_approval to true to restore the three hooks, then run `chezmoi apply`
+# with no arguments from a terminal. See the experiment closure amendment in ADR-0020.
 claude_hooks:
   auto_approval: false
