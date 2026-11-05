@@ -112,6 +112,15 @@ ask の理由文は hook ごとに並べ方が違っていた。固定のメッ�
 - **(A) 戻せない操作**: 次の 4 つを止める許可規則と hook は無く、分類器だけが判定する。force push、既定ブランチへの push、remote のブランチ削除、`git branch -D` である。`git worktree remove --force` は `Bash(git worktree *)` の allow に当たり、確認なしで通る。これらを塞ぐ変更は別の計画で扱う。
 - **(B) 誤って止めた 10 件**: 8 件は、hook が入力の JSON を読めずに異常終了したものである（`JSON Parse error: Unexpected EOF`）。この失敗は 2026-10-15 と 10-21 に集中し、その後は記録が無い。2 件は分類器の一時的な失敗（判定結果なし）である。
 
+### 戻せない git 操作を ask にする（2026-11-05）
+
+次の 4 種を、`git -C <dir>` の形も含めて Bash の ask 規則にした。強制の worktree 削除（`--force`、`-f`）、force push（`--force`、`-f`、`--force-with-lease`、`+<refspec>`、`--mirror`）、remote ブランチの削除（`--delete`、`-d`、`:<branch>`、`--prune`）、ブランチの強制削除（`-D`、`-d`/`--delete` と `-f`/`--force` の組み合わせ）である。既定ブランチへの通常の push は、ADR-0046 の R6 に従い ask にしない（force を伴えば ask になる）。
+
+- **理由**: 上の棚卸しで、これらを止めるのは分類器だけと分かった。分類器が通せば、変更の残る worktree や remote の履歴が戻せない形で消える。ask は分類器を通らずに人への確認になる。対象は利用者が選んだ。
+- **却下した案**: 引数を解析する専用の hook は作らない。hook でも `bash -c` の中は解析できず、棚卸しでは誤った停止の 8 件が hook の異常終了から起きていた。`auto_approval` を `true` に戻す案も採らない。止めている自動承認 hook 3 つがまとめて戻るためである。
+- **受容した限界**: `git -c`、`env git`、`bash -c`、`xargs -n1`、lifecycle hook 内の `--force` は拾わない。引用符付きのパスに ` -f` や `--force` を含む形と、`--no-force-with-lease` では余分な確認が出る。
+- **戻し方**: 確認が邪魔になったら、足した ask 規則を消して配り直す。
+
 ### deny して別の方法に誘導する候補は足さない（2026-10-10）
 
 ask をやめて判定なしにした綴りのうち、deny して別の方法を示す候補が 3 つあった。評価して、どれも足さないと決めた。
