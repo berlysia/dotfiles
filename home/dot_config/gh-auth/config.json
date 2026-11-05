@@ -12,10 +12,10 @@
     "tskaigi"
   ],
   "onePassword": {
-    "vault": "",
+    "vault": "Personal",
     "orgOauthItem": "",
     "defaultPatItem": "",
-    "ghtknPassphraseItem": ""
+    "ghtknPassphraseItem": "ghtkn-passphrase"
   },
   "promptOnShellStart": false
 }
