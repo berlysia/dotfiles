@@ -10,6 +10,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   chooseOpCommand,
+  fieldValue,
+  parseExpiry,
   opNotice,
   resolveOpCommand,
   MAX_PASSPHRASE_BYTES,
@@ -536,4 +538,39 @@ test("the notice says where the approval happens", () => {
   assert.match(opNotice("op.exe"), /Windows Hello/);
   assert.match(opNotice("op.exe"), /GH_AUTH_OP=op/);
   assert.match(opNotice("op"), /Linux op/);
+});
+
+// The shape of a hand-made API Credential item in the Japanese app (values fake).
+const patFields = [
+  { id: "notesPlain", label: "notesPlain", value: "" },
+  { id: "credential", label: "認証情報", value: "" },
+  { id: "b4n6co4xi3owo3rxyndu7amvtu", label: "credential", value: "ghp_fake" },
+  {
+    id: "p6qgt7okih6i2wexos4a2ahenq",
+    label: "expires_at",
+    value: "1801656060",
+  },
+];
+
+test("the filled field wins when two answer to one name", () => {
+  assert.equal(fieldValue(patFields, "credential"), "ghp_fake");
+  const builtInFilled = [
+    { id: "credential", label: "認証情報", value: "ghp_builtin" },
+  ];
+  assert.equal(fieldValue(builtInFilled, "credential"), "ghp_builtin");
+  assert.equal(
+    fieldValue([{ id: "credential", label: "x", value: "" }], "credential"),
+    "",
+  );
+  assert.equal(fieldValue([], "credential"), undefined);
+});
+
+test("expiry reads Unix seconds from a date field and ISO text", () => {
+  assert.equal(
+    parseExpiry("1801656060"),
+    new Date(1801656060 * 1000).toISOString(),
+  );
+  assert.equal(parseExpiry("2027-02-05"), "2027-02-05T00:00:00.000Z");
+  assert.equal(parseExpiry("soon"), null);
+  assert.equal(parseExpiry(""), null);
 });
