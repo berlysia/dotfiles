@@ -41,6 +41,7 @@ CONTEXT_TEXT=""
 CONTEXT_SET=0
 FORM=""
 FORM_SET=0
+STREAM=0
 
 usage() {
     cat <<'EOF'
@@ -59,6 +60,7 @@ Options:
   --context <text>  翻訳の背景情報
   --form <form>     polite または plain
   --text <text>     翻訳する文章
+  --stream          訳文を受信した順に表示
   --setup           モデルを取得して検証
   --stop            この CLI が起動したサーバーを停止
   -h, --help        このヘルプを表示
@@ -131,6 +133,10 @@ while (($# > 0)); do
             FORM_SET=1
             shift 2
             ;;
+        --stream)
+            STREAM=1
+            shift
+            ;;
         --)
             shift
             while (($# > 0)); do
@@ -149,6 +155,10 @@ while (($# > 0)); do
             ;;
     esac
 done
+
+if ((STREAM == 1)) && [[ "$ACTION" != "translate" ]]; then
+    usage_error "--stream は翻訳時のみ指定できます。"
+fi
 
 acquire_input() {
     if ((INPUT_TEXT_SET == 1 && INPUT_FILE_COUNT > 0)); then
@@ -567,6 +577,215 @@ post_translation() {
     return 0
 }
 
+consume_stream_response() {
+    local state_file=$1 body_file=$2 stream_fd=$3 curl_pid=$4
+    local http_status="" content_type="" headers_done=0 response_mode=""
+    local outcome="" finish_reason="" error_message="" wrote_output=0
+    local line event_data next_finish normalized_content_type parsed event_kind event_text
+    : >"$body_file"
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line=${line%$'\r'}
+        if [[ "$line" == HTTP/* ]]; then
+            read -r _ http_status _ <<<"$line"
+            headers_done=0
+            content_type=""
+            response_mode=""
+            continue
+        fi
+        if ((headers_done == 0)); then
+            if [[ -z "$line" ]]; then
+                headers_done=1
+                if [[ ! "$http_status" =~ ^2[0-9][0-9]$ ]]; then
+                    response_mode="body"
+                else
+                    normalized_content_type=${content_type,,}
+                    if [[ "$normalized_content_type" =~ ^[[:space:]]*text/event-stream([[:space:]]*\;|[[:space:]]*$) ]]; then
+                        response_mode="sse"
+                    else
+                        response_mode="body"
+                        outcome="not-sse"
+                        kill "$curl_pid" 2>/dev/null || true
+                        break
+                    fi
+                fi
+                continue
+            fi
+            if [[ "$line" =~ ^[Cc]ontent-[Tt]ype:[[:space:]]*(.*)$ ]]; then
+                content_type=${BASH_REMATCH[1]}
+            fi
+            continue
+        fi
+
+        if [[ "$response_mode" == "body" ]]; then
+            printf '%s\n' "$line" >>"$body_file"
+            continue
+        fi
+        [[ "$response_mode" == "sse" ]] || continue
+        [[ "$line" != :* ]] || continue
+        [[ "$line" == data:* ]] || continue
+
+        event_data=${line#data:}
+        [[ "$event_data" != " "* ]] || event_data=${event_data# }
+        if [[ "$event_data" == "[DONE]" ]]; then
+            if [[ "$finish_reason" == "stop" || "$finish_reason" == "length" ]]; then
+                outcome="done"
+            elif [[ -z "$finish_reason" ]]; then
+                outcome="missing-finish"
+            else
+                outcome="invalid-finish"
+            fi
+            kill "$curl_pid" 2>/dev/null || true
+            break
+        fi
+        # 生成は約 12ms ごとに 1 断片届くので、断片ごとの jq の起動は 1 回にする（6 回呼ぶと実機で全体が 2 倍遅れた）。
+        # 出力は「種別 US finish_reason US 本文」で、本文の末尾の改行が $( ) で消えないよう番兵の "." を付ける。
+        if ! parsed=$(jq -j '
+            if type != "object" then "invalid-json\u001f\u001f"
+            elif (has("error") and .error != null) then "server-error\u001f\u001f" + ((.error.message // "") | tostring)
+            elif (.choices[0].delta.content? != null and (.choices[0].delta.content | type) != "string") then "invalid-content\u001f\u001f"
+            elif (.choices[0].finish_reason? != null and (.choices[0].finish_reason | type) != "string") then "invalid-finish\u001f\u001f"
+            else "ok\u001f" + (.choices[0].finish_reason // "") + "\u001f" + (.choices[0].delta.content // "")
+            end, "."' <<<"$event_data" 2>/dev/null); then
+            parsed=$'invalid-json\x1f\x1f.'
+        fi
+        parsed=${parsed%.}
+        event_kind=${parsed%%$'\x1f'*}
+        parsed=${parsed#*$'\x1f'}
+        next_finish=${parsed%%$'\x1f'*}
+        event_text=${parsed#*$'\x1f'}
+
+        if [[ "$event_kind" != "ok" ]]; then
+            outcome=$event_kind
+            [[ "$event_kind" != "server-error" ]] || error_message=$event_text
+            kill "$curl_pid" 2>/dev/null || true
+            break
+        fi
+        if [[ -n "$event_text" ]]; then
+            printf '%s' "$event_text"
+            wrote_output=1
+        fi
+        if [[ -n "$next_finish" ]]; then
+            finish_reason=$next_finish
+        fi
+    done <&"$stream_fd"
+
+    if [[ -z "$outcome" ]]; then
+        if [[ ! "$http_status" =~ ^2[0-9][0-9]$ ]]; then
+            outcome="http-error"
+        elif [[ "$response_mode" != "sse" ]]; then
+            outcome="not-sse"
+        else
+            outcome="disconnected"
+        fi
+    fi
+
+    jq -cn \
+        --arg http_status "$http_status" \
+        --arg content_type "$content_type" \
+        --arg outcome "$outcome" \
+        --arg finish_reason "$finish_reason" \
+        --arg error_message "$error_message" \
+        --argjson wrote_output "$wrote_output" \
+        '{http_status:(if $http_status == "" then null else $http_status end),content_type:$content_type,outcome:$outcome,finish_reason:$finish_reason,error_message:$error_message,wrote_output:$wrote_output}' \
+        >"$state_file"
+}
+
+post_stream_translation() {
+    local base_url=$1 payload=$2 response_file=$3
+    local state_file="${response_file}.stream-state" body_file="${response_file}.stream-body"
+    local curl_rc http_status outcome finish_reason error_message wrote_output message curl_pid stream_fd
+
+    : >"$state_file"
+    exec {stream_fd}< <(curl --silent --include --no-buffer --suppress-connect-headers \
+        --connect-timeout "$HTTP_TIMEOUT_SECONDS" --max-time "$CHAT_TIMEOUT_SECONDS" \
+        --header 'Content-Type: application/json' --data-binary "$payload" \
+        "$base_url/v1/chat/completions")
+    curl_pid=$!
+    consume_stream_response "$state_file" "$body_file" "$stream_fd" "$curl_pid"
+    exec {stream_fd}<&-
+    if wait "$curl_pid"; then
+        curl_rc=0
+    else
+        curl_rc=$?
+    fi
+
+    if [[ ! -s "$state_file" ]]; then
+        printf '%s: 翻訳サーバーとの通信に失敗しました (curl %s)。\n' "$PROGRAM" "$curl_rc" >&2
+        return 1
+    fi
+    http_status=$(jq -r '.http_status // empty' "$state_file")
+    outcome=$(jq -r '.outcome' "$state_file")
+    finish_reason=$(jq -r '.finish_reason' "$state_file")
+    error_message=$(jq -r '.error_message' "$state_file")
+    wrote_output=$(jq -r '.wrote_output' "$state_file")
+
+    if [[ ! "$http_status" =~ ^2[0-9][0-9]$ ]]; then
+        message=$(jq -r '(.error.message // empty) | strings' "$body_file" 2>/dev/null || true)
+        if [[ -n "$message" ]]; then
+            printf '%s: %s\n' "$PROGRAM" "$message" >&2
+        elif [[ -n "$http_status" ]]; then
+            printf '%s: 翻訳サーバーが HTTP %s を返しました。\n' "$PROGRAM" "$http_status" >&2
+        else
+            printf '%s: 翻訳サーバーとの通信に失敗しました (curl %s)。\n' "$PROGRAM" "$curl_rc" >&2
+        fi
+        return 1
+    fi
+
+    case "$outcome" in
+        done)
+            printf '\n'
+            if [[ "$finish_reason" == "length" ]]; then
+                printf '%s: 出力が max_tokens で途中までになりました。\n' "$PROGRAM" >&2
+                return 4
+            fi
+            return 0
+            ;;
+        not-sse)
+            printf '%s: 接続先がストリーミングに対応していません。\n' "$PROGRAM" >&2
+            return 1
+            ;;
+        server-error)
+            ((wrote_output == 0)) || printf '\n'
+            if [[ -n "$error_message" ]]; then
+                printf '%s: %s\n' "$PROGRAM" "$error_message" >&2
+            else
+                printf '%s: 翻訳サーバーからストリーミングエラーが返りました。\n' "$PROGRAM" >&2
+            fi
+            return 1
+            ;;
+        invalid-json)
+            ((wrote_output == 0)) || printf '\n'
+            printf '%s: 翻訳サーバーのストリーミング応答を読み取れません。\n' "$PROGRAM" >&2
+            return 1
+            ;;
+        invalid-content)
+            ((wrote_output == 0)) || printf '\n'
+            printf '%s: 翻訳サーバーのストリーミング応答が不正です。\n' "$PROGRAM" >&2
+            return 1
+            ;;
+        missing-finish)
+            ((wrote_output == 0)) || printf '\n'
+            printf '%s: [DONE] を受け取りましたが finish_reason がありません。\n' "$PROGRAM" >&2
+            return 1
+            ;;
+        invalid-finish)
+            ((wrote_output == 0)) || printf '\n'
+            printf '%s: 未対応の finish_reason です: %s\n' "$PROGRAM" "$finish_reason" >&2
+            return 1
+            ;;
+        *)
+            ((wrote_output == 0)) || printf '\n'
+            printf '%s: 完了の前に接続が切れました' "$PROGRAM" >&2
+            if ((curl_rc != 0)); then
+                printf ' (curl %s)' "$curl_rc" >&2
+            fi
+            printf '\n' >&2
+            return 1
+            ;;
+    esac
+}
+
 # bash の [ぁ-ん] のような範囲は C.UTF-8 で日本語に一致しないため、ロケールに依らない jq (Oniguruma) の Unicode 文字種で判定する。
 contains_japanese() {
     jq -en --arg text "$1" '$text | test("[\\p{Hiragana}\\p{Katakana}\\p{Han}]")' >/dev/null
@@ -594,12 +813,21 @@ translate() {
     payload=$(jq -cn \
         --arg model "$MODEL_ALIAS" --arg text "$INPUT_TEXT" --argjson kwargs "$kwargs" --argjson max_tokens "$max_tokens" \
         '{model:$model,messages:[{role:"user",content:$text}],chat_template_kwargs:$kwargs,temperature:0,max_tokens:$max_tokens}')
+    if ((STREAM == 1)); then
+        payload=$(jq -c '. + {stream:true}' <<<"$payload")
+    fi
 
     response_file=$(mktemp)
-    trap 'rm -f -- "$response_file" "${response_file}.content"' EXIT
+    trap 'rm -f -- "$response_file" "${response_file}.content" "${response_file}.stream-state" "${response_file}.stream-body"' EXIT
     if [[ -n ${PLAMO_TRANSLATE_URL+x} ]]; then
         url_override=$(validate_remote_url "$PLAMO_TRANSLATE_URL")
-        if post_translation "$url_override" "$payload" "$response_file"; then
+        if ((STREAM == 1)); then
+            if post_stream_translation "$url_override" "$payload" "$response_file"; then
+                return 0
+            else
+                return $?
+            fi
+        elif post_translation "$url_override" "$payload" "$response_file"; then
             return 0
         else
             return $?
@@ -626,7 +854,11 @@ translate() {
     rm -f -- "$response_models"
     process_identity_alive "$SERVER_PID" "$SERVER_STARTTIME" || environment_error "サーバーが停止しました。"
     base_url="http://127.0.0.1:$port"
-    post_translation "$base_url" "$payload" "$response_file"
+    if ((STREAM == 1)); then
+        post_stream_translation "$base_url" "$payload" "$response_file"
+    else
+        post_translation "$base_url" "$payload" "$response_file"
+    fi
 }
 
 if [[ -n ${PLAMO_TRANSLATE_URL+x} && "$ACTION" != "translate" ]]; then

@@ -60,6 +60,25 @@ def main():
         def send_json(self, status, value):
             self.send_bytes(status, json.dumps(value).encode("utf-8"))
 
+        def send_stream(self, status, events, prefix, delay):
+            self.send_response(status)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            lines = [(line, False) for line in prefix] + [(event, True) for event in events]
+            for index, (value, is_data) in enumerate(lines):
+                if index and delay > 0:
+                    time.sleep(delay)
+                line = f"data: {value}" if is_data else str(value)
+                try:
+                    self.wfile.write(f"{line}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                    break
+
         def do_GET(self):
             control = read_json(args.control, {})
             if self.path == "/health":
@@ -119,6 +138,15 @@ def main():
             append_json(args.requests_log, value, state["lock"])
             control = read_json(args.control, {})
             status = int(control.get("chat_status", 200))
+            if "chat_stream" in control:
+                stream = control["chat_stream"]
+                self.send_stream(
+                    status,
+                    stream,
+                    control.get("chat_stream_prefix", []),
+                    float(control.get("chat_stream_delay", 0)),
+                )
+                return
             raw = control.get("chat_raw")
             if raw is not None:
                 self.send_bytes(status, str(raw).encode("utf-8"))
