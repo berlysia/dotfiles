@@ -401,8 +401,6 @@
     "Bash(git -C * push -d *)",
     "Bash(git -C * push * -d *)",
     "Bash(git -C * push * -d)",
-    "Bash(git push * :*)",
-    "Bash(git -C * push * :*)",
     "Bash(git push *--prune *)",
     "Bash(git push *--prune)",
     "Bash(git -C * push *--prune *)",
