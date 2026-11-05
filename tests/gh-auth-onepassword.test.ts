@@ -8,7 +8,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { chooseOpCommand } from "../home/dot_local/share/gh-auth/lib/onepassword.ts";
+import {
+  chooseOpCommand,
+  MAX_PASSPHRASE_BYTES,
+  normalizePassphrase,
+  OnePassword,
+} from "../home/dot_local/share/gh-auth/lib/onepassword.ts";
 import { coreLimitIsZero } from "../home/dot_local/share/gh-auth/lib/core-limit.ts";
 import {
   clearMarker,
@@ -101,7 +106,8 @@ const path = require("node:path");
 const state = process.env.FAKE_STATE;
 const args = process.argv.slice(2);
 fs.appendFileSync(path.join(state, "op-args.log"), JSON.stringify(args) + "\\n");
-const stdin = process.stdin.isTTY ? "" : fs.readFileSync(0, "utf8");
+const writes = args[0] === "item" && (args[1] === "create" || args[1] === "edit");
+const stdin = writes && !process.stdin.isTTY ? fs.readFileSync(0, "utf8") : "";
 if (stdin) fs.appendFileSync(path.join(state, "op-stdin.log"), stdin + "\\n");
 const items = path.join(state, "items");
 fs.mkdirSync(items, { recursive: true });
@@ -333,3 +339,162 @@ test(
     assert.equal(r.status, 6, `${r.stdout}${r.stderr}`);
   },
 );
+
+// readPassphrase / normalizePassphrase: the ghtkn passphrase item.
+
+function failReason(result: { ok: boolean; reason?: string }): string {
+  assert.equal(result.ok, false);
+  return result.reason ?? "";
+}
+
+test("normalizePassphrase strips one line end and keeps other spaces", () => {
+  const cases: [string, string][] = [
+    ["pass word\r\n", "pass word"],
+    ["pass word\n", "pass word"],
+    ["  pw  ", "  pw  "],
+    ["  pw  \n", "  pw  "],
+    ["日本語のパスフレーズ", "日本語のパスフレーズ"],
+  ];
+  for (const [raw, want] of cases) {
+    const r = normalizePassphrase(raw);
+    assert.ok(r.ok, JSON.stringify(raw));
+    assert.equal(r.value, want);
+  }
+});
+
+test("normalizePassphrase rejects empty, control chars and line breaks", () => {
+  const bad = [
+    "",
+    "\n",
+    "\r\n",
+    "a\nb",
+    "a\r\nb",
+    "a\n\n",
+    "a\x03b",
+    "a\x00b",
+    "a\tb",
+    "a\x1bb",
+    "a\x7fb",
+    "\r",
+  ];
+  for (const raw of bad) {
+    const reason = failReason(normalizePassphrase(raw));
+    assert.notEqual(reason, "");
+    // Letters of the value must not be echoed into the reason.
+    assert.ok(!reason.includes("a\x03b"), "value leaked into reason");
+  }
+});
+
+test("normalizePassphrase caps at 1024 UTF-8 bytes, not characters", () => {
+  assert.equal(MAX_PASSPHRASE_BYTES, 1024);
+  assert.ok(normalizePassphrase("x".repeat(1024)).ok);
+  assert.equal(normalizePassphrase("x".repeat(1025)).ok, false);
+  // 3-byte characters: 341 * 3 = 1023, plus one ASCII byte = 1024.
+  const edge = `${"あ".repeat(341)}x`;
+  assert.equal(Buffer.byteLength(edge), 1024);
+  assert.ok(normalizePassphrase(edge).ok);
+  // 342 * 3 = 1026 bytes but only 342 characters: still too long.
+  const over = "あ".repeat(342);
+  assert.equal(over.length, 342);
+  assert.equal(normalizePassphrase(over).ok, false);
+  // The line end does not count toward the cap.
+  assert.ok(normalizePassphrase(`${"x".repeat(1024)}\r\n`).ok);
+});
+
+function passphraseFixture(fields: unknown) {
+  const root = tempRoot("gh-auth-passphrase-");
+  const bin = path.join(root, "bin");
+  const state = path.join(root, "state");
+  fs.mkdirSync(bin);
+  fs.mkdirSync(path.join(state, "items"), { recursive: true });
+  fs.writeFileSync(path.join(bin, "op"), FAKE_OP, { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(state, "items/pp1.json"),
+    JSON.stringify({ id: "pp1", fields }),
+  );
+  return { bin, state };
+}
+
+// OnePassword spawns `op` from process.env, so point PATH at the fake for the
+// duration of one call.
+function readWithFake(
+  fixture: { bin: string; state: string },
+  vault = "vault1",
+  item = "pp1",
+) {
+  const saved = { PATH: process.env.PATH, FAKE_STATE: process.env.FAKE_STATE };
+  process.env.PATH = `${fixture.bin}:${path.dirname(bunPath)}:/usr/bin:/bin`;
+  process.env.FAKE_STATE = fixture.state;
+  try {
+    return new OnePassword("op").readPassphrase(vault, item);
+  } finally {
+    process.env.PATH = saved.PATH;
+    if (saved.FAKE_STATE === undefined) delete process.env.FAKE_STATE;
+    else process.env.FAKE_STATE = saved.FAKE_STATE;
+  }
+}
+
+test("readPassphrase reads the password field by id or by label", () => {
+  const byId = readWithFake(
+    passphraseFixture([
+      { id: "username", value: "u" },
+      { id: "password", value: "pass word\r\n" },
+    ]),
+  );
+  assert.ok(byId.ok);
+  assert.equal(byId.value, "pass word");
+  const byLabel = readWithFake(
+    passphraseFixture([{ id: "f1", label: "password", value: "  pw  " }]),
+  );
+  assert.ok(byLabel.ok);
+  assert.equal(byLabel.value, "  pw  ");
+});
+
+test("readPassphrase asks op with item get --format json and no value in argv", () => {
+  const secret = "s3cret-passphrase-value";
+  const fixture = passphraseFixture([{ id: "password", value: secret }]);
+  const r = readWithFake(fixture, "vault1", "pp1");
+  assert.ok(r.ok);
+  const argsLog = fs.readFileSync(
+    path.join(fixture.state, "op-args.log"),
+    "utf8",
+  );
+  assert.deepEqual(JSON.parse(argsLog.trim().split("\n")[0]), [
+    "item",
+    "get",
+    "pp1",
+    "--vault",
+    "vault1",
+    "--format",
+    "json",
+  ]);
+  assert.ok(!argsLog.includes(secret));
+});
+
+test("readPassphrase fails with a reason when the field is missing or bad", () => {
+  const cases: [string, unknown][] = [
+    ["no password field", [{ id: "username", value: "u" }]],
+    ["no fields at all", undefined],
+    ["a non-string value", [{ id: "password", value: 12345 }]],
+    ["an empty value", [{ id: "password", value: "" }]],
+    ["a line break inside", [{ id: "password", value: "ab-secret\ncd" }]],
+    ["a control char", [{ id: "password", value: "ab-secret\x03cd" }]],
+    ["1025 bytes", [{ id: "password", value: "k".repeat(1025) }]],
+  ];
+  for (const [name, fields] of cases) {
+    const reason = failReason(readWithFake(passphraseFixture(fields)));
+    assert.notEqual(reason, "", name);
+    assert.ok(!reason.includes("ab-secret"), `${name}: value in reason`);
+    assert.ok(!reason.includes("kkkkkkkk"), `${name}: value in reason`);
+  }
+  const ok1024 = readWithFake(
+    passphraseFixture([{ id: "password", value: `${"あ".repeat(341)}x` }]),
+  );
+  assert.ok(ok1024.ok);
+});
+
+test("readPassphrase on an unknown item fails without running anything else", () => {
+  const fixture = passphraseFixture([{ id: "password", value: "x" }]);
+  const reason = failReason(readWithFake(fixture, "vault1", "nope"));
+  assert.match(reason, /item get/);
+});

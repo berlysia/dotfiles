@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
 # ghtkn-unlock: restart the ghtkn agent, check its lifetime cap, then unlock it
-# with the passphrase. Deployed by chezmoi at ~/.local/bin/ghtkn-unlock; the
+# with the passphrase from 1Password (or typed). Keeps core dumps off because
+# the process holds the passphrase. Deployed by chezmoi at ~/.local/bin/ghtkn-unlock; the
 # logic lives at ~/.local/share/gh-auth/ghtkn-unlock.ts. flock makes a second
 # call wait for the first, then find the agent unlocked and do nothing.
 set -euo pipefail
 case "${1:-}" in
 -h | --help)
     cat <<'USAGE'
-Usage: ghtkn-unlock
-Restart the ghtkn agent, check its lifetime cap, and unlock it with the passphrase.
-Takes no arguments. Runs only for a human at a terminal.
-Exit codes: 0 unlocked or already unlocked, 2 config, 3 lifetime cap mismatch, 4 restart failed, 5 not a human at a terminal.
+Usage: ghtkn-unlock [--manual]
+Restart the ghtkn agent, check its lifetime cap, and unlock it. The passphrase
+is read from 1Password (Windows Hello, or op signin over SSH) when the item is
+configured; --manual types it by hand instead. Runs only for a human at a terminal.
+Exit codes: 0 unlocked or already unlocked, 2 config, 3 lifetime cap mismatch,
+4 restart failed or agent not answering, 5 not a human at a terminal,
+6 ghtkn did not accept the 1Password value, 7 typing timed out,
+8 core dumps not disabled. When typing by hand, ghtkn's own exit code is
+passed through, so 6 or 7 can also be ghtkn's.
 USAGE
     exit 0
     ;;
 esac
+ulimit -c 0
 lock_dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/gh-auth"
 mkdir -p "$lock_dir"
 chmod 700 "$lock_dir"

@@ -9,9 +9,14 @@ export const MAX_AGENT_LIFETIME_MINUTES = 8 * 60 - 10;
 export type GhAuthConfig = {
   agentLifetimeMinutes: number;
   companyOrgs: readonly string[];
-  // 1Password IDs (not values): the vault, the OAuth item and the default PAT
-  // item. Empty until gh-auth-login-org and the user create the items.
-  onePassword: { vault: string; orgOauthItem: string; defaultPatItem: string };
+  // 1Password IDs (not values): the vault, the OAuth item, the default PAT
+  // item and the ghtkn passphrase item. Empty until the user creates the items.
+  onePassword: {
+    vault: string;
+    orgOauthItem: string;
+    defaultPatItem: string;
+    ghtknPassphraseItem: string;
+  };
   promptOnShellStart: boolean;
 };
 
@@ -73,6 +78,16 @@ export function parseConfig(raw: unknown): ConfigResult {
         "onePassword must hold vault, orgOauthItem and defaultPatItem strings",
     };
   }
+  // Optional: a config.json from before the key existed must keep working,
+  // since the gh wrapper fails closed on an invalid config.
+  const passphraseItem =
+    op.ghtknPassphraseItem === undefined ? "" : op.ghtknPassphraseItem;
+  if (typeof passphraseItem !== "string") {
+    return {
+      ok: false,
+      reason: "onePassword.ghtknPassphraseItem must be a string",
+    };
+  }
   if (typeof r.promptOnShellStart !== "boolean") {
     return { ok: false, reason: "promptOnShellStart must be a boolean" };
   }
@@ -85,6 +100,7 @@ export function parseConfig(raw: unknown): ConfigResult {
         vault: op.vault as string,
         orgOauthItem: op.orgOauthItem as string,
         defaultPatItem: op.defaultPatItem as string,
+        ghtknPassphraseItem: passphraseItem,
       },
       promptOnShellStart: r.promptOnShellStart,
     },

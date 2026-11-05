@@ -121,6 +121,20 @@ export class OnePassword {
     return oauthFromItem(got.value);
   }
 
+  // The ghtkn passphrase item is a Password item: the value is its "password"
+  // field. The value never goes into a reason string.
+  readPassphrase(vault: string, item: string): OpResult<string> {
+    const got = this.getItem(vault, item);
+    if (!got.ok) return got;
+    const field = (got.value.fields ?? []).find(
+      (f) => f.id === "password" || f.label === "password",
+    );
+    if (typeof field?.value !== "string") {
+      return { ok: false, reason: "the passphrase item has no password field" };
+    }
+    return normalizePassphrase(field.value);
+  }
+
   // The PAT item is made by hand: the token in "credential" and its expiry
   // (ISO date) in a field labelled "expires_at".
   readPat(
@@ -204,6 +218,33 @@ export class OnePassword {
     );
     return r.ok ? { ok: true, value: undefined } : r;
   }
+}
+
+// The passphrase is typed into a terminal line, so it must be one line of
+// printable text well under the terminal's line limit (about 4 KiB).
+export const MAX_PASSPHRASE_BYTES = 1024;
+
+export function normalizePassphrase(raw: string): OpResult<string> {
+  // op.exe through WSL interop may end values with CRLF; strip one line end only.
+  const value = raw.replace(/\r?\n$/, "");
+  if (value === "") return { ok: false, reason: "the passphrase is empty" };
+  const hasControl = [...value].some((ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    return code < 0x20 || code === 0x7f;
+  });
+  if (hasControl) {
+    return {
+      ok: false,
+      reason: "the passphrase contains a line break or control character",
+    };
+  }
+  if (Buffer.byteLength(value, "utf8") > MAX_PASSPHRASE_BYTES) {
+    return {
+      ok: false,
+      reason: `the passphrase is longer than ${MAX_PASSPHRASE_BYTES} bytes`,
+    };
+  }
+  return { ok: true, value };
 }
 
 export function oauthFromItem(item: ItemJson): OpResult<OAuthTokens> {

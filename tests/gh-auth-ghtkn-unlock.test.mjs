@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, describe, test } from "node:test";
 
 const repo = path.join(import.meta.dirname, "..");
 const wrapper = path.join(repo, "home/dot_local/bin/executable_ghtkn-unlock");
@@ -18,20 +18,65 @@ const hasTools = ["script", "setsid", "flock"].every(
   (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0,
 );
 
-const FAKE_GHTKN = `#!/bin/sh
+// FAKE_UNLOCK_MODE (the pseudo-terminal flow): accept / reject read one line
+// from the terminal after the prompt; accept-hang unlocks and then never exits;
+// hang never unlocks and never exits; early-once exits 1 before any prompt the
+// first time only. FAKE_UNLOCK_EXIT is the terminal flow's exit code.
+const FAKE_GHTKN = `#!/bin/bash
 s="$FAKE_STATE"
 case "$1 $2" in
   "info "*)
     st=$(cat "$s/agent")
     if [ "$st" = stopped ]; then echo '{"agent":{"running":false}}'
+    elif [ -f "$s/info-broken" ]; then exit 1
     elif [ "$st" = unlocked ]; then echo '{"agent":{"running":true,"locked":false}}'
     else echo '{"agent":{"running":true,"locked":true}}'; fi ;;
   "agent unlock")
     echo "unlock $3" >> "$s/log"
+    mode="\${FAKE_UNLOCK_MODE:-}"
+    if [ "$mode" = early-once ]; then
+      [ -f "$s/early-done" ] || { : > "$s/early-done"; exit 1; }
+    fi
+    case "$mode" in
+      accept | reject | accept-hang | hang)
+        [ -t 0 ] || exit 64
+        printf 'Enter the agent passphrase: '
+        stty -echo
+        IFS= read -r line
+        printf '%s\\n' "$line" > "$s/received"
+        case "$mode" in
+          reject) exit 1 ;;
+          accept) echo unlocked > "$s/agent"; exit 0 ;;
+          accept-hang) echo unlocked > "$s/agent"; read -r -t 30 <> "$s/hold" ;;
+          hang) read -r -t 30 <> "$s/hold" ;;
+        esac ;;
+    esac
+    [ -n "\${FAKE_UNLOCK_EXIT:-}" ] && exit "$FAKE_UNLOCK_EXIT"
     sleep "\${FAKE_UNLOCK_SLEEP:-0}"
     echo unlocked > "$s/agent" ;;
   *) exit 64 ;;
 esac
+`;
+// A fake op (and op.exe): whoami succeeds; "item get" prints the item built from
+// $state/op-item-value; FAKE_OP_FAIL makes "item get" fail with FAKE_OP_STDERR.
+const FAKE_OP = `#!/usr/bin/env bun
+const fs = require("node:fs");
+const path = require("node:path");
+const state = process.env.FAKE_STATE;
+const args = process.argv.slice(2);
+if (args[0] === "--version") process.exit(0);
+fs.appendFileSync(path.join(state, "op-args.log"), JSON.stringify(args) + "\\n");
+if (args[0] === "whoami") process.exit(0);
+if (args[0] === "item" && args[1] === "get") {
+  if (process.env.FAKE_OP_FAIL) {
+    process.stderr.write("[ERROR] " + (process.env.FAKE_OP_STDERR ?? "fake failure") + "\\n");
+    process.exit(1);
+  }
+  const value = fs.readFileSync(path.join(state, "op-item-value"), "utf8");
+  process.stdout.write(JSON.stringify({ id: args[2], fields: [{ id: "password", value }] }));
+  process.exit(0);
+}
+process.exit(64);
 `;
 const FAKE_SYSTEMCTL = `#!/bin/sh
 s="$FAKE_STATE"
@@ -80,6 +125,7 @@ function setup({ agent = "locked", cap = "7h 30min", reload = "no" } = {}) {
   fs.writeFileSync(path.join(state, "cap"), `${cap}\n`);
   fs.writeFileSync(path.join(state, "reload"), `${reload}\n`);
   fs.writeFileSync(path.join(state, "log"), "");
+  spawnSync("mkfifo", [path.join(state, "hold")]);
   // No AI variables: the same as a human's `env -i` with the basics set back.
   const env = {
     PATH: `${bin}:${bunDir}:/usr/bin:/bin`,
@@ -193,5 +239,477 @@ test(
       "restart ghtkn-agent.service",
       "unlock --enable-refresh",
     ]);
+  },
+);
+
+// ---------------------------------------------------------------------------
+// The 1Password flow (passphrase typed through a pseudo-terminal).
+// ---------------------------------------------------------------------------
+
+const PASSPHRASE = "Zr4k Wq8/not: a real passphrase";
+const scriptBin = spawnSync("sh", ["-c", "command -v script"], {
+  encoding: "utf8",
+}).stdout.trim();
+const slow = process.env.GH_AUTH_SLOW_TESTS
+  ? opts
+  : {
+      skip: "set GH_AUTH_SLOW_TESTS=1: waits out ptyUnlock's 15 s / ghtkn-unlock's 5 s limits",
+    };
+
+// A fixture whose config names the 1Password item. Several tests run at once,
+// so each cleans only its own root (the shared afterEach would remove theirs).
+async function flow(init, body) {
+  const {
+    vault = "vault1",
+    item = "item-pp",
+    omitItemKey = false,
+    key = true,
+    opExe = false,
+    value = PASSPHRASE,
+    ...rest
+  } = init;
+  const ctx = setup(rest);
+  roots.splice(roots.indexOf(ctx.root), 1);
+  const configFile = path.join(ctx.root, "config/gh-auth/config.json");
+  const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+  config.onePassword = { ...config.onePassword, vault };
+  if (omitItemKey) delete config.onePassword.ghtknPassphraseItem;
+  else config.onePassword.ghtknPassphraseItem = item;
+  fs.writeFileSync(configFile, JSON.stringify(config));
+  const bin = path.join(ctx.root, "bin");
+  for (const name of opExe ? ["op", "op.exe"] : ["op"])
+    fs.writeFileSync(path.join(bin, name), FAKE_OP, { mode: 0o755 });
+  fs.writeFileSync(path.join(ctx.state, "op-item-value"), value);
+  if (key) {
+    fs.writeFileSync(path.join(ctx.root, "key"), "key");
+    ctx.env.GHTKN_AGENT_KEY = path.join(ctx.root, "key");
+  }
+  ctx.opCalls = () => {
+    const file = path.join(ctx.state, "op-args.log");
+    return fs.existsSync(file)
+      ? fs
+          .readFileSync(file, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+      : [];
+  };
+  ctx.itemGets = () => ctx.opCalls().filter((a) => a[0] === "item");
+  ctx.received = () => {
+    const file = path.join(ctx.state, "received");
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  };
+  try {
+    await body(ctx);
+  } finally {
+    spawnSync("pkill", ["-9", "-f", ctx.root]);
+    fs.rmSync(ctx.root, { recursive: true, force: true });
+  }
+}
+
+function runAsync(ctx, { args = [], extraEnv = {}, command } = {}) {
+  const [cmd, cmdArgs] = command ?? [
+    scriptBin,
+    ["-qec", `exec bash ${wrapper} ${args.join(" ")}`, "/dev/null"],
+  ];
+  return new Promise((resolve) => {
+    const child = spawn(cmd, cmdArgs, {
+      env: { ...ctx.env, ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout.on("data", (c) => (out += c));
+    child.stderr.on("data", (c) => (out += c));
+    const timer = setTimeout(() => child.kill("SIGKILL"), 25_000);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolve({ status: null, out: String(error) });
+    });
+    // "close", not "exit": the pipes may still hold the last output at exit.
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status, out });
+    });
+  });
+}
+
+// The passphrase may be in the fake ghtkn's `received` and the fake op's item
+// value, nowhere else the tool writes or records.
+function assertNoPassphrase(ctx, out) {
+  assert.ok(!out.includes("Zr4k"), "the passphrase reached the tool's output");
+  const log = path.join(ctx.state, "op-args.log");
+  if (fs.existsSync(log))
+    assert.ok(!fs.readFileSync(log, "utf8").includes("Zr4k"), "op argv");
+  assert.ok(!ctx.log().join("\n").includes("Zr4k"), "ghtkn log");
+}
+
+const READ_FROM_OP = /type the passphrase/;
+
+describe("ghtkn-unlock with a 1Password item", { concurrency: true }, () => {
+  test("types the 1Password value through a terminal and exits 0", opts, () =>
+    flow({}, async (ctx) => {
+      const r = await runAsync(ctx, {
+        extraEnv: { FAKE_UNLOCK_MODE: "accept" },
+      });
+      assert.equal(r.status, 0, r.out);
+      assert.equal(ctx.received(), `${PASSPHRASE}\n`);
+      assert.deepEqual(ctx.log(), [
+        "restart ghtkn-agent.service",
+        "unlock --enable-refresh",
+      ]);
+      assert.deepEqual(ctx.opCalls(), [
+        ["whoami"],
+        ["item", "get", "item-pp", "--vault", "vault1", "--format", "json"],
+      ]);
+      assertNoPassphrase(ctx, r.out);
+      assert.doesNotMatch(r.out, READ_FROM_OP);
+    }),
+  );
+
+  test(
+    "an AI environment is refused with 5 and 1Password stays closed",
+    opts,
+    () =>
+      flow({}, async (ctx) => {
+        const r = await runAsync(ctx, { extraEnv: { CLAUDECODE: "1" } });
+        assert.equal(r.status, 5, r.out);
+        assert.deepEqual(ctx.opCalls(), []);
+        assert.deepEqual(ctx.log(), []);
+      }),
+  );
+
+  test("no terminal is refused with 5 and 1Password stays closed", opts, () =>
+    flow({}, async (ctx) => {
+      const r = await runAsync(ctx, {
+        command: ["setsid", ["-w", "bash", wrapper]],
+      });
+      assert.equal(r.status, 5, r.out);
+      assert.deepEqual(ctx.opCalls(), []);
+    }),
+  );
+
+  test("a core limit that is not 0 exits 8 before 1Password", opts, () =>
+    flow({}, async (ctx) => {
+      const r = await runAsync(ctx, {
+        command: [
+          "script",
+          [
+            "-qec",
+            `ulimit -c unlimited 2>/dev/null || ulimit -c 1; exec bun run ${path.join(shareSrc, "ghtkn-unlock.ts")}`,
+            "/dev/null",
+          ],
+        ],
+      });
+      assert.equal(r.status, 8, r.out);
+      assert.deepEqual(ctx.opCalls(), []);
+      assert.deepEqual(ctx.log(), []);
+    }),
+  );
+
+  test("a lifetime cap that differs exits 3 before 1Password", opts, () =>
+    flow({ cap: "2h" }, async (ctx) => {
+      const r = await runAsync(ctx);
+      assert.equal(r.status, 3, r.out);
+      assert.deepEqual(ctx.opCalls(), []);
+      assert.ok(!ctx.log().some((l) => l.startsWith("unlock")));
+    }),
+  );
+
+  test("a restart that fails exits 4 before 1Password", opts, () =>
+    flow({}, async (ctx) => {
+      fs.writeFileSync(
+        path.join(ctx.root, "bin/systemctl"),
+        "#!/bin/sh\nexit 1\n",
+        { mode: 0o755 },
+      );
+      const r = await runAsync(ctx);
+      assert.equal(r.status, 4, r.out);
+      assert.deepEqual(ctx.opCalls(), []);
+    }),
+  );
+
+  test(
+    "an agent that stays silent keeps 1Password closed while waiting",
+    opts,
+    () =>
+      flow({}, async (ctx) => {
+        fs.writeFileSync(path.join(ctx.state, "info-broken"), "");
+        const child = spawn(
+          "script",
+          ["-qec", `exec bash ${wrapper}`, "/dev/null"],
+          { env: ctx.env, stdio: "ignore", detached: true },
+        );
+        await new Promise((r) => setTimeout(r, 1000));
+        assert.deepEqual(ctx.log(), ["restart ghtkn-agent.service"]);
+        assert.deepEqual(ctx.opCalls(), []);
+        process.kill(-child.pid, "SIGKILL");
+      }),
+  );
+
+  test(
+    "--manual, an empty item, an empty vault or a missing key type by hand",
+    opts,
+    async () => {
+      const cases = [
+        ["--manual", {}, ["--manual"], /--manual given/],
+        ["an empty item", { item: "" }, [], /no 1Password item/],
+        ["an empty vault", { vault: "" }, [], /no 1Password item/],
+        [
+          "a config without the key",
+          { omitItemKey: true },
+          [],
+          /no 1Password item/,
+        ],
+      ];
+      await Promise.all(
+        cases.map(([name, init, args, reason]) =>
+          flow(init, async (ctx) => {
+            const r = await runAsync(ctx, { args });
+            assert.equal(r.status, 0, `${name}: ${r.out}`);
+            assert.match(r.out, reason, name);
+            assert.match(r.out, READ_FROM_OP, name);
+            assert.deepEqual(ctx.log(), [
+              "restart ghtkn-agent.service",
+              "unlock --enable-refresh",
+            ]);
+            assert.deepEqual(ctx.opCalls(), [], `${name}: op was called`);
+          }),
+        ),
+      );
+    },
+  );
+
+  test(
+    "a missing key file types by hand and explains the first unlock",
+    opts,
+    () =>
+      flow({ key: false }, async (ctx) => {
+        const r = await runAsync(ctx);
+        assert.equal(r.status, 0, r.out);
+        assert.match(
+          r.out,
+          /first unlock: create a long random password in 1Password/,
+        );
+        assert.match(r.out, /ghtkn has no key file yet/);
+        assert.deepEqual(ctx.opCalls(), []);
+      }),
+  );
+
+  test(
+    "a script that is not installed types by hand before 1Password opens",
+    opts,
+    () =>
+      flow({}, async (ctx) => {
+        // Every tool the flow needs, except `script`; the outer terminal is
+        // started by the test's own PATH.
+        const toolbin = path.join(ctx.root, "toolbin");
+        fs.mkdirSync(toolbin);
+        for (const name of [
+          "bash",
+          "sh",
+          "flock",
+          "mkdir",
+          "chmod",
+          "cat",
+          "env",
+          "stty",
+          "sleep",
+        ]) {
+          const found = spawnSync("sh", ["-c", `command -v ${name}`], {
+            encoding: "utf8",
+          }).stdout.trim();
+          fs.symlinkSync(found, path.join(toolbin, name));
+        }
+        const pathVar = `${path.join(ctx.root, "bin")}:${bunDir}:${toolbin}`;
+        const check = spawnSync("sh", ["-c", "command -v script"], {
+          env: { PATH: pathVar },
+        });
+        assert.notEqual(
+          check.status,
+          0,
+          "script is still reachable on the test PATH",
+        );
+        const r = await runAsync(ctx, { extraEnv: { PATH: pathVar } });
+        assert.equal(r.status, 0, r.out);
+        assert.match(r.out, /`script` \(util-linux\) is not installed/);
+        assert.deepEqual(ctx.opCalls(), []);
+      }),
+  );
+
+  test("a failing op types by hand with the Windows hint", opts, () =>
+    flow({ opExe: true }, async (ctx) => {
+      const r = await runAsync(ctx, { extraEnv: { FAKE_OP_FAIL: "1" } });
+      assert.equal(r.status, 0, r.out);
+      assert.match(r.out, /could not be read from 1Password/);
+      assert.match(
+        r.out,
+        /approve the 1Password prompt on Windows \(op\.exe\)/,
+      );
+      assert.equal(ctx.itemGets().length, 1);
+    }),
+  );
+
+  test(
+    "a failing op over SSH types by hand with the op signin hint",
+    opts,
+    () =>
+      flow({}, async (ctx) => {
+        const r = await runAsync(ctx, {
+          extraEnv: { FAKE_OP_FAIL: "1", SSH_CONNECTION: "1 2 3 4" },
+        });
+        assert.equal(r.status, 0, r.out);
+        assert.match(r.out, /could not be read from 1Password/);
+        assert.match(
+          r.out,
+          /sign in to the Linux op in this terminal \(op signin\)/,
+        );
+        assert.doesNotMatch(r.out, /op\.exe/);
+      }),
+  );
+
+  test("a value that cannot be typed falls back to typing by hand", opts, () =>
+    flow({ value: "line one\nline two" }, async (ctx) => {
+      const r = await runAsync(ctx);
+      assert.equal(r.status, 0, r.out);
+      assert.match(
+        r.out,
+        /could not be read from 1Password \(check the item and its password field/,
+      );
+      assert.equal(ctx.itemGets().length, 1);
+      assert.ok(!r.out.includes("line one"));
+      assert.equal(ctx.received(), null);
+    }),
+  );
+
+  test(
+    "a ghtkn that rejects the value exits 6 and does not fall back",
+    opts,
+    () =>
+      flow({}, async (ctx) => {
+        const r = await runAsync(ctx, {
+          extraEnv: { FAKE_UNLOCK_MODE: "reject" },
+        });
+        assert.equal(r.status, 6, r.out);
+        assert.match(r.out, /did not accept the passphrase from 1Password/);
+        assert.match(r.out, /ghtkn-unlock --manual/);
+        assert.match(r.out, /ghtkn info/);
+        assert.equal(ctx.log().filter((l) => l.startsWith("unlock")).length, 1);
+        assertNoPassphrase(ctx, r.out);
+      }),
+  );
+
+  test("after a 6, the next call reads 1Password again", opts, () =>
+    flow({}, async (ctx) => {
+      const extraEnv = { FAKE_UNLOCK_MODE: "reject" };
+      assert.equal((await runAsync(ctx, { extraEnv })).status, 6);
+      assert.equal(ctx.itemGets().length, 1);
+      assert.equal((await runAsync(ctx, { extraEnv })).status, 6);
+      assert.equal(ctx.itemGets().length, 2);
+    }),
+  );
+
+  test(
+    "a ghtkn that exits before any prompt falls back, with one op read",
+    opts,
+    () =>
+      flow({}, async (ctx) => {
+        const r = await runAsync(ctx, {
+          extraEnv: { FAKE_UNLOCK_MODE: "early-once" },
+        });
+        assert.equal(r.status, 0, r.out);
+        assert.match(r.out, /could not type through a pseudo-terminal/);
+        assert.equal(ctx.itemGets().length, 1);
+        assert.equal(ctx.log().filter((l) => l.startsWith("unlock")).length, 2);
+      }),
+  );
+
+  test("by hand, ghtkn's own exit code 6 is passed through", opts, () =>
+    flow({}, async (ctx) => {
+      const r = await runAsync(ctx, {
+        args: ["--manual"],
+        extraEnv: { FAKE_UNLOCK_EXIT: "6" },
+      });
+      assert.equal(r.status, 6, r.out);
+      assert.deepEqual(ctx.opCalls(), []);
+    }),
+  );
+
+  test("--help names --manual and the new exit codes 6, 7 and 8", opts, () => {
+    const r = spawnSync("bash", [wrapper, "--help"], {
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /--manual/);
+    for (const code of ["6", "7", "8"]) {
+      assert.match(
+        r.stdout,
+        new RegExp(`(^|[ ,])${code} [a-z]`, "m"),
+        `exit code ${code}`,
+      );
+    }
+  });
+
+  test(
+    "an op that prints the value on stderr does not put it on the screen",
+    {
+      ...opts,
+    },
+    () =>
+      flow({}, async (ctx) => {
+        const r = await runAsync(ctx, {
+          extraEnv: { FAKE_OP_FAIL: "1", FAKE_OP_STDERR: `bad ${PASSPHRASE}` },
+        });
+        assertNoPassphrase(ctx, r.out);
+      }),
+  );
+});
+
+describe(
+  "ghtkn-unlock waiting out the limits (slow)",
+  { concurrency: true },
+  () => {
+    test("a silent agent exits 4 after 5 s", slow, () =>
+      flow({}, async (ctx) => {
+        fs.writeFileSync(path.join(ctx.state, "info-broken"), "");
+        const r = await runAsync(ctx);
+        assert.equal(r.status, 4, r.out);
+        assert.deepEqual(ctx.opCalls(), []);
+      }),
+    );
+
+    test(
+      "written but never finishing, with the agent unlocked, exits 0",
+      slow,
+      () =>
+        flow({}, async (ctx) => {
+          const r = await runAsync(ctx, {
+            extraEnv: { FAKE_UNLOCK_MODE: "accept-hang" },
+          });
+          assert.equal(r.status, 0, r.out);
+          assert.equal(ctx.received(), `${PASSPHRASE}\n`);
+          assert.equal(
+            spawnSync("pgrep", ["-f", ctx.root]).stdout.length,
+            0,
+            "left a process",
+          );
+        }),
+    );
+
+    test("written but never finishing, still locked, exits 7", slow, () =>
+      flow({}, async (ctx) => {
+        const r = await runAsync(ctx, {
+          extraEnv: { FAKE_UNLOCK_MODE: "hang" },
+        });
+        assert.equal(r.status, 7, r.out);
+        assert.match(r.out, /did not finish in time/);
+        assertNoPassphrase(ctx, r.out);
+        assert.equal(
+          spawnSync("pgrep", ["-f", ctx.root]).stdout.length,
+          0,
+          "left a process",
+        );
+      }),
+    );
   },
 );

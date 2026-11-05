@@ -62,3 +62,83 @@ test("a missing or broken file is a failure, not a default", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ghtknPassphraseItem is optional: missing means empty, empty passes", () => {
+  const missing = parseConfig(base());
+  assert.ok(missing.ok);
+  assert.equal(missing.config.onePassword.ghtknPassphraseItem, "");
+  const empty = parseConfig(
+    base({
+      onePassword: {
+        vault: "",
+        orgOauthItem: "",
+        defaultPatItem: "",
+        ghtknPassphraseItem: "",
+      },
+    }),
+  );
+  assert.ok(empty.ok);
+  const set = parseConfig(
+    base({
+      onePassword: {
+        vault: "v",
+        orgOauthItem: "",
+        defaultPatItem: "",
+        ghtknPassphraseItem: "abc123",
+      },
+    }),
+  );
+  assert.ok(set.ok);
+  assert.equal(set.config.onePassword.ghtknPassphraseItem, "abc123");
+});
+
+test("a non-string ghtknPassphraseItem is a failure that names the key", () => {
+  for (const bad of [1, true, ["x"], {}]) {
+    const result = parseConfig(
+      base({
+        onePassword: {
+          vault: "",
+          orgOauthItem: "",
+          defaultPatItem: "",
+          ghtknPassphraseItem: bad,
+        },
+      }),
+    );
+    assert.equal(result.ok, false, JSON.stringify(bad));
+    assert.match(result.ok ? "" : result.reason, /ghtknPassphraseItem/);
+  }
+});
+
+// config.ts coalesces with `??`, so an explicit null is read as "missing".
+test("a null ghtknPassphraseItem is a failure, like any non-string", {}, () => {
+  const result = parseConfig(
+    base({
+      onePassword: {
+        vault: "",
+        orgOauthItem: "",
+        defaultPatItem: "",
+        ghtknPassphraseItem: null,
+      },
+    }),
+  );
+  assert.equal(result.ok, false);
+});
+
+test("the three older onePassword keys stay required", () => {
+  for (const key of ["vault", "orgOauthItem", "defaultPatItem"]) {
+    const onePassword: Record<string, unknown> = {
+      vault: "",
+      orgOauthItem: "",
+      defaultPatItem: "",
+      ghtknPassphraseItem: "",
+    };
+    delete onePassword[key];
+    assert.equal(parseConfig(base({ onePassword })).ok, false, key);
+  }
+});
+
+test("the shipped config.json carries an empty ghtknPassphraseItem", () => {
+  const result = readConfig(shipped);
+  assert.ok(result.ok);
+  assert.equal(result.config.onePassword.ghtknPassphraseItem, "");
+});
