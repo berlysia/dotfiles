@@ -1,10 +1,14 @@
 # ADR-0070: reviewer と実装の比較の結果で、Go の委譲先と追加の reviewer を決め直す
 
+Go Luna を追加の reviewer にする仕組みを外し、route が勧める Go の委譲先を DeepSeek（effort high）だけにする。根拠は、2026-11 の reviewer と実装の比較である。
+
 ## Status
 
 accepted (2026-11-05)
 
 ## Context
+
+新規にした理由: Go Luna の追加の reviewer と、DeepSeek の登録と、PR #581 の並びには ADR が無かった。ADR-0065 と ADR-0067 の決定を部分的に置き換えるので、比較の結果と合わせて 1 本にまとめる。
 
 2026-11-03 から 11-05 にかけて、Document Workflow の reviewer と実装の委譲先に、どのモデルをどう使うかを比べた。
 
@@ -57,7 +61,11 @@ accepted (2026-11-05)
 
 この ADR は、ADR-0065 K4（Go の委譲先を kimi と GLM から始める）と、ADR-0067 K7（review は常に closed）の今の扱いを置き換える。ADR-0067 K7 は、bbfe46e0 で Go Luna の追加を入れたときから実際と合っていなかった。
 
-## Alternatives Considered
+### 決定しないこと
+
+Go のモデルを OpenCode 以外のハーネス（シェルを使えるもの）で動かすかは、ここでは決めない。Codex Terra の effort（high と medium）をどちらにするかも決めない。どちらも今回の比較では回数が足りない。
+
+## 却下した代替案
 
 - **値だけ変え、追加の reviewer の仕組みは残す。** 差分は数行で済む。しかし、受ける model が無いまま、入口、route の分岐、手順の文書、テストが残る。使う予定の無い経路を残さない方針に合わないので採らなかった。戻すときは bbfe46e0 とこの変更を revert すればよい。
 - **Go Luna の reviewer を、別の effort で続ける。** 比べたのは max だけで、ほかの effort は試していない。続けるかどうかは、比較の数字を見た利用者が決めた。
