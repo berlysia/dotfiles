@@ -875,8 +875,8 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/.chezmoiexternal*",
   "mods/",
   // gh credentials: what picks, holds and unlocks the tokens, and the cap on
-  // how long an agent stays unlocked. The revoke tool is listed before its
-  // source exists, so it is never unguarded.
+  // how long an agent stays unlocked. Every human-facing command, including
+  // the future revoke-old, is a subcommand of ghk, so ghk covers them all.
   "home/dot_local/share/gh-auth/",
   "home/dot_config/ghtkn/",
   "home/dot_config/gh-auth/",
@@ -884,10 +884,7 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/dot_config/systemd/user/ghtkn-agent.service.d/",
   "home/dot_config/systemd/user/gh-org-agent.service.tmpl",
   "home/dot_config/systemd/user/gh-org-agent.service.d/",
-  "home/dot_local/bin/executable_ghtkn-unlock",
-  "home/dot_local/bin/executable_gh-unlock-org",
-  "home/dot_local/bin/executable_gh-auth-login-org",
-  "home/dot_local/bin/executable_gh-auth-revoke-old",
+  "home/dot_local/bin/executable_ghk",
   "home/dot_shell_common/gh_auth_unlock.sh",
   "home/dot_config/mise/conf.d/gh-auth.toml",
   // Imported (transitively) by the guard, the recorder or the CLI.
@@ -968,10 +965,7 @@ export const GUARDED_HOME_PATHS: readonly string[] = [
   ".config/systemd/user/ghtkn-agent.service.d/",
   ".config/systemd/user/gh-org-agent.service",
   ".config/systemd/user/gh-org-agent.service.d/",
-  ".local/bin/ghtkn-unlock",
-  ".local/bin/gh-unlock-org",
-  ".local/bin/gh-auth-login-org",
-  ".local/bin/gh-auth-revoke-old",
+  ".local/bin/ghk",
   ".shell_common/gh_auth_unlock.sh",
 ];
 

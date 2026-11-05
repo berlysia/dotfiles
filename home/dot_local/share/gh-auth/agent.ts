@@ -4,7 +4,7 @@ import path from "node:path";
 import { agentSocketPath, type HeldToken } from "./lib/agent-client.ts";
 
 // Holds the org access token and the default PAT in memory, handed over once
-// by gh-unlock-org right after this process starts. It never refreshes and
+// by `ghk unlock org` right after this process starts. It never refreshes and
 // never sees a refresh token; systemd's RuntimeMaxSec ends it, and with it
 // the tokens. Wire format: lib/agent-client.ts.
 

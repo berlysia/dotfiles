@@ -1,7 +1,7 @@
 {{- $cfg := include "dot_config/gh-auth/config.json" | fromJson -}}
 # Holds GitHub App user tokens for the user's own repos. Starts locked;
-# `ghtkn-unlock` unlocks it. RuntimeMaxSec stops it (and so locks it) N after
-# each start; N comes from ~/.config/gh-auth/config.json and ghtkn-unlock
+# `ghk unlock mine` unlocks it. RuntimeMaxSec stops it (and so locks it) N after
+# each start; N comes from ~/.config/gh-auth/config.json and `ghk unlock mine`
 # refuses to unlock when the running value differs (a drop-in or set-property).
 [Unit]
 Description=ghtkn agent (GitHub App tokens for the user's own repos)

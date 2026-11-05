@@ -1,4 +1,4 @@
-// Launches ~/.local/bin/ghtkn-unlock as a process against fake ghtkn and
+// Launches `ghk unlock mine` (~/.local/bin/ghk) as a process against fake ghtkn and
 // systemctl commands. `script` gives the child a terminal; `setsid` takes it
 // away.
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ import path from "node:path";
 import { afterEach, describe, test } from "node:test";
 
 const repo = path.join(import.meta.dirname, "..");
-const wrapper = path.join(repo, "home/dot_local/bin/executable_ghtkn-unlock");
+const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
 const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
 const bunDir = path.dirname(
   spawnSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).stdout.trim(),
@@ -31,6 +31,9 @@ case "$1 $2" in
     elif [ -f "$s/info-broken" ]; then exit 1
     elif [ "$st" = unlocked ]; then echo '{"agent":{"running":true,"locked":false}}'
     else echo '{"agent":{"running":true,"locked":true}}'; fi ;;
+  "exec -e")
+    # ghk's App-token check after a successful unlock; exit 0 = token present.
+    exit "\${FAKE_EXEC_EXIT:-0}" ;;
   "agent unlock")
     echo "unlock $3" >> "$s/log"
     mode="\${FAKE_UNLOCK_MODE:-}"
@@ -145,8 +148,8 @@ function setup({ agent = "locked", cap = "7h 30min", reload = "no" } = {}) {
 // Runs the wrapper with a terminal (script) or without one (setsid).
 function argv(withTty) {
   return withTty
-    ? ["script", ["-qec", `exec bash ${wrapper}`, "/dev/null"]]
-    : ["setsid", ["-w", "bash", wrapper]];
+    ? ["script", ["-qec", `exec bash ${wrapper} unlock mine`, "/dev/null"]]
+    : ["setsid", ["-w", "bash", wrapper, "unlock", "mine"]];
 }
 
 function run(ctx, { withTty = true, extraEnv = {} } = {}) {
@@ -310,7 +313,7 @@ async function flow(init, body) {
 function runAsync(ctx, { args = [], extraEnv = {}, command } = {}) {
   const [cmd, cmdArgs] = command ?? [
     scriptBin,
-    ["-qec", `exec bash ${wrapper} ${args.join(" ")}`, "/dev/null"],
+    ["-qec", `exec bash ${wrapper} unlock mine ${args.join(" ")}`, "/dev/null"],
   ];
   return new Promise((resolve) => {
     const child = spawn(cmd, cmdArgs, {
@@ -345,7 +348,7 @@ function assertNoPassphrase(ctx, out) {
 
 const READ_FROM_OP = /type the passphrase/;
 
-describe("ghtkn-unlock with a 1Password item", { concurrency: true }, () => {
+describe("ghk unlock mine with a 1Password item", { concurrency: true }, () => {
   test("types the 1Password value through a terminal and exits 0", opts, () =>
     flow({}, async (ctx) => {
       const r = await runAsync(ctx, {
@@ -381,7 +384,7 @@ describe("ghtkn-unlock with a 1Password item", { concurrency: true }, () => {
   test("no terminal is refused with 5 and 1Password stays closed", opts, () =>
     flow({}, async (ctx) => {
       const r = await runAsync(ctx, {
-        command: ["setsid", ["-w", "bash", wrapper]],
+        command: ["setsid", ["-w", "bash", wrapper, "unlock", "mine"]],
       });
       assert.equal(r.status, 5, r.out);
       assert.deepEqual(ctx.opCalls(), []);
@@ -436,7 +439,7 @@ describe("ghtkn-unlock with a 1Password item", { concurrency: true }, () => {
         fs.writeFileSync(path.join(ctx.state, "info-broken"), "");
         const child = spawn(
           "script",
-          ["-qec", `exec bash ${wrapper}`, "/dev/null"],
+          ["-qec", `exec bash ${wrapper} unlock mine`, "/dev/null"],
           { env: ctx.env, stdio: "ignore", detached: true },
         );
         await new Promise((r) => setTimeout(r, 1000));
@@ -591,7 +594,7 @@ describe("ghtkn-unlock with a 1Password item", { concurrency: true }, () => {
         });
         assert.equal(r.status, 6, r.out);
         assert.match(r.out, /did not accept the passphrase from 1Password/);
-        assert.match(r.out, /ghtkn-unlock --manual/);
+        assert.match(r.out, /ghk unlock mine --manual/);
         assert.match(r.out, /ghtkn info/);
         assert.equal(ctx.log().filter((l) => l.startsWith("unlock")).length, 1);
         assertNoPassphrase(ctx, r.out);
@@ -634,20 +637,15 @@ describe("ghtkn-unlock with a 1Password item", { concurrency: true }, () => {
     }),
   );
 
-  test("--help names --manual and the new exit codes 6, 7 and 8", opts, () => {
-    const r = spawnSync("bash", [wrapper, "--help"], {
+  test("--help names --manual and the exit codes 6-8", opts, () => {
+    const r = spawnSync("bash", [wrapper, "unlock", "mine", "--help"], {
       encoding: "utf8",
-      env: { PATH: "/usr/bin:/bin" },
+      env: { PATH: "/usr/bin:/bin", HOME: os.tmpdir() },
     });
     assert.equal(r.status, 0);
     assert.match(r.stdout, /--manual/);
-    for (const code of ["6", "7", "8"]) {
-      assert.match(
-        r.stdout,
-        new RegExp(`(^|[ ,])${code} [a-z]`, "m"),
-        `exit code ${code}`,
-      );
-    }
+    // ghk's usage names the three codes as the range "6-8".
+    assert.match(r.stdout, /(^|[ ,])6-8 [a-z]/m);
   });
 
   test(
@@ -666,7 +664,7 @@ describe("ghtkn-unlock with a 1Password item", { concurrency: true }, () => {
 });
 
 describe(
-  "ghtkn-unlock waiting out the limits (slow)",
+  "ghk unlock mine waiting out the limits (slow)",
   { concurrency: true },
   () => {
     test("a silent agent exits 4 after 5 s", slow, () =>

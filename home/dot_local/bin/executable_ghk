@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# ghk: the one command a human types for gh credentials. Subcommands unlock,
+# lock and inspect the two agents (ghtkn for your own repos, the org agent for
+# company orgs) and sign in for the org token. Deployed by chezmoi at
+# ~/.local/bin/ghk; the logic lives under ~/.local/share/gh-auth/.
+# Order (plan-5): --help first, then argument checks, then core dumps off once
+# for every subcommand and child, then the work under per-agent locks.
+set -uo pipefail
+
+usage() {
+    cat <<'USAGE'
+Usage: ghk <subcommand> [args]
+  unlock [mine|org] [--manual]  Unlock your repos (mine), company orgs (org), or both.
+                                mine reads the ghtkn passphrase from 1Password;
+                                --manual types it instead (mine only). If no GitHub
+                                App token exists yet, asks before starting the device flow.
+  lock [mine|org]               Close one agent or both. Does not need a human.
+  status                        Show both agents and any refresh-pending notice.
+  login-org                     Sign in for the org OAuth token and store it in 1Password.
+  revoke-old                    Not available yet (plan-3).
+GH_AUTH_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
+Exit codes: 0 ok, 2 config, 3 lifetime cap, 4 agent, 5 not a human, 6-8 see the
+unlock message, 9 another ghk holds the lock, 10 cannot check the App token,
+11 device flow failed, 64 usage. unlock without a target tries both and exits
+with the first failure; its last line says which stage failed.
+USAGE
+}
+
+bad_usage() {
+    printf 'ghk: %s\n' "$1" >&2
+    usage >&2
+    exit 64
+}
+
+# 1. --help anywhere wins, before anything runs.
+for arg in "$@"; do
+    case "$arg" in -h | --help) usage; exit 0 ;; esac
+done
+
+# 2. Arguments.
+[ $# -ge 1 ] || bad_usage "a subcommand is required"
+sub="$1"
+shift
+target=""
+manual=""
+case "$sub" in
+unlock)
+    for arg in "$@"; do
+        case "$arg" in
+        mine | org) [ -z "$target" ] || bad_usage "only one target"; target="$arg" ;;
+        --manual) manual="--manual" ;;
+        *) bad_usage "unknown argument: $arg" ;;
+        esac
+    done
+    [ "$target" = org ] && [ -n "$manual" ] && bad_usage "--manual is for mine only"
+    ;;
+lock)
+    for arg in "$@"; do
+        case "$arg" in
+        mine | org) [ -z "$target" ] || bad_usage "only one target"; target="$arg" ;;
+        *) bad_usage "unknown argument: $arg" ;;
+        esac
+    done
+    ;;
+status | login-org | revoke-old)
+    [ $# -eq 0 ] || bad_usage "$sub takes no arguments"
+    ;;
+*) bad_usage "unknown subcommand: $sub" ;;
+esac
+
+if [ "$sub" = revoke-old ]; then
+    echo "ghk: revoke-old is not available yet (plan-3)" >&2
+    exit 64
+fi
+
+share="${HOME:?HOME is not set}/.local/share/gh-auth"
+
+# 3. Core dumps off for this process and every child (secrets are in memory).
+ulimit -c 0 || { echo "ghk: could not disable core dumps" >&2; exit 8; }
+
+lock_dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/gh-auth"
+mkdir -p "$lock_dir" && chmod 700 "$lock_dir"
+BUSY=209 # flock's exit code when a lock cannot be taken in time
+
+unlock_mine() {
+    flock "$lock_dir/ghtkn-unlock.lock" bun run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
+    local rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+    # The App token check and the device flow, once at a time across terminals.
+    (
+        flock -n 9 || { echo "ghk unlock mine: another ghk is checking the App token; try again" >&2; exit 9; }
+        # exec, not get, so the token never reaches stdout; ghtkn tells the
+        # causes apart only in its message (research §5.11).
+        if err=$(ghtkn exec -e GH_TOKEN -- true 2>&1 >/dev/null); then
+            exit 0
+        fi
+        case "$err" in
+        *"no valid GitHub App User access token"*)
+            answer=""
+            if { exec 3<>/dev/tty; } 2>/dev/null; then
+                printf 'ghk: no GitHub App token yet. Start the device flow now? [y/N] ' >&3
+                read -r answer <&3 || answer=""
+                exec 3>&-
+            fi
+            case "$answer" in
+            [yY]*) ghtkn auth </dev/tty >/dev/tty 2>&1 || exit 11 ;;
+            *) echo "ghk unlock mine: run ghk unlock mine again when ready" >&2; exit 100 ;;
+            esac
+            ;;
+        *)
+            reason=$(printf '%s' "$err" | sed -n 's/.*error="\([^"]*\)".*/\1/p' | head -n 1)
+            echo "ghk unlock mine: cannot check the GitHub App token: ${reason:-ghtkn failed}" >&2
+            exit 10
+            ;;
+        esac
+    ) 9>"$lock_dir/ghtkn-auth.lock"
+}
+
+unlock_org() {
+    flock "$lock_dir/org.lock" bun run --silent "$share/unlock-org.ts"
+}
+
+ghtkn_running() {
+    GHTKN_BACKEND=agent ghtkn info 2>/dev/null | grep -q '"running": true'
+}
+
+lock_mine() {
+    if ! ghtkn_running; then
+        echo "ghk lock mine: already closed"
+        return 0
+    fi
+    flock -w 5 -E "$BUSY" "$lock_dir/ghtkn-unlock.lock" ghtkn agent lock >/dev/null
+    local rc=$?
+    [ "$rc" -eq "$BUSY" ] && { echo "ghk lock mine: an unlock is in progress" >&2; return 9; }
+    return "$rc"
+}
+
+lock_org() {
+    if ! systemctl --user is-active --quiet gh-org-agent.service; then
+        echo "ghk lock org: already closed"
+        return 0
+    fi
+    flock -w 5 -E "$BUSY" "$lock_dir/org.lock" systemctl --user restart gh-org-agent.service
+    local rc=$?
+    [ "$rc" -eq "$BUSY" ] && { echo "ghk lock org: an unlock is in progress" >&2; return 9; }
+    return "$rc"
+}
+
+# Runs one stage and records its outcome for the summary line.
+summary=""
+first_failure=0
+stage() {
+    local name="$1"
+    shift
+    "$@"
+    local rc=$?
+    case "$rc" in
+    0) summary="${summary}${summary:+; }$name ok" ;;
+    100) summary="${summary}${summary:+; }$name skipped (no token)"; rc=0 ;;
+    *) summary="${summary}${summary:+; }$name exit $rc"; [ "$first_failure" -eq 0 ] && first_failure=$rc ;;
+    esac
+    return 0
+}
+
+case "$sub" in
+unlock)
+    if [ -n "$target" ]; then
+        if [ "$target" = mine ]; then unlock_mine; rc=$?; [ "$rc" -eq 100 ] && rc=0; exit "$rc"; fi
+        unlock_org
+        exit $?
+    fi
+    echo "ghk: unlocking mine" >&2
+    stage mine unlock_mine
+    echo "ghk: unlocking org" >&2
+    stage org unlock_org
+    echo "ghk: $summary" >&2
+    exit "$first_failure"
+    ;;
+lock)
+    case "$target" in
+    mine) lock_mine; exit $? ;;
+    org) lock_org; exit $? ;;
+    esac
+    stage mine lock_mine
+    stage org lock_org
+    echo "ghk: $summary" >&2
+    exit "$first_failure"
+    ;;
+status)
+    bun run --silent "$share/shell-status.ts" --human
+    exit 0
+    ;;
+login-org)
+    exec flock "$lock_dir/org.lock" bun run --silent "$share/login-org.ts"
+    ;;
+esac

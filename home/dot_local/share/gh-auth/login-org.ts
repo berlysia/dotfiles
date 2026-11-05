@@ -1,3 +1,4 @@
+import { CMD } from "./lib/commands.ts";
 import { readConfig } from "./lib/config.ts";
 import { coreLimitIsZero } from "./lib/core-limit.ts";
 import { isHuman } from "./lib/human.ts";
@@ -13,20 +14,17 @@ import { clearMarker, writeMarker } from "./lib/pending-marker.ts";
 
 // Exit codes: 0 stored and read back, 2 config, 4 GitHub sign-in failed,
 // 5 not a human, 6 core dumps not disabled, 7 1Password failed (marker left).
-const RETRY = "gh-auth-login-org";
+const RETRY = CMD.loginOrg;
 const ITEM_TITLE = "gh-auth org OAuth (GitHub CLI app)";
 
 function fail(code: number, message: string): never {
-  process.stderr.write(`gh-auth-login-org: ${message}\n`);
+  process.stderr.write(`${CMD.loginOrg}: ${message}\n`);
   process.exit(code);
 }
 
 if (!isHuman()) fail(5, "refusing: only a human at a terminal signs in");
 if (!coreLimitIsZero())
-  fail(
-    6,
-    "core dumps are not disabled; run it through ~/.local/bin/gh-auth-login-org",
-  );
+  fail(6, `core dumps are not disabled; run it through ${CMD.loginOrg}`);
 
 const config = readConfig();
 if (!config.ok) fail(2, config.reason);
@@ -51,7 +49,7 @@ if (!result.ok) fail(4, `sign-in failed: ${result.error}`);
 const tokens = result.tokens;
 
 // From here the new pair exists at GitHub; until 1Password holds it, say so.
-writeMarker("gh-auth-login-org got a new token pair", RETRY);
+writeMarker(`${CMD.loginOrg} got a new token pair`, RETRY);
 
 let itemId = orgOauthItem;
 if (itemId === "") {

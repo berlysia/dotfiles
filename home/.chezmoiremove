@@ -46,3 +46,6 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .claude/scripts/auto-mode-experiment-report.ts
 .claude/logs/auto-mode-experiment/deployed-at
 .claude/scripts/reviewer-opencode-run.ts
+.local/bin/ghtkn-unlock
+.local/bin/gh-unlock-org
+.local/bin/gh-auth-login-org

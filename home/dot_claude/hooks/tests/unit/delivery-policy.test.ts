@@ -850,10 +850,7 @@ describe("protected paths", () => {
       "home/dot_config/systemd/user/ghtkn-agent.service.d/override.conf",
       "home/dot_config/systemd/user/gh-org-agent.service.tmpl",
       "home/dot_config/systemd/user/gh-org-agent.service.d/override.conf",
-      "home/dot_local/bin/executable_ghtkn-unlock",
-      "home/dot_local/bin/executable_gh-unlock-org",
-      "home/dot_local/bin/executable_gh-auth-login-org",
-      "home/dot_local/bin/executable_gh-auth-revoke-old",
+      "home/dot_local/bin/executable_ghk",
       "home/dot_shell_common/gh_auth_unlock.sh",
       "home/dot_config/mise/conf.d/gh-auth.toml",
     ];

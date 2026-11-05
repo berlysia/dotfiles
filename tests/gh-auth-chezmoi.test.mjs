@@ -20,10 +20,7 @@ const TARGETS = [
   ".config/systemd/user/gh-org-agent.service.d/override.conf",
   ".local/share/gh-auth/agent.ts",
   ".local/share/gh-auth/lib/config.ts",
-  ".local/bin/ghtkn-unlock",
-  ".local/bin/gh-unlock-org",
-  ".local/bin/gh-auth-login-org",
-  ".local/bin/gh-auth-revoke-old",
+  ".local/bin/ghk",
   ".shell_common/gh_auth_unlock.sh",
   ".shell_common/keyring_health.sh",
 ];
@@ -120,6 +117,19 @@ test(
 );
 
 const homeSrc = path.join(import.meta.dirname, "../home");
+
+test("home/.chezmoiremove lists the three deleted wrappers", () => {
+  const lines = fs
+    .readFileSync(path.join(homeSrc, ".chezmoiremove"), "utf8")
+    .split("\n");
+  for (const old of [
+    ".local/bin/ghtkn-unlock",
+    ".local/bin/gh-unlock-org",
+    ".local/bin/gh-auth-login-org",
+  ]) {
+    assert.ok(lines.includes(old), old);
+  }
+});
 
 // Renders a template from a copy of the needed sources, with config.json's
 // lifetime replaced, so N's single home is what the units and the restart hash read.

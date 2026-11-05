@@ -1,4 +1,4 @@
-// ~/.local/bin/gh-unlock-org run as a process under `script` (a terminal)
+// `ghk unlock org` (~/.local/bin/ghk) run as a process under `script` (a terminal)
 // against a fake `op`, a fake `systemctl` that starts the real agent.ts, and
 // a local fake GitHub. The access token's remaining life is set per test so
 // the 460-minute refresh line (agentLifetimeMinutes 450 + 10) is exercised.
@@ -19,7 +19,7 @@ import { writeMarker } from "../home/dot_local/share/gh-auth/lib/pending-marker.
 
 const repo = path.join(import.meta.dirname, "..");
 const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
-const wrapper = path.join(repo, "home/dot_local/bin/executable_gh-unlock-org");
+const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
 const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
@@ -276,10 +276,14 @@ function startUnlock(
   ctx: Ctx,
   extraEnv: Record<string, string> = {},
 ): { child: ChildProcess; done: Promise<Result> } {
-  const child = spawn("script", ["-qec", `exec bash ${wrapper}`, "/dev/null"], {
-    env: { ...ctx.env, ...extraEnv },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawn(
+    "script",
+    ["-qec", `exec bash ${wrapper} unlock org`, "/dev/null"],
+    {
+      env: { ...ctx.env, ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   const killer = setTimeout(() => child.kill("SIGKILL"), 20_000);
   let out = "";
   child.stdout?.on("data", (c) => (out += c));
@@ -381,13 +385,13 @@ async function waitForAgent(ctx: Ctx): Promise<void> {
 const FUTURE = "2099-01-01T00:00:00.000Z";
 const held = (token: string) => ({ token, expiresAt: FUTURE });
 
-const MARKER_EVENT = "gh-unlock-org refreshed the org token";
+const MARKER_EVENT = "ghk unlock org refreshed the org token";
 const handedOver = async (ctx: Ctx) => ({
   org: await getToken("org", ctx.sock),
   def: await getToken("default", ctx.sock),
 });
 
-describe("gh-unlock-org", { concurrency: 8, skip: !hasTools }, () => {
+describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
   // 460 min = agentLifetimeMinutes 450 + the 10-minute margin.
   it("access with 7h41m left is not refreshed and is handed over", async (t) => {
     const ctx = await setup(t, { accessMs: 461 * MIN });
@@ -510,7 +514,8 @@ describe("gh-unlock-org", { concurrency: 8, skip: !hasTools }, () => {
       const r = await unlock(ctx);
       assert.equal(r.status, 0, r.out);
       assert.match(r.out, /the org token in 1Password may be stale/);
-      assert.match(r.out, /run: gh-auth-login-org/);
+      // The marker was written under the old command name; it is shown renamed.
+      assert.match(r.out, /run: ghk login-org$/m);
       assert.equal(ctx.gh.hits(), 0);
       assert.deepEqual(opCalls(ctx), []);
       assert.deepEqual(events(ctx), []);
@@ -521,7 +526,7 @@ describe("gh-unlock-org", { concurrency: 8, skip: !hasTools }, () => {
       it(`with the agent ${agent} exits 6 and never refreshes`, async (t) => {
         const ctx = await setup(t, { accessMs: 459 * MIN });
         if (agent === "empty") await startAgentDirectly(ctx);
-        writeMarker(MARKER_EVENT, "gh-auth-login-org", ctx.marker);
+        writeMarker(MARKER_EVENT, "ghk login-org", ctx.marker);
         const r = await unlock(ctx);
         assert.equal(r.status, 6, r.out);
         assert.match(r.out, /may be stale/);
@@ -591,7 +596,7 @@ describe("gh-unlock-org", { concurrency: 8, skip: !hasTools }, () => {
         assert.equal(ctx.gh.hits(), 1);
         assert.match(r.out, /may have happened at GitHub/);
         const marker = JSON.parse(fs.readFileSync(ctx.marker, "utf8"));
-        assert.equal(marker.retryCommand, "gh-auth-login-org");
+        assert.equal(marker.retryCommand, "ghk login-org");
         assert.deepEqual(events(ctx), []);
         // The next run stops at the marker without spending the token again.
         const again = await unlock(ctx);
@@ -601,11 +606,11 @@ describe("gh-unlock-org", { concurrency: 8, skip: !hasTools }, () => {
     }
 
     for (const gh of ["invalid_grant", "bad_refresh_token"] as const) {
-      it(`${gh} exits 4 and points at gh-auth-login-org`, async (t) => {
+      it(`${gh} exits 4 and points at ghk login-org`, async (t) => {
         const ctx = await setup(t, { accessMs: 459 * MIN, gh });
         const r = await unlock(ctx);
         assert.equal(r.status, 4, r.out);
-        assert.match(r.out, /gh-auth-login-org/);
+        assert.match(r.out, /ghk login-org/);
         assert.match(r.out, /rejected/);
         assert.ok(!fs.existsSync(ctx.marker));
         assert.deepEqual(events(ctx), []);
@@ -633,7 +638,7 @@ describe("gh-unlock-org", { concurrency: 8, skip: !hasTools }, () => {
       const r = await unlock(ctx, { FAKE_OP_FAIL: "edit" });
       assert.equal(r.status, 11, r.out);
       assert.equal(ctx.gh.hits(), 1);
-      assert.match(r.out, /gh-auth-login-org/);
+      assert.match(r.out, /ghk login-org/);
       assert.ok(fs.existsSync(ctx.marker));
       assert.equal(storedOAuth(ctx).refresh_token, REFRESH_OLD);
       assert.equal((await handedOver(ctx)).org.kind, "stopped");
@@ -672,7 +677,7 @@ describe("gh-unlock-org", { concurrency: 8, skip: !hasTools }, () => {
       assert.equal(r.status, 10, r.out);
       assert.match(r.out, /op item get failed/);
       assert.match(r.out, /op signin/);
-      assert.doesNotMatch(r.out, /rejected|gh-auth-login-org/);
+      assert.doesNotMatch(r.out, /rejected|ghk login-org/);
       assert.equal(ctx.gh.hits(), 0);
       assert.ok(!fs.existsSync(ctx.marker));
     });

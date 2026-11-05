@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { CMD, currentCommand } from "./commands.ts";
 
 // Marks that a new token pair may exist only in memory or only at GitHub:
 // written before 1Password is updated and removed once a read-back matches.
@@ -53,7 +54,12 @@ export function readMarker(file: string = markerPath()): PendingMarker | null {
       typeof raw.event === "string" &&
       typeof raw.retryCommand === "string"
     ) {
-      return { at: raw.at, event: raw.event, retryCommand: raw.retryCommand };
+      return {
+        at: raw.at,
+        event: raw.event,
+        // A marker written before the rename still names the old command.
+        retryCommand: currentCommand(raw.retryCommand),
+      };
     }
   } catch {
     // fall through: a damaged marker still means "something is pending"
@@ -61,7 +67,7 @@ export function readMarker(file: string = markerPath()): PendingMarker | null {
   return {
     at: "unknown",
     event: "unreadable marker",
-    retryCommand: "gh-auth-login-org",
+    retryCommand: CMD.loginOrg,
   };
 }
 
