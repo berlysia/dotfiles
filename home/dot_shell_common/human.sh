@@ -30,3 +30,6 @@ esac
 
 # shellcheck source=/dev/null
 [ -f "$SHELL_COMMON/interactive.sh" ] && . "$SHELL_COMMON/interactive.sh"
+
+# shellcheck source=/dev/null
+[ -f "$SHELL_COMMON/wslg_health.sh" ] && . "$SHELL_COMMON/wslg_health.sh"
