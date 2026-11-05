@@ -433,7 +433,7 @@ test_t1_request_and_io() {
 
     run_capture 10 bash "$TEST_SCRIPT" --help
     assert_rc 0 "help exits successfully"
-    if [[ "$(<"$OUT")" == *--to* && "$(<"$OUT")" == *--setup* && "$(<"$OUT")" == *--stop* ]]; then pass "help lists translation and management options"; else fail "help omits required options"; fi
+    if [[ "$(<"$OUT")" == *--to* && "$(<"$OUT")" == *--setup* && "$(<"$OUT")" == *--stop* && "$(<"$OUT")" == *--stream* ]]; then pass "help lists translation and management options"; else fail "help omits required options"; fi
     if [[ "$(count_json "$TMP_DIR/remote-requests.json")" == 0 ]]; then pass "help sends no request"; else fail "help sent a request"; fi
 
     python_limited 'import sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(b"")' "$TMP_DIR/empty.txt"
@@ -498,6 +498,133 @@ test_t1_request_and_io() {
     assert_rc 0 "T1 timing sample 3 succeeds"
     unset TEST_MEASURE_LABEL
     python_limited 'import statistics,sys; from pathlib import Path; values=[int(line.split()[1]) for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith("t1 ")]; ordered=sorted(values); print(f"T1 runtime: median={statistics.median(ordered):.0f} ms, max={max(ordered)} ms")' "$TIMING_FILE"
+}
+
+test_t1_stream() {
+    local original_lc_all=${LC_ALL-}
+    export PLAMO_TRANSLATE_URL="http://127.0.0.1:$REMOTE_PORT" LC_ALL=C.UTF-8
+    clear_json_log "$TMP_DIR/remote-requests.json"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"The\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{\"content\":\" meeting\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}","[DONE]"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text '会議は月曜です'
+    assert_rc 0 "streaming translation succeeds under C.UTF-8"
+    assert_stdout "The meeting" "streamed fragments are joined with one trailing newline"
+    assert_json "$TMP_DIR/remote-requests.json" '.[-1].stream == true and .[-1].chat_template_kwargs.target_lang == "en"' "streaming request adds stream true and preserves locale-based options"
+
+    set_control "$TMP_DIR/remote-control.json" '{}'
+    clear_json_log "$TMP_DIR/remote-requests.json"
+    run_capture 10 bash "$TEST_SCRIPT" --text x
+    assert_rc 0 "translation without stream still succeeds"
+    assert_json "$TMP_DIR/remote-requests.json" '.[-1] | has("stream") | not' "non-streaming request omits the stream field"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{\"content\":\"\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{\"content\":\"The\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}","[DONE]"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 0 "null-content role chunk is accepted"
+    assert_stdout "The" "null content does not appear in stdout"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"The\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{\"content\":\" meeting\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}","[DONE]"],"chat_stream_delay":1}'
+    if run_limited 10 python3 -c '
+import os,select,signal,subprocess,sys,time
+script=sys.argv[1]
+process=subprocess.Popen(["bash",script,"--stream","--text","x"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+try:
+ ready,_,_=select.select([process.stdout],[],[],7)
+ if not ready:
+  os.killpg(process.pid,signal.SIGKILL); process.communicate()
+  raise SystemExit("first fragment did not arrive within 7 seconds")
+ first=process.stdout.read(3)
+ first_at=time.monotonic()
+ rest,stderr=process.communicate(timeout=7)
+except (OSError,subprocess.TimeoutExpired) as error:
+ os.killpg(process.pid,signal.SIGKILL); process.communicate()
+ raise SystemExit(f"stream timing test timed out: {error}")
+if first != b"The": raise SystemExit(f"first fragment was {first!r}")
+if time.monotonic()-first_at < 1: raise SystemExit("CLI exited less than 1 second after the first fragment")
+if process.returncode != 0: raise SystemExit("CLI exited {}: {}".format(process.returncode,stderr.decode(errors="replace")))
+if first+rest != b"The meeting\n": raise SystemExit(f"unexpected stdout: {first+rest!r}")
+' "$TEST_SCRIPT"; then pass "first fragment arrives at least 1 second before CLI exit"; else fail "stream output is incremental"; fi
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"Verify the\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}","[DONE]"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 4 "length finish reason maps to exit code 4 after DONE"
+    assert_stdout "Verify the" "length stream retains its partial translation"
+    assert_stderr_contains '途中まで' "stream truncation warning is reported"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_status":400,"chat_body":{"error":{"message":"bad lang"}}}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "stream HTTP 400 maps to exit code 1"
+    assert_stderr_contains 'bad lang' "stream HTTP error reports error.message"
+    assert_stdout_empty "stream HTTP error leaves stdout empty"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"The\"},\"finish_reason\":null}]}"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "disconnect before finish_reason maps to exit code 1"
+    assert_stdout "The" "disconnect retains partial output and adds a newline"
+    assert_stderr_contains '完了の前に接続が切れました' "disconnect reason is reported"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["not json"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "invalid SSE JSON maps to exit code 1"
+    assert_stdout_empty "invalid SSE JSON before output leaves stdout empty"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"error\":{\"message\":\"boom\"}}"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "SSE error event maps to exit code 1"
+    assert_stderr_contains 'boom' "SSE error event reports error.message"
+    assert_stdout_empty "SSE error before output leaves stdout empty"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"The\"},\"finish_reason\":null}]}","{\"error\":{\"message\":\"boom\"}}"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "SSE error after output maps to exit code 1"
+    assert_stdout "The" "SSE error after output retains partial translation and newline"
+    assert_stderr_contains 'boom' "SSE error after output reports error.message"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"The\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "disconnect after stop but before DONE maps to exit code 1"
+    assert_stdout "The" "disconnect after stop retains partial translation and newline"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"The\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "disconnect after length but before DONE maps to exit code 1"
+    assert_stdout "The" "disconnect after length retains partial translation and newline"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"The\"}}]}","[DONE]"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "DONE without finish_reason maps to exit code 1"
+    assert_stdout "The" "DONE without finish_reason retains partial translation and newline"
+
+    set_control "$TMP_DIR/remote-control.json" '{}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 1 "HTTP 200 non-SSE response maps to exit code 1"
+    assert_stdout_empty "HTTP 200 non-SSE response leaves stdout empty"
+    assert_stderr_contains 'ストリーミングに対応していません' "HTTP 200 non-SSE response is identified"
+
+    set_control "$TMP_DIR/remote-control.json" '{"chat_stream_prefix":[": keep-alive","event: message"],"chat_stream":["{\"choices\":[{\"delta\":{\"content\":\"The\"},\"finish_reason\":null}]}","{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}","[DONE]"]}'
+    run_capture 10 bash "$TEST_SCRIPT" --stream --text x
+    assert_rc 0 "stream comment and event fields are skipped"
+    assert_stdout "The" "stream comment and event fields do not change the translation"
+
+    clear_json_log "$TMP_DIR/remote-requests.json"
+    run_capture 10 bash "$TEST_SCRIPT" --stream --setup
+    assert_rc 2 "stream cannot be combined with setup"
+    if [[ "$(count_json "$TMP_DIR/remote-requests.json")" == 0 ]]; then pass "stream setup conflict sends no request"; else fail "stream setup conflict sent a request"; fi
+    run_capture 10 bash "$TEST_SCRIPT" --stream --stop
+    assert_rc 2 "stream cannot be combined with stop"
+    if [[ "$(count_json "$TMP_DIR/remote-requests.json")" == 0 ]]; then pass "stream stop conflict sends no request"; else fail "stream stop conflict sent a request"; fi
+
+    unset PLAMO_TRANSLATE_URL
+    new_case t1-stream-stop-owned
+    register_fake_control
+    PORT=$(free_port)
+    FAKE_PID=$(start_fake_detached "$PORT")
+    wait_listening "$PORT"
+    python_limited 'import json,sys; from pathlib import Path; pid=int(sys.argv[1]); port=int(sys.argv[2]); stat=Path(f"/proc/{pid}/stat").read_text(); starttime=stat[stat.rfind(")")+2:].split()[19]; target=Path(sys.argv[3]); target.parent.mkdir(parents=True,exist_ok=True); target.write_text(json.dumps({"pid":pid,"starttime":starttime,"port":port,"revision":sys.argv[4]}),encoding="utf-8")' "$FAKE_PID" "$PORT" "$(state_file_for "$PORT")" "$TEST_REVISION"
+    run_capture 10 bash "$TEST_SCRIPT" --stream --stop
+    assert_rc 2 "stream stop conflict is rejected before server management"
+    if run_limited 3 python3 -c 'import os,sys; os.kill(int(sys.argv[1]),0)' "$FAKE_PID"; then pass "stream stop conflict leaves the owned server running"; else fail "stream stop conflict stopped the owned server"; fi
+
+    if [[ -n "$original_lc_all" ]]; then export LC_ALL=$original_lc_all; else unset LC_ALL; fi
 }
 
 test_t2_model_setup() {
@@ -878,6 +1005,7 @@ if stop.returncode!=0: sys.stderr.buffer.write(stop_err); raise SystemExit(f"sto
 
 test_product_constants_and_copy_boundary
 test_t1_request_and_io
+test_t1_stream
 test_t2_model_setup
 test_t3_server_management
 
