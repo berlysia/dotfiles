@@ -341,9 +341,22 @@ test("a regular file at the socket path stops the agent too", (t) => {
 test("SIGTERM stops the agent with exit 0", async (t) => {
   const ctx = setup(t);
   const child = await startAgent(ctx, t);
-  const exited = new Promise<number | null>((resolve) =>
-    child.on("exit", (code) => resolve(code)),
+  let stderr = "";
+  child.stderr?.on("data", (chunk) => (stderr += chunk));
+  // `close` (not `exit`) so stderr is fully read before the assertion.
+  const exited = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve) =>
+    child.on("close", (code, signal) => resolve({ code, signal })),
   );
   child.kill("SIGTERM");
-  assert.equal(await exited, 0);
+  // The signal and stderr are in the message because this once failed only
+  // inside the full suite with code null, and the cause could not be told
+  // apart (SIGTERM before the handler, or a crash) from the code alone.
+  assert.deepEqual(
+    await exited,
+    { code: 0, signal: null },
+    `stderr: ${stderr}`,
+  );
 });
