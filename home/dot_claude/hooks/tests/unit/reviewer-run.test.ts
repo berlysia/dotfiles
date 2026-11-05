@@ -88,20 +88,19 @@ describe("reviewer entrance", () => {
     strictEqual(direct.code, 1);
     deepStrictEqual(viaEntrance, direct);
   });
-  it("opencode: reaches the OpenCode runner (its own argument check answers)", async () => {
-    const result = await launch("reviewer-run.ts", ["opencode", "x"]);
-    strictEqual(
-      result.stdout,
-      "reviewed-by: opencode failed\nreason: bad-arguments: shape\n",
-    );
-    strictEqual(result.code, 1);
-  });
   it("an executor outside the table starts nothing", async () => {
     const marker = join(dir, "started");
     const fake = join(dir, "codex-marker");
     await writeFile(fake, `#!/bin/sh\ntouch ${marker}\n`);
     await chmod(fake, 0o700);
-    for (const executor of ["gemini", "", "CODEX", "codex ", "../x"]) {
+    for (const executor of [
+      "gemini",
+      "opencode",
+      "",
+      "CODEX",
+      "codex ",
+      "../x",
+    ]) {
       const result = await new Promise<{ stdout: string; code: number | null }>(
         (resolve, reject) => {
           const child = spawn(
@@ -119,7 +118,8 @@ describe("reviewer entrance", () => {
         },
       );
       strictEqual(result.code, 1, executor);
-      const shown = executor === "gemini" ? "gemini" : "unknown";
+      const shown =
+        executor === "gemini" || executor === "opencode" ? executor : "unknown";
       strictEqual(
         result.stdout,
         `reviewed-by: ${shown} failed\nreason: bad-arguments: executor\n`,
@@ -134,7 +134,7 @@ describe("reviewer entrance", () => {
   it("every runner in the table exists next to the entrance", () => {
     deepStrictEqual(
       EXECUTORS.map((row) => row.executor),
-      ["codex", "opencode"],
+      ["codex"],
     );
     for (const row of EXECUTORS) {
       ok(existsSync(join(scriptsDir, row.runner)), row.runner);

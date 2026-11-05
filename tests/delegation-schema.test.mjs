@@ -5,10 +5,6 @@ import {
   MODEL_PATTERN,
 } from "../home/dot_claude/scripts/reviewer-codex-run.ts";
 import {
-  EFFORT_VALUES as OPENCODE_EFFORT_VALUES,
-  REVIEW_MODELS,
-} from "../home/dot_claude/scripts/reviewer-opencode-run.ts";
-import {
   EFFORTS,
   buildDelegationRow,
   displayModel,
@@ -277,20 +273,6 @@ test("reviewer-codex-run copies of effort list and model shape match schema.ts",
   }
 });
 
-test("reviewer-opencode-run copies of the review models and efforts match the delegation tables", () => {
-  assert.deepEqual(
-    [...REVIEW_MODELS].sort(),
-    Object.values(DESTINATIONS)
-      .filter((row) => row.reviewOk)
-      .map((row) => row.match.model)
-      .sort(),
-  );
-  assert.deepEqual(
-    OPENCODE_EFFORT_VALUES.filter((e) => e !== "default"),
-    EFFORTS.filter((e) => e !== "unknown"),
-  );
-});
-
 test("sarashina model is kept as is, known, and not mixed with GLM", () => {
   const model = "sarashina/sarashina3.2-mini-thinking";
   assert.equal(normalizeModel("opencode", model), model);
@@ -314,9 +296,16 @@ test("opencode-go models are kept as is, known, and shown verbatim", () => {
   const deepseek = DESTINATIONS["opencode-go-deepseek"];
   assert.equal(deepseek.provider, "opencode-go");
   assert.equal(deepseek.match.model, "opencode-go/deepseek-v4.1-flash");
+  assert.equal(deepseek.match.effort, "high");
+  assert.equal(deepseek.variant, "high");
   assert.equal(deepseek.label, "opencode-go deepseek");
   assert.equal(deepseek.sendsOut, true);
   assert.equal(deepseek.reviewOk, false);
+  assert.match(
+    deepseek.display,
+    /--model opencode-go\/deepseek-v4\.1-flash --variant high --brief-file/,
+  );
+  assert.doesNotMatch(DESTINATIONS["opencode-go-flash"].display, /--variant/);
 });
 
 test("offloadAgentName: write picks the edit agent", () => {
@@ -356,20 +345,13 @@ test("privateOk is a boolean on every row and true only for the Go rows", () => 
   );
 });
 
-test("reviewOk is a boolean on every row and true only for opencode-go-luna", () => {
+test("reviewOk is a boolean and false on every row", () => {
   const all = [...Object.values(DESTINATIONS), ...FREE_DESTINATIONS];
   for (const d of all) assert.equal(typeof d.reviewOk, "boolean", d.name);
   assert.deepEqual(
     all.filter((d) => d.reviewOk).map((d) => d.name),
-    ["opencode-go-luna"],
+    [],
   );
-  assert.equal(
-    DESTINATIONS["opencode-go-luna"].match.model,
-    "opencode-go/gpt-6-luna",
-  );
-  assert.equal(DESTINATIONS["opencode-go-luna"].provider, "opencode-go");
-  assert.equal(DESTINATIONS["opencode-go-luna"].sendsOut, true);
-  assert.equal(DESTINATIONS["opencode-go-luna"].privateOk, true);
 });
 
 test("effectiveExposure: review is private-ok only when asked, anything else closed; other kinds keep theirs", () => {

@@ -1953,6 +1953,7 @@ process.exit(0);
   w.run = async ({
     exposure = "external-ok",
     model = CURRENT_MODEL,
+    variant,
     brief = w.brief,
     dir = w.repo,
     owner = {},
@@ -1972,6 +1973,7 @@ process.exit(0);
           exposure,
           "--model",
           model,
+          ...(variant === undefined ? [] : ["--variant", variant]),
           "--brief-file",
           brief,
           "--dir",
@@ -2174,6 +2176,22 @@ test("runOffload: Codex owns one completed pending and emits its adoption ID", a
     assert.equal(pending[0].endReason, "answer");
     assert.ok(pending[0].closedAt);
     assert.match(result.stderr, new RegExp(pending[0].id));
+  });
+});
+
+test("runOffload: Codex pending records the explicit variant as effort", async () => {
+  await withOffloadWorld(async (w) => {
+    w.writeRecord(["opencode-go/deepseek-v4.1-flash"]);
+    w.env.CODEX_THREAD_ID = "codex-session";
+    const result = await w.run({
+      model: "opencode-go/deepseek-v4.1-flash",
+      variant: "high",
+    });
+    assert.equal(result.code, 0, result.stderr);
+    const pending = listPending(openStore(w.env));
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].model, "opencode-go/deepseek-v4.1-flash");
+    assert.equal(pending[0].effort, "high");
   });
 });
 

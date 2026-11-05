@@ -14,7 +14,7 @@ export interface ExecutorRow {
   executor: string;
   runner: string;
   /** The harness the delegation ledger records for this executor. */
-  harness: "codex-cli" | "opencode";
+  harness: "codex-cli";
   /** Reasons the runner returns before anything was launched (no ledger row is owed). */
   preLaunchFailures: readonly string[];
 }
@@ -28,17 +28,6 @@ export const EXECUTORS: readonly ExecutorRow[] = [
     runner: "reviewer-codex-run.ts",
     harness: "codex-cli",
     preLaunchFailures: ["bad-arguments"],
-  },
-  {
-    executor: "opencode",
-    runner: "reviewer-opencode-run.ts",
-    harness: "opencode",
-    preLaunchFailures: [
-      "bad-arguments",
-      "brief-too-large",
-      "not-own-repo",
-      "owner-unverifiable",
-    ],
   },
 ];
 

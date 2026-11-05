@@ -20,6 +20,7 @@ export type Destination = {
   provider: "codex" | "sarashina" | "opencode-go";
   /** Records counted for the destination: every field given must equal. */
   match: { harness: string; model?: string; effort?: string };
+  variant?: Effort;
   effortTrials?: readonly Effort[];
   /**
    * Fixed text, including the launch command: never built from records. For a
@@ -87,6 +88,7 @@ export function offloadDisplay(
   d: {
     label: string;
     match: { model?: string };
+    variant?: Effort;
     displayNote?: string;
   },
   write: boolean,
@@ -100,7 +102,8 @@ export function offloadDisplay(
     throw new Error(`sendsOut destination without a model: ${d.label}`);
   }
   const note = d.displayNote === undefined ? "" : `、${d.displayNote}`;
-  return `${d.label} (delegation offload --exposure ${exposure} --model ${d.match.model} --brief-file <絶対パス>${write ? " --write" : ""}。シェル無し。テストはメインループで${note})`;
+  const variant = d.variant === undefined ? "" : ` --variant ${d.variant}`;
+  return `${d.label} (delegation offload --exposure ${exposure} --model ${d.match.model}${variant} --brief-file <絶対パス>${write ? " --write" : ""}。シェル無し。テストはメインループで${note})`;
 }
 
 export function effortTrialDisplay(
@@ -207,15 +210,20 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     label: "opencode-go luna",
     sendsOut: true,
     privateOk: true,
-    reviewOk: true,
+    reviewOk: false,
   },
   // An ordinary implementation destination; review eligibility is unchanged.
   "opencode-go-deepseek": {
     name: "opencode-go-deepseek",
     provider: "opencode-go",
-    match: { harness: "opencode", model: GO_DEEPSEEK_MODEL },
+    match: { harness: "opencode", model: GO_DEEPSEEK_MODEL, effort: "high" },
+    variant: "high",
     display: offloadDisplay(
-      { label: "opencode-go deepseek", match: { model: GO_DEEPSEEK_MODEL } },
+      {
+        label: "opencode-go deepseek",
+        match: { model: GO_DEEPSEEK_MODEL },
+        variant: "high",
+      },
       false,
     ),
     label: "opencode-go deepseek",

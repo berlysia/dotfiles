@@ -8,7 +8,6 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { offloadAgentName } from "./constants.ts";
-import { DESTINATIONS } from "./destinations.ts";
 import {
   CLAUDE_MODELS,
   EFFORTS,
@@ -113,21 +112,12 @@ function effortOf(v: string | undefined): Effort {
 // different directories and cannot import each other); a test keeps them equal.
 export const ENTRANCE_HARNESSES: Readonly<Record<string, Harness>> = {
   codex: "codex-cli",
-  opencode: "opencode",
 };
-
-/** Models a review may use: the destinations rows with reviewOk. */
-const reviewModels = (): string[] =>
-  Object.values(DESTINATIONS)
-    .filter((row) => row.reviewOk)
-    .map((row) => row.match.model)
-    .filter((model): model is string => model !== undefined);
 
 /**
  * `bun .../reviewer-run.ts <executor> ...`. The entrance starts the runner and
  * the runner starts `delegation offload`, but those are not Bash calls of their
- * own, so this one command is the only row. Positional layout of the opencode
- * runner: reviewer request root session layer exposure model effort.
+ * own, so this one command is the only row.
  */
 function captureEntrance(tokens: readonly string[]): Captured | null {
   const executor = tokens[2];
@@ -136,24 +126,12 @@ function captureEntrance(tokens: readonly string[]): Captured | null {
   if (harness === undefined || !Object.hasOwn(ENTRANCE_HARNESSES, executor))
     return null;
   const invocation = ["reviewer-run", `executor:${executor}`];
-  if (executor === "codex") {
-    const f = readFlags(tokens.slice(3));
-    return {
-      harness,
-      invocation,
-      model: normalizeModel(harness, f.model),
-      effort: effortOf(f.reasoningEffort),
-    };
-  }
-  const model = tokens[9];
+  const f = readFlags(tokens.slice(3));
   return {
     harness,
     invocation,
-    model:
-      model !== undefined && reviewModels().includes(model)
-        ? normalizeModel(harness, model)
-        : "unknown",
-    effort: effortOf(tokens[10]),
+    model: normalizeModel(harness, f.model),
+    effort: effortOf(f.reasoningEffort),
   };
 }
 

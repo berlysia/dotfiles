@@ -1626,10 +1626,10 @@ test("Codex route gates Go on verification and respects Codex quota exhaustion",
     ...input,
     offload: () => ({
       ok: true,
-      models: [DESTINATIONS["opencode-go-flash"].match.model],
+      models: [DESTINATIONS["opencode-go-deepseek"].match.model],
     }),
   });
-  assert.match(recommendation(out), /opencode-go flash/);
+  assert.match(recommendation(out), /opencode-go deepseek .*--variant high/);
   assert.doesNotMatch(out, /失敗時: sonnet/);
 });
 
@@ -1836,7 +1836,7 @@ describe("route output: lookahead line and weekly lag", () => {
       exposure: "external-ok",
       offload: () => ({
         ok: true,
-        models: [DESTINATIONS["opencode-go-flash"].match.model],
+        models: [DESTINATIONS["opencode-go-deepseek"].match.model],
       }),
       usage: {
         claude: { week: 90 },
@@ -2195,7 +2195,7 @@ describe("route output: weekly lag", () => {
       excluded: new Set(["opencode-free-glm"]),
       offload: () => ({
         ok: true,
-        models: ["opencode-go/glm-5.3-flash"],
+        models: ["opencode-go/deepseek-v4.1-flash"],
       }),
       paceOverride: paces({
         codex: pace(3, { fiveHour: "ahead" }),
@@ -2205,7 +2205,7 @@ describe("route output: weekly lag", () => {
     assert.doesNotMatch(recommendation(out), /opencode free glm/);
     assert.match(
       recommendation(out),
-      /opencode-go.*opencode-go\/glm-5\.3-flash/,
+      /opencode-go.*opencode-go\/deepseek-v4\.1-flash --variant high/,
     );
   });
 
@@ -2460,8 +2460,8 @@ describe("route output: no surplus candidates", () => {
         { kind, size: "L", adopted: 5, discarded: 1 },
         {
           harness: "opencode",
-          model: "opencode-go/glm-5.3-flash",
-          effort: "unknown",
+          model: "opencode-go/deepseek-v4.1-flash",
+          effort: "high",
           kind,
           size: "L",
           adopted: 6,
@@ -2471,7 +2471,7 @@ describe("route output: no surplus candidates", () => {
         exposure: "external-ok",
         offload: () => ({
           ok: true,
-          models: [DESTINATIONS["opencode-go-flash"].match.model],
+          models: [DESTINATIONS["opencode-go-deepseek"].match.model],
         }),
         kind,
         size: "L",
@@ -2555,8 +2555,8 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
       { adopted: 5, discarded: 1 },
       {
         harness: "opencode",
-        model: "opencode-go/glm-5.3-flash",
-        effort: "unknown",
+        model: "opencode-go/deepseek-v4.1-flash",
+        effort: "high",
         adopted: 6,
       },
     );
@@ -2564,7 +2564,7 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
       exposure: "external-ok",
       offload: () => ({
         ok: true,
-        models: [DESTINATIONS["opencode-go-flash"].match.model],
+        models: [DESTINATIONS["opencode-go-deepseek"].match.model],
       }),
       usage: {
         claude: { week: 5 },
@@ -2646,7 +2646,7 @@ describe("route output: held destinations", () => {
       kind: "research",
       usage: busy,
     });
-    assert.match(free, /^推奨: opencode-go flash .*\[規則 2/m);
+    assert.match(free, /^推奨: opencode-go deepseek .*\[規則 2/m);
     const out = routeOut({
       kind: "research",
       usage: busy,
@@ -2778,8 +2778,8 @@ const TERRA = { harness: "codex-cli", model: "gpt-6.1-terra" };
 const LUNA = { harness: "codex-cli", model: "gpt-6-luna", effort: "max" };
 const OPENCODE = {
   harness: "opencode",
-  model: "opencode-go/glm-5.3-flash",
-  effort: "unknown",
+  model: "opencode-go/deepseek-v4.1-flash",
+  effort: "high",
 };
 // Same harness, but a model no destination counts (the records stay apart).
 const OPENCODE_UNKNOWN = {
@@ -3369,6 +3369,11 @@ const GO_FLASH_ROW = {
   model: "opencode-go/glm-5.3-flash",
   effort: "unknown",
 };
+const GO_DEEPSEEK_ROW = {
+  harness: "opencode",
+  model: "opencode-go/deepseek-v4.1-flash",
+  effort: "high",
+};
 const SARASHINA_DISPLAY = DESTINATIONS["sarashina-mini"].display.replace(
   "。シェル無し",
   " --write。シェル無し",
@@ -3620,29 +3625,29 @@ describe("route output: sarashina", () => {
         exposure: "external-ok",
         offload: () => ({
           ok: true,
-          models: [GO_FLASH_ROW.model, SARASHINA.model],
+          models: [GO_DEEPSEEK_ROW.model, SARASHINA.model],
         }),
         isPublicRepo: () => true,
       });
-    // Sarashina 2 < OpenCode Go 3: sarashina is the least-recorded.
+    // Sarashina 2 < DeepSeek 3: sarashina is the least-recorded.
     assert.match(
       candidate(
         explore([
-          { ...GO_FLASH_ROW, size: "S", adopted: 3 },
+          { ...GO_DEEPSEEK_ROW, size: "S", adopted: 3 },
           { ...SARASHINA, size: "S", adopted: 2 },
         ]),
       ),
       /^試す候補: sarashina .* 2\/5 件/,
     );
-    // Sarashina full: opencode shows Kimi's 3 only.
+    // Sarashina full: OpenCode Go shows DeepSeek's 3 only.
     assert.match(
       candidate(
         explore([
-          { ...GO_FLASH_ROW, size: "S", adopted: 3 },
+          { ...GO_DEEPSEEK_ROW, size: "S", adopted: 3 },
           { ...SARASHINA, size: "S", adopted: 5 },
         ]),
       ),
-      /^試す候補: opencode-go flash .* 3\/5 件/,
+      /^試す候補: opencode-go deepseek .*--variant high .* 3\/5 件/,
     );
   });
 });
@@ -3976,7 +3981,7 @@ describe("route exposure and verification", () => {
     });
     assert.match(
       recommendation(later),
-      /^推奨: opencode-go .*--model opencode-go\/glm-5\.3-flash .*規則 2/,
+      /^推奨: opencode-go deepseek .*--model opencode-go\/deepseek-v4\.1-flash --variant high .*規則 2/,
     );
     const mech = routeOut({
       ...base,
@@ -3986,7 +3991,7 @@ describe("route exposure and verification", () => {
     });
     assert.match(
       recommendation(mech),
-      /^推奨: opencode-go .*--model opencode-go\/glm-5\.3-flash .*--write/,
+      /^推奨: opencode-go deepseek .*--model opencode-go\/deepseek-v4\.1-flash --variant high .*--write/,
     );
     const research = routeOut({
       ...base,
@@ -3996,7 +4001,7 @@ describe("route exposure and verification", () => {
     });
     assert.match(
       recommendation(research),
-      /--model opencode-go\/glm-5\.3-flash/,
+      /--model opencode-go\/deepseek-v4\.1-flash --variant high/,
     );
     assert.doesNotMatch(recommendation(research), /--write/);
     assert.equal(c.calls(), 4);
@@ -4121,7 +4126,13 @@ describe("route exposure and verification", () => {
     ]) {
       const folded = foldedOf([
         { kind: "impl", size: "M", adopted: 5, discarded: 5 },
-        { ...GO_FLASH_ROW, kind: "impl", size: "M", adopted: 7, lapses },
+        {
+          ...GO_DEEPSEEK_ROW,
+          kind: "impl",
+          size: "M",
+          adopted: 7,
+          lapses,
+        },
       ]);
       const out = routeOut({
         kind: "impl",
@@ -4131,7 +4142,7 @@ describe("route exposure and verification", () => {
         usage: { opencodeGo: {} },
         folded,
       });
-      assert.equal(/推奨: opencode-go flash .*規則 1/.test(out), wins, out);
+      assert.equal(/推奨: opencode-go deepseek .*規則 1/.test(out), wins, out);
     }
   });
 });
@@ -4407,10 +4418,10 @@ describe("route rule 0: free models", () => {
     );
   });
 
-  it("the --model union across every kind and size is sendsOutModels without ordinary-ineligible Kimi and Luna", () => {
+  it("the --model union across every kind and size excludes Flash, Kimi, and Luna", () => {
     const seeds = [];
     for (const kind of KINDS.filter((value) => value !== "review")) {
-      for (const destination of [TERRA, LUNA, GO_FLASH_ROW]) {
+      for (const destination of [TERRA, LUNA, GO_DEEPSEEK_ROW]) {
         seeds.push({ ...destination, kind, size: "S", adopted: 5 });
       }
     }
@@ -4470,6 +4481,7 @@ describe("route rule 0: free models", () => {
     const excludedModels = [
       DESTINATIONS["opencode-go-kimi"].match.model,
       DESTINATIONS["opencode-go-luna"].match.model,
+      DESTINATIONS["opencode-go-flash"].match.model,
     ];
     assert.deepEqual(
       [...models].sort(),
@@ -4481,8 +4493,8 @@ describe("route rule 0: free models", () => {
 // ---- OpenCode Go: estimated window, behind the existing destinations -------
 
 describe("route output: opencode-go", () => {
-  const PRIMARY = DESTINATIONS["opencode-go-flash"];
-  const SECONDARY = DESTINATIONS["opencode-go-deepseek"];
+  const PRIMARY = DESTINATIONS["opencode-go-deepseek"];
+  const UNUSED = DESTINATIONS["opencode-go-flash"];
   const goLines = (out) =>
     out
       .split("\n")
@@ -4511,22 +4523,24 @@ describe("route output: opencode-go", () => {
   });
 
   it("rows: send out, provider opencode-go, models sit after the existing rows", () => {
-    assert.equal(PRIMARY.match.model, "opencode-go/glm-5.3-flash");
-    assert.equal(SECONDARY.match.model, "opencode-go/deepseek-v4.1-flash");
-    for (const d of [PRIMARY, SECONDARY]) {
+    assert.equal(PRIMARY.match.model, "opencode-go/deepseek-v4.1-flash");
+    assert.equal(PRIMARY.match.effort, "high");
+    assert.equal(PRIMARY.variant, "high");
+    assert.equal(UNUSED.match.model, "opencode-go/glm-5.3-flash");
+    for (const d of [PRIMARY, UNUSED]) {
       assert.equal(d.sendsOut, true);
       assert.equal(d.provider, "opencode-go");
       assert.equal(d.match.harness, "opencode");
     }
     assert.ok(sendsOutModels().includes(PRIMARY.match.model));
-    assert.ok(sendsOutModels().includes(SECONDARY.match.model));
+    assert.ok(sendsOutModels().includes(UNUSED.match.model));
   });
 
   it("external-ok with Go furthest behind its week and 5h under: recommends the Go row", () => {
     const out = run();
     assert.match(
       recommendation(out),
-      /^推奨: opencode-go flash \(delegation offload --exposure external-ok --model opencode-go\/glm-5\.3-flash /,
+      /^推奨: opencode-go deepseek \(delegation offload --exposure external-ok --model opencode-go\/deepseek-v4\.1-flash --variant high --brief-file /,
     );
     assert.match(recommendation(out), /規則 2: 週枠の遅れ/);
   });
@@ -4560,16 +4574,21 @@ describe("route output: opencode-go", () => {
     assert.match(out, /  除外: .*opencode-go: 週 unknown/);
   });
 
-  it("--exclude opencode-go (provider name) drops both rows", () => {
+  it("--exclude opencode-go (provider name) drops the Go row", () => {
     const out = run({ excluded: new Set(["opencode-go"]) });
     assert.deepEqual(goLines(out), [], out);
     assert.doesNotMatch(out, /除外: .*opencode-go/);
     assert.doesNotMatch(out, /--model opencode-go\//);
   });
 
-  it("excluding one Go row by name leaves the other", () => {
+  it("excluding the selected Go row does not fall back to Flash", () => {
     const out = run({ excluded: new Set(["opencode-go-flash"]) });
     assert.match(recommendation(out), /^推奨: opencode-go deepseek /);
+    const excluded = run({ excluded: new Set(["opencode-go-deepseek"]) });
+    assert.doesNotMatch(
+      excluded,
+      /^(推奨|失敗時|試す候補): opencode-go flash /m,
+    );
   });
 
   it("a tie with the existing first candidate does not take it over", () => {
@@ -4597,7 +4616,7 @@ describe("route output: opencode-go", () => {
         "opencode-go": pace(30),
       },
     });
-    assert.match(recommendation(out), /^推奨: opencode-go flash /);
+    assert.match(recommendation(out), /^推奨: opencode-go deepseek /);
   });
 
   it("monthly exhaustion (summary exhausted, 5h and week low): excluded", () => {
@@ -4757,7 +4776,7 @@ describe("route output: private-ok", () => {
     const out = run();
     assert.match(
       recommendation(out),
-      /^推奨: opencode-go flash \(delegation offload --exposure private-ok --model opencode-go\/glm-5\.3-flash /,
+      /^推奨: opencode-go deepseek \(delegation offload --exposure private-ok --model opencode-go\/deepseek-v4\.1-flash --variant high --brief-file /,
     );
     assert.doesNotMatch(out, /z\.ai|zai-coding-plan/);
     assert.match(
@@ -4804,54 +4823,81 @@ describe("route output: private-ok", () => {
     const folded = foldedWith({
       harness: "opencode",
       model: DEEPSEEK,
-      effort: "unknown",
+      effort: "high",
+      kind: "impl",
+      size: "M",
       adopted: 5,
     });
     const over = {
+      kind: "impl",
+      size: "M",
       folded,
       paceOverride: paces({
         claude: pace(8),
-        "opencode-go": pace(30),
+        codex: pace(30),
+        "opencode-go": pace(20),
       }),
     };
     const priv = run(over);
     assert.match(
       priv,
-      /^失敗時: opencode-go deepseek .*--exposure private-ok /m,
+      /^失敗時: opencode-go deepseek .*--exposure private-ok .*--variant high/m,
     );
     assert.doesNotMatch(priv, /external-ok/);
     const ext = run({ ...over, exposure: "external-ok", offload: allModels });
     assert.match(
       ext,
-      /^失敗時: opencode-go deepseek .*--exposure external-ok /m,
+      /^失敗時: opencode-go deepseek .*--exposure external-ok .*--variant high/m,
     );
     assert.doesNotMatch(ext, /private-ok/);
   });
 
-  it("try-candidate line: private-ok text carries private-ok only", () => {
+  it("try-candidate line: unknown-effort DeepSeek is recordless and keeps private-ok", () => {
     const over = {
       size: "S",
-      folded: foldedWith({
-        harness: "opencode",
-        model: FLASH,
-        effort: "unknown",
-        size: "S",
-        adopted: 5,
-      }),
+      folded: foldedWith(
+        {
+          harness: "codex-cli",
+          model: "gpt-6.1-terra",
+          effort: "high",
+          kind: "impl",
+          size: "S",
+          adopted: 5,
+        },
+        {
+          harness: "codex-cli",
+          model: "gpt-6-luna",
+          effort: "max",
+          kind: "impl",
+          size: "S",
+          adopted: 5,
+        },
+        {
+          harness: "opencode",
+          model: DEEPSEEK,
+          effort: "unknown",
+          kind: "impl",
+          size: "S",
+          adopted: 5,
+        },
+      ),
       paceOverride: paces({
         claude: pace(8),
-        codex: exhausted,
-        "opencode-go": pace(30),
+        codex: pace(30),
+        "opencode-go": pace(7),
       }),
     };
     const priv = run(over);
     assert.match(
       priv,
-      /^試す候補: opencode-go deepseek .*--exposure private-ok /m,
+      /^試す候補: opencode-go deepseek .*--exposure private-ok .*--variant high/m,
     );
     assert.doesNotMatch(priv, /external-ok/);
     const ext = run({ ...over, exposure: "external-ok", offload: allModels });
-    assert.match(ext, /^試す候補: .*--exposure external-ok /m);
+    assert.match(
+      ext,
+      /^試す候補: opencode-go deepseek .*--exposure external-ok .*--variant high/m,
+    );
     assert.doesNotMatch(ext, /private-ok/);
   });
 
@@ -4937,27 +4983,24 @@ describe("route output: private-ok", () => {
     foldedWith(...specs.map((x) => ({ kind: "review", size: "M", ...x })));
   const withLuna = () => ({ ok: true, models: [...GO_MODELS, LUNA] });
 
-  it("review at private-ok: the recommendation is the closed answer, Luna is a separate 追加 line", () => {
+  it("review at private-ok: keeps the closed recommendation without an extra line", () => {
     const c = count(withLuna());
     const out = run({ kind: "review", size: "M", offload: c.fn });
     assert.equal(c.calls(), 1);
     const closed = run({ kind: "review", size: "M", exposure: "closed" });
     assert.equal(strip(out), strip(closed));
-    const lines = out.split("\n");
-    assert.equal(
-      lines[2],
-      "追加: opencode-go luna (executor: opencode, model: opencode-go/gpt-6-luna, effort: max) [review の追加の 1 名。round はこの結果を待たない]",
-    );
-    assert.match(lines[1], /^推奨: /);
-    assert.doesNotMatch(lines[1], /opencode-go/);
+    assert.equal(additional(out), "");
+    assert.doesNotMatch(out, /^追加(?:なし)?:/m);
+    assert.match(recommendation(out), /^推奨: /);
+    assert.doesNotMatch(recommendation(out), /opencode-go/);
     assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): .*(kimi|flash)/m);
     assert.match(
       classification(out),
-      /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: sarashina, opencode-go kimi, opencode-go flash, opencode-go deepseek, opencode free deepseek, opencode free glm\)$/,
+      /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode-go deepseek, opencode free deepseek, opencode free glm\)$/,
     );
   });
 
-  it("review at private-ok: a Codex-favoured ledger still recommends the closed answer, and 候補/失敗時 never show Luna", () => {
+  it("review at private-ok: a Codex-favoured ledger keeps the closed answer and shows no Go row", () => {
     const folded = reviewFolded(
       { ...codexLuna, adopted: 5 },
       { ...goLuna, adopted: 20 },
@@ -4985,29 +5028,22 @@ describe("route output: private-ok", () => {
       });
       assert.equal(strip(out), strip(closed), out);
       assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): .*opencode-go/m, out);
-      assert.match(additional(out), /^追加: opencode-go luna /);
+      assert.equal(additional(out), "");
     }
   });
 
-  it("review at private-ok: 追加 needs the Go weekly window under; other states print the reason", () => {
-    const cases = [
-      ["ahead", "追加なし: 週の枠が目標線を超えている"],
-      ["exhausted", "追加なし: 週の枠が尽きた"],
-      ["unknown", "追加なし: 週の枠が分からない"],
-    ];
+  it("review at private-ok: weekly window state never changes the recommendation lines", () => {
+    const cases = ["ahead", "exhausted", "unknown"];
     const closed = run({ kind: "review", size: "M", exposure: "closed" });
-    for (const [weekly, line] of cases) {
+    for (const weekly of cases) {
       const out = run({
         kind: "review",
         size: "M",
         offload: withLuna,
         paceOverride: paces({ "opencode-go": pace(7, { weekly }) }),
       });
-      assert.equal(additional(out), line);
-      assert.equal(
-        out.split("\n").filter((l) => l.startsWith("追加:")).length,
-        0,
-      );
+      assert.equal(additional(out), "");
+      assert.doesNotMatch(out, /^追加(?:なし)?:/m);
       assert.equal(strip(out), strip(closed));
     }
     const unmetered = run({
@@ -5016,10 +5052,10 @@ describe("route output: private-ok", () => {
       offload: withLuna,
       paceOverride: paces({ "opencode-go": pace(null, { unmetered: true }) }),
     });
-    assert.equal(additional(unmetered), "追加なし: 週の枠が分からない");
+    assert.equal(additional(unmetered), "");
   });
 
-  it("review at private-ok: an excluded Luna prints the reason", () => {
+  it("review at private-ok: excluding Luna does not add a route line", () => {
     for (const excluded of [
       new Set(["opencode-go-luna"]),
       new Set(["opencode-go"]),
@@ -5030,7 +5066,7 @@ describe("route output: private-ok", () => {
         offload: withLuna,
         excluded,
       });
-      assert.equal(additional(out), "追加なし: 除外されている");
+      assert.equal(additional(out), "");
     }
   });
 
@@ -5048,7 +5084,7 @@ describe("route output: private-ok", () => {
     assert.equal(additional(impl), "");
   });
 
-  it("review at private-ok without Luna in the record: Luna is left out with a reason", () => {
+  it("review at private-ok without verified models has no additional line", () => {
     const out = run({
       kind: "review",
       size: "M",
@@ -5059,23 +5095,8 @@ describe("route output: private-ok", () => {
       }),
     });
     assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
-    assert.match(
-      out,
-      /^  確認済みでない model の委譲先を除いた: opencode-go luna$/m,
-    );
-    assert.match(out, /^  理由: 確認済みの記録が無い$/m);
-    assert.equal(additional(out), "追加なし: 実機確認の記録に無い");
-    const kimiOnly = run({
-      kind: "review",
-      size: "M",
-      offload: () => ({ ok: true, models: GO_MODELS }),
-    });
-    assert.doesNotMatch(kimiOnly, /^(推奨|失敗時|試す候補): opencode-go /m);
-    assert.equal(additional(kimiOnly), "追加なし: 実機確認の記録に無い");
-    assert.match(
-      kimiOnly,
-      /^  確認済みでない model の委譲先を除いた: opencode-go luna$/m,
-    );
+    assert.equal(additional(out), "");
+    assert.doesNotMatch(out, /^追加(?:なし)?:/m);
   });
 
   it("non-review kinds: Luna remains outside ordinary candidates even when verified", () => {
@@ -5099,11 +5120,7 @@ describe("route output: private-ok", () => {
             kind,
             size,
             exposure,
-            excluded: new Set([
-              "opencode-go-kimi",
-              "opencode-go-flash",
-              "opencode-go-luna",
-            ]),
+            excluded: new Set(["opencode-go-kimi", "opencode-go-luna"]),
             paceOverride: paces({ codex: exhausted, "opencode-go": pace(30) }),
             offload: () => ({
               ok: true,
@@ -5214,14 +5231,17 @@ describe("Go implementation model policy", () => {
       usage,
       ...over,
     });
-  it("selects GLM Flash normally and DeepSeek when Flash is excluded", () => {
-    assert.match(recommendation(run()), /--model opencode-go\/glm-5\.3-flash/);
+  it("selects DeepSeek normally and does not fall back to Flash when excluded", () => {
     assert.match(
-      recommendation(run({ excluded: new Set(["opencode-go-flash"]) })),
-      /--model opencode-go\/deepseek-v4\.1-flash/,
+      recommendation(run()),
+      /--model opencode-go\/deepseek-v4\.1-flash --variant high/,
+    );
+    assert.doesNotMatch(
+      run({ excluded: new Set(["opencode-go-deepseek"]) }),
+      /^(推奨|失敗時|試す候補): opencode-go flash /m,
     );
   });
-  it("does not propose Kimi or Go Luna even when their historical records win", () => {
+  it("does not propose Flash, Kimi, or Go Luna even when their historical records win", () => {
     const folded = foldedOf([
       {
         harness: "claude-code-agent",
@@ -5231,27 +5251,82 @@ describe("Go implementation model policy", () => {
         adopted: 5,
         discarded: 5,
       },
-      ...["opencode-go/kimi-k2.7-code", "opencode-go/gpt-6-luna"].map(
-        (model) => ({
-          harness: "opencode",
-          model,
-          kind: "impl",
-          size: "S",
-          adopted: 10,
-        }),
-      ),
+      ...[
+        "opencode-go/glm-5.3-flash",
+        "opencode-go/kimi-k2.7-code",
+        "opencode-go/gpt-6-luna",
+      ].map((model) => ({
+        harness: "opencode",
+        model,
+        kind: "impl",
+        size: "S",
+        adopted: 10,
+      })),
     ]);
     for (const kind of KINDS.filter((value) => value !== "review")) {
       const out = run({ kind, folded });
       assert.doesNotMatch(
         out,
-        /^(推奨|失敗時|試す候補): .*opencode-go\/(kimi-k2\.7-code|gpt-6-luna)/m,
+        /^(推奨|失敗時|試す候補): .*opencode-go\/(glm-5\.3-flash|kimi-k2\.7-code|gpt-6-luna)/m,
       );
     }
   });
-  it("does not fall back to Kimi or Go Luna when both selected models are excluded", () => {
+  it("counts only DeepSeek high records; unknown-effort records do not count", () => {
+    const baseline = {
+      harness: "claude-code-agent",
+      model: "sonnet",
+      kind: "impl",
+      size: "S",
+      discarded: 5,
+    };
+    const highAndUnknown = foldedOf([
+      baseline,
+      {
+        harness: "opencode",
+        model: "opencode-go/deepseek-v4.1-flash",
+        effort: "high",
+        kind: "impl",
+        size: "S",
+        adopted: 5,
+      },
+      {
+        harness: "opencode",
+        model: "opencode-go/deepseek-v4.1-flash",
+        effort: "unknown",
+        kind: "impl",
+        size: "S",
+        adopted: 5,
+      },
+    ]);
+    const counted = run({ folded: highAndUnknown });
+    assert.match(
+      recommendation(counted),
+      /\[規則 1: 記録\].*採用率 100% \(5 件\)/,
+    );
+    assert.doesNotMatch(recommendation(counted), /採用率 100% \(10 件\)/);
+
+    const unknownOnly = run({
+      folded: foldedOf([
+        baseline,
+        {
+          harness: "opencode",
+          model: "opencode-go/deepseek-v4.1-flash",
+          effort: "unknown",
+          kind: "impl",
+          size: "S",
+          adopted: 5,
+        },
+      ]),
+    });
+    assert.match(
+      recommendation(unknownOnly),
+      /^推奨: opencode-go deepseek .*\[規則 2:/,
+    );
+    assert.match(unknownOnly, /^失敗時: sonnet /m);
+  });
+  it("does not fall back to another Go model when DeepSeek is excluded", () => {
     const out = run({
-      excluded: new Set(["opencode-go-flash", "opencode-go-deepseek"]),
+      excluded: new Set(["opencode-go-deepseek"]),
     });
     assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
   });

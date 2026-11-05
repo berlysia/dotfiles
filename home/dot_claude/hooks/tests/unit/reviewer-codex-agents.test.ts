@@ -7,13 +7,9 @@ import {
   MODEL_PATTERN,
   SAFE_PATH_PATTERN,
 } from "../../../scripts/reviewer-codex-run.ts";
-import {
-  EFFORT_VALUES as OPENCODE_EFFORT_VALUES,
-  REVIEW_MODELS,
-} from "../../../scripts/reviewer-opencode-run.ts";
 
-// logic-validator calls the shared entrance (executor: codex or opencode); the
-// other nine still call the Codex runner directly until they are switched.
+// logic-validator uses the shared Codex entrance; the other nine call the
+// Codex runner directly.
 const ENTRANCE_SLUG = "logic-validator";
 
 const instruction = (SLUG: string) =>
@@ -26,37 +22,31 @@ export function checkEntranceDefinition(slug: string, text: string): void {
   const body = parts.slice(2).join("---").trim();
   const paragraphs = body
     .split(/\n\s*\n/)
-    .filter((paragraph) => paragraph.includes("executor: opencode"));
+    .filter((paragraph) => paragraph.includes("executor:"));
   strictEqual(paragraphs.length, 1, `${slug}.md: entrance paragraph count`);
   const paragraph = paragraphs[0] ?? "";
   ok(
-    !paragraph.includes("reviewer-codex-run.ts"),
-    `${slug}.md: calls the Codex runner directly`,
-  );
-  ok(
-    paragraph.includes("`bun ~/.claude/scripts/reviewer-run.ts codex "),
-    `${slug}.md: missing codex command`,
+    paragraph.includes(
+      "1 行目が `executor:` で始まらないときは、この段落を飛ばし、下の本文に従ってレビューする",
+    ),
+    `${slug}.md: a request without an executor line is reviewed as usual`,
   );
   ok(
     paragraph.includes(
-      `\`bun ~/.claude/scripts/reviewer-run.ts opencode ${slug} `,
+      "値が `codex` でなければ、レビューせず、`reviewed-by: unknown failed` と `reason: bad-arguments` の 2 行を返す",
     ),
-    `${slug}.md: missing opencode command`,
+    `${slug}.md: rejects other executors without reviewing`,
   );
+  ok(paragraph.includes("通常のレビューには切り替えない"));
+  ok(paragraph.includes("`bun ~/.claude/scripts/reviewer-run.ts codex "));
+  ok(!text.includes("opencode-go/gpt-6-luna"));
   const tools = /^tools:.*$/m.exec(parts[1] ?? "")?.[0];
   ok(!tools || /\bBash\b/.test(tools), `${slug}.md: missing Bash`);
-  // Copies of the runners' validators, kept equal so the haiku-side check and
-  // the script-side check cannot drift.
+  // Keep the prompt's Codex validators equal to the runner's validators.
   const spans = [...paragraph.matchAll(/`(\^[^`]+)`/g)].map((m) => m[1]);
   strictEqual(spans[0], SAFE_PATH_PATTERN.source.replaceAll("\\/", "/"));
   strictEqual(spans[1], MODEL_PATTERN.source);
   strictEqual(spans[2], `^(${EFFORT_VALUES.join("|")})$`);
-  strictEqual(spans[3], "^[0-9a-f]{8}$");
-  strictEqual(spans[4], "^(spec|plan|plan-[0-9]+)$");
-  strictEqual(spans[5], "^private-ok$");
-  strictEqual(spans[6], `^(${OPENCODE_EFFORT_VALUES.join("|")})$`);
-  for (const model of REVIEW_MODELS)
-    ok(paragraph.includes(`\`${model}\``), `${slug}.md: model ${model}`);
 }
 export function checkDefinition(slug: string, text: string): void {
   if (slug === ENTRANCE_SLUG) return checkEntranceDefinition(slug, text);
@@ -108,13 +98,11 @@ describe("Codex reviewer definitions", () => {
         `---\ntools: Read, Glob\n---\n${instruction("scope-justification-reviewer")}`,
       ),
     ));
-  it("logic-validator no longer calls the Codex runner directly", () =>
-    throws(
-      () =>
-        checkDefinition(
-          "logic-validator",
-          `---\n---\n${instruction("logic-validator")}`,
-        ),
-      /entrance paragraph count/,
-    ));
+  it("logic-validator rejects non-Codex executors without falling through", () => {
+    const text = readFileSync(
+      new URL("../../../agents/logic-validator.md", import.meta.url),
+      "utf8",
+    );
+    checkEntranceDefinition("logic-validator", text);
+  });
 });
