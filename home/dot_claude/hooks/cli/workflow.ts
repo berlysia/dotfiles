@@ -1619,7 +1619,7 @@ function cmdAskApproval(
           harness: "codex",
           documents: asked,
           instruction:
-            "Show these documents and hashes to the user. Ask them to reply with the exact text approve <document-name...>. After their reply, run workflow-cli sync <doc> and workflow-cli status. Approval is not recorded until sync verifies the user message.",
+            "Show these documents and hashes to the user. Present this formal approval in chat, not request_user_input; use request_user_input only for requirements, preferences or how to proceed. Ask them to reply with the exact text approve <document-name...>. After their reply, run workflow-cli sync <doc> and workflow-cli status. Approval is not recorded until sync verifies the user message.",
         })}\n`,
         stderr: `${[
           ...asked.flatMap(({ name }) => {

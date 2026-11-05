@@ -27,7 +27,7 @@ context: inherit
 
 ### 1. スコープ診断
 
-ユーザーの指示内容を分析する。必要であれば AskUserQuestion で 1-2問の追加質問をする（ファイル探索はしない）。
+ユーザーの指示内容を分析する。必要であれば 質問ツール（Claude Code: AskUserQuestion、Codex: request_user_input。利用できない場合はチャット）で 1-2問の追加質問をする（ファイル探索はしない）。
 
 以下を特定する:
 
@@ -66,7 +66,7 @@ C. **スコープカット**（ユーザーと優先度交渉で縮小）
    [削減候補の提案を記述]
 ```
 
-AskUserQuestion で戦略の選択を求める。
+質問ツール（Claude Code: AskUserQuestion、Codex: request_user_input。利用できない場合はチャット）で戦略の選択を求める。
 
 ### 3. 実行プロンプト生成
 
