@@ -12,7 +12,9 @@
     "tskaigi"
   ],
   "onePassword": {
-    "orgOauthRef": ""
+    "vault": "",
+    "orgOauthItem": "",
+    "defaultPatItem": ""
   },
   "promptOnShellStart": false
 }

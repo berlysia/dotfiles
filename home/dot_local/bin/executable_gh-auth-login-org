@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# gh-auth-login-org: sign in to GitHub with the GitHub CLI's OAuth App (device
+# flow, expiring token) and store the token pair in 1Password. Deployed by
+# chezmoi at ~/.local/bin/gh-auth-login-org; the logic lives at
+# ~/.local/share/gh-auth/login-org.ts. Shares gh-unlock-org's lock, and keeps
+# core dumps off because the process holds a refresh token.
+set -euo pipefail
+ulimit -c 0
+lock_dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/gh-auth"
+mkdir -p "$lock_dir"
+chmod 700 "$lock_dir"
+exec flock "$lock_dir/org.lock" \
+    bun run --silent "${HOME}/.local/share/gh-auth/login-org.ts" "$@"

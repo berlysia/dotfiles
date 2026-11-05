@@ -9,7 +9,9 @@ export const MAX_AGENT_LIFETIME_MINUTES = 8 * 60 - 10;
 export type GhAuthConfig = {
   agentLifetimeMinutes: number;
   companyOrgs: readonly string[];
-  onePassword: { orgOauthRef: string };
+  // 1Password IDs (not values): the vault, the OAuth item and the default PAT
+  // item. Empty until gh-auth-login-org and the user create the items.
+  onePassword: { vault: string; orgOauthItem: string; defaultPatItem: string };
   promptOnShellStart: boolean;
 };
 
@@ -58,13 +60,18 @@ export function parseConfig(raw: unknown): ConfigResult {
   if (orgs.some((o) => o !== o.toLowerCase())) {
     return { ok: false, reason: "companyOrgs must be lowercase" };
   }
-  const op = r.onePassword;
+  const op = r.onePassword as Record<string, unknown> | null;
+  const opKeys = ["vault", "orgOauthItem", "defaultPatItem"] as const;
   if (
     typeof op !== "object" ||
     op === null ||
-    typeof (op as Record<string, unknown>).orgOauthRef !== "string"
+    !opKeys.every((k) => typeof op[k] === "string")
   ) {
-    return { ok: false, reason: "onePassword.orgOauthRef must be a string" };
+    return {
+      ok: false,
+      reason:
+        "onePassword must hold vault, orgOauthItem and defaultPatItem strings",
+    };
   }
   if (typeof r.promptOnShellStart !== "boolean") {
     return { ok: false, reason: "promptOnShellStart must be a boolean" };
@@ -74,7 +81,11 @@ export function parseConfig(raw: unknown): ConfigResult {
     config: {
       agentLifetimeMinutes: minutes,
       companyOrgs: orgs as string[],
-      onePassword: { orgOauthRef: (op as { orgOauthRef: string }).orgOauthRef },
+      onePassword: {
+        vault: op.vault as string,
+        orgOauthItem: op.orgOauthItem as string,
+        defaultPatItem: op.defaultPatItem as string,
+      },
       promptOnShellStart: r.promptOnShellStart,
     },
   };

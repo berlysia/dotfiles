@@ -18,7 +18,7 @@ function base(overrides: Record<string, unknown> = {}) {
   return {
     agentLifetimeMinutes: 450,
     companyOrgs: ["dwango"],
-    onePassword: { orgOauthRef: "" },
+    onePassword: { vault: "", orgOauthItem: "", defaultPatItem: "" },
     promptOnShellStart: false,
     ...overrides,
   };

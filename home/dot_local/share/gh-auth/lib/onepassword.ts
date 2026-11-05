@@ -1,0 +1,213 @@
+import { spawnSync } from "node:child_process";
+import type { OAuthTokens } from "./oauth.ts";
+
+// Opens 1Password with the Windows op.exe (approved by Windows Hello through
+// the desktop app) or, over SSH or without op.exe, the Linux op signed in in
+// the terminal. Values travel only on stdin/stdout, never in argv.
+
+export type OpCommand = "op" | "op.exe";
+
+export type OpResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; reason: string };
+
+export function chooseOpCommand(
+  env: NodeJS.ProcessEnv,
+  opExeRuns: () => boolean,
+): OpCommand {
+  if ((env.SSH_CONNECTION ?? "") !== "") return "op";
+  return opExeRuns() ? "op.exe" : "op";
+}
+
+export function opExeRuns(): boolean {
+  const r = spawnSync("op.exe", ["--version"], {
+    stdio: "ignore",
+    timeout: 15_000,
+  });
+  return r.status === 0;
+}
+
+export const OAUTH_FIELDS = {
+  accessToken: "access_token",
+  refreshToken: "refresh_token",
+  accessExpiresAt: "access_expires_at",
+  refreshExpiresAt: "refresh_expires_at",
+} as const;
+
+type ItemField = {
+  id?: string;
+  label?: string;
+  value?: unknown;
+  type?: string;
+};
+type ItemJson = { id?: string; fields?: ItemField[] } & Record<string, unknown>;
+
+export class OnePassword {
+  readonly command: OpCommand;
+  private readonly sessionEnv: Record<string, string> = {};
+
+  constructor(command: OpCommand) {
+    this.command = command;
+  }
+
+  private run(args: string[], input?: string): OpResult<string> {
+    const r = spawnSync(this.command, args, {
+      input,
+      encoding: "utf8",
+      env: { ...process.env, ...this.sessionEnv },
+      stdio: [input === undefined ? "inherit" : "pipe", "pipe", "pipe"],
+      timeout: 120_000,
+      maxBuffer: 1 << 20,
+    });
+    if (r.status === 0) return { ok: true, value: r.stdout };
+    // op's stderr names the failure (not signed in, no such item) and never
+    // echoes field values; keep only its first line.
+    const first =
+      (r.stderr ?? "").split("\n").find((l) => l.trim() !== "") ?? "";
+    return {
+      ok: false,
+      reason: `${this.command} ${args[0]} ${args[1] ?? ""} failed (exit ${r.status ?? "signal"}): ${first.slice(0, 200)}`,
+    };
+  }
+
+  // The Linux op needs `op signin` in the terminal; its session token is kept
+  // in this process's environment for the later calls and nowhere else.
+  ensureSignedIn(): OpResult<void> {
+    if (this.command === "op.exe") return { ok: true, value: undefined };
+    if (
+      spawnSync("op", ["whoami"], {
+        stdio: "ignore",
+        env: { ...process.env, ...this.sessionEnv },
+      }).status === 0
+    ) {
+      return { ok: true, value: undefined };
+    }
+    const r = spawnSync("op", ["signin"], {
+      encoding: "utf8",
+      stdio: ["inherit", "pipe", "inherit"],
+      timeout: 300_000,
+    });
+    if (r.status !== 0) return { ok: false, reason: "op signin failed" };
+    const m = /export (OP_SESSION_[A-Za-z0-9_]+)="([^"]+)"/.exec(r.stdout);
+    const [, name, session] = m ?? [];
+    if (!name || !session) {
+      return { ok: false, reason: "op signin printed no session" };
+    }
+    this.sessionEnv[name] = session;
+    return { ok: true, value: undefined };
+  }
+
+  getItem(vault: string, item: string): OpResult<ItemJson> {
+    const r = this.run([
+      "item",
+      "get",
+      item,
+      "--vault",
+      vault,
+      "--format",
+      "json",
+    ]);
+    if (!r.ok) return r;
+    try {
+      return { ok: true, value: JSON.parse(r.value) as ItemJson };
+    } catch {
+      return { ok: false, reason: "op item get returned malformed JSON" };
+    }
+  }
+
+  readOAuth(vault: string, item: string): OpResult<OAuthTokens> {
+    const got = this.getItem(vault, item);
+    if (!got.ok) return got;
+    return oauthFromItem(got.value);
+  }
+
+  readPat(vault: string, item: string): OpResult<string> {
+    const got = this.getItem(vault, item);
+    if (!got.ok) return got;
+    const field = (got.value.fields ?? []).find(
+      (f) => f.id === "credential" || f.label === "credential",
+    );
+    return typeof field?.value === "string" && field.value !== ""
+      ? { ok: true, value: field.value }
+      : { ok: false, reason: "the PAT item has no credential field" };
+  }
+
+  createOAuth(
+    vault: string,
+    title: string,
+    tokens: OAuthTokens,
+  ): OpResult<string> {
+    const template = {
+      title,
+      category: "API_CREDENTIAL",
+      fields: Object.entries(OAUTH_FIELDS).map(([key, label]) => ({
+        id: label,
+        label,
+        type: key.endsWith("Token") ? "CONCEALED" : "STRING",
+        value: tokens[key as keyof OAuthTokens],
+      })),
+    };
+    const r = this.run(
+      ["item", "create", "--vault", vault, "--format", "json"],
+      JSON.stringify(template),
+    );
+    if (!r.ok) return r;
+    try {
+      const id = (JSON.parse(r.value) as ItemJson).id;
+      return typeof id === "string"
+        ? { ok: true, value: id }
+        : { ok: false, reason: "op item create returned no id" };
+    } catch {
+      return { ok: false, reason: "op item create returned malformed JSON" };
+    }
+  }
+
+  updateOAuth(
+    vault: string,
+    item: string,
+    tokens: OAuthTokens,
+  ): OpResult<void> {
+    const got = this.getItem(vault, item);
+    if (!got.ok) return got;
+    const json = got.value;
+    const fields = json.fields ?? [];
+    for (const [key, label] of Object.entries(OAUTH_FIELDS)) {
+      const value = tokens[key as keyof OAuthTokens];
+      const field = fields.find((f) => f.id === label || f.label === label);
+      if (field) field.value = value;
+      else
+        fields.push({
+          id: label,
+          label,
+          type: key.endsWith("Token") ? "CONCEALED" : "STRING",
+          value,
+        });
+    }
+    json.fields = fields;
+    const r = this.run(
+      ["item", "edit", item, "--vault", vault, "--format", "json"],
+      JSON.stringify(json),
+    );
+    return r.ok ? { ok: true, value: undefined } : r;
+  }
+}
+
+export function oauthFromItem(item: ItemJson): OpResult<OAuthTokens> {
+  const out: Partial<OAuthTokens> = {};
+  for (const [key, label] of Object.entries(OAUTH_FIELDS)) {
+    const field = (item.fields ?? []).find(
+      (f) => f.id === label || f.label === label,
+    );
+    if (typeof field?.value !== "string" || field.value === "") {
+      return { ok: false, reason: `the OAuth item has no ${label}` };
+    }
+    out[key as keyof OAuthTokens] = field.value;
+  }
+  return { ok: true, value: out as OAuthTokens };
+}
+
+export function sameTokens(a: OAuthTokens, b: OAuthTokens): boolean {
+  return (Object.keys(OAUTH_FIELDS) as (keyof OAuthTokens)[]).every(
+    (k) => a[k] === b[k],
+  );
+}
