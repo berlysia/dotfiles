@@ -46,10 +46,25 @@ function isInside(parent, child) {
   return child === parent || child.startsWith(parent + sep);
 }
 
+// A `.git` file (worktree, submodule) or a `.git` directory holding HEAD.
+// Codex's workspace-write sandbox leaves an empty `.git` directory under each
+// writable root, `/tmp` included, as a mount target; git ignores it, and so
+// does this. Starting git to ask is not an option: the tests forbid it.
+function isRepoMarker(dotGit) {
+  let stat;
+  try {
+    stat = statSync(dotGit);
+  } catch {
+    return false;
+  }
+  if (stat.isFile()) return true;
+  return stat.isDirectory() && existsSync(join(dotGit, "HEAD"));
+}
+
 function findRepoRoot(start) {
   let dir = start;
   for (;;) {
-    if (existsSync(join(dir, ".git"))) return dir;
+    if (isRepoMarker(join(dir, ".git"))) return dir;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;

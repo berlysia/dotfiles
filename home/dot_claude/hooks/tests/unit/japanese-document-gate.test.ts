@@ -390,6 +390,76 @@ describe("Japanese document receipts and completion gate", () => {
   });
 });
 
+/**
+ * The nearest directory at or above `start` whose `.git` is a file or a
+ * directory holding HEAD, or null. Every ancestor up to `/` is checked,
+ * whatever filesystem it is on. An empty `.git` directory is skipped: Codex's
+ * workspace-write sandbox leaves one under `/tmp` as a mount target, and git
+ * ignores it. Asking git instead is not allowed here: unit tests must not
+ * start git (README_TESTING.md, rule (g)).
+ */
+function repositoryAbove(start: string): string | null {
+  for (let d = start; ; d = dirname(d)) {
+    const dotGit = join(d, ".git");
+    if (existsSync(dotGit)) {
+      const stat = lstatSync(dotGit);
+      if (stat.isFile() || existsSync(join(dotGit, "HEAD"))) return d;
+    }
+    if (dirname(d) === d) return null;
+  }
+}
+
+describe("repositoryAbove (the entry tests' guard)", () => {
+  const base = realpathSync(
+    mkdtempSync(join(tmpdir(), "japanese-document-gate-guard-")),
+  );
+  after(() => rmSync(base, { recursive: true, force: true }));
+
+  function fixture(
+    name: string,
+    files: Record<string, string>,
+    dirs: string[],
+  ) {
+    const root = join(base, name);
+    for (const d of dirs) mkdirSync(join(root, d), { recursive: true });
+    for (const [rel, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, rel)), { recursive: true });
+      writeFileSync(join(root, rel), content);
+    }
+    return root;
+  }
+
+  it("does not stop at an empty `.git` directory", () => {
+    const root = fixture("empty", {}, [".git", "sub"]);
+    assert.equal(repositoryAbove(join(root, "sub")), null);
+  });
+
+  it("does not stop at a `.git` directory without HEAD", () => {
+    const root = fixture("config-only", { ".git/config": "[core]\n" }, ["sub"]);
+    assert.equal(repositoryAbove(join(root, "sub")), null);
+  });
+
+  it("stops at a `.git` file", () => {
+    const root = fixture("file", { ".git": "gitdir: /elsewhere\n" }, ["sub"]);
+    assert.equal(repositoryAbove(join(root, "sub")), root);
+  });
+
+  it("stops at a `.git` directory holding HEAD", () => {
+    const root = fixture("head", { ".git/HEAD": "ref: refs/heads/main\n" }, [
+      "sub",
+    ]);
+    assert.equal(repositoryAbove(join(root, "sub")), root);
+  });
+
+  it("walks past an empty `.git` to a repository above it", () => {
+    const root = fixture("nested", { ".git/HEAD": "ref: refs/heads/main\n" }, [
+      "e/.git",
+      "e/f",
+    ]);
+    assert.equal(repositoryAbove(join(root, "e", "f")), root);
+  });
+});
+
 describe("japanese-document-gate entry", () => {
   const entry = fileURLToPath(
     new URL("../../implementations/japanese-document-gate.ts", import.meta.url),
@@ -400,12 +470,14 @@ describe("japanese-document-gate entry", () => {
   after(() => rmSync(dir, { recursive: true, force: true }));
 
   function launch(stdin: string) {
-    // The default state dir is found by walking up to a `.git`; refuse to run
-    // where that would land in a real repository.
-    for (let d = dir; ; d = dirname(d)) {
-      assert.equal(existsSync(join(d, ".git")), false, `.git above ${dir}`);
-      if (dirname(d) === d) break;
-    }
+    // On Bash events the gate runs `git rev-parse` and then `git status` in
+    // the cwd; refuse to run where that would reach a real repository. The
+    // events sent here (Stop, malformed input) never reach git, so this only
+    // guards against a future test that sends a Bash event. Git variables
+    // that pick another repository (GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR)
+    // are already removed by preload-test-env.mjs.
+    const repository = repositoryAbove(dir);
+    assert.equal(repository, null, `repository at ${repository} above ${dir}`);
     return spawnSync("bun", [entry], {
       input: stdin,
       encoding: "utf8",
