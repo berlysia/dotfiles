@@ -718,7 +718,7 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
             },
           ],
           instruction:
-            "Show the repo, scopes and reply template to the user. Ask for the exact one-line reply with <scope> replaced by commit, push, pr, merge or direct. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.",
+            "Show the repo, scopes and reply template to the user. Present this formal approval in chat, not request_user_input; use request_user_input only for requirements, preferences or how to proceed. Ask for the exact one-line reply with <scope> replaced by commit, push, pr, merge or direct. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.",
         })}\n`,
       );
       return 0;

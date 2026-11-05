@@ -231,9 +231,7 @@ Zero-pad to 3 digits.
 
 ### Step 2: Ask for title
 
-Use AskUserQuestion to ask: "新しい ADR のタイトルを入力してください"
-
-Provide no predefined options (user will select "Other" and type the title).
+Ask "新しい ADR のタイトルを入力してください". In Claude Code, use AskUserQuestion with free text. In Codex, ask in chat because request_user_input requires predefined options; do not invent title choices.
 
 ### Step 3: Create directories if needed
 

@@ -26,7 +26,7 @@ Task tool (general-purpose agent) を起動し、以下のプロンプトを渡�
 
 重要:
 - methodology.md の全ステップに従うこと
-- 不明点は AskUserQuestion で質問すること
+- 不明点は質問ツール（Claude Code: AskUserQuestion、Codex: request_user_input。利用できない場合はチャット）で質問すること
 - 分解結果は TaskCreate に書き出すこと
 - 最後に簡潔なサマリーを返すこと
 ```

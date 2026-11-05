@@ -83,3 +83,7 @@ description: Document Workflow の成果物を調査・計画・レビュー・�
 ## 届く経路
 
 description が Document Workflow の作業時を案内する。hook からの案内はまだ無い。
+
+## Codex の質問と承認
+
+要件・好み・進め方の相談は、利用可能なら `request_user_input` を使う。正式な承認はチャットで対象と正確な返信形式を示し、利用者自身の返信を `sync` で検証する。質問ツールの回答を承認として記録しない。実行権限は実行ツールの権限要求で求める。
