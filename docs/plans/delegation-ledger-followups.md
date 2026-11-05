@@ -144,9 +144,28 @@ provider ごとの使用量と委譲記録を集め、消費速度と委譲 1 �
 
 ## close の失敗を知らせる
 
-capture の欠けを直す作業（2026-11-05）のレビューで出た課題で、その作業の範囲の外にした。
+capture の欠けを直す作業（2026-11-05）のレビューに出た課題である。その作業の範囲の外にした。
 
-- `mods/delegation-budget/hooks/register.ts` の `closeDelegation` は、`delegation close` の終了コードと時間切れを捨て、呼び出し側に成否を返さない。
-- close が失敗すると pending が残るのに、成功したときと同じ完了の通知（record を促す行）が出る。残った pending は 7 日後に lapse になり、その委譲先の lapse 比に入る。
+- `mods/delegation-budget/hooks/register.ts` の `closeDelegation` は、`delegation close` の終了コードと時間切れを捨てる。呼び出し側には成否を返さない。
+- close が失敗すると、pending は close されないまま残る。それでも成功したときと同じ完了の通知（record を促す行）が出る。
+- `delegation record` は close されていない pending も記録できる（`main.ts` の `cmdRecord`）。close の失敗で失うのは、その行の所要時間と endReason だけである。
+- record されずに 7 日たつと lapse になるが、これは close の成否と関係なく起きる。lapse の行も record で記録し直せる。
 - 範囲の外にした理由: capture の欠け 4 件より前からある振る舞いで、その作業は close の経路を変えなかった。
-- 直すなら、close の失敗を通知の 1 行で知らせて `delegation lapse <id>` を促し、close の非 0 終了と時間切れのテストを足す。
+- 直すなら、close の失敗を通知の 1 行で知らせ、close の非 0 終了と時間切れのテストを足す。
+
+### 見送った判断（2026-11-05）
+
+直す条件（元に戻せないか気づけない、深刻度が高い、通常の使い方で頻繁に起きる）のどれにも該当しないと判断した。実害が出るまで手をつけない。
+
+- メインループの見立て:
+  - 最悪の場合、成功した委譲の行が lapse として数えられ、route の規則 1 から外れる。
+  - 条件は、`delegation close` がロック、300ms の時間切れ、ストアの例外で失敗すること。
+  - 頻度は数百回に 1 回より少なく、負荷が高いときは増える。
+  - この見立ては、record で救えることを見落としていた。
+- subagent（sonnet）の見立て:
+  - 最悪の場合、行の所要時間と endReason が欠ける。lapse になるのは、さらに record もされなかったときだけ。
+  - close の失敗は 100〜300 回に 1 回、lapse まで進むのは 1,000 回に 1 回未満と見積もった。
+- 3 つの条件の判断:
+  - 元に戻せないか気づけない: 該当しない。record は成功し、lapse の行も record で救える。
+  - 深刻度が高い: 該当しない。データの損失も秘密の漏えいもなく、作業も止まらない。
+  - 通常の使い方で頻繁に起きる: 該当しない。上の見積もりのとおりまれである。
