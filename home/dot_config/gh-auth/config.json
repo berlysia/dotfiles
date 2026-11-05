@@ -14,7 +14,8 @@
   "onePassword": {
     "vault": "",
     "orgOauthItem": "",
-    "defaultPatItem": ""
+    "defaultPatItem": "",
+    "ghtknPassphraseItem": ""
   },
   "promptOnShellStart": false
 }

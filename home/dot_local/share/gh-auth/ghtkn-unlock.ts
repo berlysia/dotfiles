@@ -1,11 +1,22 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { readConfig } from "./lib/config.ts";
+import { coreLimitIsZero } from "./lib/core-limit.ts";
 import { isHuman } from "./lib/human.ts";
+import { chooseOpCommand, OnePassword, opExeRuns } from "./lib/onepassword.ts";
+import { ptyUnlock } from "./lib/pty-unlock.ts";
 import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 
-// Exit codes: 0 unlocked (or already was), 2 config unreadable, 3 lifetime
-// cap check failed (not unlocked), 4 agent restart failed, 5 not a human,
-// otherwise ghtkn's own exit code from the unlock.
+// Exit codes:
+//   0 unlocked (or already was)   2 config unreadable
+//   3 lifetime cap check failed   4 agent restart failed or not answering
+//   5 not a human                 6 ghtkn did not accept the 1Password value
+//   7 typing through the pty timed out   8 core dumps not disabled
+// When the passphrase is typed by hand (the terminal flow), ghtkn's own exit
+// code is passed through, so a 6 or 7 there is ghtkn's and not ours. The only
+// caller today (gh_auth_unlock.sh) does not branch on the exit code.
 const UNIT = "ghtkn-agent.service";
 
 type AgentState = "unlocked" | "locked" | "stopped" | "unknown";
@@ -35,19 +46,58 @@ function fail(code: number, message: string): never {
   process.exit(code);
 }
 
-if (!isHuman()) {
-  fail(5, "refusing: only a human at a terminal unlocks the agent");
+function note(message: string): void {
+  process.stderr.write(`ghtkn-unlock: ${message}\n`);
 }
+
+function keyFileExists(env: NodeJS.ProcessEnv = process.env): boolean {
+  const candidates = [
+    env.GHTKN_AGENT_KEY,
+    env.XDG_DATA_HOME
+      ? path.join(env.XDG_DATA_HOME, "ghtkn", "key")
+      : undefined,
+    path.join(homedir(), ".local", "share", "ghtkn", "key"),
+  ];
+  const first = candidates.find((c) => c !== undefined && c !== "");
+  return first !== undefined && existsSync(first);
+}
+
+function commandPath(name: string): string | null {
+  const r = spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" });
+  const found = r.stdout.trim();
+  return r.status === 0 && found !== "" ? found : null;
+}
+
+function typeByHand(reason: string): never {
+  note(`${reason}; type the passphrase`);
+  const unlock = spawnSync("ghtkn", ["agent", "unlock", "--enable-refresh"], {
+    stdio: "inherit",
+  });
+  process.exit(unlock.status ?? 1);
+}
+
+const manual = process.argv.slice(2).includes("--manual");
+
+// 1. Only a human at a terminal. 2. No core dumps (the passphrase is in memory).
+if (!isHuman())
+  fail(5, "refusing: only a human at a terminal unlocks the agent");
+if (!coreLimitIsZero()) {
+  fail(
+    8,
+    "core dumps are not disabled; run it through ~/.local/bin/ghtkn-unlock",
+  );
+}
+
+// 3. Config. 4. Nothing to do when already unlocked.
 const config = readConfig();
 if (!config.ok) fail(2, config.reason);
-
 if (readAgentState() === "unlocked") process.exit(0);
 
+// 5. Restart, then read the cap the running unit really has.
 const restart = spawnSync("systemctl", ["--user", "restart", UNIT], {
   stdio: "inherit",
 });
 if (restart.status !== 0) fail(4, `could not restart ${UNIT}`);
-
 const show = spawnSync(
   "systemctl",
   ["--user", "show", "-p", "RuntimeMaxUSec", "-p", "NeedDaemonReload", UNIT],
@@ -64,13 +114,60 @@ if (!cap.ok) {
   );
 }
 
-// The restarted agent needs a moment before its socket answers.
+// 6. The restarted agent must answer, locked, before 1Password is opened.
 const deadline = Date.now() + 5_000;
-while (readAgentState() !== "locked" && Date.now() < deadline) {
+while (readAgentState() !== "locked") {
+  if (Date.now() >= deadline)
+    fail(4, `${UNIT} did not answer after the restart`);
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
 }
 
-const unlock = spawnSync("ghtkn", ["agent", "unlock", "--enable-refresh"], {
-  stdio: "inherit",
-});
-process.exit(unlock.status ?? 1);
+// 7. Decide whether the passphrase comes from 1Password or from the keyboard.
+const { vault, ghtknPassphraseItem } = config.config.onePassword;
+if (manual) typeByHand("--manual given");
+if (vault === "" || ghtknPassphraseItem === "") {
+  typeByHand("no 1Password item for the ghtkn passphrase is configured");
+}
+if (!keyFileExists()) {
+  note(
+    "first unlock: create a long random password in 1Password, set it as the onePassword.ghtknPassphraseItem item, and paste it at both prompts",
+  );
+  typeByHand("ghtkn has no key file yet");
+}
+if (commandPath("script") === null)
+  typeByHand("`script` (util-linux) is not installed");
+const ghtknPath = commandPath("ghtkn");
+if (ghtknPath === null) typeByHand("ghtkn is not on PATH");
+
+const op = new OnePassword(chooseOpCommand(process.env, opExeRuns));
+const opHint =
+  op.command === "op"
+    ? "sign in to the Linux op in this terminal (op signin)"
+    : "approve the 1Password prompt on Windows (op.exe)";
+const signedIn = op.ensureSignedIn();
+// op's own reasons are not shown: its stderr is outside our control and this
+// process is about to hold the passphrase.
+if (!signedIn.ok) typeByHand(`1Password could not be opened (${opHint})`);
+const secret = op.readPassphrase(vault, ghtknPassphraseItem);
+if (!secret.ok) {
+  typeByHand(
+    `the passphrase could not be read from 1Password (check the item and its password field; ${opHint})`,
+  );
+}
+
+// 8. Type it through the pseudo-terminal, once.
+const result = await ptyUnlock({ ghtknPath, passphrase: secret.value });
+if (result.kind === "unlocked") process.exit(0);
+if (result.kind === "cannot-start")
+  typeByHand("could not type through a pseudo-terminal");
+
+// A timeout right after writing can still have unlocked the agent.
+if (readAgentState() === "unlocked") process.exit(0);
+const guidance = [
+  "fix the 1Password item to hold the current passphrase",
+  "or run 'ghtkn-unlock --manual' to type it",
+  "check the agent with 'ghtkn info'",
+].join("; ");
+if (result.kind === "timeout")
+  fail(7, `ghtkn did not finish in time; ${guidance}`);
+fail(6, `ghtkn did not accept the passphrase from 1Password; ${guidance}`);
