@@ -17,6 +17,9 @@ regexes = [
   '''\{\{-?\s*(?:if|else|end|range|with|define|template|block)\b.*?-?\}\}''',
   # Chezmoi functions and operators
   '''\{\{-?\s*(?:include|includeTemplate|output|secret|onepasswordRead|bitwarden|eq|ne|and|or|not|default|env|joinPath|lookPath|stat|glob)\b.*?-?\}\}''',
+  # 1Password item IDs in home/dot_config/gh-auth/config.json: references to
+  # items, not their values (26 lowercase letters and digits).
+  '''"(?:orgOauthItem|defaultPatItem|ghtknPassphraseItem)":\s*"[a-z0-9]{26}"''',
 ]
 paths = [
   # Chezmoi template files

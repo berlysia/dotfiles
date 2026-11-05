@@ -13,8 +13,8 @@
   ],
   "onePassword": {
     "vault": "Personal",
-    "orgOauthItem": "",
-    "defaultPatItem": "",
+    "orgOauthItem": "dh7v6p6yyoaqsvk3y6ehx54lgq",
+    "defaultPatItem": "bjbzmkdfjkx2626gr2bg5bwkoa",
     "ghtknPassphraseItem": "ghtkn-passphrase"
   },
   "promptOnShellStart": false
