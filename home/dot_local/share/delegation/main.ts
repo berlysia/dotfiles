@@ -8,7 +8,7 @@ import {
   agentsDirFrom,
   captureAgent,
   captureAgentFromDefinition,
-  captureBash,
+  captureBashAll,
   readAgentModel,
   type Captured,
 } from "./capture.ts";
@@ -100,6 +100,7 @@ const VALUE_FLAGS = new Set([
   "brief-file",
   "dir",
   "plan",
+  "tool-use-id",
 ]);
 const BOOLEAN_FLAGS = new Set(["manual", "rework", "unexclude", "write"]);
 /** Value flags that refuse a missing, empty or repeated value. */
@@ -224,8 +225,13 @@ function optionalString(v: unknown): string | undefined {
 }
 
 function cmdOpen(now: Date): number {
-  const text = readStdinLimited(STDIN_MAX_BYTES);
-  if (text === null) return 1;
+  let text: string | null;
+  try {
+    text = readStdinLimited(STDIN_MAX_BYTES);
+  } catch (e) {
+    return openInputError(e instanceof Error ? e.message : String(e));
+  }
+  if (text === null) return openInputError("stdin exceeds 2 MB");
   let input: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(text);
@@ -234,18 +240,20 @@ function cmdOpen(now: Date): number {
       typeof parsed !== "object" ||
       Array.isArray(parsed)
     ) {
-      return 1;
+      return openInputError("expected a JSON object");
     }
     input = parsed as Record<string, unknown>;
-  } catch {
-    return 1;
+  } catch (e) {
+    return openInputError(e instanceof Error ? e.message : String(e));
   }
-  if (input.v !== 1) return 1;
+  if (input.v !== 1) return openInputError("unsupported input version");
   const toolUseId = input.tool_use_id;
   const sessionId = input.sessionId;
-  if (!isToolUseId(toolUseId) || !isToolUseId(sessionId)) return 1;
+  if (!isToolUseId(toolUseId) || !isToolUseId(sessionId)) {
+    return openInputError("invalid tool_use_id or sessionId");
+  }
 
-  let captured: Captured | null;
+  let captured: Captured[];
   if (input.tool === "Agent") {
     const subagentType = optionalString(input.subagent_type);
     const model = optionalString(input.model);
@@ -257,65 +265,135 @@ function cmdOpen(now: Date): number {
       const dir = agentsDirFrom(process.env);
       const fromDef = dir === null ? null : readAgentModel(dir, subagentType);
       if (fromDef === null || subagentType === undefined) return 1;
-      captured = captureAgentFromDefinition(subagentType, fromDef, effort);
+      captured = [captureAgentFromDefinition(subagentType, fromDef, effort)];
     } else {
-      captured = captureAgent({
-        ...(subagentType !== undefined ? { subagentType } : {}),
-        ...(model !== undefined ? { model } : {}),
-        ...(effort !== undefined ? { effort } : {}),
-      });
+      captured = [
+        captureAgent({
+          ...(subagentType !== undefined ? { subagentType } : {}),
+          ...(model !== undefined ? { model } : {}),
+          ...(effort !== undefined ? { effort } : {}),
+        }),
+      ];
     }
   } else if (input.tool === "Bash" && typeof input.command === "string") {
-    captured = captureBash(input.command);
+    captured = captureBashAll(input.command);
   } else {
-    return 1;
+    return openInputError("invalid tool or command shape");
   }
-  if (captured === null) return 1;
+  if (captured.length === 0) return 1;
+  if (captured.length > 16) return openInputError("more than 16 launches");
 
-  const store = openStore();
-  const pendings = listPending(store);
-  const existing = pendings.find((p) => p.toolUseId === toolUseId);
-  if (existing !== undefined) {
-    printOpen(existing);
-    return 0;
-  }
-  if (pendings.length >= PENDING_LIMIT) {
-    const oldest = [...pendings].sort(
-      (a, b) =>
-        Date.parse(a.openedAt) - Date.parse(b.openedAt) ||
-        a.id.localeCompare(b.id),
-    )[0];
-    if (oldest !== undefined) {
-      try {
-        lapsePending(store, oldest.id, now);
-      } catch (e) {
-        if (!(e instanceof StoreError && e.code === "busy")) throw e;
-      }
-    }
-  }
-  const taken = ledgerIds(readLedger(store).rows);
-  for (;;) {
-    const id = newDelegationId(store, taken);
-    const pending: Pending = {
-      v: 1,
-      id,
-      openedAt: now.toISOString(),
-      sessionId,
-      toolUseId,
-      harness: captured.harness,
-      invocation: captured.invocation,
-      model: captured.model,
-      effort: captured.effort,
-      agentId: null,
-      closedAt: null,
-      endReason: null,
-      durationMs: null,
-    };
-    if (createPending(store, pending)) {
-      printOpen(pending);
+  let store: Store | undefined;
+  const created: string[] = [];
+  let activeId: string | undefined;
+  try {
+    store = openStore();
+    const existing = listPending(store)
+      .filter((pending) => pending.toolUseId === toolUseId)
+      .sort(
+        (a, b) =>
+          (a.launchIndex ?? 0) - (b.launchIndex ?? 0) ||
+          a.id.localeCompare(b.id),
+      );
+    if (existing.length > 0) {
+      for (const pending of existing) printOpen(pending);
       return 0;
     }
+
+    const targetPendingCount = PENDING_LIMIT - captured.length;
+    let pendings = listPending(store);
+    if (pendings.length > targetPendingCount) {
+      const oldestFirst = [...pendings].sort(
+        (a, b) =>
+          Date.parse(a.openedAt) - Date.parse(b.openedAt) ||
+          a.id.localeCompare(b.id),
+      );
+      for (const pending of oldestFirst) {
+        if (pendings.length <= targetPendingCount) break;
+        try {
+          if (lapsePending(store, pending.id, now)) {
+            pendings = pendings.filter((item) => item.id !== pending.id);
+          }
+        } catch (e) {
+          if (!(e instanceof StoreError && e.code === "busy")) throw e;
+        }
+      }
+      if (listPending(store).length > targetPendingCount) {
+        return openInputError("could not free pending capacity");
+      }
+    }
+
+    const taken = ledgerIds(readLedger(store).rows);
+    for (let launchIndex = 0; launchIndex < captured.length; launchIndex++) {
+      const launch = captured[launchIndex];
+      if (launch === undefined) continue;
+      for (;;) {
+        const id = newDelegationId(store, taken);
+        taken.add(id);
+        activeId = id;
+        const pending: Pending = {
+          v: 1,
+          id,
+          openedAt: now.toISOString(),
+          sessionId,
+          toolUseId,
+          harness: launch.harness,
+          invocation: launch.invocation,
+          model: launch.model,
+          effort: launch.effort,
+          agentId: null,
+          closedAt: null,
+          endReason: null,
+          durationMs: null,
+          launchIndex,
+        };
+        if (!createPending(store, pending)) {
+          activeId = undefined;
+          continue;
+        }
+        created.push(id);
+        activeId = undefined;
+        break;
+      }
+    }
+    for (const id of created) {
+      const pending = readPending(store, id);
+      if (pending !== null) printOpen(pending);
+    }
+    return 0;
+  } catch (e) {
+    const rollbackStore = store;
+    if (rollbackStore !== undefined) {
+      const rollback =
+        activeId === undefined ? created : [...created, activeId];
+      for (const id of rollback) {
+        try {
+          withPendingLock(rollbackStore, id, () => {
+            const pending = readPending(rollbackStore, id);
+            if (pending === null) {
+              removePendingFile(rollbackStore, id);
+            } else if (
+              pending.toolUseId === toolUseId &&
+              pending.closedAt === null &&
+              pending.agentId === null
+            ) {
+              removePendingFile(rollbackStore, id);
+            }
+          });
+        } catch (cleanupError) {
+          process.stderr.write(
+            `delegation open: rollback failed for ${id}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}\n`,
+          );
+        }
+      }
+    }
+    return openInputError(e instanceof Error ? e.message : String(e));
   }
+}
+
+function openInputError(message: string): number {
+  process.stderr.write(`delegation open: ${message}\n`);
+  return 2;
 }
 
 function printOpen(p: Pending): void {
@@ -604,6 +682,31 @@ function cmdLapse(args: Args, now: Date): number {
   return lapsePending(openStore(), id, now) ? 0 : 1;
 }
 
+function cmdDiscard(args: Args): number {
+  const toolUseId = flagString(args, "tool-use-id");
+  if (!isToolUseId(toolUseId)) return 1;
+  const store = openStore();
+  let removed = false;
+  for (const pending of listPending(store)) {
+    if (pending.toolUseId !== toolUseId) continue;
+    const didRemove = withPendingLock(store, pending.id, () => {
+      const current = readPending(store, pending.id);
+      if (
+        current === null ||
+        current.toolUseId !== toolUseId ||
+        current.closedAt !== null ||
+        current.agentId !== null
+      ) {
+        return false;
+      }
+      removePendingFile(store, pending.id);
+      return true;
+    });
+    removed ||= didRemove;
+  }
+  return removed ? 0 : 1;
+}
+
 /**
  * The entry's verification as route sees it. A failure to gather or compare
  * is a refusal, not a crash: route still prints, without sending anything out.
@@ -737,6 +840,7 @@ Commands:
   open                         stdin JSON (v:1) -> "<id> <harness> <model> <effort>"
   bind <id> --agent-id <a>
   close (<id> | --agent-id <a>) --reason <r> --duration-ms <n>
+  discard --tool-use-id <t>
   record <id> --kind --size --verdict [--shape-errors N] [--reworks N]
          [--triage-excluded N] [--note T]
   record --manual --harness <h> [--model m] [--effort e] --kind --size --verdict
@@ -805,6 +909,8 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       return runOffload(rest, { env: process.env, cwd: process.cwd() });
     case "lapse":
       return cmdLapse(args, now);
+    case "discard":
+      return cmdDiscard(args);
     case undefined:
     case "-h":
     case "--help":

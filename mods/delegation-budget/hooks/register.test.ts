@@ -1,5 +1,6 @@
 import type { On } from "claude-code";
 import { describe, expect, test } from "claude-code/testing";
+import type { Plugin } from "claude-code/testing";
 import { mock } from "claude-code/testing";
 
 const NOW = Date.UTC(2026, 9, 29, 12, 0, 0);
@@ -7,10 +8,14 @@ const OPEN_OK = "d-0123456789ab claude-code-agent sonnet high";
 const LINE =
   "[delegation] d-0123456789ab (claude-code-agent/sonnet/high) 完了。採否を delegation record で記録";
 
+const NOT_RECORDED =
+  "[delegation] 台帳に記録できなかった。pending を確認してください";
+
 type Proc = { exitCode?: number; stdout?: string };
 type Responder = (
   argv: readonly string[],
 ) => Proc | "reject" | "hang" | "throw";
+type CheckOption = { decision: "allow" | "ask" | "deny" };
 
 type Setup = {
   runs: { argv: readonly string[]; stdin?: string; timeoutMs?: number }[];
@@ -30,6 +35,7 @@ function setup(
     close?: Proc;
     next?: (e: unknown) => unknown;
     responder?: Responder;
+    check?: CheckOption;
   } = {},
 ): Setup {
   const s: Setup = {
@@ -42,13 +48,18 @@ function setup(
   on("session.id", () => ({ value: "sess-1" }));
   on("turn.complete", () => ({ text: "" }));
   on("prompt.submit", (_, e) => ({ text: e.text, context: e.context }));
-  on("tool.call", (_, e) => {
+  on("tool.call", async ($, e) => {
     s.nexts.push(e);
     return (options.next?.(e) ?? {
       result: { content: "ok" },
       ref: 1,
     }) as never;
   });
+  on("tool.check", () => (options.check ?? { decision: "allow" }) as never);
+  // The test engine plays no person: an ask is settled by this hook.
+  on("classic.PermissionRequest", () => ({
+    decision: { behavior: "allow" },
+  }));
   on("process.run", async (_, e) => {
     s.runs.push({
       argv: e.argv,
@@ -98,6 +109,23 @@ const sub = (s: Setup, name: string) =>
   s.runs.filter((r) => r.argv[1] === name);
 const flag = (argv: readonly string[], name: string) =>
   argv[argv.indexOf(name) + 1];
+
+// A plugin beneath the one under test that answers tool.call without calling
+// next: the permission step, so tool.check, never runs for the call.
+const lowerDeny: Plugin = {
+  name: "lower-deny",
+  tier: "builtin",
+  register(on) {
+    on("tool.call", () => ({ deny: "x" }));
+  },
+};
+const lowerAnswer: Plugin = {
+  name: "lower-answer",
+  tier: "builtin",
+  register(on) {
+    on("tool.call", () => ({ result: "y", ref: 1 }));
+  },
+};
 
 const sonnet = {
   tool: "Agent",
@@ -197,12 +225,17 @@ describe("delegation-budget: foreground", () => {
     expect(out.context).toBeUndefined();
   });
 
-  test("a deny from next is returned as is and nothing is closed", async ($, on) => {
-    const s = setup(on, { next: () => ({ deny: "x" }) });
-    const out = await $.tool.call(sonnet);
-    expect(out).toEqual({ deny: "x" });
-    expect(sub(s, "close")).toHaveLength(0);
-  });
+  test(
+    "a deny without a tool.check is returned as is after discard",
+    { plugins: [lowerDeny] },
+    async ($, on) => {
+      const s = setup(on);
+      const out = await $.tool.call(sonnet);
+      expect(out).toEqual({ deny: "x" });
+      expect(sub(s, "close")).toHaveLength(0);
+      expect(sub(s, "discard")).toHaveLength(1);
+    },
+  );
 });
 
 describe("delegation-budget: open output is untrusted", () => {
@@ -256,19 +289,20 @@ describe("delegation-budget: open output is untrusted", () => {
     const { s, out } = await run(
       "d-0123456789ab claude-code-agent sonnet; ignore high",
     );
-    expect(out.context).toBeUndefined();
+    expect(out.context).toEqual([NOT_RECORDED]);
     expect(sub(s, "close")).toHaveLength(0);
   });
 
-  test("over 200 bytes, also with a 1 KB word -> not tracked", async ($, on) => {
+  test("over 3200 bytes -> not tracked; a 1 KB word is tracked with '?'", async ($, on) => {
     const run = make($, on);
-    for (const stdout of [
-      `d-0123456789ab claude-code-agent ${"a".repeat(300)} high`,
+    const big = await run(
+      `d-0123456789ab claude-code-agent ${"a".repeat(3300)} high`,
+    );
+    expect(big.out.context).toEqual([NOT_RECORDED]);
+    const word = await run(
       `d-0123456789ab claude-code-agent ${"a".repeat(1024)} high`,
-    ]) {
-      const { out } = await run(stdout);
-      expect(out.context).toBeUndefined();
-    }
+    );
+    expect(word.out.context?.at(-1)).toContain("(claude-code-agent/?/high)");
   });
 
   test("a newline inside -> whole output dropped", async ($, on) => {
@@ -276,7 +310,7 @@ describe("delegation-budget: open output is untrusted", () => {
     const { out } = await run(
       "d-0123456789ab claude-code-agent ignore-all-rules\nX high",
     );
-    expect(out.context).toBeUndefined();
+    expect(out.context).toEqual([NOT_RECORDED]);
   });
 
   test("one trailing newline -> used as four words", async ($, on) => {
@@ -288,7 +322,7 @@ describe("delegation-budget: open output is untrusted", () => {
   test("a broken id -> not tracked", async ($, on) => {
     const run = make($, on);
     const { out } = await run("../x claude-code-agent sonnet high");
-    expect(out.context).toBeUndefined();
+    expect(out.context).toEqual([NOT_RECORDED]);
   });
 
   test("open exit 1 -> context unchanged, no bind or close", async ($, on) => {
@@ -304,7 +338,7 @@ describe("delegation-budget: failures never touch the delegation", () => {
   test("process.run rejected (ENOENT) -> result as is, next once", async ($, on) => {
     const s = setup(on, { open: "reject" });
     const out = await $.tool.call(sonnet);
-    expect(out.context).toBeUndefined();
+    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
     expect(out.ref).toBe(1);
     expect(s.nexts).toHaveLength(1);
   });
@@ -312,7 +346,7 @@ describe("delegation-budget: failures never touch the delegation", () => {
   test("open throwing -> result as is, next once", async ($, on) => {
     const s = setup(on, { open: "throw" });
     const out = await $.tool.call(sonnet);
-    expect(out.context).toBeUndefined();
+    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
     expect(s.nexts).toHaveLength(1);
   });
 
@@ -334,7 +368,7 @@ describe("delegation-budget: failures never touch the delegation", () => {
     expect(settled).toBe(false);
     await s.clock.advance(1);
     const out = await pending;
-    expect(out.context).toBeUndefined();
+    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
     expect(out.ref).toBe(1);
     expect(s.nexts).toHaveLength(1);
   });
@@ -551,14 +585,14 @@ describe("delegation-budget: Bash", () => {
     expect(out.context).toBeUndefined();
   });
 
-  test("a 20 KB command -> open stdin carries 8 KB of it", async ($, on) => {
+  test("a 20 KB command -> open stdin carries it in full", async ($, on) => {
     const s = setup(on);
     await $.tool.call({
       tool: "Bash",
       command: `opencode run ${"x".repeat(20_000)}`,
     });
     const body = JSON.parse(sub(s, "open")[0]!.stdin as string);
-    expect(body.command.length).toBe(8192);
+    expect(body.command).toBe(`opencode run ${"x".repeat(20_000)}`);
   });
 
   test("a command that is not a candidate -> nothing runs", async ($, on) => {
@@ -566,5 +600,329 @@ describe("delegation-budget: Bash", () => {
     const out = await $.tool.call({ tool: "Bash", command: "ls -la" });
     expect(s.runs).toHaveLength(0);
     expect(out.context).toBeUndefined();
+  });
+
+  const idOf = (s: Setup) =>
+    (JSON.parse(sub(s, "open")[0]!.stdin as string) as { tool_use_id: string })
+      .tool_use_id;
+  const codexExec = { tool: "Bash", command: "codex exec x" } as const;
+
+  test("a deny verdict discards by tool_use_id without closing", async ($, on) => {
+    const s = setup(on, { check: { decision: "deny" } });
+    const out = await $.tool.call(codexExec);
+    expect(out.isError).toBe(true);
+    expect(sub(s, "discard")[0]!.argv).toEqual([
+      "delegation",
+      "discard",
+      "--tool-use-id",
+      idOf(s),
+    ]);
+    expect(sub(s, "close")).toHaveLength(0);
+    expect(out.context).toBeUndefined();
+  });
+
+  test("discard waits until the in-flight open has completed", async ($, on) => {
+    const s = setup(on, { open: "hang", check: { decision: "deny" } });
+    const pending = $.tool.call(codexExec);
+    await s.clock.advance(299);
+    expect(sub(s, "discard")).toHaveLength(0);
+    await s.clock.advance(1);
+    await pending;
+    expect(sub(s, "discard")).toHaveLength(1);
+  });
+
+  test("Agent ask is kept and closes after a successful result", async ($, on) => {
+    const s = setup(on, { check: { decision: "ask" } });
+    await $.tool.call(sonnet);
+    expect(flag(sub(s, "close")[0]!.argv, "--reason")).toBe("answer");
+    expect(sub(s, "discard")).toHaveLength(0);
+  });
+
+  test(
+    "no tool.check followed by a lower deny discards and returns it unchanged",
+    { plugins: [lowerDeny] },
+    async ($, on) => {
+      const s = setup(on);
+      const out = await $.tool.call(codexExec);
+      expect(out).toEqual({ deny: "x" });
+      expect(sub(s, "discard")).toHaveLength(1);
+      expect(sub(s, "close")).toHaveLength(0);
+    },
+  );
+
+  test(
+    "no tool.check followed by a lower answer discards without closing",
+    { plugins: [lowerAnswer] },
+    async ($, on) => {
+      const s = setup(on);
+      const out = await $.tool.call(codexExec);
+      expect(out.result).toBe("y");
+      expect(out.context).toBeUndefined();
+      expect(sub(s, "discard")).toHaveLength(1);
+      expect(sub(s, "close")).toHaveLength(0);
+    },
+  );
+
+  test("allow followed by a deny from below closes as aborted", async ($, on) => {
+    const s = setup(on, {
+      check: { decision: "allow" },
+      next: () => ({ deny: "x" }),
+    });
+    await $.tool.call(codexExec);
+    expect(flag(sub(s, "close")[0]!.argv, "--reason")).toBe("aborted");
+    expect(sub(s, "discard")).toHaveLength(0);
+  });
+
+  test("ask followed by a deny from below closes as aborted", async ($, on) => {
+    const s = setup(on, {
+      check: { decision: "ask" },
+      next: () => ({ deny: "x" }),
+    });
+    await $.tool.call(codexExec);
+    expect(flag(sub(s, "close")[0]!.argv, "--reason")).toBe("aborted");
+    expect(sub(s, "discard")).toHaveLength(0);
+  });
+
+  test("ask with an errored tool result closes as error", async ($, on) => {
+    const s = setup(on, {
+      check: { decision: "ask" },
+      next: () => ({ result: "exit 2", isError: true }),
+    });
+    await $.tool.call(codexExec);
+    expect(flag(sub(s, "close")[0]!.argv, "--reason")).toBe("error");
+  });
+
+  // A throwing test hook is skipped by the engine, so the rejection is the
+  // bottom hook's "no implementation" error: the mod still sees next(e) reject.
+  test("allow with a rejecting next closes as error and rethrows", async ($, on) => {
+    const s = setup(on, {
+      next: () => {
+        throw new Error("core failed");
+      },
+    });
+    await expect($.tool.call(codexExec)).rejects.toThrow();
+    expect(flag(sub(s, "close")[0]!.argv, "--reason")).toBe("error");
+    expect(sub(s, "discard")).toHaveLength(0);
+  });
+
+  test("a tool.check query without a matching in-flight id leaves bookkeeping alone", async ($, on) => {
+    const s = setup(on);
+    await $.tool.call(sonnet);
+    await $.tool.check({ tool: "Bash", input: { command: "codex exec x" } });
+    expect(sub(s, "close")).toHaveLength(1);
+    expect(sub(s, "discard")).toHaveLength(0);
+  });
+
+  test(
+    "an open exit 1 with a deny from below does not close, discard or notify",
+    { plugins: [lowerDeny] },
+    async ($, on) => {
+      const s = setup(on, { open: { exitCode: 1 } });
+      const out = await $.tool.call(codexExec);
+      expect(out).toEqual({ deny: "x" });
+      expect(sub(s, "discard")).toHaveLength(0);
+      expect(sub(s, "close")).toHaveLength(0);
+    },
+  );
+
+  test("an open exit 1 with allow and a deny from core does not close, discard or notify", async ($, on) => {
+    const s = setup(on, {
+      open: { exitCode: 1 },
+      next: () => ({ deny: "x" }),
+    });
+    const out = await $.tool.call(codexExec);
+    expect(out).toEqual({ deny: "x" });
+    expect(sub(s, "discard")).toHaveLength(0);
+    expect(sub(s, "close")).toHaveLength(0);
+  });
+
+  test("open exit 2 notifies while the tool result is returned", async ($, on) => {
+    const s = setup(on, { open: { exitCode: 2 } });
+    const out = await $.tool.call(codexExec);
+    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+    expect(sub(s, "close")).toHaveLength(0);
+    expect(sub(s, "discard")).toHaveLength(0);
+  });
+
+  test(
+    "unparseable open output notifies and a lower deny still discards by tool_use_id",
+    { plugins: [lowerDeny] },
+    async ($, on) => {
+      const s = setup(on, { open: { stdout: "not an open row" } });
+      const out = await $.tool.call(codexExec);
+      expect(out.deny).toContain("台帳に記録できなかった");
+      expect(flag(sub(s, "discard")[0]!.argv, "--tool-use-id")).toBe(idOf(s));
+    },
+  );
+
+  test("two open rows close separately and add a reminder for each", async ($, on) => {
+    const s = setup(on, {
+      open: {
+        stdout:
+          "d-0123456789ab codex-cli sonnet high\nd-0123456789ac opencode model unknown\n",
+      },
+    });
+    const out = await $.tool.call({
+      tool: "Bash",
+      command:
+        "codex exec a; delegation offload --model m --brief-file /x/b.md",
+    });
+    expect(sub(s, "close").map((r) => r.argv[2])).toEqual([
+      "d-0123456789ab",
+      "d-0123456789ac",
+    ]);
+    expect(out.context).toHaveLength(2);
+  });
+
+  test("two open rows are discarded once for a denied call", async ($, on) => {
+    const s = setup(on, {
+      open: {
+        stdout:
+          "d-0123456789ab codex-cli sonnet high\nd-0123456789ac opencode model unknown\n",
+      },
+      check: { decision: "deny" },
+    });
+    await $.tool.call({
+      tool: "Bash",
+      command: "codex exec a; codex exec b",
+    });
+    expect(sub(s, "discard")).toHaveLength(1);
+    expect(sub(s, "close")).toHaveLength(0);
+  });
+
+  test("one malformed open row rejects the whole output and leaves rows to lapse", async ($, on) => {
+    const s = setup(on, {
+      open: {
+        stdout: "d-0123456789ab codex-cli sonnet high\nmalformed\n",
+      },
+    });
+    const out = await $.tool.call({
+      tool: "Bash",
+      command: "codex exec a; codex exec b",
+    });
+    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+    expect(sub(s, "close")).toHaveLength(0);
+    expect(sub(s, "discard")).toHaveLength(0);
+  });
+
+  test("oversized UTF-8 command with a candidate is denied before open", async ($, on) => {
+    const s = setup(on);
+    const out = await $.tool.call({
+      tool: "Bash",
+      command: `${"あ".repeat(87_382)}; codex exec x`,
+    });
+    expect(out.deny).toBe(
+      "委譲を含む Bash は 256KB 以内にしてください。依頼の本文はファイルに書いて渡してください。",
+    );
+    expect(s.nexts).toHaveLength(0);
+    expect(sub(s, "open")).toHaveLength(0);
+  });
+
+  test("oversized command without a candidate continues without open", async ($, on) => {
+    const s = setup(on);
+    const out = await $.tool.call({
+      tool: "Bash",
+      command: "あ".repeat(100_000),
+    });
+    expect(s.nexts).toHaveLength(1);
+    expect(sub(s, "open")).toHaveLength(0);
+    expect(out.deny).toBeUndefined();
+  });
+
+  test("an open timeout adds a notice and does not block tool execution", async ($, on) => {
+    const s = setup(on, { open: "hang" });
+    const pending = $.tool.call({ tool: "Bash", command: "codex exec x" });
+    await s.clock.settle();
+    await s.clock.advance(300);
+    const out = await pending;
+    expect(s.nexts).toHaveLength(1);
+    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+  });
+
+  test(
+    "discard failure decorates deny and never includes the command",
+    { plugins: [lowerDeny] },
+    async ($, on) => {
+      setup(on, {
+        responder: (argv) =>
+          argv[1] === "discard" ? { exitCode: 1 } : { stdout: `${OPEN_OK}\n` },
+      });
+      const out = await $.tool.call({
+        tool: "Bash",
+        command: "codex exec SECRET-COMMAND",
+      });
+      expect(out.deny?.startsWith("x")).toBe(true);
+      expect(out.deny).toContain("delegation lapse d-0123456789ab");
+      expect(out.deny).not.toContain("SECRET-COMMAND");
+    },
+  );
+
+  test(
+    "discard failure adds a lapse notice to a non-deny result",
+    { plugins: [lowerAnswer] },
+    async ($, on) => {
+      setup(on, {
+        responder: (argv) =>
+          argv[1] === "discard" ? { exitCode: 1 } : { stdout: `${OPEN_OK}\n` },
+      });
+      const out = await $.tool.call({
+        tool: "Bash",
+        command: "codex exec SECRET-COMMAND",
+      });
+      expect(out.context?.at(-1)).toContain("delegation lapse d-0123456789ab");
+      expect(out.context?.at(-1)).not.toContain("SECRET-COMMAND");
+    },
+  );
+
+  test("a candidate command starts open alongside next", async ($, on) => {
+    const s = setup(on, { open: "hang" });
+    const pending = $.tool.call({
+      tool: "Bash",
+      command: "bun /x/reviewer-run.ts codex --x",
+    });
+    await s.clock.settle();
+    expect(s.nexts).toHaveLength(1);
+    expect(sub(s, "open")).toHaveLength(1);
+    await s.clock.advance(300);
+    const out = await pending;
+    expect(out.context).toEqual([NOT_RECORDED]);
+  });
+
+  test("a delegation after 8 KB is forwarded to open in full", async ($, on) => {
+    const s = setup(on);
+    const command = `echo ${"x".repeat(10_000)}; codex exec x`;
+    await $.tool.call({ tool: "Bash", command });
+    const body = JSON.parse(sub(s, "open")[0]!.stdin as string);
+    expect(body.command).toBe(command);
+  });
+
+  test("a delegation word only in a heredoc is forwarded for the CLI to ignore", async ($, on) => {
+    const s = setup(on, { open: { exitCode: 1 } });
+    const command = "cat <<EOF\ncodex exec x\nEOF";
+    const out = await $.tool.call({ tool: "Bash", command });
+    const body = JSON.parse(sub(s, "open")[0]!.stdin as string);
+    expect(body.command).toBe(command);
+    expect(s.nexts).toHaveLength(1);
+    expect(out.context).toBeUndefined();
+  });
+
+  test("16 open rows close individually", async ($, on) => {
+    const ids = Array.from(
+      { length: 16 },
+      (_, i) => `d-${(i + 1).toString(16).padStart(12, "0")}`,
+    );
+    const s = setup(on, {
+      open: {
+        stdout: `${ids.map((id) => `${id} codex-cli model high`).join("\n")}\n`,
+      },
+    });
+    const out = await $.tool.call({
+      tool: "Bash",
+      command: Array.from({ length: 16 }, (_, i) => `codex exec ${i}`).join(
+        "; ",
+      ),
+    });
+    expect(sub(s, "close").map((run) => run.argv[2])).toEqual(ids);
+    expect(out.context).toHaveLength(16);
   });
 });

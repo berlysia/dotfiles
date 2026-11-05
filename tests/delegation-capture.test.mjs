@@ -19,6 +19,7 @@ import {
   captureBash,
   captureAgentFromDefinition,
   ENTRANCE_HARNESSES,
+  captureBashAll,
   parseAgentModel,
   readAgentModel,
 } from "../home/dot_local/share/delegation/capture.ts";
@@ -300,6 +301,122 @@ describe("captureBash: delegation offload", () => {
       const targets = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
       for (const t of targets) assert.equal(t.includes("offload"), false, t);
     }
+  });
+});
+
+describe("captureBashAll", () => {
+  const codex = (command) =>
+    captureBashAll(command).map((entry) => ({
+      harness: entry.harness,
+      invocation: entry.invocation,
+      model: entry.model,
+      effort: entry.effort,
+    }));
+  const codexExpected = {
+    harness: "codex-cli",
+    invocation: ["codex exec", "sandbox:read-only"],
+    model: normalizeModel("codex-cli", "gpt-x"),
+    effort: "unknown",
+  };
+  const codexDefault = {
+    ...codexExpected,
+    model: normalizeModel("codex-cli", undefined),
+  };
+  const offloadExpected = {
+    harness: "opencode",
+    invocation: ["delegation offload", "opencode:--agent=worktree-read"],
+    model: normalizeModel("opencode", "m"),
+    effort: "unknown",
+  };
+
+  it("ignores delegation words in quotes, comments, escaped separators and heredoc bodies", () => {
+    assert.deepEqual(codex('git commit -m "note; codex exec is slow"'), []);
+    assert.deepEqual(codex("echo 'a && opencode run x'"), []);
+    assert.deepEqual(codex("printf '%s\\n' foo\\;codex exec x"), []);
+    assert.deepEqual(codex("echo ok # ; codex exec x"), []);
+    assert.deepEqual(codex("cat <<'EOF'\ncodex exec x\nEOF"), []);
+    assert.deepEqual(codex("cat <<-EOF\n\tcodex exec x\n\tEOF"), []);
+  });
+
+  it("skips environment assignments and env options before the command", () => {
+    assert.deepEqual(codex("FOO=1 codex exec -m gpt-x -s read-only p"), [
+      codexExpected,
+    ]);
+    assert.deepEqual(codex("env -u HOME codex exec -s read-only p"), [
+      { ...codexExpected, model: normalizeModel("codex-cli", undefined) },
+    ]);
+    assert.deepEqual(
+      captureBashAll(
+        "env -i FOO=1 BAR=2 delegation offload --model m --brief-file /x/b.md",
+      ),
+      [offloadExpected],
+    );
+  });
+
+  it("ignores help and version flags before -- for each launch entrance", () => {
+    for (const command of [
+      "codex exec -V",
+      "codex exec --help",
+      "opencode run -h",
+      "codex exec --version",
+      "delegation offload --help",
+      "bun /x/reviewer-codex-run.ts --help",
+    ]) {
+      assert.deepEqual(captureBashAll(command), [], command);
+    }
+    assert.deepEqual(codex("codex exec -s read-only -- --help"), [
+      codexDefault,
+    ]);
+  });
+
+  it("captures every delegation in source order across shell separators", () => {
+    const two = [codexDefault, offloadExpected];
+    const command =
+      "codex exec -s read-only a; delegation offload --model m --brief-file /x/b.md";
+    assert.deepEqual(captureBashAll(command), two);
+    assert.equal(captureBash(command), null);
+    assert.deepEqual(
+      captureBashAll(
+        "codex exec -s read-only a & delegation offload --model m --brief-file /x/b.md",
+      ),
+      two,
+    );
+    for (const source of [
+      "codex exec a || codex exec b",
+      "codex exec a | codex exec b",
+      "codex exec a\ncodex exec b",
+    ]) {
+      assert.equal(captureBashAll(source).length, 2, source);
+    }
+    assert.deepEqual(codex("codex exec -s read-only a && echo done"), [
+      codexDefault,
+    ]);
+    assert.equal(
+      captureBashAll("cat <<EOF >/x/f\na\nEOF\ncodex exec -s read-only x")
+        .length,
+      1,
+    );
+    assert.deepEqual(codex("cat <<A <<'B'\nx\nA\ncodex exec y\nB"), []);
+  });
+
+  it("handles continued lines and redirects without treating them as separators", () => {
+    assert.deepEqual(codex("codex \\\n  exec -s read-only x"), [codexDefault]);
+    assert.deepEqual(codex("codex exec -s read-only a 2>&1 | tee /x/log"), [
+      codexDefault,
+    ]);
+    assert.deepEqual(codex("codex exec -s read-only a &>/x/log"), [
+      codexDefault,
+    ]);
+    assert.deepEqual(codex("echo a#b; codex exec -s read-only x"), [
+      codexDefault,
+    ]);
+    assert.equal(captureBashAll('codex exec "abc').length, 1);
+  });
+
+  it("keeps captureBash for exactly one hit and returns null for none or many", () => {
+    assert.equal(captureBash("codex exec --help"), null);
+    assert.deepEqual(captureBash("codex exec -s read-only x"), codexDefault);
+    assert.equal(captureBash("codex exec a; codex exec b"), null);
   });
 });
 

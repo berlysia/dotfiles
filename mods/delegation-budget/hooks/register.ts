@@ -1,20 +1,29 @@
-import type { EngineInterface, Register, Timer } from "claude-code";
+import type {
+  EngineInterface,
+  Register,
+  Timer,
+  ToolCallResult,
+} from "claude-code";
 import {
+  COMMAND_MAX_BYTES,
   NOTICE_LIMIT,
   PENDING_LIMIT,
   bashReason,
+  checkStateOf,
   buildOpenStdin,
   classifyAgentResult,
   durationArg,
   isAgentId,
   isBashCandidate,
   isTrackedAgent,
-  parseOpenStdout,
+  parseOpenStdoutAll,
   pushBounded,
   readCloseReason,
   reminderLine,
   type CloseReason,
+  type ToolCheckState,
   type Tracked,
+  utf8Length,
 } from "./track";
 
 // A delegation must not wait on its own bookkeeping. Also passed to the child
@@ -29,6 +38,17 @@ const NOTICES = { plugin: "delegation-budget", key: "notices" } as const;
 // this module, so every helper that uses it lives here and takes `$`.
 
 type Exit = { exitCode: number; stdout: string };
+type OpenResult =
+  | { kind: "ignored" }
+  | { kind: "failed" }
+  | { kind: "tracked"; rows: Tracked[] };
+
+const OPEN_FAILURE_NOTICE =
+  "[delegation] 台帳に記録できなかった。pending を確認してください";
+const UNKNOWN_CHECK_NOTICE =
+  "[delegation] 拒否された呼び出しなら delegation amend <id> --exclude denied で外してください";
+const LARGE_COMMAND_DENY =
+  "委譲を含む Bash は 256KB 以内にしてください。依頼の本文はファイルに書いて渡してください。";
 
 /** Runs `delegation`, or null on a rejection or a timeout. */
 async function runDelegation(
@@ -65,15 +85,18 @@ async function nowOrNull($: EngineInterface): Promise<number | null> {
 async function openDelegation(
   $: EngineInterface,
   e: Parameters<typeof buildOpenStdin>[0],
-): Promise<Tracked | null> {
+): Promise<OpenResult> {
   try {
     const sessionId = await $.session.id();
     const out = await runDelegation($, ["open"], buildOpenStdin(e, sessionId));
+    if (out === null) return { kind: "failed" };
     // Exit 1 is the CLI saying "not a target"; no warning for it.
-    if (out === null || out.exitCode !== 0) return null;
-    return parseOpenStdout(out.stdout);
+    if (out.exitCode === 1) return { kind: "ignored" };
+    if (out.exitCode !== 0) return { kind: "failed" };
+    const rows = parseOpenStdoutAll(out.stdout);
+    return rows === null ? { kind: "failed" } : { kind: "tracked", rows };
   } catch {
-    return null;
+    return { kind: "failed" };
   }
 }
 
@@ -90,6 +113,149 @@ async function closeDelegation(
     ...(reason === undefined ? [] : ["--reason", reason]),
     ...(durationMs === undefined ? [] : ["--duration-ms", durationMs]),
   ]);
+}
+
+async function discardDelegation(
+  $: EngineInterface,
+  toolUseId: string,
+): Promise<boolean> {
+  const out = await runDelegation($, ["discard", "--tool-use-id", toolUseId]);
+  return out !== null && out.exitCode === 0;
+}
+
+function discardFailureNotice(rows: readonly Tracked[]): string {
+  if (rows.length === 0) {
+    return "[delegation] pending を消せませんでした。delegation の pending 一覧から対象を確認してください";
+  }
+  return `[delegation] pending を消せませんでした。${rows
+    .map((row) => `delegation lapse ${row.id}`)
+    .join(" または ")} を実行してください`;
+}
+
+function withNotices(
+  result: ToolCallResult,
+  lines: readonly string[],
+): ToolCallResult {
+  if (lines.length === 0) return result;
+  if (result.deny !== undefined) {
+    return { ...result, deny: `${result.deny}\n${lines.join("\n")}` };
+  }
+  return { ...result, context: [...(result.context ?? []), ...lines] };
+}
+
+async function closeTrackedRows(
+  $: EngineInterface,
+  rows: readonly Tracked[],
+  reason: CloseReason,
+  durationMs: string | undefined,
+): Promise<void> {
+  for (const row of rows) {
+    await closeDelegation($, [row.id], reason, durationMs);
+  }
+}
+
+async function completeToolCall(
+  $: EngineInterface,
+  opened: Promise<OpenResult>,
+  toolUseId: string,
+  checkState: ToolCheckState,
+  isAgent: boolean,
+  isBashBackground: boolean,
+  result: ToolCallResult,
+  startedAt: number | null,
+): Promise<ToolCallResult> {
+  const openResult = await opened;
+  if (openResult.kind === "ignored") return result;
+
+  if (openResult.kind === "failed") {
+    const notices = [OPEN_FAILURE_NOTICE];
+    if (checkState === "not-fired" || checkState === "deny") {
+      if (!(await discardDelegation($, toolUseId))) {
+        notices.push(discardFailureNotice([]));
+      }
+    } else if (checkState === "unknown") {
+      notices.push(UNKNOWN_CHECK_NOTICE);
+    }
+    return withNotices(result, notices);
+  }
+
+  const rows = openResult.rows;
+  if (checkState === "not-fired" || checkState === "deny") {
+    if (!(await discardDelegation($, toolUseId))) {
+      return withNotices(result, [discardFailureNotice(rows)]);
+    }
+    return result;
+  }
+
+  const unknownNotice = checkState === "unknown" ? [UNKNOWN_CHECK_NOTICE] : [];
+  if (isBashBackground) {
+    // Its end cannot be tied back to this call; the pending lapses.
+    return withNotices(result, unknownNotice);
+  }
+
+  const launch = isAgent ? classifyAgentResult(result.result) : null;
+  if (launch?.kind === "background") {
+    const tracked = rows[0];
+    if (
+      tracked !== undefined &&
+      startedAt !== null &&
+      (await bindDelegation($, tracked, launch.agentId))
+    ) {
+      await addPending($, tracked, launch.agentId, startedAt);
+    }
+    return withNotices(result, unknownNotice);
+  }
+  if (launch?.kind === "unknown") return withNotices(result, unknownNotice);
+
+  const endedAt = await nowOrNull($);
+  const durationMs =
+    startedAt === null || endedAt === null
+      ? undefined
+      : durationArg(startedAt, endedAt);
+  const reason =
+    result.deny !== undefined
+      ? "aborted"
+      : isAgent
+        ? "answer"
+        : bashReason(result.isError);
+  await closeTrackedRows($, rows, reason, durationMs);
+  return withNotices(result, [...rows.map(reminderLine), ...unknownNotice]);
+}
+
+async function interruptToolCall(
+  $: EngineInterface,
+  opened: Promise<OpenResult>,
+  toolUseId: string,
+  checkState: ToolCheckState,
+  startedAt: number | null,
+): Promise<void> {
+  const openResult = await opened;
+  if (openResult.kind === "ignored") return;
+  if (openResult.kind === "failed") {
+    await addNotice($, OPEN_FAILURE_NOTICE);
+    if (checkState === "not-fired" || checkState === "deny") {
+      if (!(await discardDelegation($, toolUseId))) {
+        await addNotice($, discardFailureNotice([]));
+      }
+    } else if (checkState === "unknown") {
+      await addNotice($, UNKNOWN_CHECK_NOTICE);
+    }
+    return;
+  }
+  if (checkState === "not-fired" || checkState === "deny") {
+    if (!(await discardDelegation($, toolUseId))) {
+      await addNotice($, discardFailureNotice(openResult.rows));
+    }
+    return;
+  }
+  const endedAt = await nowOrNull($);
+  const durationMs =
+    startedAt === null || endedAt === null
+      ? undefined
+      : durationArg(startedAt, endedAt);
+  await closeTrackedRows($, openResult.rows, "error", durationMs);
+  for (const row of openResult.rows) await addNotice($, reminderLine(row));
+  if (checkState === "unknown") await addNotice($, UNKNOWN_CHECK_NOTICE);
 }
 
 async function bindDelegation(
@@ -186,61 +352,80 @@ async function finishBackground(
 }
 
 export const register: Register = (on) => {
+  const inFlightChecks = new Map<string, ToolCheckState>();
+
+  on("tool.check", { tool: ["Agent", "Bash"] }, async ($, e, next) => {
+    const toolUseId = e.tool_use_id;
+    if (typeof toolUseId !== "string" || !inFlightChecks.has(toolUseId)) {
+      return next(e);
+    }
+    inFlightChecks.set(toolUseId, "unknown");
+    try {
+      const result = await next(e);
+      inFlightChecks.set(toolUseId, checkStateOf(result));
+      return result;
+    } catch (error) {
+      inFlightChecks.set(toolUseId, "unknown");
+      throw error;
+    }
+  });
+
   on("tool.call", { tool: ["Agent", "Bash"] }, async ($, e, next) => {
     const isAgent = e.tool === "Agent";
-    const isCandidate = isAgent
-      ? isTrackedAgent(e)
-      : isBashCandidate((e as { command?: unknown }).command);
+    const command = (e as { command?: unknown }).command;
+    const isCandidate = isAgent ? isTrackedAgent(e) : isBashCandidate(command);
     if (!isCandidate) return next(e);
+    const toolUseId = e.tool_use_id;
+    if (typeof toolUseId !== "string") return next(e);
 
-    // Started with the call so its latency overlaps the delegation's own.
+    if (
+      !isAgent &&
+      typeof command === "string" &&
+      utf8Length(command) > COMMAND_MAX_BYTES &&
+      isBashCandidate(command)
+    ) {
+      return { deny: LARGE_COMMAND_DENY };
+    }
+
+    inFlightChecks.set(toolUseId, "not-fired");
     const opened = openDelegation($, e as never);
     const startedAt = await nowOrNull($);
-
-    // Outside any try: a failure of the delegation itself must propagate.
-    const result = await next(e);
-    if (result.deny !== undefined) return result;
-
     try {
-      const tracked = await opened;
-      if (tracked === null) return result;
-
-      if (
-        !isAgent &&
-        (e as { run_in_background?: unknown }).run_in_background === true
-      ) {
-        // Its end cannot be tied back to this call; the pending lapses.
-        return result;
-      }
-
-      const launch = isAgent ? classifyAgentResult(result.result) : null;
-      if (launch?.kind === "background") {
-        if (
-          startedAt !== null &&
-          (await bindDelegation($, tracked, launch.agentId))
-        ) {
-          await addPending($, tracked, launch.agentId, startedAt);
+      let result: ToolCallResult;
+      try {
+        result = await next(e);
+      } catch (error) {
+        const checkState = inFlightChecks.get(toolUseId) ?? "unknown";
+        try {
+          await interruptToolCall($, opened, toolUseId, checkState, startedAt);
+        } catch (cleanupError) {
+          console.error(
+            "delegation-budget: interrupted call cleanup failed",
+            cleanupError,
+          );
         }
+        throw error;
+      }
+
+      const checkState = inFlightChecks.get(toolUseId) ?? "unknown";
+      try {
+        return await completeToolCall(
+          $,
+          opened,
+          toolUseId,
+          checkState,
+          isAgent,
+          !isAgent &&
+            (e as { run_in_background?: unknown }).run_in_background === true,
+          result,
+          startedAt,
+        );
+      } catch (error) {
+        console.error("delegation-budget: call bookkeeping failed", error);
         return result;
       }
-      if (launch?.kind === "unknown") return result;
-
-      const endedAt = await nowOrNull($);
-      await closeDelegation(
-        $,
-        [tracked.id],
-        isAgent ? "answer" : bashReason(result.isError),
-        startedAt === null || endedAt === null
-          ? undefined
-          : durationArg(startedAt, endedAt),
-      );
-      return {
-        ...result,
-        context: [...(result.context ?? []), reminderLine(tracked)],
-      };
-    } catch {
-      // This mod's failure must not fail the delegation.
-      return result;
+    } finally {
+      inFlightChecks.delete(toolUseId);
     }
   });
 

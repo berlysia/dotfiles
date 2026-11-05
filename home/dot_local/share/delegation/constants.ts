@@ -50,7 +50,7 @@ export const AUTO_REWRITE_STABLE_DAYS = 30;
 
 export const LEDGER_LARGE_BYTES = 5 * 1024 * 1024;
 export const ROW_MAX_BYTES = 4096;
-export const STDIN_MAX_BYTES = 16 * 1024;
+export const STDIN_MAX_BYTES = 2 * 1024 * 1024;
 export const NOTE_MAX_BYTES = 1000;
 export const NOTE_MAX_CHARS = 500;
 export const NOTE_DISPLAY_CHARS = 80;

@@ -5,9 +5,9 @@ export const CODEX_AGENT = "codex:codex-rescue";
 export const PENDING_LIMIT = 50;
 export const NOTICE_LIMIT = 5;
 
-const OPEN_STDOUT_MAX_BYTES = 200;
-const COMMAND_MAX_BYTES = 8192;
-const BASH_HEADS = new Set(["opencode", "codex", "bun"]);
+const OPEN_STDOUT_MAX_BYTES = 3200;
+export const COMMAND_MAX_BYTES = 256 * 1024;
+const BASH_HEADS = new Set(["opencode", "codex", "bun", "delegation"]);
 const HARNESSES = new Set([
   "claude-code-agent",
   "codex-cli",
@@ -33,7 +33,7 @@ export type Tracked = {
 
 export type CloseReason = "answer" | "aborted" | "refusal" | "error";
 
-function utf8Length(text: string): number {
+export function utf8Length(text: string): number {
   let bytes = 0;
   for (const ch of text) {
     const cp = ch.codePointAt(0) as number;
@@ -79,16 +79,13 @@ export function isTrackedAgent(input: {
  */
 export function isBashCandidate(command: unknown): boolean {
   if (typeof command !== "string") return false;
-  return command.split(/&&|\|\||[;|\n]/).some((segment) => {
-    const [head, second] = segment.trim().split(/\s+/);
-    if (head === undefined) return false;
-    // `delegation offload` by the basename of the command word; the exact
-    // match on BASH_HEADS stays as it was.
-    if (second === "offload" && head.split("/").pop() === "delegation") {
-      return true;
-    }
-    return BASH_HEADS.has(head);
-  });
+  const words = command
+    .replace(/\\\r?\n/g, "")
+    .replace(/[\\"']/g, "")
+    .replace(/&>|>&/g, " ")
+    .split(/&&|\|\||[;|&\n\s]+/)
+    .filter((word) => word !== "");
+  return words.some((word) => BASH_HEADS.has(word.split("/").pop() ?? ""));
 }
 
 type OpenSource = {
@@ -100,7 +97,7 @@ type OpenSource = {
   command?: unknown;
 };
 
-/** prompt and description are never forwarded; command is cut to 8 KB. */
+/** prompt and description are never forwarded; command is cut to 256 KB. */
 export function buildOpenStdin(e: OpenSource, sessionId: string): string {
   return JSON.stringify({
     v: 1,
@@ -122,9 +119,7 @@ export function buildOpenStdin(e: OpenSource, sessionId: string): string {
  * output is not that line. A word that fails its check becomes `?`; a broken
  * id drops the whole thing. Nothing but validated words reaches the context.
  */
-export function parseOpenStdout(stdout: string): Tracked | null {
-  if (utf8Length(stdout) > OPEN_STDOUT_MAX_BYTES) return null;
-  const line = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
+function parseOpenLine(line: string): Tracked | null {
   if (/[\r\n]/.test(line)) return null;
   const words = line.split(/[ \t]+/);
   if (words.length !== 4) return null;
@@ -147,6 +142,34 @@ export function parseOpenStdout(stdout: string): Tracked | null {
         : "?",
     effort: EFFORTS.has(effort) ? effort : "?",
   };
+}
+
+/** Every open row, or null when the whole output is not a valid batch. */
+export function parseOpenStdoutAll(stdout: string): Tracked[] | null {
+  if (utf8Length(stdout) > OPEN_STDOUT_MAX_BYTES) return null;
+  const lines = stdout.endsWith("\n")
+    ? stdout.slice(0, -1).split("\n")
+    : stdout.split("\n");
+  if (
+    lines.length === 0 ||
+    lines.length > 16 ||
+    lines.some((line) => line === "")
+  ) {
+    return null;
+  }
+  const rows: Tracked[] = [];
+  for (const line of lines) {
+    const row = parseOpenLine(line);
+    if (row === null) return null;
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** A single open row, kept for callers that only support one delegation. */
+export function parseOpenStdout(stdout: string): Tracked | null {
+  const rows = parseOpenStdoutAll(stdout);
+  return rows?.length === 1 ? (rows[0] ?? null) : null;
 }
 
 export function reminderLine(t: Tracked): string {
@@ -202,4 +225,15 @@ export function pushBounded<T>(
 export function durationArg(startedAt: number, now: number): string {
   const diff = Math.round(now - startedAt);
   return String(Number.isFinite(diff) && diff > 0 ? diff : 0);
+}
+
+export type ToolCheckState = "not-fired" | "unknown" | "allow" | "ask" | "deny";
+
+/** The verdict word of a `tool.check` result; anything unreadable is unknown. */
+export function checkStateOf(result: unknown): ToolCheckState {
+  if (typeof result !== "object" || result === null) return "unknown";
+  const decision = (result as { decision?: unknown }).decision;
+  return decision === "allow" || decision === "ask" || decision === "deny"
+    ? decision
+    : "unknown";
 }
