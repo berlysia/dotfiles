@@ -105,6 +105,13 @@ ask の理由文は hook ごとに並べ方が違っていた。固定のメッ�
 - **残す報告**: `~/.claude/logs/auto-mode-experiment/` の `report-*.md` と `summary.json` は消さない。auto mode の棚卸し（戻せない操作が今の hook と許可規則で止まるか、auto mode が誤って止めた呼び出しをどの層が止めたか）の元データにする。広い `.chezmoiremove` の行で消されないよう、`tests/lib/chezmoiremove-coverage.mjs` の `KEEP` に入れた。消す手順は [残件](../plans/deny-node-modules-no-ask-followups.md) の「片付け」にある。
 - **却下した案**: 報告スクリプトと replay のテストを残すと、知らせと再生成の契機がなくなった後も replay のテストを保守する。報告スクリプトを lib から切り離して残すには改修が要る。どちらも採らない。
 
+### 棚卸しを終えて報告を消す（2026-11-05）
+
+上の追記で残した報告を元に棚卸しをして、報告 4 本と `summary.json` を消した。`KEEP` の 2 行も消した。
+
+- **(A) 戻せない操作**: 次の 4 つを止める許可規則と hook は無く、分類器だけが判定する。force push、既定ブランチへの push、remote のブランチ削除、`git branch -D` である。`git worktree remove --force` は `Bash(git worktree *)` の allow に当たり、確認なしで通る。これらを塞ぐ変更は別の計画で扱う。
+- **(B) 誤って止めた 10 件**: 8 件は、hook が入力の JSON を読めずに異常終了したものである（`JSON Parse error: Unexpected EOF`）。この失敗は 2026-10-15 と 10-21 に集中し、その後は記録が無い。2 件は分類器の一時的な失敗（判定結果なし）である。
+
 ### deny して別の方法に誘導する候補は足さない（2026-10-10）
 
 ask をやめて判定なしにした綴りのうち、deny して別の方法を示す候補が 3 つあった。評価して、どれも足さないと決めた。
