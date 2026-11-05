@@ -1,0 +1,18 @@
+{
+  "agentLifetimeMinutes": 450,
+  "companyOrgs": [
+    "dwango",
+    "dwango-js",
+    "dwango-education",
+    "dwango-zane",
+    "dw-edu",
+    "dw-zenid",
+    "dw-berlysia",
+    "progedu",
+    "tskaigi"
+  ],
+  "onePassword": {
+    "orgOauthRef": ""
+  },
+  "promptOnShellStart": false
+}

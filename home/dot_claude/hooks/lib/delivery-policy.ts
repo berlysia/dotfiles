@@ -874,6 +874,22 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/.chezmoitemplates/",
   "home/.chezmoiexternal*",
   "mods/",
+  // gh credentials: what picks, holds and unlocks the tokens, and the cap on
+  // how long an agent stays unlocked. The revoke tool is listed before its
+  // source exists, so it is never unguarded.
+  "home/dot_local/share/gh-auth/",
+  "home/dot_config/ghtkn/",
+  "home/dot_config/gh-auth/",
+  "home/dot_config/systemd/user/ghtkn-agent.service.tmpl",
+  "home/dot_config/systemd/user/ghtkn-agent.service.d/",
+  "home/dot_config/systemd/user/gh-org-agent.service.tmpl",
+  "home/dot_config/systemd/user/gh-org-agent.service.d/",
+  "home/dot_local/bin/executable_ghtkn-unlock",
+  "home/dot_local/bin/executable_gh-unlock-org",
+  "home/dot_local/bin/executable_gh-auth-login-org",
+  "home/dot_local/bin/executable_gh-auth-revoke-old",
+  "home/dot_shell_common/gh_auth_unlock.sh",
+  "home/dot_config/mise/conf.d/gh-auth.toml",
   // Imported (transitively) by the guard, the recorder or the CLI.
   "home/dot_claude/hooks/lib/ask-user-question-input.ts",
   "home/dot_claude/hooks/lib/bash-parser.ts",
@@ -944,6 +960,19 @@ export const GUARDED_HOME_PATHS: readonly string[] = [
   "node_modules/",
   ".claude/package.json",
   ".claude/tsconfig.json",
+  // gh credentials (the deployed side of the gh-auth entries in PROTECTED_PATHS).
+  ".local/share/gh-auth/",
+  ".config/ghtkn/",
+  ".config/gh-auth/",
+  ".config/systemd/user/ghtkn-agent.service",
+  ".config/systemd/user/ghtkn-agent.service.d/",
+  ".config/systemd/user/gh-org-agent.service",
+  ".config/systemd/user/gh-org-agent.service.d/",
+  ".local/bin/ghtkn-unlock",
+  ".local/bin/gh-unlock-org",
+  ".local/bin/gh-auth-login-org",
+  ".local/bin/gh-auth-revoke-old",
+  ".shell_common/gh_auth_unlock.sh",
 ];
 
 // Edit(...) alone covers Write: Claude Code never consults Write(...) rules
