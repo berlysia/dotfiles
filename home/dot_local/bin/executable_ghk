@@ -129,9 +129,16 @@ lock_mine() {
         echo "ghk lock mine: already closed"
         return 0
     fi
-    flock -w 5 -E "$BUSY" "$lock_dir/ghtkn-unlock.lock" ghtkn agent lock >/dev/null
-    local rc=$?
+    # ghtkn's own log line tells the user to run `ghtkn agent unlock`; ghk is
+    # the command to type, so its output is kept back unless the lock failed.
+    local out rc
+    out=$(flock -w 5 -E "$BUSY" "$lock_dir/ghtkn-unlock.lock" ghtkn agent lock 2>&1 >/dev/null)
+    rc=$?
     [ "$rc" -eq "$BUSY" ] && { echo "ghk lock mine: an unlock is in progress" >&2; return 9; }
+    if [ "$rc" -ne 0 ]; then
+        reason=$(printf '%s' "$out" | sed -n 's/.*error="\([^"]*\)".*/\1/p' | head -n 1)
+        echo "ghk lock mine: ghtkn could not lock the agent: ${reason:-exit $rc}" >&2
+    fi
     return "$rc"
 }
 

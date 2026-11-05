@@ -51,6 +51,8 @@ case "$1" in
     exit "$rc" ;;
   agent)
     echo "ghtkn agent $2" >> "$s/log"
+    # Like ghtkn 0.4.3, which logs a hint to run its own unlock command.
+    echo 'INF ghtkn agent locked; run \`ghtkn agent unlock\` to use it again' >&2
     exit "\${FAKE_LOCK_EXIT:-0}" ;;
   *) exit 64 ;;
 esac
@@ -492,6 +494,8 @@ describe("ghk lock", { concurrency: true }, () => {
       });
       assert.equal(r.status, 0, r.out);
       assert.equal(lastLine(r.out), "ghk: mine ok; org ok");
+      // ghk is the command to type; ghtkn's own hint stays hidden.
+      assert.ok(!r.out.includes("ghtkn agent unlock"), r.out);
     },
   );
 
@@ -602,7 +606,10 @@ describe("ghk status", { concurrency: true }, () => {
     await startOrgAgent(ctx, true);
     const lines = await status(ctx);
     assert.equal(lines[0], "mine (ghtkn): unlocked");
-    assert.match(lines[1], /^org: open until \d{4}-\d\d-\d\dT/);
+    assert.match(
+      lines[1],
+      /^org: open \(token valid until \d{4}-\d\d-\d\d \d\d:\d\d\)$/,
+    );
     assert.equal(lines[2], "refresh-pending: none");
   });
 
