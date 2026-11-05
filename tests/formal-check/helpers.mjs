@@ -37,11 +37,13 @@ export function removeTempDirs() {
   }
 }
 
-// The repository root marker is an empty `.git` directory: the harness only
-// checks for existence, and the test suite forbids starting a git binary.
+// The repository root marker is a `.git` directory holding HEAD, the smallest
+// shape the harness accepts. It is not a working repository: the test suite
+// forbids starting a git binary.
 export function makeRepo() {
   const root = makeTempDir("repo");
   mkdirSync(join(root, ".git"));
+  writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
   return root;
 }
 

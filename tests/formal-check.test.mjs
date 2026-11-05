@@ -583,6 +583,56 @@ test("repository root discovery", () => {
   assert.equal(viaFile.repoRoot, wt);
 });
 
+// Codex's workspace-write sandbox mounts over a missing `.git` under each
+// writable root and leaves an empty directory as the mount target, so an
+// empty `.git` (or one without HEAD) is not a repository marker.
+test("repository root discovery skips a `.git` directory without HEAD", () => {
+  const empty = makeTempDir("empty-marker");
+  mkdirSync(join(empty, ".git"));
+  writeFiles(empty, { "formal/m.mjs": MODEL, "formal/b.mjs": MODEL });
+  const onlyEmpty = loadManifest(
+    writeManifest(join(empty, "formal"), baseManifest()),
+  );
+  assert.deepEqual(codesOf(onlyEmpty), ["no-repo-root"]);
+
+  const configOnly = makeTempDir("config-marker");
+  writeFiles(configOnly, {
+    ".git/config": "[core]\n",
+    "formal/m.mjs": MODEL,
+    "formal/b.mjs": MODEL,
+  });
+  const withoutHead = loadManifest(
+    writeManifest(join(configOnly, "formal"), baseManifest()),
+  );
+  assert.deepEqual(codesOf(withoutHead), ["no-repo-root"]);
+
+  // A real repository below an empty marker is still found.
+  const outer = makeTempDir("outer-empty");
+  mkdirSync(join(outer, ".git"));
+  const inner = join(outer, "r");
+  writeFiles(inner, {
+    ".git/HEAD": "ref: refs/heads/main\n",
+    "formal/m.mjs": MODEL,
+    "formal/b.mjs": MODEL,
+  });
+  const below = loadManifest(
+    writeManifest(join(inner, "formal"), baseManifest()),
+  );
+  assert.deepEqual(codesOf(below), []);
+  assert.equal(below.repoRoot, inner);
+
+  // An empty marker between the manifest and a real repository is skipped.
+  const repo = makeRepo();
+  const nested = join(repo, "a");
+  mkdirSync(join(nested, ".git"), { recursive: true });
+  writeFiles(nested, { "formal/m.mjs": MODEL, "formal/b.mjs": MODEL });
+  const above = loadManifest(
+    writeManifest(join(nested, "formal"), baseManifest()),
+  );
+  assert.deepEqual(codesOf(above), []);
+  assert.equal(above.repoRoot, repo);
+});
+
 test("a symlinked formal.json resolves the manifest dir by realpath", () => {
   const root = makeRepo();
   writeFiles(root, { "real/m.mjs": MODEL, "real/b.mjs": MODEL });
