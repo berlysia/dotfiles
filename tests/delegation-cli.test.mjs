@@ -807,7 +807,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
     }
   });
 
-  it("open: v and size limits", async () => {
+  it("open: validates input and accepts JSON larger than 16 KB", async () => {
     const sb = sandbox();
     try {
       assert.equal(
@@ -816,7 +816,7 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
             input: JSON.stringify({ ...agent(), v: 2 }),
           })
         ).status,
-        1,
+        2,
       );
       assert.equal(
         (
@@ -828,14 +828,14 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
             }),
           })
         ).status,
-        1,
+        0,
       );
-      assert.equal((await sb.run(["open"], { input: "not json" })).status, 1);
+      assert.equal((await sb.run(["open"], { input: "not json" })).status, 2);
       assert.equal(
         (await sb.open(agent({ tool_use_id: "t".repeat(129) }))).status,
-        1,
+        2,
       );
-      assert.equal((await sb.open(agent({ sessionId: "../x" }))).status, 1);
+      assert.equal((await sb.open(agent({ sessionId: "../x" }))).status, 2);
     } finally {
       sb.done();
     }
@@ -847,6 +847,270 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
       const a = await sb.open(agent());
       const b = await sb.open(agent());
       assert.equal(a.stdout, b.stdout);
+      assert.equal(listPending(sb.store()).length, 1);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open: captures every command for one tool_use_id and reuses them in launch order", async () => {
+    const sb = sandbox();
+    try {
+      const payload = {
+        tool: "Bash",
+        tool_use_id: "multi",
+        sessionId: "s1",
+        command:
+          "codex exec -s read-only a; delegation offload --model m --brief-file /x/b.md",
+      };
+      const first = await sb.open(payload);
+      assert.equal(first.status, 0, first.stderr);
+      const lines = first.stdout.trim().split("\n");
+      assert.equal(lines.length, 2);
+      assert.match(lines[0], /^d-[0-9a-f]{12} codex-cli /);
+      assert.match(lines[1], /^d-[0-9a-f]{12} opencode /);
+      const pending = listPending(sb.store()).filter(
+        (p) => p.toolUseId === "multi",
+      );
+      assert.equal(pending.length, 2);
+      assert.deepEqual(pending.map((p) => p.launchIndex).sort(), [0, 1]);
+
+      const second = await sb.open(payload);
+      assert.equal(second.status, 0, second.stderr);
+      assert.equal(second.stdout, first.stdout);
+      assert.equal(
+        listPending(sb.store()).filter((p) => p.toolUseId === "multi").length,
+        2,
+      );
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open: refuses more than 16 delegations without creating pending rows", async () => {
+    const sb = sandbox();
+    try {
+      const before = listPending(sb.store()).length;
+      const r = await sb.open({
+        tool: "Bash",
+        tool_use_id: "too-many",
+        sessionId: "s1",
+        command: Array.from({ length: 17 }, () => "codex exec x").join("; "),
+      });
+      assert.equal(r.status, 2, r.stderr);
+      assert.equal(listPending(sb.store()).length, before);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("discard: removes all open pendings for a tool_use_id without ledger rows", async () => {
+    const sb = sandbox();
+    try {
+      const opened = await sb.open({
+        tool: "Bash",
+        tool_use_id: "discard-many",
+        sessionId: "s1",
+        command: "codex exec x; codex exec y",
+      });
+      assert.equal(opened.status, 0, opened.stderr);
+      const beforeRows = readLedger(sb.store()).rows.length;
+      const discarded = await sb.run([
+        "discard",
+        "--tool-use-id",
+        "discard-many",
+      ]);
+      assert.equal(discarded.status, 0, discarded.stderr);
+      assert.equal(
+        listPending(sb.store()).some((p) => p.toolUseId === "discard-many"),
+        false,
+      );
+      assert.equal(readLedger(sb.store()).rows.length, beforeRows);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("discard: removes one pending by tool_use_id", async () => {
+    const sb = sandbox();
+    try {
+      const opened = await sb.open(agent({ tool_use_id: "discard-one" }));
+      assert.equal(opened.status, 0, opened.stderr);
+      const r = await sb.run(["discard", "--tool-use-id", "discard-one"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(listPending(sb.store()).length, 0);
+      assert.equal(readLedger(sb.store()).rows.length, 0);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("discard: refuses missing, invalid, closed and bound pendings", async () => {
+    const sb = sandbox();
+    try {
+      assert.equal(
+        (await sb.run(["discard", "--tool-use-id", "missing"])).status,
+        1,
+      );
+      assert.equal(
+        (await sb.run(["discard", "--tool-use-id", "../x"])).status,
+        1,
+      );
+
+      const closed = await sb.open(agent({ tool_use_id: "closed" }));
+      const closedId = idOf(closed);
+      await sb.run(["close", closedId, "--reason", "answer"]);
+      const closedDiscard = await sb.run([
+        "discard",
+        "--tool-use-id",
+        "closed",
+      ]);
+      assert.equal(closedDiscard.status, 1);
+      assert.equal(
+        readPending(sb.store(), closedId).closedAt,
+        "2026-10-29T00:00:00.000Z",
+      );
+
+      const bound = await sb.open(agent({ tool_use_id: "bound" }));
+      const boundId = idOf(bound);
+      await sb.run(["bind", boundId, "--agent-id", "agent-1"]);
+      const boundDiscard = await sb.run(["discard", "--tool-use-id", "bound"]);
+      assert.equal(boundDiscard.status, 1);
+      assert.equal(readPending(sb.store(), boundId).agentId, "agent-1");
+      assert.equal(readLedger(sb.store()).rows.length, 0);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open: reads a 200 KB command in full", async () => {
+    const sb = sandbox();
+    try {
+      const prefix = "echo ";
+      const suffix = "; codex exec x";
+      const command =
+        prefix + "x".repeat(200_000 - prefix.length - suffix.length) + suffix;
+      const r = await sb.open({
+        tool: "Bash",
+        tool_use_id: "large",
+        sessionId: "s1",
+        command,
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(listPending(sb.store()).length, 1);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open: accepts JSON-expanded commands above 16 KB", async () => {
+    const sb = sandbox();
+    try {
+      const command = `${'"\n'.repeat(125_000)}codex exec x`;
+      const r = await sb.open({
+        tool: "Bash",
+        tool_use_id: "escaped",
+        sessionId: "s1",
+        command,
+      });
+      assert.ok(r.status === 0 || r.status === 1, r.stderr);
+      assert.notEqual(r.status, 2, r.stderr);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open: malformed, incomplete and over-limit input exits 2", async () => {
+    const sb = sandbox();
+    try {
+      const before = listPending(sb.store()).length;
+      assert.equal((await sb.run(["open"], { input: "not json" })).status, 2);
+      assert.equal(
+        (
+          await sb.run(["open"], {
+            input: JSON.stringify({
+              v: 1,
+              tool: "Bash",
+              sessionId: "s1",
+              command: "codex exec x",
+            }),
+          })
+        ).status,
+        2,
+      );
+      assert.equal(
+        (await sb.run(["open"], { input: "x".repeat(2 * 1024 * 1024 + 1) }))
+          .status,
+        2,
+      );
+      assert.equal(listPending(sb.store()).length, before);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open: frees enough capacity for all launches before creating them", async () => {
+    const sb = sandbox();
+    try {
+      const store = sb.store();
+      for (let i = 0; i < 199; i++) {
+        createPending(store, {
+          v: 1,
+          id: `d-${i.toString(16).padStart(12, "0")}`,
+          openedAt: new Date(Date.UTC(2026, 9, 28, 0, 0, i)).toISOString(),
+          sessionId: "s1",
+          toolUseId: `seed-${i}`,
+          harness: "claude-code-agent",
+          invocation: [],
+          model: "sonnet",
+          effort: "high",
+          agentId: null,
+          closedAt: null,
+          endReason: null,
+          durationMs: null,
+        });
+      }
+      const r = await sb.open({
+        tool: "Bash",
+        tool_use_id: "capacity",
+        sessionId: "s1",
+        command: "codex exec a; codex exec b; codex exec c",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(listPending(store).length, 200);
+      assert.equal(foldLedger(readLedger(store).rows).lapses.length, 2);
+      assert.equal(
+        listPending(store).filter((p) => p.toolUseId === "capacity").length,
+        3,
+      );
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open: old pending files without launchIndex can be reused", async () => {
+    const sb = sandbox();
+    try {
+      const payload = {
+        tool: "Bash",
+        tool_use_id: "legacy",
+        sessionId: "s1",
+        command: "codex exec x",
+      };
+      const first = await sb.open(payload);
+      const id = idOf(first);
+      const path = join(
+        sb.env.XDG_DATA_HOME,
+        "delegation-ledger",
+        "pending",
+        `${id}.json`,
+      );
+      const raw = JSON.parse(readFileSync(path, "utf8"));
+      delete raw.launchIndex;
+      writeFileSync(path, `${JSON.stringify(raw)}\n`);
+      const again = await sb.open(payload);
+      assert.equal(again.status, 0, again.stderr);
+      assert.equal(again.stdout, first.stdout);
       assert.equal(listPending(sb.store()).length, 1);
     } finally {
       sb.done();
@@ -1479,7 +1743,8 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
         join(sb.env.XDG_DATA_HOME, "delegation-ledger"),
         "dir",
       );
-      assert.equal((await sb.open(agent())).status, 1);
+      // An open that fails inside the store exits 2; 1 means "not a delegation".
+      assert.equal((await sb.open(agent())).status, 2);
       assert.equal(existsSync(join(target, "pending")), false);
     } finally {
       sb.done();

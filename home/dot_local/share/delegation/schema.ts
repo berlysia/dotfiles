@@ -118,6 +118,7 @@ export type Pending = {
   closedAt: string | null;
   endReason: EndReason | null;
   durationMs: number | null;
+  launchIndex?: number;
 };
 
 export type SkipReason = "version" | "type" | "broken";

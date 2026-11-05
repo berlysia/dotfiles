@@ -37,30 +37,186 @@ const AGENT_DEF_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const AGENT_DEF_MODELS = ["sonnet", "opus", "haiku", "fable"] as const;
 const AGENT_DEF_MAX_BYTES = 64 * 1024;
 
-/** Shell-ish word splitting; quoting is honoured, nothing is expanded. */
-function tokenize(segment: string): string[] {
-  const tokens: string[] = [];
-  let cur = "";
+type HereDoc = { delimiter: string; stripTabs: boolean };
+
+/** Splits shell command heads without interpreting expansions or substitutions. */
+function splitBashSegments(command: string): string[][] {
+  const segments: string[][] = [];
+  let tokens: string[] = [];
+  let current = "";
   let started = false;
   let quote: '"' | "'" | null = null;
-  for (const ch of segment) {
-    if (quote !== null) {
-      if (ch === quote) quote = null;
-      else cur += ch;
-    } else if (ch === '"' || ch === "'") {
+  let expectedHereDoc: boolean | null = null;
+  let hereDocs: HereDoc[] = [];
+
+  const pushWord = () => {
+    if (!started) return;
+    tokens.push(current);
+    if (expectedHereDoc !== null) {
+      hereDocs.push({ delimiter: current, stripTabs: expectedHereDoc });
+      expectedHereDoc = null;
+    }
+    current = "";
+    started = false;
+  };
+  const pushSegment = () => {
+    pushWord();
+    if (tokens.length > 0) segments.push(tokens);
+    tokens = [];
+  };
+  const skipHereDocBodies = (from: number): number => {
+    let offset = from;
+    for (const hereDoc of hereDocs) {
+      let found = false;
+      while (offset <= command.length) {
+        const newline = command.indexOf("\n", offset);
+        const end = newline === -1 ? command.length : newline;
+        const line = command.slice(offset, end);
+        const candidate = hereDoc.stripTabs ? line.replace(/^\t+/, "") : line;
+        offset = newline === -1 ? command.length : newline + 1;
+        if (candidate === hereDoc.delimiter) {
+          found = true;
+          break;
+        }
+        if (newline === -1) break;
+      }
+      if (!found) return command.length;
+    }
+    return offset;
+  };
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
+    const next = command[i + 1] ?? "";
+
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else current += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === "\\") {
+        if (next === "\n") i++;
+        else if (
+          next === '"' ||
+          next === "\\" ||
+          next === "$" ||
+          next === "`"
+        ) {
+          current += next;
+          i++;
+        } else {
+          current += ch;
+        }
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (ch === "\\") {
+      if (next === "\n") i++;
+      else if (next !== "") {
+        current += next;
+        started = true;
+        i++;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
       quote = ch;
       started = true;
-    } else if (/\s/.test(ch)) {
-      if (started) tokens.push(cur);
-      cur = "";
-      started = false;
+      continue;
+    }
+    if (ch === "#" && !started) {
+      const newline = command.indexOf("\n", i);
+      if (newline === -1) break;
+      i = newline - 1;
+      continue;
+    }
+    if (ch === "<" && next === "<" && command[i + 2] !== "<") {
+      pushWord();
+      const stripTabs = command[i + 2] === "-";
+      tokens.push(stripTabs ? "<<-" : "<<");
+      expectedHereDoc = stripTabs;
+      i += stripTabs ? 2 : 1;
+      continue;
+    }
+    if (ch === "<" || ch === ">") {
+      pushWord();
+      const isPair =
+        next === ch || next === "&" || (ch === "<" && next === ">");
+      tokens.push(isPair ? `${ch}${next}` : ch);
+      if (isPair) i++;
+      continue;
+    }
+    if (ch === "&") {
+      if (next === ">") {
+        pushWord();
+        tokens.push("&>");
+        i++;
+        continue;
+      }
+      pushSegment();
+      if (next === "&") i++;
+      continue;
+    }
+    if (ch === "|" || ch === ";" || ch === "\n") {
+      pushSegment();
+      if ((ch === "|" && next === "|") || (ch === ";" && next === ";")) {
+        i++;
+      } else if (ch === "\n" && hereDocs.length > 0) {
+        i = skipHereDocBodies(i + 1) - 1;
+        hereDocs = [];
+      }
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      pushWord();
+      continue;
+    }
+    current += ch;
+    started = true;
+  }
+  pushSegment();
+  return segments;
+}
+
+function isAssignment(word: string | undefined): boolean {
+  return word !== undefined && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
+}
+
+function commandStart(tokens: readonly string[]): number {
+  let i = 0;
+  while (isAssignment(tokens[i])) i++;
+  if (basename(tokens[i] ?? "") !== "env") return i;
+  i++;
+  for (;;) {
+    const option = tokens[i];
+    if (option === "-i" || option === "--ignore-environment") {
+      i++;
+    } else if (option === "-u" || option === "--unset") {
+      i += 2;
+    } else if (option?.startsWith("-u") && option.length > 2) {
+      i++;
+    } else if (isAssignment(option)) {
+      i++;
+    } else if (option === "--") {
+      return i + 1;
     } else {
-      cur += ch;
-      started = true;
+      return i;
     }
   }
-  if (started) tokens.push(cur);
-  return tokens;
+}
+
+function hasHelpFlag(tokens: readonly string[]): boolean {
+  for (const token of tokens) {
+    if (token === "--") return false;
+    if (["--help", "-h", "--version", "-V"].includes(token)) return true;
+  }
+  return false;
 }
 
 type Flags = {
@@ -76,6 +232,7 @@ function readFlags(tokens: readonly string[]): Flags {
   const flags: Flags = { auto: false, write: false };
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i] ?? "";
+    if (t === "--") break;
     const next = tokens[i + 1];
     if ((t === "-m" || t === "--model") && next !== undefined) {
       flags.model = next;
@@ -122,6 +279,7 @@ export const ENTRANCE_HARNESSES: Readonly<Record<string, Harness>> = {
 function captureEntrance(tokens: readonly string[]): Captured | null {
   const executor = tokens[2];
   if (executor === undefined) return null;
+  if (hasHelpFlag(tokens.slice(3))) return null;
   const harness = ENTRANCE_HARNESSES[executor];
   if (harness === undefined || !Object.hasOwn(ENTRANCE_HARNESSES, executor))
     return null;
@@ -136,7 +294,9 @@ function captureEntrance(tokens: readonly string[]): Captured | null {
 }
 
 function captureSegment(tokens: readonly string[]): Captured | null {
-  const [first, second] = tokens;
+  const command = tokens.slice(commandStart(tokens));
+  const [first, second] = command;
+  if (first === undefined) return null;
   // The offload entry is matched by the basename of the command word, so both
   // `delegation offload` and an absolute path to it count. Other subcommands
   // of delegation are not delegations.
@@ -145,7 +305,8 @@ function captureSegment(tokens: readonly string[]): Captured | null {
     basename(first) === "delegation" &&
     second === "offload"
   ) {
-    const f = readFlags(tokens.slice(2));
+    if (hasHelpFlag(command.slice(2))) return null;
+    const f = readFlags(command.slice(2));
     return {
       harness: "opencode",
       invocation: [
@@ -157,7 +318,8 @@ function captureSegment(tokens: readonly string[]): Captured | null {
     };
   }
   if (first === "opencode" && second === "run") {
-    const f = readFlags(tokens.slice(2));
+    if (hasHelpFlag(command.slice(2))) return null;
+    const f = readFlags(command.slice(2));
     return {
       harness: "opencode",
       invocation: f.auto
@@ -172,7 +334,7 @@ function captureSegment(tokens: readonly string[]): Captured | null {
     second !== undefined &&
     basename(second) === "reviewer-run.ts"
   ) {
-    return captureEntrance(tokens);
+    return captureEntrance(command);
   }
   const isCodexExec = first === "codex" && second === "exec";
   const isReviewer =
@@ -180,7 +342,8 @@ function captureSegment(tokens: readonly string[]): Captured | null {
     second !== undefined &&
     second.endsWith("reviewer-codex-run.ts");
   if (isCodexExec || isReviewer) {
-    const f = readFlags(tokens.slice(2));
+    if (hasHelpFlag(command.slice(2))) return null;
+    const f = readFlags(command.slice(2));
     const invocation = [isCodexExec ? "codex exec" : "reviewer-codex-run"];
     if (f.sandbox !== undefined && SANDBOXES.includes(f.sandbox)) {
       invocation.push(`sandbox:${f.sandbox}`);
@@ -195,13 +358,20 @@ function captureSegment(tokens: readonly string[]): Captured | null {
   return null;
 }
 
-/** First segment (split on && ; | newline) that starts a delegation wins. */
-export function captureBash(command: string): Captured | null {
-  for (const segment of command.split(/&&|[;|\n]/)) {
-    const hit = captureSegment(tokenize(segment));
-    if (hit !== null) return hit;
+/** Captures every directly invoked delegation in source order. */
+export function captureBashAll(command: string): Captured[] {
+  const captured: Captured[] = [];
+  for (const segment of splitBashSegments(command)) {
+    const hit = captureSegment(segment);
+    if (hit !== null) captured.push(hit);
   }
-  return null;
+  return captured;
+}
+
+/** Retains the one-delegation API for callers that only accept one row. */
+export function captureBash(command: string): Captured | null {
+  const captured = captureBashAll(command);
+  return captured.length === 1 ? (captured[0] ?? null) : null;
 }
 
 export function captureAgent(input: {

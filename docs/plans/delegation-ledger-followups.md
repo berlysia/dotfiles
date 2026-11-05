@@ -141,3 +141,12 @@ base（e9d2e6e9）では計測していない。
 消費速度と委譲 1 回あたりの消費量を使って週枠の遅れを予測する案を残す（案 2・案 5）。
 provider ごとの使用量と委譲記録を集め、消費速度と委譲 1 回あたりの消費量を route の順位へ反映するか検討する。
 実際の route 出力を観察した後、同点の幅 5pt と `--exclude` で受け付ける名前を見直す。
+
+## close の失敗を知らせる
+
+capture の欠けを直す作業（2026-11-05）のレビューで出た課題で、その作業の範囲の外にした。
+
+- `mods/delegation-budget/hooks/register.ts` の `closeDelegation` は、`delegation close` の終了コードと時間切れを捨て、呼び出し側に成否を返さない。
+- close が失敗すると pending が残るのに、成功したときと同じ完了の通知（record を促す行）が出る。残った pending は 7 日後に lapse になり、その委譲先の lapse 比に入る。
+- 範囲の外にした理由: capture の欠け 4 件より前からある振る舞いで、その作業は close の経路を変えなかった。
+- 直すなら、close の失敗を通知の 1 行で知らせて `delegation lapse <id>` を促し、close の非 0 終了と時間切れのテストを足す。

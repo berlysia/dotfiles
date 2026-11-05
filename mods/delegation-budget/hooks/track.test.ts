@@ -1,10 +1,13 @@
 import { describe, expect, test } from "claude-code/testing";
 import {
   bashReason,
+  checkStateOf,
+  buildOpenStdin,
   classifyAgentResult,
   durationArg,
   isTrackedAgent,
   isBashCandidate,
+  parseOpenStdoutAll,
   pushBounded,
   truncateUtf8,
 } from "./track";
@@ -49,7 +52,11 @@ describe("track", () => {
     expect(isBashCandidate("echo hi | codex exec")).toBe(true);
     expect(isBashCandidate("bun a.ts")).toBe(true);
     expect(isBashCandidate("ls\nbun x")).toBe(true);
-    expect(isBashCandidate("echo opencode")).toBe(false);
+    expect(isBashCandidate("echo opencode")).toBe(true);
+    expect(isBashCandidate("git log | grep codex")).toBe(true);
+    expect(isBashCandidate("FOO=1 codex exec x")).toBe(true);
+    expect(isBashCandidate("git commit -m 'note; codex exec' ")).toBe(true);
+    expect(isBashCandidate("ls -la")).toBe(false);
     expect(isBashCandidate(undefined)).toBe(false);
   });
 
@@ -59,9 +66,9 @@ describe("track", () => {
       true,
     );
     expect(isBashCandidate("cd x && delegation offload")).toBe(true);
-    expect(isBashCandidate("delegation route --kind impl")).toBe(false);
-    expect(isBashCandidate("delegation record d-1")).toBe(false);
-    expect(isBashCandidate("ls delegation")).toBe(false);
+    expect(isBashCandidate("delegation route --kind impl")).toBe(true);
+    expect(isBashCandidate("delegation record d-1")).toBe(true);
+    expect(isBashCandidate("ls delegation")).toBe(true);
     expect(isBashCandidate("mydelegation offload")).toBe(false);
   });
 
@@ -97,6 +104,52 @@ describe("track", () => {
     expect(truncateUtf8("abc", 2)).toBe("ab");
   });
 
+  test("buildOpenStdin keeps commands through 256 KB and truncates above it", () => {
+    const command = `echo ${"x".repeat(20_000)}`;
+    expect(
+      JSON.parse(
+        buildOpenStdin({ tool: "Bash", tool_use_id: "t1", command }, "s1"),
+      ).command,
+    ).toBe(command);
+    const multibyte = `あ${"x".repeat(256 * 1024)}`;
+    const body = JSON.parse(
+      buildOpenStdin(
+        { tool: "Bash", tool_use_id: "t1", command: multibyte },
+        "s1",
+      ),
+    );
+    expect(new TextEncoder().encode(body.command).length).toBe(256 * 1024);
+    expect(body.command).not.toBe(multibyte);
+  });
+
+  test("parseOpenStdoutAll validates every row and the 16-line byte limit", () => {
+    const rows = [
+      "d-000000000001 opencode model high",
+      "d-000000000002 codex-cli gpt-6-luna unknown",
+    ];
+    expect(
+      parseOpenStdoutAll(`${rows.join("\n")}\n`)?.map((r) => r.id),
+    ).toEqual(["d-000000000001", "d-000000000002"]);
+    expect(parseOpenStdoutAll(`${rows[0]}\nmalformed\n`)).toBeNull();
+    expect(
+      parseOpenStdoutAll(
+        Array.from(
+          { length: 17 },
+          (_, i) =>
+            `d-${i.toString(16).padStart(12, "0")} codex-cli model high`,
+        ).join("\n"),
+      ),
+    ).toBeNull();
+    const boundary = Array.from(
+      { length: 16 },
+      (_, i) =>
+        `d-${i.toString(16).padStart(12, "0")} other ${"x".repeat(170)} unknown`,
+    ).join("\n");
+    expect(new TextEncoder().encode(`${boundary}\n`).length).toBe(3200);
+    expect(parseOpenStdoutAll(`${boundary}\n`)).toHaveLength(16);
+    expect(parseOpenStdoutAll(`${boundary}\nx`)).toBeNull();
+  });
+
   test("pushBounded drops the oldest", () => {
     expect(pushBounded([1, 2, 3], 4, 3)).toEqual([2, 3, 4]);
   });
@@ -104,5 +157,14 @@ describe("track", () => {
   test("durationArg is a non-negative integer", () => {
     expect(durationArg(100, 1334.4)).toBe("1234");
     expect(durationArg(200, 100)).toBe("0");
+  });
+
+  test("checkStateOf reads allow, ask and deny; anything else is unknown", () => {
+    for (const decision of ["allow", "ask", "deny"]) {
+      expect(checkStateOf({ decision })).toBe(decision);
+    }
+    for (const bad of [{}, { decision: "maybe" }, null, undefined, "deny", 3]) {
+      expect(checkStateOf(bad)).toBe("unknown");
+    }
   });
 });
