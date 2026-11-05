@@ -4,7 +4,7 @@ yomiyasu_check.py - 最終稿に lint、原文と最終稿に diff（新規作�
 
 標準ライブラリだけで動く。モデルは呼ばない。外へ通信しない。
   run     lint と diff を子プロセスで動かし（時間の上限つき）、資料があればプロセスの中で照らし、
-          入力の写し、レポート、記録を状態フォルダ（既定は git の最上位の .yomiyasu/）に書く。
+          入力の写し、レポート、記録を状態フォルダ（既定は作業ディレクトリの .yomiyasu/）に書く。
   verify  最終稿のハッシュを記録と照らす（読むだけで、何も書かない）。
 mail（メール・チャット）と paper（論文・研究レポート）も指定できる。慎重表現・値・敬語の追加検査は
 硬化・勢いと同じく件数を表示・記録する。敬語は mail だけ。引用の書き方の変化は meaning-risk の対象、宛名・敬語は対象外。
@@ -688,7 +688,7 @@ def _write_state_files(state):
 def _add_state_files(state, default_place):
     """すでにある状態フォルダに、作ったときと同じ2つを足すか決めて足す。
 
-    足すのは、default_place が真（--state-dir と環境変数 YOMIYASU_STATE_DIR のどちらでも決めず、state_dir_for の3か4で
+    足すのは、default_place が真（--state-dir と環境変数 YOMIYASU_STATE_DIR のどちらでも決めず、state_dir_for の3で
     決めた .yomiyasu/）で、フォルダそのものがリンクでなく、state.json も .gitignore もない（壊れたリンクもない）ときだけ。
     モデルなどが先に mkdir した .yomiyasu/ に .gitignore なしで原文の全文の写しを書くと、git status に出てコミットされる
     おそれがあるため（反証で見つけた例）。ほかのファイルとフォルダの権限には触れず、書けなかったときもフォルダは消さない。
@@ -760,9 +760,10 @@ def _home_path(value):
 def state_dir_for(cwd, option=None):
     """状態フォルダの決め方（run、verify、フックで同じ規則）。
 
-    1 --state-dir、2 環境変数 YOMIYASU_STATE_DIR、3 作業ディレクトリから上へたどり、.git（フォルダでもファイルでもよい）が
-    ある最初のフォルダの .yomiyasu/、4 作業ディレクトリの .yomiyasu/。ここではフォルダを作らない。
-    環境変数が空白だけのときと、展開されなかった ${…} を含むときは、ないものとして3と4に進む（--session の ${ と同じ扱い。
+    1 --state-dir、2 環境変数 YOMIYASU_STATE_DIR、3 作業ディレクトリの .yomiyasu/。ここではフォルダを作らない。
+    3 で .git を上へたどらないのは、Codex の workspace-write の sandbox が、実行中に /tmp などへ空の .git を作るため
+    （たどると、状態が /tmp/.yomiyasu/ に移る）。この dotfiles での変更で、上流の yomiyasu とはここが違う。
+    環境変数が空白だけのときと、展開されなかった ${…} を含むときは、ないものとして3に進む（--session の ${ と同じ扱い。
     作業フォルダに「${CLAUDE_PROJECT_DIR}」のようなフォルダを作らない。反証で見つけた例）。
     1と2の値の頭の ~ は、_home_path の決まりでホームフォルダに置き換える。"""
     if option:
@@ -770,15 +771,7 @@ def state_dir_for(cwd, option=None):
     environment = os.environ.get("YOMIYASU_STATE_DIR")
     if environment and environment.strip() and "${" not in environment:
         return os.path.abspath(os.path.join(cwd, _home_path(environment)))
-    cwd = os.path.abspath(cwd)
-    current = cwd
-    while True:
-        if os.path.exists(os.path.join(current, ".git")):
-            return os.path.join(current, ".yomiyasu")
-        parent = os.path.dirname(current)
-        if parent == current:
-            return os.path.join(cwd, ".yomiyasu")
-        current = parent
+    return os.path.join(os.path.abspath(cwd), ".yomiyasu")
 
 
 def _state_dir(option):
@@ -4970,8 +4963,8 @@ class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
         return super().add_usage(usage, actions, groups, prefix)
 
 
-_WORDS_HELP = ("語の一覧（allow.txt と flag.txt）のフォルダ。省くと、作業ディレクトリから上へたどった git の最上位"
-               "（.git のあるフォルダ。git の外では作業ディレクトリ）の .yomiyasu-words/ を探します（lint、diff と同じ）。"
+_WORDS_HELP = ("語の一覧（allow.txt と flag.txt）のフォルダ。省くと、作業ディレクトリの"
+               " .yomiyasu-words/ を探します（lint、diff と同じ）。"
                "check が探して読み、lint と diff にこの場所を渡して、記録に場所と語の数と SHA-256 を残します。"
                "読めない一覧は終了コード2で、何も書きません。")
 _NO_WORDS_HELP = "語の一覧を探さず、読みません（--words と一緒には使えません）。"
@@ -5044,8 +5037,8 @@ def _build_parser():
     options.add_argument("--session", metavar="ID",
                          help="記録に入れるセッションの識別子（入れるだけ）。省くと環境変数 YOMIYASU_SESSION。")
     options.add_argument("--state-dir", metavar="DIR",
-                         help="記録を書く状態フォルダ。省くと環境変数 YOMIYASU_STATE_DIR、なければ git の最上位"
-                              "（なければ作業ディレクトリ）の .yomiyasu/。書けないときもほかへ逃がしません。")
+                         help="記録を書く状態フォルダ。省くと環境変数 YOMIYASU_STATE_DIR、なければ作業ディレクトリ"
+                              "の .yomiyasu/。書けないときもほかへ逃がしません。")
     options.add_argument("--no-record", action="store_true",
                          help="記録を書きません（状態 unrecorded）。利用者が記録も作らないよう頼んだときだけ使います。")
     _add_words_options(options)

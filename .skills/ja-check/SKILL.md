@@ -170,8 +170,7 @@ yomiyasu の run は、原文と最終稿の全文を記録に残す。次のど
 
 `--no-record` を付けないときの記録の場所。
 
-- `--state-dir` を渡さず `YOMIYASU_STATE_DIR` も無ければ、記録は git の最上位の `.yomiyasu/` に残る。`.gitignore` は自動で置かれる。記録を残したら、その場所と、消し方（その dir を消す）を利用者へ伝える。
-- 作業の場所が git の中でなく、`--state-dir` も無いときは、作業の dir の `.yomiyasu/` に残る。その場所を利用者へ伝える。
+- `--state-dir` を渡さず `YOMIYASU_STATE_DIR` も無ければ、記録は作業の dir（cwd）の `.yomiyasu/` に残る。git の最上位は探さない。`.gitignore` は自動で置かれる。記録を残したら、その場所と、消し方（その dir を消す）を利用者へ伝える。
 - `--state-dir` を渡す、または `YOMIYASU_STATE_DIR` がある場合は、その dir の実体のパス（`realpath`。まだ無ければ、いちばん近くにある親）を調べ、次のどちらかが成り立つときだけ使う。
   - git の作業ツリーの外にある。`git -C <dir> rev-parse --is-inside-work-tree` が `not a git repository` で失敗することで確かめる。ほかの誤りで失敗したときと、`.git` の dir の中で `false` が返ったときは、外とみなさない。
   - `git -C <dir> check-ignore -q <dir>` が成り立つ。
