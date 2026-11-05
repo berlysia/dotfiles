@@ -115,8 +115,11 @@ if (import.meta.main) {
     process.stderr.write(`gh-org-agent: ${error.message}\n`);
     process.exit(1);
   });
-  server.listen(socketPath, () => chmodSync(socketPath, 0o600));
+  // Handlers go in before listen: a client can connect (and systemd or a test
+  // can send SIGTERM) as soon as the socket is bound, and a signal that lands
+  // before the handler exists kills the process instead of a clean exit 0.
   const stop = () => server.close(() => process.exit(0));
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
+  server.listen(socketPath, () => chmodSync(socketPath, 0o600));
 }

@@ -351,16 +351,16 @@ test("SIGTERM stops the agent with exit 0", async (t) => {
     child.on("close", (code, signal) => resolve({ code, signal })),
   );
   child.kill("SIGTERM");
-  // The signal and stderr are in the message because this once failed only
-  // inside the full suite with code null, and the cause could not be told
-  // apart (SIGTERM before the handler, or a crash) from the code alone.
+  // This test connects and signals at once, which is exactly the window in
+  // which a handler installed after listen is missing; the signal and stderr
+  // in the message tell that case from a crash.
   assert.deepEqual(
     await exited,
     { code: 0, signal: null },
     [
-      "Open investigation: this failed once (2026-11-05) only inside the",
-      "full suite with code null and was not reproduced (PR #603). Record",
-      "the signal and stderr below before rerunning.",
+      "SIGTERM before the agent's handler exists kills it (signal SIGTERM,",
+      "code null). The handlers are now installed before listen; a",
+      "regression here means that order changed.",
       `stderr: ${stderr}`,
     ].join("\n"),
   );
