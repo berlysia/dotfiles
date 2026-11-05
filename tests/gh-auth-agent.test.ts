@@ -357,6 +357,11 @@ test("SIGTERM stops the agent with exit 0", async (t) => {
   assert.deepEqual(
     await exited,
     { code: 0, signal: null },
-    `stderr: ${stderr}`,
+    [
+      "Open investigation: this failed once (2026-11-05) only inside the",
+      "full suite with code null and was not reproduced (PR #603). Record",
+      "the signal and stderr below before rerunning.",
+      `stderr: ${stderr}`,
+    ].join("\n"),
   );
 });
