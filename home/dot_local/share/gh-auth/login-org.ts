@@ -2,7 +2,8 @@ import { readConfig } from "./lib/config.ts";
 import { coreLimitIsZero } from "./lib/core-limit.ts";
 import { isHuman } from "./lib/human.ts";
 import {
-  chooseOpCommand,
+  opNotice,
+  resolveOpCommand,
   OnePassword,
   opExeRuns,
   sameTokens,
@@ -33,7 +34,10 @@ const { vault, orgOauthItem } = config.config.onePassword;
 if (vault === "")
   fail(2, "set onePassword.vault in ~/.config/gh-auth/config.json first");
 
-const op = new OnePassword(chooseOpCommand(process.env, opExeRuns));
+const opChoice = resolveOpCommand(process.env, opExeRuns);
+if (!opChoice.ok) fail(7, opChoice.reason);
+process.stderr.write(`${opNotice(opChoice.value)}\n`);
+const op = new OnePassword(opChoice.value);
 const signedIn = op.ensureSignedIn();
 if (!signedIn.ok) fail(7, signedIn.reason);
 

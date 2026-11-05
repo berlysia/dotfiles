@@ -5,7 +5,8 @@ import { coreLimitIsZero } from "./lib/core-limit.ts";
 import { isHuman } from "./lib/human.ts";
 import { refreshTokens } from "./lib/oauth.ts";
 import {
-  chooseOpCommand,
+  opNotice,
+  resolveOpCommand,
   OnePassword,
   opExeRuns,
   sameTokens,
@@ -71,7 +72,10 @@ if (current.kind === "token") {
 }
 if (pending) fail(6, markerLine(pending));
 
-const op = new OnePassword(chooseOpCommand(process.env, opExeRuns));
+const opChoice = resolveOpCommand(process.env, opExeRuns);
+if (!opChoice.ok) fail(10, opChoice.reason);
+process.stderr.write(`${opNotice(opChoice.value)}\n`);
+const op = new OnePassword(opChoice.value);
 const signedIn = op.ensureSignedIn();
 if (!signedIn.ok) fail(10, `${signedIn.reason}; ${opGuidance(op.command)}`);
 const stored = op.readOAuth(vault, orgOauthItem);
