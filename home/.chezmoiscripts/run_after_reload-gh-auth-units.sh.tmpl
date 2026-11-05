@@ -5,7 +5,7 @@
 # starts locked, so enabling it exposes no token. Failures exit 0 so the
 # remaining run_after_ scripts still run.
 set -uo pipefail
-units=(ghtkn-agent.service)
+units=(ghtkn-agent.service gh-org-agent.service)
 if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "[gh-auth] WARNING: no systemd user instance; the gh credential agents cannot run" >&2
     echo "[gh-auth] recovery: enable systemd (WSL2: add '[boot]' and 'systemd=true' to /etc/wsl.conf, then run 'wsl.exe --shutdown' from Windows), then run 'chezmoi apply'" >&2

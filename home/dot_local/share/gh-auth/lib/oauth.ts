@@ -144,16 +144,64 @@ export async function pollDeviceToken(
   return { ok: false, error: "expired_token" };
 }
 
+// Connection refused or a name that does not resolve means the request never
+// reached GitHub, so the refresh token is unchanged. Any other failure
+// (timeout, 5xx, a dropped connection) may have rotated it at GitHub.
+const NOT_SENT_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ConnectionRefused",
+]);
+
+function wasNotSent(error: unknown): boolean {
+  const codes = [
+    (error as { code?: unknown })?.code,
+    (error as { cause?: { code?: unknown } })?.cause?.code,
+  ];
+  return codes.some((c) => typeof c === "string" && NOT_SENT_CODES.has(c));
+}
+
+export type RefreshResult =
+  | OAuthResult
+  | { ok: false; error: "not_sent" | "maybe_rotated" };
+
 export async function refreshTokens(
   refreshToken: string,
   base: string = githubBase(),
-): Promise<OAuthResult> {
-  const body = await postForm(`${base}/login/oauth/access_token`, {
-    client_id: GH_OAUTH_CLIENT_ID,
-    client_secret: GH_OAUTH_CLIENT_SECRET,
-    grant_type: "refresh_token",
-    refresh_token: refreshToken,
-  });
-  if (body === null) return { ok: false, error: "network_error" };
-  return tokensFromResponse(body);
+  timeoutMs = 30_000,
+): Promise<RefreshResult> {
+  let res: Response;
+  try {
+    res = await fetch(`${base}/login/oauth/access_token`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        client_id: GH_OAUTH_CLIENT_ID,
+        client_secret: GH_OAUTH_CLIENT_SECRET,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+      }).toString(),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      error: wasNotSent(error) ? "not_sent" : "maybe_rotated",
+    };
+  }
+  if (res.status >= 500) return { ok: false, error: "maybe_rotated" };
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    return { ok: false, error: "maybe_rotated" };
+  }
+  if (typeof body !== "object" || body === null) {
+    return { ok: false, error: "maybe_rotated" };
+  }
+  return tokensFromResponse(body as Record<string, unknown>);
 }

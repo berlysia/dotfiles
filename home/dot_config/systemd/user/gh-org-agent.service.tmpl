@@ -1,0 +1,21 @@
+{{- $cfg := include "dot_config/gh-auth/config.json" | fromJson -}}
+# Holds the org OAuth access token and the default PAT in memory, handed over
+# by `gh-unlock-org` right after each start. RuntimeMaxSec stops it (and so
+# drops the tokens) N after each start; N comes from
+# ~/.config/gh-auth/config.json and gh-unlock-org refuses to hand over the
+# tokens when the running value differs (a drop-in or set-property).
+[Unit]
+Description=gh org agent (org OAuth token and default PAT, in memory)
+
+[Service]
+Type=simple
+Environment=HOME=%h
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/mise/shims/bun run %h/.local/share/gh-auth/agent.ts
+Restart=on-failure
+RestartSec=5
+RuntimeMaxSec={{ $cfg.agentLifetimeMinutes }}min
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

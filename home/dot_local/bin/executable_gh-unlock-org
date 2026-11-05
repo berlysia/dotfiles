@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# gh-unlock-org: read the org OAuth token and the default PAT from 1Password
+# (refreshing the OAuth pair when it would expire too soon), restart the org
+# agent, check its lifetime cap, and hand the two tokens to it. Deployed by
+# chezmoi at ~/.local/bin/gh-unlock-org; the logic lives at
+# ~/.local/share/gh-auth/unlock-org.ts. Shares gh-auth-login-org's lock, and
+# keeps core dumps off because the process holds a refresh token.
+set -euo pipefail
+ulimit -c 0
+lock_dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/gh-auth"
+mkdir -p "$lock_dir"
+chmod 700 "$lock_dir"
+exec flock "$lock_dir/org.lock" \
+    bun run --silent "${HOME}/.local/share/gh-auth/unlock-org.ts" "$@"

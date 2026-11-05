@@ -133,6 +133,9 @@ function render(template, minutes = 450) {
       template,
       "dot_config/mise/conf.d/gh-auth.toml",
       "dot_config/systemd/user/ghtkn-agent.service.tmpl",
+      "dot_config/systemd/user/gh-org-agent.service.tmpl",
+      "dot_local/share/gh-auth/agent.ts",
+      "dot_local/share/gh-auth/lib/agent-client.ts",
     ]) {
       fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true });
       fs.copyFileSync(path.join(homeSrc, rel), path.join(src, rel));
@@ -175,6 +178,13 @@ function render(template, minutes = 450) {
   }
 }
 
+test("the org unit takes N from config.json", { skip: !hasChezmoi }, () => {
+  const unit = render("dot_config/systemd/user/gh-org-agent.service.tmpl");
+  assert.match(unit, /^RuntimeMaxSec=450min$/m);
+  assert.match(unit, /^Restart=on-failure$/m);
+  assert.match(unit, /^LimitCORE=0$/m);
+});
+
 test("the ghtkn unit takes N from config.json", { skip: !hasChezmoi }, () => {
   const unit = render("dot_config/systemd/user/ghtkn-agent.service.tmpl");
   assert.match(unit, /^RuntimeMaxSec=450min$/m);
@@ -195,6 +205,7 @@ test(
     const a = render(script);
     assert.equal(render(script), a);
     assert.notEqual(render(script, 2), a);
+    assert.match(a, /^units=\(ghtkn-agent\.service gh-org-agent\.service\)$/m);
   },
 );
 

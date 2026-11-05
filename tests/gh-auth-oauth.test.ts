@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import net from "node:net";
 import type { AddressInfo } from "node:net";
 import {
   GH_OAUTH_CLIENT_SECRET,
@@ -104,7 +105,25 @@ test("expiry times are absolute", () => {
   assert.equal(result.tokens.accessExpiresAt, "2026-11-05T08:00:00.000Z");
 });
 
-test("an unreachable server is a network error", async () => {
-  const result = await refreshTokens(REFRESH, "http://127.0.0.1:1");
-  assert.deepEqual(result, { ok: false, error: "network_error" });
+test("a refused connection is not_sent; a 5xx is maybe_rotated", async () => {
+  const port = await new Promise<number>((resolve) => {
+    const probe = net.createServer().listen(0, "127.0.0.1", () => {
+      const { port: p } = probe.address() as AddressInfo;
+      probe.close(() => resolve(p));
+    });
+  });
+  const refused = await refreshTokens(REFRESH, `http://127.0.0.1:${port}`);
+  assert.deepEqual(refused, { ok: false, error: "not_sent" });
+  const server = http.createServer((_req, res) => {
+    res.statusCode = 502;
+    res.end("{}");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const { port: p } = server.address() as AddressInfo;
+    const result = await refreshTokens(REFRESH, `http://127.0.0.1:${p}`);
+    assert.deepEqual(result, { ok: false, error: "maybe_rotated" });
+  } finally {
+    server.close();
+  }
 });

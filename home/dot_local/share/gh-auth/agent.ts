@@ -1,0 +1,122 @@
+import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { agentSocketPath, type HeldToken } from "./lib/agent-client.ts";
+
+// Holds the org access token and the default PAT in memory, handed over once
+// by gh-unlock-org right after this process starts. It never refreshes and
+// never sees a refresh token; systemd's RuntimeMaxSec ends it, and with it
+// the tokens. Wire format: lib/agent-client.ts.
+
+const MAX_REQUEST_BYTES = 16 * 1024;
+const READ_TIMEOUT_MS = 1_000;
+
+type Held = { org: HeldToken; default: HeldToken };
+let held: Held | null = null;
+let loadAccepted = false;
+
+function isHeldToken(v: unknown): v is HeldToken {
+  const t = v as Record<string, unknown> | null;
+  return (
+    typeof t === "object" &&
+    t !== null &&
+    typeof t.token === "string" &&
+    t.token !== "" &&
+    typeof t.expiresAt === "string" &&
+    !Number.isNaN(Date.parse(t.expiresAt))
+  );
+}
+
+export function handleRequest(line: string, now: Date = new Date()): unknown {
+  let req: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    if (typeof parsed !== "object" || parsed === null)
+      return { error: "bad_request" };
+    req = parsed as Record<string, unknown>;
+  } catch {
+    return { error: "bad_json" };
+  }
+  if (req.op === "get") {
+    if (req.kind !== "org" && req.kind !== "default")
+      return { error: "bad_kind" };
+    const token = held?.[req.kind];
+    if (!token || Date.parse(token.expiresAt) <= now.getTime())
+      return { closed: true };
+    return { ok: true, token: token.token, expiresAt: token.expiresAt };
+  }
+  if (req.op === "load") {
+    if (loadAccepted) return { error: "already_loaded" };
+    if (!isHeldToken(req.org) || !isHeldToken(req.default))
+      return { error: "bad_load" };
+    loadAccepted = true;
+    // Copy only the two fields, so nothing else a caller sent stays in memory.
+    held = {
+      org: { token: req.org.token, expiresAt: req.org.expiresAt },
+      default: { token: req.default.token, expiresAt: req.default.expiresAt },
+    };
+    return { ok: true };
+  }
+  return { error: "bad_op" };
+}
+
+function serve(socket: net.Socket): void {
+  let buffer = "";
+  const timer = setTimeout(() => socket.destroy(), READ_TIMEOUT_MS);
+  socket.on("data", (chunk) => {
+    buffer += chunk.toString("utf8");
+    if (Buffer.byteLength(buffer) > MAX_REQUEST_BYTES) {
+      clearTimeout(timer);
+      socket.end(`${JSON.stringify({ error: "too_large" })}\n`);
+      return;
+    }
+    const nl = buffer.indexOf("\n");
+    if (nl < 0) return;
+    clearTimeout(timer);
+    socket.end(`${JSON.stringify(handleRequest(buffer.slice(0, nl)))}\n`);
+  });
+  socket.on("error", () => socket.destroy());
+  socket.on("close", () => clearTimeout(timer));
+}
+
+function prepareSocket(socketPath: string): void {
+  const dir = path.dirname(socketPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  let stat;
+  try {
+    stat = lstatSync(socketPath);
+  } catch {
+    return;
+  }
+  if (stat.isSymbolicLink()) {
+    throw new Error(`${socketPath} is a symlink; refusing to start`);
+  }
+  if (stat.isSocket()) {
+    rmSync(socketPath);
+    return;
+  }
+  throw new Error(
+    `${socketPath} exists and is not a socket; refusing to start`,
+  );
+}
+
+if (import.meta.main) {
+  const socketPath = agentSocketPath();
+  try {
+    prepareSocket(socketPath);
+  } catch (error) {
+    process.stderr.write(`gh-org-agent: ${(error as Error).message}\n`);
+    process.exit(1);
+  }
+  process.umask(0o077);
+  const server = net.createServer(serve);
+  server.on("error", (error) => {
+    process.stderr.write(`gh-org-agent: ${error.message}\n`);
+    process.exit(1);
+  });
+  server.listen(socketPath, () => chmodSync(socketPath, 0o600));
+  const stop = () => server.close(() => process.exit(0));
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+}

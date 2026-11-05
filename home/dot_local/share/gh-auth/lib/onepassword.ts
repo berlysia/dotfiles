@@ -121,15 +121,29 @@ export class OnePassword {
     return oauthFromItem(got.value);
   }
 
-  readPat(vault: string, item: string): OpResult<string> {
+  // The PAT item is made by hand: the token in "credential" and its expiry
+  // (ISO date) in a field labelled "expires_at".
+  readPat(
+    vault: string,
+    item: string,
+  ): OpResult<{ token: string; expiresAt: string }> {
     const got = this.getItem(vault, item);
     if (!got.ok) return got;
-    const field = (got.value.fields ?? []).find(
-      (f) => f.id === "credential" || f.label === "credential",
-    );
-    return typeof field?.value === "string" && field.value !== ""
-      ? { ok: true, value: field.value }
-      : { ok: false, reason: "the PAT item has no credential field" };
+    const fields = got.value.fields ?? [];
+    const find = (name: string) =>
+      fields.find((f) => f.id === name || f.label === name)?.value;
+    const token = find("credential");
+    const expiresAt = find("expires_at");
+    if (typeof token !== "string" || token === "") {
+      return { ok: false, reason: "the PAT item has no credential field" };
+    }
+    if (typeof expiresAt !== "string" || Number.isNaN(Date.parse(expiresAt))) {
+      return { ok: false, reason: "the PAT item has no expires_at date" };
+    }
+    return {
+      ok: true,
+      value: { token, expiresAt: new Date(expiresAt).toISOString() },
+    };
   }
 
   createOAuth(
