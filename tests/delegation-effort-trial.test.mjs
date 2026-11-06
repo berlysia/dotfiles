@@ -20,6 +20,22 @@ function effortTrialDisplay(destination, effort) {
 }
 
 describe("destination effort trials", () => {
+  it("builds the Sol medium trial command", () => {
+    const sol = DESTINATIONS["codex-sol"];
+    assert.deepEqual(sol.effortTrials, ["medium"]);
+    assert.equal(
+      effortTrialDisplay(sol, "medium"),
+      "codex Sol (codex exec -m gpt-6.1-sol -c model_reasoning_effort=medium)",
+    );
+    assert.equal(
+      (
+        effortTrialDisplay(sol, "medium").match(
+          /model_reasoning_effort=medium/g,
+        ) ?? []
+      ).length,
+      1,
+    );
+  });
   it("declares only lower efforts for the intended destinations", () => {
     assert.deepEqual(DESTINATIONS["codex-luna-max"].effortTrials, [
       "xhigh",
@@ -331,7 +347,7 @@ describe("route effort trials", () => {
     assert.equal(effortLine(medium), undefined);
     assert.equal(
       effortLine(small),
-      expectedEffortLine("codex-luna-max", "xhigh", "impl", "S", 0),
+      expectedEffortLine("codex-terra", "medium", "impl", "S", 0),
     );
   });
 
@@ -448,6 +464,12 @@ describe("route effort trials", () => {
         }),
         ...delegationRows(4, {
           effort: "max",
+          kind: "impl",
+          size: "S",
+        }),
+        ...delegationRows(5, {
+          model: "gpt-6.1-sol",
+          effort: "high",
           kind: "impl",
           size: "S",
         }),

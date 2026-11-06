@@ -5,6 +5,8 @@
 accepted (2026-10-29)
 
 K5 の週枠の判定と K6 の試す候補を [ADR-0057](0057-route-lookahead-and-surplus.md) で広げた。
+K6 の試す候補は、impl・mechanical の規模 M・L にも広げた。
+広げたのは [ADR-0072](0072-impl-prefers-terra-and-adds-sol.md) である。
 
 ## Context
 

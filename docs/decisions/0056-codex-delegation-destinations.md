@@ -107,6 +107,10 @@ ADR-0055 で、委譲の結果を台帳に記録し、`delegation route` が枠�
 - 入力が学習に使われうる、という点はプレスリリースによる。規約の本文は読めていない
 - 判定から起動までの間に可視性が変わる余地がある。間は短いので受け入れる
 
+### Sol を加え、impl・mechanical の順を Terra 先にする (2026-11-06)
+
+委譲先に `codex Sol` を加え、impl と mechanical の委譲先の順序を Terra → Sol → Luna max にした。上の「委譲先の順序」の mechanical の順と、試す候補の選び方の一部を上書きする。決定と理由は [ADR-0072](0072-impl-prefers-terra-and-adds-sol.md) にある。
+
 ## References
 
 - ADR-0055: 委譲の結果を台帳に記録し、枠のペースと記録から委譲先を勧める

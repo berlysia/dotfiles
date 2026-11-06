@@ -4,6 +4,9 @@
 
 accepted (2026-10-30)
 
+K2 の impl・mechanical の委譲先の順序は、Terra を先に変えた。
+変えたのは [ADR-0072](0072-impl-prefers-terra-and-adds-sol.md) である。
+
 ## Context
 
 2026-10-30、利用者は Luna max を先に使い、sonnet の推奨を Codex の枠を使う方向に調整したいと述べた。
