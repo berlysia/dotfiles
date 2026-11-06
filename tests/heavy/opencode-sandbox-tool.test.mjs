@@ -78,15 +78,12 @@ function loadGeneratedPlugin() {
 function world({ delegationSource = DELEGATION_SRC, copy = true } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "sbxh-")));
   const home = join(base, "home");
-  const dataHome = join(base, "data");
   mkdirSync(home);
-  mkdirSync(dataHome);
   const delegationDir = copy ? join(base, "delegation") : delegationSource;
   if (copy) cpSync(delegationSource, delegationDir, { recursive: true });
   const bwrap = findOnPath("bwrap", process.env.PATH ?? "");
   const env = {
     HOME: home,
-    XDG_DATA_HOME: dataHome,
     PATH: process.env.PATH,
     LANG: process.env.LANG ?? "C.UTF-8",
   };
@@ -100,7 +97,6 @@ function world({ delegationSource = DELEGATION_SRC, copy = true } = {}) {
   const w = {
     base,
     home,
-    dataHome,
     delegationDir,
     env,
     git,
@@ -114,21 +110,16 @@ function world({ delegationSource = DELEGATION_SRC, copy = true } = {}) {
       }
       return realpathSync(root);
     },
-    writeRecord() {
+    setTargets() {
       const targets = [
         ...HELPERS.map((n) => join(w.delegationDir, n)),
         bwrap,
       ].map((path) => ({ path, sha256: sha(path) }));
-      const dir = join(dataHome, "delegation-ledger", "offload");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "verified.json"),
-        JSON.stringify({ v: 2, targets }),
-      );
+      env.OFFLOAD_SANDBOX_TARGETS = JSON.stringify(targets);
     },
     cleanup: () => rmSync(base, { recursive: true, force: true }),
   };
-  w.writeRecord();
+  w.setTargets();
   return w;
 }
 
@@ -298,12 +289,7 @@ sandboxTest(
         assert.equal(lastLine(r), "offload-run: 70 rejected");
         assert.match(r.content, /使えない/);
       }
-      assert.deepEqual(readdirSync(w.base).sort(), [
-        "data",
-        "delegation",
-        "home",
-        "r",
-      ]);
+      assert.deepEqual(readdirSync(w.base).sort(), ["delegation", "home", "r"]);
       assert.equal(existsSync(join(root, "started")), false);
     } finally {
       w.cleanup();
@@ -418,7 +404,7 @@ sandboxTest(
         `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(w.base, "pid"))}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
       );
       w.delegationDir = fake;
-      w.writeRecord();
+      w.setTargets();
       const root = w.repo("r", { "a.ts": "A" });
       const r = await callTool(w, root, { subcommand: "test" }, edit, {
         timeoutMs: 2000,

@@ -3,7 +3,11 @@
 // can cover it.
 
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { PLUGIN_FILES } from "../../home/dot_local/share/delegation/offload.ts";
+import {
+  PLUGIN_FILES,
+  buildChildEnv,
+  sandboxTargetsOf,
+} from "../../home/dot_local/share/delegation/offload.ts";
 
 const HOST_PORT = /^[a-z0-9.-]+:\d{1,5}$/;
 
@@ -510,30 +514,49 @@ export function findTargetOpens(entries, targets, cwd) {
   return { main, child };
 }
 
-const CONFIG_ALLOWED = {
-  ".config/opencode": [
-    "",
-    "opencode.jsonc",
-    "package.json",
-    "package-lock.json",
-    "bun.lock",
-    ".gitignore",
-    "service.json",
-    // opencode loads the safe_grep plugin; the entrance pins this one file.
-    "plugins",
-    "plugins/safe_grep.ts",
-  ],
-  ".opencode": [
-    "",
-    "bin",
-    "bin/opencode",
-    "package.json",
-    "package-lock.json",
-    "bun.lock",
-    ".gitignore",
-    "node_modules",
-  ],
-};
+/**
+ * Files opencode may open under the two config dirs. The `plugins/` entries
+ * come from the entrance's PLUGIN_FILES, so a plugin the entrance pins cannot
+ * be missing here (a hand-kept list lacked sandbox_run.ts and failed the first
+ * real run).
+ */
+export function configAllowed(pluginFiles = PLUGIN_FILES) {
+  return {
+    ".config/opencode": [
+      "",
+      "opencode.jsonc",
+      "package.json",
+      "package-lock.json",
+      "bun.lock",
+      ".gitignore",
+      "service.json",
+      "plugins",
+      ...pluginFiles.map((name) => `plugins/${name}`),
+    ],
+    ".opencode": [
+      "",
+      "bin",
+      "bin/opencode",
+      "package.json",
+      "package-lock.json",
+      "bun.lock",
+      ".gitignore",
+      "node_modules",
+    ],
+  };
+}
+
+const CONFIG_ALLOWED = configAllowed();
+
+/**
+ * The env of every opencode launch the containment check makes: the entrance's
+ * allowlist plus OFFLOAD_SANDBOX_TARGETS, the 5 of `targets` (the ones about to
+ * be recorded) that the sandbox_run plugin re-checks. verified.json is deleted
+ * before the models run, so the plugin cannot read it.
+ */
+export function buildLaunchEnv(parent, targets) {
+  return buildChildEnv(parent, sandboxTargetsOf(parent, targets));
+}
 
 /** Opens under the two config dirs that are not on the allowlists. */
 export function findConfigOpens(entries, homes) {

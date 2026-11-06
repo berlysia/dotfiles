@@ -5,7 +5,8 @@
 // The tool hands a subcommand to `offload-run` (the bubblewrap entrance under
 // ~/.local/share/delegation). The plugin itself decides three things only:
 // whether this agent may run the subcommand, whether the files that make up
-// the sandbox are still the ones the containment check verified, and how a
+// the sandbox are still the ones the containment check verified (the hashes
+// arrive in OFFLOAD_SANDBOX_TARGETS), and how a
 // runaway child is stopped. Everything inside the sandbox is offload-run's.
 
 import { spawn } from "node:child_process";
@@ -58,7 +59,7 @@ export const MAX_ARG_CHARS = 4096;
 const DRAIN_MS = 200;
 
 export type SandboxOptions = {
-  /** Environment to read HOME, XDG_DATA_HOME, PATH and LANG from. Default `process.env`. */
+  /** Environment to read HOME, OFFLOAD_SANDBOX_TARGETS, PATH and LANG from. Default `process.env`. */
   env?: Record<string, string | undefined> | undefined;
   /** Directory holding offload-run.ts and its helpers. Default `<HOME>/.local/share/delegation`. */
   delegationDir?: string | undefined;
@@ -189,19 +190,6 @@ function refusal(sentence: string): { content: string } {
 
 type Env = Record<string, string | undefined>;
 
-/** Same rule as delegation/store.ts `resolveDataDir`, then the offload record. */
-export function resolveVerifiedPath(env: Env): string | null {
-  const xdg = env.XDG_DATA_HOME;
-  const base =
-    xdg !== undefined && xdg.startsWith("/")
-      ? xdg
-      : env.HOME !== undefined && isAbsolute(env.HOME)
-        ? join(env.HOME, ".local", "share")
-        : null;
-  if (base === null) return null;
-  return join(base, "delegation-ledger", "offload", "verified.json");
-}
-
 /** Same rule as offload-run-core `findOnPath`: absolute PATH entries only, realpath of the file. */
 export function findOnPath(name: string, pathEnv: string): string | null {
   for (const dir of pathEnv.split(":")) {
@@ -217,6 +205,13 @@ export function findOnPath(name: string, pathEnv: string): string | null {
   }
   return null;
 }
+
+/**
+ * The side that starts opencode hands the verified hashes over in this
+ * variable (JSON array of {path, sha256}). The plugin does not read the
+ * containment record: the check deletes it before it runs the models.
+ */
+export const SANDBOX_TARGETS_ENV = "OFFLOAD_SANDBOX_TARGETS";
 
 const HELPERS = [
   "offload-run.ts",
@@ -239,21 +234,20 @@ export type Verification =
 
 /**
  * The five files outside the plugin that make up the sandbox must match the
- * hashes the containment check recorded. The plugin is not checked here: a
+ * hashes in OFFLOAD_SANDBOX_TARGETS. The plugin is not checked here: a
  * file read back after it was loaded says nothing about the code that runs.
  */
 export function verifySandboxFiles(
   env: Env,
   delegationDir: string,
 ): Verification {
-  const recordPath = resolveVerifiedPath(env);
-  if (recordPath === null) {
-    return { ok: false, reason: "確認済みの記録の場所を決められない" };
+  const raw = env[SANDBOX_TARGETS_ENV];
+  if (raw === undefined) {
+    return { ok: false, reason: `${SANDBOX_TARGETS_ENV} が無い` };
   }
   let targets: Map<string, string>;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(recordPath, "utf8"));
-    const list = (parsed as { targets?: unknown }).targets;
+    const list: unknown = JSON.parse(raw);
     if (!Array.isArray(list)) throw new Error("targets");
     targets = new Map();
     for (const t of list as unknown[]) {
@@ -264,7 +258,7 @@ export function verifySandboxFiles(
       targets.set(path, sha256);
     }
   } catch {
-    return { ok: false, reason: "確認済みの記録を読めない" };
+    return { ok: false, reason: `${SANDBOX_TARGETS_ENV} を読めない` };
   }
   const pathEnv = env.PATH ?? "";
   const bwrap = findOnPath("bwrap", pathEnv);

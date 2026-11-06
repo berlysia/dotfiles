@@ -28,7 +28,7 @@ import {
   PLUGIN_TIME_LIMIT_MS,
   READ_SUBCOMMANDS,
   deriveRuntimeDir,
-  resolveVerifiedPath,
+  SANDBOX_TARGETS_ENV,
 } from "../scripts/opencode-sandbox-tool/core.ts";
 import {
   TOOL_PATH,
@@ -39,7 +39,6 @@ import {
   DEFAULT_LIMITS,
   READ_COMMANDS,
 } from "../home/dot_local/share/delegation/offload-run-core.ts";
-import { offloadRecordPath } from "../home/dot_local/share/delegation/offload.ts";
 
 const MIB = 1024 * 1024;
 const UID = process.getuid();
@@ -75,18 +74,17 @@ const sha = (path) =>
 
 /**
  * The five verified files (a fake offload-run.ts, three inert helpers and a
- * fake bwrap), a matching verified.json under a temp XDG_DATA_HOME, and a
- * working directory. `body` is what the fake offload-run does after it logs
+ * fake bwrap), the matching OFFLOAD_SANDBOX_TARGETS in `env` (the plugin reads
+ * no verified.json), and a working directory. `body` is what the fake offload-run does after it logs
  * its argv, cwd and env to `calls.log`.
  */
 function fixture(body = 'process.stderr.write("offload-run: 0 pass\\n");') {
   const root = tmpDir("fx");
   const delegationDir = join(root, "delegation");
   const binDir = join(root, "bin");
-  const dataHome = join(root, "data");
   const workdir = join(root, "work");
   const runtimeDir = join(root, "runtime");
-  for (const d of [delegationDir, binDir, dataHome, workdir]) mkdirSync(d);
+  for (const d of [delegationDir, binDir, workdir]) mkdirSync(d);
   mkdirSync(runtimeDir, { mode: 0o700 });
   chmodSync(runtimeDir, 0o700);
   const logPath = join(root, "calls.log");
@@ -113,7 +111,6 @@ function fixture(body = 'process.stderr.write("offload-run: 0 pass\\n");') {
   chmodSync(bwrap, 0o755);
   const env = {
     HOME: join(root, "home"),
-    XDG_DATA_HOME: dataHome,
     PATH: `${binDir}:${BUN_DIR}`,
     LANG: "C.UTF-8",
   };
@@ -136,19 +133,13 @@ function fixture(body = 'process.stderr.write("offload-run: 0 pass\\n");') {
         return [];
       }
     },
-    writeRecord(mutate = (targets) => targets) {
+    setTargets(mutate = (targets) => targets) {
       const targets = [
         ...Object.keys(files).map((n) => join(delegationDir, n)),
         bwrap,
       ].map((path) => ({ path, sha256: sha(path) }));
-      const dir = join(dataHome, "delegation-ledger", "offload");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "verified.json"),
-        JSON.stringify({ v: 2, targets: mutate(targets) }),
-      );
+      env[SANDBOX_TARGETS_ENV] = JSON.stringify(mutate(targets));
     },
-    recordPath: join(dataHome, "delegation-ledger", "offload", "verified.json"),
     options: (extra = {}) => ({
       env,
       delegationDir,
@@ -158,7 +149,7 @@ function fixture(body = 'process.stderr.write("offload-run: 0 pass\\n");') {
       ...extra,
     }),
   };
-  fx.writeRecord();
+  fx.setTargets();
   return fx;
 }
 
@@ -265,21 +256,6 @@ test("the plugin time limit is larger than offload-run's own", () => {
   assert.equal(KILL_GRACE_MS, 10_000);
 });
 
-test("the record path follows store.ts for XDG_DATA_HOME and HOME", () => {
-  for (const env of [
-    { XDG_DATA_HOME: "/x", HOME: "/h" },
-    { HOME: "/h" },
-    { XDG_DATA_HOME: "relative", HOME: "/h" },
-  ]) {
-    assert.equal(
-      resolveVerifiedPath(env),
-      offloadRecordPath(env),
-      JSON.stringify(env),
-    );
-  }
-  assert.equal(resolveVerifiedPath({}), null);
-});
-
 // ---- gating and input ----------------------------------------------------------
 
 test("a read agent cannot run a check subcommand and nothing is started", async () => {
@@ -364,20 +340,46 @@ test("changing any one of the five verified files stops the start", async () => 
   }
 });
 
-test("a missing, broken or incomplete verified.json stops the start", async () => {
+test("a missing, broken or incomplete OFFLOAD_SANDBOX_TARGETS stops the start", async () => {
   const missing = fixture();
-  rmSync(missing.recordPath);
+  delete missing.env[SANDBOX_TARGETS_ENV];
   const broken = fixture();
-  writeFileSync(broken.recordPath, "{not json");
+  broken.env[SANDBOX_TARGETS_ENV] = "{not json";
+  const notArray = fixture();
+  notArray.env[SANDBOX_TARGETS_ENV] = "{}";
   const noTarget = fixture();
-  noTarget.writeRecord((targets) => targets.slice(1));
+  noTarget.setTargets((targets) => targets.slice(1));
   const noBwrap = fixture();
-  noBwrap.writeRecord((targets) => targets.slice(0, -1));
-  for (const fx of [missing, broken, noTarget, noBwrap]) {
+  noBwrap.setTargets((targets) => targets.slice(0, -1));
+  const badSha = fixture();
+  badSha.setTargets((targets) => [
+    { ...targets[0], sha256: "0".repeat(64) },
+    ...targets.slice(1),
+  ]);
+  const gone = fixture();
+  rmSync(gone.file("exposure-rules.json"));
+  for (const fx of [
+    missing,
+    broken,
+    notArray,
+    noTarget,
+    noBwrap,
+    badSha,
+    gone,
+  ]) {
     const r = await call(fx, { subcommand: "test" });
     assert.equal(lastLine(r), "offload-run: 70 rejected");
     assert.deepEqual(fx.calls(), []);
   }
+});
+
+test("the start does not depend on a verified.json", async () => {
+  const fx = fixture();
+  // HOME has no ledger at all and XDG_DATA_HOME is unset.
+  assert.equal(fx.env.XDG_DATA_HOME, undefined);
+  const r = await call(fx, { subcommand: "test" });
+  assert.equal(lastLine(r), "offload-run: 0 pass");
+  assert.equal(fx.calls().length, 1);
 });
 
 test("a start directory replaced after setup stops the start", async () => {

@@ -3334,8 +3334,9 @@ test("buildChildEnv: allowlist only", () => {
     SARASHINA_API_KEY: FIXTURE_KEY,
   };
   const out = buildChildEnv(parent);
-  // The entrance and opencode's plugin must read the same verified.json.
-  assert.equal(out.XDG_DATA_HOME, "/xd");
+  // The plugin no longer reads verified.json, so the data dir is not handed on.
+  assert.equal("XDG_DATA_HOME" in out, false);
+  assert.equal("OFFLOAD_SANDBOX_TARGETS" in out, false);
   for (const k of [
     "OPENCODE_CONFIG_CONTENT",
     "OPENCODE_PERMISSION",
@@ -3354,6 +3355,48 @@ test("buildChildEnv: allowlist only", () => {
   assert.equal(out.HOME, "/h");
   assert.equal(out.PATH, "/bin");
   assert.equal(out.LC_ALL, "C");
+});
+
+test("buildChildEnv: OFFLOAD_SANDBOX_TARGETS comes only from the caller's list", () => {
+  const targets = [{ path: "/a", sha256: HEX("a") }];
+  const out = buildChildEnv(
+    { PATH: "/bin", OFFLOAD_SANDBOX_TARGETS: "[]" },
+    targets,
+  );
+  assert.deepEqual(JSON.parse(out.OFFLOAD_SANDBOX_TARGETS), targets);
+  assert.equal(
+    "OFFLOAD_SANDBOX_TARGETS" in buildChildEnv({ PATH: "/bin" }),
+    false,
+  );
+});
+
+test("runOffload: the launched opencode gets the record's five targets in OFFLOAD_SANDBOX_TARGETS and no XDG_DATA_HOME", async () => {
+  await withOffloadWorld(async (w) => {
+    const dump = join(w.root, "child-env.json");
+    writeFileSync(
+      w.executable,
+      `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv[2] === "--version") { process.stdout.write("2.2.0\\n"); process.exit(0); }
+fs.writeFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env));
+process.exit(0);
+`,
+      { mode: 0o755 },
+    );
+    chmodSync(w.executable, 0o755);
+    const record = w.writeRecord();
+    const result = await w.run();
+    assert.equal(result.code, 0, result.stderr);
+    const childEnv = JSON.parse(readFileSync(dump, "utf8"));
+    assert.equal("XDG_DATA_HOME" in childEnv, false);
+    const labels = new Set(["safe_grep.ts", "sandbox_run.ts"]);
+    const expected = requiredTargetsOf(w.env)
+      .filter((t) => !labels.has(t.label))
+      .map((t) => record.targets.find((r) => r.path === t.path));
+    assert.equal(expected.length, 5);
+    assert.ok(expected.every((t) => t !== undefined));
+    assert.deepEqual(JSON.parse(childEnv.OFFLOAD_SANDBOX_TARGETS), expected);
+  });
 });
 
 test("buildLogLine: shape, no brief text, bounded size", () => {
