@@ -1,0 +1,36 @@
+# 負荷の高いときに落ちるテストを別の部類に分ける
+
+全体のテストを流したときだけ落ち、単独で流すと通るテストがある。
+これらを unit から外し、`test:load-sensitive` のような新しい部類か heavy へ移す。
+部類の名前は決めていない。利用者は名前にこだわらないと言っている。
+
+## やること
+
+1. 移すかを決める基準を決める。案は次の 2 つを両方満たすことである。
+   - 子プロセスの起動か実時間の待ちを使い、code-quality.md の時間予算（プロセスを起動する unit テストは 1 秒まで）を負荷の高いときに超えうる
+   - 全体のテストの中で落ち、単独で流すと通った記録がある
+2. 新しい部類を作るか、heavy へ移すかを決める。どちらにしても、pre-commit と Stop hook は unit だけを流し、移したテストは pre-push か CI で流す。
+3. 下の候補を移し、pre-commit と Stop hook の所要時間と失敗の回数が減るかを確かめる。
+
+## 移す候補
+
+全体のテストで落ち、単独では通ったもの:
+
+- `tests/tailnet-ssh-register-key.test.mjs`「register-key keeps the lock until a writing edit finishes after SIGTERM」
+  - 落ちたときの出力は `timed out waiting for .../edit.marker (exit null)` で、load average は 7.9 だった
+  - 同じファイルの SIGINT のケースも同じ形で落ちた
+- `tests/ai-usage-history.test.mjs`「independent writer processes cannot lose observations」
+- `home/dot_claude/hooks/tests/unit/system-notification-launch.test.ts`「a notify-send that hangs is abandoned after the cap」
+- `tests/gh-auth-unlock-org.test.ts`「access with 7h41m left is not refreshed and is handed over」
+  - CI で 1 回落ちた。偽の org agent からトークンを 500ms 以内に受け取れなかった
+  - 再実行では通った。同じ describe は concurrency 8 で動く
+- delegation-offload の、1000ms 以内に終わることを確かめるテスト
+- gh-auth-pty-unlock の、2 回目のプロンプトを確かめるテスト
+  - この 2 つは、reviewer を並列で動かしている最中に落ちた。load average は 34〜288 だった
+
+## 関係する計画
+
+次の 2 つも、負荷の高いときに落ちるテストを個別に挙げている。部類を作ったら、そこに挙がったテストも同じ基準で移すかを決め、移したものは各ファイルから消す。
+
+- `docs/plans/timing-sensitive-tests-under-load.md`
+- `docs/plans/flaky-hook-tests.md`
