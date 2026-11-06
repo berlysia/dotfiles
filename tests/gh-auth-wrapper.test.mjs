@@ -52,6 +52,7 @@ function cleanEnvironment() {
     "GITHUB_TOKEN",
     "GH_ENTERPRISE_TOKEN",
     "GH_APPROVED",
+    "GH_AUTH_CALLER",
     "GH_AUTH_SELF_DIR",
     "GH_AUTH_WRAPPED",
     "GH_HOST",
@@ -116,6 +117,7 @@ if [ -z "\${GH_TOKEN-}" ] && [ -n "\${GH_ENTERPRISE_TOKEN-}" ]; then kind=enterp
 printf 'TOKEN_KIND=%s\\n' "$kind"
 printf 'GH_APPROVED=%s\\n' "\${GH_APPROVED-unset}"
 printf 'GH_AUTH_WRAPPED=%s\\n' "\${GH_AUTH_WRAPPED-unset}"
+printf 'GH_AUTH_CALLER=%s\\n' "\${GH_AUTH_CALLER-unset}"
 printf 'ARGV:'
 for arg in "$@"; do printf ' <%s>' "$arg"; done
 printf '\\n'
@@ -333,6 +335,7 @@ function assertGhRan(result, kind) {
   assert.match(result.stdout, new RegExp(`TOKEN_KIND=${kind}`));
   assert.match(result.stdout, /GH_APPROVED=unset/);
   assert.match(result.stdout, /GH_AUTH_WRAPPED=1/);
+  assert.match(result.stdout, /GH_AUTH_CALLER=unset/);
   assertNoTokenLeaks(result);
 }
 
@@ -348,6 +351,7 @@ describe("gh-auth wrapper process", () => {
   it("returns 112 for unapproved AI writes and fails closed with 113", async () => {
     const unapprovedCompany = await invoke(["pr", "create"], {
       cwd: ctx.companyRepo,
+      env: { GH_AUTH_CALLER: "delivery-policy-merge" },
     });
     assert.equal(unapprovedCompany.status, 112);
     assert.match(unapprovedCompany.stderr, /gh-auth: approval-required/);
@@ -361,12 +365,10 @@ describe("gh-auth wrapper process", () => {
     assert.match(invalidValue.stderr, /GH_APPROVED=1 gh pr create/);
     assert.equal(invalidValue.ghCalls.length, 0);
 
-    const unapprovedUnknown = await invoke([
-      "api",
-      "graphql",
-      "-F",
-      "query=@mutation.graphql",
-    ]);
+    const unapprovedUnknown = await invoke(
+      ["api", "graphql", "-f", "query=mutation{x}"],
+      { cwd: ctx.selfRepo },
+    );
     assert.equal(unapprovedUnknown.status, 112);
     assert.match(unapprovedUnknown.stderr, /gh-auth: approval-required/);
     assert.equal(unapprovedUnknown.ghCalls.length, 0);
@@ -463,18 +465,29 @@ describe("gh-auth wrapper process", () => {
   });
 
   it("uses the one-time value, the narrowest owner token, and the default PAT", async () => {
-    const orgValue = issueApproval({ XDG_RUNTIME_DIR: ctx.runDir }, new Date());
-    assert.ok(orgValue);
-    const org = await invoke(["pr", "create"], {
+    const org = await invoke(["pr", "merge", "1", "-R", "dwango/private"], {
       cwd: ctx.companyRepo,
-      env: { GH_APPROVED: orgValue },
+      env: { GH_AUTH_CALLER: "delivery-policy-merge" },
     });
     assertGhRan(org, "org");
     assert.deepEqual(org.agentRequests, [{ op: "get", kind: "org" }]);
 
-    const self = await invoke(["pr", "list"], { cwd: ctx.selfRepo });
+    const self = await invoke(["api", "user"], { cwd: ctx.selfRepo });
     assertGhRan(self, "ghtkn");
     assert.deepEqual(self.ghtknCalls, ["get"]);
+    assert.equal(self.agentRequests.length, 0);
+
+    const selfPrList = await invoke(["pr", "list"], { cwd: ctx.selfRepo });
+    assertGhRan(selfPrList, "ghtkn");
+    assert.deepEqual(selfPrList.ghtknCalls, ["get"]);
+
+    const selfGraphqlRead = await invoke(
+      ["api", "graphql", "-f", "query=query{viewer{login}}"],
+      { cwd: ctx.selfRepo },
+    );
+    assertGhRan(selfGraphqlRead, "ghtkn");
+    assert.deepEqual(selfGraphqlRead.ghtknCalls, ["get"]);
+    assert.equal(selfGraphqlRead.agentRequests.length, 0);
 
     const companyRead = await invoke(["pr", "checks", "1"], {
       cwd: ctx.companyRepo,
@@ -482,13 +495,46 @@ describe("gh-auth wrapper process", () => {
     assertGhRan(companyRead, "org");
     assert.deepEqual(companyRead.agentRequests, [{ op: "get", kind: "org" }]);
 
-    const otherRead = await invoke([
+    const companyApiUser = await invoke(["api", "user"], {
+      cwd: ctx.companyRepo,
+    });
+    assertGhRan(companyApiUser, "default");
+    assert.deepEqual(companyApiUser.agentRequests, [
+      { op: "get", kind: "default" },
+    ]);
+
+    const splitSelfTarget = await invoke(["pr", "list", "-R", "dwango/x"], {
+      cwd: ctx.selfRepo,
+    });
+    assertGhRan(splitSelfTarget, "default");
+    assert.deepEqual(splitSelfTarget.agentRequests, [
+      { op: "get", kind: "default" },
+    ]);
+
+    const otherOwnerRead = await invoke([
       "pr",
       "view",
       "https://github.com/w3c/y/pull/1",
     ]);
+    assertGhRan(otherOwnerRead, "default");
+    assert.deepEqual(otherOwnerRead.agentRequests, [
+      { op: "get", kind: "default" },
+    ]);
+
+    const otherRead = await invoke(["api", "user"]);
     assertGhRan(otherRead, "default");
     assert.deepEqual(otherRead.agentRequests, [{ op: "get", kind: "default" }]);
+
+    const orgValue = issueApproval({ XDG_RUNTIME_DIR: ctx.runDir }, new Date());
+    assert.ok(orgValue);
+    const approvedCompanyWrite = await invoke(["pr", "create"], {
+      cwd: ctx.companyRepo,
+      env: { GH_APPROVED: orgValue },
+    });
+    assertGhRan(approvedCompanyWrite, "org");
+    assert.deepEqual(approvedCompanyWrite.agentRequests, [
+      { op: "get", kind: "org" },
+    ]);
 
     const otherValue = issueApproval(
       { XDG_RUNTIME_DIR: ctx.runDir },
@@ -551,14 +597,34 @@ describe("gh-auth wrapper process", () => {
     assertGhRan(enterpriseToken, "enterprise-explicit");
   });
 
+  it("ignores other company merge callers and keeps self merges on App", async () => {
+    const otherCaller = await invoke(["pr", "merge", "1"], {
+      cwd: ctx.companyRepo,
+      env: { GH_AUTH_CALLER: "other" },
+    });
+    assert.equal(otherCaller.status, 112);
+    assert.match(otherCaller.stderr, /gh-auth: approval-required/);
+    assert.equal(otherCaller.ghCalls.length, 0);
+
+    const selfMerge = await invoke(["pr", "merge", "1"], {
+      cwd: ctx.selfRepo,
+      env: { GH_AUTH_CALLER: "delivery-policy-merge" },
+    });
+    assertGhRan(selfMerge, "ghtkn");
+    assert.deepEqual(selfMerge.ghtknCalls, ["get"]);
+  });
+
   it("reports closed or stopped token providers quickly", async () => {
     const started = Date.now();
-    const locked = await invoke(["pr", "list"], {
+    const locked = await invoke(["api", "user"], {
       cwd: ctx.selfRepo,
       env: { FAKE_GHTKN_MODE: "locked" },
     });
     assert.equal(locked.status, 111);
-    assert.match(locked.stderr, /ghk unlock mine/);
+    assert.match(
+      locked.stderr,
+      /^gh-auth: .*ghk unlock mine in a terminal outside Claude Code \(a \x60!\x60 command is refused\)$/m,
+    );
     assert.ok(Date.now() - started < 1_000);
     assert.equal(locked.ghCalls.length, 0);
 
@@ -577,7 +643,10 @@ describe("gh-auth wrapper process", () => {
       cwd: ctx.companyRepo,
     });
     assert.equal(closed.status, 111);
-    assert.match(closed.stderr, /ghk unlock org/);
+    assert.match(
+      closed.stderr,
+      /^gh-auth: .*ghk unlock org in a terminal outside Claude Code \(a \x60!\x60 command is refused\)$/m,
+    );
     assert.ok(closed.ms < 1_000, `took ${closed.ms} ms`);
     assert.equal(closed.ghCalls.length, 0);
 

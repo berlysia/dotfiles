@@ -589,7 +589,7 @@ describe("ghk status", { concurrency: true }, () => {
   async function status(ctx) {
     const r = await runGhk(ctx, ["status"], {
       tty: false,
-      extraEnv: { FAKE_BUN_STUB: "0" },
+      extraEnv: { FAKE_BUN_STUB: "0", TZ: "Asia/Tokyo" },
     });
     const lines = r.out.split("\n").filter(Boolean);
     assert.equal(r.status, 0, r.out);
@@ -600,7 +600,7 @@ describe("ghk status", { concurrency: true }, () => {
     return lines;
   }
 
-  test("both open, no marker: 3 lines", opts, async (t) => {
+  test("both open, no marker: status labels the time zone", opts, async (t) => {
     const ctx = setup(t);
     ctx.set("info", infoWith({ running: true, locked: false }));
     await startOrgAgent(ctx, true);
@@ -608,7 +608,7 @@ describe("ghk status", { concurrency: true }, () => {
     assert.equal(lines[0], "mine (ghtkn): unlocked");
     assert.match(
       lines[1],
-      /^org: open \(token valid until \d{4}-\d\d-\d\d \d\d:\d\d\)$/,
+      /^org: open \(token valid until \d{4}-\d\d-\d\d \d\d:\d\d JST\)$/,
     );
     assert.equal(lines[2], "refresh-pending: none");
   });

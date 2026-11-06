@@ -18,6 +18,11 @@ import {
   readMarker,
   writeMarker,
 } from "./lib/pending-marker.ts";
+import {
+  formatIsoLocal,
+  lifetimeNote,
+  readStopTime,
+} from "./lib/local-time.ts";
 import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 
 // Exit codes:
@@ -172,9 +177,9 @@ if (!loaded.ok) fail(13, loaded.reason);
 
 if (remaining(pat.value.expiresAt) <= PAT_WARN_DAYS * 24 * 60 * MINUTE) {
   process.stderr.write(
-    `${CMD.unlockOrg}: the default PAT expires at ${pat.value.expiresAt}; create a new public_repo PAT on GitHub and update its 1Password item\n`,
+    `${CMD.unlockOrg}: the default PAT expires at ${formatIsoLocal(pat.value.expiresAt)}; create a new public_repo PAT on GitHub and update its 1Password item\n`,
   );
 }
 process.stderr.write(
-  `${CMD.unlockOrg}: the org agent holds the tokens until it stops (${agentLifetimeMinutes} min)\n`,
+  `${CMD.unlockOrg}: the org agent holds the tokens until it stops ${lifetimeNote(agentLifetimeMinutes, readStopTime(UNIT))}\n`,
 );

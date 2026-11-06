@@ -619,6 +619,8 @@ export interface GhResult {
 export interface GhOptions {
   /** Per-call limit in ms; defaults to 30 s. */
   timeoutMs?: number;
+  /** Extra environment for this call only (the merge's GH_AUTH_CALLER). */
+  env?: Readonly<Record<string, string>>;
 }
 
 export type Gh = (args: string[], options?: GhOptions) => Promise<GhResult>;
@@ -653,6 +655,7 @@ export function createGh(cwd: string): Gh {
             GH_PROMPT_DISABLED: "1",
             GH_NO_UPDATE_NOTIFIER: "1",
             NO_COLOR: "1",
+            ...options?.env,
           },
         },
         (error, stdout, stderr) => {

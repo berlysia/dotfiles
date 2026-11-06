@@ -17,6 +17,8 @@ type OwnerCase = {
   expected: OwnerResult["kind"];
   owner?: string;
   host?: string;
+  cause?: "no-target" | "split" | "unreadable";
+  remoteIsSelf?: boolean;
 };
 
 const cases: OwnerCase[] = [
@@ -39,36 +41,56 @@ const cases: OwnerCase[] = [
     args: ["repo", "view", "w3c/y"],
     remote: { host: "github.com", owner: "dwango" },
     expected: "undetermined",
+    cause: "split",
+    remoteIsSelf: false,
   },
   {
     name: "api user outside a repository",
     args: ["api", "user"],
     remote: null,
     expected: "undetermined",
+    cause: "no-target",
+    remoteIsSelf: false,
   },
   {
     name: "graphql query has no readable owner",
     args: ["api", "graphql", "-f", "query=query{viewer{login}}"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "no-target",
+    remoteIsSelf: true,
   },
   {
     name: "graphql field from a file has no readable owner",
     args: ["api", "graphql", "-F", "query=@f.graphql"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "no-target",
+    remoteIsSelf: true,
   },
   {
     name: "graphql mutation has no readable owner",
     args: ["api", "graphql", "-f", "query=mutation{...}"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "no-target",
+    remoteIsSelf: true,
   },
   {
     name: "api target conflicts with the cwd remote",
     args: ["api", "repos/dwango/x/issues", "--input", "-"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "split",
+    remoteIsSelf: true,
+  },
+  {
+    name: "api user on a company remote has no target and is not self",
+    args: ["api", "user"],
+    remote: { host: "github.com", owner: "dwango" },
+    expected: "undetermined",
+    cause: "no-target",
+    remoteIsSelf: false,
   },
   {
     name: "api target matches the company remote",
@@ -110,6 +132,8 @@ const cases: OwnerCase[] = [
     args: ["auth", "token"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "no-target",
+    remoteIsSelf: true,
   },
   {
     name: "an explicit URL outside a repository selects its owner",
@@ -123,6 +147,8 @@ const cases: OwnerCase[] = [
     args: ["pr", "view", "https://github.com/w3c/y/pull/1"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "split",
+    remoteIsSelf: true,
   },
   {
     name: "a fork uses its upstream owner",
@@ -136,6 +162,8 @@ const cases: OwnerCase[] = [
     args: ["pr", "list", "-R", "dwango/x"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "split",
+    remoteIsSelf: true,
   },
   {
     name: "GH_REPO supplies a company target outside a repository",
@@ -157,24 +185,32 @@ const cases: OwnerCase[] = [
     args: ["pr", "view", "https://github.com/w3c/y/pull/1", "-R", "dwango/x"],
     remote: null,
     expected: "undetermined",
+    cause: "split",
+    remoteIsSelf: false,
   },
   {
     name: "an alias has no readable owner",
-    args: ["co"],
+    args: ["co", "1"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "unreadable",
+    remoteIsSelf: true,
   },
   {
     name: "an extension has no readable owner",
     args: ["dash"],
     remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "unreadable",
+    remoteIsSelf: true,
   },
   {
     name: "search has no repository owner",
     args: ["search", "issues", "foo"],
-    remote: null,
+    remote: { host: "github.com", owner: "berlysia" },
     expected: "undetermined",
+    cause: "no-target",
+    remoteIsSelf: true,
   },
   {
     name: "pr checks uses the company remote",
@@ -256,7 +292,7 @@ const cases: OwnerCase[] = [
   },
 ];
 
-test("T2 owner cases", async (t) => {
+test("T1 owner cases", async (t) => {
   for (const row of cases) {
     await t.test(row.name, () => {
       const result = resolveOwner({
@@ -266,6 +302,11 @@ test("T2 owner cases", async (t) => {
         companyOrgs: COMPANY_ORGS,
       });
       assert.equal(result.kind, row.expected);
+      if (result.kind === "undetermined") {
+        if (row.cause !== undefined) assert.equal(result.cause, row.cause);
+        if (row.remoteIsSelf !== undefined)
+          assert.equal(result.remoteIsSelf, row.remoteIsSelf);
+      }
       if (row.owner !== undefined && "owner" in result) {
         assert.equal(result.owner, row.owner);
       }

@@ -75,7 +75,18 @@ export type OwnerResult =
   | { kind: "self"; owner: string }
   | { kind: "company"; owner: string }
   | { kind: "other"; owner: string }
-  | { kind: "undetermined"; reason: string };
+  | {
+      kind: "undetermined";
+      // no-target: nothing names a target (`gh api user`, `gh api graphql`,
+      //   `gh search`); split: the targets disagree (explicit vs remote, or
+      //   several owners); unreadable: the target cannot be read (alias,
+      //   extension, a malformed --repo/--owner/GH_REPO, an odd api path).
+      cause: "no-target" | "split" | "unreadable";
+      reason: string;
+      // The cwd remote is the user's own repository on github.com. Used only
+      // to pick the App token for no-target reads (spec K11).
+      remoteIsSelf: boolean;
+    };
 
 type Target = { host: string; owner: string };
 
@@ -187,7 +198,10 @@ type ApiTarget =
   | { kind: "unreadable" };
 
 function apiTarget(path: string | null): ApiTarget {
-  if (path === null || path === "graphql") return { kind: "unreadable" };
+  if (path === null) return { kind: "unreadable" };
+  // GraphQL names its target inside the query, which the wrapper does not
+  // parse: treat it as naming none (spec K11).
+  if (path.replace(/^\/+/, "") === "graphql") return { kind: "none" };
   if (path.includes("://")) {
     const t = parseUrlArg(path);
     return t ? { kind: "owner", target: t } : { kind: "unreadable" };
@@ -219,6 +233,14 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   const { args, env, remote } = input;
   const selfOwners = input.selfOwners ?? SELF_OWNERS;
   const top = args[0] ?? "";
+  const remoteIsSelf =
+    remote !== null &&
+    remote.host === GITHUB_HOST &&
+    selfOwners.includes(remote.owner);
+  const undetermined = (
+    cause: "no-target" | "split" | "unreadable",
+    reason: string,
+  ): OwnerResult => ({ kind: "undetermined", cause, reason, remoteIsSelf });
 
   // Hosts first, from every place gh reads one.
   const hosts: string[] = [];
@@ -230,11 +252,11 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   for (const v of flagValues(args, "repo", "R")) {
     const t = parseRepoArg(v) ?? parseUrlArg(v);
     if (t) explicit.push(t);
-    else return { kind: "undetermined", reason: `unreadable --repo ${v}` };
+    else return undetermined("unreadable", `unreadable --repo ${v}`);
   }
   for (const v of flagValues(args, "owner", null)) {
     if (!OWNER_RE.test(v)) {
-      return { kind: "undetermined", reason: `unreadable --owner ${v}` };
+      return undetermined("unreadable", `unreadable --owner ${v}`);
     }
     explicit.push({ host: GITHUB_HOST, owner: v.toLowerCase() });
   }
@@ -265,7 +287,7 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   if (repoScoped && env.GH_REPO) {
     const t = parseRepoArg(env.GH_REPO);
     if (t) explicit.push(t);
-    else return { kind: "undetermined", reason: "unreadable GH_REPO" };
+    else return undetermined("unreadable", "unreadable GH_REPO");
   }
 
   for (const t of explicit) hosts.push(t.host);
@@ -274,28 +296,25 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   if (foreign !== undefined) return { kind: "other-host", host: foreign };
 
   if (!BUILTIN_COMMANDS.has(top)) {
-    return { kind: "undetermined", reason: "alias or extension" };
+    return undetermined("unreadable", "alias or extension");
   }
   if (top === "api" && apiInfo?.kind === "unreadable") {
-    return { kind: "undetermined", reason: "api path not readable" };
+    return undetermined("unreadable", "api path not readable");
   }
 
   const owners = [...new Set(explicit.map((t) => t.owner))];
   if (owners.length > 1) {
-    return { kind: "undetermined", reason: "several owners" };
+    return undetermined("split", "several owners");
   }
   let owner: string | null = owners[0] ?? null;
   if (owner !== null) {
     if (remote && remote.owner !== owner) {
-      return {
-        kind: "undetermined",
-        reason: "explicit target and remote differ",
-      };
+      return undetermined("split", "explicit target and remote differ");
     }
   } else if (repoScoped && remote) {
     owner = remote.owner;
   }
-  if (owner === null) return { kind: "undetermined", reason: "no target" };
+  if (owner === null) return undetermined("no-target", "no target");
   if (selfOwners.includes(owner)) return { kind: "self", owner };
   if (input.companyOrgs.includes(owner)) return { kind: "company", owner };
   return { kind: "other", owner };

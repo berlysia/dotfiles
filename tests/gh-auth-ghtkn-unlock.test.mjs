@@ -28,7 +28,9 @@ case "$1 $2" in
   "info "*)
     st=$(cat "$s/agent")
     if [ "$st" = stopped ]; then echo '{"agent":{"running":false}}'
-    elif [ -f "$s/info-broken" ]; then exit 1
+    elif [ -f "$s/info-broken" ]; then
+      : > "$s/info-requested"
+      exit 1
     elif [ "$st" = unlocked ]; then echo '{"agent":{"running":true,"locked":false}}'
     else echo '{"agent":{"running":true,"locked":true}}'; fi ;;
   "exec -e")
@@ -49,14 +51,20 @@ case "$1 $2" in
         printf '%s\\n' "$line" > "$s/received"
         case "$mode" in
           reject) exit 1 ;;
-          accept) echo unlocked > "$s/agent"; exit 0 ;;
+          accept)
+            echo unlocked > "$s/agent"
+            [ -n "\${FAKE_UNLOCK_COMPLETED_AT:-}" ] && echo "$FAKE_UNLOCK_COMPLETED_AT" > "$s/unlock-completed-at"
+            exit 0 ;;
           accept-hang) echo unlocked > "$s/agent"; read -r -t 30 <> "$s/hold" ;;
           hang) read -r -t 30 <> "$s/hold" ;;
         esac ;;
     esac
     [ -n "\${FAKE_UNLOCK_EXIT:-}" ] && exit "$FAKE_UNLOCK_EXIT"
     sleep "\${FAKE_UNLOCK_SLEEP:-0}"
-    echo unlocked > "$s/agent" ;;
+    echo unlocked > "$s/agent"
+    if [ -n "\${FAKE_UNLOCK_COMPLETED_AT:-}" ]; then
+      echo "$FAKE_UNLOCK_COMPLETED_AT" > "$s/unlock-completed-at"
+    fi ;;
   *) exit 64 ;;
 esac
 `;
@@ -88,9 +96,21 @@ case "$1" in
   restart)
     echo "restart $2" >> "$s/log"
     echo locked > "$s/agent"
+    rm -f "$s/info-requested"
     [ -f "$s/cap-after-restart" ] && cp "$s/cap-after-restart" "$s/cap"
     exit 0 ;;
   show)
+    if [ "$*" = "show --timestamp=unix -p ActiveEnterTimestamp -p RuntimeMaxUSec ghtkn-agent.service" ]; then
+      [ -f "$s/stop-time-fail" ] && exit 1
+      if [ -f "$s/unlock-completed-at" ]; then
+        active_enter=$(($(cat "$s/unlock-completed-at") - 30))
+      else
+        active_enter=$(cat "$s/active-enter")
+      fi
+      echo "ActiveEnterTimestamp=@$active_enter"
+      echo "RuntimeMaxUSec=$(cat "$s/cap")"
+      exit 0
+    fi
     echo "RuntimeMaxUSec=$(cat "$s/cap")"
     echo "NeedDaemonReload=$(cat "$s/reload")" ;;
   *) exit 64 ;;
@@ -103,7 +123,13 @@ afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
 });
 
-function setup({ agent = "locked", cap = "7h 30min", reload = "no" } = {}) {
+function setup({
+  agent = "locked",
+  cap = "7h 30min",
+  reload = "no",
+  activeEnterTimestamp = Date.parse("2026-11-06T13:30:30.000Z") / 1000,
+  stopTimeFailure = false,
+} = {}) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-unlock-")),
   );
@@ -124,6 +150,11 @@ function setup({ agent = "locked", cap = "7h 30min", reload = "no" } = {}) {
   fs.writeFileSync(path.join(bin, "systemctl"), FAKE_SYSTEMCTL, {
     mode: 0o755,
   });
+  fs.writeFileSync(
+    path.join(state, "active-enter"),
+    String(activeEnterTimestamp),
+  );
+  if (stopTimeFailure) fs.writeFileSync(path.join(state, "stop-time-fail"), "");
   fs.writeFileSync(path.join(state, "agent"), `${agent}\n`);
   fs.writeFileSync(path.join(state, "cap"), `${cap}\n`);
   fs.writeFileSync(path.join(state, "reload"), `${reload}\n`);
@@ -164,6 +195,44 @@ function run(ctx, { withTty = true, extraEnv = {} } = {}) {
 }
 
 const opts = { skip: !hasTools };
+
+test("success reports the ghtkn unit stop time in Asia/Tokyo", opts, () =>
+  flow({}, async (ctx) => {
+    const completion = Date.parse("2026-11-06T13:31:00.000Z") / 1000;
+    const r = await runAsync(ctx, {
+      extraEnv: {
+        FAKE_UNLOCK_MODE: "accept",
+        FAKE_UNLOCK_COMPLETED_AT: String(completion),
+        TZ: "Asia/Tokyo",
+      },
+    });
+    assert.equal(r.status, 0, r.out);
+    assert.match(
+      r.out,
+      /the ghtkn agent stays unlocked until it stops \(450 min, until 2026-11-07 06:00 JST\)/,
+    );
+  }),
+);
+
+test(
+  "a failed stop-time query prints only the lifetime and exits 0",
+  opts,
+  () =>
+    flow({ stopTimeFailure: true }, async (ctx) => {
+      const r = await runAsync(ctx, {
+        extraEnv: { FAKE_UNLOCK_MODE: "accept", TZ: "Asia/Tokyo" },
+      });
+      assert.equal(r.status, 0, r.out);
+      assert.match(
+        r.out,
+        /the ghtkn agent stays unlocked until it stops \(450 min\)/,
+      );
+      assert.doesNotMatch(
+        r.out,
+        /the ghtkn agent stays unlocked until it stops \(450 min, until /,
+      );
+    }),
+);
 
 test("a matching cap restarts the agent and unlocks with refresh", opts, () => {
   const ctx = setup();
@@ -442,7 +511,11 @@ describe("ghk unlock mine with a 1Password item", { concurrency: true }, () => {
           ["-qec", `exec bash ${wrapper} unlock mine`, "/dev/null"],
           { env: ctx.env, stdio: "ignore", detached: true },
         );
-        await new Promise((r) => setTimeout(r, 1000));
+        const infoRequested = path.join(ctx.state, "info-requested");
+        const deadline = Date.now() + 1000;
+        while (!fs.existsSync(infoRequested) && Date.now() < deadline)
+          await new Promise((r) => setTimeout(r, 10));
+        assert.ok(fs.existsSync(infoRequested), "the agent was never queried");
         assert.deepEqual(ctx.log(), ["restart ghtkn-agent.service"]);
         assert.deepEqual(ctx.opCalls(), []);
         process.kill(-child.pid, "SIGKILL");

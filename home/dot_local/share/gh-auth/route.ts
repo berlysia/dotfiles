@@ -30,6 +30,9 @@ const EXIT_AGENT = 111;
 const EXIT_APPROVAL = 112;
 const EXIT_MISSING = 127;
 const AGENT_TIMEOUT_MS = 500;
+// ghk refuses to unlock from Claude Code, its `!` prefix included (it reads as
+// an AI there), so the guidance says where to run it.
+const OUTSIDE = "in a terminal outside Claude Code (a `!` command is refused)";
 const GHTKN_TIMEOUT_MS = 800;
 
 const steps: string[] = [];
@@ -113,24 +116,24 @@ function ghtknToken(env: NodeJS.ProcessEnv): string {
   if (/agent is locked/.test(err)) {
     stop(
       EXIT_AGENT,
-      `gh-auth: the ghtkn agent is locked; run: ${CMD.unlockMine}`,
+      `gh-auth: the ghtkn agent is locked; run ${CMD.unlockMine} ${OUTSIDE}`,
     );
   }
   if (/agent is not running/.test(err)) {
     stop(
       EXIT_AGENT,
-      `gh-auth: the ghtkn agent is not running; run: systemctl --user start ghtkn-agent, then ${CMD.unlockMine}`,
+      `gh-auth: the ghtkn agent is not running; run systemctl --user start ghtkn-agent, then ${CMD.unlockMine} ${OUTSIDE}`,
     );
   }
   if (/no valid GitHub App User access token/.test(err)) {
     stop(
       EXIT_AGENT,
-      `gh-auth: ghtkn holds no GitHub App token yet; run: ${CMD.unlockMine} (it offers the device flow)`,
+      `gh-auth: ghtkn holds no GitHub App token yet; run ${CMD.unlockMine} ${OUTSIDE} (it offers the device flow)`,
     );
   }
   stop(
     EXIT_AGENT,
-    `gh-auth: ghtkn did not give a token (${r.error ? "timed out" : `exit ${r.status}`}); run: ${CMD.unlockMine}`,
+    `gh-auth: ghtkn did not give a token (${r.error ? "timed out" : `exit ${r.status}`}); run ${CMD.unlockMine} ${OUTSIDE}`,
   );
 }
 
@@ -142,17 +145,17 @@ async function agentToken(kind: "org" | "default"): Promise<string> {
     case "closed":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent is locked; run: ${CMD.unlockOrg}`,
+        `gh-auth: the org agent is locked; run ${CMD.unlockOrg} ${OUTSIDE}`,
       );
     case "stopped":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent is not running; run: systemctl --user start gh-org-agent, then ${CMD.unlockOrg}`,
+        `gh-auth: the org agent is not running; run systemctl --user start gh-org-agent, then ${CMD.unlockOrg} ${OUTSIDE}`,
       );
     default:
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent did not answer; run: systemctl --user restart gh-org-agent, then ${CMD.unlockOrg}`,
+        `gh-auth: the org agent did not answer; run systemctl --user restart gh-org-agent, then ${CMD.unlockOrg} ${OUTSIDE}`,
       );
   }
 }
@@ -177,6 +180,7 @@ async function main(): Promise<never> {
 
   const approvalRaw = env.GH_APPROVED;
   step("unset", "GH_APPROVED");
+  step("unset", "GH_AUTH_CALLER");
   step("unset", "GH_AUTH_SELF_DIR");
 
   const human = isHuman(env);
@@ -230,13 +234,22 @@ async function main(): Promise<never> {
     }
   };
 
+  // spec K9: delivery-policy marks only its own `gh pr merge`, after its
+  // ledger and check gates. Any process of this user can set the value, so it
+  // spares the user a confirmation per merge; it is not proof of the caller.
+  const deliveryPolicyMerge =
+    env.GH_AUTH_CALLER === "delivery-policy-merge" &&
+    args[0] === "pr" &&
+    args[1] === "merge";
+
   let source: Source;
   switch (owner.kind) {
     case "self":
       source = "ghtkn";
       break;
     case "company":
-      if (access === "write" && !human && !approved) needApproval();
+      if (access === "write" && !human && !approved && !deliveryPolicyMerge)
+        needApproval();
       source = "org";
       break;
     case "other":
@@ -249,6 +262,15 @@ async function main(): Promise<never> {
       if (humanAsked) {
         confirmHuman(`a call whose owner is not known (${owner.reason})`);
         source = "org";
+      } else if (
+        access === "read" &&
+        owner.cause === "no-target" &&
+        owner.remoteIsSelf
+      ) {
+        // spec K11: in the user's own repository a read that names no target
+        // (`gh api user`, a GraphQL query) takes the App token, so the user's
+        // own PRs and merges never wait on the org agent.
+        source = "ghtkn";
       } else {
         if (access === "write" && !human && !approved) needApproval();
         source = "default";
