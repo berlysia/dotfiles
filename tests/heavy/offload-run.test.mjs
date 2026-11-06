@@ -148,22 +148,6 @@ test("T3: the copy holds tracked and untracked files, not ignored or denied ones
   }
 });
 
-test("T3: a tracked file with hard link count 2 exits 70 and leaves no temp dir", () => {
-  const w = world();
-  try {
-    const root = w.repo("r", { "a.ts": "A", "x.txt": "X" });
-    w.git(root, "add", ".");
-    w.git(root, "commit", "-qm", "init");
-    linkSync(join(root, "x.txt"), join(w.base, "twin"));
-    const r = run(w, root, "grep", "x", ".");
-    assert.equal(r.status, 70, r.stderr);
-    assert.match(r.stderr, /ハードリンク/);
-    assert.deepEqual(readdirSync(w.tmp), []);
-  } finally {
-    w.cleanup();
-  }
-});
-
 test("T3: prepareRun makes the copy; an out-of-tree symlink is not a refusal", () => {
   const w = world();
   try {
@@ -186,18 +170,6 @@ test("T3: prepareRun makes the copy; an out-of-tree symlink is not a refusal", (
     } finally {
       if (p.ok) rmSync(p.copyDir, { recursive: true, force: true });
     }
-  } finally {
-    w.cleanup();
-  }
-});
-
-test("T3: the host temp dir is removed when the entrance exits", () => {
-  const w = world();
-  try {
-    const root = w.repo("r", { "a.ts": "A" });
-    const r = run(w, root, "grep", "-r", "A", ".");
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(readdirSync(w.tmp), []);
   } finally {
     w.cleanup();
   }
@@ -288,6 +260,37 @@ const sandboxTest = (name, a, b) => {
   const [options, fn] = b === undefined ? [{}, a] : [a, b];
   return test(name, { ...options, skip: probe ?? options.skip ?? false }, fn);
 };
+
+sandboxTest(
+  "T3: a tracked file with hard link count 2 exits 70 and leaves no temp dir",
+  () => {
+    const w = world();
+    try {
+      const root = w.repo("r", { "a.ts": "A", "x.txt": "X" });
+      w.git(root, "add", ".");
+      w.git(root, "commit", "-qm", "init");
+      linkSync(join(root, "x.txt"), join(w.base, "twin"));
+      const r = run(w, root, "grep", "x", ".");
+      assert.equal(r.status, 70, r.stderr);
+      assert.match(r.stderr, /ハードリンク/);
+      assert.deepEqual(readdirSync(w.tmp), []);
+    } finally {
+      w.cleanup();
+    }
+  },
+);
+
+sandboxTest("T3: the host temp dir is removed when the entrance exits", () => {
+  const w = world();
+  try {
+    const root = w.repo("r", { "a.ts": "A" });
+    const r = run(w, root, "grep", "-r", "A", ".");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readdirSync(w.tmp), []);
+  } finally {
+    w.cleanup();
+  }
+});
 
 const created = (stdout, key = "created") =>
   Number(new RegExp(`${key}=(\\d+)`).exec(stdout)?.[1]);
