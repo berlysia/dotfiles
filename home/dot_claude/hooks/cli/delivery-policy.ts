@@ -16,7 +16,8 @@
  * pending (run again), 11 head changed while waiting, 12 wait budget used up,
  * 20 scope is not merge, 30 a condition is not met, 31 the PR touches a
  * protected path and is ready: the user confirms the printed `gh pr merge`
- * (this CLI never starts it for such a PR), 32 `land` allows the printed
+ * (this CLI never starts it for such a PR), or the gh wrapper needs the
+ * user's approval for the merge (the printed line starts with GH_APPROVED=1), 32 `land` allows the printed
  * `git push` (not started yet), 40 gh or git failed or the state cannot be
  * read.
  */
@@ -80,6 +81,12 @@ import {
 } from "../lib/workflow-codex.ts";
 
 const WAIT_INTERVAL_MS = 15_000;
+// What the gh wrapper prints and exits with when an AI's call needs the
+// user's approval (~/.local/share/gh-auth/lib/approval.ts, route.ts). Copied,
+// not imported: the CLI must not import the wrapper's code.
+const GH_APPROVAL_REQUIRED_EXIT = 112;
+const GH_APPROVAL_REQUIRED_TAG = "gh-auth: approval-required";
+
 const PER_CALL_TIMEOUT_MS = 10_000;
 // How long one (repo, PR, head sha) may keep asking to be run again.
 const TOTAL_WAIT_BUDGET_MS = 20 * 60_000;
@@ -203,7 +210,9 @@ exit codes:
       sync: no matching user reply yet; show ask's reply template to the user
   30  a merge condition is not met; hand back to the human
   31  protected path, all checks passed: start the printed gh pr merge (before
-      the first ";") in the foreground; the user's permission prompt confirms
+      the first ";") in the foreground; the user's permission prompt confirms.
+      Also when the gh wrapper needs the user's approval (company org): the line
+      starts with GH_APPROVED=1 and ends with "reason approval-required"
   32  land only: start the printed git push unchanged, in the foreground
   40  gh failed or the state cannot be read; hand back to the human
 `;
@@ -1340,6 +1349,20 @@ async function runLoop(
         "--match-head-commit",
         baseSha,
       ]);
+      // The gh wrapper (gh-auth) refuses an AI's merge where the user's
+      // approval is needed, before gh runs: hand it back like a protected
+      // path, with the command that asks the user through the approval hook.
+      // The CLI does not know why approval is needed (company org or an owner
+      // the wrapper could not read), so the reason stays generic.
+      if (
+        merged.status === GH_APPROVAL_REQUIRED_EXIT &&
+        merged.stderr.includes(GH_APPROVAL_REQUIRED_TAG)
+      ) {
+        return finish(
+          31,
+          `GH_APPROVED=1 gh pr merge ${prNumber} -R ${repo.nameWithOwner} --merge --match-head-commit ${baseSha}; base ${gathered.state.pr.baseRefName}; reason approval-required`,
+        );
+      }
       if (merged.status !== 0) {
         const failure = `gh pr merge failed: ${merged.stderr.trim().slice(0, 200)}`;
         // A merge that went through can still exit non-zero (timeout, lost

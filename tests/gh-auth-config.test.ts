@@ -24,11 +24,11 @@ function base(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("the shipped config.json is valid and keeps the shell prompt off", () => {
+test("the shipped config.json is valid and enables the shell prompt", () => {
   const result = readConfig(shipped);
   assert.ok(result.ok, result.ok ? "" : result.reason);
   assert.equal(result.config.agentLifetimeMinutes, 450);
-  assert.equal(result.config.promptOnShellStart, false);
+  assert.equal(result.config.promptOnShellStart, true);
   assert.ok(result.config.companyOrgs.includes("tskaigi"));
 });
 

@@ -20,6 +20,8 @@ const TARGETS = [
   ".config/systemd/user/gh-org-agent.service.d/override.conf",
   ".local/share/gh-auth/agent.ts",
   ".local/share/gh-auth/lib/config.ts",
+  ".local/share/gh-auth/bin/gh",
+  ".local/share/gh-auth/route.ts",
   ".local/bin/ghk",
   ".shell_common/gh_auth_unlock.sh",
   ".shell_common/keyring_health.sh",
