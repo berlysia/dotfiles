@@ -77,6 +77,7 @@ export const KNOWN_MODELS: readonly string[] = [
   "unknown",
   "gpt-6.1-terra",
   "gpt-6-luna",
+  "gpt-6.1-sol",
   "zai-coding-plan/glm-5.3",
   "sarashina/sarashina3.2-mini-thinking",
   "opencode-go/kimi-k2.7-code",

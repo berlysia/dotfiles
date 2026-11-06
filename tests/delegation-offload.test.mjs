@@ -3338,6 +3338,7 @@ test("offload.ts source: imports, no hard-coded providers, SQL shape", () => {
         [
           "./constants.ts",
           "./destinations.ts",
+          "./exposure-rules.ts",
           "./owner-check.ts",
           "./store.ts",
           "./schema.ts",
@@ -3351,4 +3352,17 @@ test("offload.ts source: imports, no hard-coded providers, SQL shape", () => {
   assert.equal(/SELECT\s+value/i.test(src), false);
   assert.equal(/,\s*value\b/.test(src), false);
   assert.equal(/immutable/i.test(src), false);
+});
+
+test("exposure-rules.ts is a leaf: it imports only node: modules", () => {
+  const src = readFileSync(
+    new URL(
+      "../home/dot_local/share/delegation/exposure-rules.ts",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const targets = [...src.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(targets.length > 0);
+  for (const t of targets) assert.ok(t.startsWith("node:"), t);
 });
