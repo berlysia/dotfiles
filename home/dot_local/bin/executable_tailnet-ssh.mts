@@ -2,6 +2,7 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -16,9 +17,10 @@ import {
   execFileSync,
   type ExecFileSyncOptionsWithStringEncoding,
 } from "node:child_process";
-import { createHash, ECDH } from "node:crypto";
+import { createHash, ECDH, randomBytes } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 
 interface Host {
@@ -80,6 +82,40 @@ type CommandRunner = (
   args: string[],
   options: ExecFileSyncOptionsWithStringEncoding,
 ) => string;
+
+export interface RegisterKeyHost {
+  name: string;
+  hostname: string;
+  user: string;
+  platform: "darwin" | "linux";
+  localHostname: string;
+}
+
+export interface RegisterKeyRequest {
+  name: string;
+  publicKey: string;
+  keyFingerprint: string;
+  host?: RegisterKeyHost;
+}
+
+export interface RegisterKeySection {
+  label: string;
+  values: Record<string, string>;
+}
+
+export interface RegisterKeyEdit {
+  item: Record<string, unknown>;
+  sections: RegisterKeySection[];
+  assignments: string[];
+}
+
+export interface RegisterKeyOptions {
+  stdinIsTTY?: boolean;
+  stdoutIsTTY?: boolean;
+  readConfirmation?: () => string;
+  writeOutput?: (text: string) => void;
+}
+
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Expected a JSON object");
@@ -354,6 +390,84 @@ export function fingerprint(value: unknown): string {
   const key = authorizedPublicKey(value);
   const blob = Buffer.from(key.slice(key.indexOf(" ") + 1), "base64");
   return `SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/, "")}`;
+}
+
+export function validateRegisterKeyRequestText(
+  text: string,
+): RegisterKeyRequest {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(text);
+  } catch {
+    throw new Error("Request file must contain valid JSON");
+  }
+
+  const input = record(decoded);
+  const allowed = ["name", "publicKey", "keyFingerprint", "host"];
+  if (Object.keys(input).some((field) => !allowed.includes(field))) {
+    throw new Error(`Request allows only these keys: ${allowed.join(", ")}`);
+  }
+  for (const field of ["name", "publicKey"] as const) {
+    if (!(field in input))
+      throw new Error(`Request is missing required key: ${field}`);
+  }
+
+  const name = token(input.name, "key name");
+  const suppliedPublicKey = input.publicKey;
+  if (
+    typeof suppliedPublicKey !== "string" ||
+    /[\r\n]/.test(suppliedPublicKey) ||
+    suppliedPublicKey.includes("-----BEGIN")
+  ) {
+    throw new Error("Request publicKey must be a single-line public key");
+  }
+  const keyWords = suppliedPublicKey.trim().split(/\s+/);
+  if (keyWords.length < 2) {
+    throw new Error("Request publicKey must contain a key type and key data");
+  }
+  const cleanPublicKey = authorizedPublicKey(`${keyWords[0]} ${keyWords[1]}`);
+  const keyFingerprint = fingerprint(cleanPublicKey);
+  if (
+    input.keyFingerprint !== undefined &&
+    input.keyFingerprint !== keyFingerprint
+  ) {
+    throw new Error("Request keyFingerprint does not match publicKey");
+  }
+
+  let host: RegisterKeyHost | undefined;
+  if (input.host !== undefined) {
+    const value = record(input.host);
+    const hostKeys = ["name", "hostname", "user", "platform", "localHostname"];
+    if (Object.keys(value).some((field) => !hostKeys.includes(field))) {
+      throw new Error(`Host allows only these keys: ${hostKeys.join(", ")}`);
+    }
+    for (const field of hostKeys) {
+      if (!(field in value))
+        throw new Error(`Host is missing required key: ${field}`);
+    }
+    const platform = value.platform;
+    if (platform !== "darwin" && platform !== "linux") {
+      throw new Error("Host platform must be darwin or linux");
+    }
+    host = {
+      name: token(value.name, "host alias"),
+      hostname: token(
+        value.hostname,
+        "hostname",
+        /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/,
+      ),
+      user: token(value.user, "login user"),
+      platform,
+      localHostname: token(value.localHostname, "local hostname"),
+    };
+  }
+
+  return {
+    name,
+    publicKey: cleanPublicKey,
+    keyFingerprint,
+    ...(host ? { host } : {}),
+  };
 }
 
 function keyId(value: unknown): string {
@@ -849,6 +963,151 @@ export function parseInventoryItem(value: unknown): Inventory {
   if (item.category !== undefined && item.category !== "SECURE_NOTE")
     throw new Error("Tailnet SSH inventory must be a Secure Note");
   return legacyInventory(JSON.parse(notesPlainValue(item)));
+}
+
+function normalizedHeading(value: string): string {
+  return value.replace(/\s/g, "").toLowerCase();
+}
+
+function escapedAssignmentName(value: string): string {
+  return value.replace(/[\\.=]/g, "\\$&");
+}
+
+function uniqueInventoryId(prefix: string, used: Set<string>): string {
+  let candidate = prefix;
+  let suffix = 0;
+  while (used.has(candidate)) {
+    suffix++;
+    candidate = `${prefix}-${suffix}`;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+export function buildRegisterKeyEdit(
+  itemValue: unknown,
+  request: RegisterKeyRequest,
+): RegisterKeyEdit {
+  const original = record(itemValue);
+  if (!isNewInventoryItem(original)) {
+    throw new Error(
+      "Run inventory-template first to migrate the legacy inventory item",
+    );
+  }
+  if (typeof original.id !== "string" || !original.id.trim()) {
+    throw new Error("Inventory item requires a non-empty id");
+  }
+  const vault = record(original.vault);
+  if (typeof vault.id !== "string" || !vault.id.trim()) {
+    throw new Error("Inventory item requires a non-empty vault.id");
+  }
+  if (!isArray(original.sections) || !isArray(original.fields)) {
+    throw new Error("Section inventory requires fields and sections");
+  }
+
+  const valuesForSuffix = [
+    request.name,
+    request.publicKey,
+    request.keyFingerprint,
+    ...(request.host
+      ? [
+          request.host.name,
+          request.host.hostname,
+          request.host.user,
+          request.host.platform,
+          request.host.localHostname,
+        ]
+      : [""]),
+  ];
+  const suffix = createHash("sha256")
+    .update(JSON.stringify(valuesForSuffix))
+    .digest("hex")
+    .slice(0, 32);
+
+  const sections: RegisterKeySection[] = [
+    {
+      label: `Key ${request.name} ${suffix}`,
+      values: {
+        type: "key",
+        name: request.name,
+        publicKey: request.publicKey,
+        keyFingerprint: request.keyFingerprint,
+      },
+    },
+  ];
+  if (request.host) {
+    sections.push({
+      label: `Host ${request.host.name} ${suffix}`,
+      values: {
+        type: "host",
+        name: request.host.name,
+        hostname: request.host.hostname,
+        user: request.host.user,
+        platform: request.host.platform,
+        localHostname: request.host.localHostname,
+        keyName: request.name,
+      },
+    });
+  }
+
+  const existingLabels = original.sections.map((value) => {
+    const section = record(value);
+    if (typeof section.label !== "string")
+      throw new Error("Inventory sections require a display label");
+    return section.label;
+  });
+  for (const section of sections) {
+    const collision = existingLabels.find(
+      (label) => normalizedHeading(label) === normalizedHeading(section.label),
+    );
+    if (collision !== undefined) {
+      throw new Error(`Inventory section heading already exists: ${collision}`);
+    }
+  }
+
+  const clone = JSON.parse(JSON.stringify(original)) as Record<string, unknown>;
+  const clonedSections = clone.sections;
+  const clonedFields = clone.fields;
+  if (!isArray(clonedSections) || !isArray(clonedFields)) {
+    throw new Error("Section inventory requires fields and sections");
+  }
+  const usedIds = new Set<string>();
+  for (const value of [...clonedSections, ...clonedFields]) {
+    const entry = record(value);
+    if (typeof entry.id === "string") usedIds.add(entry.id);
+  }
+
+  const assignments: string[] = [];
+  for (const [index, section] of sections.entries()) {
+    const kind = index === 0 ? "key" : "host";
+    const sectionId = uniqueInventoryId(
+      `register-key-${kind}-${suffix}`,
+      usedIds,
+    );
+    clonedSections.push({ id: sectionId, label: section.label });
+    for (const [fieldLabel, fieldValue] of Object.entries(section.values)) {
+      const fieldId = uniqueInventoryId(
+        `register-key-field-${createHash("sha256")
+          .update(`${sectionId}\0${fieldLabel}`)
+          .digest("hex")
+          .slice(0, 32)}`,
+        usedIds,
+      );
+      clonedFields.push({
+        id: fieldId,
+        type: "STRING",
+        label: fieldLabel,
+        value: fieldValue,
+        section: { id: sectionId, label: section.label },
+      });
+      assignments.push(
+        `${escapedAssignmentName(section.label)}.${escapedAssignmentName(fieldLabel)}[text]=${fieldValue}`,
+      );
+    }
+  }
+
+  parseInventoryItem(clone);
+  return { item: clone, sections, assignments };
 }
 
 export function inventoryTemplate(value: unknown): Record<string, unknown> {
@@ -1374,6 +1633,632 @@ export function checkConnections(
   }
 }
 
+interface ContentDifference {
+  label: string;
+  section: string;
+}
+
+function sectionLabels(item: Record<string, unknown>): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!isArray(item.sections)) return result;
+  for (const value of item.sections) {
+    const section = record(value);
+    if (typeof section.id === "string" && typeof section.label === "string") {
+      result.set(section.id, section.label);
+    }
+  }
+  return result;
+}
+
+function fieldDescription(
+  fieldValue: unknown,
+  labels: Map<string, string>,
+): ContentDifference {
+  const field = record(fieldValue);
+  const section =
+    field.section === undefined || field.section === null
+      ? "(root)"
+      : (labels.get(String(record(field.section).id)) ?? "(unknown section)");
+  return {
+    label: typeof field.label === "string" ? field.label : "(unknown field)",
+    section,
+  };
+}
+
+function fieldSectionId(field: Record<string, unknown>): string | undefined {
+  const reference = field.section;
+  if (!reference || typeof reference !== "object" || Array.isArray(reference)) {
+    return undefined;
+  }
+  const id = (reference as Record<string, unknown>).id;
+  return typeof id === "string" ? id : undefined;
+}
+
+function recordMap(values: unknown[], keyPrefix: string) {
+  const entries = new Map<string, Record<string, unknown>>();
+  const duplicates = new Set<string>();
+  values.forEach((value, index) => {
+    const entry = record(value);
+    const key =
+      typeof entry.id === "string" && entry.id
+        ? `id:${entry.id}`
+        : `index:${index}`;
+    const mapKey = `${keyPrefix}${key}`;
+    if (entries.has(mapKey)) duplicates.add(key);
+    entries.set(mapKey, entry);
+  });
+  return { entries, duplicates };
+}
+
+function existingContentDifferences(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): ContentDifference[] {
+  const differences: ContentDifference[] = [];
+  if (before.id !== after.id) {
+    differences.push({ label: "item id", section: "(item)" });
+  }
+  const beforeVault = record(before.vault);
+  const afterVault = record(after.vault);
+  if (beforeVault.id !== afterVault.id) {
+    differences.push({ label: "vault.id", section: "(item)" });
+  }
+  if (!isArray(before.sections) || !isArray(after.sections)) {
+    differences.push({ label: "sections", section: "(item)" });
+  } else {
+    const oldSections = recordMap(before.sections, "section:");
+    const currentSections = recordMap(after.sections, "section:");
+    for (const [key, section] of oldSections.entries) {
+      const current = currentSections.entries.get(key);
+      if (!current || !isDeepStrictEqual(section, current)) {
+        differences.push({
+          label: "section",
+          section:
+            typeof section.label === "string"
+              ? section.label
+              : "(unknown section)",
+        });
+      }
+    }
+    if (oldSections.duplicates.size || currentSections.duplicates.size) {
+      differences.push({ label: "section id", section: "(item)" });
+    }
+  }
+  if (!isArray(before.fields) || !isArray(after.fields)) {
+    differences.push({ label: "fields", section: "(item)" });
+  } else {
+    const oldFields = recordMap(before.fields, "field:");
+    const currentFields = recordMap(after.fields, "field:");
+    const oldLabels = sectionLabels(before);
+    for (const [key, field] of oldFields.entries) {
+      const current = currentFields.entries.get(key);
+      if (!current || !isDeepStrictEqual(field, current)) {
+        differences.push(fieldDescription(field, oldLabels));
+      }
+    }
+    if (oldFields.duplicates.size || currentFields.duplicates.size) {
+      differences.push({ label: "field id", section: "(item)" });
+    }
+  }
+  return differences;
+}
+
+function uniqueDescriptions(differences: ContentDifference[]): string[] {
+  return [
+    ...new Set(
+      differences.map(({ label, section }) => `${label} (${section})`),
+    ),
+  ];
+}
+
+function registerKeyResultDifferences(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  additions: RegisterKeySection[],
+): ContentDifference[] {
+  const differences = existingContentDifferences(before, after);
+  if (!isArray(before.sections) || !isArray(after.sections)) {
+    return differences;
+  }
+  if (!isArray(before.fields) || !isArray(after.fields)) {
+    return differences;
+  }
+  const previousSectionIds = new Set(
+    before.sections.map((value) => record(value).id),
+  );
+  const expectedLabels = new Set(additions.map((section) => section.label));
+  const addedSections = after.sections
+    .map((value) => record(value))
+    .filter((section) => !previousSectionIds.has(section.id));
+  if (addedSections.length !== additions.length) {
+    differences.push({ label: "new sections", section: "(item)" });
+  }
+
+  const labels = sectionLabels(after);
+  const expectedSectionIds = new Set<string>();
+  for (const expected of additions) {
+    const matches = addedSections.filter(
+      (section) => section.label === expected.label,
+    );
+    if (matches.length !== 1) {
+      differences.push({ label: "section", section: expected.label });
+      continue;
+    }
+    const section = matches[0];
+    if (!section) continue;
+    if (
+      typeof section.id !== "string" ||
+      !section.id ||
+      previousSectionIds.has(section.id)
+    ) {
+      differences.push({ label: "section id", section: expected.label });
+      continue;
+    }
+    expectedSectionIds.add(section.id);
+    const fields = after.fields
+      .map((value) => record(value))
+      .filter((field) => fieldSectionId(field) === section.id);
+    for (const [fieldLabel, expectedValue] of Object.entries(expected.values)) {
+      const matchesForLabel = fields.filter(
+        (field) => field.label === fieldLabel,
+      );
+      const field = matchesForLabel[0];
+      if (matchesForLabel.length !== 1 || !field) {
+        differences.push({ label: fieldLabel, section: expected.label });
+        continue;
+      }
+      if (
+        field.type !== "STRING" ||
+        field.value !== expectedValue ||
+        record(field.section).label !== expected.label
+      ) {
+        differences.push({ label: fieldLabel, section: expected.label });
+      }
+    }
+    for (const field of fields) {
+      if (!Object.hasOwn(expected.values, String(field.label))) {
+        differences.push({
+          label:
+            typeof field.label === "string" ? field.label : "(unknown field)",
+          section: expected.label,
+        });
+      }
+    }
+  }
+  for (const section of addedSections) {
+    if (
+      typeof section.label !== "string" ||
+      !expectedLabels.has(section.label)
+    ) {
+      differences.push({
+        label: "unexpected section",
+        section:
+          typeof section.label === "string"
+            ? section.label
+            : "(unknown section)",
+      });
+    }
+  }
+
+  const previousFieldIds = new Set(
+    before.fields
+      .map((value) => record(value).id)
+      .filter((id) => typeof id === "string"),
+  );
+  const addedFields = after.fields
+    .map((value) => record(value))
+    .filter(
+      (field) =>
+        typeof field.id !== "string" || !previousFieldIds.has(field.id),
+    );
+  const expectedFieldCount = additions.reduce(
+    (total, section) => total + Object.keys(section.values).length,
+    0,
+  );
+  if (addedFields.length !== expectedFieldCount) {
+    differences.push({ label: "new fields", section: "(item)" });
+  }
+  for (const field of addedFields) {
+    const sectionId = fieldSectionId(field);
+    if (typeof sectionId !== "string" || !expectedSectionIds.has(sectionId)) {
+      const description = fieldDescription(field, labels);
+      differences.push(description);
+    }
+  }
+  return differences;
+}
+
+function registerKeyLockPath(home: string): string {
+  return join(home, ".config", "tailnet-ssh", "register-key.lock");
+}
+
+function acquireRegisterKeyLock(home: string): { path: string; token: string } {
+  const path = registerKeyLockPath(home);
+  const directory = dirname(path);
+  privateDirectory(directory);
+  const token = randomBytes(16).toString("hex");
+  const contents = `${process.pid} ${token}\n`;
+  const temporary = join(
+    directory,
+    `register-key.lock.tmp-${process.pid}-${token}`,
+  );
+  let acquired = false;
+  let temporaryCreated = false;
+  try {
+    writeFileSync(temporary, contents, { mode: 0o600, flag: "wx" });
+    temporaryCreated = true;
+    try {
+      linkSync(temporary, path);
+      acquired = true;
+    } catch (error) {
+      const entry = lstatSync(path, { throwIfNoEntry: false });
+      if (entry) {
+        let processId = "unknown";
+        try {
+          const existing = readFileSync(path, "utf8").trim();
+          const match = /^(\d+)\s+[a-f0-9]+$/.exec(existing);
+          if (match?.[1]) processId = match[1];
+        } catch {
+          // A malformed or unreadable lock remains owned by whoever created it.
+        }
+        throw new Error(
+          `register-key lock is held at ${path} (process ID: ${processId}); confirm no other register-key is running, remove the lock file manually, then retry`,
+          { cause: error },
+        );
+      }
+      throw new Error(`Could not create register-key lock at ${path}`, {
+        cause: error,
+      });
+    }
+  } finally {
+    if (temporaryCreated && existsSync(temporary)) unlinkSync(temporary);
+  }
+  if (!acquired)
+    throw new Error(`Could not acquire register-key lock at ${path}`);
+  return { path, token: contents };
+}
+
+function releaseRegisterKeyLock(lock: { path: string; token: string }): void {
+  const entry = lstatSync(lock.path, { throwIfNoEntry: false });
+  if (!entry) return;
+  if (!entry.isFile()) return;
+  if (readFileSync(lock.path, "utf8") === lock.token) unlinkSync(lock.path);
+}
+
+// The line is read by a child shell, not by readSync in this process: while
+// the SIGINT handler is installed, a blocking readSync keeps waiting through
+// Ctrl-C. The child dies with the foreground process group instead, so the
+// confirmation fails and the lock is released.
+function readTerminalLine(): string {
+  return execFileSync(
+    "sh",
+    ["-c", 'IFS= read -r answer && printf %s "$answer"'],
+    {
+      encoding: "utf8",
+      stdio: ["inherit", "pipe", "inherit"],
+    },
+  ).replace(/\r$/, "");
+}
+
+function callRegisterOp(
+  run: CommandRunner,
+  args: string[],
+  label: string,
+): string {
+  try {
+    return run("op", args, { encoding: "utf8" });
+  } catch (error) {
+    throw new Error(`Could not ${label}; 1Password was not changed`, {
+      cause: error,
+    });
+  }
+}
+
+function parseRegisterOpJson(output: string, label: string): unknown {
+  try {
+    return JSON.parse(output);
+  } catch (error) {
+    throw new Error(
+      `Invalid JSON returned by ${label}; 1Password was not changed`,
+      {
+        cause: error,
+      },
+    );
+  }
+}
+
+function showRegisterKeySections(
+  sections: RegisterKeySection[],
+  writeOutput: (text: string) => void,
+): void {
+  writeOutput("Register-key will add:");
+  for (const section of sections) {
+    writeOutput(`  ${section.label}`);
+    for (const [label, value] of Object.entries(section.values)) {
+      writeOutput(`    ${label}: ${value}`);
+    }
+  }
+}
+
+let registerKeySignalHandlingInstalled = false;
+let activeRegisterKeySignal: { received?: NodeJS.Signals } | undefined;
+let registerKeySignalGeneration = 0;
+
+const registerKeyOnInterrupt = () => handleRegisterKeySignal("SIGINT");
+const registerKeyOnTerminate = () => handleRegisterKeySignal("SIGTERM");
+
+function handleRegisterKeySignal(signal: NodeJS.Signals): void {
+  if (activeRegisterKeySignal) {
+    activeRegisterKeySignal.received = signal;
+    return;
+  }
+  process.exitCode = signal === "SIGINT" ? 130 : 143;
+}
+
+function installRegisterKeySignalHandling(): void {
+  if (registerKeySignalHandlingInstalled) return;
+  process.on("SIGINT", registerKeyOnInterrupt);
+  process.on("SIGTERM", registerKeyOnTerminate);
+  registerKeySignalHandlingInstalled = true;
+}
+
+function scheduleRegisterKeySignalCleanup(generation: number): void {
+  setTimeout(() => {
+    if (generation !== registerKeySignalGeneration || activeRegisterKeySignal) {
+      return;
+    }
+    process.removeListener("SIGINT", registerKeyOnInterrupt);
+    process.removeListener("SIGTERM", registerKeyOnTerminate);
+    registerKeySignalHandlingInstalled = false;
+  }, 25);
+}
+
+export function registerKey(
+  requestText: string,
+  home: string,
+  run: CommandRunner = execFileSync,
+  options: RegisterKeyOptions = {},
+): void {
+  const request = validateRegisterKeyRequestText(requestText);
+  const stdinIsTTY = options.stdinIsTTY ?? process.stdin.isTTY === true;
+  const stdoutIsTTY = options.stdoutIsTTY ?? process.stdout.isTTY === true;
+  const writeOutput =
+    options.writeOutput ?? ((text: string) => console.log(text));
+  installRegisterKeySignalHandling();
+  const signalGeneration = ++registerKeySignalGeneration;
+  const signalState: { received?: NodeJS.Signals } = {};
+  activeRegisterKeySignal = signalState;
+  let lock: { path: string; token: string } | undefined;
+  let writeStarted = false;
+
+  try {
+    lock = acquireRegisterKeyLock(home);
+    const initialOutput = callRegisterOp(
+      run,
+      ["item", "get", "Tailnet SSH inventory", "--format", "json"],
+      "read Tailnet SSH inventory",
+    );
+    const initialItem = record(
+      parseRegisterOpJson(initialOutput, "Tailnet SSH inventory get"),
+    );
+    let initialEdit: RegisterKeyEdit;
+    try {
+      initialEdit = buildRegisterKeyEdit(initialItem, request);
+    } catch (error) {
+      throw new Error(
+        `${error instanceof Error ? error.message : "Invalid inventory"}; 1Password was not changed`,
+        { cause: error },
+      );
+    }
+
+    const listOutput = callRegisterOp(
+      run,
+      ["item", "list", "--categories", "Secure Note", "--format", "json"],
+      "list Secure Note items",
+    );
+    const listed = parseRegisterOpJson(listOutput, "Secure Note item list");
+    if (!isArray(listed)) {
+      throw new Error(
+        "Secure Note item list must be a JSON array; 1Password was not changed",
+      );
+    }
+    const matchingTitles = listed.filter((value) => {
+      const item = record(value);
+      return item.title === "Tailnet SSH inventory";
+    });
+    const firstId = initialItem.id;
+    if (
+      matchingTitles.length !== 1 ||
+      record(matchingTitles[0]).id !== firstId
+    ) {
+      throw new Error(
+        "Found zero, multiple, or a different item titled Tailnet SSH inventory; 1Password was not changed",
+      );
+    }
+
+    showRegisterKeySections(initialEdit.sections, writeOutput);
+    const vault = record(initialItem.vault);
+    const itemId = String(initialItem.id);
+    const vaultId = String(vault.id);
+    const dryRunOutput = callRegisterOp(
+      run,
+      [
+        "item",
+        "edit",
+        itemId,
+        "--vault",
+        vaultId,
+        "--dry-run",
+        "--format",
+        "json",
+        ...initialEdit.assignments,
+      ],
+      "run item edit --dry-run",
+    );
+    const dryRunItem = record(
+      parseRegisterOpJson(dryRunOutput, "item edit --dry-run"),
+    );
+    const dryRunDifferences = registerKeyResultDifferences(
+      initialItem,
+      dryRunItem,
+      initialEdit.sections,
+    );
+    try {
+      parseInventoryItem(dryRunItem);
+    } catch (error) {
+      throw new Error(
+        `Dry-run verification (d) failed: ${error instanceof Error ? error.message : "invalid inventory"}; 1Password was not changed`,
+        { cause: error },
+      );
+    }
+    if (dryRunDifferences.length) {
+      throw new Error(
+        `Dry-run verification (a)-(c) failed for ${uniqueDescriptions(dryRunDifferences).join(", ")}; 1Password was not changed`,
+      );
+    }
+    if (!stdinIsTTY || !stdoutIsTTY) {
+      throw new Error(
+        "Run register-key in an interactive terminal to confirm; 1Password was not changed",
+      );
+    }
+
+    writeOutput("Write these sections to 1Password? [y/N]");
+    const answer = (options.readConfirmation ?? readTerminalLine)()
+      .trim()
+      .toLowerCase();
+    if (answer !== "y" && answer !== "yes") {
+      throw new Error("Registration cancelled; 1Password was not changed");
+    }
+
+    const beforeWriteOutput = callRegisterOp(
+      run,
+      ["item", "get", itemId, "--vault", vaultId, "--format", "json"],
+      "re-read Tailnet SSH inventory before writing",
+    );
+    const beforeWriteItem = record(
+      parseRegisterOpJson(beforeWriteOutput, "pre-write inventory get"),
+    );
+    const changed = existingContentDifferences(initialItem, beforeWriteItem);
+    if (
+      changed.length ||
+      !isArray(initialItem.fields) ||
+      !isArray(beforeWriteItem.fields) ||
+      initialItem.fields.length !== beforeWriteItem.fields.length ||
+      !isArray(initialItem.sections) ||
+      !isArray(beforeWriteItem.sections) ||
+      initialItem.sections.length !== beforeWriteItem.sections.length
+    ) {
+      throw new Error(
+        `The inventory changed; start over (${uniqueDescriptions(changed).join(", ") || "sections or fields"}); 1Password was not changed`,
+      );
+    }
+    let currentEdit: RegisterKeyEdit;
+    try {
+      currentEdit = buildRegisterKeyEdit(beforeWriteItem, request);
+    } catch (error) {
+      throw new Error(
+        `${error instanceof Error ? error.message : "Invalid inventory"}; 1Password was not changed`,
+        { cause: error },
+      );
+    }
+    if (!isDeepStrictEqual(currentEdit.assignments, initialEdit.assignments)) {
+      throw new Error(
+        "The inventory changed; start over; 1Password was not changed",
+      );
+    }
+
+    let writeError: unknown;
+    writeStarted = true;
+    try {
+      run(
+        "op",
+        [
+          "item",
+          "edit",
+          itemId,
+          "--vault",
+          vaultId,
+          ...initialEdit.assignments,
+        ],
+        { encoding: "utf8" },
+      );
+    } catch (error) {
+      writeError = error;
+    }
+
+    let finalItem: Record<string, unknown>;
+    try {
+      const finalOutput = callRegisterOp(
+        run,
+        ["item", "get", itemId, "--vault", vaultId, "--format", "json"],
+        "read the inventory after writing",
+      );
+      finalItem = record(
+        parseRegisterOpJson(finalOutput, "final inventory get"),
+      );
+    } catch (error) {
+      throw new Error(
+        `Changes may have been made; check section ${initialEdit.sections.map((section) => section.label).join(", ")} in 1Password`,
+        { cause: error },
+      );
+    }
+
+    const finalDifferences = registerKeyResultDifferences(
+      initialItem,
+      finalItem,
+      initialEdit.sections,
+    );
+    try {
+      parseInventoryItem(finalItem);
+    } catch {
+      finalDifferences.push({
+        label: "inventory validation",
+        section: "(item)",
+      });
+    }
+    if (finalDifferences.length) {
+      throw new Error(
+        `Changes may have been made; verify ${uniqueDescriptions(finalDifferences).join(", ")} in 1Password`,
+      );
+    }
+    if (writeError !== undefined) {
+      throw new Error(
+        "op returned an error, but the registration is present in the inventory",
+        { cause: writeError },
+      );
+    }
+    writeOutput(
+      "Registration verified; review the result with tailnet-ssh plan.",
+    );
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Registration failed";
+    if (
+      writeStarted ||
+      message.includes("1Password was not changed") ||
+      message.includes("Changes may have been made") ||
+      message.includes("op returned an error")
+    ) {
+      throw error;
+    }
+    throw new Error(`${message}; 1Password was not changed`, { cause: error });
+  } finally {
+    try {
+      if (lock) releaseRegisterKeyLock(lock);
+    } finally {
+      activeRegisterKeySignal = undefined;
+      // execFileSync can defer signal delivery until this synchronous call stack ends.
+      scheduleRegisterKeySignalCleanup(signalGeneration);
+    }
+  }
+  if (signalState.received) {
+    const outcome = writeStarted
+      ? "Changes may have been made"
+      : "1Password was not changed";
+    throw new Error(`${signalState.received}; ${outcome}`);
+  }
+}
+
 const HELP = `Usage: tailnet-ssh [command]
 
 Manage the SSH configuration for tailnet machines. With no command it runs
@@ -1388,6 +2273,7 @@ Commands:
   plan                           show the planned sync from 1Password
   sync --approve <plan hash>     apply the planned sync
   check                          check connections to the configured hosts
+  register-key <request.json>    validate and register a public key
   -h, --help                     print this help and exit 0
 `;
 
@@ -1409,6 +2295,27 @@ function main() {
     console.log(
       "tailnet-ssh: private settings imported and SSH configuration applied",
     );
+  } else if (command === "register-key") {
+    if (process.argv.length !== 4) {
+      throw new Error("Usage: tailnet-ssh register-key <request.json>");
+    }
+    const requestPath = process.argv[3];
+    if (requestPath === undefined) {
+      throw new Error("Usage: tailnet-ssh register-key <request.json>");
+    }
+    if (!requestPath.endsWith(".json")) {
+      throw new Error("register-key request file name must end in .json");
+    }
+    regularFile(requestPath);
+    if (!existsSync(requestPath)) {
+      throw new Error("register-key request file does not exist");
+    }
+    const requestText = readFileSync(requestPath, "utf8");
+    validateRegisterKeyRequestText(requestText);
+    registerKey(requestText, home, execFileSync, {
+      stdinIsTTY: process.stdin.isTTY === true,
+      stdoutIsTTY: process.stdout.isTTY === true,
+    });
   } else if (command === "apply") {
     if (!existsSync(settingsPath)) return;
     applySettings(home, JSON.parse(readOptional(settingsPath)));
@@ -1437,7 +2344,7 @@ function main() {
     checkConnections(home);
   } else {
     throw new Error(
-      "Usage: tailnet-ssh [keygen|apply|import|bootstrap <machine>|inventory-template|plan|sync --approve <hash>|check]",
+      "Usage: tailnet-ssh [keygen|apply|import|register-key <request.json>|bootstrap <machine>|inventory-template|plan|sync --approve <hash>|check]",
     );
   }
 }
