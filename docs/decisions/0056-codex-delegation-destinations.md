@@ -109,27 +109,7 @@ ADR-0055 で、委譲の結果を台帳に記録し、`delegation route` が枠�
 
 ### Sol を加え、impl・mechanical の順を Terra 先にする (2026-11-06)
 
-2026-11-06、impl の委譲で route が Luna max を勧め、1 回の委譲が 35 分を超えた。利用者は、実装は遅いので Terra にやらせたい、Sol も候補に入れてよい、と述べた（dotfiles-feedback の 2 件）。review の Luna max は 1 回 3〜10 分で、問題にされていない。
-
-#### 決めたこと
-
-- 委譲先に `codex Sol` を加える。記録の条件は harness `codex-cli`、model `gpt-6.1-sol`、effort `high` で、試す effort は `medium` とする。high は Terra に合わせた仮の値で、記録の根拠は無い。Terra と同じく外へ送る委譲先には数えず、review にも使わない。ADR-0061 の外部送信の判定は、学習・保持の前提で扱う OpenCode の行だけが対象で、Sol はその外にある
-- 委譲先の順序を kind で分ける。impl と mechanical は Terra → Sol → Luna max → Sarashina（規模 S だけ）→ OpenCode Go とする。それ以外の kind は Luna max → Terra → Sarashina → OpenCode Go のままで、Sol は入れない。この順序は規則 1 の同率、規則 2、試す候補、失敗時の次点、Codex から呼んだときの規則 3 のすべてで使う。ADR-0062 の K2 が定めた impl・mechanical の順序と、上の「委譲先の順序」の mechanical の順を、この改訂で上書きする。research・review・draft・triage の出力は変えない
-- 規則 1 は採用率で選ぶので、Luna max の impl の採用率が Terra と Sol より高ければ Luna max を勧める。これは受け入れる。所要時間を route の判断に入れることは、`docs/plans/delegation-duration-in-route.md` に回した
-- impl と mechanical では、規模 M と L でも試す候補を出す。候補は Terra と Sol だけで、`kind×size` の直近 60 日の記録が 5 件未満、Codex の両方の枠が under のときに限る。ADR-0055 の K6 の 4 の「規模 S」の条件を、この範囲で外す。Luna max は impl に遅いとされたので、M・L の候補にしない。Sarashina と OpenCode Go も、ADR-0057 が却下した「規模 L に何でも出る」を避けるために、M・L の候補にしない
-- impl と mechanical では、推奨の委譲先を候補から外してから試す候補を選ぶ。外さないと、記録が無いときに同数で Terra が選ばれ、推奨と同じなので行ごと消え、Sol が出ない。推奨が sonnet か待機なら何も外さない。ほかの kind は今までどおり、選んでから推奨と同じなら捨てる
-
-#### 却下した案
-
-- 全 kind で Terra を Luna max より先にする: review と research の推奨も Terra に変わる。利用者は Luna max を先にと述べていた（ADR-0062）
-- 委譲先ごとの所要時間の中央値と kind ごとの待てる時間で推奨を選ぶ: Sol の記録が 0 件で、今の記録では選べない
-- 推奨先を外す規則を全 kind に広げる: 依頼の外の kind の試す候補が変わる
-
-#### 結果
-
-- この改訂は速さの問題を解かない。規則 1 で Luna max が選ばれれば遅さは残る
-- Luna max の impl の M・L の記録は増えにくくなる
-- Sol の effort と、Terra と Sol の順は、記録がそろってから見直す。見直しを始める条件は `docs/plans/delegation-duration-in-route.md` に書いた
+委譲先に `codex Sol` を加え、impl と mechanical の委譲先の順序を Terra → Sol → Luna max にした。上の「委譲先の順序」の mechanical の順と、試す候補の選び方の一部を上書きする。決定と理由は [ADR-0072](0072-impl-prefers-terra-and-adds-sol.md) にある。
 
 ## References
 

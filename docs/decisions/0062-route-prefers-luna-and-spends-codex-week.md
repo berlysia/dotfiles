@@ -5,7 +5,7 @@
 accepted (2026-10-30)
 
 K2 の impl・mechanical の委譲先の順序は、Terra を先に変えた。
-変えたのは [ADR-0056](0056-codex-delegation-destinations.md) の改訂（2026-11-06）である。
+変えたのは [ADR-0072](0072-impl-prefers-terra-and-adds-sol.md) である。
 
 ## Context
 
