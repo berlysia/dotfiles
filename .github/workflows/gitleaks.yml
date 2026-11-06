@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # gitleaks-action lists the PR's commits through the API; a private repository answers 403 without this
+      pull-requests: read
 
     steps:
       - name: Checkout repository
