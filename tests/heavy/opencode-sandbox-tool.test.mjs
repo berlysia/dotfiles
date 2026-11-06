@@ -236,12 +236,19 @@ async function waitFor(predicate, ms = 5000) {
 }
 
 const probe = await (async () => {
+  // CI has no bwrap: the fixture record cannot pin it, so skip before
+  // building a world rather than failing the whole file.
+  if (findOnPath("bwrap", process.env.PATH ?? "") === null) {
+    return "bwrap が PATH に無い";
+  }
   const w = world({ copy: false });
   try {
     const root = w.repo("p", { "a.ts": "A" });
     const r = await callTool(w, root, { subcommand: "ls" }, read);
     if (lastLine(r).startsWith("offload-run: 0 ")) return null;
     return `sandbox を起動できない (bwrap か特権の無い user namespace が使えない): ${r.content.trim().split("\n").slice(-2).join(" | ")}`;
+  } catch (e) {
+    return `sandbox の probe が失敗した: ${e instanceof Error ? e.message : String(e)}`;
   } finally {
     w.cleanup();
   }
