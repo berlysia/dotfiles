@@ -63,6 +63,8 @@ interface World {
   checkOutcomes: Array<"fail" | "ok">;
   /** Runs before the Nth call whose args contain `marker`. */
   onCall: Array<(args: string[]) => void>;
+  /** The answer to the classic protection's required checks. */
+  classicRequired: GhResult;
 }
 
 function freshWorld(): World {
@@ -89,6 +91,11 @@ function freshWorld(): World {
     failOn: null,
     checkOutcomes: [],
     onCall: [],
+    classicRequired: {
+      status: 1,
+      stdout: "",
+      stderr: "gh: Not Found (HTTP 404)",
+    },
   };
 }
 
@@ -235,7 +242,7 @@ describe("delivery-policy CLI", () => {
       );
     }
     if (path.includes("/protection/required_status_checks")) {
-      return { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
+      return world.classicRequired;
     }
     const files = /\/pulls\/\d+\/files\?per_page=100&page=(\d+)/.exec(path);
     if (files) {
@@ -503,6 +510,64 @@ describe("delivery-policy CLI", () => {
     world.failOn = "checkSuites";
     assert.equal(await run("merge", "5"), 40);
     assert.equal(mergeCalls().length, 0);
+  });
+
+  describe("a classic protection the token cannot read", () => {
+    const integration403: GhResult = {
+      status: 1,
+      stdout: "",
+      stderr: "gh: Resource not accessible by integration (HTTP 403)",
+    };
+
+    it("is read as no classic protection: the ruleset's checks pass and it merges", async () => {
+      record("merge");
+      world.classicRequired = integration403;
+      assert.equal(await run("merge", "5"), 0);
+      assert.equal(mergeCalls().length, 1);
+      assert.doesNotMatch(out, /classic branch protection/);
+    });
+
+    it("a stop names the unread classic protection as a possible cause", async () => {
+      record("merge");
+      world.classicRequired = integration403;
+      world.pr.mergeStateStatus = "BLOCKED";
+      assert.equal(await run("merge", "5"), 30);
+      assert.match(
+        lastLine() ?? "",
+        /^delivery-policy: 30: mergeStateStatus is BLOCKED; the classic branch protection could not be read \(HTTP 403, Resource not accessible by integration\) and was taken as absent/,
+      );
+    });
+
+    it("wait names it too when it stops", async () => {
+      world.classicRequired = integration403;
+      world.checkRuns = [
+        { name: "status-check", status: "COMPLETED", conclusion: "FAILURE" },
+      ];
+      assert.equal(await run("wait", "5"), 30);
+      assert.match(
+        lastLine() ?? "",
+        /classic branch protection could not be read/,
+      );
+    });
+
+    it("a 404 adds no note to a stop", async () => {
+      record("merge");
+      world.pr.mergeStateStatus = "BLOCKED";
+      assert.equal(await run("merge", "5"), 30);
+      assert.doesNotMatch(out, /classic branch protection/);
+    });
+
+    it("another 403 (a rate limit) is still a failed read: 40 and no merge", async () => {
+      record("merge");
+      world.classicRequired = {
+        status: 1,
+        stdout: "",
+        stderr: "gh: API rate limit exceeded for installation (HTTP 403)",
+      };
+      assert.equal(await run("merge", "5"), 40);
+      assert.equal(mergeCalls().length, 0);
+      assert.match(lastLine() ?? "", /reading the branch protection failed/);
+    });
   });
 
   describe("commit statuses", () => {
