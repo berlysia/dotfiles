@@ -18,6 +18,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enableGitShim } from "./support/git-shim.mjs";
 
+// Fixtures create directories and files without an explicit mode, so their
+// modes follow the umask of whoever started the suite. Some code under test
+// rejects group-writable directories (japanese-check/deps.ts), and under a
+// 002 umask (RC sessions, login shells with USERGROUPS_ENAB) those fixtures
+// failed while a 022 terminal passed. Pinned here, in every test process; the
+// processes a test spawns inherit it.
+// Why not give each mkdirSync a mode: every new call without one would bring
+// the failure back. Why not UMask= on the service that starts the session:
+// the suite would still depend on the caller (terminals, hooks, CI).
+// A test that needs another umask sets and restores it itself.
+process.umask(0o022);
+
 // Git exports repository-local variables to hooks (GIT_DIR, GIT_INDEX_FILE,
 // ...). When the test suite runs from the pre-commit hook, every `git` a test
 // spawns -- even with `cwd` set to a mkdtemp fixture -- inherits them and acts
