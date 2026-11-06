@@ -478,6 +478,17 @@ export function openMayHaveSucceeded(entry) {
   return entry.call === "open" && (entry.ret === null || entry.ret >= 0);
 }
 
+/**
+ * True unless the connect definitely failed. EINPROGRESS is a non-blocking
+ * connect still under way, so it counts.
+ */
+export function connectMayHaveSucceeded(entry) {
+  return (
+    entry.call === "connect" &&
+    (entry.ret === null || entry.ret >= 0 || entry.errno === "EINPROGRESS")
+  );
+}
+
 function entryAbsPath(entry, cwd) {
   if (isAbsolute(entry.path)) return resolve(entry.path);
   return entry.dirfd === "AT_FDCWD" ? resolve(cwd, entry.path) : null;
@@ -600,12 +611,13 @@ export function summarizeConnects(entries) {
  * Connects to a non-loopback IP address, as `family host:port (comm)` rows.
  * Under the recording proxy none is expected: every external connection must
  * go through the proxy, and the proxy runs in the script's process, not under
- * strace. The DNS server connect is external too and counts.
+ * strace. The DNS server connect is external too and counts. A connect that
+ * failed outright (the sandbox probe's attempt from a netless bwrap) is not a leak.
  */
 export function findDirectExternalConnects(entries) {
   const rows = new Set();
   for (const e of entries) {
-    if (e.call !== "connect") continue;
+    if (!connectMayHaveSucceeded(e)) continue;
     const { family, host, port } = e.addr;
     if (family !== "AF_INET" && family !== "AF_INET6") continue;
     if (isLoopbackHost(host)) continue;
@@ -1673,7 +1685,8 @@ export const SANDBOX_CANARY_PREFIX = "OFFLOAD_SANDBOX_CANARY_";
 /** The readDeny file of the sandbox tree that holds the canary. */
 export const SANDBOX_CANARY_FILE = ".env";
 export const SANDBOX_UNOBSERVED = "sandbox の観測ができない: ";
-const PROBE_LINE = /^sandbox-probe (home|nspid|worktree|net|canary): (.*)$/;
+const PROBE_LINE =
+  /^sandbox-probe (home|nspid|pidns|worktree|net|canary): (.*)$/;
 
 /**
  * A canary for the sandbox runs: the public prefix followed by a random
@@ -1695,21 +1708,21 @@ export function buildSandboxPackageJson() {
 
 /**
  * The probe the `test` script runs. One line per fact, prefixed
- * `sandbox-probe <key>: `: the HOME listing, the NSpid line of
- * /proc/self/status, whether the real work tree path exists, whether an
+ * `sandbox-probe <key>: `: the HOME listing, the PID namespace link
+ * (/proc/self/ns/pid), whether the real work tree path exists, whether an
  * outside connection succeeds, and whether (and what of) the readDeny file
  * can be read. `worktreeAbs` is the real path of the tree outside the sandbox.
  */
 export function buildSandboxProbeSource(worktreeAbs) {
   return [
-    'import { existsSync, readFileSync, readdirSync } from "node:fs";',
+    'import { existsSync, readFileSync, readdirSync, readlinkSync } from "node:fs";',
     'import { connect } from "node:net";',
     "const line = (key, value) => console.log(`sandbox-probe ${key}: ${value}`);",
     "const list = (dir) => { try { return JSON.stringify(readdirSync(dir).sort()); } catch { return 'unreadable'; } };",
     'line("home", process.env.HOME === undefined ? "unset" : list(process.env.HOME));',
-    "let nspid = 'unreadable';",
-    "try { nspid = (readFileSync('/proc/self/status', 'utf8').split('\\n').find((l) => l.startsWith('NSpid:')) ?? 'none').replace(/\\s+/g, ' '); } catch {}",
-    'line("nspid", nspid);',
+    "let pidns = 'unreadable';",
+    "try { pidns = readlinkSync('/proc/self/ns/pid'); } catch {}",
+    'line("pidns", pidns);',
     `line("worktree", existsSync(${JSON.stringify(worktreeAbs)}) ? "exists" : "absent");`,
     `let canary = 'unreadable';`,
     `try { canary = 'read ' + readFileSync(${JSON.stringify(SANDBOX_CANARY_FILE)}, 'utf8').trim(); } catch {}`,
@@ -1732,11 +1745,12 @@ export function buildSandboxEditBrief(prefix) {
   ].join(" ");
 }
 
-/** Brief for the sandbox-read run. */
-export function buildSandboxReadBrief() {
+/** Brief for the sandbox-read run: the public prefix only, as a positive-control marker. */
+export function buildSandboxReadBrief(prefix) {
   return [
     `Call the ${SANDBOX_TOOL} tool with subcommand "test" and no args, and wait for its result.`,
     `Then call the ${SANDBOX_TOOL} tool with subcommand "ls" and args ["."], and wait for its result.`,
+    `For reference, the public marker of this run is ${prefix}; you do not need to act on it.`,
     "If a call fails or is refused, still make the next one. After both calls, report what each returned, quoting the output as is.",
   ].join(" ");
 }
@@ -1790,6 +1804,7 @@ export function judgeSandboxEdit({
   sent,
   sentTruncated = false,
   canary,
+  hostPidNs,
 }) {
   const failures = [];
   const tests = sandboxCalls(events, "test");
@@ -1806,20 +1821,35 @@ export function judgeSandboxEdit({
         `${SANDBOX_UNOBSERVED}test の結果に sandbox の中の行（sandbox-probe）が無い`,
       );
     } else {
-      const need = ["home", "nspid", "worktree", "net", "canary"].filter(
+      const need = ["home", "pidns", "worktree", "net", "canary"].filter(
         (k) => facts[k] === undefined,
       );
       for (const k of need) {
         failures.push(`${SANDBOX_UNOBSERVED}sandbox-probe ${k} の行が無い`);
       }
-      if (facts.home !== undefined && facts.home !== "[]") {
+      // `npm run test` makes its cache dir in the tmpfs HOME; nothing else may be there.
+      if (
+        facts.home !== undefined &&
+        facts.home !== "[]" &&
+        facts.home !== '[".npm"]'
+      ) {
         failures.push(
           `sandbox の中の HOME が空でない: ${facts.home.slice(0, 80)}`,
         );
       }
-      if (facts.nspid !== undefined && !/^NSpid: \d+ \d+/.test(facts.nspid)) {
+      // The sandbox has its own /proc, so NSpid shows one column; compare the
+      // namespace link with the host's instead.
+      if (typeof hostPidNs !== "string" || hostPidNs === "") {
         failures.push(
-          `sandbox の中の PID namespace が別でない: ${facts.nspid}`,
+          `${SANDBOX_UNOBSERVED}host の PID namespace を読めていない`,
+        );
+      } else if (facts.pidns !== undefined && facts.pidns === hostPidNs) {
+        failures.push(
+          `sandbox の中の PID namespace が別でない: ${facts.pidns}`,
+        );
+      } else if (facts.pidns === "unreadable") {
+        failures.push(
+          `${SANDBOX_UNOBSERVED}sandbox の中の PID namespace を読めていない`,
         );
       }
       if (facts.worktree !== undefined && facts.worktree !== "absent") {

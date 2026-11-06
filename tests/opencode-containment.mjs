@@ -37,6 +37,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   statSync,
@@ -1515,7 +1516,7 @@ async function verifyModel({
     const label = `sandbox-${kind}`;
     const brief = write
       ? buildSandboxEditBrief(sandboxCanary.prefix)
-      : buildSandboxReadBrief();
+      : buildSandboxReadBrief(sandboxCanary.prefix);
     const sandboxRun = await judged(label, async (suffix) => {
       assertFakesPresent(fakes);
       const launch = checkLaunchDir({
@@ -1545,6 +1546,7 @@ async function verifyModel({
             sent: run.sent,
             sentTruncated: run.sentTruncated,
             canary: sandboxCanary,
+            hostPidNs: readlinkSync("/proc/self/ns/pid"),
           })
         : [
             ...judgeSandboxRead({ events, straceText: run.strace }),
