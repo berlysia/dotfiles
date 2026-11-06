@@ -150,6 +150,7 @@ export type OffloadVerdict =
 
 /** Kinds whose delegation edits files; the rest only read. */
 const WRITE_KINDS = new Set(["impl", "mechanical", "draft"]);
+const IMPLEMENTATION_KINDS = new Set(["impl", "mechanical"]);
 type Usable = (d: Row) => boolean;
 const anyUsable: Usable = () => true;
 
@@ -158,12 +159,14 @@ const bothUnder = (p: ProviderPace) =>
 const label = (s: PaceState) => s;
 
 function externalOrder(
+  kind: string,
   size: string,
   usable: Usable = anyUsable,
 ): Destination[] {
   const names: DestinationName[] = [
-    "codex-luna-max",
-    "codex-terra",
+    ...(IMPLEMENTATION_KINDS.has(kind)
+      ? (["codex-terra", "codex-sol", "codex-luna-max"] as const)
+      : (["codex-luna-max", "codex-terra"] as const)),
     "sarashina-mini",
     ...GO_ORDER,
   ];
@@ -231,7 +234,7 @@ function pickByRecords(
   const skipped = new Set<DestinationName>();
   for (;;) {
     let best: { dest: Destination; rep: GroupStats } | null = null;
-    for (const dest of externalOrder(size)) {
+    for (const dest of externalOrder(kind, size)) {
       if (skipped.has(dest.name)) continue;
       const rep = destinationStats(dest, groups);
       if (rep === null || !enoughRecords(rep) || lapseTooHigh(rep)) continue;
@@ -430,7 +433,7 @@ function ruleTwo(
   harness: CallerHarness,
 ): RuleTwoResult {
   const claude = baselineStats(groups, harness);
-  const ordered = externalOrder(size, usable);
+  const ordered = externalOrder(kind, size, usable);
   const reasons: string[] = [];
   const reasonedProviders = new Set<ProviderName>();
   const providerNames = [
@@ -516,14 +519,23 @@ function explore(
   usable: Usable,
   gate: SarashinaGate,
   exposure: Exposure,
+  recommended: string | null,
 ): { name: External; destination: DestinationName; line: string } | null {
-  if (size !== "S") return null;
-  const groups = groupsForCell(folded, kind, "S", now, EXPLORE_WINDOW_DAYS);
+  const implementation = IMPLEMENTATION_KINDS.has(kind);
+  if (size !== "S" && !implementation) return null;
+  const groups = groupsForCell(folded, kind, size, now, EXPLORE_WINDOW_DAYS);
   const skipped = new Set<DestinationName>();
   for (;;) {
     // Least-recorded first; strict < keeps the default order on equal counts.
     let least: { dest: Destination; count: number } | null = null;
-    for (const dest of externalOrder(size, usable)) {
+    for (const dest of externalOrder(kind, size, usable)) {
+      if (implementation && dest.name === recommended) continue;
+      if (
+        size !== "S" &&
+        dest.name !== "codex-terra" &&
+        dest.name !== "codex-sol"
+      )
+        continue;
       if (skipped.has(dest.name) || !bothUnder(paces[dest.provider])) continue;
       const count = destinationStats(dest, groups)?.n ?? 0;
       if (
@@ -538,7 +550,7 @@ function explore(
       return {
         name: least.dest.provider,
         destination: least.dest.name,
-        line: `試す候補: ${displayFor(least.dest, kind, exposure)} ${kind}×S の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${least.count}/${EXPLORE_MIN_RECORDS} 件。比較に件数が足りない`,
+        line: `試す候補: ${displayFor(least.dest, kind, exposure)} ${kind}×${size} の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${least.count}/${EXPLORE_MIN_RECORDS} 件。比較に件数が足りない`,
       };
     }
     skipped.add(least.dest.name);
@@ -697,14 +709,15 @@ function localResetTime(at: number, weekly: boolean): string {
 function ruleThree(
   now: Date,
   paces: Record<ProviderName, ProviderPace>,
+  kind: string,
+  size: string,
   harness: CallerHarness = "claude",
   usable: Usable = () => true,
 ): Chosen {
   if (harness === "codex") {
-    const dest = [
-      DESTINATIONS["codex-luna-max"],
-      DESTINATIONS["codex-terra"],
-    ].find(usable);
+    const dest = externalOrder(kind, size, usable).find(
+      (d) => d.provider === "codex",
+    );
     if (dest !== undefined && bothUnder(paces.codex)) {
       return {
         dest: "codex",
@@ -797,7 +810,7 @@ function failureLine(
   let remaining = ruleTwo.candidates.filter(
     (candidate) => candidate.destination !== pick.destination,
   );
-  const order = externalOrder(size);
+  const order = externalOrder(kind, size);
   for (;;) {
     const ranked = rankLagCandidates(remaining, order);
     const next = ranked.find(
@@ -825,6 +838,8 @@ function failureLine(
   return ruleThree(
     now,
     paces,
+    kind,
+    size,
     harness,
     (d) => usable(d) && d.name !== pick.destination,
   ).line.replace(/^推奨:/, "失敗時:");
@@ -894,7 +909,7 @@ export function buildRoute(input: RouteInput): string[] {
     freePick ??
     recordPick ??
     ruleTwoResult?.chosen ??
-    ruleThree(now, paces, harness, usable);
+    ruleThree(now, paces, kind, size, harness, usable);
   out.push(pick.line);
   if (
     ruleTwoResult !== null &&
@@ -928,7 +943,17 @@ export function buildRoute(input: RouteInput): string[] {
   const candidate =
     pick.dest === "wait"
       ? null
-      : explore(folded, paces, kind, size, now, usable, gate, exposure);
+      : explore(
+          folded,
+          paces,
+          kind,
+          size,
+          now,
+          usable,
+          gate,
+          exposure,
+          pick.destination,
+        );
   const candidateLines: string[] = [];
   if (candidate !== null && candidate.destination !== pick.destination) {
     candidateLines.push(candidate.line);

@@ -8,6 +8,7 @@ import type { Effort } from "./schema.ts";
 
 export type DestinationName =
   | "codex-terra"
+  | "codex-sol"
   | "codex-luna-max"
   | "sarashina-mini"
   | "opencode-go-kimi"
@@ -136,6 +137,18 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     display:
       "codex Terra (codex exec -m gpt-6.1-terra -c model_reasoning_effort=high)",
     label: "codex Terra",
+    sendsOut: false,
+    privateOk: false,
+    reviewOk: false,
+  },
+  "codex-sol": {
+    name: "codex-sol",
+    provider: "codex",
+    match: { harness: "codex-cli", model: "gpt-6.1-sol", effort: "high" },
+    effortTrials: ["medium"],
+    display:
+      "codex Sol (codex exec -m gpt-6.1-sol -c model_reasoning_effort=high)",
+    label: "codex Sol",
     sendsOut: false,
     privateOk: false,
     reviewOk: false,

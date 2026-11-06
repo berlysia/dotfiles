@@ -590,7 +590,7 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
       });
       seed(sb.store, { adopted: 4, discarded: 1 });
       const out = (await sb.run(ROUTE)).stdout;
-      assert.match(recommendation(out), /codex Luna max .*規則 2/);
+      assert.match(recommendation(out), /codex Terra .*規則 2/);
       assert.match(out, /n<5/);
     } finally {
       sb.done();
@@ -609,7 +609,7 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
       seed(sb.store, { adopted: 5, discarded: 1 });
       assert.match(
         recommendation((await sb.run(ROUTE)).stdout),
-        /codex Luna max .*規則 2/,
+        /codex Terra .*規則 2/,
       );
     } finally {
       sb.done();
@@ -644,7 +644,7 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
       seed(sb2.store, { adopted: 18, discarded: 2 });
       assert.match(
         recommendation((await sb2.run(ROUTE)).stdout),
-        /codex Luna max .*規則 2/,
+        /codex Terra .*規則 2/,
       );
     } finally {
       sb2.done();
@@ -713,7 +713,7 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
         await sb.run(["route", "--kind", "mechanical", "--size", "M"])
       ).stdout;
       // opencode is held, so mechanical goes to the next in its order.
-      assert.match(recommendation(mech), /codex Luna max.*規則 2/);
+      assert.match(recommendation(mech), /codex Terra.*規則 2/);
       assert.match(mech, /^区分: closed .*opencode/m);
       sb.setUsage(
         usageOf({
@@ -758,7 +758,7 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
       sb.setUsage(usageOf({ claude: "fail" }));
       const out = (await sb.run(ROUTE)).stdout;
       assert.match(out, /claude 5h=unknown week=unknown/);
-      assert.match(recommendation(out), /codex Luna max .*規則 2/);
+      assert.match(recommendation(out), /codex Terra .*規則 2/);
     } finally {
       sb.done();
     }
@@ -821,7 +821,7 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
         });
         const out = (await sb.run(["route", "--kind", "impl", "--size", "S"]))
           .stdout;
-        assert.doesNotMatch(out, /^試す候補: codex/m);
+        assert.doesNotMatch(out, /^試す候補: codex Terra/m);
       } finally {
         sb.done();
       }
@@ -1587,7 +1587,7 @@ test("Codex route excludes Sonnet even from the default and failure paths", () =
 test("Codex route respects provider and destination exclusions in its default", () => {
   for (const excluded of [
     new Set(["codex"]),
-    new Set(["codex-luna-max", "codex-terra"]),
+    new Set(["codex-luna-max", "codex-terra", "codex-sol"]),
   ]) {
     const lines = routeOut({ harness: "codex", excluded });
     assert.match(lines, /推奨: 待機/);
@@ -1718,7 +1718,7 @@ function routeOut({
 describe("route output: lookahead line and weekly lag", () => {
   it("lookahead still prints but weekly lag chooses the destination", () => {
     const out = routeOut({ usage: claudeLookahead, read: ok(3.17, 3.5) });
-    assert.match(recommendation(out), /codex Luna max.*\[規則 2: 週枠の遅れ\]/);
+    assert.match(recommendation(out), /codex Terra.*\[規則 2: 週枠の遅れ\]/);
     assert.match(
       lookaheadLine(out),
       /速さ 3\.2pt\/h \(観測 3\.5h\) 目安を超えるまで 2\.1h$/,
@@ -1738,7 +1738,7 @@ describe("route output: lookahead line and weekly lag", () => {
 
   it("without a forecast the weekly lag still chooses and the reason shows", () => {
     const out = routeOut({ usage: claudeLookahead });
-    assert.match(recommendation(out), /codex Luna max.*規則 2: 週枠の遅れ/);
+    assert.match(recommendation(out), /codex Terra.*規則 2: 週枠の遅れ/);
     assert.equal(lookaheadLine(out), "  先読み: 使えない (no-file)");
   });
 
@@ -1794,7 +1794,7 @@ describe("route output: lookahead line and weekly lag", () => {
         codex: { five: 10, week: 90 },
       },
     });
-    assert.match(recommendation(out), /codex Luna max.*規則 2/);
+    assert.match(recommendation(out), /codex Terra.*規則 2/);
     assert.match(recommendation(out), /claude −83pt、codex −83pt/);
   });
 
@@ -1805,7 +1805,7 @@ describe("route output: lookahead line and weekly lag", () => {
         codex: { five: 10, week: 90 },
       },
     });
-    assert.match(recommendation(out), /codex Luna max.*規則 2/);
+    assert.match(recommendation(out), /codex Terra.*規則 2/);
     assert.match(recommendation(out), /claude −93pt、codex −83pt/);
   });
 
@@ -1828,7 +1828,7 @@ describe("route output: lookahead line and weekly lag", () => {
         codex: { five: 10, week: 90 },
       },
     });
-    assert.match(recommendation(out), /codex Luna max.*規則 2/);
+    assert.match(recommendation(out), /codex Terra.*規則 2/);
   });
 
   it("keeps the first pass when an external is under and Codex week is ahead", () => {
@@ -1947,7 +1947,7 @@ describe("route output: weekly lag", () => {
     const included = run({
       paceOverride: paces({ claude: pace(8), codex: pace(3) }),
     });
-    assert.match(recommendation(included), /^推奨: codex Luna max .*規則 2/);
+    assert.match(recommendation(included), /^推奨: codex Terra .*規則 2/);
     const outside = run({
       paceOverride: paces({ claude: pace(9), codex: pace(3) }),
     });
@@ -2292,7 +2292,7 @@ describe("route output: weekly lag", () => {
       }),
     });
     assert.doesNotMatch(out, /codex Luna max: 記録で劣る/);
-    assert.match(recommendation(out), /^推奨: codex Luna max .*規則 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*規則 2/);
     assert.match(out, /^失敗時: opencode-go/m);
   });
 
@@ -2360,7 +2360,9 @@ describe("route output: no surplus candidates", () => {
         size,
         usage: opencodeSurplus,
       });
-      assert.deepEqual(tryLines(out), [], `${kind}\n${out}`);
+      if (kind === "impl" || kind === "mechanical")
+        assert.match(candidate(out), /^試す候補: codex/);
+      else assert.deepEqual(tryLines(out), [], `${kind}\n${out}`);
     }
   });
 
@@ -2377,7 +2379,7 @@ describe("route output: no surplus candidates", () => {
         size: "L",
         usage: { opencodeGo: spec },
       });
-      assert.deepEqual(tryLines(out), [], out);
+      assert.match(candidate(out), /^試す候補: codex/);
     }
   });
 
@@ -2390,7 +2392,7 @@ describe("route output: no surplus candidates", () => {
       usage: { claude: { week: 90 }, ...opencodeSurplus },
     });
     assert.match(recommendation(out), /opencode-go.*規則 2/);
-    assert.deepEqual(tryLines(out), []);
+    assert.match(candidate(out), /^試す候補: codex Terra/);
     const out2 = routeOut({
       exposure: "external-ok",
       offload: allModels,
@@ -2411,7 +2413,7 @@ describe("route output: no surplus candidates", () => {
     });
     const lines = tryLines(out);
     assert.equal(lines.length, 1, out);
-    assert.match(lines[0], /^試す候補: codex Luna max .*比較に件数が足りない$/);
+    assert.match(lines[0], /^試す候補: codex Terra .*比較に件数が足りない$/);
   });
 
   it("does not add a surplus line beside the Codex exploration line", () => {
@@ -2483,7 +2485,9 @@ describe("route output: no surplus candidates", () => {
         folded,
       });
       assert.match(recommendation(out), /^推奨: opencode-go .*規則 1/);
-      assert.deepEqual(tryLines(out), [], out);
+      if (kind === "mechanical")
+        assert.match(candidate(out), /^試す候補: codex Terra/);
+      else assert.deepEqual(tryLines(out), [], out);
     }
   });
 });
@@ -2507,7 +2511,7 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
       size: "M",
       usage: { claude: { week: 5 }, codex: underCodex },
     });
-    assert.match(recommendation(out), /codex Luna max .*規則 2: 週枠の遅れ/);
+    assert.match(recommendation(out), /codex Terra .*規則 2: 週枠の遅れ/);
     assert.doesNotMatch(out, /週枠の余り/);
   });
 
@@ -2515,7 +2519,7 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
     const out = routeOut({
       usage: { claude: { week: 100 }, codex: underCodex },
     });
-    assert.match(recommendation(out), /codex Luna max.*規則 2/);
+    assert.match(recommendation(out), /codex Terra.*規則 2/);
     assert.doesNotMatch(out, /週枠の余り/);
   });
 
@@ -2530,7 +2534,7 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
         usage: { claude: { week: 5 }, codex },
       });
       if (codex === underCodex) {
-        assert.match(recommendation(out), /codex Luna max .*規則 2/);
+        assert.match(recommendation(out), /codex Terra .*規則 2/);
       } else {
         assert.match(recommendation(out), /sonnet .*規則 2/);
       }
@@ -2547,7 +2551,7 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
     const unknownClaude = routeOut({
       usage: { claude: "fail", codex: underCodex },
     });
-    assert.match(recommendation(unknownClaude), /codex Luna max .*規則 2/);
+    assert.match(recommendation(unknownClaude), /codex Terra .*規則 2/);
   });
 
   it("keeps rule 1 and rule 0 ahead of weekly-lag selection", () => {
@@ -2606,8 +2610,8 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
       usage: { claude: { week: 5 }, codex: underCodex },
       folded: foldedWith({ ...TERRA, size: "S", adopted: 5 }),
     });
-    assert.match(recommendation(out), /codex Luna max .*規則 2/);
-    assert.deepEqual(tryLines(out), []);
+    assert.match(recommendation(out), /codex Terra .*規則 2/);
+    assert.match(candidate(out), /^試す候補: codex Sol/);
   });
 
   it("keeps exploration of another Codex destination", () => {
@@ -2617,8 +2621,8 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
       usage: { claude: { week: 5 }, codex: underCodex },
       folded: foldedWith({ ...LUNA, size: "S", adopted: 5 }),
     });
-    assert.match(recommendation(out), /codex Luna max .*規則 2/);
-    assert.match(candidate(out), /^試す候補: codex Terra/);
+    assert.match(recommendation(out), /codex Terra .*規則 2/);
+    assert.match(candidate(out), /^試す候補: codex Sol/);
   });
 
   it("suppresses exploration of the destination selected by rule 2", () => {
@@ -2627,8 +2631,8 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
       size: "S",
       usage: { claude: { week: 90 }, codex: underCodex },
     });
-    assert.match(recommendation(out), /codex Luna max.*規則 2/);
-    assert.deepEqual(tryLines(out), []);
+    assert.match(recommendation(out), /codex Terra.*規則 2/);
+    assert.match(candidate(out), /^試す候補: codex Sol/);
   });
 });
 
@@ -2678,7 +2682,7 @@ describe("route process: wiring", { concurrency: 4 }, () => {
       putForecast(sb, "s-1.json", goodForecast());
       sb.setUsage(usageOf(claudeLookahead));
       const out = (await sb.run(ROUTE)).stdout;
-      assert.match(recommendation(out), /codex Luna max .*規則 2: 週枠の遅れ/);
+      assert.match(recommendation(out), /codex Terra .*規則 2: 週枠の遅れ/);
       assert.doesNotMatch(recommendation(out), /先読み/);
       assert.match(lookaheadLine(out), /目安を超えるまで 2\.1h$/);
     } finally {
@@ -2775,6 +2779,7 @@ describe("review: new thresholds", () => {
 // ---- destinations: Terra / Luna max / opencode ---------------------------
 
 const TERRA = { harness: "codex-cli", model: "gpt-6.1-terra" };
+const SOL = { harness: "codex-cli", model: "gpt-6.1-sol", effort: "high" };
 const LUNA = { harness: "codex-cli", model: "gpt-6-luna", effort: "max" };
 const OPENCODE = {
   harness: "opencode",
@@ -2792,6 +2797,250 @@ const S_ROUTE = ["route", "--kind", "impl", "--size", "S"];
 const MECH_ROUTE = ["route", "--kind", "mechanical", "--size", "M"];
 const candidate = (out) =>
   out.split("\n").find((l) => l.startsWith("試す候補:")) ?? "";
+
+describe("Terra and Sol routing contract", () => {
+  const usage = { claude: { exhausted: true }, codex: {} };
+  const excluded = new Set([
+    "sarashina-mini",
+    "opencode-go-kimi",
+    "opencode-go-flash",
+    "opencode-go-luna",
+    "opencode-go-deepseek",
+  ]);
+  const run = (options = {}) => routeOut({ usage, excluded, ...options });
+  const records = (row, kind, size, adopted, discarded = 0, daysAgo = 5) => ({
+    ...row,
+    kind,
+    size,
+    adopted,
+    discarded,
+    daysAgo,
+  });
+  it("declares and captures Sol without changing external model lists", () => {
+    const sol = DESTINATIONS["codex-sol"];
+    assert.deepEqual(
+      [sol.provider, sol.sendsOut, sol.privateOk, sol.reviewOk, sol.label],
+      ["codex", false, false, false, "codex Sol"],
+    );
+    assert.equal(
+      sol.display,
+      "codex Sol (codex exec -m gpt-6.1-sol -c model_reasoning_effort=high)",
+    );
+    const captured = captureBash(/\((codex exec [^)]*)\)/.exec(sol.display)[1]);
+    assert.deepEqual(
+      [captured.harness, captured.model, captured.effort],
+      ["codex-cli", "gpt-6.1-sol", "high"],
+    );
+    assert.deepEqual(sendsOutModels(), [
+      "opencode-go/deepseek-v4.1-flash",
+      "opencode-go/glm-5.3-flash",
+      "opencode-go/gpt-6-luna",
+      "opencode-go/kimi-k2.7-code",
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/glm-5.3-flash-free",
+      "sarashina/sarashina3.2-mini-thinking",
+    ]);
+    assert.deepEqual(privateOkModels(), [
+      "opencode-go/deepseek-v4.1-flash",
+      "opencode-go/glm-5.3-flash",
+      "opencode-go/gpt-6-luna",
+      "opencode-go/kimi-k2.7-code",
+    ]);
+  });
+  it("uses kind-specific rule 2 order and exclusion", () => {
+    for (const [kind, size, expected] of [
+      ["impl", "L", "Terra"],
+      ["mechanical", "M", "Terra"],
+      ["review", "M", "Luna max"],
+      ["research", "L", "Luna max"],
+      ["draft", "M", "Luna max"],
+      ["triage", "M", "Luna max"],
+    ]) {
+      assert.match(
+        recommendation(run({ kind, size })),
+        new RegExp(`codex ${expected}.*規則 2`),
+        kind,
+      );
+    }
+    assert.match(
+      recommendation(
+        run({
+          kind: "impl",
+          size: "L",
+          excluded: new Set([...excluded, "codex-terra"]),
+        }),
+      ),
+      /codex Sol.*規則 2/,
+    );
+  });
+  it("uses the same order in codex rule 3", () => {
+    const codex = {
+      ...paceProvider(parseUsageSummary(usageOf(usage)).codex, NOWD, MINS),
+      weeklyLag: null,
+    };
+    for (const [kind, name] of [
+      ["impl", "Terra"],
+      ["review", "Luna max"],
+    ]) {
+      assert.match(
+        recommendation(
+          run({ kind, harness: "codex", paceOverride: { codex } }),
+        ),
+        new RegExp(`codex ${name}.*規則 3`),
+      );
+    }
+  });
+  it("orders rule 1 ties but preserves higher adoption", () => {
+    for (const kind of ["impl", "research"]) {
+      const folded = foldedOf([
+        records({}, kind, "M", 1, 4),
+        ...[TERRA, SOL, LUNA].map((row) => records(row, kind, "M", 4, 1)),
+      ]);
+      assert.match(
+        recommendation(run({ kind, folded })),
+        new RegExp(`codex ${kind === "impl" ? "Terra" : "Luna max"}.*規則 1`),
+      );
+    }
+    const folded = foldedOf([
+      records({}, "impl", "M", 3, 2),
+      records(TERRA, "impl", "M", 4, 1),
+      records(SOL, "impl", "M", 4, 1),
+      records(LUNA, "impl", "M", 5),
+    ]);
+    assert.match(recommendation(run({ folded })), /codex Luna max.*規則 1/);
+  });
+  it("orders failure alternatives only when they have history", () => {
+    const failure = (out) =>
+      out.split("\n").find((line) => line.startsWith("失敗時:")) ?? "";
+    for (const [rows, expected] of [
+      [[SOL, LUNA], "Sol"],
+      [[LUNA], "Luna max"],
+    ]) {
+      const folded = foldedOf(rows.map((row) => records(row, "impl", "L", 5)));
+      const out = run({ size: "L", folded });
+      assert.match(recommendation(out), /codex Terra/);
+      assert.match(failure(out), new RegExp(`codex ${expected}`));
+    }
+    const folded = foldedOf(
+      [SOL, LUNA].map((row) => records(row, "research", "L", 5)),
+    );
+    const out = run({ kind: "research", size: "L", folded });
+    assert.match(recommendation(out), /codex Luna max/);
+    assert.equal(failure(out), "");
+  });
+  it("offers only under-window Terra or Sol for impl and mechanical M/L", () => {
+    for (const [kind, size] of [
+      ["impl", "L"],
+      ["mechanical", "M"],
+    ]) {
+      const out = run({ kind, size });
+      assert.match(recommendation(out), /codex Terra/);
+      assert.match(
+        candidate(out),
+        new RegExp(`codex Sol .*${kind}×${size} の直近 60 日の記録 0/5 件`),
+      );
+    }
+    for (const [count, daysAgo, expected] of [
+      [4, 5, "4/5"],
+      [5, 5, null],
+      [5, 61, "0/5"],
+      [5, 60, null],
+    ]) {
+      const folded = foldedOf([records(SOL, "impl", "L", count, 0, daysAgo)]);
+      const line = candidate(run({ size: "L", folded }));
+      if (expected === null) assert.equal(line, "");
+      else
+        assert.ok(line.includes(`codex Sol`) && line.includes(expected), line);
+    }
+    assert.equal(
+      candidate(
+        run({
+          size: "L",
+          usage: { claude: { exhausted: true }, codex: { week: 90 } },
+        }),
+      ),
+      "",
+    );
+    for (const [kind, size] of [
+      ["review", "L"],
+      ["research", "M"],
+      ["draft", "L"],
+      ["triage", "M"],
+    ])
+      assert.equal(candidate(run({ kind, size })), "");
+    const folded = foldedOf(
+      [TERRA, SOL].map((row) => records(row, "impl", "L", 5)),
+    );
+    assert.equal(
+      candidate(
+        run({
+          size: "L",
+          folded,
+          excluded: new Set(["sarashina-mini"]),
+          usage: { ...usage, opencodeGo: {} },
+          exposure: "private-ok",
+          offload: () => ({ ok: true, models: [OPENCODE.model] }),
+        }),
+      ),
+      "",
+    );
+  });
+  it("removes the recommendation before S selection and preserves other kinds", () => {
+    assert.match(candidate(run({ size: "S" })), /codex Sol/);
+    const out = run({
+      size: "S",
+      excluded: new Set([...excluded, "codex-terra"]),
+    });
+    assert.match(recommendation(out), /codex Sol/);
+    assert.match(candidate(out), /codex Luna max/);
+    assert.match(out, /試す effort: codex Sol .*model_reasoning_effort=medium/);
+    assert.match(
+      run({ size: "S" }),
+      /試す effort: codex Terra .*model_reasoning_effort=medium/,
+    );
+    assert.equal(candidate(run({ kind: "review", size: "S" })), "");
+  });
+  it("allows Terra as a trial when sonnet is recommended", () => {
+    const parsed = parseUsageSummary(usageOf({}));
+    const claude = {
+      ...paceProvider(parsed.claude, NOWD, MINS),
+      weeklyLag: null,
+    };
+    const codex = {
+      ...paceProvider(parsed.codex, NOWD, MINS),
+      weeklyLag: null,
+    };
+    const out = run({ size: "L", paceOverride: { claude, codex } });
+    assert.match(recommendation(out), /sonnet.*規則 3/);
+    assert.match(candidate(out), /codex Terra/);
+  });
+  it("removes a recommended Go destination before choosing an S candidate", () => {
+    const folded = foldedOf(
+      [TERRA, SOL, LUNA].map((row) => records(row, "impl", "S", 4)),
+    );
+    const base = {
+      size: "S",
+      folded,
+      excluded: new Set(["sarashina-mini"]),
+      exposure: "private-ok",
+      offload: () => ({ ok: true, models: [OPENCODE.model] }),
+      usage: {
+        claude: { exhausted: true },
+        codex: { week: 90 },
+        opencodeGo: { week: 0 },
+      },
+    };
+    const ahead = run(base);
+    assert.match(recommendation(ahead), /opencode-go deepseek/);
+    assert.equal(candidate(ahead), "");
+    const under = run({
+      ...base,
+      usage: { ...base.usage, codex: { week: 10 } },
+    });
+    assert.match(recommendation(under), /opencode-go deepseek/);
+    assert.match(candidate(under), /codex Terra .* 4\/5 件/);
+  });
+});
 
 async function routeProcessOut(seeds, { usage, args = ROUTE } = {}) {
   const sb = sandbox();
@@ -2832,7 +3081,7 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
     ]) {
       it(`does not count ${label}`, async () => {
         const out = await routeProcessOut([{ ...spec, adopted: 6 }, SONNET_61]);
-        assert.match(recommendation(out), /codex Luna max .*規則 2/);
+        assert.match(recommendation(out), /codex Terra .*規則 2/);
       });
     }
     it("counts only Terra high effort records", async () => {
@@ -2867,36 +3116,36 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
       const mech = await routeProcessOut(seeds("mechanical"), {
         args: MECH_ROUTE,
       });
-      assert.match(recommendation(mech), /codex Luna max.*規則 1/);
+      assert.match(recommendation(mech), /codex Terra.*規則 1/);
       const impl = await routeProcessOut(seeds("impl"));
-      assert.match(recommendation(impl), /codex Luna max.*規則 1/);
+      assert.match(recommendation(impl), /codex Terra.*規則 1/);
     });
   });
 
   describe("rule 2", () => {
     const AHEAD = { claude: { week: 90, daysLeft: 6.5 } };
-    it("Luna max is first for impl and mechanical while closed", async () => {
+    it("Terra is first for impl and mechanical while closed", async () => {
       const usage = usageOf(AHEAD);
       assert.match(
         recommendation(await routeProcessOut([], { usage })),
-        /codex Luna max.*規則 2/,
+        /codex Terra.*規則 2/,
       );
       assert.match(
         recommendation(await routeProcessOut([], { usage, args: MECH_ROUTE })),
-        /codex Luna max.*規則 2/,
+        /codex Terra.*規則 2/,
       );
     });
-    it("mechanical falls to Luna max when opencode is ahead", async () => {
+    it("mechanical falls to Terra when opencode is ahead", async () => {
       const usage = usageOf({ ...AHEAD, opencodeGo: { week: 90 } });
       assert.match(
         recommendation(await routeProcessOut([], { usage, args: MECH_ROUTE })),
-        /codex Luna max.*規則 2/,
+        /codex Terra.*規則 2/,
       );
     });
     it("ranks Codex and Claude by their raw weekly lag", async () => {
       const usage = usageOf({ ...AHEAD, codex: { five: 10, week: 90 } });
       const rec = recommendation(await routeProcessOut([], { usage }));
-      assert.match(rec, /codex Luna max.*規則 2/);
+      assert.match(rec, /codex Terra.*規則 2/);
       assert.match(rec, /claude −83pt、codex −83pt/);
     });
     it("filters a trusted lower-adoption Luna max and explains why", async () => {
@@ -2933,22 +3182,22 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
       );
     const fill = (spec, n) => ({ ...spec, adopted: n });
 
-    it("no records: Luna max is the first exploration candidate, 0/5", async () => {
+    it("no records: Terra is the first exploration candidate, 0/5", async () => {
       const c = candidate(await run([], sonnetAhead));
-      assert.match(c, /試す候補: codex Luna max/);
+      assert.match(c, /試す候補: codex Terra/);
       assert.match(c, /0\/5 件/);
     });
     it("picks the least-recorded destination", async () => {
       const c = candidate(
         await run([fill(TERRA, 2), fill(OPENCODE, 3)], sonnetAhead),
       );
-      assert.match(c, /試す候補: codex Luna max/);
+      assert.match(c, /試す候補: codex Sol/);
     });
     it("breaks equal counts by the default order", async () => {
       const seeds = [fill(TERRA, 1), fill(LUNA, 1), fill(OPENCODE, 3)];
       assert.match(
         candidate(await run(seeds, sonnetAhead)),
-        /試す候補: codex Luna max/,
+        /試す候補: codex Sol/,
       );
       const mech = [fill(TERRA, 1), fill(LUNA, 1), fill(OPENCODE, 1)].map(
         (x) => ({ ...S, kind: "mechanical", ...x }),
@@ -2957,11 +3206,11 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
         usage: sonnetAhead,
         args: ["route", "--kind", "mechanical", "--size", "S"],
       });
-      assert.match(candidate(out), /試す候補: codex Luna max/);
+      assert.match(candidate(out), /試す候補: codex Sol/);
     });
     it("no candidate line when every destination has 5", async () => {
       const out = await run(
-        [fill(TERRA, 5), fill(LUNA, 5), fill(OPENCODE, 5)],
+        [fill(TERRA, 5), fill(SOL, 5), fill(LUNA, 5), fill(OPENCODE, 5)],
         sonnetAhead,
       );
       assert.doesNotMatch(out, /試す候補:/);
@@ -2981,7 +3230,7 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
             }),
           ),
         ),
-        /試す候補: codex Luna max/,
+        /試す候補: codex Sol/,
       );
     });
   });
@@ -3478,13 +3727,14 @@ describe("route output: sarashina", () => {
   it("try-candidate: Luna max by rule 2, sarashina as the candidate with 0/5", () => {
     const folded = foldedOf([
       { ...TERRA, size: "S", adopted: 5 },
+      { ...SOL, size: "S", adopted: 5 },
       { ...LUNA, size: "S", adopted: 5 },
     ]);
     const { out, g } = sarashinaRoute({
       usage: { claude: { week: 90 }, sarashina: {} },
       folded,
     });
-    assert.match(recommendation(out), /^推奨: codex Luna max .*規則 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*規則 2/);
     assert.equal(
       candidate(out),
       `試す候補: ${SARASHINA_DISPLAY} impl×S の直近 60 日の記録 0/5 件。比較に件数が足りない`,
@@ -3501,7 +3751,7 @@ describe("route output: sarashina", () => {
         sarashina: {},
       },
     });
-    assert.match(candidate(out), /^試す候補: codex Luna max /);
+    assert.match(candidate(out), /^試す候補: codex Terra /);
     assert.equal(g.calls, 0);
   });
 
@@ -3545,7 +3795,7 @@ describe("route output: sarashina", () => {
         usage,
         folded: foldedOf(records("M")),
       });
-      assert.match(recommendation(m.out), /^推奨: codex Luna max .*規則 2/);
+      assert.match(recommendation(m.out), /^推奨: codex Terra .*規則 2/);
       assert.deepEqual(offered(m.out), []);
       assert.equal(m.g.calls, 0);
     });
@@ -3555,7 +3805,7 @@ describe("route output: sarashina", () => {
         folded: foldedOf(records("S")),
         answer: false,
       });
-      assert.match(recommendation(r.out), /^推奨: codex Luna max .*規則 2/);
+      assert.match(recommendation(r.out), /^推奨: codex Terra .*規則 2/);
       assert.deepEqual(holdLines(r.out), [SARASHINA_HOLD]);
       assert.equal(r.g.calls, 1);
     });
@@ -3613,6 +3863,7 @@ describe("route output: sarashina", () => {
   it("record counting: OpenCode Go, Sarashina and unknown opencode records stay apart", () => {
     const base = [
       { ...TERRA, size: "S", adopted: 5 },
+      { ...SOL, size: "S", adopted: 5 },
       { ...LUNA, size: "S", adopted: 5 },
       { ...OPENCODE_UNKNOWN, size: "S", adopted: 4 },
     ];
@@ -3972,7 +4223,7 @@ describe("route exposure and verification", () => {
     const base = { exposure: "external-ok", offload: c.fn, usage: available };
     const impl = routeOut({ ...base, kind: "impl", size: "M" });
     assert.match(classification(impl), /^区分: external-ok$/);
-    assert.match(recommendation(impl), /^推奨: codex Luna max .*規則 2/);
+    assert.match(recommendation(impl), /^推奨: codex Terra .*規則 2/);
     const later = routeOut({
       ...base,
       kind: "impl",
@@ -4274,7 +4525,7 @@ describe("route rule 0: free models", () => {
       ]),
     });
     assert.doesNotMatch(recommendation(out), /規則 0: 無料/);
-    assert.match(recommendation(out), /^推奨: codex Luna max .*規則 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*規則 2/);
   });
 
   it("keeps a free model 14 points below sonnet at five records", () => {
@@ -4338,7 +4589,7 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 5 }),
       ]),
     });
-    assert.match(recommendation(out), /^推奨: codex Luna max .*規則 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*規則 2/);
     assert.doesNotMatch(recommendation(out), /規則 0: 無料/);
   });
 
@@ -4352,7 +4603,7 @@ describe("route rule 0: free models", () => {
     });
     assert.match(
       recommendation(out),
-      /^推奨: codex Luna max .*\[規則 2: 週枠の遅れ\]/,
+      /^推奨: codex Terra .*\[規則 2: 週枠の遅れ\]/,
     );
     assert.doesNotMatch(recommendation(out), /規則 0: 無料/);
   });
@@ -4379,7 +4630,7 @@ describe("route rule 0: free models", () => {
       usage: { claude: { week: 90 } },
     });
     assert.doesNotMatch(recommendation(out), /規則 0: 無料/);
-    assert.match(recommendation(out), /^推奨: codex Luna max .*規則 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*規則 2/);
     assert.match(out, /opencode free deepseek, opencode free glm/);
   });
 
@@ -4602,7 +4853,7 @@ describe("route output: opencode-go", () => {
         "opencode-go": pace(3),
       },
     });
-    assert.match(recommendation(out), /^推奨: codex Luna max /);
+    assert.match(recommendation(out), /^推奨: codex Terra /);
   });
 
   it("a clearly larger lag still wins over the existing rows", () => {
@@ -4856,6 +5107,7 @@ describe("route output: private-ok", () => {
     const over = {
       size: "S",
       folded: foldedWith(
+        { ...SOL, kind: "impl", size: "S", adopted: 5 },
         {
           harness: "codex-cli",
           model: "gpt-6.1-terra",
@@ -4912,7 +5164,7 @@ describe("route output: private-ok", () => {
       }),
     };
     const priv = run(over);
-    assert.match(priv, /^推奨: codex Luna max /m);
+    assert.match(priv, /^推奨: codex Terra /m);
     assert.match(priv, /^試す effort: /m);
     assert.doesNotMatch(priv, /external-ok/);
     const ext = run({ ...over, exposure: "external-ok", offload: allModels });

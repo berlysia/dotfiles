@@ -65,7 +65,7 @@ Claude 内で迷ったら sonnet。sonnet の結果が明らかに力不足だ�
 
 外部の委譲先への渡し方は次のとおり。commit は委譲せず、メインループが行う。
 
-- **Codex CLI の GPT-6.1 Terra と GPT-6 Luna（effort max）**: route の表示では `codex Terra` と `codex Luna max` と書かれる。推奨か試す候補の行の括弧内にある起動コマンド（`codex exec -m … -c model_reasoning_effort=…`）を、shell tool で起動する。書き込みを伴わない委譲には `-s read-only`、worktree で書く委譲には `-s workspace-write -C <worktree の絶対パス>` を付ける。stdin を待たせず、brief を最後の引数にし、標準入力を `/dev/null` にする。Workflow reviewer は通常の手打ち CLI ではなく reference skill の harness 別の経路を使う
+- **Codex CLI の GPT-6.1 Terra、GPT-6.1 Sol、GPT-6 Luna（effort max）**: route の表示では `codex Terra`、`codex Sol`、`codex Luna max` と書かれる。Sol は impl と mechanical にだけ出て、起動の形は Terra と同じである。推奨か試す候補の行の括弧内にある起動コマンド（`codex exec -m … -c model_reasoning_effort=…`）を、shell tool で起動する。書き込みを伴わない委譲には `-s read-only`、worktree で書く委譲には `-s workspace-write -C <worktree の絶対パス>` を付ける。stdin を待たせず、brief を最後の引数にし、標準入力を `/dev/null` にする。Workflow reviewer は通常の手打ち CLI ではなく reference skill の harness 別の経路を使う
   - 書き込み委譲には `git-worktree-create` で作った worktree を使う。起動前に `git worktree list --porcelain` で登録先を確認し、`-C` に渡すパスの `realpath` が対象 worktree の最上位と一致することを確かめる。
   - 配置場所の名前だけで書き込み可否を判断しない。実行環境がその worktree への書き込みを許可していることも確かめる。
   - rescue（`codex:codex-rescue` の Agent か `/codex:rescue` skill）は、route に従う委譲には使わない。rescue 経由の委譲は記録にモデルと effort が残らないので、route の比較に入らない。モデルを付けなければ Codex の設定ファイルの既定モデルで動き、effort に max も渡せない。行き詰まったときに別の視点を求める使い方は残る
