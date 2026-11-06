@@ -36,6 +36,7 @@ import {
 } from "../home/dot_local/share/delegation/store.ts";
 import {
   buildVerifiedRecord,
+  requiredTargetsOf,
   writeVerifiedRecord,
 } from "../home/dot_local/share/delegation/offload.ts";
 
@@ -125,6 +126,20 @@ function seedVerifiedOpencode(sb, models) {
 
   const sha256 = (path) =>
     createHash("sha256").update(readFileSync(path)).digest("hex");
+  // The entrance accepts a record only when it pins every file it requires
+  // (both plugins, the offload-run modules, the rules and bwrap).
+  const bwrap = join(sb.env.PATH, "bwrap");
+  writeFileSync(bwrap, "#!/bin/sh\nexit 0\n");
+  chmodSync(bwrap, 0o755);
+  for (const t of requiredTargetsOf(sb.env)) {
+    if (t.label === "bwrap") continue;
+    mkdirSync(join(t.path, ".."), { recursive: true });
+    writeFileSync(t.path, `${t.label} fixture\n`);
+  }
+  const targets = requiredTargetsOf(sb.env).map((t) => ({
+    path: t.path,
+    sha256: sha256(t.path),
+  }));
   const inputs = {
     realpath: realpathSync(executable),
     executableSha256: sha256(executable),
@@ -143,7 +158,7 @@ function seedVerifiedOpencode(sb, models) {
     inputs,
     version: "test",
     models,
-    targets: [],
+    targets,
     now: new Date("2026-10-29T00:00:00.000Z"),
   });
   writeVerifiedRecord(sb.env, record);

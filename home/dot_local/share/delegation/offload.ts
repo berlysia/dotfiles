@@ -49,6 +49,7 @@ import {
   loadExposureRules,
   matchesDeny,
 } from "./exposure-rules.ts";
+import { findOnPath } from "./offload-run-core.ts";
 import { checkRepoOwner, type OwnerCheckOptions } from "./owner-check.ts";
 import {
   createPending,
@@ -136,21 +137,41 @@ export type OffloadInputs = AuthInputs & {
   configSha256: string | null;
   /** Paths from the configuration-location list that exist. */
   foundConfigPaths: string[];
-  /** Where the one allowed safe_grep plugin file lives. */
+  /** Where the safe_grep plugin file lives (its siblings sit in the same directory). */
   pluginFilePath: string;
+  /** The files the entrance requires in the record's targets, in a fixed order. */
+  requiredTargets: RequiredTarget[];
   /** What `~/.config/opencode/plugins` holds; read once. */
   pluginsDir: PluginsDirState;
   record: RecordState;
 };
 
-/** The single file `~/.config/opencode/plugins` may hold. */
+/** The search tool plugin. */
 export const SEARCH_TOOL_FILE = "safe_grep.ts";
+/** The sandbox-run tool plugin. */
+export const SANDBOX_TOOL_FILE = "sandbox_run.ts";
+/** The only files `~/.config/opencode/plugins` may hold, both regular files. */
+export const PLUGIN_FILES: readonly string[] = [
+  SEARCH_TOOL_FILE,
+  SANDBOX_TOOL_FILE,
+];
+
+/** The files next to offload-run.ts that the sandbox runner loads. */
+const OFFLOAD_RUN_FILES = [
+  "offload-run.ts",
+  "offload-run-core.ts",
+  "exposure-rules.ts",
+  "exposure-rules.json",
+] as const;
+
+/** A path the record must carry in `targets`; `path` is null when it cannot be resolved. */
+export type RequiredTarget = { path: string | null; label: string };
 
 export type PluginsEntry = {
   name: string;
   /** A regular file, not a symlink or a directory. */
   regular: boolean;
-  /** Hashed (without following a link) only when it is the sole entry. */
+  /** Hashed (without following a link) only when the directory holds exactly PLUGIN_FILES.length entries. */
   sha256: string | null;
 };
 
@@ -1067,6 +1088,9 @@ const ENV_PASS = new Set([
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "NO_PROXY",
+  // The entrance reads verified.json under it, and the sandbox_run plugin that
+  // opencode loads must read the same one.
+  "XDG_DATA_HOME",
 ]);
 
 /** The allowlisted environment for opencode. */
@@ -1476,7 +1500,7 @@ export function findUnapprovedConfig(home: string): string[] {
 
 /**
  * List `~/.config/opencode/plugins` once. The directory is read and, when it
- * holds a single regular file, that file is hashed without following a link;
+ * holds exactly PLUGIN_FILES.length entries, the regular ones are hashed without following a link;
  * verifyOffload then decides from this one snapshot.
  */
 export function readPluginsDir(dir: string): PluginsDirState {
@@ -1500,7 +1524,7 @@ export function readPluginsDir(dir: string): PluginsDirState {
       name: d.name,
       regular: d.isFile(),
       sha256:
-        dirents.length === 1 && d.isFile()
+        dirents.length === PLUGIN_FILES.length && d.isFile()
           ? sha256File(join(dir, d.name), { noFollow: true })
           : null,
     }))
@@ -1508,7 +1532,7 @@ export function readPluginsDir(dir: string): PluginsDirState {
   return { kind: "listing", entries };
 }
 
-/** Why the plugins directory is not the one recorded safe_grep file; null if it is. */
+/** Why the plugins directory is not exactly the recorded PLUGIN_FILES; null if it is. */
 function pluginsDirProblem(
   inputs: OffloadInputs,
   targets: readonly { path: string; sha256: string }[],
@@ -1517,21 +1541,51 @@ function pluginsDirProblem(
   if (state.kind === "absent") return null;
   const dir = dirname(inputs.pluginFilePath);
   if (state.kind === "unusable") return `${dir}: ${state.reason}`;
-  const [only] = state.entries;
-  if (only === undefined || state.entries.length !== 1) {
+  if (state.entries.length !== PLUGIN_FILES.length) {
     const names = state.entries.map((e) => e.name).join(", ");
-    return `${dir}: ファイルがちょうど 1 つでない（${names || "空"}）`;
+    return `${dir}: ファイルがちょうど ${PLUGIN_FILES.length} つでない（${names || "空"}）`;
   }
-  if (only.name !== SEARCH_TOOL_FILE || !only.regular) {
-    return `${join(dir, only.name)}: 許可するのは通常のファイル ${SEARCH_TOOL_FILE} だけ`;
+  const allowed = PLUGIN_FILES.join(" と ");
+  for (const entry of state.entries) {
+    if (!PLUGIN_FILES.includes(entry.name) || !entry.regular) {
+      return `${join(dir, entry.name)}: 許可するのは通常のファイル ${allowed} だけ`;
+    }
   }
-  const recorded = targets.some(
-    (t) => t.path === inputs.pluginFilePath && t.sha256 === only.sha256,
-  );
-  if (only.sha256 === null || !recorded) {
-    return `${inputs.pluginFilePath}: ハッシュが記録に無い`;
+  // Two entries, each a distinct allowed name once entries are unique by name.
+  for (const name of PLUGIN_FILES) {
+    const entry = state.entries.find((e) => e.name === name);
+    const path = join(dir, name);
+    if (entry === undefined) {
+      return `${path}: 許可するのは通常のファイル ${allowed} だけ`;
+    }
+    const recorded = targets.some(
+      (t) => t.path === path && t.sha256 === entry.sha256,
+    );
+    if (entry.sha256 === null || !recorded) {
+      return `${path}: ハッシュが記録に無い`;
+    }
   }
   return null;
+}
+
+/**
+ * The files the entrance requires in the record: both plugins, the four
+ * offload-run files, and bwrap as offload-run resolves it (the same
+ * `findOnPath` on the same PATH). A bwrap that cannot be resolved has a null
+ * path, which verifyOffload refuses.
+ */
+export function requiredTargetsOf(env: Env): RequiredTarget[] {
+  const home = env.HOME ?? homedir();
+  const plugins = join(home, ".config", "opencode", "plugins");
+  const delegation = join(home, ".local", "share", "delegation");
+  return [
+    ...PLUGIN_FILES.map((name) => ({ path: join(plugins, name), label: name })),
+    ...OFFLOAD_RUN_FILES.map((name) => ({
+      path: join(delegation, name),
+      label: name,
+    })),
+    { path: findOnPath("bwrap", env.PATH ?? ""), label: "bwrap" },
+  ];
 }
 
 /** Gather everything verifyOffload compares. Starts nothing. */
@@ -1554,6 +1608,7 @@ export function collectOffloadInputs(env: Env): OffloadInputs {
     ),
     foundConfigPaths: findUnapprovedConfig(home),
     pluginFilePath: join(base, "plugins", SEARCH_TOOL_FILE),
+    requiredTargets: requiredTargetsOf(env),
     pluginsDir: readPluginsDir(join(base, "plugins")),
     record,
     ...collectAuthInputs(env),
@@ -1605,12 +1660,30 @@ export function verifyOffload(inputs: OffloadInputs): VerifyResult {
   if (record.executableSha256 !== inputs.executableSha256) {
     return refuse("opencode の実行ファイルが記録と違う");
   }
+  // An old record lacking any required file is stale, not merely different.
+  const recordedPaths = new Set(record.targets.map((t) => t.path));
+  for (const req of inputs.requiredTargets) {
+    if (req.path === null) return refuse(`${req.label} を解決できない`);
+    if (!recordedPaths.has(req.path)) {
+      return refuse(
+        `閉じ込めの確認が古い: ${req.label} が記録に無い（${req.path}）`,
+      );
+    }
+  }
+  const labelOf = new Map(
+    inputs.requiredTargets.flatMap((r) =>
+      r.path === null ? [] : [[r.path, r.label] as const],
+    ),
+  );
   for (const t of record.targets) {
     if (inputs.targetSha256[t.path] !== t.sha256) {
+      const label = labelOf.get(t.path);
       return refuse(
         t.path === inputs.pluginFilePath
           ? `検索ツールのファイルが記録と違う: ${t.path}`
-          : `launcher の実体が記録と違う: ${t.path}`,
+          : label !== undefined
+            ? `${label} が記録と違う: ${t.path}`
+            : `launcher の実体が記録と違う: ${t.path}`,
       );
     }
   }

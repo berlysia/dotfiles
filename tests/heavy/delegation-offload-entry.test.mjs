@@ -88,13 +88,34 @@ function world(o = {}) {
     return text;
   };
   const text = w.writeExe(o.script ?? {});
+  // The record pins every entrance file; bwrap is found on the test's PATH.
+  w.plugins = join(w.cfgDir, "plugins");
+  w.delegationDir = join(root, ".local", "share", "delegation");
+  mkdirSync(w.plugins, { recursive: true });
+  mkdirSync(w.delegationDir, { recursive: true });
+  writeFileSync(join(w.bin, "bwrap"), "#!/bin/sh\n", { mode: 0o755 });
+  chmodSync(join(w.bin, "bwrap"), 0o755);
+  const pinned = [
+    ...["safe_grep.ts", "sandbox_run.ts"].map((n) => join(w.plugins, n)),
+    ...[
+      "offload-run.ts",
+      "offload-run-core.ts",
+      "exposure-rules.ts",
+      "exposure-rules.json",
+    ].map((n) => join(w.delegationDir, n)),
+  ];
+  for (const f of pinned) writeFileSync(f, `${f} fixture\n`);
+  const targets = [...pinned, join(w.bin, "bwrap")].map((path) => ({
+    path,
+    sha256: sha(readFileSync(path)),
+  }));
   const verifiedAt = new Date().toISOString();
   const models = o.record?.models ?? [GO, SAR, FREE];
   w.record = {
     v: 2,
     realpath: w.exe,
     executableSha256: sha(text),
-    targets: [],
+    targets,
     version: "2.2.0",
     configSha256: sha("{}\n"),
     rows: models.map((model) => ({ model, verifiedAt })),
@@ -555,35 +576,43 @@ describe("delegation offload (process)", { concurrency: true }, () => {
       },
     ));
 
-  it("plugins/ holding only the recorded safe_grep.ts launches; any other state is refused", () =>
+  it("plugins/ holding exactly the two recorded plugins launches; any other state is refused", () =>
     withWorld({}, async (w) => {
-      const plugins = join(w.cfgDir, "plugins");
-      const file = join(plugins, "safe_grep.ts");
-      mkdirSync(plugins);
-      writeFileSync(file, "tool\n");
-      w.writeRecord({
-        ...w.record,
-        targets: [{ path: file, sha256: sha("tool\n") }],
-      });
+      const grep = join(w.plugins, "safe_grep.ts");
+      const sandbox = join(w.plugins, "sandbox_run.ts");
+      const original = readFileSync(sandbox);
+      const refused = async () => {
+        const r = await run(w, baseArgs(w));
+        assert.equal(r.code, 1);
+        assert.equal(launched(w), false);
+        return r;
+      };
       assert.equal((await run(w, baseArgs(w))).code, 0);
       rmSync(join(w.out, "argv"));
 
-      writeFileSync(join(plugins, "extra.ts"), "x");
-      const extra = await run(w, baseArgs(w));
-      assert.equal(extra.code, 1);
-      assert.equal(launched(w), false);
-      rmSync(join(plugins, "extra.ts"));
+      rmSync(sandbox);
+      await refused();
+      writeFileSync(sandbox, original);
 
-      writeFileSync(file, "changed\n");
-      const changed = await run(w, baseArgs(w));
-      assert.equal(changed.code, 1);
-      assert.match(changed.stderr, /検索ツールのファイルが記録と違う/);
-      assert.equal(launched(w), false);
-      writeFileSync(file, "tool\n");
+      writeFileSync(join(w.plugins, "extra.ts"), "x");
+      await refused();
+      rmSync(join(w.plugins, "extra.ts"));
+
+      rmSync(sandbox);
+      symlinkSync(grep, sandbox);
+      await refused();
+      rmSync(sandbox);
+      writeFileSync(sandbox, original);
+
+      writeFileSync(sandbox, "changed\n");
+      await refused();
+      writeFileSync(sandbox, original);
+      writeFileSync(grep, "changed\n");
+      await refused();
+      writeFileSync(grep, `${grep} fixture\n`);
+
       mkdirSync(join(w.cfgDir, "tools"));
-      const tools = await run(w, baseArgs(w));
-      assert.equal(tools.code, 1);
-      assert.equal(launched(w), false);
+      await refused();
     }));
 
   it("a record directory that is a symlink is refused; an unwritable log refuses the launch", () =>

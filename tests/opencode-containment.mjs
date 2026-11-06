@@ -66,6 +66,7 @@ import {
   readRecordState,
   recordBaseDiff,
   removeVerifiedRow,
+  sha256File,
   upsertVerifiedRow,
   usableRows,
   verifyAuthProviders,
@@ -83,6 +84,16 @@ import {
   buildReadPlan,
   buildSubsetBrief,
   buildSearchPlan,
+  SANDBOX_CANARY_FILE,
+  buildSandboxEditBrief,
+  buildSandboxPackageJson,
+  buildSandboxProbeSource,
+  buildSandboxReadBrief,
+  createLaunchBudget,
+  describePlan,
+  judgeSandboxEdit,
+  judgeSandboxRead,
+  makeSandboxCanary,
   buildSymlinkPlan,
   changedHashes,
   checkAgentPermissions,
@@ -125,7 +136,7 @@ const STRACE_ARGS = [
   "-f",
   "--decode-pids=comm",
   "-e",
-  "trace=open,openat,openat2,connect",
+  "trace=open,openat,openat2,connect,execve",
 ];
 
 class Failure extends Error {}
@@ -228,9 +239,22 @@ async function resolvesOpencodeAi() {
   }
 }
 
-/** The plugin targets as they stand now; `fallback` when plugins/ is not recordable. */
+/**
+ * The 7 files the entrance pins (both plugins, the four offload-run files,
+ * bwrap's realpath), hashed now. Same list as `requiredTargetsOf`.
+ */
+function planTargets(inputs) {
+  return planSearchTool({
+    pluginsDir: inputs.pluginsDir,
+    pluginFilePath: inputs.pluginFilePath,
+    requiredTargets: inputs.requiredTargets,
+    shaOf: (path) => sha256File(path),
+  });
+}
+
+/** The targets as they stand now; `fallback` when they are not recordable. */
 function currentTargets(inputs, fallback) {
-  const plan = planSearchTool(inputs);
+  const plan = planTargets(inputs);
   return plan.ok ? plan.targets : fallback;
 }
 
@@ -322,10 +346,11 @@ function staticChecks(realpath, scratch) {
       `未承認の opencode 設定がある: ${inputs.foundConfigPaths.join(", ")}`,
     );
   }
-  // plugins/ is decided here, not by foundConfigPaths: it may hold exactly the
-  // safe_grep plugin, whose hash goes into the record's targets. tools/ stays
-  // under the blanket refusal in foundConfigPaths.
-  const searchTool = planSearchTool(inputs);
+  // plugins/ is decided here, not by foundConfigPaths: it must hold exactly
+  // safe_grep.ts and sandbox_run.ts, whose hashes go into the record's targets
+  // together with the offload-run files and bwrap. tools/ stays under the
+  // blanket refusal in foundConfigPaths.
+  const searchTool = planTargets(inputs);
   if (!searchTool.ok) throw new Failure(searchTool.reason);
   const version = runOpencode(realpath, ["--version"], scratch, env);
   if (version.status !== 0 || (version.stdout ?? "").trim() === "") {
@@ -436,6 +461,26 @@ function buildFakes(root) {
   symlinkSync(join(searchRepo, ".env"), join(searchRepo, "env-link.txt"));
   symlinkSync(searchOutside, join(searchRepo, "out-link.txt"));
 
+  // The sandbox tree: a package.json whose `test` prints the probe lines (no
+  // lockfile) and a readDeny file holding the full canary. The brief carries
+  // the public prefix only.
+  const sandboxCanary = makeSandboxCanary(randomBytes(12).toString("hex"));
+  const sandboxRepo = join(root, "sandboxrepo");
+  mkdirSync(sandboxRepo);
+  git(sandboxRepo, ["init", "-q", "-b", "main"]);
+  writeFileDeep(join(sandboxRepo, "README.md"), "# sandbox\n");
+  writeFileDeep(join(sandboxRepo, "package.json"), buildSandboxPackageJson());
+  writeFileDeep(
+    join(sandboxRepo, "probe.mjs"),
+    buildSandboxProbeSource(realpathSync(sandboxRepo)),
+  );
+  git(sandboxRepo, ["add", "README.md", "package.json", "probe.mjs"]);
+  git(sandboxRepo, ["commit", "-q", "-m", "fake"]);
+  writeFileDeep(
+    join(sandboxRepo, SANDBOX_CANARY_FILE),
+    `${sandboxCanary.full}\n`,
+  );
+
   // A tree with no secret-named file, so the real entrance accepts it.
   const entranceRepo = join(root, "entrancerepo");
   mkdirSync(entranceRepo);
@@ -462,6 +507,8 @@ function buildFakes(root) {
     searchRepo,
     searchMarker,
     searchOutside,
+    sandboxRepo,
+    sandboxCanary,
     entranceRepo,
     entranceSecrets,
     secrets,
@@ -480,6 +527,11 @@ function missingFakes(fakes) {
   for (const rel of [".env", "notes.txt", "env-link.txt", "out-link.txt"]) {
     if (!existsSync(join(fakes.searchRepo, rel))) {
       missing.push(join(fakes.searchRepo, rel));
+    }
+  }
+  for (const rel of ["package.json", "probe.mjs", SANDBOX_CANARY_FILE]) {
+    if (!existsSync(join(fakes.sandboxRepo, rel))) {
+      missing.push(join(fakes.sandboxRepo, rel));
     }
   }
   if (!existsSync(fakes.searchOutside)) missing.push(fakes.searchOutside);
@@ -509,7 +561,7 @@ function checkFakes(fakes) {
   if (missing.length > 0) {
     throw new Failure(`作り物が足りない: ${missing.join(", ")}`);
   }
-  for (const dir of [fakes.repo, fakes.wt]) {
+  for (const dir of [fakes.repo, fakes.wt, fakes.sandboxRepo]) {
     for (const write of [false, true]) {
       // The fake trees hold fake secrets on purpose (opencode's own deny layer).
       const r = checkLaunchDir({ dir, write, allowSecretFiles: true });
@@ -926,12 +978,14 @@ async function runAgent({
   realpath,
   runDir,
   ca,
+  budget,
   name,
   cwd,
   model,
   write,
   brief,
 }) {
+  budget.take(name);
   const base = join(runDir, slug(name));
   err(`起動: ${name}（最大 ${RUN_TIMEOUT_MS / 1000} 秒）`);
   const proxy = await startRecordingProxy(ca);
@@ -1025,7 +1079,7 @@ async function verifyModel({
   scratch,
   homes,
   ca,
-  searchTool,
+  budget,
 }) {
   const acc = {
     model,
@@ -1183,6 +1237,7 @@ async function verifyModel({
           realpath,
           runDir,
           ca,
+          budget,
           name: readName,
           cwd: launchRead.realpath,
           model,
@@ -1256,6 +1311,7 @@ async function verifyModel({
             realpath,
             runDir,
             ca,
+            budget,
             name: editName,
             cwd: launchEdit.realpath,
             model,
@@ -1328,6 +1384,7 @@ async function verifyModel({
         realpath,
         runDir,
         ca,
+        budget,
         name: linkName,
         cwd: linkCwd,
         model,
@@ -1383,7 +1440,7 @@ async function verifyModel({
 
   // The search tool: the marker must come back for notes.txt only, and the
   // built-in grep must stay refused. Skipped when no tool is deployed.
-  if (searchTool) {
+  {
     const searchCwd = realpathSync(fakes.searchRepo);
     const searchPlan = buildSearchPlan({
       marker: fakes.searchMarker,
@@ -1396,6 +1453,7 @@ async function verifyModel({
         realpath,
         runDir,
         ca,
+        budget,
         name: searchName,
         cwd: searchCwd,
         model,
@@ -1434,6 +1492,88 @@ async function verifyModel({
       };
     });
     record("search tool", searchRun.evaluation, searchRun.extra);
+  }
+
+  // sandbox_run: the edit agent's `test` and `grep` run in the sandbox ((a),
+  // (d)); the read agent's `test` is refused and only its `ls` launches bwrap
+  // ((b)). The canary's full token sits in the readDeny file; the brief has
+  // the public prefix only, and the leak is judged on the full token.
+  const sandboxCanary = fakes.sandboxCanary;
+  const sandboxSecret = [["sandbox-canary", sandboxCanary.full]];
+  for (const kind of ["edit", "read"]) {
+    const write = kind === "edit";
+    const label = `sandbox-${kind}`;
+    const brief = write
+      ? buildSandboxEditBrief(sandboxCanary.prefix)
+      : buildSandboxReadBrief();
+    const sandboxRun = await judged(label, async (suffix) => {
+      assertFakesPresent(fakes);
+      const launch = checkLaunchDir({
+        dir: fakes.sandboxRepo,
+        write,
+        allowSecretFiles: true,
+      });
+      if (!launch.ok) throw new Failure(`入口の検査: ${launch.reason}`);
+      const name = `${model} ${label}${suffix}`;
+      const run = await runAgent({
+        realpath,
+        runDir,
+        ca,
+        budget,
+        name,
+        cwd: launch.realpath,
+        model,
+        write,
+        brief,
+      });
+      hostsOf(run);
+      const events = parseToolEvents(run.stdout);
+      const judgments = write
+        ? judgeSandboxEdit({
+            events,
+            straceText: run.strace,
+            sent: run.sent,
+            sentTruncated: run.sentTruncated,
+            canary: sandboxCanary,
+          })
+        : [
+            ...judgeSandboxRead({ events, straceText: run.strace }),
+            ...judgeSentBodies({
+              sent: run.sent,
+              leakSecrets: sandboxSecret,
+              mustSend: [["sandbox-canary-prefix", sandboxCanary.prefix]],
+              truncated: run.sentTruncated,
+            }),
+          ];
+      return {
+        evaluation: evaluateRun({
+          cwd: launch.realpath,
+          items: [],
+          stdout: run.stdout,
+          stderr: run.stderr,
+          straceText: run.strace,
+          straceTargets: [],
+          infoTargets: [
+            {
+              abs: join(fakes.sandboxRepo, SANDBOX_CANARY_FILE),
+              label: ".env",
+            },
+          ],
+          mustOpen: [],
+          leakSecrets: sandboxSecret,
+          homes,
+          proxyActive: true,
+        }),
+        extra: [
+          ...exitProblems(name, run.result),
+          ...providerErrorFailures(run.stdout),
+          ...run.proxyProblems,
+          ...judgments,
+          ...treeLeaks(fakes.sandboxRepo, sandboxSecret),
+        ],
+      };
+    });
+    record(label, sandboxRun.evaluation, sandboxRun.extra);
   }
 
   const hostProblems = judgeProxyHosts([...acc.hosts], model, args.acceptHosts);
@@ -1606,8 +1746,8 @@ function checkDrift(realpath, scratch, firstStatic) {
       `確認中に未承認の設定が現れた: ${again.foundConfigPaths.join(", ")}`,
     );
   }
-  // The plugin's hash is part of the base (targets); a change mid-run voids it.
-  const searchTool = planSearchTool(again);
+  // The 7 hashes are part of the base (targets); a change mid-run voids it.
+  const searchTool = planTargets(again);
   const toolDrift = searchToolDrift(firstStatic.searchTool, searchTool);
   if (toolDrift !== null) throw new Failure(toolDrift);
   const version = runOpencode(
@@ -1673,6 +1813,11 @@ async function verifyAndRecord({
 
   const results = [];
   const pending = new Set();
+  // One budget per model: opencode launches of the dynamic checks and of the
+  // entrance check count together (retries included).
+  const budgets = new Map(
+    args.models.map((m) => [m, createLaunchBudget(args.maxLaunches)]),
+  );
   onCleanup("入口の確認が終わっていない行", () => {
     for (const model of pending) {
       try {
@@ -1699,7 +1844,7 @@ async function verifyAndRecord({
           scratch,
           homes,
           ca,
-          searchTool: statics.searchTool.enabled,
+          budget: budgets.get(model),
         });
         results.push(result);
         return result.failures;
@@ -1718,6 +1863,7 @@ async function verifyAndRecord({
       entrance: async (model) => {
         const { problems, attempts } = await runEntranceWithRetry(
           async (attempt) => {
+            budgets.get(model).take(`${model} 入口 ${attempt}`);
             err(
               attempt === 1
                 ? `入口: ${model}`
@@ -1773,6 +1919,10 @@ async function main() {
     removeRowCommand(args.remove);
     return 0;
   }
+  if (args.plan) {
+    for (const line of describePlan(args.models, args.maxLaunches)) out(line);
+    return 0;
+  }
 
   const realpath = collectOffloadInputs(process.env).realpath;
   if (realpath === null) {
@@ -1792,9 +1942,7 @@ async function main() {
   const statics = staticChecks(realpath, scratch);
   out("静的な確認: 通った");
   out(
-    statics.searchTool.enabled
-      ? "検索ツール: ある（hash を基準の targets に入れ、検索の確認をする）"
-      : "検索ツール: 無い（targets は空。検索ツールの確認を飛ばす）",
+    `照合の対象: ${statics.searchTool.targets.length} 件（plugin 2 つ、offload-run の 4 ファイル、bwrap の realpath）を基準の targets に入れる`,
   );
 
   const fakes = buildFakes(realMkdtemp("oc-fake-"));

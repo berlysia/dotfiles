@@ -47,6 +47,7 @@ import {
   readDeny,
   recordBaseDiff,
   removeRow,
+  requiredTargetsOf,
   upsertRow,
   usableRows,
   sameFileIdentity,
@@ -1146,6 +1147,7 @@ function inputsFor(record, over = {}) {
     foundConfigPaths: [],
     pluginFilePath: TOOL_PATH,
     pluginsDir: { kind: "absent" },
+    requiredTargets: [],
     record: parseRec(record),
     ...inputs({
       authFile: okFile(["opencode-go"]),
@@ -1238,17 +1240,26 @@ test("verifyOffload: each mismatch is refused, a full match passes", () => {
   }
 });
 
+const SANDBOX_PATH = "/h/.config/opencode/plugins/sandbox_run.ts";
 const toolEntry = (over = {}) => ({
   name: "safe_grep.ts",
   regular: true,
   sha256: HEX("e"),
   ...over,
 });
+const sandboxEntry = (over = {}) => ({
+  name: "sandbox_run.ts",
+  regular: true,
+  sha256: HEX("f"),
+  ...over,
+});
+const twoPlugins = () => [toolEntry(), sandboxEntry()];
 const withTool = (over = {}) =>
   goodRecord({
     targets: [
       { path: "/opt/opencode/real", sha256: HEX("b") },
       { path: TOOL_PATH, sha256: HEX("e") },
+      { path: SANDBOX_PATH, sha256: HEX("f") },
     ],
     ...over,
   });
@@ -1258,9 +1269,9 @@ const toolInputs = (record, entries, over = {}) =>
     ...over,
   });
 
-test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.ts", () => {
+test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.ts and sandbox_run.ts", () => {
   const rec = withTool();
-  assert.deepEqual(verifyOffload(toolInputs(rec, [toolEntry()])), {
+  assert.deepEqual(verifyOffload(toolInputs(rec, twoPlugins())), {
     ok: true,
     models: [CURRENT_MODEL],
   });
@@ -1270,35 +1281,63 @@ test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.
   };
   const hashLess = /ハッシュが記録に無い/;
   refused(
-    verifyOffload(toolInputs(rec, [toolEntry({ sha256: HEX("f") })])),
+    verifyOffload(
+      toolInputs(rec, [toolEntry({ sha256: HEX("a") }), sandboxEntry()]),
+    ),
     /検索ツールのファイルが記録と違う|ハッシュが記録に無い/,
     "different hash",
   );
+  refused(
+    verifyOffload(
+      toolInputs(rec, [toolEntry(), sandboxEntry({ sha256: HEX("a") })]),
+    ),
+    /sandbox_run\.ts が記録と違う|ハッシュが記録に無い/,
+    "different hash of sandbox_run",
+  );
   // A hash that matches the record but sits in an unlisted shape.
-  const tooMany = [toolEntry(), toolEntry({ name: "other.ts", sha256: null })];
+  const tooMany = [
+    ...twoPlugins(),
+    toolEntry({ name: "other.ts", sha256: null }),
+  ];
   refused(
     verifyOffload(toolInputs(rec, tooMany)),
-    /ちょうど 1 つでない/,
-    "two files",
+    /ちょうど 2 つでない/,
+    "three files",
   );
   refused(
-    verifyOffload(toolInputs(rec, [toolEntry({ name: ".hidden" })])),
-    /safe_grep\.ts だけ/,
+    verifyOffload(toolInputs(rec, [toolEntry()])),
+    /ちょうど 2 つでない/,
+    "only safe_grep (one-sided layout)",
+  );
+  refused(
+    verifyOffload(toolInputs(rec, [sandboxEntry()])),
+    /ちょうど 2 つでない/,
+    "only sandbox_run",
+  );
+  refused(
+    verifyOffload(
+      toolInputs(rec, [toolEntry(), sandboxEntry({ name: ".hidden" })]),
+    ),
+    /safe_grep\.ts と sandbox_run\.ts だけ/,
     "hidden file",
   );
   refused(
-    verifyOffload(toolInputs(rec, [toolEntry({ name: "other.ts" })])),
-    /safe_grep\.ts だけ/,
+    verifyOffload(
+      toolInputs(rec, [toolEntry(), sandboxEntry({ name: "other.ts" })]),
+    ),
+    /safe_grep\.ts と sandbox_run\.ts だけ/,
     "other name",
   );
   refused(
-    verifyOffload(toolInputs(rec, [toolEntry({ regular: false })])),
-    /safe_grep\.ts だけ/,
+    verifyOffload(
+      toolInputs(rec, [toolEntry(), sandboxEntry({ regular: false })]),
+    ),
+    /safe_grep\.ts と sandbox_run\.ts だけ/,
     "symlink or directory",
   );
   refused(
     verifyOffload(toolInputs(rec, [])),
-    /ちょうど 1 つでない（空）/,
+    /ちょうど 2 つでない（空）/,
     "empty dir",
   );
   refused(
@@ -1308,9 +1347,9 @@ test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.
     /記録に無い opencode の設定がある/,
     "unusable",
   );
-  // The record does not carry the tool's hash.
+  // The record does not carry the tools' hashes.
   refused(
-    verifyOffload(toolInputs(goodRecord(), [toolEntry()])),
+    verifyOffload(toolInputs(goodRecord(), twoPlugins())),
     hashLess,
     "no target",
   );
@@ -1318,9 +1357,12 @@ test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.
     verifyOffload(
       toolInputs(
         goodRecord({
-          targets: [{ path: "/elsewhere/safe_grep.ts", sha256: HEX("e") }],
+          targets: [
+            { path: "/elsewhere/safe_grep.ts", sha256: HEX("e") },
+            { path: "/elsewhere/sandbox_run.ts", sha256: HEX("f") },
+          ],
         }),
-        [toolEntry()],
+        twoPlugins(),
       ),
     ),
     hashLess,
@@ -1331,10 +1373,11 @@ test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.
 test("verifyOffload: a recorded tool target with a changed or missing file names the tool, not the launcher", () => {
   const rec = withTool();
   const changed = verifyOffload(
-    toolInputs(rec, [toolEntry()], {
+    toolInputs(rec, twoPlugins(), {
       targetSha256: {
         "/opt/opencode/real": HEX("b"),
         [TOOL_PATH]: HEX("f"),
+        [SANDBOX_PATH]: HEX("f"),
       },
     }),
   );
@@ -1349,11 +1392,120 @@ test("verifyOffload: a recorded tool target with a changed or missing file names
   assert.equal(gone.ok, false);
   assert.match(gone.reason, /検索ツールのファイルが記録と違う/);
   const launcher = verifyOffload(
-    toolInputs(rec, [toolEntry()], {
-      targetSha256: { "/opt/opencode/real": HEX("d"), [TOOL_PATH]: HEX("e") },
+    toolInputs(rec, twoPlugins(), {
+      targetSha256: {
+        "/opt/opencode/real": HEX("d"),
+        [TOOL_PATH]: HEX("e"),
+        [SANDBOX_PATH]: HEX("f"),
+      },
     }),
   );
   assert.match(launcher.reason, /launcher の実体が記録と違う/);
+});
+
+const DELEGATION = "/h/.local/share/delegation";
+const REQUIRED = [
+  { path: TOOL_PATH, label: "safe_grep.ts" },
+  { path: SANDBOX_PATH, label: "sandbox_run.ts" },
+  { path: `${DELEGATION}/offload-run.ts`, label: "offload-run.ts" },
+  { path: `${DELEGATION}/offload-run-core.ts`, label: "offload-run-core.ts" },
+  { path: `${DELEGATION}/exposure-rules.ts`, label: "exposure-rules.ts" },
+  { path: `${DELEGATION}/exposure-rules.json`, label: "exposure-rules.json" },
+  { path: "/usr/lib/bwrap-real/bwrap", label: "bwrap" },
+];
+const sevenTargets = () =>
+  REQUIRED.map((t, i) => ({
+    path: t.path,
+    sha256: HEX("0123456789abcdef"[i]),
+  }));
+const sevenRecord = (targets = sevenTargets()) => goodRecord({ targets });
+const sevenInputs = (record, over = {}) =>
+  inputsFor(record, {
+    requiredTargets: REQUIRED,
+    pluginsDir: {
+      kind: "listing",
+      entries: [
+        { name: "safe_grep.ts", regular: true, sha256: HEX("0") },
+        { name: "sandbox_run.ts", regular: true, sha256: HEX("1") },
+      ],
+    },
+    ...over,
+  });
+
+test("verifyOffload: all seven targets recorded and matching passes", () => {
+  assert.deepEqual(verifyOffload(sevenInputs(sevenRecord())), {
+    ok: true,
+    models: [CURRENT_MODEL],
+  });
+});
+
+test("verifyOffload: changing any one of the seven refuses and names that file", () => {
+  for (const t of REQUIRED) {
+    const rec = sevenRecord();
+    const r = verifyOffload(
+      sevenInputs(rec, {
+        targetSha256: {
+          ...Object.fromEntries(rec.targets.map((x) => [x.path, x.sha256])),
+          [t.path]: HEX("d"),
+        },
+      }),
+    );
+    assert.equal(r.ok, false, t.label);
+    assert.equal(r.check, "verify", t.label);
+    assert.ok(r.reason.includes(t.label), `${t.label}: ${r.reason}`);
+    assert.ok(r.reason.includes(t.path), `${t.label}: ${r.reason}`);
+  }
+});
+
+test("verifyOffload: an old record lacking any of the seven is refused as stale", () => {
+  for (const t of REQUIRED) {
+    const rec = sevenRecord(sevenTargets().filter((x) => x.path !== t.path));
+    const r = verifyOffload(sevenInputs(rec));
+    assert.equal(r.ok, false, t.label);
+    assert.match(r.reason, /閉じ込めの確認が古い/, t.label);
+    assert.ok(r.reason.includes(t.label), `${t.label}: ${r.reason}`);
+  }
+  // The pre-plan-2 record: safe_grep.ts alone.
+  const old = sevenRecord([{ path: TOOL_PATH, sha256: HEX("0") }]);
+  assert.equal(verifyOffload(sevenInputs(old)).ok, false);
+});
+
+test("verifyOffload: an unresolvable bwrap is refused", () => {
+  const required = REQUIRED.map((t) =>
+    t.label === "bwrap" ? { path: null, label: "bwrap" } : t,
+  );
+  const r = verifyOffload(
+    sevenInputs(sevenRecord(), { requiredTargets: required }),
+  );
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /bwrap/);
+});
+
+test("requiredTargetsOf: seven targets, bwrap resolved like offload-run's findOnPath", () => {
+  withHome(({ root }) => {
+    const realDir = join(root, "real");
+    const binDir = join(root, "bin");
+    mkdirSync(realDir);
+    mkdirSync(binDir);
+    writeFileSync(join(realDir, "bwrap-real"), "#!/bin/sh\n", { mode: 0o755 });
+    symlinkSync(join(realDir, "bwrap-real"), join(binDir, "bwrap"));
+    const t = requiredTargetsOf({ HOME: root, PATH: `relative:${binDir}` });
+    assert.deepEqual(
+      t.map((x) => x.path),
+      [
+        join(root, ".config/opencode/plugins/safe_grep.ts"),
+        join(root, ".config/opencode/plugins/sandbox_run.ts"),
+        join(root, ".local/share/delegation/offload-run.ts"),
+        join(root, ".local/share/delegation/offload-run-core.ts"),
+        join(root, ".local/share/delegation/exposure-rules.ts"),
+        join(root, ".local/share/delegation/exposure-rules.json"),
+        realpathSync(join(realDir, "bwrap-real")),
+      ],
+    );
+    const none = requiredTargetsOf({ HOME: root, PATH: "/nonexistent" });
+    assert.equal(none.length, 7);
+    assert.equal(none[6].path, null);
+  });
 });
 
 test("verifyOffload: no plugins/ passes whether the record has targets or not", () => {
@@ -1503,6 +1655,7 @@ test("collectOffloadInputs and verifyOffload against a fake opencode", () => {
     mkdirSync(cfgDir, { recursive: true });
     writeFileSync(join(cfgDir, "opencode.jsonc"), "{}\n");
     const env = { HOME: root, PATH: bin };
+    const targets = seedEntranceFiles(env, bin);
     const first = collectOffloadInputs(env);
     assert.equal(first.realpath, exe);
     assert.equal(first.record.kind, "missing");
@@ -1512,7 +1665,7 @@ test("collectOffloadInputs and verifyOffload against a fake opencode", () => {
       inputs: first,
       version: "2.2.0",
       models: [CURRENT_MODEL],
-      targets: [],
+      targets,
       now: new Date(),
     });
     mkdirSync(offloadDirPath(env), { recursive: true, mode: 0o700 });
@@ -1562,9 +1715,13 @@ test("collectOffloadInputs reads plugins/ once into one snapshot", () => {
     mkdirSync(plugins);
     assert.deepEqual(state(), { kind: "listing", entries: [] });
     writeFileSync(join(plugins, "safe_grep.ts"), "tool\n");
+    writeFileSync(join(plugins, "sandbox_run.ts"), "sandbox\n");
     assert.deepEqual(state(), {
       kind: "listing",
-      entries: [{ name: "safe_grep.ts", regular: true, sha256: sha("tool\n") }],
+      entries: [
+        { name: "safe_grep.ts", regular: true, sha256: sha("tool\n") },
+        { name: "sandbox_run.ts", regular: true, sha256: sha("sandbox\n") },
+      ],
     });
     assert.equal(
       collectOffloadInputs(env).pluginFilePath,
@@ -1574,9 +1731,9 @@ test("collectOffloadInputs reads plugins/ once into one snapshot", () => {
     assert.deepEqual(collectOffloadInputs(env).foundConfigPaths, []);
 
     writeFileSync(join(plugins, ".hidden"), "x");
-    const two = state();
-    assert.equal(two.entries.length, 2);
-    assert.ok(two.entries.every((e) => e.sha256 === null));
+    const three = state();
+    assert.equal(three.entries.length, 3);
+    assert.ok(three.entries.every((e) => e.sha256 === null));
     rmSync(join(plugins, ".hidden"));
     mkdirSync(join(plugins, "sub"));
     assert.equal(state().entries.find((e) => e.name === "sub").regular, false);
@@ -1588,7 +1745,10 @@ test("collectOffloadInputs reads plugins/ once into one snapshot", () => {
     symlinkSync(join(root, "real.ts"), join(plugins, "safe_grep.ts"));
     assert.deepEqual(state(), {
       kind: "listing",
-      entries: [{ name: "safe_grep.ts", regular: false, sha256: null }],
+      entries: [
+        { name: "safe_grep.ts", regular: false, sha256: null },
+        { name: "sandbox_run.ts", regular: true, sha256: sha("sandbox\n") },
+      ],
     });
 
     // plugins itself as a symlink or a file is unusable; tools and singular `tool` are refused.
@@ -1608,37 +1768,57 @@ test("collectOffloadInputs reads plugins/ once into one snapshot", () => {
   });
 });
 
-test("verifyOffload end to end: the recorded plugin passes, a changed or extra file does not", () => {
+test("verifyOffload end to end: the recorded plugins and entrance files pass, a changed or extra file does not", () => {
   withHome(({ root }) => {
     const bin = join(root, "bin");
     mkdirSync(bin);
     writeFileSync(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n", {
       mode: 0o755,
     });
+    writeFileSync(join(bin, "bwrap"), "#!/bin/sh\n", { mode: 0o755 });
     const cfg = join(root, ".config", "opencode");
     const plugins = join(cfg, "plugins");
     const toolFile = join(plugins, "safe_grep.ts");
+    const sandboxFile = join(plugins, "sandbox_run.ts");
+    const delegation = join(root, ".local", "share", "delegation");
     mkdirSync(plugins, { recursive: true });
+    mkdirSync(delegation, { recursive: true });
     writeFileSync(join(cfg, "opencode.jsonc"), "{}\n");
     writeFileSync(toolFile, "tool v1\n");
+    writeFileSync(sandboxFile, "sandbox v1\n");
+    for (const f of [
+      "offload-run.ts",
+      "offload-run-core.ts",
+      "exposure-rules.ts",
+      "exposure-rules.json",
+    ]) {
+      writeFileSync(join(delegation, f), `${f} v1\n`);
+    }
     const env = { HOME: root, PATH: bin };
-    const toolSha = (text) => createHash("sha256").update(text).digest("hex");
-    const record = buildVerifiedRecord({
-      inputs: collectOffloadInputs(env),
-      version: "2.2.0",
-      models: [CURRENT_MODEL],
-      targets: [{ path: toolFile, sha256: toolSha("tool v1\n") }],
-      now: new Date(),
-    });
-    mkdirSync(offloadDirPath(env), { recursive: true, mode: 0o700 });
-    writeFileSync(offloadRecordPath(env), JSON.stringify(record));
+    const required = () => requiredTargetsOf(env);
+    const shaOf = (path) =>
+      createHash("sha256").update(readFileSync(path)).digest("hex");
+    const recordTargets = (paths) =>
+      paths.map((path) => ({ path, sha256: shaOf(path) }));
+    const writeRecord = (paths) => {
+      const record = buildVerifiedRecord({
+        inputs: collectOffloadInputs(env),
+        version: "2.2.0",
+        models: [CURRENT_MODEL],
+        targets: recordTargets(paths),
+        now: new Date(),
+      });
+      mkdirSync(offloadDirPath(env), { recursive: true, mode: 0o700 });
+      writeFileSync(offloadRecordPath(env), JSON.stringify(record));
+    };
+    writeRecord(required().map((t) => t.path));
     writeFileSync(
       join(root, ".local", "share", "opencode", "auth.json"),
       JSON.stringify({ "opencode-go": { key: "fixture" } }),
       { mode: 0o600 },
     );
     const verdict = () => verifyOffload(collectOffloadInputs(env));
-    assert.equal(verdict().ok, true);
+    assert.equal(verdict().ok, true, verdict().reason);
     writeFileSync(join(plugins, "extra.ts"), "x");
     assert.equal(verdict().ok, false);
     rmSync(join(plugins, "extra.ts"));
@@ -1646,8 +1826,22 @@ test("verifyOffload end to end: the recorded plugin passes, a changed or extra f
     assert.match(verdict().reason, /検索ツールのファイルが記録と違う/);
     writeFileSync(toolFile, "tool v1\n");
     assert.equal(verdict().ok, true);
+    writeFileSync(sandboxFile, "sandbox v2\n");
+    assert.match(verdict().reason, /sandbox_run\.ts が記録と違う/);
+    writeFileSync(sandboxFile, "sandbox v1\n");
+    writeFileSync(join(delegation, "offload-run-core.ts"), "core v2\n");
+    assert.match(verdict().reason, /offload-run-core\.ts が記録と違う/);
+    writeFileSync(
+      join(delegation, "offload-run-core.ts"),
+      "offload-run-core.ts v1\n",
+    );
+    assert.equal(verdict().ok, true);
     rmSync(toolFile);
     assert.equal(verdict().ok, false);
+    writeFileSync(toolFile, "tool v1\n");
+    // A record from before plan-2 (safe_grep.ts alone) is stale.
+    writeRecord([toolFile]);
+    assert.match(verdict().reason, /閉じ込めの確認が古い/);
   });
 });
 
@@ -1875,6 +2069,29 @@ async function withGitTopLevelStub(repo, fn, getOrigin = () => null) {
   }
 }
 
+/**
+ * Write the seven files the entrance requires in the record (both plugins, the
+ * four offload-run files, a bwrap on PATH) and return them as record targets.
+ * `binDir` must be on `env.PATH`, before any real bwrap.
+ */
+function seedEntranceFiles(env, binDir) {
+  mkdirSync(binDir, { recursive: true });
+  const bwrap = join(binDir, "bwrap");
+  writeFileSync(bwrap, "#!/bin/sh\n", { mode: 0o755 });
+  chmodSync(bwrap, 0o755);
+  const plugins = join(env.HOME, ".config", "opencode", "plugins");
+  const delegation = join(env.HOME, ".local", "share", "delegation");
+  mkdirSync(plugins, { recursive: true });
+  mkdirSync(delegation, { recursive: true });
+  for (const t of requiredTargetsOf(env)) {
+    if (t.label !== "bwrap") writeFileSync(t.path, `${t.label} fixture\n`);
+  }
+  return requiredTargetsOf(env).map((t) => ({
+    path: t.path,
+    sha256: createHash("sha256").update(readFileSync(t.path)).digest("hex"),
+  }));
+}
+
 async function withOffloadWorld(fn) {
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "delegation-offload-world-")),
@@ -1935,7 +2152,7 @@ process.exit(0);
       inputs,
       version: "2.2.0",
       models,
-      targets: [],
+      targets: seedEntranceFiles(w.env, w.bin),
       now: new Date("2026-10-30T00:00:00.000Z"),
     });
     offloadModule.writeVerifiedRecord(w.env, record);
@@ -2581,7 +2798,7 @@ test("runOffload: a record without the requested model during --version fails th
       inputs,
       version: "2.2.0",
       models: [SARASHINA_MODEL],
-      targets: [],
+      targets: seedEntranceFiles(w.env, w.bin),
       now: new Date("2026-10-30T00:00:00.000Z"),
     });
     writeFileSync(replacement, JSON.stringify(replacementRecord), {
@@ -3108,7 +3325,7 @@ test("buildChildEnv: allowlist only", () => {
     OPENCODE_CONFIG_CONTENT: "{}",
     OPENCODE_PERMISSION: "{}",
     XDG_CONFIG_HOME: "/x",
-    XDG_DATA_HOME: "/x",
+    XDG_DATA_HOME: "/xd",
     NODE_OPTIONS: "--x",
     GIT_DIR: "/g",
     ANTHROPIC_API_KEY: FIXTURE_KEY,
@@ -3117,11 +3334,12 @@ test("buildChildEnv: allowlist only", () => {
     SARASHINA_API_KEY: FIXTURE_KEY,
   };
   const out = buildChildEnv(parent);
+  // The entrance and opencode's plugin must read the same verified.json.
+  assert.equal(out.XDG_DATA_HOME, "/xd");
   for (const k of [
     "OPENCODE_CONFIG_CONTENT",
     "OPENCODE_PERMISSION",
     "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
     "NODE_OPTIONS",
     "GIT_DIR",
     "ANTHROPIC_API_KEY",
@@ -3339,6 +3557,7 @@ test("offload.ts source: imports, no hard-coded providers, SQL shape", () => {
           "./constants.ts",
           "./destinations.ts",
           "./exposure-rules.ts",
+          "./offload-run-core.ts",
           "./owner-check.ts",
           "./store.ts",
           "./schema.ts",

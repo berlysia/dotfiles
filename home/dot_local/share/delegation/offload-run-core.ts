@@ -240,11 +240,33 @@ export function planCheckRun(
   lockfiles: Iterable<string>,
   resolve: ToolResolver,
 ): CheckPlan {
-  const scriptName = SCRIPT_NAMES[command];
-  const scripts =
+  const pkgObject =
     typeof pkg === "object" && pkg !== null && !Array.isArray(pkg)
-      ? (pkg as Record<string, unknown>).scripts
+      ? (pkg as Record<string, unknown>)
       : undefined;
+  let scriptName = SCRIPT_NAMES[command];
+  // The repo may name another script of its own scripts for a subcommand
+  // (package.json is editDeny, so it is fixed at start).
+  const override = pkgObject?.["offload-run"];
+  if (
+    typeof override === "object" &&
+    override !== null &&
+    !Array.isArray(override)
+  ) {
+    const key = scriptName; // test / typecheck / lint / format
+    if (Object.hasOwn(override, key)) {
+      const named = (override as Record<string, unknown>)[key];
+      if (typeof named !== "string") {
+        return {
+          ok: false,
+          code: 70,
+          reason: `package.json の offload-run.${key} が文字列ではない`,
+        };
+      }
+      scriptName = named;
+    }
+  }
+  const scripts = pkgObject?.scripts;
   const hasScript =
     typeof scripts === "object" &&
     scripts !== null &&
