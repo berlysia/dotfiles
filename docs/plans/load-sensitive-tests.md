@@ -24,6 +24,9 @@
 - `tests/gh-auth-unlock-org.test.ts`「access with 7h41m left is not refreshed and is handed over」
   - CI で 1 回落ちた。偽の org agent からトークンを 500ms 以内に受け取れなかった
   - 再実行では通った。同じ describe は concurrency 8 で動く
+- `tests/gh-auth-agent.test.ts`「idle clients (nothing sent, or a line that never ends) are dropped after about a second」
+  - 2026-11-06、pre-commit の全体のテストで `dropped after 3327 ms` と出て落ちた。上限は 2500ms で、load average は 12〜14 だった
+  - 同じ umask 002 のまま単独で流すと通った
 - delegation-offload の、1000ms 以内に終わることを確かめるテスト
 - gh-auth-pty-unlock の、2 回目のプロンプトを確かめるテスト
   - この 2 つは、reviewer を並列で動かしている最中に落ちた。load average は 34〜288 だった
