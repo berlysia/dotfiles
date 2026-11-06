@@ -273,6 +273,69 @@ test("T5: package.json missing or without scripts is 65; scripts that are not st
   }
 });
 
+test("T1: offload-run.lint overrides the script that `lint` runs", () => {
+  const pkg = {
+    scripts: { lint: "a", "lint:offload": "b" },
+    "offload-run": { lint: "lint:offload" },
+  };
+  const plan = planCheckRun("lint", pkg, ["bun.lock"], resolveAll);
+  assert.equal(plan.ok && plan.scriptName, "lint:offload");
+  assert.deepEqual(plan.ok && plan.argv, [TOOLS.bun, "run", "lint:offload"]);
+});
+
+test("T1: offload-run.lint naming a missing script is 65", () => {
+  const pkg = { scripts: { lint: "a" }, "offload-run": { lint: "nope" } };
+  const plan = planCheckRun("lint", pkg, ["bun.lock"], resolveAll);
+  assert.equal(plan.ok, false);
+  assert.equal(plan.ok === false && plan.code, 65);
+  assert.match(plan.ok === false ? plan.reason : "", /scripts\.nope/);
+});
+
+test("T1: offload-run.lint that is not a string is 70", () => {
+  const pkg = { scripts: { lint: "a" }, "offload-run": { lint: 1 } };
+  const plan = planCheckRun("lint", pkg, ["bun.lock"], resolveAll);
+  assert.equal(plan.ok, false);
+  assert.equal(plan.ok === false && plan.code, 70);
+});
+
+test("T1: offload-run.format applies to fmt-diff and fmt", () => {
+  const pkg = {
+    scripts: { format: "f", "fmt:x": "x" },
+    "offload-run": { format: "fmt:x" },
+  };
+  for (const command of ["fmt", "fmt-diff"]) {
+    const plan = planCheckRun(command, pkg, ["bun.lock"], resolveAll);
+    assert.equal(plan.ok && plan.scriptName, "fmt:x");
+  }
+});
+
+test("T1: a non-object offload-run is ignored", () => {
+  for (const v of ["x", [], null, 3]) {
+    const pkg = { scripts: { lint: "a" }, "offload-run": v };
+    const plan = planCheckRun("lint", pkg, ["bun.lock"], resolveAll);
+    assert.equal(plan.ok && plan.scriptName, "lint", JSON.stringify(v));
+  }
+});
+
+test("T1: keys other than the four check commands are ignored", () => {
+  const pkg = {
+    scripts: { test: "t", typecheck: "c", format: "f", lint: "l", x: "x" },
+    "offload-run": { lint: "x", bogus: "x", grep: "x" },
+  };
+  const names = {};
+  for (const c of ["test", "typecheck", "fmt", "fmt-diff", "lint"]) {
+    const plan = planCheckRun(c, pkg, ["bun.lock"], resolveAll);
+    names[c] = plan.ok && plan.scriptName;
+  }
+  assert.deepEqual(names, {
+    test: "test",
+    typecheck: "typecheck",
+    fmt: "format",
+    "fmt-diff": "format",
+    lint: "x",
+  });
+});
+
 test("T5: installDirOf and execEnvDirs name the dirs to show, once each", () => {
   assert.equal(installDirOf("/opt/rt/node/bin/node"), "/opt/rt/node");
   assert.equal(
