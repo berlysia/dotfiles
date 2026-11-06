@@ -5,3 +5,9 @@
 [tools]
 # v0.4.3 published 2026-10-26
 "aqua:suzuki-shunsuke/ghtkn" = "0.4.3"
+
+# The gh wrapper (~/.local/share/gh-auth/bin/gh) goes before every tool's bin,
+# including mise's own gh, so each gh call gets the token picked for its target.
+# _.path entries come before tool bins (gh-auth research §2).
+[env]
+_.path = ["{{env.HOME}}/.local/share/gh-auth/bin"]

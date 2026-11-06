@@ -12,6 +12,7 @@ import { execFile, execFileSync } from "node:child_process";
 import {
   closeSync,
   constants as fsConstants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -623,11 +624,23 @@ export interface GhOptions {
 export type Gh = (args: string[], options?: GhOptions) => Promise<GhResult>;
 
 /** gh bound to a working directory; the repo gh resolves comes from that directory's git config. */
+// The gh wrapper (gh-auth) by absolute path where it is deployed (Linux), so a
+// hook child with a PATH from before mise put the wrapper first still gets the
+// token picked for the target. Elsewhere the wrapper is not deployed and gh
+// is looked up on PATH as before.
+// The home comes from the passwd database (not HOME, which an agent can set).
+export function ghCommand(home: string | null = passwdHome()): string {
+  if (home === null) return "gh";
+  const wrapper = join(home, ".local", "share", "gh-auth", "bin", "gh");
+  return existsSync(wrapper) ? wrapper : "gh";
+}
+
 export function createGh(cwd: string): Gh {
+  const gh = ghCommand();
   return (args, options) =>
     new Promise((resolvePromise) => {
       execFile(
-        "gh",
+        gh,
         args,
         {
           cwd,
@@ -887,6 +900,8 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/dot_local/bin/executable_ghk",
   "home/dot_shell_common/gh_auth_unlock.sh",
   "home/dot_config/mise/conf.d/gh-auth.toml",
+  // Issues the one-time approval value the gh wrapper accepts.
+  "home/dot_claude/hooks/implementations/gh-approval-mark.ts",
   // Imported (transitively) by the guard, the recorder or the CLI.
   "home/dot_claude/hooks/lib/ask-user-question-input.ts",
   "home/dot_claude/hooks/lib/bash-parser.ts",

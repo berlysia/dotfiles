@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# gh wrapper (gh-auth spec K1): picks the narrowest token that reaches the
+# target of each gh call and execs the real gh with it in GH_TOKEN. Deployed by
+# chezmoi at ~/.local/share/gh-auth/bin/gh and put first on PATH by mise
+# (conf.d/gh-auth.toml). The decision lives in ../route.ts, which tells this
+# script what to run on fd 3 so the real gh is exec'd from here: the terminal,
+# signals and exit code stay gh's own.
+# Any failure of the wrapper itself exits 113 without running gh, so a broken
+# wrapper never falls back to the keyring token. To bypass it on purpose, run
+# the real gh by its absolute path (`mise which gh`).
+set -uo pipefail
+
+fail() {
+    printf 'gh-auth: %s; the real gh was not run. To bypass the wrapper, run the real gh by its absolute path (mise which gh).\n' "$1" >&2
+    exit 113
+}
+
+self_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || fail "cannot find the wrapper directory"
+route="$(dirname -- "$self_dir")/route.ts"
+command -v bun >/dev/null 2>&1 || fail "bun is not on PATH"
+
+plan=$(GH_AUTH_SELF_DIR="$self_dir" bun run --silent "$route" "$@" 3>&1 1>&2) || fail "the route step failed (exit $?)"
+
+real_gh=""
+exit_code=""
+while IFS=$'\t' read -r op key value; do
+    case "$op" in
+    exec) real_gh="$key" ;;
+    set) export "$key=$value" ;;
+    unset) unset "$key" ;;
+    exit) exit_code="$key" ;;
+    "") ;;
+    *) fail "unknown route step: $op" ;;
+    esac
+done <<<"$plan"
+
+[ -z "$exit_code" ] || exit "$exit_code"
+[ -n "$real_gh" ] || fail "the route step named no gh to run"
+export GH_AUTH_WRAPPED=1
+exec "$real_gh" "$@"
