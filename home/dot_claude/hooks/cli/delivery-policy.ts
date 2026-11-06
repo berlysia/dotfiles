@@ -126,6 +126,21 @@ export interface DeliveryPolicyCliDeps {
 }
 
 class FetchError extends Error {}
+
+/**
+ * A token without access to the classic protection (the ghtkn App token has
+ * no Administration permission) gets this 403. It is read like a 404: the
+ * rulesets are readable and carry the rules this repo uses. Other 403s, such
+ * as a rate limit, stay failed reads.
+ */
+export function isClassicProtectionHidden(text: string): boolean {
+  return (
+    /HTTP 403/.test(text) && /Resource not accessible by integration/.test(text)
+  );
+}
+
+export const CLASSIC_HIDDEN_NOTE =
+  "the classic branch protection could not be read (HTTP 403, Resource not accessible by integration) and was taken as absent; a rule set only there is not judged here and may be the cause";
 class DeadlineError extends Error {}
 // Not a FetchError: an interruption is no failed read, and the round's catch
 // (FetchError only) must let it through to the exit 10.
@@ -421,7 +436,7 @@ async function readRequiredContexts(
   gh: Gh,
   repo: RepoInfo,
   base: string,
-): Promise<RequiredContext[]> {
+): Promise<{ contexts: RequiredContext[]; classicHidden: boolean }> {
   const rules = await ghJson(
     gh,
     ["api", `repos/${repo.nameWithOwner}/rules/branches/${base}`],
@@ -479,14 +494,24 @@ async function readRequiredContexts(
         }
       }
     }
-  } else if (
-    !/HTTP 404/.test(`${classicResult.stderr}${classicResult.stdout}`)
-  ) {
-    throw new FetchError(
-      `reading the branch protection failed: ${classicResult.stderr.trim().slice(0, 200)}`,
-    );
+  } else {
+    const text = `${classicResult.stderr}${classicResult.stdout}`;
+    if (isClassicProtectionHidden(text)) {
+      return {
+        contexts: mergeRequiredContexts(fromRuleset, null),
+        classicHidden: true,
+      };
+    }
+    if (!/HTTP 404/.test(text)) {
+      throw new FetchError(
+        `reading the branch protection failed: ${classicResult.stderr.trim().slice(0, 200)}`,
+      );
+    }
   }
-  return mergeRequiredContexts(fromRuleset, classic);
+  return {
+    contexts: mergeRequiredContexts(fromRuleset, classic),
+    classicHidden: false,
+  };
 }
 
 interface CommitChecks {
@@ -881,19 +906,25 @@ async function readBranchRuleTypes(gh: Gh, repo: RepoInfo): Promise<string[]> {
 async function readClassicProtection(
   gh: Gh,
   repo: RepoInfo,
-): Promise<RuleJudgement> {
+): Promise<RuleJudgement & { hidden: boolean }> {
   const result = await gh([
     "api",
     `repos/${repo.nameWithOwner}/branches/${repo.defaultBranch}/protection`,
   ]);
   if (result.status === 0) {
-    return judgeClassicProtection(
-      parseJson(result.stdout, "reading the branch protection"),
-    );
+    return {
+      ...judgeClassicProtection(
+        parseJson(result.stdout, "reading the branch protection"),
+      ),
+      hidden: false,
+    };
   }
   const text = `${result.stderr}${result.stdout}`;
   if (/HTTP 404/.test(text) && /Branch not protected/.test(text)) {
-    return { verdict: { kind: "ok" }, linear: false };
+    return { verdict: { kind: "ok" }, linear: false, hidden: false };
+  }
+  if (isClassicProtectionHidden(text)) {
+    return { verdict: { kind: "ok" }, linear: false, hidden: true };
   }
   throw new FetchError(
     `reading the branch protection failed: ${result.stderr.trim().slice(0, 200)}`,
@@ -1070,6 +1101,13 @@ async function runLand(
     const rewriteStop = stopped(judgeUrlRewrites(rewrites, url));
     if (rewriteStop !== null) return rewriteStop;
 
+    // The push line must stay the command alone, so the note is its own line:
+    // a rule set only in the classic protection shows up as a rejected push.
+    if (classic.hidden) {
+      say(
+        `delivery-policy: note: ${CLASSIC_HIDDEN_NOTE}; if GitHub rejects the push as a protected branch, that rule is the likely reason`,
+      );
+    }
     return finish(32, buildLandPushLine(url, sha, repo.defaultBranch));
   } catch (error) {
     return finish(
@@ -1098,8 +1136,15 @@ async function runLoop(
   mode: "merge" | "wait",
 ): Promise<number> {
   const say = (line: string) => deps.out(`${sanitizeLine(line)}\n`);
+  // Set by the latest round that read the required checks. Only the stops get
+  // the note: 31 must stay a command to start, and 0, 10 and 11 are no stop.
+  let classicHidden = false;
   const finish = (code: number, reason: string) => {
-    say(`delivery-policy: ${code}: ${reason}`);
+    const noted =
+      classicHidden && (code === 12 || code === 30 || code === 40)
+        ? `${reason}; ${CLASSIC_HIDDEN_NOTE}`
+        : reason;
+    say(`delivery-policy: ${code}: ${noted}`);
     return code;
   };
   const startedAt = deps.monotonic();
@@ -1177,11 +1222,9 @@ async function runLoop(
         }
 
         const pr = await readPr(gh, repo, prNumber);
-        const requiredContexts = await readRequiredContexts(
-          gh,
-          repo,
-          pr.baseRefName,
-        );
+        const required = await readRequiredContexts(gh, repo, pr.baseRefName);
+        classicHidden = required.classicHidden;
+        const requiredContexts = required.contexts;
         const { checkRuns, statusContexts } = await readCommitChecks(
           gh,
           repo,

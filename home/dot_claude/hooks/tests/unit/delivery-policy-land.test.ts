@@ -404,6 +404,26 @@ describe("delivery-policy land", () => {
         assert.ok(pushed());
       }
     });
+
+    it("a 403 the token cannot read is no rule: 32, with a note line before the push line", async () => {
+      world.classic = {
+        status: 1,
+        stdout: "",
+        stderr: "gh: Resource not accessible by integration (HTTP 403)",
+      };
+      assert.equal(await land(), 32);
+      const lines = out.trimEnd().split("\n");
+      assert.match(
+        lines.at(-2) ?? "",
+        /^delivery-policy: note: the classic branch protection could not be read .*rejects the push/,
+      );
+      assert.match(lines.at(-1) ?? "", /^delivery-policy: 32: git push /);
+    });
+
+    it("a 404 that says Branch not protected prints no note", async () => {
+      assert.equal(await land(), 32);
+      assert.doesNotMatch(out, /delivery-policy: note:/);
+    });
   });
 
   describe("origin", () => {
