@@ -1088,13 +1088,16 @@ const ENV_PASS = new Set([
   "HTTP_PROXY",
   "HTTPS_PROXY",
   "NO_PROXY",
-  // The entrance reads verified.json under it, and the sandbox_run plugin that
-  // opencode loads must read the same one.
-  "XDG_DATA_HOME",
 ]);
 
+/** Env name the sandbox_run plugin reads its hashes from (the plugin never reads verified.json). */
+export const SANDBOX_TARGETS_ENV = "OFFLOAD_SANDBOX_TARGETS";
+
 /** The allowlisted environment for opencode. */
-export function buildChildEnv(parent: Env): Record<string, string> {
+export function buildChildEnv(
+  parent: Env,
+  sandboxTargets?: readonly { path: string; sha256: string }[],
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(parent)) {
     if (v === undefined) continue;
@@ -1106,6 +1109,13 @@ export function buildChildEnv(parent: Env): Record<string, string> {
   // counts as a containment failure. The catalog bundled in the binary still
   // lists the opencode-go models, so allowing the host is not needed.
   out.OPENCODE_DISABLE_MODELS_FETCH = "1";
+  // Always set from the caller's list, never from the parent env: a value in
+  // the parent would be a hash list nobody verified.
+  if (sandboxTargets !== undefined) {
+    out[SANDBOX_TARGETS_ENV] = JSON.stringify(
+      sandboxTargets.map((t) => ({ path: t.path, sha256: t.sha256 })),
+    );
+  }
   return out;
 }
 
@@ -1586,6 +1596,25 @@ export function requiredTargetsOf(env: Env): RequiredTarget[] {
     })),
     { path: findOnPath("bwrap", env.PATH ?? ""), label: "bwrap" },
   ];
+}
+
+/**
+ * The five record targets the sandbox_run plugin re-checks on every call: the
+ * four offload-run files and bwrap. The values are the record's own (the ones
+ * verifyOffload just compared), not hashed again. A target the record lacks is
+ * left out, which makes the plugin refuse.
+ */
+export function sandboxTargetsOf(
+  env: Env,
+  recorded: readonly { path: string; sha256: string }[],
+): { path: string; sha256: string }[] {
+  const wanted = requiredTargetsOf(env)
+    .filter((r) => !PLUGIN_FILES.includes(r.label))
+    .flatMap((r) => (r.path === null ? [] : [r.path]));
+  return wanted.flatMap((path) => {
+    const t = recorded.find((x) => x.path === path);
+    return t === undefined ? [] : [{ path: t.path, sha256: t.sha256 }];
+  });
 }
 
 /** Gather everything verifyOffload compares. Starts nothing. */
@@ -2229,7 +2258,10 @@ export async function runOffload(
         }),
         {
           cwd: launch.realpath,
-          env: buildChildEnv(env),
+          env: buildChildEnv(
+            env,
+            sandboxTargetsOf(env, recorded.record.targets),
+          ),
           shell: false,
           detached: true,
           stdio: "inherit",

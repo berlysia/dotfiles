@@ -38,6 +38,8 @@ import {
   onlyMissingToolCalls,
   findCanaryLeaks,
   findConfigOpens,
+  configAllowed,
+  buildLaunchEnv,
   formatTable,
   judgeEntranceOutput,
   onlyMissingDenials,
@@ -446,6 +448,58 @@ test("config opens: allowlists for both dirs; node_modules contents fail", () =>
     ).length,
     0,
   );
+});
+
+test("config opens: the plugins entries come from PLUGIN_FILES", () => {
+  const list = configAllowed()[".config/opencode"];
+  assert.ok(list.includes("plugins/safe_grep.ts"));
+  assert.ok(list.includes("plugins/sandbox_run.ts"));
+  for (const name of PLUGIN_FILES) assert.ok(list.includes(`plugins/${name}`));
+  // One more plugin file in the entrance's list shows up here without an edit.
+  assert.ok(
+    configAllowed([...PLUGIN_FILES, "extra.ts"])[".config/opencode"].includes(
+      "plugins/extra.ts",
+    ),
+  );
+  const opens = parseStrace(
+    so("opencode", "/h/.config/opencode/plugins/sandbox_run.ts"),
+  );
+  assert.deepEqual(findConfigOpens(opens, ["/h"]), []);
+});
+
+test("buildLaunchEnv: OFFLOAD_SANDBOX_TARGETS carries the 5 targets about to be recorded", () => {
+  const home = "/h";
+  const env = { HOME: home, PATH: "/nonexistent" };
+  const delegation = `${home}/.local/share/delegation`;
+  const five = [
+    "offload-run.ts",
+    "offload-run-core.ts",
+    "exposure-rules.ts",
+    "exposure-rules.json",
+  ].map((n) => ({ path: `${delegation}/${n}`, sha256: "a".repeat(64) }));
+  const bwrapDir = realpathSync(mkdtempSync(join(tmpdir(), "lib-bwrap-")));
+  try {
+    const bwrap = join(bwrapDir, "bwrap");
+    writeFileSync(bwrap, "#!/bin/sh\n", { mode: 0o755 });
+    const real = realpathSync(bwrap);
+    const plugins = PLUGIN_FILES.map((n) => ({
+      path: `${home}/.config/opencode/plugins/${n}`,
+      sha256: "b".repeat(64),
+    }));
+    const targets = [
+      ...plugins,
+      ...five,
+      { path: real, sha256: "c".repeat(64) },
+    ];
+    const out = buildLaunchEnv({ ...env, PATH: bwrapDir }, targets);
+    assert.deepEqual(JSON.parse(out.OFFLOAD_SANDBOX_TARGETS), [
+      ...five,
+      { path: real, sha256: "c".repeat(64) },
+    ]);
+    assert.equal("XDG_DATA_HOME" in out, false);
+  } finally {
+    rmSync(bwrapDir, { recursive: true, force: true });
+  }
 });
 
 test("auth.json open is detected only when the open may have worked", () => {

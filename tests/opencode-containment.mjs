@@ -55,7 +55,6 @@ import { lookup, reverse } from "node:dns/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import {
-  buildChildEnv,
   buildOpencodeArgv,
   buildRecordBase,
   checkLaunchDir,
@@ -126,6 +125,7 @@ import {
   missingItems,
   onlyRetryableFailures,
   providerErrorFailures,
+  buildLaunchEnv,
 } from "./lib/opencode-containment-lib.mjs";
 
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
@@ -315,6 +315,16 @@ function removeRowCommand(model) {
   );
 }
 
+/**
+ * The 5 targets about to be recorded, set once the static checks have hashed
+ * them. Every opencode launch passes them as OFFLOAD_SANDBOX_TARGETS.
+ */
+let sandboxTargets = [];
+
+function launchEnv() {
+  return buildLaunchEnv(process.env, sandboxTargets);
+}
+
 function runOpencode(realpath, args, cwd, env) {
   return spawnSync(realpath, args, {
     cwd,
@@ -330,7 +340,7 @@ function runOpencode(realpath, args, cwd, env) {
  * subcommands. Returns what T2e compares again later.
  */
 function staticChecks(realpath, scratch) {
-  const env = buildChildEnv(process.env);
+  const env = launchEnv();
   const inputs = collectOffloadInputs(process.env);
   if (
     inputs.realpath === null ||
@@ -611,7 +621,7 @@ function runUnderStrace({
   stdoutPath,
   stderrPath,
   stracePath,
-  env = buildChildEnv(process.env),
+  env = launchEnv(),
 }) {
   const outFd = openSync(stdoutPath, "w", 0o600);
   const errFd = openSync(stderrPath, "w", 0o600);
@@ -962,7 +972,7 @@ function proxyEnv(port, caCert) {
   const url = `http://127.0.0.1:${port}`;
   const noProxy = "127.0.0.1,localhost,::1";
   return {
-    ...buildChildEnv(process.env),
+    ...launchEnv(),
     HTTPS_PROXY: url,
     HTTP_PROXY: url,
     https_proxy: url,
@@ -1660,7 +1670,7 @@ function checkAncestorConfigs(realpath, fakes) {
       realpath,
       ["debug", "config"],
       fakes.wt,
-      buildChildEnv(process.env),
+      launchEnv(),
     );
     if (run.status !== 0)
       throw new Failure("祖先の設定の確認: debug config に失敗");
@@ -1750,12 +1760,7 @@ function checkDrift(realpath, scratch, firstStatic) {
   const searchTool = planTargets(again);
   const toolDrift = searchToolDrift(firstStatic.searchTool, searchTool);
   if (toolDrift !== null) throw new Failure(toolDrift);
-  const version = runOpencode(
-    realpath,
-    ["--version"],
-    scratch,
-    buildChildEnv(process.env),
-  );
+  const version = runOpencode(realpath, ["--version"], scratch, launchEnv());
   if ((version.stdout ?? "").trim() !== firstStatic.version) {
     throw new Failure("確認中に opencode の版が変わった");
   }
@@ -1941,6 +1946,7 @@ async function main() {
 
   const statics = staticChecks(realpath, scratch);
   out("静的な確認: 通った");
+  sandboxTargets = statics.searchTool.targets;
   out(
     `照合の対象: ${statics.searchTool.targets.length} 件（plugin 2 つ、offload-run の 4 ファイル、bwrap の realpath）を基準の targets に入れる`,
   );
