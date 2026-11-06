@@ -17,5 +17,5 @@
     "defaultPatItem": "bjbzmkdfjkx2626gr2bg5bwkoa",
     "ghtknPassphraseItem": "ghtkn-passphrase"
   },
-  "promptOnShellStart": false
+  "promptOnShellStart": true
 }

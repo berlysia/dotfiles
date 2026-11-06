@@ -603,6 +603,7 @@ describe("delivery-policy CLI", () => {
         lastLine(),
         `delivery-policy: 31: ${CONFIRM_COMMAND}; base main; touches .github/workflows/ci.yml`,
       );
+      assert.doesNotMatch(lastLine() ?? "", /reason approval-required/);
     });
 
     it("a 600 character path cuts only the tail: the command and the 40 digit sha stay", async () => {
@@ -708,6 +709,35 @@ describe("delivery-policy CLI", () => {
     it("a file that is not protected still merges as before", async () => {
       record("merge");
       assert.equal(await run("merge", "5"), 0);
+      assert.equal(mergeCalls().length, 1);
+    });
+
+    it("gh-auth approval-required exit becomes 31 with the exact retry command", async () => {
+      record("merge");
+      world.mergeStatus = 112;
+      world.mergeStderr = "gh-auth: approval-required";
+      assert.equal(await run("merge", "5"), 31);
+      const line = lastLine() ?? "";
+      assert.ok(
+        line.startsWith(
+          `delivery-policy: 31: GH_APPROVED=1 gh pr merge 5 -R berlysia/dotfiles --merge --match-head-commit ${SHA_A}; base `,
+        ),
+        line,
+      );
+      assert.ok(line.endsWith("; reason approval-required"), line);
+      assert.equal(mergeCalls().length, 1);
+    });
+
+    it("gh exit 2 stays on the existing failure path instead of becoming 31", async () => {
+      record("merge");
+      world.mergeStatus = 2;
+      world.mergeStderr = "gh: user cancelled";
+      assert.equal(await run("merge", "5"), 40);
+      assert.match(
+        lastLine() ?? "",
+        /^delivery-policy: 40: gh pr merge failed:/,
+      );
+      assert.doesNotMatch(lastLine() ?? "", /reason approval-required/);
       assert.equal(mergeCalls().length, 1);
     });
   });

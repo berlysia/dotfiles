@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
   realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +20,7 @@ import {
   decideMerge,
   decideWait,
   DELIVERY_POLICY_QUESTION_PREFIX,
+  ghCommand,
   guardedHomeDenyRules,
   GUARDED_HOME_PATHS,
   isDeliveryPolicyQuestion,
@@ -853,6 +855,7 @@ describe("protected paths", () => {
       "home/dot_local/bin/executable_ghk",
       "home/dot_shell_common/gh_auth_unlock.sh",
       "home/dot_config/mise/conf.d/gh-auth.toml",
+      "home/dot_claude/hooks/implementations/gh-approval-mark.ts",
     ];
     for (const path of protectedSources) {
       assert.equal(isProtectedPath(path), true, path);
@@ -1028,5 +1031,29 @@ describe("passwdHome", () => {
   it("the real lookup does not follow HOME", () => {
     const real = passwdHome();
     assert.ok(real === null || real.startsWith("/"));
+  });
+});
+
+describe("gh command selection", () => {
+  it("uses the deployed wrapper when it exists under home", (t) => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "delivery-policy-gh-")),
+    );
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const wrapper = join(home, ".local/share/gh-auth/bin/gh");
+    mkdirSync(join(home, ".local/share/gh-auth/bin"), { recursive: true });
+    writeFileSync(wrapper, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+    assert.equal(ghCommand(home), wrapper);
+  });
+
+  it("uses PATH gh when no wrapper exists, including a null home", (t) => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "delivery-policy-gh-")),
+    );
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+
+    assert.equal(ghCommand(home), "gh");
+    assert.equal(ghCommand(null), "gh");
   });
 });
