@@ -57,9 +57,18 @@ test("parses systemctl unix timestamps and counts the limit from unit start", ()
       "Asia/Tokyo",
     ),
   );
-  assert.equal(
-    lifetimeNote(450, stop),
-    "(450 min, until 2026-11-07 06:00 JST)",
-  );
+  // lifetimeNote uses the system zone; pin it so CI (UTC) and a JST machine
+  // see the same text.
+  const previousTz = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Tokyo";
+    assert.equal(
+      lifetimeNote(450, stop),
+      "(450 min, until 2026-11-07 06:00 JST)",
+    );
+  } finally {
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+  }
   assert.equal(lifetimeNote(450, null), "(450 min)");
 });
