@@ -13,6 +13,7 @@ import {
   opExeRuns,
 } from "./lib/onepassword.ts";
 import { ptyUnlock } from "./lib/pty-unlock.ts";
+import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
 import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 
 // Exit codes:
@@ -74,11 +75,23 @@ function commandPath(name: string): string | null {
   return r.status === 0 && found !== "" ? found : null;
 }
 
+// The agent locks again when its unit's RuntimeMaxSec ends; say when.
+function unlocked(): never {
+  const config = readConfig();
+  if (config.ok) {
+    note(
+      `the ghtkn agent stays unlocked until it stops ${lifetimeNote(config.config.agentLifetimeMinutes, readStopTime(UNIT))}`,
+    );
+  }
+  process.exit(0);
+}
+
 function typeByHand(reason: string): never {
   note(`${reason}; type the passphrase`);
   const unlock = spawnSync("ghtkn", ["agent", "unlock", "--enable-refresh"], {
     stdio: "inherit",
   });
+  if (unlock.status === 0) unlocked();
   process.exit(unlock.status ?? 1);
 }
 
@@ -94,7 +107,7 @@ if (!coreLimitIsZero()) {
 // 3. Config. 4. Nothing to do when already unlocked.
 const config = readConfig();
 if (!config.ok) fail(2, config.reason);
-if (readAgentState() === "unlocked") process.exit(0);
+if (readAgentState() === "unlocked") unlocked();
 
 // 5. Restart, then read the cap the running unit really has.
 const restart = spawnSync("systemctl", ["--user", "restart", UNIT], {
@@ -163,12 +176,12 @@ if (!secret.ok) {
 
 // 8. Type it through the pseudo-terminal, once.
 const result = await ptyUnlock({ ghtknPath, passphrase: secret.value });
-if (result.kind === "unlocked") process.exit(0);
+if (result.kind === "unlocked") unlocked();
 if (result.kind === "cannot-start")
   typeByHand("could not type through a pseudo-terminal");
 
 // A timeout right after writing can still have unlocked the agent.
-if (readAgentState() === "unlocked") process.exit(0);
+if (readAgentState() === "unlocked") unlocked();
 const guidance = [
   "fix the 1Password item to hold the current passphrase",
   `or run '${CMD.unlockMineManual}' to type it`,

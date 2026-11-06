@@ -35,6 +35,7 @@ import {
   resolveRepo,
   SCOPES,
   scopeFromAnswers,
+  createGh,
   type CheckRun,
   type Gh,
   type Ledger,
@@ -1055,5 +1056,51 @@ describe("gh command selection", () => {
 
     assert.equal(ghCommand(home), "gh");
     assert.equal(ghCommand(null), "gh");
+  });
+});
+
+describe("gh call environment", () => {
+  it("passes extra environment for one call only when using PATH gh", async (t) => {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "delivery-policy-gh-env-")),
+    );
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "gh"),
+      "#!/usr/bin/env node\n" +
+        'process.stdout.write((process.env.GH_AUTH_CALLER ?? "unset") + "\\n");\n',
+      { mode: 0o755 },
+    );
+
+    const oldPath = process.env.PATH;
+    const oldCaller = process.env.GH_AUTH_CALLER;
+    const oldGetuid = process.getuid;
+    assert.ok(oldGetuid);
+    try {
+      // Use an id with no passwd entry so ghCommand selects this PATH shim
+      // instead of this machine's deployed absolute-path wrapper.
+      process.getuid = () => Number.MAX_SAFE_INTEGER;
+      assert.equal(ghCommand(), "gh");
+      process.env.PATH = [bin, oldPath].filter(Boolean).join(":");
+      delete process.env.GH_AUTH_CALLER;
+      const gh = createGh(root);
+      const marked = await gh(["--test"], {
+        env: { GH_AUTH_CALLER: "delivery-policy-merge" },
+      });
+      assert.equal(marked.status, 0, marked.stderr);
+      assert.equal(marked.stdout, "delivery-policy-merge\n");
+
+      const ordinary = await gh(["--test"]);
+      assert.equal(ordinary.status, 0, ordinary.stderr);
+      assert.equal(ordinary.stdout, "unset\n");
+    } finally {
+      process.getuid = oldGetuid;
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      if (oldCaller === undefined) delete process.env.GH_AUTH_CALLER;
+      else process.env.GH_AUTH_CALLER = oldCaller;
+    }
   });
 });

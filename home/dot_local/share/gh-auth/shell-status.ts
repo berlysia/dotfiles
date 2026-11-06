@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { getToken } from "./lib/agent-client.ts";
+import { formatIsoLocal } from "./lib/local-time.ts";
 import { markerLine, readMarker } from "./lib/pending-marker.ts";
 
 // One line for gh_auth_unlock.sh: "ghtkn=<state> org=<state>"; with --human,
@@ -47,14 +48,6 @@ function ghtknState(): Promise<string> {
   });
 }
 
-// Local wall-clock time ("2026-11-06 15:16"), so the line reads at a glance.
-function localTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 const [ghtkn, org] = await Promise.all([ghtknState(), getToken("org")]);
 
 if (process.argv.includes("--human")) {
@@ -62,7 +55,7 @@ if (process.argv.includes("--human")) {
   // is in the text.
   const orgLine =
     org.kind === "token"
-      ? `open (token valid until ${localTime(org.expiresAt)})`
+      ? `open (token valid until ${formatIsoLocal(org.expiresAt)})`
       : org.kind;
   const marker = readMarker();
   process.stdout.write(`mine (ghtkn): ${ghtkn}\n`);

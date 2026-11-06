@@ -28,6 +28,7 @@ import {
   ledgerPath,
   waitsPath,
   type GhResult,
+  type GhOptions,
 } from "../../lib/delivery-policy.ts";
 import { resolveCodexSession } from "../../lib/workflow-codex.ts";
 
@@ -97,6 +98,7 @@ describe("delivery-policy CLI", () => {
   let home: string;
   let world: World;
   let calls: string[][];
+  let ghOptions: Array<GhOptions | undefined>;
   let out: string;
   let err: string;
   let wall: number;
@@ -113,6 +115,7 @@ describe("delivery-policy CLI", () => {
     home = realpathSync(mkdtempSync(join(tmpdir(), "delivery-policy-cli-")));
     world = freshWorld();
     calls = [];
+    ghOptions = [];
     out = "";
     err = "";
     wall = T0;
@@ -128,11 +131,9 @@ describe("delivery-policy CLI", () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  async function gh(
-    args: string[],
-    options?: { timeoutMs?: number },
-  ): Promise<GhResult> {
+  async function gh(args: string[], options?: GhOptions): Promise<GhResult> {
     calls.push(args);
+    ghOptions.push(options);
     timeouts.push(options?.timeoutMs);
     mono += ghCost;
     for (const hook of world.onCall) hook(args);
@@ -710,6 +711,27 @@ describe("delivery-policy CLI", () => {
       record("merge");
       assert.equal(await run("merge", "5"), 0);
       assert.equal(mergeCalls().length, 1);
+    });
+
+    it("passes the caller marker only to the checked pr merge call", async () => {
+      record("merge");
+      assert.equal(await run("merge", "5"), 0);
+      const mergeIndex = calls.findIndex(
+        (args) => args[0] === "pr" && args[1] === "merge",
+      );
+      assert.notEqual(mergeIndex, -1);
+      assert.deepEqual(ghOptions[mergeIndex]?.env, {
+        GH_AUTH_CALLER: "delivery-policy-merge",
+      });
+      assert.ok(calls.some((args) => args[0] === "api"));
+      assert.ok(calls.some((args) => args[0] === "repo" && args[1] === "view"));
+      assert.ok(
+        calls.some((args) => args[0] === "api" && args[1] === "graphql"),
+      );
+      for (const [index, options] of ghOptions.entries()) {
+        if (index !== mergeIndex)
+          assert.equal(options?.env, undefined, calls[index]?.join(" "));
+      }
     });
 
     it("gh-auth approval-required exit becomes 31 with the exact retry command", async () => {

@@ -104,6 +104,12 @@ case "$1" in
     echo $! > "$s/agent.pid"
     exit 0 ;;
   show)
+    if [[ " $* " == *" --timestamp=unix "* ]]; then
+      [ -f "$s/stop-time-fail" ] && exit 1
+      echo "ActiveEnterTimestamp=@$(cat "$s/active-enter")"
+      echo "RuntimeMaxUSec=$(cat "$s/cap")"
+      exit 0
+    fi
     echo "RuntimeMaxUSec=$(cat "$s/cap")"
     echo "NeedDaemonReload=$(cat "$s/reload")" ;;
   *) exit 64 ;;
@@ -174,6 +180,7 @@ type SetupOptions = {
   gh?: GhMode;
   expiresIn?: number;
   opExe?: boolean;
+  stopTimeFailure?: boolean;
 };
 
 function field(label: string, value: string, concealed = false) {
@@ -213,6 +220,12 @@ async function setup(t: After, o: SetupOptions = {}) {
   fs.writeFileSync(path.join(bin, "systemctl"), FAKE_SYSTEMCTL, {
     mode: 0o755,
   });
+  fs.writeFileSync(
+    path.join(state, "active-enter"),
+    String(Date.parse("2026-11-06T13:30:30.000Z") / 1000),
+  );
+  if (o.stopTimeFailure)
+    fs.writeFileSync(path.join(state, "stop-time-fail"), "");
   fs.writeFileSync(path.join(state, "cap"), `${o.cap ?? "7h 30min"}\n`);
   fs.writeFileSync(path.join(state, "reload"), `${o.reload ?? "no"}\n`);
   fs.writeFileSync(
@@ -412,6 +425,33 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
   // remaining time is a little less than what was set. 20 s over the line
   // absorbs that on a loaded machine and keeps the case on the no-refresh
   // side; the case below, 1 min under the line, can only move further under.
+  it("reports the unit start time plus its 450-minute lifetime in local time", async (t) => {
+    const ctx = await setup(t, { accessMs: 461 * MIN });
+    const r = await unlock(ctx, { TZ: "Asia/Tokyo" });
+    assert.equal(r.status, 0, r.out);
+    assert.match(
+      r.out,
+      /the org agent holds the tokens until it stops \(450 min, until 2026-11-07 06:00 JST\)/,
+    );
+  });
+
+  it("omits the stop time when systemctl cannot read it and still exits 0", async (t) => {
+    const ctx = await setup(t, {
+      accessMs: 461 * MIN,
+      stopTimeFailure: true,
+    });
+    const r = await unlock(ctx, { TZ: "Asia/Tokyo" });
+    assert.equal(r.status, 0, r.out);
+    assert.match(
+      r.out,
+      /the org agent holds the tokens until it stops \(450 min\)/,
+    );
+    assert.doesNotMatch(
+      r.out,
+      /the org agent holds the tokens until it stops \(450 min, until /,
+    );
+  });
+
   it("access at the 7h40m line (plus 20 s of slack) is not refreshed", async (t) => {
     const ctx = await setup(t, { accessMs: 460 * MIN + 20_000 });
     const r = await unlock(ctx);
@@ -455,9 +495,15 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
     for (const [label, patMs, warns] of cases) {
       it(`${label} ${warns ? "warns" : "does not warn"}`, async (t) => {
         const ctx = await setup(t, { patMs });
-        const r = await unlock(ctx);
+        const r = await unlock(ctx, { TZ: "UTC" });
         assert.equal(r.status, 0, r.out);
         assert.equal(/the default PAT expires at/.test(r.out), warns, r.out);
+        if (warns) {
+          assert.match(
+            r.out,
+            /the default PAT expires at \d{4}-\d\d-\d\d \d\d:\d\d UTC;/,
+          );
+        }
       });
     }
   });

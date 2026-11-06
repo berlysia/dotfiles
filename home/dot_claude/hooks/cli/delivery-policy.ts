@@ -86,6 +86,7 @@ const WAIT_INTERVAL_MS = 15_000;
 // not imported: the CLI must not import the wrapper's code.
 const GH_APPROVAL_REQUIRED_EXIT = 112;
 const GH_APPROVAL_REQUIRED_TAG = "gh-auth: approval-required";
+const GH_AUTH_MERGE_CALLER = "delivery-policy-merge";
 
 const PER_CALL_TIMEOUT_MS = 10_000;
 // How long one (repo, PR, head sha) may keep asking to be run again.
@@ -1105,12 +1106,13 @@ async function runLoop(
   const deadline = startedAt + CALL_WAIT_LIMIT_MS;
   // Every gh call is bounded by what is left of this call's time, so a slow
   // gh cannot carry one run past the deadline with no code and no reason.
-  const bounded: Gh = async (args) => {
+  const bounded: Gh = async (args, options) => {
     // The monotonic clock has fractional milliseconds, and execFile rejects a
     // timeout that is not an integer, so the remaining time is floored here.
     const remaining = Math.floor(deadline - deps.monotonic());
     if (remaining < 1) throw new DeadlineError();
     return deps.gh(args, {
+      ...options,
       timeoutMs: Math.min(PER_CALL_TIMEOUT_MS, remaining),
     });
   };
@@ -1339,16 +1341,22 @@ async function runLoop(
       }
       // Last, to leave the shortest gap between this check and the start.
       if (deps.signal.aborted) return finish(10, INTERRUPTED_REASON);
-      const merged = await bounded([
-        "pr",
-        "merge",
-        String(prNumber),
-        "-R",
-        repo.nameWithOwner,
-        "--merge",
-        "--match-head-commit",
-        baseSha,
-      ]);
+      // Only this call carries GH_AUTH_CALLER: the gh wrapper (gh-auth spec
+      // K9) lets a company-org merge through without the one-time value when
+      // it comes from here, after the ledger and check gates above.
+      const merged = await bounded(
+        [
+          "pr",
+          "merge",
+          String(prNumber),
+          "-R",
+          repo.nameWithOwner,
+          "--merge",
+          "--match-head-commit",
+          baseSha,
+        ],
+        { env: { GH_AUTH_CALLER: GH_AUTH_MERGE_CALLER } },
+      );
       // The gh wrapper (gh-auth) refuses an AI's merge where the user's
       // approval is needed, before gh runs: hand it back like a protected
       // path, with the command that asks the user through the approval hook.
