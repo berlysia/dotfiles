@@ -72,12 +72,12 @@ function isAnnounceOnly(message: string): boolean {
   return true;
 }
 
-function getCounterPath(): string {
-  return join(process.cwd(), ".tmp", COUNTER_FILENAME);
+export function getCounterPath(cwd: string, sessionId: string): string {
+  const resolution = resolveWorkflowDir({ cwd, sessionId });
+  return join(resolution.dir ?? join(cwd, ".tmp"), COUNTER_FILENAME);
 }
 
-function getRetryCount(): number {
-  const counterPath = getCounterPath();
+function getRetryCount(counterPath: string): number {
   try {
     if (existsSync(counterPath)) {
       const content = readFileSync(counterPath, "utf-8").trim();
@@ -90,9 +90,8 @@ function getRetryCount(): number {
   return 0;
 }
 
-function incrementRetryCount(): number {
-  const counterPath = getCounterPath();
-  const newCount = getRetryCount() + 1;
+function incrementRetryCount(counterPath: string): number {
+  const newCount = getRetryCount(counterPath) + 1;
   try {
     const dir = dirname(counterPath);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
@@ -103,8 +102,7 @@ function incrementRetryCount(): number {
   return newCount;
 }
 
-function resetRetryCount(): void {
-  const counterPath = getCounterPath();
+function resetRetryCount(counterPath: string): void {
   try {
     if (existsSync(counterPath)) unlinkSync(counterPath);
   } catch {
@@ -130,16 +128,20 @@ const hook = defineHook({
   trigger: { Stop: true, UserPromptSubmit: true },
   run: (context) => {
     try {
+      const counterPath = getCounterPath(
+        process.cwd(),
+        context.input.session_id,
+      );
       // 新しいユーザー入力 = 新しいターン。カウンタを reset しないと
       // 一度 MAX に到達した時点で永続無効化される（mtime が数週間前のまま
       // MAX 値で固着し全プロジェクトでフックが死んでいた事例あり）。
       if (context.input.hook_event_name === "UserPromptSubmit") {
-        resetRetryCount();
+        resetRetryCount(counterPath);
         return context.success({});
       }
 
       const { last_assistant_message, stop_hook_active } = context.input;
-      const retryCount = getRetryCount();
+      const retryCount = getRetryCount(counterPath);
 
       if (retryCount >= MAX_RETRIES) {
         console.error(
@@ -158,7 +160,7 @@ const hook = defineHook({
         isAnnounceOnly(last_assistant_message ?? "") &&
         workflowHasResearch(context.input.session_id)
       ) {
-        const count = incrementRetryCount();
+        const count = incrementRetryCount(counterPath);
         const remaining = MAX_RETRIES - count;
         const lastLine = lastNonEmptyLine(last_assistant_message ?? "") ?? "";
         return context.json({
@@ -183,7 +185,7 @@ const hook = defineHook({
 
       // 空 or 極短文だけが「沈黙落ち」の真のシグナル
       // (典型: tool_use 直後にテキストなしで end_turn)
-      const count = incrementRetryCount();
+      const count = incrementRetryCount(counterPath);
       const remaining = MAX_RETRIES - count;
 
       const reason =

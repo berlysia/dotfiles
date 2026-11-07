@@ -4,7 +4,9 @@ import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import hook from "../../implementations/resume-incomplete-work.ts";
+import hook, {
+  getCounterPath,
+} from "../../implementations/resume-incomplete-work.ts";
 import {
   createStopContextFor,
   createUserPromptSubmitContext,
@@ -13,6 +15,18 @@ import {
 } from "../support/test-helpers.ts";
 
 const COUNTER_PATH = join(process.cwd(), ".tmp", ".resume-incomplete-retries");
+
+it("uses separate session counters and falls back for invalid ids", () => {
+  const cwd = process.cwd();
+  assert.notEqual(
+    getCounterPath(cwd, "session-a"),
+    getCounterPath(cwd, "different-session"),
+  );
+  assert.equal(
+    getCounterPath(cwd, "../bad"),
+    join(cwd, ".tmp/.resume-incomplete-retries"),
+  );
+});
 
 function cleanupCounter(): void {
   try {

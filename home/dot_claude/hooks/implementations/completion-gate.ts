@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { getHomeDir } from "../lib/path-utils.ts";
 import { defineHook } from "cc-hooks-ts";
 import { logQuality } from "../lib/centralized-logging.ts";
+import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
 import {
   type CheckOutput,
   extractFailureExcerpt,
@@ -32,7 +33,7 @@ import "../types/tool-schemas.ts";
  * If the project has its own Stop hooks in .claude/settings.json,
  * this hook skips execution to avoid redundant test/typecheck runs.
  *
- * Uses a file-based retry counter (.tmp/.completion-gate-retries) to
+ * Uses a session-scoped file-based retry counter to
  * prevent infinite loops. After MAX_RETRIES failures, switches to
  * warning-only mode.
  */
@@ -45,9 +46,9 @@ function getBaselineStateDir(): string {
 }
 const BASELINE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-function getCounterPath(): string {
-  const cwd = process.cwd();
-  return join(cwd, ".tmp", COUNTER_FILENAME);
+export function getCounterPath(cwd: string, sessionId: string): string {
+  const resolution = resolveWorkflowDir({ cwd, sessionId });
+  return join(resolution.dir ?? join(cwd, ".tmp"), COUNTER_FILENAME);
 }
 
 export type BlockReason = "failed" | "not-judged";
@@ -70,11 +71,10 @@ export function parseCounterContent(content: string): {
   };
 }
 
-function readCounterState(): {
+function readCounterState(counterPath: string): {
   count: number;
   reason: BlockReason | undefined;
 } {
-  const counterPath = getCounterPath();
   try {
     if (existsSync(counterPath)) {
       return parseCounterContent(readFileSync(counterPath, "utf-8"));
@@ -85,9 +85,8 @@ function readCounterState(): {
   return { count: 0, reason: undefined };
 }
 
-function incrementRetryCount(reason: BlockReason): number {
-  const counterPath = getCounterPath();
-  const newCount = readCounterState().count + 1;
+function incrementRetryCount(counterPath: string, reason: BlockReason): number {
+  const newCount = readCounterState(counterPath).count + 1;
   try {
     const dir = dirname(counterPath);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
@@ -119,8 +118,7 @@ export function describeRetryLimit(reason: BlockReason | undefined): string {
   return base;
 }
 
-function resetRetryCount(): void {
-  const counterPath = getCounterPath();
+function resetRetryCount(counterPath: string): void {
   try {
     if (existsSync(counterPath)) unlinkSync(counterPath);
   } catch {
@@ -464,10 +462,14 @@ const hook = defineHook({
   trigger: { Stop: true, UserPromptSubmit: true },
   run: async (context) => {
     try {
+      const counterPath = getCounterPath(
+        process.cwd(),
+        context.input.session_id,
+      );
       // 新しいユーザー入力 = 新しいターン。カウンタを reset しないと
       // 一度 MAX に到達した時点で永続無効化される。
       if (context.input.hook_event_name === "UserPromptSubmit") {
-        resetRetryCount();
+        resetRetryCount(counterPath);
         pruneStaleBaselines(getBaselineStateDir(), BASELINE_MAX_AGE_MS);
         saveBaseline(
           getBaselineStateDir(),
@@ -485,7 +487,8 @@ const hook = defineHook({
       }
 
       const { session_id } = context.input;
-      const { count: retryCount, reason: lastReason } = readCounterState();
+      const { count: retryCount, reason: lastReason } =
+        readCounterState(counterPath);
 
       if (retryCount >= MAX_RETRIES) {
         console.error(
@@ -538,7 +541,10 @@ const hook = defineHook({
         return context.success({});
       }
 
-      const count = incrementRetryCount(decideBlockReason(failures));
+      const count = incrementRetryCount(
+        counterPath,
+        decideBlockReason(failures),
+      );
       const remaining = MAX_RETRIES - count;
 
       return context.json({

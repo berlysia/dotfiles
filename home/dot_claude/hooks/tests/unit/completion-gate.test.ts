@@ -14,9 +14,30 @@ import { describe, it } from "node:test";
 import {
   decideBlockReason,
   describeCheckFailure,
+  getCounterPath,
   parseCounterContent,
   runCheck,
 } from "../../implementations/completion-gate.ts";
+
+it("uses a session counter and falls back for invalid session ids", () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "completion-counter-")));
+  try {
+    strictEqual(
+      getCounterPath(cwd, "session-a"),
+      join(cwd, ".tmp/sessions/session-/.completion-gate-retries"),
+    );
+    ok(
+      getCounterPath(cwd, "different-session") !==
+        getCounterPath(cwd, "session-a"),
+    );
+    strictEqual(
+      getCounterPath(cwd, "../bad"),
+      join(cwd, ".tmp/.completion-gate-retries"),
+    );
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 describe("completion-gate runCheck", () => {
   it("passes a command that succeeds with more than 1 MiB of output", async () => {
@@ -420,8 +441,10 @@ describe("completion-gate hook at the retry limit (as a process)", () => {
         mkdtempSync(join(tmpdir(), "completion-gate-limit-")),
       );
       try {
-        mkdirSync(join(cwd, ".tmp"));
-        const counterPath = join(cwd, ".tmp", ".completion-gate-retries");
+        const counterPath = getCounterPath(cwd, "completion-gate-test");
+        mkdirSync(join(cwd, ".tmp", "sessions", "completi"), {
+          recursive: true,
+        });
         writeFileSync(counterPath, counter);
         const { code, stdout } = await runStopHook(cwd);
         strictEqual(code, 0);
