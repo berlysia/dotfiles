@@ -1,6 +1,6 @@
 ---
 name: ja-notation
-description: 日本語の文章を直す、書き起こすときに、AI らしい定型句、中身のない評価語、成り立たない比喩を拾う共通の一覧と、その直し方の欄の読み方、一覧に無い追加の項目、規則どうしがぶつかったときの優先の順を決める共通の判断。tanteki、yomiyasu、japanese-tech-writing から参照される役割スキルで、単独では使わない。入口のスキルが読むか、利用者がこの名前で頼んだときだけ読む。例外として、グローバルの規則から直訳語の一覧（references/translationese-words.json）とその読み方だけを読むことがある。
+description: 日本語の文章を直す、書き起こすときに、AI らしい定型句、中身のない評価語、成り立たない比喩を拾う共通の一覧と、その直し方の欄の読み方、一覧に無い追加の項目、規則どうしがぶつかったときの優先の順を決める共通の判断。tanteki、yomiyasu、japanese-tech-writing から参照される役割スキルで、単独では使わない。入口のスキルが読むか、利用者がこの名前で頼んだときだけ読む。例外として、作文が主のタスクで、このスキルを読む入口（tanteki、yomiyasu、japanese-tech-writing）を使わないときは、グローバルの規則が着手時に読む。直訳語の一覧（references/translationese-words.json）は hook が照合するので、先に読まない。
 disable-model-invocation: true
 ---
 

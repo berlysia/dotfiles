@@ -1,6 +1,6 @@
 ユーザーに対しては常に日本語で応答する。着手前に実行内容を簡潔に説明する。
 
-人が読むことを目的にする日本語の文書を作成・改稿するときは、公開範囲・保存形式・スキル指定の有無を問わず、`~/.codex/skills/ja-check/references/human-documents.md` に従い、提出する本文に japanese-check を必ず実行する。社内資料、下書き、PR・Issue・commit の本文、チャットで納品する文書も含む。通常の会話・作業報告と、機械だけが読むコード・設定は除く。実行できない場合は未検証の草稿として返し、送信・公開しない。
+人が読むことを目的にする日本語の文書を作成・改稿するときは、公開範囲・保存形式・スキル指定の有無を問わず、`~/.codex/skills/ja-check/references/human-documents.md` に従い、提出する本文に japanese-check を必ず実行する。社内資料、下書き、PR・Issue・commit の本文、チャットで納品する文書も含む。通常の会話・作業報告、機械だけが読むコード・設定、Document Workflow の成果物（workflow dir の research・spec・plan）は除く。実行できない場合は未検証の草稿として返し、送信・公開しない。検査は `node ~/.claude/japanese-check/cli.ts check <file>` で行う。human-documents.md は、作文が主のタスク（依頼の成果物そのものが人の読む日本語文書。記事、設計書、ADR、README、手順書、報告書など）では着手時に読む。付随文書（PR・Issue・commit の本文、作業の副産物として書く短い Markdown）では先に読まず、check が候補を返したら読む。どちらか迷ったら付随文書として扱う。
 
 ## Interaction
 
