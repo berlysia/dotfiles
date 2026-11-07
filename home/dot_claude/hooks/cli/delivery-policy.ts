@@ -250,6 +250,7 @@ exit codes:
       Also when the gh wrapper needs the user's approval (company org): the line
       starts with GH_APPROVED=1 and ends with "reason approval-required"
   32  land only: start the printed git push unchanged, in the foreground
+  33  a required check failed; investigate using the delivery-policy procedure
   40  gh failed or the state cannot be read; hand back to the human
 `;
 
@@ -1167,7 +1168,8 @@ async function runLoop(
   let classicHidden = false;
   const finish = (code: number, reason: string) => {
     const noted =
-      classicHidden && (code === 12 || code === 30 || code === 40)
+      classicHidden &&
+      (code === 12 || code === 30 || code === 33 || code === 40)
         ? `${reason}; ${CLASSIC_HIDDEN_NOTE}`
         : reason;
     say(`delivery-policy: ${code}: ${noted}`);

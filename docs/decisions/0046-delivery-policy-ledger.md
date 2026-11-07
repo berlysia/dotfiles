@@ -236,3 +236,10 @@ D1 の範囲を 3 値から 5 値にし、D2 の質問を 2 問にした。`land
 **決定**: gh を呼ぶすべてのサブコマンドは、exit 111 と `gh-auth: ` の行を受けたら、merge・台帳・Codex への依頼を書き換える前に exit 13 を返す。`merge` が失敗した後の再読だけは 40 のままにする。解除は `wait-unlock`（0 / 10 / 40）で待ち、agent は AskUserQuestion を使わず PushNotification を送って作業を続ける。手順の全文は `home/dot_claude/rules/developer-experience.md` にある。
 **却下した案**: 規約だけを変えて 40 の理由を照合する案は、40 の意味が条件で変わり、agent が自前のループで待つことになる。13 を `merge` / `wait` / `land` に限る案は、ほかのサブコマンドのロックで作業が止まる。
 **受け入れた限界**: repo や head を読む前の最初の gh 呼び出しでロックすると、前の実行の待ち始めの記録を消せず、解除後の再実行が 12 で人に戻りうる。理由つきで見え、再実行で戻せる。記録は `docs/plans/delivery-policy-early-lock-stale-wait-budget.md`。
+
+### 2026-11-07: 必須 check の失敗を exit 33 に分け、agent が CI のログから直す
+
+**背景**: 必須 check の失敗も exit 30（人に戻す）だったので、ログを読めば直せる失敗でも agent は止まっていた。ほかの 30 の理由（check 未設定、PR が閉じている、owner でない）は agent が直せない。
+**決定**: `merge` と `wait` は必須 check の失敗で exit 33 を返す。agent は CI のログで失敗を基盤・既存・この PR・原因未特定に分け、分類を仮説として扱い、push 後の CI で確かめる。直すのは自分が開いた PR だけで、push は 2 回までとする。手順の全文は `home/dot_claude/rules/developer-experience.md` にある。
+**却下した案**: 30 のまま結果行の文字列を照合して分ける案は、30 の意味が理由の文言しだいになり、文言を変えると、エラーも出ずに規約の手順が当てはまらなくなる。
+**権限を足さない理由**: 直して push すれば CI は走り直すので、GitHub App に Actions: write（rerun）を足す必要はない。基盤の失敗の rerun は利用者に頼む。
