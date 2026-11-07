@@ -22,6 +22,7 @@
 
 - 知らせの文が繰り返しを減らすかを確かめる。実装の前の 30 日では、同じ対象への拒否が 3 回以上続いたものが 21 本あった。hook を入れてから 2 週間ほどの transcript で同じ数え方をし、本数を比べる。数え方は ADR-0073 の背景にある
 - 確かめる時期と、数えた結果で知らせの文やしきい値を変えるかは、利用者が決める
+- merge の後、本体の checkout で `chezmoi apply` し、次の 2 点を確かめる。`~/.claude/settings.json` の PreToolUse、PostToolUse、PostToolUseFailure に `repeat-failure.ts` の登録が 1 つずつある。新しい `claude -p` のセッションで Edit を 1 回させると、`~/.claude/state/repeat-failure/` にそのセッションのファイルができる。そのファイルに Pre と Post の行が 1 行ずつある
 
 ## 2. CI の自律レーンの C2/C3 を機械で強制する
 
