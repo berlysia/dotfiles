@@ -101,6 +101,16 @@ export function ptyUnlock(options: PtyUnlockOptions): Promise<PtyUnlockResult> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let watcher: ReturnType<typeof setInterval> | undefined;
 
+    // Registered before the spawn: the child can report itself ready while
+    // this process is still between fork and the next statement, and a signal
+    // in that gap would otherwise kill this process without stopping the child.
+    // The handler runs on a later tick, after `stop` below is initialized.
+    const onSignal = (signal: NodeJS.Signals) => {
+      void stop().then(() => process.exit(signal === "SIGINT" ? 130 : 143));
+    };
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
+
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(
@@ -117,6 +127,8 @@ export function ptyUnlock(options: PtyUnlockOptions): Promise<PtyUnlockResult> {
         },
       );
     } catch {
+      process.removeListener("SIGINT", onSignal);
+      process.removeListener("SIGTERM", onSignal);
       resolve({ kind: "cannot-start" });
       return;
     }
@@ -172,12 +184,6 @@ export function ptyUnlock(options: PtyUnlockOptions): Promise<PtyUnlockResult> {
       if (!graceful) killGroup("SIGKILL");
       await within(exitedPromise, 5_000, undefined);
     };
-
-    const onSignal = (signal: NodeJS.Signals) => {
-      void stop().then(() => process.exit(signal === "SIGINT" ? 130 : 143));
-    };
-    process.once("SIGINT", onSignal);
-    process.once("SIGTERM", onSignal);
 
     const finish = async (result: PtyUnlockResult, needStop: boolean) => {
       if (settled) return;

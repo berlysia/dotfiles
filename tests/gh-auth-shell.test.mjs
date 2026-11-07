@@ -132,6 +132,9 @@ function source(ctx, { input = "", ghtkn = "unlocked", extraEnv = {} } = {}) {
     let out = "";
     child.stdout.on("data", (c) => (out += c));
     child.stderr.on("data", (c) => (out += c));
+    // The AI-shell case exits without reading stdin, so the write can hit a
+    // closed pipe (EPIPE); the exit status is what the tests assert.
+    child.stdin.on("error", () => {});
     child.stdin.end(input);
     child.on("exit", (status) =>
       resolve({ status, out, ms: Date.now() - started }),
