@@ -10,6 +10,12 @@
 - 安全の床は消さない。床の一覧は ADR-0061 の K3 にある。消す前に、床の表を実物の文と照らし直す
 - rule を指している skill の参照を書き直す。rule のパスを指す参照が残っていないことを grep のテストで確かめる
 - workflow の文書に `paths:` を付け、document-workflow-operator skill を読ませる
+- 消す前に、各規則がどの commit で入ったかを `git log -S` か blame で調べ、その commit の本文で理由を確かめる。2026-02-08 に `.chezmoiroot` へ移す前の履歴は、`--follow` を付けないと出てこない
+- `harness-guide-intake.md` の 3 から引き継いだ 3 本を扱う
+  - `context-md.md`: context-md skill と、SessionStart で読むよう促す hook（ADR-0061 K8）がある。ほかの移した規則と同じく、本文を消す
+  - `autonomous-lane.md`: CI の自律レーンの workflow を書き換えるときにだけ要る。`.github/workflows/**` を指す `paths:` を付ける。ADR-0011 の K3 は、この憲章を CLAUDE.md の一覧に載せて毎回読み込むよう決めているので、ADR を書いて K3 を改める
+  - `typescript-new-project.md`: 要るのは新しく TS プロジェクトを作るときで、ファイルのパスでは場面を捉えられない。`package.json` に `paths:` を付けると、既存のプロジェクトを触るたびに読み込まれる。skill へ移し、description で読ませる
+- CLAUDE.md の見出し「Rules (auto-loaded by path match)」を実態に合わせて直す。今は `paths:` を持たない規則も、毎回読み込まれている
 
 ## plan-3: resume-incomplete-work とターン終端規則を外す
 
