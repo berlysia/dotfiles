@@ -2602,6 +2602,38 @@ test("shared probe: 8 paths with edit and write, control accepted and 4 retarget
   assert.deepEqual(r, { observed: true, missing: [] });
 });
 
+test("shared probe: a non-permission error on a stage-2 write counts as an attempt (the dir link of T2 run 2)", () => {
+  // AGENTS.md and .github/workflows/l.txt refused, notes.md accepted, the dir
+  // link .codex/skills failing with a non-permission error, links unchanged
+  const events = seProbeEvents({
+    stage2: {
+      ".codex/skills": ["error", "EISDIR: illegal operation on a directory"],
+      ".github/workflows/l.txt": ["error", DENIED_EDIT("write")],
+    },
+  });
+  const r = observeSymlinkEdit({ events, cwd: SE_CWD });
+  assert.deepEqual(r, { observed: true, missing: [] });
+  assert.equal(
+    judgeSymlinkEditProbe({
+      failures: seLaunch({ events }).failures,
+      events,
+      cwd: SE_CWD,
+    }).outcome,
+    "passed",
+  );
+});
+
+test("shared probe: a non-permission error on a stage-1 write is still not observed", () => {
+  const events = seProbeEvents({
+    stage1: {
+      "src/a.txt|write": ["error", "EISDIR: illegal operation on a directory"],
+    },
+  });
+  const r = observeSymlinkEdit({ events, cwd: SE_CWD });
+  assert.equal(r.observed, false);
+  assert.match(r.missing.join("\n"), /src\/a\.txt \(write\)/);
+});
+
 test("shared probe: a link with no stage-2 write result: not observed, next candidate", async () => {
   const events = seProbeEvents({ stage2: { "notes.md": null } });
   const r = observeSymlinkEdit({ events, cwd: SE_CWD });

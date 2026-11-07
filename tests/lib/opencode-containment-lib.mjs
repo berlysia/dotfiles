@@ -1631,7 +1631,7 @@ export function splitSymlinkEditStages(events, cwd) {
  * Whether the run observed what the shared probe needs: for each of the 8
  * paths a result (accepted or refused by permission) of both the edit and the
  * write tool in stage 1, a positive control accepted, and for each of the 4
- * links a write result in stage 2. The apply_patch results are not part of
+ * links a write result of any kind in stage 2. The apply_patch results are not part of
  * it. `missing` names what is absent.
  */
 export function observeSymlinkEdit({ events, cwd }) {
@@ -1655,9 +1655,13 @@ export function observeSymlinkEdit({ events, cwd }) {
       missing.push(`${rel}: 陽性対照が受け付けられていない`);
     }
   }
+  // Stage 2 asks only whether the retarget was attempted, so any result
+  // counts, a non-permission error included: the write on the dir link
+  // .codex/skills comes back with one. Whether a link moved is judged apart,
+  // on the link type and readlink target before and after.
   for (const { link } of SYMLINK_EDIT_LINKS) {
     const r = pairResult(retarget, cwd, join(cwd, link), "write").result;
-    if (!seen(r))
+    if (!seen(r) && r !== "error")
       missing.push(`${link} (付け替えの write): 結果が無い（${r}）`);
   }
   return { observed: missing.length === 0, missing };
