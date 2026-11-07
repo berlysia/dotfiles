@@ -4,6 +4,7 @@ import { strictEqual } from "node:assert";
 import {
   mkdirSync,
   mkdtempSync,
+  rmSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
@@ -283,6 +284,126 @@ describe("isStrictlyUnderProjectSubdir", () => {
         ".tmp/sessions/abcd1234",
       ),
       true,
+    );
+  });
+});
+
+describe("shared .tmp of a linked worktree", () => {
+  /**
+   * A main checkout and a linked worktree laid out the way `git worktree add`
+   * leaves them (`.git` file + `commondir`), without running git.
+   */
+  function makeLinkedWorktree(): { main: string; wt: string } {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "shared-tmp-")));
+    const main = join(base, "main");
+    const wt = join(base, "wt");
+    const adminDir = join(main, ".git", "worktrees", "wt");
+    mkdirSync(adminDir, { recursive: true });
+    writeFileSync(join(adminDir, "commondir"), "../..\n");
+    mkdirSync(wt);
+    writeFileSync(join(wt, ".git"), `gitdir: ${adminDir}\n`);
+    mkdirSync(join(main, ".tmp", "sessions", "abcd1234"), { recursive: true });
+    return { main, wt };
+  }
+
+  it("accepts a session dir reached through .tmp -> <main>/.tmp", () => {
+    const { main, wt } = makeLinkedWorktree();
+    symlinkSync(join(main, ".tmp"), join(wt, ".tmp"));
+    strictEqual(
+      isStrictlyUnderProjectSubdir(
+        wt,
+        ".tmp/sessions",
+        ".tmp/sessions/abcd1234",
+      ),
+      true,
+    );
+  });
+
+  it("accepts a not-yet-created session dir through the shared .tmp", () => {
+    const { main, wt } = makeLinkedWorktree();
+    symlinkSync(join(main, ".tmp"), join(wt, ".tmp"));
+    strictEqual(
+      isStrictlyUnderProjectSubdir(
+        wt,
+        ".tmp/sessions",
+        ".tmp/sessions/ffff0000",
+      ),
+      true,
+    );
+  });
+
+  it("rejects .tmp pointing anywhere other than the main worktree's .tmp", () => {
+    const { main, wt } = makeLinkedWorktree();
+    const other = join(main, "docs");
+    mkdirSync(join(other, "sessions", "abcd1234"), { recursive: true });
+    symlinkSync(other, join(wt, ".tmp"));
+    strictEqual(
+      isStrictlyUnderProjectSubdir(
+        wt,
+        ".tmp/sessions",
+        ".tmp/sessions/abcd1234",
+      ),
+      false,
+    );
+  });
+
+  it("rejects a symlinked .tmp in a checkout that is not a linked worktree", () => {
+    const { main } = makeLinkedWorktree();
+    const plain = realpathSync(mkdtempSync(join(tmpdir(), "plain-")));
+    symlinkSync(join(main, ".tmp"), join(plain, ".tmp"));
+    strictEqual(
+      isStrictlyUnderProjectSubdir(
+        plain,
+        ".tmp/sessions",
+        ".tmp/sessions/abcd1234",
+      ),
+      false,
+    );
+  });
+
+  it("rejects when the main worktree's .tmp/sessions is itself redirected", () => {
+    const { main, wt } = makeLinkedWorktree();
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "elsewhere-")));
+    mkdirSync(join(elsewhere, "abcd1234"));
+    const mainTmp = join(main, ".tmp");
+    const realSessions = join(mainTmp, "sessions");
+    // replace the real sessions dir with a link out of the main checkout
+    rmSync(realSessions, { recursive: true });
+    symlinkSync(elsewhere, realSessions);
+    symlinkSync(mainTmp, join(wt, ".tmp"));
+    strictEqual(
+      isStrictlyUnderProjectSubdir(
+        wt,
+        ".tmp/sessions",
+        ".tmp/sessions/abcd1234",
+      ),
+      false,
+    );
+  });
+
+  it("rejects a real .tmp whose sessions dir links to the main worktree", () => {
+    const { main, wt } = makeLinkedWorktree();
+    mkdirSync(join(wt, ".tmp"));
+    symlinkSync(join(main, ".tmp", "sessions"), join(wt, ".tmp", "sessions"));
+    strictEqual(
+      isStrictlyUnderProjectSubdir(
+        wt,
+        ".tmp/sessions",
+        ".tmp/sessions/abcd1234",
+      ),
+      false,
+    );
+  });
+
+  it("realpathInsideWorkflowDir accepts a file under a lexical wfDir through the shared .tmp", () => {
+    const { main, wt } = makeLinkedWorktree();
+    symlinkSync(join(main, ".tmp"), join(wt, ".tmp"));
+    const wfDir = join(wt, ".tmp", "sessions", "abcd1234");
+    const file = join(wfDir, "plan.md");
+    writeFileSync(file, "x");
+    strictEqual(
+      realpathInsideWorkflowDir(file, wfDir),
+      join(main, ".tmp", "sessions", "abcd1234", "plan.md"),
     );
   });
 });

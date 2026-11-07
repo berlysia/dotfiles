@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveWithMissingTail } from "./path-containment.ts";
+import { SHARED_TMP_NAME, sharedTmpTarget } from "./shared-tmp.ts";
 
 /**
  * Resolve `absPath` through symlinks and ensure the resolved path stays
@@ -21,12 +22,16 @@ export function realpathInsideWorkflowDir(
   wfDir: string,
 ): string | null {
   let resolved: string;
+  let realWfDir: string;
   try {
     resolved = realpathSync(absPath);
+    // wfDir is lexical; through a shared `.tmp` its files resolve under the
+    // main worktree, so the comparison is made against where wfDir lands.
+    realWfDir = realpathSync(wfDir);
   } catch {
     return null;
   }
-  if (resolved !== wfDir && !resolved.startsWith(`${wfDir}/`)) {
+  if (resolved !== realWfDir && !resolved.startsWith(`${realWfDir}/`)) {
     return null;
   }
   return resolved;
@@ -50,7 +55,10 @@ export function realpathInsideWorkflowDir(
  *    path is a symlink, the containment basis has moved and the answer is
  *    meaningless -- whether it moved outside the project or merely to another
  *    directory inside it. Checking only "the base is still under the root"
- *    passes `.tmp/sessions -> docs/`.
+ *    passes `.tmp/sessions -> docs/`. The one redirect accepted is a linked
+ *    worktree's `.tmp` linking to its main worktree's `.tmp` (shared-tmp.ts),
+ *    so session memos outlive the worktree; the rest of the subdir must still
+ *    be literal under the main worktree's `.tmp`.
  * 2. Both sides resolve against the same realpathed root, so a project reached
  *    through a symlink does not reject its own legitimate children, while a
  *    child that redirects out of the project does get rejected.
@@ -77,7 +85,7 @@ export function isStrictlyUnderProjectSubdir(
   }
   const lexicalBase = resolve(root, subdir);
   const base = resolveWithMissingTail(lexicalBase);
-  if (base === null || base !== lexicalBase) {
+  if (base === null || base !== sharedTmpAwareBase(root, subdir, lexicalBase)) {
     return false;
   }
   const resolved = resolveWithMissingTail(resolve(root, candidate));
@@ -88,3 +96,21 @@ export function isStrictlyUnderProjectSubdir(
 }
 
 export { resolveWithMissingTail };
+
+/**
+ * Where `<root>/<subdir>` must resolve for the containment basis to count as
+ * unmoved: the literal path, or for a subdir under `.tmp` of a linked
+ * worktree with the shared link, the same subdir under the main worktree's
+ * `.tmp`.
+ */
+function sharedTmpAwareBase(
+  root: string,
+  subdir: string,
+  lexicalBase: string,
+): string {
+  const prefix = `${SHARED_TMP_NAME}/`;
+  if (!subdir.startsWith(prefix)) return lexicalBase;
+  const shared = sharedTmpTarget(root);
+  if (shared === null) return lexicalBase;
+  return resolve(shared, subdir.slice(prefix.length));
+}
