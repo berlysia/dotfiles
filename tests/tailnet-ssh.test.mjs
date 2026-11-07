@@ -986,7 +986,7 @@ function wslInitFixture(t) {
   command(join(bin, "uname"), "echo Linux");
   command(
     join(bin, "grep"),
-    'if [ "$2" = /proc/version ]; then exit 0; fi; exec /usr/bin/grep "$@"',
+    'for a do [ "$a" = /proc/version ] && exit 0; done; exec /usr/bin/grep "$@"',
   );
   command(
     join(bin, "ssh-add"),
