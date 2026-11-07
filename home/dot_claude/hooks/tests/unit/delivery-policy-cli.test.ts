@@ -651,7 +651,7 @@ describe("delivery-policy CLI", () => {
       assert.equal(await run(flag), 0);
       assert.match(out, /merge <PR number>/);
       assert.match(out, /wait <PR number>/);
-      for (const code of ["10", "11", "12", "20", "30", "31", "40"])
+      for (const code of ["10", "11", "12", "20", "30", "31", "33", "40"])
         assert.match(out, new RegExp(`\\b${code}\\b`));
       assert.equal(err, "");
     }
@@ -812,17 +812,20 @@ describe("delivery-policy CLI", () => {
       );
     });
 
-    it("wait names it too when it stops", async () => {
-      world.classicRequired = integration403;
-      world.checkRuns = [
-        { name: "status-check", status: "COMPLETED", conclusion: "FAILURE" },
-      ];
-      assert.equal(await run("wait", "5"), 30);
-      assert.match(
-        lastLine() ?? "",
-        /classic branch protection could not be read/,
-      );
-    });
+    for (const mode of ["merge", "wait"]) {
+      it(`${mode} includes the classic protection note with 33`, async () => {
+        record("merge");
+        world.classicRequired = integration403;
+        world.checkRuns = [
+          { name: "status-check", status: "COMPLETED", conclusion: "FAILURE" },
+        ];
+        assert.equal(await run(mode, "5"), 33);
+        assert.equal(
+          lastLine(),
+          "delivery-policy: 33: required check status-check failed; the classic branch protection could not be read (HTTP 403, Resource not accessible by integration) and was taken as absent; a rule set only there is not judged here and may be the cause",
+        );
+      });
+    }
 
     it("a 404 adds no note to a stop", async () => {
       record("merge");
@@ -857,6 +860,20 @@ describe("delivery-policy CLI", () => {
       world.checkRuns = [];
       world.status = { contexts };
     };
+
+    for (const mode of ["merge", "wait"]) {
+      for (const state of ["FAILURE", "ERROR"]) {
+        it(`${mode} returns 33 for a Bot status ${state}`, async () => {
+          record("merge");
+          withStatus(botStatus({ state }));
+          assert.equal(await run(mode, "5"), 33);
+          assert.equal(
+            lastLine(),
+            "delivery-policy: 33: required check status-check failed",
+          );
+        });
+      }
+    }
 
     it("merges on a Bot's SUCCESS status, reading the same sha it merges", async () => {
       record("merge");
@@ -967,13 +984,17 @@ describe("delivery-policy CLI", () => {
       assert.equal(mergeCalls().length, 0);
     });
 
-    it("a failed required check is 30", async () => {
+    it("a failed required check is 33", async () => {
       record("merge");
       world.files = [".github/workflows/ci.yml"];
       world.checkRuns = [
         { name: "status-check", status: "COMPLETED", conclusion: "FAILURE" },
       ];
-      assert.equal(await run("merge", "5"), 30);
+      assert.equal(await run("merge", "5"), 33);
+      assert.equal(
+        lastLine(),
+        "delivery-policy: 33: required check status-check failed",
+      );
       assert.doesNotMatch(lastLine() ?? "", /gh pr merge/);
     });
 
@@ -1141,11 +1162,15 @@ describe("delivery-policy CLI", () => {
       assert.equal(mergeCalls().length, 0);
     });
 
-    it("a failed required check is 30, zero required contexts is 30", async () => {
+    it("a failed required check is 33, zero required contexts is 30", async () => {
       world.checkRuns = [
         { name: "status-check", status: "COMPLETED", conclusion: "FAILURE" },
       ];
-      assert.equal(await run("wait", "5"), 30);
+      assert.equal(await run("wait", "5"), 33);
+      assert.equal(
+        lastLine(),
+        "delivery-policy: 33: required check status-check failed",
+      );
       world = freshWorld();
       const realGh = gh;
       const noRules: typeof gh = async (args, options) =>
@@ -1548,7 +1573,7 @@ describe("delivery-policy CLI", () => {
       assert.equal(mergeCalls().length, 0);
     });
 
-    it("a required check that fails in the middle of the wait is 30", async () => {
+    it("a required check that fails in the middle of the wait is 33", async () => {
       record("merge");
       pending();
       once(
@@ -1563,7 +1588,7 @@ describe("delivery-policy CLI", () => {
           ];
         },
       );
-      assert.equal(await run("merge", "5"), 30);
+      assert.equal(await run("merge", "5"), 33);
       assert.equal(mergeCalls().length, 0);
     });
 

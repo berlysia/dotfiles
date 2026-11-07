@@ -455,7 +455,7 @@ describe("decideMerge table", () => {
     assert.equal(d.kind, "wait");
   });
 
-  it("a protected path with a failed required check is 30", () => {
+  it("a protected path with a failed required check is 33", () => {
     const d = decideMerge(
       passingState({
         files: PROTECTED_FILES,
@@ -464,7 +464,7 @@ describe("decideMerge table", () => {
         ],
       }),
     );
-    assert.equal(d.kind === "stop" && d.code, 30);
+    assert.equal(d.kind === "stop" && d.code, 33);
   });
 
   it("a protected path with BLOCKED is 30 and UNKNOWN waits", () => {
@@ -513,7 +513,7 @@ describe("decideMerge table", () => {
         ],
       }),
     );
-    assert.equal(d.kind === "stop" && d.code, 30);
+    assert.equal(d.kind === "stop" && d.code, 33);
   });
 
   it("all checks pass: UNKNOWN waits, BLOCKED is 30 naming the value, CLEAN merges", () => {
@@ -531,7 +531,7 @@ describe("decideMerge table", () => {
     assert.match(blocked.reason, /BLOCKED/);
   });
 
-  it("an in-progress run waits, a cancelled run is 30, lowercase success passes", () => {
+  it("an in-progress run waits, a cancelled run is 33, lowercase success passes", () => {
     const run = (r: Partial<CheckRun>): CheckRun => ({
       name: "status-check",
       status: "COMPLETED",
@@ -548,7 +548,7 @@ describe("decideMerge table", () => {
     const cancelled = decideMerge(
       passingState({ checkRuns: [run({ conclusion: "CANCELLED" })] }),
     );
-    assert.equal(cancelled.kind === "stop" && cancelled.code, 30);
+    assert.equal(cancelled.kind === "stop" && cancelled.code, 33);
     const lower = decideMerge(
       passingState({
         checkRuns: [run({ status: "completed", conclusion: "success" })],
@@ -572,7 +572,7 @@ describe("decideMerge table", () => {
         ],
       }),
     );
-    assert.equal(mixed.kind === "stop" && mixed.code, 30);
+    assert.equal(mixed.kind === "stop" && mixed.code, 33);
     const soft = decideMerge(
       passingState({
         checkRuns: [
@@ -673,11 +673,11 @@ describe("commit statuses", () => {
     }
   });
 
-  it("FAILURE and ERROR from a Bot stop with 30", () => {
+  it("FAILURE and ERROR from a Bot stop with 33", () => {
     for (const state of ["FAILURE", "ERROR"]) {
       assert.deepEqual(decide([status(state)]), {
         kind: "stop",
-        code: 30,
+        code: 33,
         reason: "required check status-check failed",
       });
     }
@@ -718,7 +718,7 @@ describe("commit statuses", () => {
       kind: "merge",
     });
     const failed = both(checkRun("SUCCESS"), status("FAILURE"));
-    assert.equal(failed.kind === "stop" && failed.code, 30);
+    assert.equal(failed.kind === "stop" && failed.code, 33);
     assert.equal(both(checkRun(null), status("SUCCESS")).kind, "wait");
     assert.deepEqual(both(checkRun("NEUTRAL"), status("SUCCESS")), {
       kind: "merge",
@@ -787,7 +787,7 @@ describe("decideWait", () => {
     }
   });
 
-  it("a failed required check is 30, zero required contexts is 30, a pending check waits", () => {
+  it("a failed required check is 33, zero required contexts is 30, a pending check waits", () => {
     const failed = decideWait(
       waitState({
         checkRuns: [
@@ -795,7 +795,7 @@ describe("decideWait", () => {
         ],
       }),
     );
-    assert.equal(failed.kind === "stop" && failed.code, 30);
+    assert.equal(failed.kind === "stop" && failed.code, 33);
     const none = decideWait(waitState({ requiredContexts: [] }));
     assert.equal(none.kind === "stop" && none.code, 30);
     assert.equal(decideWait(waitState({ checkRuns: [] })).kind, "wait");

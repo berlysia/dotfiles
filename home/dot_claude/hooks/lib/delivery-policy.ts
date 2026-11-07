@@ -1419,7 +1419,7 @@ export interface MergeState {
   statusContexts: readonly StatusContext[];
 }
 
-export type StopCode = 20 | 30 | 40;
+export type StopCode = 20 | 30 | 33 | 40;
 
 /** What `wait` judges: the PR and its checks, no ledger, owner or file list. */
 export interface WaitState {
@@ -1465,12 +1465,12 @@ export function decideLedger(
 export type WaitDecision =
   | { kind: "ready" }
   | { kind: "wait"; reason: string }
-  | { kind: "stop"; code: 30; reason: string };
+  | { kind: "stop"; code: 30 | 33; reason: string };
 
 type CheckVerdict =
   | { kind: "passed" }
   | { kind: "wait"; reason: string }
-  | { kind: "stop"; code: 30; reason: string };
+  | { kind: "stop"; code: 30 | 33; reason: string };
 
 /** The required-check rows shared by `merge` and `wait`: none, failed, pending. */
 function judgeRequiredChecks(
@@ -1491,7 +1491,7 @@ function judgeRequiredChecks(
   if (failed) {
     return {
       kind: "stop",
-      code: 30,
+      code: 33,
       reason: `required check ${failed.required.context} failed`,
     };
   }
