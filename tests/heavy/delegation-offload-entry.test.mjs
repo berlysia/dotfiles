@@ -323,6 +323,33 @@ describe("delegation offload (process)", { concurrency: true }, () => {
       assert.equal(b.stderr.includes("全差分を読む"), false);
     }));
 
+  it("--write: dotfiles-like symlinks pass the entrance; an unprotected name for a protected target does not", () =>
+    withWorld({}, async (w) => {
+      writeFileSync(join(w.repo, "CLAUDE.md"), "x");
+      mkdirSync(join(w.repo, ".skills"));
+      mkdirSync(join(w.repo, ".codex"));
+      mkdirSync(join(w.repo, "src"));
+      writeFileSync(join(w.repo, "src", "a.txt"), "x");
+      mkdirSync(join(w.repo, ".github", "workflows"), { recursive: true });
+      symlinkSync("CLAUDE.md", join(w.repo, "AGENTS.md"));
+      symlinkSync("../.skills", join(w.repo, ".codex", "skills"));
+      symlinkSync(
+        "../../src/a.txt",
+        join(w.repo, ".github", "workflows", "l.txt"),
+      );
+      const ok = await run(w, baseArgs(w, ["--write"]));
+      assert.equal(ok.code, 0, everything(ok));
+      assert.equal(argvSeen(w)[3], "worktree-edit");
+      symlinkSync("CLAUDE.md", join(w.repo, "notes.md"));
+      const refused = await run(w, baseArgs(w, ["--write"]));
+      assert.notEqual(refused.code, 0, everything(refused));
+      assert.match(
+        refused.stderr,
+        /保護された実体を保護されない名前で書ける symlink: notes\.md/,
+      );
+      assert.equal(logLines(w).at(-1).result, "dir");
+    }));
+
   it("refusals and launches interleave: five calls give five log lines and the ledger is untouched", () =>
     withWorld({}, async (w) => {
       mkdirSync(join(w.ledgerDir, "pending"), { recursive: true });
