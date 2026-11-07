@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import {
   cleanupSubagentWorktree,
   createWorktree,
@@ -5,7 +7,12 @@ import {
   removeWorktree,
 } from "./claude-worktree.ts";
 import type { Deps } from "./claude-worktree-git.ts";
-import { defaultDeps, stripControlChars } from "./claude-worktree-git.ts";
+import {
+  createGit,
+  defaultDeps,
+  stripControlChars,
+} from "./claude-worktree-git.ts";
+import { linkSharedTmp } from "./shared-tmp.ts";
 
 // Hook-level behaviour for the three events (spec K7 and its mapping table):
 // parse the raw stdin JSON by hand, call the core, and turn the result into
@@ -81,6 +88,32 @@ export function handleWorktreeCreate(
         `worktree create failed (${result.reason}): ${result.message}`,
       ]);
     }
+    const notices: string[] = [];
+    try {
+      const git = createGit(deps, startedAt);
+      const common = git(
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        "read",
+        cwd,
+      );
+      // Linking is best-effort: when git cannot answer (the hook's time budget
+      // is spent), the worktree is still usable with a .tmp of its own.
+      if (common.ok) {
+        const commonDir = realpathSync(common.stdout);
+        if (basename(commonDir) === ".git") {
+          const sharedTmp = linkSharedTmp(
+            result.path,
+            dirname(commonDir),
+            (path) => git(["check-ignore", "-q", path], "read", result.path).ok,
+            join(commonDir, "info", "exclude"),
+          );
+          if (sharedTmp.kind === "warning")
+            notices.push(`shared .tmp: ${sharedTmp.message}`);
+        }
+      }
+    } catch (error) {
+      notices.push(`shared .tmp: ${errorText(error)}`);
+    }
     let preparation: string[];
     try {
       preparation = prepareDependencies(
@@ -90,7 +123,11 @@ export function handleWorktreeCreate(
     } catch (error) {
       preparation = [`dependency preparation failed: ${errorText(error)}`];
     }
-    return finish(0, [...result.warnings, ...preparation], `${result.path}\n`);
+    return finish(
+      0,
+      [...result.warnings, ...notices, ...preparation],
+      `${result.path}\n`,
+    );
   } catch (error) {
     return finish(1, [`worktree create failed: ${errorText(error)}`]);
   }

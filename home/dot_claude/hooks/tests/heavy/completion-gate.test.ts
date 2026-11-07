@@ -10,9 +10,12 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { runCheck } from "../../implementations/completion-gate.ts";
+import {
+  getCounterPath,
+  runCheck,
+} from "../../implementations/completion-gate.ts";
 
 const workDir = realpathSync(
   mkdtempSync(join(tmpdir(), "completion-gate-heavy-")),
@@ -243,10 +246,12 @@ await runCheck(${JSON.stringify(`sleep 30 & echo $! > ${file}; sleep 30`)}, "tes
   },
 );
 
+const STOP_SESSION_ID = "completion-gate-heavy";
+
 function runStopHook(cwd: string): Promise<{ code: number; stdout: string }> {
   const payload = JSON.stringify({
     hook_event_name: "Stop",
-    session_id: "completion-gate-heavy",
+    session_id: STOP_SESSION_ID,
     transcript_path: join(cwd, "transcript.jsonl"),
     cwd,
     stop_hook_active: false,
@@ -282,8 +287,9 @@ describe(
         join(repo, "package.json"),
         JSON.stringify({ scripts: { test: "exit 1" } }),
       );
-      mkdirSync(join(repo, ".tmp"));
-      const counterPath = join(repo, ".tmp", ".completion-gate-retries");
+      // The counter is per session; resolve it the way the hook does.
+      const counterPath = getCounterPath(repo, STOP_SESSION_ID);
+      mkdirSync(dirname(counterPath), { recursive: true });
       writeFileSync(counterPath, "2 not-judged");
 
       const first = await runStopHook(repo);

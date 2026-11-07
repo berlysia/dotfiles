@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,6 +103,34 @@ describe("classifyWriteTarget - current worktree root", () => {
         "/elsewhere/.git\n",
       );
       const context = { ...names, home, fs: nodeHoldFs };
+      writeFileSync(join(adminDir, "commondir"), "../..\n");
+      mkdirSync(join(repo, ".tmp"));
+      symlinkSync(join(repo, ".tmp"), join(worktree, ".tmp"));
+      strictEqual(
+        classifyWriteTarget(join(worktree, ".tmp/sessions/x/a.md"), context)
+          .kind,
+        "worktree-content",
+      );
+      strictEqual(
+        classifyWriteTarget(
+          join(worktree, ".tmp/sessions/x/.git/config"),
+          context,
+        ).kind,
+        "hold",
+      );
+      rmSync(join(worktree, ".tmp"));
+      symlinkSync(join(scratch, "other"), join(worktree, ".tmp"));
+      mkdirSync(join(scratch, "other"));
+      strictEqual(
+        classifyWriteTarget(join(worktree, ".tmp/a.md"), context).kind,
+        "hold",
+      );
+      rmSync(join(worktree, ".tmp"));
+      mkdirSync(join(worktree, ".tmp"));
+      strictEqual(
+        classifyWriteTarget(join(worktree, ".tmp/a.md"), context).kind,
+        "worktree-content",
+      );
 
       strictEqual(
         classifyWriteTarget(join(worktree, ".github", "x"), context).kind,

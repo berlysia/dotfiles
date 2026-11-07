@@ -32,6 +32,7 @@ import {
 } from "../lib/project-root.ts";
 import { listSettingsSources } from "../lib/settings-sources.ts";
 import { collectTempRoots } from "../lib/temp-roots.ts";
+import { sharedTmpTarget } from "../lib/shared-tmp.ts";
 import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
 import type {
   LoadedSettings,
@@ -491,7 +492,11 @@ export function judge(
   physical: boolean,
 ): Judgement {
   // 1. Repository -> always allowed
-  if (isUnderRoot(form, ctx.repoRoot)) {
+  const shared = physical ? sharedTmpTarget(ctx.repoRoot) : null;
+  if (
+    isUnderRoot(form, ctx.repoRoot) ||
+    (shared !== null && isUnderRoot(form, shared))
+  ) {
     return { allowed: true, step: "1-repo" };
   }
 

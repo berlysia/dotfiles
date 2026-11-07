@@ -1386,6 +1386,24 @@ describe("judge: the system-directory deny list", () => {
     ...over,
   });
 
+  it("allows both forms of a verified shared .tmp only", () => {
+    const main = join(base, "main");
+    const worktree = join(base, "worktree");
+    const admin = join(main, ".git/worktrees/w");
+    mkdirSync(admin, { recursive: true });
+    mkdirSync(join(main, ".tmp"));
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, ".git"), `gitdir: ${admin}\n`);
+    writeFileSync(join(admin, "commondir"), "../..\n");
+    symlinkSync(join(main, ".tmp"), join(worktree, ".tmp"));
+    const ctx = ctxWith({ repoRoot: worktree, category: "write" });
+    strictEqual(judge(join(worktree, ".tmp/a"), ctx, false).step, "1-repo");
+    strictEqual(judge(join(main, ".tmp/a"), ctx, true).step, "1-repo");
+    rmSync(join(worktree, ".tmp"));
+    symlinkSync(join(base, "sys-real"), join(worktree, ".tmp"));
+    strictEqual(judge(join(base, "sys-real/a"), ctx, true).allowed, false);
+  });
+
   it("denies the real location of a system directory that is a symlink", () => {
     const ctx = ctxWith({
       systemPaths: [join(base, "sys-link")],

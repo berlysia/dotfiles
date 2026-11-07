@@ -568,10 +568,19 @@ tmp_files=""  # ignored files under .tmp/ and .entire/, one per line
 tmp_others="" # other ignored paths, as git status folds them (node_modules/, .env, ...)
 tmp_id=""     # TMP_ID_LEN hex digits over the worktree path, branch, tip and both lists
 TMP_ID_LEN=12
+shared_tmp() {
+    [[ -L "$1/.tmp" && -d "$main_worktree/.tmp" ]] || return 1
+    local target main_target
+    target=$(cd -P "$1/.tmp" 2>/dev/null && pwd -P) || return 1
+    main_target=$(cd -P "$main_worktree/.tmp" 2>/dev/null && pwd -P) || return 1
+    [[ "$target" == "$main_target" ]]
+}
 # describe_tmp <wt> <phys> <branch> <sha>: fills the three variables; fails when git cannot list the files.
 describe_tmp() {
     local wt=$1 phys=$2 br=$3 sha=$4 all id
-    if ! tmp_files=$(git -C "$wt" -c core.quotePath=false ls-files --others --ignored --exclude-standard -- .tmp .entire 2>/dev/null) \
+    local paths=(.tmp .entire)
+    if shared_tmp "$wt"; then paths=(.entire); fi
+    if ! tmp_files=$(git -C "$wt" -c core.quotePath=false ls-files --others --ignored --exclude-standard -- "${paths[@]}" 2>/dev/null) \
         || [[ -z "$tmp_files" ]] \
         || ! all=$(git -C "$wt" -c core.quotePath=false status --porcelain --ignored --untracked-files=normal 2>/dev/null); then
         tmp_files=""
@@ -630,6 +639,7 @@ classify() {
     local i=$1 sha=$2
     local wt=${wt_path[$i]} br=${wt_branch[$i]} phys=${wt_phys[$i]}
     local st ig a u hint
+    local tmp_paths=(.tmp .entire)
     tmp_files=""
     tmp_others=""
     tmp_id=""
@@ -658,7 +668,8 @@ classify() {
         verdict=ASK_HUMAN; reason="cannot detect whether it is in use"; return 0
     fi
     # --untracked-files=normal: with status.showUntrackedFiles=no git would list no ignored files at all.
-    if ! ig=$(git -C "$wt" status --porcelain --ignored --untracked-files=normal -- .tmp .entire 2>/dev/null); then
+    if shared_tmp "$wt"; then tmp_paths=(.entire); fi
+    if ! ig=$(git -C "$wt" status --porcelain --ignored --untracked-files=normal -- "${tmp_paths[@]}" 2>/dev/null); then
         verdict=ASK_HUMAN; reason="cannot inspect .tmp/ and .entire/"; return 0
     fi
     if grep -q '^!! ' <<<"$ig"; then

@@ -17,13 +17,14 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import {
   applyNormalizers,
   computeDocumentHash,
   SPEC_NORMALIZERS,
 } from "./document-hash.ts";
 import { sanitizeForDisplay } from "./sanitize-display.ts";
+import { SHARED_TMP_NAME, sharedTmpTarget } from "./shared-tmp.ts";
 import {
   extractDocumentTitle,
   readLatestApprovals,
@@ -723,10 +724,11 @@ export type Exemption = "workflow-document" | "outside-project";
  * trail the off-plan relaxation depends on.
  */
 export function classifyExemption(
-  target: string,
+  rawTarget: string,
   projectRoot: string,
   wfDir: string,
 ): Exemption | null {
+  const target = spellThroughSharedTmp(rawTarget, projectRoot);
   if (target.startsWith(`${wfDir}/`) && target.endsWith(".md")) {
     return "workflow-document";
   }
@@ -734,6 +736,23 @@ export function classifyExemption(
     return "outside-project";
   }
   return null;
+}
+
+/**
+ * A path under the main worktree's `.tmp`, re-spelled through the linked
+ * worktree's shared `.tmp` link (shared-tmp.ts). Without this, hook state in
+ * the workflow dir written by its real path would count as outside the
+ * project and skip the gate that keeps it from being forged. Any other path
+ * is returned unchanged.
+ */
+function spellThroughSharedTmp(target: string, projectRoot: string): string {
+  if (target.startsWith(`${projectRoot}/`) || target === projectRoot) {
+    return target;
+  }
+  const shared = sharedTmpTarget(projectRoot);
+  if (shared === null) return target;
+  if (target !== shared && !target.startsWith(`${shared}/`)) return target;
+  return join(projectRoot, SHARED_TMP_NAME, relative(shared, target));
 }
 
 /** One line (or the full diagnosis) for `workflow-cli status <path>`. */
