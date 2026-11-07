@@ -1,0 +1,78 @@
+#!/bin/sh
+# shellcheck shell=sh
+# shellcheck disable=SC3067
+trap '' HUP
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/shell-updates
+[ ! -L "$cache" ] || exit 0
+if [ -e "$cache" ] && [ ! -O "$cache" ]; then exit 0; fi
+mkdir -p "$cache" || exit 0
+chmod 700 "$cache" || exit 0
+now=$(date +%s) || exit 0
+token="$$ $now"
+lock=$cache/lock
+if ! mkdir "$lock" 2>/dev/null; then
+  old=$(cat "$lock/token" 2>/dev/null)
+  [ -n "$old" ] || exit 0
+  # shellcheck disable=SC2086
+  set -- $old -- "$@"
+  pid=$1; stamp=$2; shift 3
+  case $pid:$stamp in *[!0-9:]*|:*|*:) exit 0 ;; esac
+  if kill -0 "$pid" 2>/dev/null && [ $((now - stamp)) -lt 600 ]; then exit 0; fi
+  reclaim=$cache/lock.reclaim.$$
+  mv "$lock" "$reclaim" 2>/dev/null || exit 0
+  moved=$(cat "$reclaim/token" 2>/dev/null)
+  if [ "$old" != "$moved" ]; then mv "$reclaim" "$lock" 2>/dev/null; exit 0; fi
+  rm -rf "$reclaim"
+  mkdir "$lock" 2>/dev/null || exit 0
+fi
+printf '%s\n' "$token" > "$lock/token.$$" || exit 1
+mv "$lock/token.$$" "$lock/token" || exit 1
+cleanup() {
+  current=$(cat "$lock/token" 2>/dev/null)
+  if [ "$current" = "$token" ]; then rm -rf "$lock"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+rm -rf "$cache"/lock.reclaim.*
+timeout_cmd=
+if command -v timeout >/dev/null 2>&1; then timeout_cmd=timeout
+elif command -v gtimeout >/dev/null 2>&1; then timeout_cmd=gtimeout
+fi
+scale=${SHELL_UPDATES_TIMEOUT_SCALE:-1}
+seconds() { awk -v n="$1" -v s="$scale" 'BEGIN { print n * s }'; }
+write_msg() {
+  tmp=$(mktemp "$cache/.msg.XXXXXXXX") || return 1
+  printf '%s' "$2" > "$tmp" && mv "$tmp" "$cache/$1.msg"
+}
+for name do
+  case $name in chezmoi|mise|dotfiles) ;; *) continue ;; esac
+  date +%s > "$cache/$name.checked"
+  case $name in
+    chezmoi)
+      current=$(chezmoi --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+      response=$(curl -fsSL --max-time "$(seconds 5)" https://api.github.com/repos/twpayne/chezmoi/releases/latest 2>/dev/null) || continue
+      latest=$(printf '%s\n' "$response" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"v[0-9]+\.[0-9]+\.[0-9]+"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+      [ -n "$current" ] && [ -n "$latest" ] || continue
+      if [ "$current" != "$latest" ]; then
+        write_msg chezmoi "💡 chezmoi: New version v$latest available (current: v$current, run 'chezmoi upgrade' to update)
+"
+      else write_msg chezmoi ''; fi
+      ;;
+    mise)
+      [ -n "$timeout_cmd" ] || continue
+      output=$("$timeout_cmd" -k "$(seconds 5)" "$(seconds 10)" "$HOME/.local/bin/mise" --version 2>&1) || continue
+      latest=$(printf '%s\n' "$output" | grep 'available' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+      current=$(printf '%s\n' "$output" | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+      if [ -n "$latest" ] && [ -n "$current" ]; then
+        write_msg mise "💡 mise: New version $latest available (current: $current, run 'mise self-update' to update)
+"
+      else write_msg mise ''; fi
+      ;;
+    dotfiles)
+      if [ -n "$timeout_cmd" ]; then
+        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' "$timeout_cmd" -k "$(seconds 5)" "$(seconds 60)" chezmoi git fetch -- --quiet >/dev/null 2>&1 || :
+        chezmoi source-path > "$cache/dotfiles.dir"
+      fi
+      ;;
+  esac
+done

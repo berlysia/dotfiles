@@ -26,6 +26,13 @@
 - 文字列で検出できる Never の項目を deny する hook を、残件としてこのディレクトリに書く
 - 決定と却下した案を ADR か commit の本文へ移し、このファイルを消す
 
+## 外部の裏付け
+
+Anthropic の記事「Components of agent memory」（2026-11-06）も、毎セッション読み込む層を小さく保つよう勧めている。
+記事は、読み込む指示が長いほど守られにくくなるという Claude Code の文書を引用し、細部は下の層へ移して上にはリンクだけを残すとしている。
+2026-11-07 の時点で、`home/dot_claude/CLAUDE.md` と `home/dot_claude/rules/*.md` は合わせて 90,090 バイトあった（`wc -c` で計測）。
+記事: <https://www.anthropic.com/research/components-of-agent-memory>
+
 ## このファイルを消す条件
 
 plan-4 を終え、記録を移したら消す。

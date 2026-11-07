@@ -23,11 +23,9 @@ case "$FAKE_GHTKN" in
   *) echo '{"agent":{"running":false}}' ;;
 esac
 `;
-// A fake ghk that logs its arguments; FAKE_GHK_MINE_EXIT is the exit code of
-// "unlock mine" (ghk's 9 and 10 are the ones the shell must survive).
+// A fake ghk that logs any unexpected invocation.
 const FAKE_GHK = `#!/bin/sh
 echo "ghk $*" >> "$FAKE_LOG"
-[ "$*" = "unlock mine" ] && exit "\${FAKE_GHK_MINE_EXIT:-0}"
 exit 0
 `;
 
@@ -73,7 +71,7 @@ function setup({ prompt = true } = {}) {
   };
   const socketPath = path.join(run, "gh-auth/agent.sock");
   const calls = () => fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
-  return { env, socketPath, calls };
+  return { env, socketPath, calls, stderr: path.join(root, "stderr") };
 }
 
 async function startAgent(ctx, load) {
@@ -122,103 +120,107 @@ function startSilentAgent(ctx) {
   return new Promise((r) => server.on("listening", r));
 }
 
-function source(ctx, { input = "", ghtkn = "unlocked", extraEnv = {} } = {}) {
-  return new Promise((resolve) => {
+function source(ctx, { ghtkn = "unlocked", extraEnv = {} } = {}) {
+  return new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = spawn("script", ["-qec", `. "${script}"`, "/dev/null"], {
-      env: { ...ctx.env, FAKE_GHTKN: ghtkn, ...extraEnv },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = spawn(
+      "script",
+      ["-qec", `. "${script}" 2>"${ctx.stderr}"`, "/dev/null"],
+      {
+        env: { ...ctx.env, FAKE_GHTKN: ghtkn, ...extraEnv },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
     let out = "";
     child.stdout.on("data", (c) => (out += c));
     child.stderr.on("data", (c) => (out += c));
-    // The AI-shell case exits without reading stdin, so the write can hit a
-    // closed pipe (EPIPE); the exit status is what the tests assert.
-    child.stdin.on("error", () => {});
-    child.stdin.end(input);
-    child.on("exit", (status) =>
-      resolve({ status, out, ms: Date.now() - started }),
-    );
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("shell did not finish without input"));
+    }, 3000);
+    child.on("error", reject);
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      child.stdin.destroy();
+      resolve({
+        status,
+        out,
+        stderr: fs.readFileSync(ctx.stderr, "utf8"),
+        ms: Date.now() - started,
+      });
+    });
   });
 }
 
 const opts = { skip: !hasScript };
 
-test("promptOnShellStart false asks nothing", opts, async () => {
+test("promptOnShellStart false reports nothing", opts, async () => {
   const ctx = setup({ prompt: false });
   const r = await source(ctx, { ghtkn: "locked" });
   assert.equal(r.status, 0);
   assert.doesNotMatch(r.out, /gh-auth:/);
+  assert.equal(r.stderr, "");
   assert.deepEqual(ctx.calls(), []);
 });
 
-test("an AI shell is not asked", opts, async () => {
+test("an AI shell reports nothing", opts, async () => {
   const ctx = setup();
   const r = await source(ctx, {
     ghtkn: "locked",
     extraEnv: { CLAUDECODE: "1" },
   });
   assert.doesNotMatch(r.out, /gh-auth:/);
+  assert.equal(r.stderr, "");
   assert.deepEqual(ctx.calls(), []);
 });
 
-test("both agents open: no question, quickly", opts, async () => {
+test("both agents open: no output, quickly", opts, async () => {
   const ctx = setup();
   await startAgent(ctx, true);
   const r = await source(ctx);
   assert.doesNotMatch(r.out, /gh-auth:/);
+  assert.equal(r.stderr, "");
   assert.deepEqual(ctx.calls(), []);
   // bun's start-up is part of this; the agents' answers themselves are capped at 0.5 s.
   assert.ok(r.ms < 1500, `took ${r.ms} ms`);
 });
 
 test(
-  "a locked ghtkn offers ghk unlock mine; y runs it, Enter skips",
+  "locked mine and closed org are reported on one line without input",
   opts,
   async () => {
-    const yes = setup();
-    await startAgent(yes, true);
-    const r1 = await source(yes, { ghtkn: "locked", input: "y\n" });
-    assert.match(r1.out, /ghtkn \(your repos\) is locked/);
-    assert.deepEqual(yes.calls(), ["ghk unlock mine"]);
-
-    const skip = setup();
-    await startAgent(skip, true);
-    await source(skip, { ghtkn: "locked", input: "\n" });
-    assert.deepEqual(skip.calls(), []);
+    const ctx = setup();
+    await startAgent(ctx, false);
+    const r = await source(ctx, { ghtkn: "locked" });
+    assert.equal(r.status, 0);
+    assert.equal(r.out, "");
+    assert.equal(
+      r.stderr,
+      "gh-auth: mine=locked org=closed (unlock: ghk unlock)\n",
+    );
+    assert.deepEqual(ctx.calls(), []);
   },
 );
-
-test("an empty org agent offers ghk unlock org", opts, async () => {
-  const ctx = setup();
-  await startAgent(ctx, false);
-  const r = await source(ctx, { input: "y\n" });
-  assert.match(r.out, /org token is not loaded/);
-  assert.deepEqual(ctx.calls(), ["ghk unlock org"]);
-});
-
-for (const code of ["9", "10"]) {
-  test(
-    `ghk unlock mine ending with ${code} does not stop the org offer`,
-    opts,
-    async () => {
-      const ctx = setup();
-      await startAgent(ctx, false);
-      const r = await source(ctx, {
-        ghtkn: "locked",
-        input: "y\ny\n",
-        extraEnv: { FAKE_GHK_MINE_EXIT: code },
-      });
-      assert.match(r.out, /org token is not loaded/);
-      assert.deepEqual(ctx.calls(), ["ghk unlock mine", "ghk unlock org"]);
-    },
-  );
-}
 
 test("a stopped org agent gets a one-line start hint", opts, async () => {
   const ctx = setup();
   const r = await source(ctx);
-  assert.match(r.out, /systemctl --user start gh-org-agent\.service/);
+  assert.equal(r.out, "");
+  assert.equal(
+    r.stderr,
+    "gh-auth: org=stopped (systemctl --user start gh-org-agent.service) (unlock: ghk unlock)\n",
+  );
+  assert.deepEqual(ctx.calls(), []);
+});
+
+test("both stopped agents get start hints on one line", opts, async () => {
+  const ctx = setup();
+  const r = await source(ctx, { ghtkn: "stopped" });
+  assert.equal(r.out, "");
+  assert.equal(
+    r.stderr,
+    "gh-auth: mine=stopped (systemctl --user start ghtkn-agent.service) org=stopped (systemctl --user start gh-org-agent.service) (unlock: ghk unlock)\n",
+  );
   assert.deepEqual(ctx.calls(), []);
 });
 
@@ -228,5 +230,16 @@ test("a silent org agent is passed over after 0.5 s", opts, async () => {
   const r = await source(ctx);
   assert.equal(r.status, 0);
   assert.doesNotMatch(r.out, /gh-auth:/);
-  assert.ok(r.ms < 2000, `took ${r.ms} ms`);
+  assert.equal(r.stderr, "");
+  assert.ok(r.ms < 1000, `took ${r.ms} ms`);
+});
+
+test("locked mine is reported when org does not answer", opts, async () => {
+  const ctx = setup();
+  await startSilentAgent(ctx);
+  const r = await source(ctx, { ghtkn: "locked" });
+  assert.equal(r.status, 0);
+  assert.equal(r.out, "");
+  assert.equal(r.stderr, "gh-auth: mine=locked (unlock: ghk unlock)\n");
+  assert.deepEqual(ctx.calls(), []);
 });
