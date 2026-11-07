@@ -83,6 +83,8 @@ make_repo() {
 # Create a worktree through the real git-worktree-create; prints its path.
 wt() {
   (cd "$REPO" && bash "$CREATE" "$1" >/dev/null 2>&1)
+  # The existing tests exercise worktree-owned ignored files.
+  if [[ -L "$WORKTREE_ROOT/$1/.tmp" ]]; then rm "$WORKTREE_ROOT/$1/.tmp"; fi
   echo "$WORKTREE_ROOT/$1"
 }
 commit_in() {
@@ -1524,6 +1526,19 @@ test_D9() {
   run_cleanup -n
   assert_removed "$d" "D9 removed"
   assert_contains "$OUT" "merged into main (rebase, context ignored)" "D9 how"
+}
+
+test_shared_tmp_survives_cleanup() {
+  make_repo shared_tmp_cleanup
+  local d
+  d=$(mk_squashed shared)
+  mkdir -p "$REPO/.tmp"
+  printf 'memo\n' >"$REPO/.tmp/memo"
+  ln -s "$REPO/.tmp" "$d/.tmp"
+  run_cleanup --yes
+  assert_not_contains "$OUT" 'has ignored files in .tmp/' 'shared tmp is not reported as worktree data'
+  assert_removed "$d" 'shared tmp worktree removed'
+  if [[ -f "$REPO/.tmp/memo" ]]; then record 'PASS shared memo survives'; else record 'FAIL shared memo missing'; fi
 }
 
 # ---- runner --------------------------------------------------------------------------

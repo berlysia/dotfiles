@@ -180,6 +180,25 @@ describe("handleWorktreeCreate", () => {
     assert.equal(result.stderr, "");
   });
 
+  it("links ignored .tmp and keeps an existing directory on reuse", () => {
+    const repo = createRepo(temp);
+    writeFileSync(join(repo.dir, ".gitignore"), ".tmp\n");
+    git(repo.dir, "add", ".gitignore");
+    git(repo.dir, "commit", "-qm", "ignore tmp");
+    const result = handleWorktreeCreate(createInput(repo, "shared"));
+    assert.equal(result.exitCode, 0, result.stderr);
+    const worktree = result.stdout.trim();
+    assert.equal(
+      realpathSync(join(worktree, ".tmp")),
+      realpathSync(join(repo.dir, ".tmp")),
+    );
+    rmSync(join(worktree, ".tmp"));
+    mkdirSync(join(worktree, ".tmp"));
+    const reused = handleWorktreeCreate(createInput(repo, "shared"));
+    assert.equal(reused.exitCode, 0);
+    assert.match(reused.stderr, /already exists/);
+  });
+
   it("C53: unusable input leaves stdout empty and exits 1", () => {
     const repo = createRepo(temp);
     const inputs: [string, string][] = [

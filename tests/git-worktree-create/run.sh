@@ -47,6 +47,7 @@ make_repo() {
   WORKTREE_ROOT="$HOME/worktrees/${REPO##*/}"
   STUB="$TMP_BASE/$1/bin"
   git -C "$REPO" init -q
+  git -C "$REPO" config core.excludesFile /dev/null
   git -C "$REPO" commit -q --allow-empty -m init
 }
 # stub <command> <status> [stdout line] [stderr line]: a command in $STUB that logs each argument on its own line
@@ -879,6 +880,37 @@ test_N13_vm_with_an_unreachable_origin_still_attaches() {
   assert_eq 0 "$STATUS" "N13 exit 0"
   assert_dir "$WORKTREE_ROOT/feat" "N13 worktree created"
   assert_eq $'attach\n'"$WORKTREE_ROOT/feat" "$(cat "$STUB/agent-vm-node-modules.log")" "N13 attach <worktree>"
+}
+
+test_shared_tmp_created() {
+  make_repo shared_tmp
+  commit_file .gitignore '.tmp'
+  run_create "$AGENT_VM_MARKER" feat
+  assert_eq 0 "$STATUS" "shared tmp create succeeds"
+  if [[ -d "$REPO/.tmp" && -d "$WORKTREE_ROOT/feat/.tmp" ]]; then
+    assert_eq "$(cd -P "$REPO/.tmp" && pwd -P)" "$(cd -P "$WORKTREE_ROOT/feat/.tmp" && pwd -P)" "shared tmp resolves to main"
+  else
+    record 'FAIL shared tmp target missing'
+  fi
+  if [[ -L "$WORKTREE_ROOT/feat/.tmp" ]]; then record 'PASS shared tmp is a link'; else record 'FAIL shared tmp is not a link'; fi
+}
+test_shared_tmp_existing_directory() {
+  make_repo shared_existing
+  mkdir "$REPO/.tmp"
+  printf 'tracked\n' >"$REPO/.tmp/tracked"
+  git -C "$REPO" add .tmp/tracked
+  git -C "$REPO" commit -qm tracked
+  run_create "$AGENT_VM_MARKER" feat
+  assert_dir "$WORKTREE_ROOT/feat/.tmp" "existing tmp remains"
+  if [[ ! -L "$WORKTREE_ROOT/feat/.tmp" ]]; then record 'PASS existing tmp is not link'; else record 'FAIL existing tmp became link'; fi
+  assert_contains "$OUT" 'already exists' 'existing tmp warning'
+}
+test_shared_tmp_not_ignored() {
+  make_repo shared_unignored
+  run_create "$AGENT_VM_MARKER" feat
+  assert_eq 0 "$STATUS" 'unignored tmp create succeeds'
+  assert_no_file "$WORKTREE_ROOT/feat/.tmp" 'unignored tmp not linked'
+  assert_contains "$OUT" 'not ignored' 'unignored tmp warning'
 }
 
 # ---- runner --------------------------------------------------------------------------

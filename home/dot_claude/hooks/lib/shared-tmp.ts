@@ -1,8 +1,58 @@
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** The directory name a linked worktree shares with its main worktree. */
 export const SHARED_TMP_NAME = ".tmp";
+
+/**
+ * Link `<worktreeRoot>/.tmp` to `<mainRoot>/.tmp` (absolute), creating the
+ * main one when missing. An existing `.tmp` of any other shape is left alone
+ * and reported, so nothing written there is hidden behind the link.
+ */
+export function linkSharedTmp(
+  worktreeRoot: string,
+  mainRoot: string,
+  isIgnored: () => boolean,
+):
+  | { kind: "linked" | "unchanged" | "not-ignored" }
+  | { kind: "warning"; message: string } {
+  try {
+    const mainTmp = join(mainRoot, SHARED_TMP_NAME);
+    const link = join(worktreeRoot, SHARED_TMP_NAME);
+    try {
+      const stat = lstatSync(link);
+      if (stat.isSymbolicLink() && realpathSync(link) === realpathSync(mainTmp))
+        return { kind: "unchanged" };
+      return { kind: "warning", message: `${link} already exists` };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // A dangling link exists even though realpath cannot resolve it.
+      try {
+        lstatSync(link);
+        return { kind: "warning", message: `${link} already exists` };
+      } catch (missing) {
+        if ((missing as NodeJS.ErrnoException).code !== "ENOENT") throw missing;
+      }
+    }
+    // A repository that does not ignore .tmp has chosen not to use it as
+    // scratch space; linking would show the link as an untracked change.
+    if (!isIgnored()) return { kind: "not-ignored" };
+    mkdirSync(mainTmp, { recursive: true });
+    symlinkSync(mainTmp, link);
+    return { kind: "linked" };
+  } catch (error) {
+    return {
+      kind: "warning",
+      message: `cannot link shared .tmp: ${String(error)}`,
+    };
+  }
+}
 
 function readGitdirFile(worktreeRoot: string): string | null {
   const dotGit = join(worktreeRoot, ".git");

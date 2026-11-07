@@ -329,6 +329,29 @@ else
     fi
 fi
 
+link_shared_tmp() {
+    local common main_tmp link_target
+    if ! common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+        say_warn "cannot determine git common directory for shared .tmp"
+        return 0
+    fi
+    [[ ${common##*/} == .git ]] || return 0
+    main_tmp=${common%/*}/.tmp
+    link_target=$worktree_path/.tmp
+    if [[ -L "$link_target" ]]; then
+        if [[ -d "$main_tmp" ]] && [[ $(cd -P "$link_target" 2>/dev/null && pwd -P) == "$(cd -P "$main_tmp" 2>/dev/null && pwd -P)" ]]; then return 0; fi
+        say_warn "$link_target already exists"
+    elif [[ -e "$link_target" ]]; then
+        say_warn "$link_target already exists"
+    elif ! git -C "$worktree_path" check-ignore -q .tmp/; then
+        say_warn ".tmp is not ignored in $worktree_path; shared link skipped"
+    elif ! mkdir -p "$main_tmp" || ! ln -s "$main_tmp" "$link_target"; then
+        say_warn "cannot link shared .tmp in $worktree_path"
+    fi
+    return 0
+}
+link_shared_tmp
+
 echo -e "${GREEN}✓ Worktree created: $worktree_path${NC}"
 # Before the path and the install, so that a caller that is cut off while the install runs has seen it
 if [[ "$behind_count" =~ ^[1-9][0-9]*$ ]]; then
