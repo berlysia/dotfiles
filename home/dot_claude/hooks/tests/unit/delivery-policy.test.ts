@@ -886,6 +886,16 @@ describe("guarded home paths", () => {
 
 describe("judgeDeliveryPolicyBash", () => {
   const home = "/home/someone";
+  it("allows wait-unlock only in the background without arguments", () => {
+    const command = "~/.local/bin/delivery-policy wait-unlock";
+    assert.equal(judgeDeliveryPolicyBash(command, home, true), null);
+    assert.match(
+      judgeDeliveryPolicyBash(command, home, false) ?? "",
+      /background/,
+    );
+    assert.ok(judgeDeliveryPolicyBash(`${command} 1`, home, true));
+    assert.ok(judgeDeliveryPolicyBash(`${command}; x`, home, true));
+  });
   const mergeReason = (): string => {
     const reason = judgeDeliveryPolicyBash(
       "~/.local/bin/delivery-policy merge 12",

@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
   realpathSync,
@@ -302,6 +303,279 @@ describe("delivery-policy CLI", () => {
     assert.equal(await run("sync", "merge"), 2);
     assert.equal(await run(), 2);
     assert.equal(calls.length, 0);
+  });
+
+  it("reports a closed gh-auth before merging", async () => {
+    record("merge");
+    world.mergeStatus = 111;
+    world.mergeStderr =
+      "gh-auth: the ghtkn agent is locked; run ghk unlock mine";
+    assert.equal(await run("merge", "5"), 13);
+    assert.equal(
+      lastLine(),
+      `delivery-policy: 13: gh-auth closed: ${world.mergeStderr}`,
+    );
+  });
+
+  it("wait-unlock retries a closed agent until gh succeeds", async () => {
+    let attempts = 0;
+    const custom = deps();
+    custom.gh = async () =>
+      ++attempts < 3
+        ? { status: 111, stdout: "", stderr: "gh-auth: locked" }
+        : ok("{}");
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 0);
+    assert.equal(attempts, 3);
+    assert.equal(lastLine(), "delivery-policy: 0: gh-auth open");
+  });
+
+  it("wait-unlock continues when not running changes to locked", async () => {
+    const answers = ["gh-auth: not running", "gh-auth: locked"];
+    const custom = deps();
+    custom.gh = async () => {
+      const stderr = answers.shift();
+      return stderr === undefined
+        ? ok("{}")
+        : { status: 111, stdout: "", stderr };
+    };
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 0);
+    assert.equal(lastLine(), "delivery-policy: 0: gh-auth open");
+  });
+
+  it("classifies wrapper messages and leaves untagged failures at 40", async () => {
+    for (const message of [
+      "the org agent is locked; run ghk unlock org",
+      "the ghtkn agent is not running; run systemctl --user start ghtkn-agent",
+      "the org agent did not answer; run systemctl --user restart gh-org-agent",
+      "the org agent is not running; run systemctl --user start gh-org-agent",
+      "ghtkn holds no GitHub App token yet; run ghk unlock mine",
+    ]) {
+      const custom = deps();
+      custom.gh = async () => ({
+        status: 111,
+        stdout: "",
+        stderr: `noise\ngh-auth: ${message}`,
+      });
+      assert.equal(await runDeliveryPolicyCli(["show"], custom), 13);
+      assert.equal(
+        lastLine(),
+        `delivery-policy: 13: gh-auth closed: gh-auth: ${message}`,
+      );
+    }
+    const custom = deps();
+    custom.gh = async () => ({ status: 111, stdout: "", stderr: "untagged" });
+    assert.equal(await runDeliveryPolicyCli(["show"], custom), 40);
+  });
+
+  it("wait-unlock handles deadlines, failures, timeouts, and interruption", async () => {
+    for (const status of [1, 111, 112, null]) {
+      const custom = deps();
+      custom.gh = async () => ({ status, stdout: "", stderr: "failure" });
+      assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 40);
+    }
+    assert.equal(await run("wait-unlock", "x"), 2);
+    let count = 0;
+    const custom = deps();
+    custom.gh = async () =>
+      ++count === 1
+        ? { status: null, stdout: "", stderr: "", timedOut: true }
+        : ok("{}");
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 0);
+    const interrupted = deps();
+    interrupted.gh = async () => {
+      controller.abort();
+      return ok("{}");
+    };
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], interrupted), 40);
+    assert.equal(lastLine(), "delivery-policy: 40: wait-unlock interrupted");
+  });
+
+  it("wait-unlock polls every 15 seconds until the monotonic deadline", async () => {
+    const custom = deps();
+    const times: number[] = [];
+    custom.gh = async (_args, options) => {
+      times.push(mono);
+      assert.ok((options?.timeoutMs ?? Infinity) <= 10_000);
+      return {
+        status: 111,
+        stdout: "",
+        stderr: times.length === 1 ? "gh-auth: locked" : "gh-auth: not running",
+      };
+    };
+    const start = mono;
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 10);
+    assert.equal(mono - start, 3_600_000);
+    assert.equal(times.length, 240);
+    assert.ok(times.every((time, i) => time === start + i * 15_000));
+    assert.equal(
+      lastLine(),
+      "delivery-policy: 10: gh-auth still closed: gh-auth: not running",
+    );
+  });
+
+  it("wait-unlock reports no answer after repeated timeouts", async () => {
+    const custom = deps();
+    custom.gh = async (_args, options) => {
+      const timeout = options?.timeoutMs ?? 0;
+      assert.ok(timeout <= 10_000);
+      mono += timeout;
+      return { status: null, stdout: "", stderr: "", timedOut: true };
+    };
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 10);
+    assert.equal(
+      lastLine(),
+      "delivery-policy: 10: gh-auth no answer before the deadline",
+    );
+  });
+
+  for (const mode of ["wait", "merge"] as const) {
+    it(`${mode} removes only its wait budget on a closed gh`, async () => {
+      if (mode === "merge") record("merge");
+      world.checkRuns[0] = {
+        name: "status-check",
+        status: "IN_PROGRESS",
+        conclusion: null,
+      };
+      mkdirSync(ledgerDir(home), { recursive: true });
+      const other = `berlysia/dotfiles#6@${SHA_A}`;
+      writeFileSync(
+        waitsPath(home),
+        JSON.stringify({
+          v: 1,
+          entries: { [other]: new Date(T0).toISOString() },
+        }),
+      );
+      let closed = false;
+      sleepHook = () => {
+        closed = true;
+      };
+      const custom = deps();
+      custom.gh = async (args, options) =>
+        closed
+          ? { status: 111, stdout: "", stderr: "gh-auth: locked" }
+          : gh(args, options);
+      assert.equal(await runDeliveryPolicyCli([mode, "5"], custom), 13);
+      const entries = (
+        JSON.parse(readFileSync(waitsPath(home), "utf8")) as {
+          entries: Record<string, string>;
+        }
+      ).entries;
+      assert.equal(entries[`berlysia/dotfiles#5@${SHA_A}`], undefined);
+      assert.equal(entries[other], new Date(T0).toISOString());
+      wall += 30 * 60_000;
+      closed = false;
+      sleepHook = () => controller.abort();
+      assert.equal(await runDeliveryPolicyCli([mode, "5"], custom), 10);
+    });
+  }
+
+  it("does not retry an uncertain merge when its reread is locked", async () => {
+    record("merge");
+    world.mergeStatus = 1;
+    let merging = false;
+    const custom = deps();
+    custom.gh = async (args, options) => {
+      if (merging)
+        return { status: 111, stdout: "", stderr: "gh-auth: locked" };
+      if (args[0] === "pr" && args[1] === "merge") merging = true;
+      return gh(args, options);
+    };
+    assert.equal(await runDeliveryPolicyCli(["merge", "5"], custom), 40);
+    assert.match(lastLine() ?? "", /reading the PR again failed/);
+  });
+
+  it("returns 13 at repo resolution before ask or sync changes state", async () => {
+    const id = "01a1a56b-fc9e-77d3-86c3-51453de75951";
+    const dir = join(home, ".codex", "sessions", "2026", "10", "23");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, `rollout-test-${id}.jsonl`),
+      `${JSON.stringify({ timestamp: new Date(T0).toISOString(), type: "session_meta", payload: { id, cwd: home, source: "cli" } })}\n`,
+    );
+    const codexSession = resolveCodexSession({
+      threadId: id,
+      codexHome: join(home, ".codex"),
+    });
+    const custom = { ...deps(), codexSession };
+    const closedGh = async (): Promise<GhResult> => ({
+      status: 111,
+      stdout: "",
+      stderr: "gh-auth: locked",
+    });
+    assert.equal(
+      await runDeliveryPolicyCli(["ask"], { ...custom, gh: closedGh }),
+      13,
+    );
+    assert.equal(existsSync(join(ledgerDir(home), "codex-requests")), false);
+    assert.equal(await runDeliveryPolicyCli(["ask"], custom), 0);
+    record("merge");
+    const requests = join(ledgerDir(home), "codex-requests");
+    const request = join(requests, readdirSync(requests)[0] ?? "missing");
+    const beforeRequest = readFileSync(request);
+    const beforeLedger = readFileSync(ledgerPath(home));
+    custom.gh = async () => ({
+      status: 111,
+      stdout: "",
+      stderr: "gh-auth: locked",
+    });
+    for (const args of [["show"], ["ask"], ["sync"], ["merge", "5"]]) {
+      assert.equal(await runDeliveryPolicyCli(args, custom), 13);
+    }
+    assert.deepEqual(readFileSync(request), beforeRequest);
+    assert.deepEqual(readFileSync(ledgerPath(home)), beforeLedger);
+  });
+
+  it("returns 13 for land while reading branch protection", async () => {
+    appendLedger(home, {
+      repo: "berlysia/dotfiles",
+      scope: "direct",
+      at: new Date(T0).toISOString(),
+    });
+    const custom = deps();
+    custom.gh = async (args, options) =>
+      args.join(" ").includes("rules/branches")
+        ? { status: 111, stdout: "", stderr: "gh-auth: locked" }
+        : gh(args, options);
+    assert.equal(await runDeliveryPolicyCli(["land", SHA_A], custom), 13);
+  });
+
+  it("wait-unlock keeps the last lock message after timeouts and handles abort during sleep", async () => {
+    let callsMade = 0;
+    const custom = deps();
+    custom.gh = async () =>
+      ++callsMade === 1
+        ? { status: 111, stdout: "", stderr: "gh-auth: locked" }
+        : { status: null, stdout: "", stderr: "", timedOut: true };
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 10);
+    assert.equal(
+      lastLine(),
+      "delivery-policy: 10: gh-auth still closed: gh-auth: locked",
+    );
+    mono = 1000;
+    sleepHook = () => controller.abort();
+    custom.gh = async () => ({
+      status: 111,
+      stdout: "",
+      stderr: "gh-auth: locked",
+    });
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 40);
+    assert.equal(lastLine(), "delivery-policy: 40: wait-unlock interrupted");
+  });
+
+  it("wait-unlock shrinks the last gh timeout and accepts immediate success", async () => {
+    const custom = deps();
+    custom.gh = async () => ok("{}");
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 0);
+    assert.equal(sleeps, 0);
+    let count = 0;
+    custom.gh = async (_args, options) => {
+      count++;
+      if (count === 1) mono += 3_580_000;
+      else assert.ok((options?.timeoutMs ?? Infinity) <= 5000);
+      return { status: null, stdout: "", stderr: "", timedOut: true };
+    };
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 10);
+    assert.equal(count, 2);
   });
 
   it("sync without a verified Codex session refuses with a recovery hint", async () => {

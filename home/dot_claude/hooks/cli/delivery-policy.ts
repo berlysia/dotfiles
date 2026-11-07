@@ -85,6 +85,7 @@ const WAIT_INTERVAL_MS = 15_000;
 // user's approval (~/.local/share/gh-auth/lib/approval.ts, route.ts). Copied,
 // not imported: the CLI must not import the wrapper's code.
 const GH_APPROVAL_REQUIRED_EXIT = 112;
+const GH_AUTH_CLOSED_EXIT = 111;
 const GH_APPROVAL_REQUIRED_TAG = "gh-auth: approval-required";
 const GH_AUTH_MERGE_CALLER = "delivery-policy-merge";
 
@@ -126,6 +127,22 @@ export interface DeliveryPolicyCliDeps {
 }
 
 class FetchError extends Error {}
+class GhAuthClosedError extends Error {}
+
+function classifyGhAuthClosed(result: GhResult): string | undefined {
+  return result.status === GH_AUTH_CLOSED_EXIT
+    ? result.stderr.split(/\r?\n/).find((line) => line.startsWith("gh-auth: "))
+    : undefined;
+}
+
+function withAuthCheck(gh: Gh): Gh {
+  return async (args, options) => {
+    const result = await gh(args, options);
+    const line = classifyGhAuthClosed(result);
+    if (line !== undefined) throw new GhAuthClosedError(line);
+    return result;
+  };
+}
 
 /**
  * A token without access to the classic protection (the ghtkn App token has
@@ -194,6 +211,7 @@ type Parsed =
   | { kind: "show" }
   | { kind: "ask" }
   | { kind: "sync" }
+  | { kind: "wait-unlock" }
   | { kind: "merge"; pr: number }
   | { kind: "wait"; pr: number }
   | { kind: "land"; sha: string }
@@ -201,9 +219,9 @@ type Parsed =
   | { kind: "usage" };
 
 const USAGE_LINE =
-  "delivery-policy: usage: delivery-policy show | ask | sync | land <sha> | merge <PR number> | wait <PR number>\n";
+  "delivery-policy: usage: delivery-policy show | ask | sync | land <sha> | merge <PR number> | wait <PR number> | wait-unlock\n";
 
-const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | merge <PR number> | wait <PR number>
+const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | merge <PR number> | wait <PR number> | wait-unlock
 
   show               print the recorded delivery scope
   ask                Claude: print the AskUserQuestion input; Codex: create a
@@ -215,6 +233,7 @@ const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | merge
   merge <PR number>  merge the PR once every required check is green; a PR
                      touching a protected path is never merged here (31)
   wait <PR number>   wait for every required check, merge nothing, read no ledger
+  wait-unlock        wait for gh authentication to open
 
 exit codes:
   0   merged / checks passed (wait) / already merged
@@ -222,6 +241,7 @@ exit codes:
   10  required checks still pending; run the same command again
   11  head changed while waiting; run it once more, no more than once
   12  wait budget used up; hand back to the human
+  13  gh authentication closed; wait for unlock before retrying
   20  recorded scope is not merge (land: not direct); run ask
       sync: no matching user reply yet; show ask's reply template to the user
   30  a merge condition is not met; hand back to the human
@@ -246,6 +266,8 @@ function parseArgs(args: readonly string[]): Parsed {
   if (args.length === 1 && args[0] === "show") return { kind: "show" };
   if (args.length === 1 && args[0] === "ask") return { kind: "ask" };
   if (args.length === 1 && args[0] === "sync") return { kind: "sync" };
+  if (args.length === 1 && args[0] === "wait-unlock")
+    return { kind: "wait-unlock" };
   if (
     args.length === 2 &&
     args[0] === "land" &&
@@ -958,7 +980,9 @@ async function runLand(
     say(`delivery-policy: ${code}: ${reason}`);
     return code;
   };
-  const gh: Gh = (args) => deps.gh(args, { timeoutMs: PER_CALL_TIMEOUT_MS });
+  const gh: Gh = withAuthCheck((args) =>
+    deps.gh(args, { timeoutMs: PER_CALL_TIMEOUT_MS }),
+  );
   const git: Git = async (args) => {
     if (!gitReadAllowed(args)) {
       throw new FetchError("an unexpected git call was refused");
@@ -1110,6 +1134,8 @@ async function runLand(
     }
     return finish(32, buildLandPushLine(url, sha, repo.defaultBranch));
   } catch (error) {
+    if (error instanceof GhAuthClosedError)
+      return finish(13, `gh-auth closed: ${error.message}`);
     return finish(
       40,
       error instanceof FetchError
@@ -1149,9 +1175,10 @@ async function runLoop(
   };
   const startedAt = deps.monotonic();
   const deadline = startedAt + CALL_WAIT_LIMIT_MS;
+  let waitKey: string | undefined;
   // Every gh call is bounded by what is left of this call's time, so a slow
   // gh cannot carry one run past the deadline with no code and no reason.
-  const bounded: Gh = async (args, options) => {
+  const bounded: Gh = withAuthCheck(async (args, options) => {
     // The monotonic clock has fractional milliseconds, and execFile rejects a
     // timeout that is not an integer, so the remaining time is floored here.
     const remaining = Math.floor(deadline - deps.monotonic());
@@ -1160,7 +1187,7 @@ async function runLoop(
       ...options,
       timeoutMs: Math.min(PER_CALL_TIMEOUT_MS, remaining),
     });
-  };
+  });
   // Reads stop at an abort. `gh pr merge` uses `bounded` instead: once it is
   // started it is left to finish, because stopping it would leave no way to
   // tell whether the PR was merged.
@@ -1193,6 +1220,7 @@ async function runLoop(
       try {
         const head = await readHead(gh, repo, prNumber);
         baseSha ??= head.sha;
+        waitKey = `${repo.nameWithOwner}#${prNumber}@${baseSha}`;
         // Before MERGED: a PR merged at another head is not the one this call
         // was asked about, and the caller's rerun then sees the new head.
         if (head.sha !== baseSha) {
@@ -1449,6 +1477,14 @@ async function runLoop(
       return finish(0, `merged #${prNumber} at ${baseSha.slice(0, 12)}`);
     }
   } catch (error) {
+    if (error instanceof GhAuthClosedError) {
+      if (waitKey !== undefined) {
+        const entries = readWaitEntries(deps.home);
+        delete entries[waitKey];
+        writeWaitEntries(deps.home, entries);
+      }
+      return finish(13, `gh-auth closed: ${error.message}`);
+    }
     if (error instanceof InterruptedError) {
       return finish(10, INTERRUPTED_REASON);
     }
@@ -1462,31 +1498,77 @@ async function runLoop(
   }
 }
 
+async function runWaitUnlock(deps: DeliveryPolicyCliDeps): Promise<number> {
+  const deadline = deps.monotonic() + 60 * 60_000;
+  let lastLine: string | undefined;
+  const finish = (code: number, reason: string) => {
+    deps.out(`delivery-policy: ${code}: ${sanitizeLine(reason)}\n`);
+    return code;
+  };
+  for (;;) {
+    if (deps.signal.aborted) return finish(40, "wait-unlock interrupted");
+    const remaining = Math.floor(deadline - deps.monotonic());
+    if (remaining < 1)
+      return finish(
+        10,
+        lastLine === undefined
+          ? "gh-auth no answer before the deadline"
+          : `gh-auth still closed: ${lastLine}`,
+      );
+    const result = await deps.gh(["repo", "view", "--json", "nameWithOwner"], {
+      timeoutMs: Math.min(remaining, PER_CALL_TIMEOUT_MS),
+      signal: deps.signal,
+    });
+    if (deps.signal.aborted) return finish(40, "wait-unlock interrupted");
+    if (result.status === 0) return finish(0, "gh-auth open");
+    const line = classifyGhAuthClosed(result);
+    if (line !== undefined) lastLine = line;
+    else if (!result.timedOut)
+      return finish(
+        40,
+        `gh repo view failed: ${result.stderr.trim().slice(0, 200)}`,
+      );
+    const left = deadline - deps.monotonic();
+    if (left > 0)
+      await deps.sleep(Math.min(WAIT_INTERVAL_MS, left), deps.signal);
+  }
+}
+
 /** Runs one command and returns its exit code; the caller sets `process.exitCode`. */
 export async function runDeliveryPolicyCli(
   args: readonly string[],
   deps: DeliveryPolicyCliDeps,
 ): Promise<number> {
   const parsed = parseArgs(args);
-  switch (parsed.kind) {
-    case "help":
-      deps.out(HELP_TEXT);
-      return 0;
-    case "usage":
-      deps.err(USAGE_LINE);
-      return 2;
-    case "show":
-      return runShow(deps);
-    case "ask":
-      return runAsk(deps);
-    case "sync":
-      return runSync(deps);
-    case "land":
-      return runLand(deps, parsed.sha);
-    case "merge":
-      return runLoop(deps, parsed.pr, "merge");
-    case "wait":
-      return runLoop(deps, parsed.pr, "wait");
+  try {
+    switch (parsed.kind) {
+      case "help":
+        deps.out(HELP_TEXT);
+        return 0;
+      case "usage":
+        deps.err(USAGE_LINE);
+        return 2;
+      case "show":
+        return await runShow({ ...deps, gh: withAuthCheck(deps.gh) });
+      case "ask":
+        return await runAsk({ ...deps, gh: withAuthCheck(deps.gh) });
+      case "sync":
+        return await runSync({ ...deps, gh: withAuthCheck(deps.gh) });
+      case "wait-unlock":
+        return await runWaitUnlock(deps);
+      case "land":
+        return runLand(deps, parsed.sha);
+      case "merge":
+        return runLoop(deps, parsed.pr, "merge");
+      case "wait":
+        return runLoop(deps, parsed.pr, "wait");
+    }
+  } catch (error) {
+    if (!(error instanceof GhAuthClosedError)) throw error;
+    deps.out(
+      `delivery-policy: 13: gh-auth closed: ${sanitizeLine(error.message)}\n`,
+    );
+    return 13;
   }
 }
 
@@ -1554,7 +1636,7 @@ export function resolveCliDeps(
       home,
       ...(codexSession === undefined ? {} : { codexSession }),
       ...(codexSessionError === undefined ? {} : { codexSessionError }),
-      gh: createGh(cwd),
+      gh: createGh(cwd, home),
       git: createGit(cwd),
       now: () => Date.now(),
       monotonic: () => performance.now(),
@@ -1590,7 +1672,11 @@ export async function runCliMain(
     process.stderr.write(`delivery-policy: ${resolved.error}\n`);
     return resolved.exitCode;
   }
-  if (resolved.args[0] === "merge" || resolved.args[0] === "wait") {
+  if (
+    resolved.args[0] === "merge" ||
+    resolved.args[0] === "wait" ||
+    resolved.args[0] === "wait-unlock"
+  ) {
     // Registered before the first await, with `on`: a handler replaces the
     // default exit, so a second signal must not bring it back while a gh pr
     // merge is still being waited for. The handler only aborts; the loop

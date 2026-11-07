@@ -229,3 +229,10 @@ D1 の範囲を 3 値から 5 値にし、D2 の質問を 2 問にした。`land
 - **R9**: `land` の判定から push までの間に default branch が祖先へ巻き戻されると、判定した先頭より前の commit が、判定した差分に入らないまま fast-forward で再着地する。規則の無い owner の repo で、owner 自身が force push した直後の数秒に限られ、もう一度 ref を動かせば戻せる。
 
   reviewer は欠陥としたが、別の subagent の判定は 3 条件のどれにも該当しないとした。判断が割れたので利用者に聞き、2026-11-01 に限界として受け入れた。この限界は ADR にだけ書き、SKILL.md には書かない。
+
+### 2026-11-07: gh 認証が閉じたら exit 13 で返し、agent は通知して作業を続ける
+
+**背景**: ghk のロック中、gh ラッパーの exit 111 を CLI が exit 40（人に戻す）にしていたので、agent は止まって利用者を待っていた。`ghk unlock` は Claude Code の中から実行できない。
+**決定**: gh を呼ぶすべてのサブコマンドは、exit 111 と `gh-auth: ` の行を受けたら、merge・台帳・Codex への依頼を書き換える前に exit 13 を返す。`merge` が失敗した後の再読だけは 40 のままにする。解除は `wait-unlock`（0 / 10 / 40）で待ち、agent は AskUserQuestion を使わず PushNotification を送って作業を続ける。手順の全文は `home/dot_claude/rules/developer-experience.md` にある。
+**却下した案**: 規約だけを変えて 40 の理由を照合する案は、40 の意味が条件で変わり、agent が自前のループで待つことになる。13 を `merge` / `wait` / `land` に限る案は、ほかのサブコマンドのロックで作業が止まる。
+**受け入れた限界**: repo や head を読む前の最初の gh 呼び出しでロックすると、前の実行の待ち始めの記録を消せず、解除後の再実行が 12 で人に戻りうる。理由つきで見え、再実行で戻せる。記録は `docs/plans/delivery-policy-early-lock-stale-wait-budget.md`。

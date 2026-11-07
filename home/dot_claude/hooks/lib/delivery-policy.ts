@@ -614,11 +614,13 @@ export interface GhResult {
   status: number | null;
   stdout: string;
   stderr: string;
+  timedOut?: boolean;
 }
 
 export interface GhOptions {
   /** Per-call limit in ms; defaults to 30 s. */
   timeoutMs?: number;
+  signal?: AbortSignal;
   /** Extra environment for this call only (the merge's GH_AUTH_CALLER). */
   env?: Readonly<Record<string, string>>;
 }
@@ -637,8 +639,8 @@ export function ghCommand(home: string | null = passwdHome()): string {
   return existsSync(wrapper) ? wrapper : "gh";
 }
 
-export function createGh(cwd: string): Gh {
-  const gh = ghCommand();
+export function createGh(cwd: string, home: string | null = passwdHome()): Gh {
+  const gh = ghCommand(home);
   return (args, options) =>
     new Promise((resolvePromise) => {
       execFile(
@@ -650,6 +652,7 @@ export function createGh(cwd: string): Gh {
           maxBuffer: 16 * 1024 * 1024,
           // execFile throws ERR_OUT_OF_RANGE for a non-integer timeout.
           timeout: Math.max(1, Math.floor(options?.timeoutMs ?? 30_000)),
+          signal: options?.signal,
           env: {
             ...process.env,
             GH_PROMPT_DISABLED: "1",
@@ -664,6 +667,9 @@ export function createGh(cwd: string): Gh {
             status: error === null ? 0 : typeof code === "number" ? code : null,
             stdout,
             stderr,
+            ...(error !== null && error.killed && !options?.signal?.aborted
+              ? { timedOut: true }
+              : {}),
           });
         },
       );
@@ -1001,7 +1007,7 @@ const WRAPPER_MARK = ".local/bin/delivery-policy";
 const SHELL_METACHARACTERS = /[;&|><`\n\r]|\$\(/;
 const LAND_SHAPE = /^land [0-9a-f]{40}$/;
 const MERGE_FOREGROUND_REASON =
-  "`delivery-policy merge` and `wait` wait for the required checks, longer than a foreground Bash call survives: the 2-minute default would kill it with no exit code or reason. Start it again with `run_in_background: true`; it then runs across turns and a notification arrives when it finishes. Do not poll the output file.";
+  "`delivery-policy merge`, `wait` and `wait-unlock` can outlast a foreground Bash call. Start it again with `run_in_background: true`; it then runs across turns and a notification arrives when it finishes. Do not poll the output file.";
 
 /**
  * Why a Bash command must be refused because it names the ledger or the
@@ -1037,12 +1043,15 @@ export function judgeDeliveryPolicyBash(
       if (rest !== null && LAND_SHAPE.test(rest)) return null;
       // The flag is a cutoff guard, not a permission: the shape above has
       // already cleared the command, only its wait needs the background.
-      if (/^(merge|wait) [1-9][0-9]*$/.test(rest ?? "")) {
+      if (
+        rest === "wait-unlock" ||
+        /^(merge|wait) [1-9][0-9]*$/.test(rest ?? "")
+      ) {
         return runInBackground ? null : MERGE_FOREGROUND_REASON;
       }
     }
   }
-  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `sync`, `land <40 hex sha>`, `merge <PR number>` or `wait <PR number>`, with no redirection, chaining or extra arguments.";
+  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `sync`, `land <40 hex sha>`, `merge <PR number>`, `wait <PR number>` or `wait-unlock`, with no redirection, chaining or extra arguments.";
 }
 
 // --- land decision ---------------------------------------------------------
