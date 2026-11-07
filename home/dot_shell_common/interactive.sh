@@ -19,11 +19,8 @@ if type fzf >/dev/null 2>&1; then
   fi
 fi
 
-# Update checkers (tools and dotfiles); only reached from the human layer (human.sh)
-# shellcheck disable=SC2154
 # shellcheck source=/dev/null
-[ -f "$SHELL_COMMON/updates/chezmoi.sh" ] && . "$SHELL_COMMON/updates/chezmoi.sh"
-# shellcheck source=/dev/null
-[ -f "$SHELL_COMMON/updates/mise.sh" ] && . "$SHELL_COMMON/updates/mise.sh"
-# shellcheck source=/dev/null
-[ -f "$SHELL_COMMON/updates/dotfiles.sh" ] && . "$SHELL_COMMON/updates/dotfiles.sh"
+if [ -f "$SHELL_COMMON/updates/_common.sh" ]; then
+  . "$SHELL_COMMON/updates/_common.sh"
+  _shell_updates_start
+fi

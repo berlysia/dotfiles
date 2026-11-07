@@ -11,7 +11,9 @@ This directory contains common shell configuration files that are shared between
 - `human.sh` is read only by human shells. Besides aliases, it runs three start-up checks that print only when something needs attention:
   - `wslg_health.sh` warns when WSLg's compositor keeps crashing, which hides the keyring unlock dialog.
   - `keyring_health.sh` warns when the Secret Service does not answer within `KEYRING_HEALTH_TIMEOUT` seconds (default 1). It stays silent where there is no keyring.
-  - `gh_auth_unlock.sh` offers to unlock the gh credential agents (`ghk unlock mine`, `ghk unlock org`) when `~/.config/gh-auth/config.json` sets `promptOnShellStart` to true. Enter skips.
+  - `gh_auth_unlock.sh` reports the gh credential agents' status when `~/.config/gh-auth/config.json` sets `promptOnShellStart` to true; it does not prompt for input. The key keeps its old name so deployed configs need no migration.
+- Update checks (chezmoi and mise releases, dotfiles commits behind the remote) never make shell start wait. `updates/_common.sh` prints the results cached under `~/.cache/shell-updates/` and starts one detached `updates/worker.sh` for the checks whose interval (24 h, 24 h, 1 h) has passed; results appear at the next shell start.
+- Over SSH into WSL, `init.sh` keeps a forwarded agent (`ssh -A`) instead of the Windows 1Password bridge, and records the bridge socket in `SHELL_SSH_AGENT_BRIDGE` when it uses the bridge. A shell on the bridge over SSH skips the automatic dotfiles fetch, because its 1Password approval would appear on the Windows screen where nobody is.
 
 Use `git ls-files home/dot_shell_common` for the file list.
 
