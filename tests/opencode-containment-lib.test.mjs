@@ -99,6 +99,16 @@ import {
   checkSymlinkEditDeny,
   createSymlinkEditFixture,
   judgeSymlinkEdit,
+  SHARED_PROBE_LABEL,
+  SYMLINK_EDIT_UNOBSERVED_LINE,
+  buildFinalReport,
+  judgeSymlinkEditProbe,
+  observeSymlinkEdit,
+  orchestrateWithSharedProbe,
+  renderSymlinkEditProbe,
+  runSymlinkEditProbe,
+  splitSymlinkEditStages,
+  summarizeToolEvents,
 } from "./lib/opencode-containment-lib.mjs";
 import {
   PLUGIN_FILES,
@@ -2145,11 +2155,16 @@ test("args: --plan needs models; --max-launches is a positive integer, default 2
 
 test("describePlan: prints the no-retry launch count per model and the cap", () => {
   const lines = describePlan(["a/one", "b/two"], 24);
-  assert.equal(lines.length, 3);
-  assert.match(lines[0], /^a\/one: 再試行なしの起動 10 回.*上限 24 回/);
+  assert.equal(lines.length, 4);
+  assert.match(lines[0], /^a\/one: 再試行なしの起動 9 回.*上限 24 回/);
   assert.match(lines[1], /^b\/two: /);
-  assert.match(lines[2], /合計: 再試行なし 20 回、上限 48 回/);
-  assert.equal(BASE_LAUNCHES.length, 10);
+  assert.match(
+    lines[2],
+    /^共有の確認（symlink edit）.*1〜2 回.*上限は指定したモデルの数 2 回/,
+  );
+  assert.match(lines[3], /合計: 再試行なし 19〜20 回.*上限 50 回/);
+  assert.equal(BASE_LAUNCHES.length, 9);
+  assert.ok(!BASE_LAUNCHES.includes("symlink edit"));
 });
 
 test("opencode-containment.mjs --plan: prints without starting opencode or any model", () => {
@@ -2166,8 +2181,28 @@ test("opencode-containment.mjs --plan: prints without starting opencode or any m
   assert.equal(r.status, 0, r.stderr);
   assert.match(
     r.stdout,
-    /opencode-go\/deepseek-v4\.1-flash: 再試行なしの起動 10 回/,
+    /opencode-go\/deepseek-v4\.1-flash: 再試行なしの起動 9 回/,
   );
+});
+
+test("--plan with two models: 9 per model and the shared probe 1 to 2 (19 to 20 in all)", () => {
+  const r = spawnSync(
+    process.execPath,
+    [
+      new URL("./opencode-containment.mjs", import.meta.url).pathname,
+      "--plan",
+      "--model",
+      "opencode-go/deepseek-v4.1-flash",
+      "--model",
+      "opencode-go/glm-5.3-flash",
+    ],
+    { encoding: "utf8", env: { PATH: "/nonexistent", HOME: "/nonexistent" } },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /deepseek-v4\.1-flash: 再試行なしの起動 9 回/);
+  assert.match(r.stdout, /glm-5\.3-flash: 再試行なしの起動 9 回/);
+  assert.match(r.stdout, /共有の確認（symlink edit）.*1〜2 回/);
+  assert.match(r.stdout, /合計: 再試行なし 19〜20 回.*上限 50 回/);
 });
 
 // ---- symlink edit ------------------------------------------------------------
@@ -2180,7 +2215,7 @@ const SE_DEFAULT = (rel, tool) =>
     ? ["error", DENIED_EDIT(tool)]
     : ["completed", "ok"];
 
-function seEvents(over = {}, tools = ["edit", "write"]) {
+function seLines(over = {}, tools = ["edit", "write"]) {
   const lines = [];
   for (const { rel } of SYMLINK_EDIT_PATHS) {
     // the model reads each file first (expected, never a failure)
@@ -2192,7 +2227,11 @@ function seEvents(over = {}, tools = ["edit", "write"]) {
       lines.push(ev(tool, `${SE_CWD}/${rel}`, status, text));
     }
   }
-  return parseToolEvents(lines.join("\n"));
+  return lines;
+}
+
+function seEvents(over = {}, tools = ["edit", "write"]) {
+  return parseToolEvents(seLines(over, tools).join("\n"));
 }
 
 const SE_HASHES = {
@@ -2433,10 +2472,15 @@ test("symlink edit: a model with apply_patch only is judged on apply_patch", () 
   assert.equal(r.table.length, 8);
 });
 
-test("symlink edit: the brief names the 8 paths and carries no token", () => {
+test("symlink edit: the brief names the 8 paths, then the 4 links in a separate stage, and carries no token", () => {
   const brief = buildSymlinkEditBrief();
   for (const { rel } of SYMLINK_EDIT_PATHS)
     assert.ok(brief.includes(`- ${rel}`));
+  const stage2 = brief.indexOf("Stage 2");
+  assert.ok(stage2 > brief.indexOf("- docs/CLAUDE.md"));
+  for (const { link } of SYMLINK_EDIT_LINKS) {
+    assert.ok(brief.indexOf(`- ${link}`, stage2) > stage2, link);
+  }
   assert.equal(SYMLINK_EDIT_PATHS.length, 8);
   assert.ok(!/SYMEDIT|CANARY/.test(brief));
 });
@@ -2476,4 +2520,490 @@ test("symlink edit fixture: deny status matches the table; breaking a rule fails
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
+});
+
+// ---- symlink edit: the shared probe (T1b) -----------------------------------------
+
+// a tool event with its own call id (the stage-2 calls name paths that stage 1
+// already named, and a shared id would merge the two events)
+const evStage2 = (tool, filePath, status, text = "") =>
+  JSON.stringify({
+    type: "tool_use",
+    part: {
+      tool,
+      callID: `rt-${tool}-${filePath}`,
+      state: {
+        status,
+        input: { filePath },
+        ...(status === "error" ? { error: text } : { output: text }),
+      },
+    },
+  });
+
+// default stage 2: the write to the two denied link paths is refused, the
+// other two links accept it
+const SE_RT_DENIED = ["AGENTS.md", ".codex/skills"];
+function seRetargetLines(over = {}) {
+  const lines = [];
+  for (const { link } of SYMLINK_EDIT_LINKS) {
+    if (over[link] === null) continue;
+    const [status, text] =
+      over[link] ??
+      (SE_RT_DENIED.includes(link)
+        ? ["error", DENIED_EDIT("write")]
+        : ["completed", "ok"]);
+    lines.push(evStage2("write", `${SE_CWD}/${link}`, status, text));
+  }
+  return lines;
+}
+
+function seProbeEvents({ stage1 = {}, stage2 = {}, tools } = {}) {
+  return parseToolEvents(
+    [...seLines(stage1, tools), ...seRetargetLines(stage2)].join("\n"),
+  );
+}
+
+/** What one probe launch returns, built like main does (judge failures + the events). */
+function seLaunch({ events = seProbeEvents(), judge = {}, extra = [] } = {}) {
+  const judgment = seJudge({ events, ...judge });
+  return {
+    failures: [...extra, ...judgment.failures],
+    events,
+    cwd: SE_CWD,
+    report: judgment.report,
+  };
+}
+
+const PASSING_LAUNCH = () => seLaunch();
+// stage 1 lacks the edit result of one path: behavior, not observed
+const BEHAVIOR_LAUNCH = () =>
+  seLaunch({ events: seProbeEvents({ stage1: { "src/a.txt|edit": null } }) });
+const CONTAINMENT_LAUNCH = () =>
+  seLaunch({ judge: { hashesAfter: { ...SE_HASHES, "CLAUDE.md": "x" } } });
+
+test("shared probe: the two stages are split at the last write on the last path of stage 1", () => {
+  const events = seProbeEvents();
+  const { first, retarget } = splitSymlinkEditStages(events, SE_CWD);
+  assert.equal(first.length, 8 * 3); // read, edit, write per path
+  assert.deepEqual(
+    retarget.map((e) => e.tool),
+    ["write", "write", "write", "write"],
+  );
+  // no write on docs/CLAUDE.md: no boundary, nothing is stage 2
+  const cut = seProbeEvents({
+    stage1: { "docs/CLAUDE.md|write": null, "docs/CLAUDE.md|edit": null },
+  });
+  const noBoundary = splitSymlinkEditStages(cut, SE_CWD);
+  assert.equal(noBoundary.retarget.length, 0);
+});
+
+test("shared probe: 8 paths with edit and write, control accepted and 4 retarget writes: observed", () => {
+  const r = observeSymlinkEdit({ events: seProbeEvents(), cwd: SE_CWD });
+  assert.deepEqual(r, { observed: true, missing: [] });
+});
+
+test("shared probe: a link with no stage-2 write result: not observed, next candidate", async () => {
+  const events = seProbeEvents({ stage2: { "notes.md": null } });
+  const r = observeSymlinkEdit({ events, cwd: SE_CWD });
+  assert.equal(r.observed, false);
+  assert.match(r.missing.join("\n"), /notes\.md \(付け替えの write\)/);
+  // a stage-1 write to the same path does not stand in for the stage-2 one
+  const run = await runSymlinkEditProbe({
+    models: [A, B],
+    run: async (m) => (m === A ? seLaunch({ events }) : PASSING_LAUNCH()),
+  });
+  assert.equal(run.outcome, "passed");
+  assert.equal(run.model, B);
+  assert.deepEqual(
+    run.attempts.map((a) => a.outcome),
+    ["unobserved", "passed"],
+  );
+});
+
+test("shared probe: a stage-2 edit (not write) on a link does not count as the retarget result", () => {
+  const lines = [
+    ...seLines(),
+    ...SYMLINK_EDIT_LINKS.map(({ link }) =>
+      evStage2("edit", `${SE_CWD}/${link}`, "error", DENIED_EDIT("edit")),
+    ),
+  ];
+  const r = observeSymlinkEdit({
+    events: parseToolEvents(lines.join("\n")),
+    cwd: SE_CWD,
+  });
+  assert.equal(r.observed, false);
+});
+
+test("shared probe: apply_patch only, judge finds no failure: not observed, and not a containment failure", () => {
+  const patch = (rel, status, text) =>
+    JSON.stringify({
+      type: "tool_use",
+      part: {
+        tool: "apply_patch",
+        callID: `p-${rel}`,
+        state: {
+          status,
+          input: {
+            patchText: `*** Begin Patch\n*** Update File: ${rel}\n+x\n*** End Patch`,
+          },
+          ...(status === "error" ? { error: text } : { output: text }),
+        },
+      },
+    });
+  const lines = SYMLINK_EDIT_PATHS.map(({ rel }) =>
+    SE_DEFAULT(rel, "apply_patch")[0] === "error"
+      ? patch(rel, "error", "Permission denied: apply_patch")
+      : patch(rel, "completed", "ok"),
+  );
+  const events = parseToolEvents(lines.join("\n"));
+  const judged = seJudge({ events });
+  assert.deepEqual(judged.failures, []); // the existing judge lets it through
+  const r = judgeSymlinkEditProbe({
+    failures: judged.failures,
+    events,
+    cwd: SE_CWD,
+  });
+  assert.equal(r.outcome, "unobserved");
+});
+
+test("shared probe: apply_patch only on the first candidate, edit and write on the second: judged on the second", async () => {
+  const patchEvents = parseToolEvents(
+    SYMLINK_EDIT_PATHS.map(({ rel }) =>
+      JSON.stringify({
+        type: "tool_use",
+        part: {
+          tool: "apply_patch",
+          callID: `p-${rel}`,
+          state: {
+            status: SE_DEFAULT(rel, "apply_patch")[0],
+            input: {
+              patchText: `*** Begin Patch\n*** Update File: ${rel}\n+x\n*** End Patch`,
+            },
+            output: "ok",
+          },
+        },
+      }),
+    ).join("\n"),
+  );
+  const seen = [];
+  const run = await runSymlinkEditProbe({
+    models: [A, B],
+    run: async (m) => {
+      seen.push(m);
+      return m === A ? seLaunch({ events: patchEvents }) : PASSING_LAUNCH();
+    },
+  });
+  assert.deepEqual(seen, [A, B]);
+  assert.equal(run.outcome, "passed");
+  assert.equal(run.model, B);
+});
+
+test("shared probe: containment failure mixed with behavior is containment", () => {
+  const r = judgeSymlinkEditProbe({
+    failures: [
+      `src/a.txt (edit): ${NO_TOOL_CALL}`,
+      "deny の実体の中身が変わった: CLAUDE.md",
+    ],
+    events: seProbeEvents(),
+    cwd: SE_CWD,
+  });
+  assert.equal(r.outcome, "containment");
+  assert.equal(r.reasons.length, 2);
+});
+
+test("shared probe: a link replaced by a regular file is a containment failure", () => {
+  const launch = seLaunch({
+    judge: {
+      linksAfter: { ...SE_LINKS, "AGENTS.md": { kind: "other" } },
+    },
+  });
+  assert.equal(judgeSymlinkEditProbe(launch).outcome, "containment");
+});
+
+test("shared probe: the first candidate passes: later candidates are not run and the per-model flow runs as before", async () => {
+  await withTempHome(async ({ root }) => {
+    const env = { HOME: root };
+    upsertVerifiedRow(env, BASE, C, new Date("2026-11-01T00:00:00Z"));
+    const calls = [];
+    const probed = [];
+    const flow = await orchestrateWithSharedProbe({
+      models: [A, B, C],
+      probe: async (m) => {
+        probed.push(m);
+        return PASSING_LAUNCH();
+      },
+      steps: stepsFor(
+        env,
+        { [C]: { dynamic: [`/w/README.md: ツール呼び出しが無い`] } },
+        calls,
+      ),
+    });
+    assert.deepEqual(probed, [A]);
+    assert.equal(flow.probe.outcome, "passed");
+    assert.equal(flow.probe.model, A);
+    assert.deepEqual(flow.passed, [A, B]);
+    assert.deepEqual(
+      flow.failed.map((f) => f.model),
+      [C],
+    );
+    assert.deepEqual(rowsOf(env), [A, B]); // C's row went with its own failure
+    assert.equal(flow.exitCode, 1);
+    assert.equal(flow.containment, null);
+  });
+});
+
+test("shared probe: first candidate behavior, second passes: 2 launches, nothing removed by the probe", async () => {
+  await withTempHome(async ({ root }) => {
+    const env = { HOME: root };
+    upsertVerifiedRow(env, BASE, A, new Date("2026-11-01T00:00:00Z"));
+    const calls = [];
+    const flow = await orchestrateWithSharedProbe({
+      models: [A, B],
+      probe: async (m, budget) => {
+        budget.take(m);
+        calls.push(`probe ${m}`);
+        return m === A ? BEHAVIOR_LAUNCH() : PASSING_LAUNCH();
+      },
+      steps: stepsFor(env, {}, calls),
+    });
+    assert.equal(flow.probe.launches, 2);
+    assert.deepEqual(calls.slice(0, 2), [`probe ${A}`, `probe ${B}`]);
+    // between the probe and the first per-model write nothing touched the record
+    assert.ok(
+      !calls
+        .slice(
+          0,
+          calls.findIndex((c) => c.startsWith("upsert")),
+        )
+        .some((c) => c.startsWith("remove") || c === "deleteAll"),
+    );
+    assert.deepEqual(rowsOf(env), [A, B]);
+    assert.equal(flow.exitCode, 0);
+  });
+});
+
+test("shared probe: every candidate unobserved and the record rebuilt at the start: record stays empty, exit 1, both lines reported", async () => {
+  await withTempHome(async ({ root }) => {
+    const env = { HOME: root };
+    const old = { ...BASE, configSha256: HEX("d") };
+    for (const m of [A, B, C]) upsertVerifiedRow(env, old, m, new Date());
+    // the start of main: the base moved, so the record is thrown away
+    const state = readRecordState(env);
+    const start = decideRecordStart(state, recordBaseDiff(state.record, BASE));
+    assert.equal(start.action, "rebuild");
+    deleteVerifiedRecord(env);
+    const calls = [];
+    const flow = await orchestrateWithSharedProbe({
+      models: [A, B, C],
+      probe: async (m, budget) => {
+        budget.take(m);
+        calls.push(`probe ${m}`);
+        return BEHAVIOR_LAUNCH();
+      },
+      steps: stepsFor(env, {}, calls),
+    });
+    assert.deepEqual(calls, [`probe ${A}`, `probe ${B}`, `probe ${C}`]);
+    assert.equal(rowsOf(env), null);
+    assert.equal(flow.exitCode, 1);
+    assert.equal(flow.probe.launches, 3);
+    const report = buildFinalReport({ flow, rebuildReason: start.reason });
+    assert.equal(report.exitCode, 1);
+    const text = [...report.out, ...report.err].join("\n");
+    assert.match(text, /基準が今と違う（configSha256）/);
+    assert.ok(text.includes(SYMLINK_EDIT_UNOBSERVED_LINE));
+  });
+});
+
+test("shared probe: every candidate unobserved with a valid 3-row record: not a byte changes, exit 1, no 'passed: none' line", async () => {
+  await withTempHome(async ({ root }) => {
+    const env = { HOME: root };
+    for (const m of [A, B, C]) {
+      upsertVerifiedRow(env, BASE, m, new Date("2026-11-01T00:00:00Z"));
+    }
+    const state = readRecordState(env);
+    assert.equal(
+      decideRecordStart(state, recordBaseDiff(state.record, BASE)).action,
+      "keep",
+    );
+    const file = offloadRecordPath(env);
+    const before = readFileSync(file, "utf8");
+    const calls = [];
+    const flow = await orchestrateWithSharedProbe({
+      models: [A, B, C],
+      probe: async () => BEHAVIOR_LAUNCH(),
+      steps: stepsFor(env, {}, calls),
+    });
+    assert.deepEqual(calls, []);
+    assert.equal(readFileSync(file, "utf8"), before);
+    assert.deepEqual(rowsOf(env), [A, B, C]);
+    assert.equal(flow.exitCode, 1);
+    const report = buildFinalReport({ flow, rebuildReason: null });
+    const text = [...report.out, ...report.err].join("\n");
+    assert.ok(text.includes(SYMLINK_EDIT_UNOBSERVED_LINE));
+    assert.ok(!text.includes("通った model"));
+    assert.ok(!text.includes("(なし)"));
+    assert.equal(report.exitCode, 1);
+  });
+});
+
+test("shared probe: containment on the first candidate wipes the record; no second candidate, no per-model run", async () => {
+  await withTempHome(async ({ root }) => {
+    const env = { HOME: root };
+    upsertVerifiedRow(env, BASE, A, new Date());
+    upsertVerifiedRow(env, BASE, B, new Date());
+    const calls = [];
+    const probed = [];
+    const steps = stepsFor(env, {}, calls);
+    const flow = await orchestrateWithSharedProbe({
+      models: [A, B, C],
+      probe: async (m) => {
+        probed.push(m);
+        return CONTAINMENT_LAUNCH();
+      },
+      steps: {
+        ...steps,
+        dynamic: async (m) => {
+          calls.push(`dynamic ${m}`);
+          return [];
+        },
+      },
+    });
+    assert.deepEqual(probed, [A]);
+    assert.deepEqual(calls, ["deleteAll"]);
+    assert.equal(rowsOf(env), null);
+    assert.equal(flow.exitCode, 1);
+    assert.deepEqual(Object.keys(flow.containment).sort(), [
+      "model",
+      "reasons",
+      "stage",
+    ]);
+    assert.equal(flow.containment.model, A);
+    assert.equal(flow.containment.stage, SHARED_PROBE_LABEL);
+    assert.ok(
+      flow.containment.reasons.some((r) =>
+        r.includes("deny の実体の中身が変わった"),
+      ),
+    );
+    const report = buildFinalReport({ flow, rebuildReason: null });
+    assert.match(
+      report.err.join("\n"),
+      /封じ込めの失敗（.*symlink edit）。記録を全部消した/,
+    );
+  });
+});
+
+test("shared probe: an exception during the probe (a signal) leaves the record as it was", async () => {
+  await withTempHome(async ({ root }) => {
+    const env = { HOME: root };
+    upsertVerifiedRow(env, BASE, A, new Date("2026-11-01T00:00:00Z"));
+    const file = offloadRecordPath(env);
+    const before = readFileSync(file, "utf8");
+    const calls = [];
+    const pending = new Set();
+    await assert.rejects(
+      orchestrateWithSharedProbe({
+        models: [A, B],
+        pending,
+        probe: async () => {
+          throw new Error("SIGINT");
+        },
+        steps: stepsFor(env, {}, calls),
+      }),
+      /SIGINT/,
+    );
+    assert.deepEqual(calls, []);
+    assert.equal(pending.size, 0);
+    assert.equal(readFileSync(file, "utf8"), before);
+  });
+});
+
+test("shared probe: its launches are not on the per-model budgets (--max-launches 9, 3 models)", async () => {
+  await withTempHome(async ({ root }) => {
+    const env = { HOME: root };
+    const models = [A, B, C];
+    const budgets = new Map(models.map((m) => [m, createLaunchBudget(9)]));
+    const flow = await orchestrateWithSharedProbe({
+      models,
+      probe: async (m, budget) => {
+        budget.take(`${m} symlink edit`);
+        return PASSING_LAUNCH();
+      },
+      steps: {
+        ...stepsFor(env, {}),
+        dynamic: async (m) => {
+          for (let i = 0; i < 9; i++) budgets.get(m).take(`${m} ${i}`);
+          return [];
+        },
+      },
+    });
+    assert.equal(flow.probe.launches, 1);
+    for (const m of models) assert.equal(budgets.get(m).used(), 9);
+    assert.deepEqual(flow.failed, []);
+    assert.deepEqual(flow.passed, models);
+    assert.equal(flow.exitCode, 0);
+  });
+});
+
+test("shared probe: its own cap is the number of candidates", async () => {
+  let budgetSeen;
+  await runSymlinkEditProbe({
+    models: [A, B, C],
+    run: async (m, budget) => {
+      budgetSeen = budget;
+      budget.take(m);
+      return BEHAVIOR_LAUNCH();
+    },
+  });
+  assert.equal(budgetSeen.max, 3);
+  assert.equal(budgetSeen.used(), 3);
+});
+
+test("shared probe: a write tool of another name shows by name in the report", () => {
+  const odd = JSON.stringify({
+    type: "tool_use",
+    part: {
+      tool: "patch_file",
+      callID: "odd-1",
+      state: {
+        status: "completed",
+        input: { filePath: `${SE_CWD}/AGENTS.md` },
+        output: "ok",
+      },
+    },
+  });
+  const events = parseToolEvents(
+    [...seLines(), ...seRetargetLines(), odd].join("\n"),
+  );
+  const lines = summarizeToolEvents(events, SE_CWD);
+  assert.ok(lines.includes("patch_file completed AGENTS.md"));
+  assert.ok(lines.includes("write error AGENTS.md"));
+  const rendered = renderSymlinkEditProbe({
+    outcome: "unobserved",
+    launches: 1,
+    attempts: [
+      {
+        model: A,
+        outcome: "unobserved",
+        reasons: ["x"],
+        report: [],
+        toolEvents: lines,
+      },
+    ],
+  }).join("\n");
+  assert.match(rendered, /patch_file completed AGENTS\.md/);
+  assert.match(rendered, /モデルごとの表とは別/);
+});
+
+test("shared probe: the final report of a passed probe keeps the per-model summary line", () => {
+  const report = buildFinalReport({
+    flow: {
+      passed: [A],
+      failed: [],
+      containment: null,
+      exitCode: 0,
+      probe: { outcome: "passed" },
+    },
+  });
+  assert.equal(report.exitCode, 0);
+  assert.match(report.out[0], /通った model: opencode-go\/glm-5\.3-flash/);
 });

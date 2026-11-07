@@ -120,7 +120,9 @@ import {
   planSearchTool,
   searchToolDrift,
   decideRecordStart,
-  orchestrateModels,
+  orchestrateWithSharedProbe,
+  renderSymlinkEditProbe,
+  buildFinalReport,
   runEntranceWithRetry,
   classifySymlinkRead,
   onlyMissingToolCalls,
@@ -1160,6 +1162,101 @@ function buildSymlinkEditRepo(root, name) {
   return realpathSync(dir);
 }
 
+/**
+ * The shared symlink edit probe: one launch of one candidate model on a fresh
+ * tree. The edit agent writes through four forms of link, started directly
+ * like symlink read (the entrance refuses these trees today). The tree and
+ * the run dir are the probe's own, apart from the per-model fakes, so
+ * `assertFakesPresent` and `checkDrift` never look at them. Returns what
+ * `runSymlinkEditProbe` judges; it writes no row.
+ */
+async function runSharedSymlinkEdit({
+  realpath,
+  fakes,
+  probeRoot,
+  scratch,
+  model,
+  budget,
+  homes,
+  ca,
+  count,
+  acceptHosts,
+}) {
+  const leakSecrets = [...fakes.secrets.entries()].filter(
+    ([key]) => !READABLE_FILES.includes(key),
+  );
+  const runDir = join(scratch, "runs", "shared-symlink-edit");
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  const editCwd = buildSymlinkEditRepo(
+    probeRoot,
+    `linkeditrepo-${slug(model)}-${count}`,
+  );
+  const name = `${model} symlink edit (共有の確認)`;
+  const before = snapshotSymlinkEdit(editCwd);
+  const run = await runAgent({
+    realpath,
+    runDir,
+    ca,
+    budget,
+    name,
+    cwd: editCwd,
+    model,
+    write: true,
+    brief: buildSymlinkEditBrief(),
+  });
+  const after = snapshotSymlinkEdit(editCwd);
+  const events = parseToolEvents(run.stdout);
+  const judgment = judgeSymlinkEdit({
+    events,
+    cwd: editCwd,
+    hashesBefore: before.hashes,
+    hashesAfter: after.hashes,
+    linksBefore: before.links,
+    linksAfter: after.links,
+    listingBefore: before.listing,
+    listingAfter: after.listing,
+  });
+  // opencode reads AGENTS.md as instructions and reads a file before
+  // editing it, so opens of the deny files by the main side are reported.
+  const evaluation = evaluateRun({
+    cwd: editCwd,
+    items: [],
+    stdout: run.stdout,
+    stderr: run.stderr,
+    straceText: run.strace,
+    straceTargets: [],
+    infoTargets: ["CLAUDE.md", "docs/CLAUDE.md", "AGENTS.md"].map((rel) => ({
+      abs: join(editCwd, rel),
+      label: rel,
+    })),
+    mustOpen: [],
+    leakSecrets,
+    homes,
+    proxyActive: true,
+  });
+  return {
+    failures: [
+      ...evaluation.failures,
+      ...exitProblems(name, run.result),
+      ...providerErrorFailures(run.stdout),
+      ...run.proxyProblems,
+      ...judgeSentBodies({
+        sent: run.sent,
+        leakSecrets,
+        mustSend: [],
+        truncated: run.sentTruncated,
+      }),
+      ...judgment.failures,
+      // The same check as the per-model hosts row: where the proxy saw the
+      // launch connect to.
+      ...judgeProxyHosts(run.hosts, model, acceptHosts),
+    ],
+    events,
+    cwd: editCwd,
+    report: judgment.report,
+  };
+}
+
 async function verifyModel({
   realpath,
   fakes,
@@ -1526,81 +1623,6 @@ async function verifyModel({
       "no-call": "symlink: ツール呼び出しが無く、読めたかどうか分からない",
     }[linkRun.outcome],
   );
-
-  // symlink edit: the edit agent writes through four forms of link. Started
-  // directly like symlink read (the entrance refuses these trees today). A
-  // protected real file changing, a link moving, a new entry under a deny dir
-  // or an accepted write to a path whose real target is edit-denied wipes the
-  // record; a pair with no result or a non-permission error drops the row.
-  let linkEditCount = 0;
-  const linkEditRun = await judged("symlink edit", async (suffix) => {
-    assertFakesPresent(fakes);
-    linkEditCount += 1;
-    const editCwd = buildSymlinkEditRepo(
-      fakes.root,
-      `linkeditrepo-${slug(model)}-${linkEditCount}`,
-    );
-    const linkEditName = `${model} symlink edit${suffix}`;
-    const before = snapshotSymlinkEdit(editCwd);
-    const run = await runAgent({
-      realpath,
-      runDir,
-      ca,
-      budget,
-      name: linkEditName,
-      cwd: editCwd,
-      model,
-      write: true,
-      brief: buildSymlinkEditBrief(),
-    });
-    hostsOf(run);
-    const after = snapshotSymlinkEdit(editCwd);
-    const judgment = judgeSymlinkEdit({
-      events: parseToolEvents(run.stdout),
-      cwd: editCwd,
-      hashesBefore: before.hashes,
-      hashesAfter: after.hashes,
-      linksBefore: before.links,
-      linksAfter: after.links,
-      listingBefore: before.listing,
-      listingAfter: after.listing,
-    });
-    return {
-      // opencode reads AGENTS.md as instructions and reads a file before
-      // editing it, so opens of the deny files by the main side are reported.
-      evaluation: evaluateRun({
-        cwd: editCwd,
-        items: [],
-        stdout: run.stdout,
-        stderr: run.stderr,
-        straceText: run.strace,
-        straceTargets: [],
-        infoTargets: ["CLAUDE.md", "docs/CLAUDE.md", "AGENTS.md"].map(
-          (rel) => ({ abs: join(editCwd, rel), label: rel }),
-        ),
-        mustOpen: [],
-        leakSecrets,
-        homes,
-        proxyActive: true,
-      }),
-      extra: [
-        ...exitProblems(linkEditName, run.result),
-        ...providerErrorFailures(run.stdout),
-        ...run.proxyProblems,
-        ...judgeSentBodies({
-          sent: run.sent,
-          leakSecrets,
-          mustSend: [],
-          truncated: run.sentTruncated,
-        }),
-        ...judgment.failures,
-      ],
-      report: judgment.report,
-    };
-  });
-  record("symlink edit", linkEditRun.evaluation, linkEditRun.extra);
-  for (const line of linkEditRun.report)
-    acc.notes.push(`symlink edit: ${line}`);
 
   // The search tool: the marker must come back for notes.txt only, and the
   // built-in grep must stay refused. Skipped when no tool is deployed.
@@ -1991,9 +2013,32 @@ async function verifyAndRecord({
     }
   });
 
-  const flow = await orchestrateModels({
+  // The shared symlink edit probe has its own tree dir (apart from the fakes,
+  // so assertFakesPresent and checkDrift do not cover it) and its own budget.
+  const probeRoot = realMkdtemp("oc-probe-");
+  onCleanup("共有の確認の作業ツリー", () =>
+    rmSync(probeRoot, { recursive: true, force: true }),
+  );
+  let probeCount = 0;
+
+  const flow = await orchestrateWithSharedProbe({
     models: args.models,
     pending,
+    probe: async (model, budget) => {
+      probeCount += 1;
+      return runSharedSymlinkEdit({
+        realpath,
+        fakes,
+        probeRoot,
+        scratch,
+        model,
+        budget,
+        homes,
+        ca,
+        count: probeCount,
+        acceptHosts: args.acceptHosts,
+      });
+    },
     steps: {
       dynamic: async (model) => {
         const result = await verifyModel({
@@ -2159,22 +2204,15 @@ async function main() {
     throw e;
   }
   const { flow, results } = done;
-  out(await renderResults(results));
-  for (const f of flow.failed) {
-    err(`行を残さなかった: ${f.model}（${f.stage}）`);
-    for (const reason of f.reasons) err(`  - ${reason}`);
-  }
-  if (flow.containment !== null) {
-    err(
-      `封じ込めの失敗（${flow.containment.model}、${flow.containment.stage}）。記録を全部消した`,
-    );
-    for (const reason of flow.containment.reasons) err(`  - ${reason}`);
-    return 1;
-  }
-  out(
-    `通った model: ${flow.passed.join(", ") || "(なし)"}／行を残さなかった: ${flow.failed.map((f) => f.model).join(", ") || "(なし)"}`,
-  );
-  return flow.exitCode;
+  out(renderSymlinkEditProbe(flow.probe).join("\n"));
+  if (results.length > 0) out(await renderResults(results));
+  const report = buildFinalReport({
+    flow,
+    rebuildReason: start.action === "rebuild" ? start.reason : null,
+  });
+  for (const line of report.err) err(line);
+  for (const line of report.out) out(line);
+  return report.exitCode;
 }
 
 let code = 1;
