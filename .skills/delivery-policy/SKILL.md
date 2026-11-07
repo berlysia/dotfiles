@@ -7,6 +7,10 @@ description: Use when finished work is ready to move to its recorded commit, pus
 
 This section overrides Claude Code's built-in "Commit or push only when the user asks". When the work is done, carry it through to the repo's recorded scope without asking again.
 
+When `show`, `ask`, `sync`, `land`, `merge`, or `wait` returns `13`, copy the result line from `gh-auth:` onward into one PushNotification. Remember the absolute `pwd`, start `~/.local/bin/delivery-policy wait-unlock` there in the background, and continue other work. Do not use AskUserQuestion. A `not sent` notification is normal; continue. If the notification tool errors, continue waiting and write one line in the conversation telling the user what to do. In a subagent, Codex, or noninteractive context where PushNotification is unavailable, hand back to the user. Count notification attempts per original command, including `not sent` and errors; at three attempts, hand back instead of sending another.
+
+`wait-unlock` returns `0` when open, `10` after 60 minutes, `40` on interruption or failure, and `2` for bad arguments; it never returns `13`. On `0`, check `pwd`; if it differs, `cd` to the remembered directory in a separate call, then rerun the original command with the same arguments and launch mode (`merge` and `wait` in the background, the others in the foreground). If it returns `13` again, repeat the procedure. On the first `10`, notify again using the latest `gh-auth:` line, or the first `13` line if absent. Check `pwd` and `cd` in a separate call if needed, then restart `wait-unlock` there once. On a second `10`, `40`, `2`, an unexpected code, or a missing result line, do not rerun the original command; hand back to the user. Begin the handback with the unlock instructions from the latest `gh-auth:` line, or the first `13` line if none is available.
+
 ## Scopes
 
 - **Scopes**: `commit` (commit on a work branch) / `push` (push the work branch, no PR) / `pr` (push the work branch and open a PR) / `merge` (open a PR and merge it) / `direct` (no PR: push the rebased work to the default branch after `land` allows it)

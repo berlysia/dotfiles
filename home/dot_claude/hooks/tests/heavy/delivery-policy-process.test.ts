@@ -492,6 +492,102 @@ const noFakeGhLeft = (run: RunningMerge) =>
     });
 
 describe(
+  "delivery-policy wait-unlock process",
+  { skip: !hasBun && "bun is not on PATH" },
+  () => {
+    for (const signal of ["SIGTERM", "SIGINT"] as const) {
+      it(`${signal} interrupts a locked wait`, async () => {
+        const home = freshDir("dp-unlock-home-");
+        const repo = freshDir("dp-unlock-repo-");
+        const bin = freshDir("dp-unlock-bin-");
+        const marker = join(home, "started");
+        writeFileSync(
+          join(bin, "gh"),
+          `#!/bin/bash\nprintf 'gh-auth: locked\\n' >&2\ntouch "$DP_MARKER"\nexit 111\n`,
+          { mode: 0o755 },
+        );
+        const child = spawn("bun", ["-e", CODEX_ENTRY], {
+          cwd: HOOKS_DIR,
+          env: {
+            PATH: `${bin}:${process.env.PATH ?? ""}`,
+            HOME: home,
+            XDG_CONFIG_HOME: join(home, "config"),
+            XDG_RUNTIME_DIR: home,
+            DP_HOME: home,
+            DP_REPO: repo,
+            DP_COMMAND: "wait-unlock",
+            DP_MARKER: marker,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let out = "";
+        child.stdout.on("data", (chunk: Buffer) => {
+          out += chunk.toString();
+        });
+        const closed = new Promise<number | null>((resolve) =>
+          child.on("close", resolve),
+        );
+        const started = Date.now();
+        while (!existsSync(marker) && Date.now() - started < 10_000)
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.ok(existsSync(marker));
+        child.kill(signal);
+        assert.equal(await closed, 40);
+        assert.equal(
+          out.trimEnd().split("\n").at(-1),
+          "delivery-policy: 40: wait-unlock interrupted",
+        );
+      });
+    }
+    it("terminates an in-flight gh on SIGTERM", async () => {
+      const home = freshDir("dp-unlock-home-");
+      const repo = freshDir("dp-unlock-repo-");
+      const bin = freshDir("dp-unlock-bin-");
+      const marker = join(home, "pid");
+      writeFileSync(
+        join(bin, "gh"),
+        '#!/bin/bash\necho $$ > "$DP_MARKER"\nexec sleep 60\n',
+        { mode: 0o755 },
+      );
+      const child = spawn("bun", ["-e", CODEX_ENTRY], {
+        cwd: HOOKS_DIR,
+        env: {
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          HOME: home,
+          XDG_CONFIG_HOME: join(home, "config"),
+          XDG_RUNTIME_DIR: home,
+          DP_HOME: home,
+          DP_REPO: repo,
+          DP_COMMAND: "wait-unlock",
+          DP_MARKER: marker,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        out += chunk.toString();
+      });
+      const closed = new Promise<number | null>((resolve) =>
+        child.on("close", resolve),
+      );
+      const start = Date.now();
+      while (!existsSync(marker) && Date.now() - start < 10_000)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.ok(existsSync(marker));
+      const pid = Number(readFileSync(marker, "utf8"));
+      child.kill("SIGTERM");
+      assert.equal(await closed, 40);
+      assert.ok(Date.now() - start < 12_000);
+      assert.throws(() => process.kill(pid, 0));
+      assert.equal(
+        out.trimEnd().split("\n").at(-1),
+        "delivery-policy: 40: wait-unlock interrupted",
+      );
+    });
+  },
+);
+
+describe(
   "delivery-policy merge, interrupted as a process",
   { skip: !hasBun && "bun is not on PATH" },
   () => {
