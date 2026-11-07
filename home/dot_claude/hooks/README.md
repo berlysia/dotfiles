@@ -64,6 +64,10 @@ Document Workflow の gate を実装系の書き込み（Write / Edit / MultiEdi
 
 `~/.local/bin/delivery-policy ask` が出す 2 つの質問への回答を、repo ごとの台帳 `~/.claude/state/delivery-policy/ledger.jsonl` に記録する PostToolUse(AskUserQuestion) hook。1 問目は到達点（`commit` / `push` / `pr` / `merge`）、2 問目は merge の方法（`via-pr` / `no-pr`）である。`tool_response` だけを読み、hook 自身が cwd の repo から作り直した 2 問と一致し、答えのキーが 2 つで、どちらの答えも自分の問いの選択肢にあるときだけ、1 つの範囲にして追記する。`merge` と `no-pr` の組だけが `direct` になり、ほかは 1 問目の値になる。範囲は `commit` / `push` / `pr` / `merge` / `direct` の 5 つで、記録後の返答にその値を出す。`direct` は `delivery-policy land <sha>` が判定する。`land` は何も push せず、通ると exit 32 で、agent が前景で起動する `git push` の行を出す（exit 20 は範囲が `direct` でない、30 は条件を満たさない、40 は読み取りの失敗）。subagent の呼び出し、afk の時間切れ、自由記述、notes 付き、gh の失敗は記録せず、理由を `[delivery-policy-recorder]` の 1 行で出す。台帳への書き込みは `document-workflow-guard.ts` が拒否する（Write / Edit 系は書き先の実体で、Bash はパスを含むコマンドで）。判定と台帳の読み書きは `lib/delivery-policy.ts`。
 
+### repeat-failure.ts
+
+同じ対象への呼び出しが 2 回続けて同じ形で失敗したら、3 回目の PreToolUse で、やり方を見直すよう文脈に入れる。呼び出しは止めない。同じ形とは、2 回とも実行に至らなかった（hook・権限・auto mode の拒否）か、2 回とも同じ終了コードで Bash が失敗したかである。PreToolUse・PostToolUse・PostToolUseFailure の 3 つを 1 つの定義で受ける。matcher は Bash|Edit|Write|MultiEdit|NotebookEdit である。Pre の記録に Post の結果が付かないまま 2 秒を過ぎた試行を、実行に至らなかったとみなす。対象は、Bash ならコマンド、ファイル系ならツールとパスの組で、どちらも sha256 で持つ。状態は `~/.claude/state/repeat-failure/` に置く。ファイルは session と subagent の組ごと、UTC の日付ごとに分け、追記だけを行う。判定には今日と前日のファイルの末尾 256 KiB ずつを使う。文に入れるのはツール名と終了コードだけで、パスやコマンドは入れない。入力の検証エラー（Edit の「String to replace not found」など）は hook のどのイベントも鳴らないので数えない。run-guard.sh を通さず、失敗しても何も出さず終了コード 0 で終わる。内部のエラーは同じ置き場の `errors.log` に残す。判定と状態は `lib/repeat-failure.ts`。決定は ADR-0073。
+
 ### commit-sign-failure-ask.ts
 
 commit を作る git コマンド（`commit` / `merge` / `cherry-pick` / `revert` / `rebase` / `pull` / `am`、`chezmoi update`）の署名失敗を出力の文言（`fatal: failed to write commit object` など）で検知し、署名を直せず止まることになるなら AskUserQuestion で聞くよう文脈に入れる。PostToolUse(Bash|AskUserQuestion)・PostToolUseFailure(Bash)・Stop の 1 つの定義で受ける。検知すると `~/.claude/state/commit-sign-failure/<session_id>` にマーカーを書き（subagent の失敗も同じ session_id）、main loop の Stop が 1 回だけ差し戻す。`--no-gpg-sign` は止めない。判定と文言は `lib/commit-sign-failure.ts`。注入する文言は固定で、ツール出力を含めない。
