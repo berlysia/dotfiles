@@ -62,6 +62,10 @@ fi
 # Load common functions
 [ -f "$SHELL_COMMON/functions.sh" ] && . "$SHELL_COMMON/functions.sh"
 
+if [ -n "${SHELL_SSH_AGENT_BRIDGE:-}" ] && [ "${SSH_AUTH_SOCK:-}" != "$SHELL_SSH_AGENT_BRIDGE" ]; then
+  unset SHELL_SSH_AGENT_BRIDGE
+fi
+
 # Load OS-specific common settings
 case "$(uname -s)" in
   Darwin*)
@@ -76,7 +80,12 @@ case "$(uname -s)" in
     if grep -q microsoft /proc/version 2>/dev/null; then
       if [ -x "$HOME/.local/bin/wsl2-ssh-agent" ] && [ -f "$SHELL_COMMON/wsl_ssh_agent.sh" ]; then
         . "$SHELL_COMMON/wsl_ssh_agent.sh"
-        initialize_wsl_ssh_agent "$HOME/.local/bin/wsl2-ssh-agent"
+        if ! wsl_forwarded_agent_available; then
+          if initialize_wsl_ssh_agent "$HOME/.local/bin/wsl2-ssh-agent"; then
+            SHELL_SSH_AGENT_BRIDGE=${SSH_AUTH_SOCK:-}
+            export SHELL_SSH_AGENT_BRIDGE
+          fi
+        fi
       fi
       export BROWSER=wslview
     fi
