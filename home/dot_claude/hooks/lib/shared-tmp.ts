@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -18,7 +19,8 @@ export const SHARED_TMP_NAME = ".tmp";
 export function linkSharedTmp(
   worktreeRoot: string,
   mainRoot: string,
-  isIgnored: () => boolean,
+  isIgnored: (path: ".tmp/" | ".tmp") => boolean,
+  excludeFile: string,
 ):
   | { kind: "linked" | "unchanged" | "not-ignored" }
   | { kind: "warning"; message: string } {
@@ -42,9 +44,15 @@ export function linkSharedTmp(
     }
     // A repository that does not ignore .tmp has chosen not to use it as
     // scratch space; linking would show the link as an untracked change.
-    if (!isIgnored()) return { kind: "not-ignored" };
+    if (!isIgnored(".tmp/")) return { kind: "not-ignored" };
     mkdirSync(mainTmp, { recursive: true });
     symlinkSync(mainTmp, link);
+    // A `.tmp/` pattern matches directories only: the link itself would show
+    // as untracked, and the worktree would never look clean to the cleanup.
+    if (!isIgnored(".tmp")) {
+      mkdirSync(dirname(excludeFile), { recursive: true });
+      appendFileSync(excludeFile, "/.tmp\n");
+    }
     return { kind: "linked" };
   } catch (error) {
     return {

@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   cleanupSubagentWorktree,
   createWorktree,
@@ -104,7 +104,8 @@ export function handleWorktreeCreate(
           const sharedTmp = linkSharedTmp(
             result.path,
             dirname(commonDir),
-            () => git(["check-ignore", "-q", ".tmp/"], "read", result.path).ok,
+            (path) => git(["check-ignore", "-q", path], "read", result.path).ok,
+            join(commonDir, "info", "exclude"),
           );
           if (sharedTmp.kind === "warning")
             notices.push(`shared .tmp: ${sharedTmp.message}`);

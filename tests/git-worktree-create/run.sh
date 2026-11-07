@@ -894,6 +894,14 @@ test_shared_tmp_created() {
   fi
   if [[ -L "$WORKTREE_ROOT/feat/.tmp" ]]; then record 'PASS shared tmp is a link'; else record 'FAIL shared tmp is not a link'; fi
 }
+# `.tmp/` matches directories only, so the link would show as untracked without the info/exclude entry.
+test_shared_tmp_dir_pattern_link_is_ignored() {
+  make_repo shared_dir_pattern
+  commit_file .gitignore '.tmp/'
+  run_create "$AGENT_VM_MARKER" feat
+  if [[ -L "$WORKTREE_ROOT/feat/.tmp" ]]; then record 'PASS dir pattern tmp is a link'; else record 'FAIL dir pattern tmp is not a link'; fi
+  assert_eq "" "$(git -C "$WORKTREE_ROOT/feat" status --porcelain)" "dir pattern link leaves the worktree clean"
+}
 test_shared_tmp_existing_directory() {
   make_repo shared_existing
   mkdir "$REPO/.tmp"

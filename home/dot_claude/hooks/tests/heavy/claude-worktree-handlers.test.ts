@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -197,6 +198,20 @@ describe("handleWorktreeCreate", () => {
     const reused = handleWorktreeCreate(createInput(repo, "shared"));
     assert.equal(reused.exitCode, 0);
     assert.match(reused.stderr, /already exists/);
+  });
+
+  it("ignores the link itself when .gitignore only has the directory pattern .tmp/", () => {
+    const repo = createRepo(temp);
+    // The runner's global excludes may already ignore .tmp; judge the repository alone.
+    git(repo.dir, "config", "core.excludesFile", "/dev/null");
+    writeFileSync(join(repo.dir, ".gitignore"), ".tmp/\n");
+    git(repo.dir, "add", ".gitignore");
+    git(repo.dir, "commit", "-qm", "ignore tmp dir");
+    const result = handleWorktreeCreate(createInput(repo, "dirpattern"));
+    assert.equal(result.exitCode, 0, result.stderr);
+    const worktree = result.stdout.trim();
+    assert.equal(lstatSync(join(worktree, ".tmp")).isSymbolicLink(), true);
+    assert.equal(git(worktree, "status", "--porcelain").trim(), "");
   });
 
   it("C53: unusable input leaves stdout empty and exits 1", () => {

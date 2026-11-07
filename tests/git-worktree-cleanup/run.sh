@@ -1532,6 +1532,8 @@ test_shared_tmp_survives_cleanup() {
   make_repo shared_tmp_cleanup
   local d
   d=$(mk_squashed shared)
+  # As git-worktree-create leaves it: the link itself is ignored, without relying on the runner's global excludes.
+  printf '/.tmp\n' >>"$REPO/.git/info/exclude"
   mkdir -p "$REPO/.tmp"
   printf 'memo\n' >"$REPO/.tmp/memo"
   ln -s "$REPO/.tmp" "$d/.tmp"
