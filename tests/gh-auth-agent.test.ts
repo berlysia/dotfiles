@@ -74,7 +74,8 @@ function raw(
   waitMs = 3_000,
 ): Promise<Exchange> {
   return new Promise((resolve) => {
-    const started = Date.now();
+    // Monotonic: a wall-clock jump would otherwise show up as a slow drop.
+    const started = performance.now();
     let data = "";
     let finished = false;
     const finish = (closedByPeer: boolean) => {
@@ -82,7 +83,11 @@ function raw(
       finished = true;
       clearTimeout(timer);
       s.destroy();
-      resolve({ data, closedByPeer, elapsedMs: Date.now() - started });
+      resolve({
+        data,
+        closedByPeer,
+        elapsedMs: Math.round(performance.now() - started),
+      });
     };
     const s = net.createConnection(sock);
     const timer = setTimeout(() => finish(false), waitMs);
