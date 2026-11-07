@@ -399,9 +399,14 @@ const FUTURE = "2099-01-01T00:00:00.000Z";
 const held = (token: string) => ({ token, expiresAt: FUTURE });
 
 const MARKER_EVENT = "ghk unlock org refreshed the org token";
+// getToken's 500 ms default keeps a shell start from waiting on a stuck
+// agent. Here eight tests start agents at once, and on a busy CI runner the
+// answer can take longer, which read as "no-answer" instead of the state
+// under test; the assertion is about the state, not the latency.
+const HANDED_OVER_TIMEOUT_MS = 5_000;
 const handedOver = async (ctx: Ctx) => ({
-  org: await getToken("org", ctx.sock),
-  def: await getToken("default", ctx.sock),
+  org: await getToken("org", ctx.sock, HANDED_OVER_TIMEOUT_MS),
+  def: await getToken("default", ctx.sock, HANDED_OVER_TIMEOUT_MS),
 });
 
 describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
