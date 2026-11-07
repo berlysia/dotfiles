@@ -1051,13 +1051,20 @@ export function checkLaunchDir(opts: {
             reason: `読み取り不可のパスを指す symlink: ${rel}`,
           };
         }
+        // Refuse only a protected target behind an unprotected name. The other
+        // forms are safe: a tool that judges by either name cannot write a
+        // protected file through them. If the target is not edit-denied it may
+        // be written by its own name anyway; if both names are denied the tool
+        // refuses either way (verified on real opencode by the containment
+        // "symlink edit" probe).
         if (
           opts.write &&
-          (matchesDeny(targetRel, "edit") || matchesDeny(rel, "edit"))
+          matchesDeny(targetRel, "edit") &&
+          !matchesDeny(rel, "edit")
         ) {
           return {
             ok: false,
-            reason: `書き込み不可のパスを指す symlink: ${rel}`,
+            reason: `保護された実体を保護されない名前で書ける symlink: ${rel}`,
           };
         }
       } else if (entry.isDirectory()) {

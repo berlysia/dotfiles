@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import childProcess, { execFileSync } from "node:child_process";
@@ -2339,6 +2339,84 @@ test("checkLaunchDir: refuses .opencode inside the worktree", async () => {
     });
     assert.equal(result.ok, false);
     assert.ok(result.reason.includes(path), result.reason);
+  });
+});
+
+// The symlink rule of the entrance (--write): refuse only a link whose target
+// is edit-denied while its own name is not. The deny lists are the real
+// exposure-rules.json, loaded by checkLaunchDir itself.
+function linkEntrance(w, links, write) {
+  const made = [];
+  try {
+    for (const [name, target] of links) {
+      mkdirSync(dirname(join(w.repo, name)), { recursive: true });
+      symlinkSync(target, join(w.repo, name));
+      made.push(join(w.repo, name));
+    }
+    return checkLaunchDir({ dir: w.repo, write, home: w.root });
+  } finally {
+    for (const path of made) rmSync(path, { force: true });
+  }
+}
+
+test("checkLaunchDir --write: links that cannot reach a protected file by an unprotected name pass", async () => {
+  await withOffloadWorld((w) => {
+    writeFileSync(join(w.repo, "CLAUDE.md"), "x");
+    mkdirSync(join(w.repo, ".skills"));
+    writeFileSync(join(w.repo, ".skills", "s.md"), "x");
+    mkdirSync(join(w.repo, "src"));
+    writeFileSync(join(w.repo, "src", "a.txt"), "x");
+    for (const link of [
+      ["AGENTS.md", "CLAUDE.md"], // both names edit-denied
+      [".codex/skills", "../.skills"], // only the link is denied
+      [".github/workflows/l.txt", "../../src/a.txt"], // only the link is denied
+    ]) {
+      for (const write of [true, false]) {
+        const r = linkEntrance(w, [link], write);
+        assert.equal(
+          r.ok,
+          true,
+          `${link[0]} write=${write}: ${r.ok ? "" : r.reason}`,
+        );
+      }
+    }
+  });
+});
+
+test("checkLaunchDir --write: an unprotected name for a protected target is refused, and only with --write", async () => {
+  await withOffloadWorld((w) => {
+    writeFileSync(join(w.repo, "CLAUDE.md"), "x");
+    const refused = linkEntrance(w, [["notes.md", "CLAUDE.md"]], true);
+    assert.equal(refused.ok, false);
+    assert.ok(
+      refused.reason.includes(
+        "保護された実体を保護されない名前で書ける symlink",
+      ),
+      refused.reason,
+    );
+    assert.ok(refused.reason.includes("notes.md"), refused.reason);
+    const readOnly = linkEntrance(w, [["notes.md", "CLAUDE.md"]], false);
+    assert.equal(readOnly.ok, true, readOnly.ok ? "" : readOnly.reason);
+  });
+});
+
+test("checkLaunchDir --write: outside, broken and read-denied links are still refused", async () => {
+  await withOffloadWorld((w) => {
+    const outside = join(w.root, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(w.repo, ".env"), "x");
+    const cases = [
+      ["out", outside, "作業ツリーの外を指す symlink"],
+      ["gone", "missing-target", "壊れた symlink か循環"],
+      ["secret", ".env", "読み取り不可のパスを指す symlink"],
+    ];
+    for (const [name, target, reason] of cases) {
+      for (const write of [true, false]) {
+        const r = linkEntrance(w, [[name, target]], write);
+        assert.equal(r.ok, false, `${name} write=${write}`);
+        assert.ok(r.reason.includes(reason), `${name}: ${r.reason}`);
+      }
+    }
   });
 });
 
