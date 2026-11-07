@@ -30,6 +30,10 @@
 - delegation-offload の、1000ms 以内に終わることを確かめるテスト
 - gh-auth-pty-unlock の、2 回目のプロンプトを確かめるテスト
   - この 2 つは、reviewer を並列で動かしている最中に落ちた。load average は 34〜288 だった
+- `tests/gh-auth-agent-client.test.ts`「no-answer: a shorter timeout is honoured」
+- `tests/gh-auth-pty-unlock.test.ts`「no prompt times out and leaves no child or grandchild」
+  - 2026-11-07、`bun run test` の 3 回のうち 1 回目と 2 回目に 1 件ずつ落ちた。load average は 14.5 だった
+  - 2 ファイルを単独で流すと 24 件すべて通った
 
 ## 関係する計画
 
