@@ -13,6 +13,8 @@ import {
   type PromoteOp,
 } from "../../lib/agent-learnings/core/promote.ts";
 import type { NoPromoteResult } from "../../lib/agent-learnings/core/no-promote.ts";
+import { blockedHeadings } from "../../lib/agent-learnings/core/voting.ts";
+import type { LedgerRecord } from "../../lib/agent-learnings/core/votes.ts";
 
 const A = "github.com/org-a/alpha-service";
 const B = "github.com/org-b/beta-tool";
@@ -602,5 +604,194 @@ describe("promotion and on", () => {
       ok(r.ok);
       deepStrictEqual(r.value.common.entries[0]?.extra, []);
     }
+  });
+});
+
+describe("retired and replaced promotion headings", () => {
+  it("skips a worker promote that matches a retired heading", () => {
+    const r = applyPromotes(
+      input({ blockedHeadings: new Set(["avoid overwriting files with cp"]) }),
+    );
+    ok(r.ok);
+    strictEqual(r.value.promoteBlocked, 1);
+    deepStrictEqual(r.value.skippedIds, []);
+    strictEqual(r.value.appliedCount, 0);
+    strictEqual(r.value.common.entries.length, 0);
+  });
+
+  it("skips a worker promote whose old heading was replaced", () => {
+    const record: LedgerRecord = {
+      v: 1,
+      kind: "apply",
+      id: "A-000000000001",
+      target: X.id as `L-${string}`,
+      action: "replace",
+      by: "votes",
+      before: X,
+      after: { ...X, title: "Use a safer cp flag" },
+      from: "common",
+      to: "common",
+      evidence: [],
+      at: "2026-11-08T00:00:00.000Z",
+    };
+    const blocked = blockedHeadings({ records: [record], retired: [] });
+    const r = applyPromotes(input({ blockedHeadings: blocked }));
+    ok(r.ok);
+    strictEqual(r.value.promoteBlocked, 1);
+    strictEqual(r.value.common.entries.length, 0);
+  });
+
+  it("merges into a current common heading even when the heading is blocked", () => {
+    const existing = entry(9, {
+      title: GENERAL_TITLE,
+      body: "existing common text",
+      seen: 5,
+      repos: [],
+    });
+    const r = applyPromotes(
+      input({
+        common: file("common", [existing]),
+        blockedHeadings: new Set(["avoid overwriting files with cp"]),
+      }),
+    );
+    ok(r.ok);
+    strictEqual(r.value.promoteBlocked, 0);
+    strictEqual(r.value.common.entries.length, 1);
+    strictEqual(r.value.common.entries[0]?.seen, 8);
+  });
+
+  it("allows a worker promote after the replaced heading is restored", () => {
+    const replacement: LedgerRecord = {
+      v: 1,
+      kind: "apply",
+      id: "A-000000000001",
+      target: X.id as `L-${string}`,
+      action: "replace",
+      by: "votes",
+      before: X,
+      after: { ...X, title: "Use a safer cp flag" },
+      from: "common",
+      to: "common",
+      evidence: [],
+      at: "2026-11-08T00:00:00.000Z",
+    };
+    const restore: LedgerRecord = {
+      v: 1,
+      kind: "apply",
+      id: "A-000000000002",
+      target: X.id as `L-${string}`,
+      action: "restore",
+      undoes: replacement.id,
+      by: "human",
+      before: replacement.after,
+      after: replacement.before,
+      from: "common",
+      to: "common",
+      evidence: [],
+      at: "2026-11-08T00:00:00.000Z",
+    };
+    const blocked = blockedHeadings({
+      records: [
+        replacement,
+        restore,
+        {
+          v: 1,
+          kind: "done",
+          apply: restore.id,
+          at: "2026-11-08T00:00:00.000Z",
+        },
+      ],
+      retired: [],
+    });
+    const r = applyPromotes(input({ blockedHeadings: blocked }));
+    ok(r.ok);
+    strictEqual(r.value.promoteBlocked, 0);
+    strictEqual(r.value.appliedCount, 1);
+  });
+
+  it("allows a worker promote after the retired entry is restored", () => {
+    const retirement: LedgerRecord = {
+      v: 1,
+      kind: "apply",
+      id: "A-000000000001",
+      target: X.id as `L-${string}`,
+      action: "retire",
+      by: "votes",
+      before: X,
+      after: {
+        ...X,
+        extra: [
+          ["retired", "2026-11-08"],
+          ["by", "votes"],
+        ],
+      },
+      from: "common",
+      to: "retired",
+      evidence: [],
+      at: "2026-11-08T00:00:00.000Z",
+    };
+    const restore: LedgerRecord = {
+      v: 1,
+      kind: "apply",
+      id: "A-000000000002",
+      target: X.id as `L-${string}`,
+      action: "restore",
+      undoes: retirement.id,
+      by: "human",
+      before: retirement.after,
+      after: retirement.before,
+      from: "retired",
+      to: "common",
+      evidence: [],
+      at: "2026-11-08T00:00:00.000Z",
+    };
+    const blocked = blockedHeadings({
+      records: [
+        retirement,
+        restore,
+        {
+          v: 1,
+          kind: "done",
+          apply: restore.id,
+          at: "2026-11-08T00:00:00.000Z",
+        },
+      ],
+      retired: [],
+    });
+    const r = applyPromotes(input({ blockedHeadings: blocked }));
+    ok(r.ok);
+    strictEqual(r.value.promoteBlocked, 0);
+    strictEqual(r.value.appliedCount, 1);
+  });
+
+  it("rejects manual promotion with a blocked heading unless it can merge into common", () => {
+    const blocked = new Set(["t"]);
+    const rejected = promoteManually({
+      repoKey: B,
+      today: "2026-10-15",
+      repoFile: file(B, [entry(2, { title: "T", body: "b", repos: [B] })]),
+      common: file("common", []),
+      noPromote: open_,
+      id: idOf(2),
+      newId: () => idOf(0x700),
+      blockedHeadings: blocked,
+    });
+    deepStrictEqual(rejected, {
+      ok: false,
+      kind: "rejected",
+      reason: "retired/replaced heading",
+    });
+    const merged = promoteManually({
+      repoKey: B,
+      today: "2026-10-15",
+      repoFile: file(B, [entry(2, { title: "T", body: "b", repos: [B] })]),
+      common: file("common", [entry(9, { title: "t", seen: 5 })]),
+      noPromote: open_,
+      id: idOf(2),
+      newId: () => idOf(0x700),
+      blockedHeadings: blocked,
+    });
+    ok(merged.ok);
+    strictEqual(merged.value.common.entries[0]?.seen, 6);
   });
 });

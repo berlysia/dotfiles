@@ -44,6 +44,8 @@ import { withStoreLock } from "../lib/agent-learnings/core/lock.ts";
 import { readNoPromote } from "../lib/agent-learnings/core/no-promote.ts";
 import { applyOps, type LearningOp } from "../lib/agent-learnings/core/ops.ts";
 import { promoteManually } from "../lib/agent-learnings/core/promote.ts";
+import { blockedHeadings } from "../lib/agent-learnings/core/voting.ts";
+import { readLedger } from "../lib/agent-learnings/core/votes.ts";
 import {
   applyRetag,
   countRetagLines,
@@ -899,27 +901,52 @@ async function runPromote(
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   if (repoKey === null) return fail("git リポジトリの中で実行する");
   const newId = (): string => `L-${randomBytes(6).toString("hex")}`;
-
-  // 確認は lock の外で取る（人の入力を待つ間、ほかの書き込みを止めない）
-  const previewRepo = readLearnings(store, repoKey);
-  const previewCommon = readLearnings(store, COMMON_KEY);
-  if (!previewRepo.ok) return fail(previewRepo.reason);
-  if (!previewCommon.ok) return fail(previewCommon.reason);
-  const shown = previewRepo.value.entries.find((entry) => entry.id === id);
-  if (shown === undefined)
-    return fail(
-      `${id} は現在の repo のファイルに無い（common.md の項目は移せない）`,
-    );
-  const preview = promoteManually({
-    repoKey,
-    today: todayOf(deps.now),
-    repoFile: previewRepo.value,
-    common: previewCommon.value,
-    noPromote: readNoPromote(store),
-    id,
-    newId,
-  });
-  if (!preview.ok) return fail(preview.reason);
+  const paths = storePaths(store);
+  const previewLocked = await withStoreLock(
+    paths.state,
+    { waitMs: deps.lockWaitMs },
+    () => {
+      const repo = readLearnings(store, repoKey);
+      const common = readLearnings(store, COMMON_KEY);
+      const retired = readLearnings(store, "retired");
+      const ledger = readLedger(store);
+      if (!repo.ok) return { ok: false as const, reason: repo.reason };
+      if (!common.ok) return { ok: false as const, reason: common.reason };
+      if (!retired.ok) return { ok: false as const, reason: retired.reason };
+      if (!ledger.ok) return { ok: false as const, reason: ledger.reason };
+      const shown = repo.value.entries.find((entry) => entry.id === id);
+      if (shown === undefined)
+        return {
+          ok: false as const,
+          reason: `${id} は現在の repo のファイルに無い（common.md の項目は移せない）`,
+        };
+      const preview = promoteManually({
+        repoKey,
+        today: todayOf(deps.now),
+        repoFile: repo.value,
+        common: common.value,
+        noPromote: readNoPromote(store),
+        id,
+        newId,
+        blockedHeadings: blockedHeadings({
+          records: ledger.records,
+          retired: retired.value.entries,
+        }),
+      });
+      return preview.ok
+        ? { ok: true as const, shown, preview }
+        : {
+            ok: false as const,
+            reason:
+              preview.reason === "retired/replaced heading"
+                ? "引退済み・置き換え済みと同じ見出し"
+                : preview.reason,
+          };
+    },
+  );
+  if (!previewLocked.ok) return fail("store の lock を取れなかった", 2);
+  if (!previewLocked.value.ok) return fail(previewLocked.value.reason);
+  const { shown, preview } = previewLocked.value;
   const approved = await deps.confirm(
     [
       "次の学びを共通の学び（全リポジトリで読まれる）へ移す:",
@@ -931,7 +958,6 @@ async function runPromote(
   );
   if (!approved) return fail("移さなかった");
 
-  const paths = storePaths(store);
   const extraRedact = loadRedactList(
     join(deps.home, ".claude/insight-distill-redact.txt"),
   );
@@ -946,8 +972,12 @@ async function runPromote(
       });
       const repo = readLearnings(store, repoKey);
       const common = readLearnings(store, COMMON_KEY);
+      const retired = readLearnings(store, "retired");
+      const ledger = readLedger(store);
       if (!repo.ok) return fail(repo.reason);
       if (!common.ok) return fail(common.reason);
+      if (!retired.ok) return fail(retired.reason);
+      if (!ledger.ok) return fail(ledger.reason);
       const current = repo.value.entries.find((entry) => entry.id === id);
       if (
         current === undefined ||
@@ -963,8 +993,17 @@ async function runPromote(
         noPromote: readNoPromote(store),
         id,
         newId,
+        blockedHeadings: blockedHeadings({
+          records: ledger.records,
+          retired: retired.value.entries,
+        }),
       });
-      if (!moved.ok) return fail(moved.reason);
+      if (!moved.ok)
+        return fail(
+          moved.reason === "retired/replaced heading"
+            ? "引退済み・置き換え済みと同じ見出し"
+            : moved.reason,
+        );
       // 書く順は common → 現在の repo。途中で落ちると重複が残る側に倒れる
       const wroteCommon = writeLearnings(store, moved.value.common);
       if (!wroteCommon.ok) return fail(wroteCommon.reason);
@@ -1278,8 +1317,9 @@ function runFeedback(
       existsSync(`${path}.1`),
     );
     return fail(
-      "注入の記録が無い（直近 14 日にこの repo でこの場面に出た学びだけを評価できる）" +
-        (rotated ? "\n直近の回転で記録が .1 に移った可能性がある" : ""),
+      `注入の記録が無い（直近 14 日にこの repo でこの場面に出た学びだけを評価できる）${
+        rotated ? "\n直近の回転で記録が .1 に移った可能性がある" : ""
+      }`,
     );
   }
   const line = {

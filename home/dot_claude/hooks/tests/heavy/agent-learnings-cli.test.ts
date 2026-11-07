@@ -438,6 +438,45 @@ describe("runLearningsCli", () => {
           `learnings: promote ${id} -> ${commonId} (github.com/foo/bar)`,
         );
       }));
+    it("rejects a manual promotion whose heading is retired", () =>
+      withEnv(async (deps) => {
+        await runLearningsCli(["init"], deps);
+        const id = await addOne(deps);
+        writeFileSync(
+          join(store(deps), "retired.md"),
+          serializeLearningsFile({
+            format: 1,
+            key: "retired",
+            readOnly: false,
+            entries: [
+              {
+                id: "L-000000000099",
+                title: "cp flag",
+                body: "an earlier retired rule",
+                seen: 1,
+                repos: [],
+                updated: "2026-11-08",
+                extra: [
+                  ["retired", "2026-11-08"],
+                  ["by", "human"],
+                ],
+              },
+            ],
+          }),
+        );
+        let asked = false;
+        const r = await runLearningsCli(["promote", id], {
+          ...deps,
+          confirm: async () => {
+            asked = true;
+            return true;
+          },
+        });
+        strictEqual(r.exitCode, 1);
+        ok(r.stderr.includes("引退済み・置き換え済みと同じ見出し"));
+        strictEqual(asked, false);
+        deepStrictEqual(entryIds((await paths(deps)).repo), [id]);
+      }));
     it("warns about a repo name part in the text but still asks", () =>
       withEnv(async (deps) => {
         await runLearningsCli(["init"], deps);

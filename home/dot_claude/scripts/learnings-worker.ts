@@ -57,6 +57,8 @@ import {
   applyPromotes,
   buildCandidates,
 } from "../hooks/lib/agent-learnings/core/promote.ts";
+import { blockedHeadings } from "../hooks/lib/agent-learnings/core/voting.ts";
+import { readLedger } from "../hooks/lib/agent-learnings/core/votes.ts";
 import {
   appendRunLog,
   claimJob,
@@ -124,18 +126,20 @@ function logRun(
   job: QueueJob,
   result: RunLogLine["result"],
   reason?: string,
-  counts: { applied?: number; dropped?: number } = {},
+  counts: { applied?: number; dropped?: number; promoteBlocked?: number } = {},
 ): void {
   try {
-    appendRunLog(run.deps.store, {
+    const line: RunLogLine & { promoteBlocked: number } = {
       schemaVersion: 1,
       at: run.deps.now().toISOString(),
       sessionId: job.sessionId,
       result,
       opsApplied: counts.applied ?? 0,
       opsDropped: counts.dropped ?? 0,
+      promoteBlocked: counts.promoteBlocked ?? 0,
       ...(reason === undefined ? {} : { reason }),
-    });
+    };
+    appendRunLog(run.deps.store, line);
   } catch {
     // 実行記録に失敗しても整理は続ける
   }
@@ -301,9 +305,14 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
   if (!parsed.ok) return retry("rejected", "response rejected");
 
   type Outcome =
-    | { kind: "applied"; applied: number; dropped: number }
+    | {
+        kind: "applied";
+        applied: number;
+        dropped: number;
+        promoteBlocked: number;
+      }
     | { kind: "unreadable" }
-    | { kind: "ops-rejected" };
+    | { kind: "ops-rejected"; reason?: string };
   const locked = await withStoreLock(
     storePaths(store).state,
     { waitMs: deps.lockWaitMs ?? STORE_LOCK_WAIT_MS },
@@ -317,6 +326,20 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       if (!current.ok || current.value.readOnly) return { kind: "unreadable" };
       const common = readLearnings(store, COMMON_KEY);
       if (!common.ok || common.value.readOnly) return { kind: "unreadable" };
+      let blocked: ReadonlySet<string> = new Set();
+      if (parsed.promotes.length > 0) {
+        const retired = readLearnings(store, "retired");
+        const ledger = readLedger(store);
+        if (!retired.ok || !ledger.ok)
+          return {
+            kind: "ops-rejected",
+            reason: "promotion safety data unreadable",
+          };
+        blocked = blockedHeadings({
+          records: ledger.records,
+          retired: retired.value.entries,
+        });
+      }
       const others = rereadOtherRepoFiles(store, candidateKeys);
 
       // どれかが拒否なら、どのファイルも書かずに応答全体を拒否する
@@ -349,6 +372,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
         extraRedact: deps.extraRedact,
         droppableIds: new Set([...shownIds, ...candidates.ids]),
         shownCandidateIds: candidates.ids,
+        blockedHeadings: blocked,
       });
       if (!promoted.ok)
         return {
@@ -396,6 +420,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
         kind: "applied",
         applied: parsed.ops.length - next.droppedCount + promo.appliedCount,
         dropped: next.droppedCount + promo.droppedCount,
+        promoteBlocked: promo.promoteBlocked,
       };
     },
   );
@@ -412,11 +437,13 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
     logRun(run, job, "failed", "learnings file unreadable");
     return;
   }
-  if (outcome.kind === "ops-rejected") return retry("rejected", "ops rejected");
+  if (outcome.kind === "ops-rejected")
+    return retry("rejected", outcome.reason ?? "ops rejected");
 
   logRun(run, job, "applied", undefined, {
     applied: outcome.applied,
     dropped: outcome.dropped,
+    promoteBlocked: outcome.promoteBlocked,
   });
   // 処理中に session が続いた分は、改めて enqueue して次の起動で拾う。
   // endOffset とは比べない（書きかけの行が末尾にあると常に大きくなるため）
