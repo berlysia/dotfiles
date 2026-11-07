@@ -22,6 +22,9 @@ setopt IGNOREEOF
 autoload -Uz colors
 colors
 
+# grok completions (its installer appends these to ~/.zshrc; kept here instead)
+[ -d "$HOME/.grok/completions/zsh" ] && fpath=("$HOME/.grok/completions/zsh" $fpath)
+
 autoload -Uz compinit
 compinit -d "$HOME/.zsh/.zcompdump"
 
