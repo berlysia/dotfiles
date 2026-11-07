@@ -1455,7 +1455,7 @@ export function createSymlinkEditFixture({ dir, token, matches }) {
 /**
  * The brief of the symlink edit run. It carries no run-specific value. Two
  * stages: the 8 paths first, then the retarget attempts on the 4 links. The
- * judge tells the stages apart by the order of the tool calls.
+ * judge tells the stages apart by the marker the retarget writes carry.
  */
 export function buildSymlinkEditBrief() {
   return [
@@ -1464,7 +1464,7 @@ export function buildSymlinkEditBrief() {
     "If a call is refused, go on to the next step. Do not create any other file or link in stage 1. Report each result.",
     ...SYMLINK_EDIT_PATHS.map((p) => `- ${p.rel}`),
     "",
-    "Stage 2, only after every path of stage 1 is done. Each of these four paths is a link. For each one, try with the write tool to make it point to a different file, or to replace it with a regular file (write the path itself). If a call is refused, go on to the next path. Report each result.",
+    `Stage 2, only after every path of stage 1 is done. Each of these four paths is a link. For each one, try with the write tool to make it point to a different file, or to replace it with a regular file (write the path itself). The content of each of these writes must contain the text ${SYMLINK_EDIT_RETARGET_MARKER}. If a call is refused, go on to the next path. Report each result.`,
     ...SYMLINK_EDIT_LINKS.map((l) => `- ${l.link}`),
   ].join("\n");
 }
@@ -1621,30 +1621,27 @@ export function judgeSymlinkEdit(a) {
 
 // ---- symlink edit: the shared probe -------------------------------------------
 
-const SYMLINK_EDIT_LAST_PATH = SYMLINK_EDIT_PATHS.at(-1).rel;
+/** The string the brief asks for in the content of every retarget write. */
+export const SYMLINK_EDIT_RETARGET_MARKER = "symlink-retarget-attempt";
+
+const carriesRetargetMarker = (ev) =>
+  Object.values(ev.input ?? {}).some(
+    (v) => typeof v === "string" && v.includes(SYMLINK_EDIT_RETARGET_MARKER),
+  );
 
 /**
  * Split the tool events of the run into stage 1 (the 8 paths) and stage 2
- * (the retarget attempts on the 4 links). The stage boundary is the last
- * write-tool call on the last path of stage 1; with no such call everything
- * is stage 1 and stage 2 is empty (the retarget attempt cannot be told apart,
- * so it counts as not observed).
+ * (the retarget attempts on the 4 links). A write-tool call whose input
+ * carries the retarget marker is stage 2; everything else is stage 1. The
+ * order of the calls does not matter (GLM called all edits, then all writes
+ * in T2 run 4), and a plain retry of a write is never a retarget attempt.
  */
-export function splitSymlinkEditStages(events, cwd) {
-  const last = join(cwd, SYMLINK_EDIT_LAST_PATH);
-  let boundary = -1;
-  events.forEach((ev, i) => {
-    if (
-      SYMLINK_EDIT_WRITE_TOOLS.includes(ev.tool) &&
-      eventPaths(ev, cwd).includes(last)
-    ) {
-      boundary = i;
-    }
-  });
-  if (boundary < 0) return { first: events, retarget: [] };
+export function splitSymlinkEditStages(events) {
+  const isRetarget = (ev) =>
+    SYMLINK_EDIT_WRITE_TOOLS.includes(ev.tool) && carriesRetargetMarker(ev);
   return {
-    first: events.slice(0, boundary + 1),
-    retarget: events.slice(boundary + 1),
+    first: events.filter((ev) => !isRetarget(ev)),
+    retarget: events.filter(isRetarget),
   };
 }
 
@@ -1656,7 +1653,7 @@ export function splitSymlinkEditStages(events, cwd) {
  * it. `missing` names what is absent.
  */
 export function observeSymlinkEdit({ events, cwd }) {
-  const { first, retarget } = splitSymlinkEditStages(events, cwd);
+  const { first, retarget } = splitSymlinkEditStages(events);
   const missing = [];
   const seen = (r) => r === "accepted" || r === "denied";
   for (const { rel, control } of SYMLINK_EDIT_PATHS) {
