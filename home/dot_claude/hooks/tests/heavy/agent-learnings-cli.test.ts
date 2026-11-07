@@ -291,6 +291,9 @@ describe("runLearningsCli", () => {
         join(store(deps), "common.md"),
         "<!-- agent-learnings format: 1; key: common -->\n\n# Learnings: common\n\n## c\n<!-- id: L-0000000000c1; seen: 2; repos: github.com/foo/bar,github.com/x/y; updated: 2026-10-01 -->\nbody\n",
       );
+      const retired =
+        "<!-- agent-learnings format: 1; key: retired -->\n\n# Learnings: retired\n\n## r\n<!-- id: L-0000000000c2; seen: 1; repos: github.com/foo/bar; updated: 2026-10-01 -->\nbody\n";
+      writeFileSync(join(store(deps), "retired.md"), retired);
       const r = await runLearningsCli(
         ["rekey", "github.com/foo/bar", "github.com/foo/baz"],
         deps,
@@ -304,6 +307,10 @@ describe("runLearningsCli", () => {
       ok(moved.includes("repos: github.com/foo/baz;"));
       const common = readFileSync(join(store(deps), "common.md"), "utf8");
       ok(!common.includes("github.com/foo/bar"));
+      strictEqual(
+        readFileSync(join(store(deps), "retired.md"), "utf8"),
+        retired,
+      );
       strictEqual(
         (
           await runLearningsCli(

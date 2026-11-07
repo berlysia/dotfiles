@@ -22,6 +22,8 @@ import {
   feedbackLogPathFor,
   injectionLogPaths,
   readLogTail,
+  readLearnings,
+  writeLearnings,
   rotateLogs,
   storePaths,
 } from "../../lib/agent-learnings/core/store.ts";
@@ -54,6 +56,52 @@ const line = (n: number): string =>
 const mkfifo = (path: string): void => {
   execFileSync("mkfifo", [path]);
 };
+
+describe("retired learnings", () => {
+  it("writes retired at the store root, replacing a symlink without following it", () => {
+    withStore((store) => {
+      const target = join(store, "target");
+      writeFileSync(target, "untouched");
+      symlinkSync(target, join(store, "retired.md"));
+      const file = { format: 1, key: "retired", readOnly: false, entries: [] };
+      deepStrictEqual(writeLearnings(store, file), { ok: true });
+      strictEqual(readFileSync(target, "utf8"), "untouched");
+      deepStrictEqual(readLearnings(store, "retired"), {
+        ok: true,
+        value: file,
+      });
+    });
+  });
+  it("reads a missing retired file as empty", () => {
+    withStore((store) => {
+      const result = readLearnings(store, "retired");
+      ok(result.ok);
+      deepStrictEqual(result.value.entries, []);
+    });
+  });
+  it("refuses a retired symlink", () => {
+    withStore((store) => {
+      writeFileSync(join(store, "target"), "secret");
+      symlinkSync(join(store, "target"), join(store, "retired.md"));
+      deepStrictEqual(readLearnings(store, "retired"), {
+        ok: false,
+        reason: "symlinked learnings file",
+      });
+    });
+  });
+  it("rejects a retired header in common.md", () => {
+    withStore((store) => {
+      writeFileSync(
+        join(store, "common.md"),
+        "<!-- agent-learnings format: 1; key: retired -->\n\n# Learnings: retired\n",
+      );
+      deepStrictEqual(readLearnings(store, "common"), {
+        ok: false,
+        reason: "header key mismatch",
+      });
+    });
+  });
+});
 
 describe("log paths", () => {
   it("decides write and read targets in one place", () => {

@@ -640,6 +640,13 @@ describe("runWorker promotion", () => {
   const lastCommit = (w: World): string =>
     execFileSync("git", ["-C", w.store, "log", "-1", "--format=%B"]).toString();
 
+  it("does not include retired entries in other repo candidates", async () =>
+    withWorld(async (w) => {
+      putFile(w, "retired", [X]);
+      await run(w, () => fenced([]));
+      ok(!w.prompts[0]?.includes(X.id));
+    }));
+
   it("promotes a learning from another repo into common.md in one commit", async () =>
     withWorld(async (w) => {
       putFile(w, OTHER, [X]);
