@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Ignore cwd's bunfig.toml and .env, and forbid automatic dependency installs:
+# this reader also runs outside the sandbox in third-party repositories.
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.claude/hooks/cli/due-notice.ts" "$@"

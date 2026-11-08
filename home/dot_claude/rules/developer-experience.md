@@ -36,6 +36,8 @@ Always gather evidence (read files, run tests, check actual state) before making
 
 Do not write steps that assume someone will run them tomorrow or later. The session has no way to resume itself on a later day, so such a step silently becomes the user's chore. When a check depends on time passing, either schedule it to run automatically or replace it with a check that can run now (e.g. use a past date that exercises the same path).
 
+If neither is possible, place a due marker on the section in `docs/plans/` and add a line to `docs/plans/due.md` (see its opening paragraph for the format). A notice appears at session start on or after the due date. When it appears, read the due section in the listed file. When the work is done, remove the section, marker and index line; when postponing, update the date in both the marker and the index line. When changing the index format, deploy a parser that reads the new format before writing it to the index.
+
 ## Structured Decision Requests
 
 ```

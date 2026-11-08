@@ -1,0 +1,12 @@
+# 期日の索引
+
+行は `- YYYY-MM-DD [題](ファイル名.md#見出し)` の形で書く。行の形の正本は `home/dot_claude/hooks/lib/due-notice.ts` にある。残件の見出しの次の行（空行を挟んでよい）に `<!-- due: YYYY-MM-DD -->` を置く。印と索引の照合テストは dotfiles の repo だけにある。
+
+- 2026-10-26 [マージ後の確認](autonomous-lane-deterministic-cron.md)
+- 2026-10-29 [2 週間後の点検（2026-10-29 以降）](agent-learnings-followups.md)
+- 2026-11-01 [週枠が何をどの比で数えるかを定期的に測る](delegation-ledger-followups.md)
+- 2026-11-03 [このファイルを消す条件](flaky-hook-tests.md)
+- 2026-11-05 [reader の無い注入の記録を受理から外す（2026-11-05 以降）](agent-learnings-followups.md)
+- 2026-11-13 [Codex の委譲先の順序と Terra の effort を見直す](delegation-ledger-followups.md)
+- 2026-12-06 [4 週間後の点検](agent-learnings-common-voting-followups.md)
+- 2026-12-08 [通知と読み込みを遅らせた後の残り（2026-11-08）](japanese-document-gate-followups.md)

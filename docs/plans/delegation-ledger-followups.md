@@ -18,6 +18,8 @@ route の委譲で rescue をまた使うと決めたら、そのときに model
 
 ## Codex の委譲先の順序と Terra の effort を見直す
 
+<!-- due: 2026-11-13 -->
+
 ADR-0056 では、委譲先の順序と、Terra を effort `high` で起動することを、記録が無い時点の推測で決めた。
 ADR-0064 で、Terra の集計は effort `high` の記録だけを数えるようにした。
 
@@ -62,6 +64,8 @@ Document Workflow のレビュアーを OpenCode で動かす仕組みが無い�
 Codex 経路のレビュアーの記録がたまり、route が review で opencode を勧める場面が出たら検討する。
 
 ## 週枠が何をどの比で数えるかを定期的に測る
+
+<!-- due: 2026-11-01 -->
 
 2026-10-29 に、使用量を次の 2 つの方法で集計した。
 

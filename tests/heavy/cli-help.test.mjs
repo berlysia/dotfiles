@@ -71,6 +71,7 @@ const ROWS = [
   { key: "dotfiles-feedback", expect: "dotfiles-feedback", word: "使い方" },
   { key: "dotfiles-sync-doctor", expect: "dotfiles-sync-doctor" },
   { key: "doctor", from: "shell", expect: "Test Suite" },
+  { key: "due-notice", expect: "due-notice" },
   { key: "gemini-polish", expect: "gemini-polish" },
   { key: "ghk", expect: "ghk" },
   { key: "git-worktree-cleanup", expect: "git-worktree-cleanup" },
