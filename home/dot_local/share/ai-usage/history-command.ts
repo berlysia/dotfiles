@@ -10,6 +10,7 @@ import {
 } from "./history-types.ts";
 import { type FetchOpts } from "./lib.ts";
 import { fetchClaudeUsage } from "./providers/claude.ts";
+import { fetchAntigravityUsage } from "./providers/antigravity.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
 import { fetchCursorUsage } from "./providers/cursor.ts";
 import { fetchOpencodeGoUsage } from "./providers/opencode-go.ts";
@@ -19,12 +20,16 @@ import {
 } from "./providers/sarashina.ts";
 
 type Fetcher = (opts: FetchOpts) => Promise<Record<string, unknown>>;
+type CommandDeps = {
+  fetchers?: Partial<Record<ProviderId, Fetcher>>;
+};
 const FETCHERS: Record<ProviderId, Fetcher> = {
   claude: fetchClaudeUsage,
   codex: fetchCodexUsage,
   cursor: fetchCursorUsage,
   "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
+  antigravity: fetchAntigravityUsage,
 };
 export function errorCode(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -33,7 +38,11 @@ export function errorCode(error: unknown): string {
   if (/opencode-go is not configured/.test(message))
     return "opencode_go_not_configured";
   if (message === "invalid_data") return "invalid_data";
-  if (/401|403|unauthor|credential|not configured|sign.in|auth/i.test(message))
+  if (
+    /401|403|unauthor|permission_denied|credential|not configured|sign.in|auth/i.test(
+      message,
+    )
+  )
     return "authentication";
   if (/timeout|timed.out|abort/i.test(message)) return "timeout";
   return "fetch_failed";
@@ -143,6 +152,7 @@ function parse(argv: string[]): Args {
 export async function runHistoryCommand(
   command: string,
   argv: string[],
+  deps: CommandDeps = {},
 ): Promise<void> {
   let opts: Args;
   try {
@@ -160,7 +170,7 @@ export async function runHistoryCommand(
     }
     const id = opts.ids[0];
     if (!id) throw new Error("missing_provider");
-    const state = await fetchState(id, opts);
+    const state = await fetchState(id, opts, deps.fetchers?.[id]);
     process.stdout.write(
       `${JSON.stringify({ v: 1, generatedAt: Date.now(), providers: { [id]: state }, importPending: false, diagnostics: {} })}\n`,
     );
@@ -185,7 +195,12 @@ export async function runHistoryCommand(
         : { diagnostics: {}, importPending: false };
     const result =
       command === "current"
-        ? await cachedCurrent(store, opts.ids, opts)
+        ? await cachedCurrent(
+            store,
+            opts.ids,
+            opts,
+            deps.fetchers ? { fetchers: deps.fetchers } : {},
+          )
         : store.response(
             opts.ids,
             Date.now(),

@@ -4,6 +4,7 @@ export const PROVIDERS = [
   "cursor",
   "opencode-go",
   "sarashina",
+  "antigravity",
 ] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 export type WindowId =

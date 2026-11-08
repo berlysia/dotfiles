@@ -448,3 +448,128 @@ test("legacy Go estimates are rejected and their cached state is refreshed", asy
     if (!succeeds) assert.deepEqual(actual.windows, []);
   }
 });
+
+test("Antigravity normalizes 5-hour and weekly buckets, keeping each maximum", () => {
+  const fiveHourReset = new Date(now + 60_000).toISOString();
+  const weeklyReset = new Date(now + 120_000).toISOString();
+  const singleGroup = normalizeCurrent(
+    "antigravity",
+    {
+      groups: [
+        {
+          buckets: [
+            { window: "5h", remainingFraction: 0.25, resetTime: fiveHourReset },
+            {
+              window: "weekly",
+              remainingFraction: 0.9,
+              resetTime: weeklyReset,
+            },
+          ],
+        },
+      ],
+    },
+    now,
+  );
+  assert.equal(
+    singleGroup.windows.find((row) => row.id === "five_hour").usedPercent,
+    75,
+  );
+  assert.ok(
+    Math.abs(
+      singleGroup.windows.find((row) => row.id === "seven_day").usedPercent -
+        10,
+    ) < 1e-9,
+  );
+  assert.equal(singleGroup.windows[0].resetsAt, now + 60_000);
+  assert.equal(singleGroup.windows[1].resetsAt, now + 120_000);
+
+  const groups = [
+    {
+      buckets: [
+        { window: "5h", remainingFraction: 0.8, resetTime: fiveHourReset },
+        { window: "weekly", remainingFraction: 0.9, resetTime: weeklyReset },
+      ],
+    },
+    {
+      buckets: [
+        { window: "5h", remainingFraction: 0.1, resetTime: fiveHourReset },
+      ],
+    },
+  ];
+  for (const ordered of [groups, [...groups].reverse()]) {
+    const state = normalizeCurrent("antigravity", { groups: ordered }, now);
+    const fiveHour = state.windows.find((row) => row.id === "five_hour");
+    const weekly = state.windows.find((row) => row.id === "seven_day");
+    assert.equal(fiveHour.usedPercent, 90);
+    assert.equal(fiveHour.resetsAt, now + 60_000);
+    assert.equal(fiveHour.durationMs, 5 * 60 * 60_000);
+    assert.ok(Math.abs(weekly.usedPercent - 10) < 1e-9);
+    assert.equal(weekly.resetsAt, now + 120_000);
+    assert.equal(weekly.durationMs, 7 * 86_400_000);
+  }
+});
+
+test("Antigravity exhausted, empty, unknown-window and malformed buckets stay distinct", () => {
+  assert.equal(
+    normalizeCurrent(
+      "antigravity",
+      { groups: [{ buckets: [{ window: "5h", remainingFraction: 0 }] }] },
+      now,
+    ).exhausted,
+    true,
+  );
+  assert.deepEqual(normalizeCurrent("antigravity", { groups: [] }, now), {
+    checkedAt: now,
+    status: "supported",
+    reason: "no_windows",
+    activeWindows: [],
+    windows: [],
+    exhausted: false,
+    refused: false,
+  });
+  assert.equal(
+    normalizeCurrent(
+      "antigravity",
+      {
+        groups: [{ buckets: [{ window: "daily", remainingFraction: "x" }] }],
+      },
+      now,
+    ).reason,
+    "no_windows",
+  );
+  assert.throws(
+    () =>
+      normalizeCurrent(
+        "antigravity",
+        {
+          groups: [
+            {
+              buckets: [
+                { window: "5h", remainingFraction: "x" },
+                { window: "weekly", remainingFraction: 0.9 },
+              ],
+            },
+          ],
+        },
+        now,
+      ),
+    /invalid_data/,
+  );
+  assert.throws(
+    () =>
+      normalizeCurrent(
+        "antigravity",
+        {
+          groups: [
+            {
+              buckets: [
+                { window: "5h", remainingFraction: 0.25, resetTime: "bad" },
+              ],
+            },
+          ],
+        },
+        now,
+      ),
+    /invalid_data/,
+  );
+});

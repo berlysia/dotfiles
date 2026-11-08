@@ -1,15 +1,16 @@
 #!/usr/bin/env bun
 /**
- * Unified usage CLI for Claude / Codex / Cursor / OpenCode Go / Sarashina.
+ * Unified usage CLI for Claude / Codex / Cursor / OpenCode Go / Sarashina / Antigravity.
  *
  *   ai-usage                 fetch every provider as readable text (partial failures OK)
- *   ai-usage claude|codex|cursor|opencode-go|sarashina
+ *   ai-usage claude|codex|cursor|opencode-go|sarashina|antigravity
  *   claude-usage|codex-usage|…  thin wrappers that pin the provider
  */
 
 import { formatHuman } from "./human.ts";
 import { type FetchOpts } from "./lib.ts";
 import { fetchClaudeUsage } from "./providers/claude.ts";
+import { fetchAntigravityUsage } from "./providers/antigravity.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
 import { fetchCursorUsage } from "./providers/cursor.ts";
 import { fetchOpencodeGoUsage } from "./providers/opencode-go.ts";
@@ -20,11 +21,13 @@ import {
 import {
   type ProviderSummary,
   summarizeClaude,
+  summarizeAntigravity,
   summarizeCodex,
   summarizeCursor,
   summarizeOpencodeGo,
   summarizeSarashina,
 } from "./summary.ts";
+import { RETENTION_MS, type Observation } from "./history-types.ts";
 
 export const PROVIDERS = [
   "claude",
@@ -32,6 +35,7 @@ export const PROVIDERS = [
   "cursor",
   "opencode-go",
   "sarashina",
+  "antigravity",
 ] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
@@ -51,6 +55,7 @@ const FETCHERS: Record<
   cursor: fetchCursorUsage,
   "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
+  antigravity: fetchAntigravityUsage,
 };
 
 const SUMMARIZERS: Record<
@@ -62,12 +67,58 @@ const SUMMARIZERS: Record<
   cursor: summarizeCursor,
   "opencode-go": summarizeOpencodeGo,
   sarashina: summarizeSarashina,
+  antigravity: summarizeAntigravity,
 };
+
+function localTime(timestamp: number): string | null {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return null;
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${two(date.getMonth() + 1)}/${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+function lastAntigravityUsage(
+  observations: readonly Observation[],
+  now: number,
+  since: number,
+): string | null {
+  const latest = new Map<"five_hour" | "seven_day", Observation>();
+  for (const row of observations) {
+    if (
+      row.provider !== "antigravity" ||
+      row.sampledAt < since ||
+      row.sampledAt > now ||
+      (row.id !== "five_hour" && row.id !== "seven_day") ||
+      !Number.isFinite(row.usedPercent)
+    )
+      continue;
+    const previous = latest.get(row.id);
+    if (!previous || row.sampledAt > previous.sampledAt)
+      latest.set(row.id, row);
+  }
+  const rows = [...latest.values()];
+  if (!rows.length) return null;
+  const observedTime = localTime(Math.max(...rows.map((row) => row.sampledAt)));
+  if (!observedTime) return null;
+  const parts: string[] = [];
+  for (const [id, label] of [
+    ["five_hour", "5h"],
+    ["seven_day", "week"],
+  ] as const) {
+    const row = latest.get(id);
+    if (!row) continue;
+    const resetTime = row.resetsAt === null ? null : localTime(row.resetsAt);
+    parts.push(
+      `${label} ${Math.floor(row.usedPercent)}%${resetTime ? ` (${resetTime})` : ""}`,
+    );
+  }
+  return parts.length ? `; last ${observedTime}: ${parts.join("  ")}` : null;
+}
 
 function printHelp(): void {
   process.stdout.write(`Usage: ai-usage [provider...] [options]
 
-Fetch account usage for Claude, Codex, Cursor, OpenCode Go, and/or Sarashina.
+Fetch account usage for Claude, Codex, Cursor, OpenCode Go, Sarashina, and Antigravity.
 By default, prints one readable line per provider.
 
 Providers (default: all):
@@ -78,6 +129,7 @@ Providers (default: all):
              ESTIMATED local token count when the API is unavailable
   sarashina  Reachability of api.sarashina.ai (key stored by opencode auth login); no
              usage API exists, and the chat RPM is not observed
+  antigravity  Shared 5h and weekly quotas; Gemini models appear only in text and --json
 
 Options:
   current [provider...]  Normalized current values (shared 5 minute cache)
@@ -251,6 +303,7 @@ async function main(): Promise<void> {
 
   const results = await Promise.all(ids.map((id) => fetchOne(id, fetchOpts)));
 
+  const lastUsage = new Map<ProviderId, string>();
   if (!opts.authFile) {
     const { HistoryStore } = await import("./history.ts");
     const { normalizeCurrent, unavailable } = await import("./current.ts");
@@ -259,6 +312,22 @@ async function main(): Promise<void> {
     try {
       store = new HistoryStore();
       const activeStore = store;
+      if (
+        !opts.summary &&
+        !opts.json &&
+        results.some(
+          (result) => result.provider === "antigravity" && !result.ok,
+        )
+      ) {
+        const now = Date.now();
+        const since = now - RETENTION_MS;
+        const last = lastAntigravityUsage(
+          activeStore.read(since, now),
+          now,
+          since,
+        );
+        if (last) lastUsage.set("antigravity", last);
+      }
       activeStore.transaction(() => {
         for (const result of results) {
           const now = Date.now();
@@ -290,7 +359,10 @@ async function main(): Promise<void> {
                 ...result,
                 summary: SUMMARIZERS[result.provider](result.data),
               }
-            : result,
+            : {
+                ...result,
+                error: `${result.error}${lastUsage.get(result.provider) ?? ""}`,
+              },
         ),
       ),
     );

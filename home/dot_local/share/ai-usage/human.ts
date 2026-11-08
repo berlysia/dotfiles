@@ -1,7 +1,12 @@
 /** Plain-text view of the usage for a person at a terminal (the default output). */
 
 import { isRecord } from "./lib.ts";
-import type { ProviderSummary, UsageWindow } from "./summary.ts";
+import {
+  antigravityWindow,
+  summarizeAntigravity,
+  type ProviderSummary,
+  type UsageWindow,
+} from "./summary.ts";
 
 const NAMES: Record<string, string> = {
   claude: "Claude",
@@ -9,6 +14,7 @@ const NAMES: Record<string, string> = {
   cursor: "Cursor",
   "opencode-go": "OpenCode Go",
   sarashina: "Sarashina",
+  antigravity: "Antigravity",
 };
 
 export type HumanRow =
@@ -50,6 +56,44 @@ function goMonth(data: Record<string, unknown>): UsageWindow | null {
 function describeRow(row: HumanRow): string {
   if (!row.ok) return `failed: ${row.error}`;
   const { summary } = row;
+  if (row.provider === "antigravity") {
+    const data = isRecord(row.data) ? row.data : {};
+    const formatQuota = (label: string, window: UsageWindow) =>
+      formatWindow(label, {
+        ...window,
+        usedPercent: window.usedPercent + 1e-9,
+      });
+    const parts: string[] = [];
+    for (const group of Array.isArray(data.groups) ? data.groups : []) {
+      if (!isRecord(group)) continue;
+      const groupSummary = summarizeAntigravity({ groups: [group] });
+      const windows = [
+        groupSummary.fiveHour && formatQuota("5h", groupSummary.fiveHour),
+        groupSummary.weekly && formatQuota("week", groupSummary.weekly),
+      ].filter(Boolean);
+      if (windows.length)
+        parts.push(
+          `${typeof group.displayName === "string" ? group.displayName.replace(/ models$/, "") : ""} ${windows.join("  ")}`.trim(),
+        );
+    }
+    let gemini: UsageWindow | null = null;
+    for (const model of Array.isArray(data.models) ? data.models : []) {
+      if (
+        !isRecord(model) ||
+        model.modelProvider !== "MODEL_PROVIDER_GOOGLE" ||
+        typeof model.displayName !== "string"
+      )
+        continue;
+      const window = antigravityWindow(model);
+      if (window && (!gemini || window.usedPercent > gemini.usedPercent))
+        gemini = window;
+    }
+    if (gemini) parts.push(formatQuota("Gemini", gemini));
+    else if (data.models === null && typeof data.modelsError === "string")
+      parts.push("Gemini unavailable");
+    if (summary.exhausted) parts.push("exhausted");
+    return parts.length ? parts.join("  ") : "no usage data";
+  }
   const month = row.provider === "opencode-go" ? goMonth(row.data) : null;
   const parts = [
     ...(summary.fiveHour === null
