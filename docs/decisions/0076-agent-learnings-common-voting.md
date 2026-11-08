@@ -43,7 +43,7 @@ accepted (2026-11-08)
 - worker の応答は版 2 とし、common への `vote`・`revise` を各 3 件まで受ける。版 1 と形の誤りは応答全体を拒否する。票の意味の検査落ちはその票だけを落とす。
 - worker には開いた案の id・見出し・本文の先頭 120 字を示す。信頼できないデータと明示し、根拠は自分の transcript の出来事に限る。同じ趣旨の案には新規の案より票を勧める。
 - 版は worker のプロンプトに出さず、提示した版を保持して受理時に比べる。repo の操作と昇格を書いてから、自分の票を記録・適用する。
-- Codex は `CODEX_THREAD_ID` をセッションにする。sandbox の目印、または Claude・OpenCode の目印が無い環境の thread id で識別する。read-only の Codex から thread id が見えることは確認済みで、配備後の allow 経路は未確認である。
+- Codex は `CODEX_THREAD_ID` をセッションにする。sandbox の目印、または Claude・OpenCode の目印が無い環境の thread id で識別する。allow に一致して sandbox の外で動く呼び方でも、Codex のセッションとして識別される。
 - allow に一致する呼び方は直接 store に書く。sandbox 内で lock を作れない場合だけ、版 1 の inbox に `vote`・`propose` を置く。対象の版を読み取れない場合や common に無い場合は依頼も拒否する。
 - inbox は reader を codex に限り、session・本文・対象・版を再検査する。repoKey は null も許す。票の時刻と修正案の id は取り込み時に作る。
 - 重複・古い版・失効などの恒久的な拒否は rejected に移す。読込失敗・台帳の不整合・一時的な追記失敗は依頼を残す。commit の本文に対象と session ごとの事実を残す。

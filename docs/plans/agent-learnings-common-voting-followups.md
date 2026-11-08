@@ -28,8 +28,8 @@ worker の `votesDropped` は版の違いだけでなく、重複や失効など
 
 2026-12-06 に、閾値、知らせの読み飛ばし、復元の件数を点検する。`agent-learnings status` と store の git log で適用数と `restore` の件数を数える。worker の票の拒否と inbox の reasons.log も読み、2 セッションの閾値と 7 日間の知らせを見直す。
 
-予約の id: （メインループが記入）
+予約の id: `trig_016B6aJ9RNPzhzynBNdNjWp1`（2026-12-06 10:00 JST に、この作業のセッションへ点検の依頼が届く）
 
-## 配備後の Codex の確認
+## sandbox の中からの Codex の票
 
-配備した後に、Codex から allow に一致する呼び方で存在しない id に票を打ち、拒否の理由が対象の不在になることを確かめる。理由が `no-session` なら、Codex がシェルに渡す変数を調べて判定を直す。sandbox の中で依頼を書く経路は、unit と heavy のテストだけが確かめる。
+sandbox の中で lock を作れずに依頼を書く経路は、unit と heavy のテストだけが確かめている。rules に一致しない呼び方の票が実際に出たら、取り込みまで通るかを確かめる。
