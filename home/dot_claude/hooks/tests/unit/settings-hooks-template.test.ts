@@ -136,9 +136,9 @@ describe(
         const hook = registered[0];
         ok(hook, event);
         ok(
-          new RegExp(
-            `^bun /\\S+/\\.claude/hooks/implementations/${entry}\\.ts$`,
-          ).test(hook.command),
+          new RegExp(`/\\.claude/hooks/implementations/${entry}\\.ts$`).test(
+            hook.command,
+          ),
           `${event}: ${hook.command}`,
         );
         strictEqual(hook.timeout, 240, event);
@@ -165,7 +165,7 @@ describe(
       const hook = registered[0];
       ok(hook);
       ok(
-        /^bun \/\S+\/\.claude\/hooks\/implementations\/subagent-deps-notice\.ts$/.test(
+        /\/\.claude\/hooks\/implementations\/subagent-deps-notice\.ts$/.test(
           hook.command,
         ),
         hook.command,
@@ -191,7 +191,7 @@ describe(
         strictEqual(groups[0]?.hooks.length, 1);
         const entry = groups[0]?.hooks[0];
         ok(
-          /^bun \/\S+\/\.claude\/hooks\/implementations\/speak-notification\.ts StopFailure$/.test(
+          /\/\.claude\/hooks\/implementations\/speak-notification\.ts StopFailure$/.test(
             entry?.command ?? "",
           ),
           entry?.command,
@@ -229,7 +229,7 @@ describe(
         strictEqual(pre[0]?.hooks.length, 1);
         strictEqual(preHook.command, prompt[0]?.command);
         ok(
-          /^bun \/\S+\/\.claude\/hooks\/implementations\/ask-preflight\.ts$/.test(
+          /\/\.claude\/hooks\/implementations\/ask-preflight\.ts$/.test(
             preHook.command,
           ),
           preHook.command,

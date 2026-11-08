@@ -104,7 +104,7 @@ if [ -n "$hooks_dir" ] && [ -f "$adapter" ]; then
     done
   fi
   if [ -n "$bun_bin" ] &&
-    "$bun_bin" "$adapter" <"$work/in" >"$work/in.norm" 2>/dev/null; then
+    "$bun_bin" --config=/dev/null --no-env-file --no-install "$adapter" <"$work/in" >"$work/in.norm" 2>/dev/null; then
     mv -f "$work/in.norm" "$work/in"
   else
     rm -f "$work/in.norm"

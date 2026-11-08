@@ -4,4 +4,4 @@
 # ~/.claude/hooks/cli/dotfiles-feedback.ts (home/dot_claude/hooks/cli/dotfiles-feedback.ts
 # in source). A separate process rather than a symlink so PATH lookup sees a
 # stable name that `Bash(dotfiles-feedback *)` permission entries can match.
-exec bun run --silent "${HOME}/.claude/hooks/cli/dotfiles-feedback.ts" "$@"
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.claude/hooks/cli/dotfiles-feedback.ts" "$@"

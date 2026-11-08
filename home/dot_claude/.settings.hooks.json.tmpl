@@ -4,13 +4,13 @@
   "PreToolUse": [
     {
       "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
-      "hooks": [{ "type": "command", "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
+      "hooks": [{ "type": "command", "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
     },
     {
       "matcher": "Bash",
       "hooks": [{
         "type": "command",
-        "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/gh-approval-mark.ts",
+        "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/gh-approval-mark.ts",
         "timeout": 5
       }]
     },
@@ -18,7 +18,7 @@
       "matcher": "Bash",
       "hooks": [{
         "type": "command",
-        "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
+        "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
         "timeout": 10
       }]
     },
@@ -36,7 +36,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/ask-preflight.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/ask-preflight.ts",
           "timeout": 5
         }
       ]
@@ -46,7 +46,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-requires-gate.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-requires-gate.ts",
           "timeout": 5
         }
       ]
@@ -56,7 +56,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-gate.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-gate.ts",
           "timeout": 5
         }
       ]
@@ -66,7 +66,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/spec-plan-self-audit.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/spec-plan-self-audit.ts"
         }
       ]
     },
@@ -115,7 +115,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-tsx.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-tsx.ts"
         }
       ]
     },
@@ -133,7 +133,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-package-json-tsx.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-package-json-tsx.ts"
         }
       ]
     },
@@ -142,7 +142,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/web-fetch-guardian.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/web-fetch-guardian.ts"
         }
       ]
     },
@@ -151,7 +151,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-trigger.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-trigger.ts",
           "timeout": 5
         }
       ]
@@ -161,7 +161,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-plan-mode.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-plan-mode.ts"
         }
       ]
     }
@@ -169,13 +169,13 @@
   "PostToolUse": [
     {
       "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
-      "hooks": [{ "type": "command", "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
+      "hooks": [{ "type": "command", "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
     },
     {
       "matcher": "EnterWorktree",
       "hooks": [{
         "type": "command",
-        "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/worktree-deps-notice.ts",
+        "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/worktree-deps-notice.ts",
         "timeout": 5
       }]
     },
@@ -183,7 +183,7 @@
       "matcher": "Write|Edit|MultiEdit|Bash",
       "hooks": [{
         "type": "command",
-        "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
+        "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
         "timeout": 10
       }]
     },
@@ -192,11 +192,11 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/approval-answer-recorder.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/approval-answer-recorder.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/delivery-policy-recorder.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/delivery-policy-recorder.ts",
           "timeout": 15
         }
       ]
@@ -206,15 +206,15 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/quality-loop.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/quality-loop.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/unicode-corruption-guard.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/unicode-corruption-guard.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/translationese-scan.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/translationese-scan.ts",
           "timeout": 5
         }
       ]
@@ -224,11 +224,11 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/plan-review-automation.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/plan-review-automation.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/spec-plan-placeholder-scan.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/spec-plan-placeholder-scan.ts"
         }
       ]
     },
@@ -237,7 +237,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/command-logger.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/command-logger.ts",
           "async": true
         }
       ]
@@ -247,7 +247,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/compaction-testament.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/compaction-testament.ts"
         }
       ]
     },
@@ -256,11 +256,11 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/workflow-bash-sync.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/workflow-bash-sync.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/translationese-scan.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/translationese-scan.ts",
           "timeout": 5
         },
         {
@@ -275,7 +275,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/reviewer-run-recorder.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/reviewer-run-recorder.ts",
           "async": true
         }
       ]
@@ -285,7 +285,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-after.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-after.ts",
           "timeout": 5
         }
       ]
@@ -295,7 +295,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/commit-sign-failure-ask.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/commit-sign-failure-ask.ts"
         }
       ]
     }
@@ -303,14 +303,14 @@
   "PostToolUseFailure": [
     {
       "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
-      "hooks": [{ "type": "command", "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
+      "hooks": [{ "type": "command", "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
     },
     {
       "matcher": "Bash",
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-after.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-after.ts",
           "timeout": 5
         }
       ]
@@ -320,7 +320,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-trigger.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-trigger.ts",
           "timeout": 5
         }
       ]
@@ -330,7 +330,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/commit-sign-failure-ask.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/commit-sign-failure-ask.ts"
         }
       ]
     }
@@ -341,7 +341,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-after.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-after.ts",
           "timeout": 5
         }
       ]
@@ -355,11 +355,11 @@
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/session.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/session.ts"
         }{{ if dig "only_private" false . }},
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
           "async": true
         }{{ end }}
       ]
@@ -369,7 +369,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/compaction-testament.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/compaction-testament.ts"
         }
       ]
     }
@@ -380,7 +380,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-after.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-after.ts",
           "timeout": 5
         }
       ]
@@ -389,7 +389,7 @@
       "matcher": "",
       "hooks": [{
         "type": "command",
-        "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
+        "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
         "timeout": 10
       }]
     },
@@ -402,41 +402,41 @@
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/english-reply-gate.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/english-reply-gate.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/resume-incomplete-work.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/resume-incomplete-work.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/completion-gate.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/completion-gate.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/commit-sign-failure-ask.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/commit-sign-failure-ask.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/compaction-testament.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/compaction-testament.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/complexity-delta.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/complexity-delta.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts Stop",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts Stop",
           "async": true
         }{{ if dig "only_private" false . }},
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
           "async": true
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
           "async": true
         }{{ end }}
       ]
@@ -448,7 +448,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-session-end.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-session-end.ts",
           "async": true
         }
       ]
@@ -459,7 +459,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/worktree-create.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/worktree-create.ts",
           "timeout": 240
         }
       ]
@@ -470,7 +470,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/worktree-cleanup.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/worktree-cleanup.ts",
           "timeout": 240
         }
       ]
@@ -481,7 +481,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/worktree-cleanup.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/worktree-cleanup.ts",
           "timeout": 240
         }
       ]
@@ -492,7 +492,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/subagent-deps-notice.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/subagent-deps-notice.ts",
           "timeout": 5
         }
       ]
@@ -504,11 +504,11 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/compaction-testament.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/compaction-testament.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-session-end.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-session-end.ts",
           "async": true
         }
       ]
@@ -520,17 +520,17 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts Notification",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts Notification",
           "async": true
         }{{ if dig "only_private" false . }},
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
           "async": true
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
           "async": true
         }{{ end }}
       ]
@@ -542,7 +542,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts StopFailure",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts StopFailure",
           "async": true
         }
       ]
@@ -558,29 +558,29 @@
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/user-prompt-logger.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/user-prompt-logger.ts",
           "async": true
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/approval-recorder.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/approval-recorder.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/ask-preflight.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/ask-preflight.ts",
           "timeout": 5
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/resume-incomplete-work.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/resume-incomplete-work.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/completion-gate.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/completion-gate.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/complexity-delta.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/complexity-delta.ts"
         }
       ]
     }
@@ -591,20 +591,20 @@
       "hooks": [{{ if $aa }}
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/permission-auto-approve.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/permission-auto-approve.ts"
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/permission-llm-evaluator.ts"
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/permission-llm-evaluator.ts"
         }{{ end }}{{ if and $aa $priv }},{{ end }}{{ if $priv }}
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
           "async": true
         },
         {
           "type": "command",
-          "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
           "async": true
         }{{ end }}
       ]

@@ -11,7 +11,7 @@ if [ -r "$_gh_auth_config" ] &&
   [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ] &&
   [ -t 0 ] && command -v bun >/dev/null 2>&1; then
   (
-    _status=$(bun run --silent "$HOME/.local/share/gh-auth/shell-status.ts" 2>/dev/null)
+    _status=$(bun --config=/dev/null --no-env-file --no-install run --silent "$HOME/.local/share/gh-auth/shell-status.ts" 2>/dev/null)
     _notice=
     case "$_status" in
       *ghtkn=locked*)

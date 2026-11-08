@@ -389,7 +389,7 @@ test("registration has one direct hook per event", () => {
     assert.match(part, /Bash\|Edit\|Write\|MultiEdit\|NotebookEdit/);
     assert.match(
       part,
-      /"command": "bun \{\{ \.chezmoi\.homeDir \}\}\/\.claude\/hooks\/implementations\/repeat-failure\.ts"/,
+      /"command": "[^"]*\{\{ \.chezmoi\.homeDir \}\}\/\.claude\/hooks\/implementations\/repeat-failure\.ts"/,
     );
     assert.match(part, /"timeout": 5/);
   }

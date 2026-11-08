@@ -67,7 +67,8 @@ case "$1" in
 esac
 `;
 const FAKE_BUN = `#!/bin/bash
-# bun run --silent <script> [args]
+# bun [--flags] run --silent <script> [args]
+while [ "\${1#--}" != "$1" ]; do shift; done
 script="$3"
 shift 3
 name=$(basename "$script" .ts)
