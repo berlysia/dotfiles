@@ -13,24 +13,51 @@ if [ -r "$_gh_auth_config" ] &&
   (
     _status=$(bun --config=/dev/null --no-env-file --no-install run --silent "$HOME/.local/share/gh-auth/shell-status.ts" 2>/dev/null)
     _notice=
+    _mine_unlock=
+    _org_unlock=
     case "$_status" in
       *ghtkn=locked*)
         _notice='mine=locked'
+        _mine_unlock=1
         ;;
       *ghtkn=stopped*)
         _notice='mine=stopped (systemctl --user start ghtkn-agent.service)'
+        _mine_unlock=1
         ;;
     esac
     case "$_status" in
       *org=closed*)
         _notice="${_notice}${_notice:+ }org=closed"
+        _org_unlock=1
         ;;
       *org=stopped*)
         _notice="${_notice}${_notice:+ }org=stopped (systemctl --user start gh-org-agent.service)"
+        _org_unlock=1
+        ;;
+      *org=no-answer*)
+        _notice="${_notice}${_notice:+ }org=no-answer"
+        _org_unlock=1
+        ;;
+    esac
+    case "$_status" in
+      *pat=closed*)
+        _notice="${_notice}${_notice:+ }pat=closed"
+        _mine_unlock=1
+        ;;
+      *pat=stopped*)
+        _notice="${_notice}${_notice:+ }pat=stopped (systemctl --user start gh-pat-agent.service)"
+        _mine_unlock=1
+        ;;
+      *pat=no-answer*)
+        _notice="${_notice}${_notice:+ }pat=no-answer"
+        _mine_unlock=1
         ;;
     esac
     if [ -n "$_notice" ]; then
-      printf 'gh-auth: %s (unlock: ghk unlock)\n' "$_notice" >&2
+      _unlock=
+      if [ -n "$_mine_unlock" ]; then _unlock='ghk unlock mine'; fi
+      if [ -n "$_org_unlock" ]; then _unlock="${_unlock}${_unlock:+; }ghk unlock org"; fi
+      printf 'gh-auth: %s (unlock: %s)\n' "$_notice" "$_unlock" >&2
     fi
   )
 fi

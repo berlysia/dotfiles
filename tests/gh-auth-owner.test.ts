@@ -336,3 +336,31 @@ test("parseRemoteUrl accepts scp, ssh and https URLs and normalizes case", () =>
   });
   assert.equal(parseRemoteUrl("not a remote"), null);
 });
+
+test("split reports company involvement", async (t) => {
+  const rows: Array<[string[], string | null, boolean | null]> = [
+    [["repo", "view", "cli/cli"], "dwango", true],
+    [["repo", "view", "cli/cli"], "berlysia", false],
+    [["pr", "view", "1", "-R", "dwango/x"], "berlysia", true],
+    [["pr", "view", "1", "-R", "dwango/x"], "dwango", null],
+    [["api", "repos/a/b", "--repo", "c/d"], null, false],
+    [["pr", "list", "--repo", "dwango/x", "--repo", "c/d"], null, true],
+  ];
+  for (const [args, owner, company] of rows)
+    await t.test(`${args.join(" ")} / ${owner}`, () => {
+      const result = resolveOwner({
+        args,
+        env: {},
+        remote: owner ? { host: "github.com", owner } : null,
+        companyOrgs: COMPANY_ORGS,
+      });
+      if (company === null) assert.equal(result.kind, "company");
+      else {
+        assert.equal(result.kind, "undetermined");
+        if (result.kind === "undetermined") {
+          assert.equal(result.cause, "split");
+          assert.equal(result.companyInvolved, company);
+        }
+      }
+    });
+});

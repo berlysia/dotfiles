@@ -18,6 +18,8 @@ const TARGETS = [
   ".config/systemd/user/ghtkn-agent.service.d/override.conf",
   ".config/systemd/user/gh-org-agent.service",
   ".config/systemd/user/gh-org-agent.service.d/override.conf",
+  ".config/systemd/user/gh-pat-agent.service",
+  ".config/systemd/user/gh-pat-agent.service.d/override.conf",
   ".local/share/gh-auth/agent.ts",
   ".local/share/gh-auth/lib/config.ts",
   ".local/share/gh-auth/bin/gh",
@@ -146,6 +148,7 @@ function render(template, minutes = 450) {
       "dot_config/mise/conf.d/gh-auth.toml",
       "dot_config/systemd/user/ghtkn-agent.service.tmpl",
       "dot_config/systemd/user/gh-org-agent.service.tmpl",
+      "dot_config/systemd/user/gh-pat-agent.service.tmpl",
       "dot_local/share/gh-auth/agent.ts",
       "dot_local/share/gh-auth/lib/agent-client.ts",
     ]) {
@@ -195,7 +198,31 @@ test("the org unit takes N from config.json", { skip: !hasChezmoi }, () => {
   assert.match(unit, /^RuntimeMaxSec=450min$/m);
   assert.match(unit, /^Restart=on-failure$/m);
   assert.match(unit, /^LimitCORE=0$/m);
+  assert.match(unit, /^Environment=GH_AUTH_AGENT_KIND=org$/m);
 });
+
+test("the pat unit takes N from config.json", { skip: !hasChezmoi }, () => {
+  const unit = render("dot_config/systemd/user/gh-pat-agent.service.tmpl");
+  assert.match(unit, /^RuntimeMaxSec=450min$/m);
+  assert.match(unit, /^Restart=on-failure$/m);
+  assert.match(unit, /^LimitCORE=0$/m);
+  assert.match(unit, /^Environment=GH_AUTH_AGENT_KIND=pat$/m);
+});
+
+test(
+  "the reload script enables all three agents",
+  { skip: !hasChezmoi },
+  () => {
+    const script = render(
+      ".chezmoiscripts/run_after_reload-gh-auth-units.sh.tmpl",
+    );
+    assert.match(
+      script,
+      /^units=\(ghtkn-agent\.service gh-org-agent\.service gh-pat-agent\.service\)$/m,
+    );
+    assert.match(script, /systemctl --user enable --now "\$\{units\[@\]\}"/);
+  },
+);
 
 test("the ghtkn unit takes N from config.json", { skip: !hasChezmoi }, () => {
   const unit = render("dot_config/systemd/user/ghtkn-agent.service.tmpl");
@@ -217,7 +244,11 @@ test(
     const a = render(script);
     assert.equal(render(script), a);
     assert.notEqual(render(script, 2), a);
-    assert.match(a, /^units=\(ghtkn-agent\.service gh-org-agent\.service\)$/m);
+    assert.match(
+      a,
+      /^units=\(ghtkn-agent\.service gh-org-agent\.service gh-pat-agent\.service\)$/m,
+    );
+    assert.match(a, /^# gh-pat-agent\.service\.tmpl: [a-f0-9]{64}$/m);
   },
 );
 

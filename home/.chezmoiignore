@@ -34,6 +34,8 @@ install-packages-*-windows.ps1
 .config/systemd/user/ghtkn-agent.service.d
 .config/systemd/user/gh-org-agent.service
 .config/systemd/user/gh-org-agent.service.d
+.config/systemd/user/gh-pat-agent.service
+.config/systemd/user/gh-pat-agent.service.d
 .local/share/gh-auth
 .local/bin/ghk
 .shell_common/gh_auth_unlock.sh

@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   getToken,
-  loadTokens,
+  loadToken,
 } from "../home/dot_local/share/gh-auth/lib/agent-client.ts";
 import { GH_OAUTH_CLIENT_SECRET } from "../home/dot_local/share/gh-auth/lib/oauth.ts";
 import { writeMarker } from "../home/dot_local/share/gh-auth/lib/pending-marker.ts";
@@ -275,6 +275,7 @@ async function setup(t: After, o: SetupOptions = {}) {
     XDG_CONFIG_HOME: path.join(root, "config"),
     XDG_STATE_HOME: path.join(root, "xdg-state"),
     XDG_RUNTIME_DIR: run,
+    GH_AUTH_AGENT_KIND: "org",
     FAKE_STATE: state,
     GH_AUTH_GITHUB_BASE_URL: gh.base,
   };
@@ -406,7 +407,11 @@ const MARKER_EVENT = "ghk unlock org refreshed the org token";
 const HANDED_OVER_TIMEOUT_MS = 5_000;
 const handedOver = async (ctx: Ctx) => ({
   org: await getToken("org", ctx.sock, HANDED_OVER_TIMEOUT_MS),
-  def: await getToken("default", ctx.sock, HANDED_OVER_TIMEOUT_MS),
+  pat: await getToken(
+    "pat",
+    path.join(ctx.env.XDG_RUNTIME_DIR, "gh-auth/pat.sock"),
+    HANDED_OVER_TIMEOUT_MS,
+  ),
 });
 
 describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
@@ -420,9 +425,10 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
     assert.equal(storedOAuth(ctx).access_token, ACCESS_OLD);
     assert.ok(!fs.existsSync(ctx.marker));
     assert.match(r.out, /the org agent holds the tokens/);
-    const { org, def } = await handedOver(ctx);
+    const { org, pat } = await handedOver(ctx);
     assert.equal(org.kind === "token" && org.token, ACCESS_OLD);
-    assert.equal(def.kind === "token" && def.token, PAT);
+    assert.equal(pat.kind, "stopped");
+    assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
     assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
   });
 
@@ -490,27 +496,22 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
     assert.equal(org.kind === "token" && org.token, ACCESS_NEW);
   });
 
-  describe("the default PAT's expiry warning", () => {
-    const cases: [string, number, boolean][] = [
-      ["exactly 14 days", 14 * DAY, true],
-      ["15 days", 15 * DAY, false],
-      ["13 days", 13 * DAY, true],
-      ["already expired", -1 * DAY, true],
-    ];
-    for (const [label, patMs, warns] of cases) {
-      it(`${label} ${warns ? "warns" : "does not warn"}`, async (t) => {
-        const ctx = await setup(t, { patMs });
-        const r = await unlock(ctx, { TZ: "UTC" });
-        assert.equal(r.status, 0, r.out);
-        assert.equal(/the default PAT expires at/.test(r.out), warns, r.out);
-        if (warns) {
-          assert.match(
-            r.out,
-            /the default PAT expires at \d{4}-\d\d-\d\d \d\d:\d\d UTC;/,
-          );
-        }
-      });
-    }
+  it("does not require a configured PAT item or read a PAT", async (t) => {
+    const ctx = await setup(t);
+    const configFile = path.join(
+      ctx.env.XDG_CONFIG_HOME,
+      "gh-auth/config.json",
+    );
+    const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+    config.onePassword.defaultPatItem = "";
+    fs.writeFileSync(configFile, JSON.stringify(config));
+    const r = await unlock(ctx);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
+    const { org, pat } = await handedOver(ctx);
+    assert.equal(org.kind, "token");
+    assert.equal(pat.kind, "stopped");
+    assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
   });
 
   describe("the lifetime cap check", () => {
@@ -527,8 +528,8 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
         // The cap check fails right after the restart, possibly before the new
         // agent listens; once it does, it is up and empty.
         await waitForAgent(ctx);
-        const { org, def } = await handedOver(ctx);
-        assert.deepEqual([org.kind, def.kind], ["closed", "closed"]);
+        const { org, pat } = await handedOver(ctx);
+        assert.deepEqual([org.kind, pat.kind], ["closed", "stopped"]);
       });
     }
   });
@@ -539,9 +540,9 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
     const ctx = await setup(t, { accessMs: 461 * MIN });
     const stalePid = await startAgentDirectly(ctx);
     const past = "2000-01-01T00:00:00.000Z";
-    const loaded = await loadTokens(
+    const loaded = await loadToken(
+      "org",
       { token: "stale", expiresAt: past },
-      held("stale"),
       ctx.sock,
     );
     assert.deepEqual(loaded, { ok: true });
@@ -557,10 +558,9 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
     it("with an agent already holding the token prints the marker line and exits 0", async (t) => {
       const ctx = await setup(t, { accessMs: 459 * MIN });
       await startAgentDirectly(ctx);
-      assert.deepEqual(
-        await loadTokens(held(ACCESS_OLD), held(PAT), ctx.sock),
-        { ok: true },
-      );
+      assert.deepEqual(await loadToken("org", held(ACCESS_OLD), ctx.sock), {
+        ok: true,
+      });
       writeMarker(MARKER_EVENT, "gh-auth-login-org", ctx.marker);
       const r = await unlock(ctx);
       assert.equal(r.status, 0, r.out);
@@ -753,12 +753,13 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
       assert.doesNotMatch(r.out, /Windows/);
     });
 
-    it("an unreadable PAT item exits 10 before the refresh token is spent", async (t) => {
+    it("an unreadable PAT item does not prevent an org refresh", async (t) => {
       const ctx = await setup(t, { accessMs: 459 * MIN });
       fs.rmSync(path.join(ctx.items, "patItem.json"));
       const r = await unlock(ctx);
-      assert.equal(r.status, 10, r.out);
-      assert.equal(ctx.gh.hits(), 0);
+      assert.equal(r.status, 0, r.out);
+      assert.equal(ctx.gh.hits(), 1);
+      assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
       assert.ok(!fs.existsSync(ctx.marker));
     });
   });

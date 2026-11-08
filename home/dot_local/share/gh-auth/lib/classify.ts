@@ -139,7 +139,19 @@ export function classifyApi(args: readonly string[]): Access {
   const { flags, path } = apiFlags(args);
   if (path === null) return "write";
   const graphql = path.replace(/^\/+/, "") === "graphql";
+  const methods = flags.filter((f) => f.name === "--method");
+  const get =
+    !graphql &&
+    methods.length > 0 &&
+    methods.every((f) => f.value?.toUpperCase() === "GET");
   for (const f of flags) {
+    if (f.name === "--field") {
+      const value = f.value ?? "";
+      const eq = value.indexOf("=");
+      if (eq >= 0 && value.slice(eq + 1).startsWith("@")) return "write";
+    }
+    if (get && (f.name === "--method" || GRAPHQL_BODY_FLAGS.has(f.name)))
+      continue;
     if (API_READ_FLAGS.has(f.name)) continue;
     if (f.name === "--header" && isAcceptHeader(f.value)) continue;
     if (graphql && GRAPHQL_BODY_FLAGS.has(f.name)) {

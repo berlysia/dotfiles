@@ -1,14 +1,14 @@
 import { spawn } from "node:child_process";
-import { getToken } from "./lib/agent-client.ts";
+import { getToken, type AgentReply } from "./lib/agent-client.ts";
 import { formatIsoLocal } from "./lib/local-time.ts";
 import { markerLine, readMarker } from "./lib/pending-marker.ts";
 
-// One line for gh_auth_unlock.sh: "ghtkn=<state> org=<state>"; with --human,
-// the three lines of `ghk status`. Both agents
+// One line for gh_auth_unlock.sh: "ghtkn=<state> org=<state> pat=<state>";
+// with --human, the four lines of `ghk status`. All three agents
 // are asked at once and each answer is capped at 0.5 s, so a shell start
 // never waits on a stuck agent.
 //   ghtkn: unlocked | locked | stopped | unknown
-//   org:   token | closed | stopped | no-answer
+//   org/pat: token | closed | stopped | no-answer
 
 function ghtknState(): Promise<string> {
   return new Promise((resolve) => {
@@ -48,23 +48,28 @@ function ghtknState(): Promise<string> {
   });
 }
 
-const [ghtkn, org] = await Promise.all([ghtknState(), getToken("org")]);
+const [ghtkn, org, pat] = await Promise.all([
+  ghtknState(),
+  getToken("org"),
+  getToken("pat"),
+]);
 
 if (process.argv.includes("--human")) {
-  // `ghk status`: three lines, never a token value. Always exits 0; the state
+  // `ghk status`: four lines, never a token value. Always exits 0; the state
   // is in the text.
-  const orgLine =
-    org.kind === "token"
-      ? `open (token valid until ${formatIsoLocal(org.expiresAt)})`
-      : org.kind;
+  const agentLabel = (reply: AgentReply) =>
+    reply.kind === "token"
+      ? `open (token valid until ${formatIsoLocal(reply.expiresAt)})`
+      : reply.kind;
   const marker = readMarker();
   process.stdout.write(`mine (ghtkn): ${ghtkn}\n`);
-  process.stdout.write(`org: ${orgLine}\n`);
+  process.stdout.write(`org: ${agentLabel(org)}\n`);
+  process.stdout.write(`pat: ${agentLabel(pat)}\n`);
   process.stdout.write(
     marker
       ? `refresh-pending: ${markerLine(marker)}\n`
       : "refresh-pending: none\n",
   );
 } else {
-  process.stdout.write(`ghtkn=${ghtkn} org=${org.kind}\n`);
+  process.stdout.write(`ghtkn=${ghtkn} org=${org.kind} pat=${pat.kind}\n`);
 }

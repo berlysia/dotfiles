@@ -22,7 +22,7 @@ const ROOT = join(import.meta.dirname, "..");
 const SOURCE_DIR = join(ROOT, "home/dot_local/share/gh-auth");
 const SOURCE_WRAPPER = join(SOURCE_DIR, "bin/executable_gh");
 const TOKEN_ORG = "gho_test_only_org_token";
-const TOKEN_DEFAULT = "ghp_test_only_default_token";
+const TOKEN_PAT = "ghp_test_only_pat_token";
 const TOKEN_GHTKN = "ghu_test_only_app_token";
 const TOKEN_EXPLICIT = "ghp_test_only_explicit_token";
 const FUTURE = "2099-01-01T00:00:00.000Z";
@@ -108,7 +108,7 @@ async function setup() {
 printf '%s\\n' "$*" >> "$FAKE_GH_LOG"
 kind=none
 if [ "\${GH_TOKEN-}" = '${TOKEN_ORG}' ]; then kind=org; fi
-if [ "\${GH_TOKEN-}" = '${TOKEN_DEFAULT}' ]; then kind=default; fi
+if [ "\${GH_TOKEN-}" = '${TOKEN_PAT}' ]; then kind=pat; fi
 if [ "\${GH_TOKEN-}" = '${TOKEN_GHTKN}' ]; then kind=ghtkn; fi
 if [ "\${GH_TOKEN-}" = '${TOKEN_EXPLICIT}' ]; then kind=explicit; fi
 if [ -n "\${GH_TOKEN-}" ] && [ "$kind" = none ]; then kind=unknown; fi
@@ -149,32 +149,55 @@ esac
   writeFileSync(env.GHTKN_LOG, "");
 
   const requests = [];
-  let agentMode = "token";
-  const socketPath = join(socketDir, "agent.sock");
-  const server = net.createServer((socket) => {
-    let buffer = "";
-    socket.on("error", () => {});
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
-      const index = buffer.indexOf("\n");
-      if (index < 0) return;
-      const request = JSON.parse(buffer.slice(0, index));
-      requests.push(request);
-      if (agentMode === "closed") {
-        socket.end('{"closed":true}\n');
-        return;
-      }
-      if (agentMode === "silent") return;
-      const token = request.kind === "org" ? TOKEN_ORG : TOKEN_DEFAULT;
-      socket.end(`${JSON.stringify({ ok: true, token, expiresAt: FUTURE })}\n`);
+  async function fakeAgent(kind) {
+    let mode = "token";
+    const socketPath = join(
+      socketDir,
+      kind === "org" ? "agent.sock" : "pat.sock",
+    );
+    const server = net.createServer((socket) => {
+      let buffer = "";
+      socket.on("error", () => {});
+      socket.on("data", (chunk) => {
+        buffer += chunk.toString("utf8");
+        const index = buffer.indexOf("\n");
+        if (index < 0) return;
+        const request = JSON.parse(buffer.slice(0, index));
+        requests.push(request);
+        assert.equal(request.kind, kind);
+        if (mode === "closed") return socket.end('{"closed":true}\n');
+        if (mode === "silent") return;
+        const token = kind === "org" ? TOKEN_ORG : TOKEN_PAT;
+        socket.end(
+          `${JSON.stringify({ ok: true, token, expiresAt: FUTURE })}\n`,
+        );
+      });
     });
-  });
-  const startAgent = () =>
-    new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(socketPath, resolve);
-    });
-  await startAgent();
+    const start = () =>
+      new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(socketPath, resolve);
+      });
+    await start();
+    return {
+      socketPath,
+      get mode() {
+        return mode;
+      },
+      set mode(value) {
+        mode = value;
+      },
+      async close() {
+        if (server.listening)
+          await new Promise((resolve) => server.close(resolve));
+      },
+      async restart() {
+        if (!server.listening) await start();
+      },
+    };
+  }
+  const orgAgent = await fakeAgent("org");
+  const patAgent = await fakeAgent("pat");
 
   const selfRepo = createRepo(root, "git@github.com:berlysia/dotfiles.git");
   const companyRepo = createRepo(root, "https://github.com/dwango/private.git");
@@ -187,7 +210,8 @@ esac
     configFile: join(configHome, "gh-auth/config.json"),
     runDir,
     stateHome,
-    socketPath,
+    socketPath: orgAgent.socketPath,
+    patAgent,
     logs,
     env,
     requests,
@@ -195,22 +219,16 @@ esac
     companyRepo,
     foreignRepo,
     get agentMode() {
-      return agentMode;
+      return orgAgent.mode;
     },
     set agentMode(value) {
-      agentMode = value;
+      orgAgent.mode = value;
     },
-    close: async () => {
-      if (!server.listening) return;
-      await new Promise((resolve) => server.close(() => resolve(undefined)));
-    },
-    restart: async () => {
-      if (!server.listening) await startAgent();
-    },
+    close: () => orgAgent.close(),
+    restart: () => orgAgent.restart(),
     dispose: async () => {
-      if (server.listening) {
-        await new Promise((resolve) => server.close(() => resolve(undefined)));
-      }
+      await orgAgent.close();
+      await patAgent.close();
       rmSync(root, { recursive: true, force: true });
     },
   };
@@ -323,7 +341,7 @@ function runChild(command, args, env, cwd, answer) {
 }
 
 function assertNoTokenLeaks(result) {
-  for (const token of [TOKEN_ORG, TOKEN_DEFAULT, TOKEN_GHTKN, TOKEN_EXPLICIT]) {
+  for (const token of [TOKEN_ORG, TOKEN_PAT, TOKEN_GHTKN, TOKEN_EXPLICIT]) {
     assert.equal(result.stdout.includes(token), false);
     assert.equal(result.ghCalls.join(" ").includes(token), false);
   }
@@ -372,6 +390,15 @@ describe("gh-auth wrapper process", () => {
     assert.equal(unapprovedUnknown.status, 112);
     assert.match(unapprovedUnknown.stderr, /gh-auth: approval-required/);
     assert.equal(unapprovedUnknown.ghCalls.length, 0);
+
+    for (const args of [
+      ["api", "-X", "GET", "graphql", "-f", "query=mutation{x}"],
+      ["api", "-X", "GET", "user", "-F", "k=@~/.ssh/id_ed25519"],
+    ]) {
+      const result = await invoke(args);
+      assert.equal(result.status, 112);
+      assert.equal(result.ghCalls.length, 0);
+    }
 
     writeFileSync(ctx.configFile, "{broken json");
     const badConfig = await invoke(["api", "user"]);
@@ -464,7 +491,7 @@ describe("gh-auth wrapper process", () => {
     assert.equal(explicit.ghtknCalls.length, 0);
   });
 
-  it("uses the one-time value, the narrowest owner token, and the default PAT", async () => {
+  it("uses the one-time value, the narrowest owner token, and the PAT", async () => {
     const org = await invoke(["pr", "merge", "1", "-R", "dwango/private"], {
       cwd: ctx.companyRepo,
       env: { GH_AUTH_CALLER: "delivery-policy-merge" },
@@ -498,17 +525,15 @@ describe("gh-auth wrapper process", () => {
     const companyApiUser = await invoke(["api", "user"], {
       cwd: ctx.companyRepo,
     });
-    assertGhRan(companyApiUser, "default");
-    assert.deepEqual(companyApiUser.agentRequests, [
-      { op: "get", kind: "default" },
-    ]);
+    assertGhRan(companyApiUser, "ghtkn");
+    assert.deepEqual(companyApiUser.ghtknCalls, ["get"]);
 
     const splitSelfTarget = await invoke(["pr", "list", "-R", "dwango/x"], {
       cwd: ctx.selfRepo,
     });
-    assertGhRan(splitSelfTarget, "default");
+    assertGhRan(splitSelfTarget, "pat");
     assert.deepEqual(splitSelfTarget.agentRequests, [
-      { op: "get", kind: "default" },
+      { op: "get", kind: "pat" },
     ]);
 
     const otherOwnerRead = await invoke([
@@ -516,14 +541,12 @@ describe("gh-auth wrapper process", () => {
       "view",
       "https://github.com/w3c/y/pull/1",
     ]);
-    assertGhRan(otherOwnerRead, "default");
-    assert.deepEqual(otherOwnerRead.agentRequests, [
-      { op: "get", kind: "default" },
-    ]);
+    assertGhRan(otherOwnerRead, "ghtkn");
+    assert.deepEqual(otherOwnerRead.ghtknCalls, ["get"]);
 
     const otherRead = await invoke(["api", "user"]);
-    assertGhRan(otherRead, "default");
-    assert.deepEqual(otherRead.agentRequests, [{ op: "get", kind: "default" }]);
+    assertGhRan(otherRead, "ghtkn");
+    assert.deepEqual(otherRead.ghtknCalls, ["get"]);
 
     const orgValue = issueApproval({ XDG_RUNTIME_DIR: ctx.runDir }, new Date());
     assert.ok(orgValue);
@@ -561,9 +584,9 @@ describe("gh-auth wrapper process", () => {
       ["api", "graphql", "-F", "query=@mutation.graphql"],
       { env: { GH_APPROVED: undeterminedValue } },
     );
-    assertGhRan(undeterminedWrite, "default");
+    assertGhRan(undeterminedWrite, "pat");
     assert.deepEqual(undeterminedWrite.agentRequests, [
-      { op: "get", kind: "default" },
+      { op: "get", kind: "pat" },
     ]);
 
     const explicit = await invoke(["api", "user"], {
@@ -681,6 +704,73 @@ describe("gh-auth wrapper process", () => {
     await ctx.restart();
   });
 
+  it("uses only the pat socket for unapproved other writes and gives mine recovery", async () => {
+    const args = ["issue", "create", "-R", "cli/cli", "-t", "x"];
+    try {
+      ctx.patAgent.mode = "closed";
+      const closed = await invoke(args);
+      assert.equal(closed.status, 111);
+      assert.match(
+        closed.stderr,
+        /^gh-auth: the pat agent is locked; run ghk unlock mine /m,
+      );
+      assert.equal(closed.ghCalls.length, 0);
+      assert.deepEqual(closed.agentRequests, [{ op: "get", kind: "pat" }]);
+      ctx.patAgent.mode = "token";
+      assertGhRan(await invoke(args), "pat");
+      await ctx.patAgent.close();
+      rmSync(ctx.patAgent.socketPath, { force: true });
+      const stopped = await invoke(args);
+      assert.equal(stopped.status, 111);
+      assert.match(
+        stopped.stderr,
+        /systemctl --user start gh-pat-agent\.service, then ghk unlock mine/,
+      );
+      assert.equal(stopped.ghCalls.length, 0);
+      await ctx.patAgent.restart();
+      ctx.patAgent.mode = "silent";
+      const silent = await invoke(args);
+      assert.equal(silent.status, 111);
+      assert.match(
+        silent.stderr,
+        /systemctl --user restart gh-pat-agent\.service, then ghk unlock mine/,
+      );
+      assert.equal(silent.ghCalls.length, 0);
+    } finally {
+      ctx.patAgent.mode = "token";
+      await ctx.patAgent.restart();
+    }
+  });
+
+  it("does not fall back when the selected provider is closed", async () => {
+    const locked = await invoke(["api", "user"], {
+      env: { FAKE_GHTKN_MODE: "locked" },
+    });
+    assert.equal(locked.status, 111);
+    assert.match(locked.stderr, /ghk unlock mine/);
+    assert.equal(locked.ghCalls.length, 0);
+    assert.equal(locked.agentRequests.length, 0);
+
+    ctx.agentMode = "closed";
+    try {
+      const api = await invoke(["api", "user"], { cwd: ctx.companyRepo });
+      assertGhRan(api, "ghtkn");
+      const split = await invoke(["repo", "view", "cli/cli"], {
+        cwd: ctx.selfRepo,
+      });
+      assertGhRan(split, "ghtkn");
+      const company = await invoke(["pr", "view", "1"], {
+        cwd: ctx.companyRepo,
+      });
+      assert.equal(company.status, 111);
+      assert.match(company.stderr, /ghk unlock org/);
+      assert.equal(company.ghCalls.length, 0);
+      assert.equal(company.ghtknCalls.length, 0);
+    } finally {
+      ctx.agentMode = "token";
+    }
+  });
+
   it("human company and self paths that need no y/N work through a terminal", async (t) => {
     if (!HAS_SCRIPT) {
       t.skip("no script utility to provide the /dev/tty required by isHuman");
@@ -725,9 +815,9 @@ describe("gh-auth wrapper process", () => {
       "view",
       "https://github.com/w3c/y/pull/1",
     ]);
-    assertGhRan(result, "default");
+    assertGhRan(result, "ghtkn");
     assert.match(result.stderr, /^gh-auth: the org token .*test refresh/);
-    assert.equal(result.agentRequests[0]?.kind, "default");
+    assert.deepEqual(result.ghtknCalls, ["get"]);
   });
 
   it(

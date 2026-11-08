@@ -12,6 +12,7 @@ import {
   OnePassword,
   opExeRuns,
 } from "./lib/onepassword.ts";
+import { loadPat } from "./lib/pat-load.ts";
 import { ptyUnlock } from "./lib/pty-unlock.ts";
 import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
 import { checkRuntimeCap } from "./lib/runtime-cap.ts";
@@ -75,118 +76,146 @@ function commandPath(name: string): string | null {
   return r.status === 0 && found !== "" ? found : null;
 }
 
-// The agent locks again when its unit's RuntimeMaxSec ends; say when.
-function unlocked(): never {
-  const config = readConfig();
-  if (config.ok) {
-    note(
-      `the ghtkn agent stays unlocked until it stops ${lifetimeNote(config.config.agentLifetimeMinutes, readStopTime(UNIT))}`,
-    );
-  }
-  process.exit(0);
-}
+async function main(): Promise<never> {
+  const manual = process.argv.slice(2).includes("--manual");
 
-function typeByHand(reason: string): never {
-  note(`${reason}; type the passphrase`);
-  const unlock = spawnSync("ghtkn", ["agent", "unlock", "--enable-refresh"], {
+  // 1. Only a human at a terminal. 2. No core dumps (the passphrase is in memory).
+  if (!isHuman())
+    fail(5, "refusing: only a human at a terminal unlocks the agent");
+  if (!coreLimitIsZero()) {
+    fail(8, `core dumps are not disabled; run it through ${CMD.unlockMine}`);
+  }
+
+  // 3. Config. 4. Skip the ghtkn unlock when already unlocked.
+  const parsed = readConfig();
+  if (!parsed.ok) fail(2, parsed.reason);
+  const config = parsed.config;
+  let op: OnePassword | undefined;
+  let signInAttempted = false;
+  let signedIn = false;
+
+  // The agent locks again when its unit's RuntimeMaxSec ends; say when.
+  async function unlocked(): Promise<never> {
+    note(
+      `the ghtkn agent stays unlocked until it stops ${lifetimeNote(config.agentLifetimeMinutes, readStopTime(UNIT))}`,
+    );
+    const pat = await loadPat(
+      {
+        readPat(vault, item) {
+          if (!signInAttempted) {
+            signInAttempted = true;
+            const choice = resolveOpCommand(process.env, opExeRuns);
+            if (!choice.ok)
+              return { ok: false, reason: "1Password could not be opened" };
+            process.stderr.write(`${opNotice(choice.value)}\n`);
+            op = new OnePassword(choice.value);
+            signedIn = op.ensureSignedIn().ok;
+          }
+          if (!signedIn || !op)
+            return { ok: false, reason: "1Password could not be opened" };
+          return op.readPat(vault, item);
+        },
+      },
+      config,
+    );
+    if (!pat.ok)
+      note(`the pat agent was not loaded (${pat.reason}); ${pat.next}`);
+    else if (pat.warning) note(pat.warning);
+    process.exit(0);
+  }
+
+  async function typeByHand(reason: string): Promise<never> {
+    note(`${reason}; type the passphrase`);
+    const unlock = spawnSync("ghtkn", ["agent", "unlock", "--enable-refresh"], {
+      stdio: "inherit",
+    });
+    if (unlock.status === 0) return unlocked();
+    process.exit(unlock.status ?? 1);
+  }
+
+  if (readAgentState() === "unlocked") return unlocked();
+
+  // 5. Restart, then read the cap the running unit really has.
+  const restart = spawnSync("systemctl", ["--user", "restart", UNIT], {
     stdio: "inherit",
   });
-  if (unlock.status === 0) unlocked();
-  process.exit(unlock.status ?? 1);
-}
-
-const manual = process.argv.slice(2).includes("--manual");
-
-// 1. Only a human at a terminal. 2. No core dumps (the passphrase is in memory).
-if (!isHuman())
-  fail(5, "refusing: only a human at a terminal unlocks the agent");
-if (!coreLimitIsZero()) {
-  fail(8, `core dumps are not disabled; run it through ${CMD.unlockMine}`);
-}
-
-// 3. Config. 4. Nothing to do when already unlocked.
-const config = readConfig();
-if (!config.ok) fail(2, config.reason);
-if (readAgentState() === "unlocked") unlocked();
-
-// 5. Restart, then read the cap the running unit really has.
-const restart = spawnSync("systemctl", ["--user", "restart", UNIT], {
-  stdio: "inherit",
-});
-if (restart.status !== 0) fail(4, `could not restart ${UNIT}`);
-const show = spawnSync(
-  "systemctl",
-  ["--user", "show", "-p", "RuntimeMaxUSec", "-p", "NeedDaemonReload", UNIT],
-  { encoding: "utf8" },
-);
-const cap = checkRuntimeCap(
-  show.stdout ?? "",
-  config.config.agentLifetimeMinutes,
-);
-if (!cap.ok) {
-  fail(
-    3,
-    `${cap.reason}; not unlocking. Recovery: remove drop-ins under ~/.config/systemd/user/${UNIT}.d/ and run 'systemctl --user revert ${UNIT}' then 'chezmoi apply'`,
+  if (restart.status !== 0) fail(4, `could not restart ${UNIT}`);
+  const show = spawnSync(
+    "systemctl",
+    ["--user", "show", "-p", "RuntimeMaxUSec", "-p", "NeedDaemonReload", UNIT],
+    { encoding: "utf8" },
   );
+  const cap = checkRuntimeCap(show.stdout ?? "", config.agentLifetimeMinutes);
+  if (!cap.ok) {
+    fail(
+      3,
+      `${cap.reason}; not unlocking. Recovery: remove drop-ins under ~/.config/systemd/user/${UNIT}.d/ and run 'systemctl --user revert ${UNIT}' then 'chezmoi apply'`,
+    );
+  }
+
+  // 6. The restarted agent must answer, locked, before 1Password is opened.
+  const deadline = Date.now() + 5_000;
+  while (readAgentState() !== "locked") {
+    if (Date.now() >= deadline)
+      fail(4, `${UNIT} did not answer after the restart`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+
+  // 7. Decide whether the passphrase comes from 1Password or from the keyboard.
+  const { vault, ghtknPassphraseItem } = config.onePassword;
+  if (manual) return typeByHand("--manual given");
+  if (vault === "" || ghtknPassphraseItem === "") {
+    return typeByHand(
+      "no 1Password item for the ghtkn passphrase is configured",
+    );
+  }
+  if (!keyFileExists()) {
+    note(
+      "first unlock: create a long random password in 1Password, set it as the onePassword.ghtknPassphraseItem item, and paste it at both prompts",
+    );
+    return typeByHand("ghtkn has no key file yet");
+  }
+  if (commandPath("script") === null)
+    return typeByHand("`script` (util-linux) is not installed");
+  const ghtknPath = commandPath("ghtkn");
+  if (ghtknPath === null) return typeByHand("ghtkn is not on PATH");
+
+  const opChoice = resolveOpCommand(process.env, opExeRuns);
+  if (!opChoice.ok) fail(2, opChoice.reason);
+  process.stderr.write(`${opNotice(opChoice.value)}\n`);
+  op = new OnePassword(opChoice.value);
+  const opHint =
+    op.command === "op"
+      ? "sign in to the Linux op in this terminal (op signin)"
+      : "approve the 1Password prompt on Windows (op.exe)";
+  signInAttempted = true;
+  signedIn = op.ensureSignedIn().ok;
+  // op's own reasons are not shown: its stderr is outside our control and this
+  // process is about to hold the passphrase.
+  if (!signedIn) return typeByHand(`1Password could not be opened (${opHint})`);
+  const secret = op.readPassphrase(vault, ghtknPassphraseItem);
+  if (!secret.ok) {
+    return typeByHand(
+      `the passphrase could not be read from 1Password (check the item and its password field; ${opHint})`,
+    );
+  }
+
+  // 8. Type it through the pseudo-terminal, once.
+  const result = await ptyUnlock({ ghtknPath, passphrase: secret.value });
+  if (result.kind === "unlocked") return unlocked();
+  if (result.kind === "cannot-start")
+    return typeByHand("could not type through a pseudo-terminal");
+
+  // A timeout right after writing can still have unlocked the agent.
+  if (readAgentState() === "unlocked") return unlocked();
+  const guidance = [
+    "fix the 1Password item to hold the current passphrase",
+    `or run '${CMD.unlockMineManual}' to type it`,
+    "check the agent with 'ghtkn info'",
+  ].join("; ");
+  if (result.kind === "timeout")
+    fail(7, `ghtkn did not finish in time; ${guidance}`);
+  fail(6, `ghtkn did not accept the passphrase from 1Password; ${guidance}`);
 }
 
-// 6. The restarted agent must answer, locked, before 1Password is opened.
-const deadline = Date.now() + 5_000;
-while (readAgentState() !== "locked") {
-  if (Date.now() >= deadline)
-    fail(4, `${UNIT} did not answer after the restart`);
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-}
-
-// 7. Decide whether the passphrase comes from 1Password or from the keyboard.
-const { vault, ghtknPassphraseItem } = config.config.onePassword;
-if (manual) typeByHand("--manual given");
-if (vault === "" || ghtknPassphraseItem === "") {
-  typeByHand("no 1Password item for the ghtkn passphrase is configured");
-}
-if (!keyFileExists()) {
-  note(
-    "first unlock: create a long random password in 1Password, set it as the onePassword.ghtknPassphraseItem item, and paste it at both prompts",
-  );
-  typeByHand("ghtkn has no key file yet");
-}
-if (commandPath("script") === null)
-  typeByHand("`script` (util-linux) is not installed");
-const ghtknPath = commandPath("ghtkn");
-if (ghtknPath === null) typeByHand("ghtkn is not on PATH");
-
-const opChoice = resolveOpCommand(process.env, opExeRuns);
-if (!opChoice.ok) fail(2, opChoice.reason);
-process.stderr.write(`${opNotice(opChoice.value)}\n`);
-const op = new OnePassword(opChoice.value);
-const opHint =
-  op.command === "op"
-    ? "sign in to the Linux op in this terminal (op signin)"
-    : "approve the 1Password prompt on Windows (op.exe)";
-const signedIn = op.ensureSignedIn();
-// op's own reasons are not shown: its stderr is outside our control and this
-// process is about to hold the passphrase.
-if (!signedIn.ok) typeByHand(`1Password could not be opened (${opHint})`);
-const secret = op.readPassphrase(vault, ghtknPassphraseItem);
-if (!secret.ok) {
-  typeByHand(
-    `the passphrase could not be read from 1Password (check the item and its password field; ${opHint})`,
-  );
-}
-
-// 8. Type it through the pseudo-terminal, once.
-const result = await ptyUnlock({ ghtknPath, passphrase: secret.value });
-if (result.kind === "unlocked") unlocked();
-if (result.kind === "cannot-start")
-  typeByHand("could not type through a pseudo-terminal");
-
-// A timeout right after writing can still have unlocked the agent.
-if (readAgentState() === "unlocked") unlocked();
-const guidance = [
-  "fix the 1Password item to hold the current passphrase",
-  `or run '${CMD.unlockMineManual}' to type it`,
-  "check the agent with 'ghtkn info'",
-].join("; ");
-if (result.kind === "timeout")
-  fail(7, `ghtkn did not finish in time; ${guidance}`);
-fail(6, `ghtkn did not accept the passphrase from 1Password; ${guidance}`);
+await main();
