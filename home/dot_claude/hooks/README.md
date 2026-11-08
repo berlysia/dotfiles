@@ -66,7 +66,7 @@ Document Workflow の gate を実装系の書き込み（Write / Edit / MultiEdi
 
 ### repeat-failure.ts
 
-同じ対象への呼び出しが 2 回続けて同じ形で失敗したら、3 回目の PreToolUse で、やり方を見直すよう文脈に入れる。呼び出しは止めない。同じ形とは、2 回とも実行に至らなかった（hook・権限・auto mode の拒否）か、2 回とも同じ終了コードで Bash が失敗したかである。PreToolUse・PostToolUse・PostToolUseFailure の 3 つを 1 つの定義で受ける。matcher は Bash|Edit|Write|MultiEdit|NotebookEdit である。Pre の記録に Post の結果が付かないまま 2 秒を過ぎた試行を、実行に至らなかったとみなす。対象は、Bash ならコマンド、ファイル系ならツールとパスの組で、どちらも sha256 で持つ。状態は `~/.claude/state/repeat-failure/` に置く。ファイルは session と subagent の組ごと、UTC の日付ごとに分け、追記だけを行う。判定には今日と前日のファイルの末尾 256 KiB ずつを使う。文に入れるのはツール名と終了コードだけで、パスやコマンドは入れない。入力の検証エラー（Edit の「String to replace not found」など）は hook のどのイベントも鳴らないので数えない。run-guard.sh を通さず、失敗しても何も出さず終了コード 0 で終わる。内部のエラーは同じ置き場の `errors.log` に残す。判定と状態は `lib/repeat-failure.ts`。決定は ADR-0073。
+同じ対象への呼び出しが 2 回続けて同じ形で失敗したら、3 回目の PreToolUse で、やり方を見直すよう文脈に入れる。呼び出しは止めない。同じ形とは、2 回とも実行に至らなかった（hook・権限・auto mode の拒否）か、2 回とも同じ終了コードで Bash が失敗したかである。PreToolUse・PostToolUse・PostToolUseFailure の 3 つを 1 つの定義で受ける。matcher は Bash|Edit|Write|MultiEdit|NotebookEdit である。Pre の記録に Post の結果が付かないまま 2 秒を過ぎた試行を、実行に至らなかったとみなす。対象は、Bash ならコマンド、ファイル系ならツールとパスの組で、どちらも sha256 で持つ。状態は `~/.claude/state/repeat-failure/` に置く。ファイルは session と subagent の組ごと、UTC の日付ごとに分け、追記だけを行う。判定には今日と前日のファイルの末尾 256 KiB ずつを使う。文に入れるのはツール名と終了コードだけで、パスやコマンドは入れない。入力の検証エラー（Edit の「String to replace not found」など）は hook のどのイベントも鳴らないので数えない。run-guard.sh を通さず、失敗しても何も出さず終了コード 0 で終わる。内部のエラーは同じ置き場の `errors.log` に残す。判定と状態は `lib/repeat-failure.ts`。
 
 ### commit-sign-failure-ask.ts
 
