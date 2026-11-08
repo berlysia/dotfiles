@@ -132,6 +132,40 @@ export function normalizeCurrent(
         throw new Error("invalid_data");
       add(id, row.usedPercent, reset(row.resetsAt), DURATIONS[id], row.limited);
     }
+  } else if (provider === "antigravity") {
+    if (typeof data.stale === "string")
+      return unavailable(now, "credential_stale");
+    if (!Array.isArray(data.groups)) throw new Error("invalid_data");
+    for (const group of data.groups) {
+      if (!isRecord(group) || !Array.isArray(group.buckets))
+        throw new Error("invalid_data");
+      for (const bucket of group.buckets) {
+        if (!isRecord(bucket)) throw new Error("invalid_data");
+        const id =
+          bucket.window === "5h"
+            ? "five_hour"
+            : bucket.window === "weekly"
+              ? "seven_day"
+              : null;
+        if (!id) continue;
+        const fraction = bucket.remainingFraction;
+        if (
+          typeof fraction !== "number" ||
+          !Number.isFinite(fraction) ||
+          fraction < 0 ||
+          fraction > 1
+        )
+          throw new Error("invalid_data");
+        const used = (1 - fraction) * 100;
+        const previous = windows.findIndex((w) => w.id === id);
+        const resetsAt = reset(bucket.resetTime);
+        if (previous < 0) add(id, used, resetsAt, DURATIONS[id]);
+        else if (used > (windows[previous]?.usedPercent ?? Infinity)) {
+          windows.splice(previous, 1);
+          add(id, used, resetsAt, DURATIONS[id]);
+        }
+      }
+    }
   } else {
     if (data.configured !== true) return unavailable(now, "not_configured");
     refused = data.status === 429;

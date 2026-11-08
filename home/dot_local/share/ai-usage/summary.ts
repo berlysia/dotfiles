@@ -54,6 +54,48 @@ function finish(
   return { fiveHour, weekly, exhausted: refused || full };
 }
 
+export function antigravityWindow(raw: unknown): UsageWindow | null {
+  if (
+    !isRecord(raw) ||
+    typeof raw.remainingFraction !== "number" ||
+    !Number.isFinite(raw.remainingFraction) ||
+    raw.remainingFraction < 0 ||
+    raw.remainingFraction > 1
+  )
+    return null;
+  return {
+    usedPercent: (1 - raw.remainingFraction) * 100,
+    resetsAt: isoFromString(raw.resetTime),
+  };
+}
+
+export function summarizeAntigravity(
+  data: Record<string, unknown>,
+): ProviderSummary {
+  if (!isRecord(data)) return finish(null, null);
+  let fiveHour: UsageWindow | null = null;
+  let weekly: UsageWindow | null = null;
+  for (const group of Array.isArray(data.groups) ? data.groups : []) {
+    if (!isRecord(group) || !Array.isArray(group.buckets)) continue;
+    for (const bucket of group.buckets) {
+      if (!isRecord(bucket)) continue;
+      const window = antigravityWindow(bucket);
+      if (!window) continue;
+      if (
+        bucket.window === "5h" &&
+        (!fiveHour || window.usedPercent > fiveHour.usedPercent)
+      )
+        fiveHour = window;
+      if (
+        bucket.window === "weekly" &&
+        (!weekly || window.usedPercent > weekly.usedPercent)
+      )
+        weekly = window;
+    }
+  }
+  return finish(fiveHour, weekly);
+}
+
 function claudeWindow(raw: unknown): UsageWindow | null {
   if (!isRecord(raw)) return null;
   const usedPercent = finitePercent(raw.utilization);

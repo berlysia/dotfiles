@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { formatHuman } from "../home/dot_local/share/ai-usage/human.ts";
+import { summarizeAntigravity } from "../home/dot_local/share/ai-usage/summary.ts";
 
 const main = new URL(
   "../home/dot_local/share/ai-usage/main.ts",
@@ -81,6 +82,170 @@ test("exhausted, windowless, unmetered and failed rows say so", () => {
     "Sarashina  reachable, no usage API",
     "Claude     failed: boom",
   ]);
+});
+
+function antigravity(data) {
+  return {
+    provider: "antigravity",
+    ok: true,
+    data,
+    summary: summarizeAntigravity(data),
+  };
+}
+
+test("Antigravity labels shared group quotas and the most-used Gemini model", () => {
+  const fiveHourReset = "2026-11-09T13:04:00.000Z";
+  const weeklyReset = "2026-11-16T13:04:00.000Z";
+  const out = formatHuman([
+    antigravity({
+      groups: [
+        {
+          displayName: "Claude and GPT models",
+          buckets: [
+            { window: "5h", remainingFraction: 0.25, resetTime: fiveHourReset },
+            {
+              window: "weekly",
+              remainingFraction: 0.9,
+              resetTime: weeklyReset,
+            },
+          ],
+        },
+      ],
+      models: [
+        {
+          displayName: "Gemini less used",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          remainingFraction: 0.6,
+          resetTime: fiveHourReset,
+        },
+        {
+          displayName: "Gemini most used",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          remainingFraction: 0.3,
+        },
+        {
+          displayName: "Anthropic model",
+          modelProvider: "MODEL_PROVIDER_ANTHROPIC",
+          remainingFraction: 0,
+        },
+      ],
+    }),
+  ]);
+  assert.equal(
+    out,
+    `Antigravity  Claude and GPT 5h 75% (${new Date(fiveHourReset).toLocaleString("sv-SE").slice(5, 16).replace("-", "/")})  week 10% (${new Date(weeklyReset).toLocaleString("sv-SE").slice(5, 16).replace("-", "/")})  Gemini 70%\n`,
+  );
+  const oneGemini = formatHuman([
+    antigravity({
+      groups: [
+        {
+          displayName: "Claude and GPT models",
+          buckets: [
+            { window: "5h", remainingFraction: 0.25 },
+            { window: "weekly", remainingFraction: 0.9 },
+          ],
+        },
+      ],
+      models: [
+        {
+          displayName: "Gemini Flash",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          remainingFraction: 0.6,
+        },
+      ],
+    }),
+  ]);
+  assert.match(oneGemini, /Claude and GPT 5h 75%  week 10%  Gemini 40%/);
+});
+
+test("Antigravity shows each group's shared usage and exhausted status", () => {
+  const out = formatHuman([
+    antigravity({
+      groups: [
+        {
+          displayName: "Claude and GPT models",
+          buckets: [{ window: "5h", remainingFraction: 0.8 }],
+        },
+        {
+          displayName: "Other models",
+          buckets: [{ window: "5h", remainingFraction: 0.1 }],
+        },
+      ],
+      models: [],
+    }),
+    antigravity({
+      groups: [{ buckets: [{ window: "5h", remainingFraction: 0 }] }],
+      models: [],
+    }),
+  ]);
+  assert.match(out, /Claude and GPT 5h 20%  Other 5h 90%/);
+  assert.match(out, /Antigravity {2}5h 100%  exhausted/);
+});
+
+test("Antigravity skips invalid values and reset times without throwing", () => {
+  const out = formatHuman([
+    antigravity({
+      groups: [
+        {
+          displayName: "Claude and GPT models",
+          buckets: [
+            { window: "5h", remainingFraction: "x" },
+            { window: "weekly", remainingFraction: 0.9, resetTime: "bad" },
+          ],
+        },
+      ],
+      models: [
+        {
+          displayName: "Gemini valid",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          remainingFraction: 0.3,
+          resetTime: "bad",
+        },
+        {
+          displayName: "Gemini invalid",
+          modelProvider: "MODEL_PROVIDER_GOOGLE",
+          remainingFraction: "x",
+        },
+        {
+          displayName: "Anthropic",
+          modelProvider: "MODEL_PROVIDER_ANTHROPIC",
+          remainingFraction: 0,
+        },
+      ],
+    }),
+  ]);
+  assert.match(out, /Claude and GPT week 10%  Gemini 70%\n/);
+  assert.doesNotMatch(out, /5h|bad|Anthropic/);
+  assert.equal(
+    formatHuman([
+      antigravity({
+        groups: [
+          {
+            displayName: "Claude and GPT models",
+            buckets: [{ window: "5h", remainingFraction: 0.25 }],
+          },
+        ],
+        models: null,
+        modelsError: "Antigravity models failed (HTTP 401)",
+      }),
+    ]),
+    "Antigravity  Claude and GPT 5h 75%  Gemini unavailable\n",
+  );
+  assert.equal(
+    formatHuman([antigravity({ groups: [], models: [] })]),
+    "Antigravity  no usage data\n",
+  );
+  assert.doesNotThrow(() =>
+    formatHuman([
+      antigravity({
+        groups: [null, { buckets: {} }],
+        models: [
+          null,
+          { modelProvider: "MODEL_PROVIDER_GOOGLE", remainingFraction: "x" },
+        ],
+      }),
+    ]),
+  );
 });
 
 function runCli(args) {

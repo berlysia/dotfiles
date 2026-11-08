@@ -6,6 +6,7 @@ import {
   summarizeCodex,
   summarizeCursor,
   summarizeSarashina,
+  summarizeAntigravity,
 } from "../home/dot_local/share/ai-usage/summary.ts";
 
 const main = new URL(
@@ -133,6 +134,67 @@ test("window length constants are exported for delegation route", async () => {
   const mod = await import("../home/dot_local/share/ai-usage/summary.ts");
   assert.equal(mod.FIVE_HOUR_MINS, 300);
   assert.equal(mod.WEEK_MINS, 10_080);
+});
+
+test("antigravity: shared quota buckets map to five-hour and weekly summary", () => {
+  const fiveHourReset = "2026-11-09T13:04:00.000Z";
+  const weeklyReset = "2026-11-16T13:04:00.000Z";
+  const summary = summarizeAntigravity({
+    groups: [
+      {
+        buckets: [
+          { window: "5h", remainingFraction: 0.25, resetTime: fiveHourReset },
+          { window: "weekly", remainingFraction: 0.9, resetTime: weeklyReset },
+        ],
+      },
+    ],
+  });
+  assert.equal(summary.fiveHour.usedPercent, 75);
+  assert.equal(summary.fiveHour.resetsAt, fiveHourReset);
+  assert.ok(Math.abs(summary.weekly.usedPercent - 10) < 1e-9);
+  assert.equal(summary.weekly.resetsAt, weeklyReset);
+  assert.equal(summary.exhausted, false);
+});
+
+test("antigravity: group maxima, exhausted and invalid values follow summary rules", () => {
+  const groups = [
+    { buckets: [{ window: "5h", remainingFraction: 0.8 }] },
+    { buckets: [{ window: "5h", remainingFraction: 0.1 }] },
+  ];
+  assert.equal(summarizeAntigravity({ groups }).fiveHour.usedPercent, 90);
+  assert.equal(
+    summarizeAntigravity({ groups: [...groups].reverse() }).fiveHour
+      .usedPercent,
+    90,
+  );
+  assert.equal(
+    summarizeAntigravity({
+      groups: [{ buckets: [{ window: "5h", remainingFraction: 0 }] }],
+    }).exhausted,
+    true,
+  );
+  assert.deepEqual(summarizeAntigravity({ groups: [] }), {
+    fiveHour: null,
+    weekly: null,
+    exhausted: false,
+  });
+  const invalidSummary = summarizeAntigravity({
+    groups: [
+      {
+        buckets: [
+          { window: "5h", remainingFraction: "x" },
+          { window: "weekly", remainingFraction: 0.9, resetTime: "bad" },
+          { window: "daily", remainingFraction: "x" },
+        ],
+      },
+    ],
+  });
+  assert.equal(invalidSummary.fiveHour, null);
+  assert.ok(Math.abs(invalidSummary.weekly.usedPercent - 10) < 1e-9);
+  assert.equal(invalidSummary.weekly.resetsAt, null);
+  assert.equal(invalidSummary.exhausted, false);
+  for (const payload of [null, {}, { groups: [null, { buckets: {} }] }])
+    assert.doesNotThrow(() => summarizeAntigravity(payload));
 });
 
 test("sarashina: each payload maps to its row (no windows ever)", () => {
