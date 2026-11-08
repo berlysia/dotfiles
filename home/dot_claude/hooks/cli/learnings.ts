@@ -50,6 +50,7 @@ import {
   abandonPendingApplies,
   applyChange,
   previewChange,
+  prepareVotingInput,
   reconcileLedger,
   submitVote as submitVoteRecord,
   type AppliedChange,
@@ -113,7 +114,6 @@ import {
   type LedgerRecord,
 } from "../lib/agent-learnings/core/votes.ts";
 import {
-  preprocessText,
   validateBody,
   validateTitle,
 } from "../lib/agent-learnings/core/entry-text.ts";
@@ -175,10 +175,13 @@ export function detectVotingIdentity(
   const agent = detectAgent(names);
   const codexSandbox = names.some((name) => name.startsWith("CODEX_SANDBOX"));
   const voteReader =
-    agent === "claude"
-      ? "claude"
-      : agent === "codex" && codexSandbox
-        ? "codex"
+    codexSandbox ||
+    (agent !== "claude" &&
+      agent !== "opencode" &&
+      env["CODEX_THREAD_ID"] !== undefined)
+      ? "codex"
+      : agent === "claude"
+        ? "claude"
         : null;
   return {
     sessionId:
@@ -545,7 +548,6 @@ function runShow(
 }
 
 const PROPOSAL_ID_PATTERN = /^P-[0-9a-f]{12}$/;
-const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,200}$/;
 const REVISION_FALLBACK = "0000000000000000";
 
 function voteRejectionHint(reason: string): string | null {
@@ -575,18 +577,6 @@ function voteRejection(reason: string): RunLearningsCliResult {
   const hint = voteRejectionHint(reason);
   return fail(
     hint === null ? `受け付けられなかった: ${reason}` : `${reason}: ${hint}`,
-  );
-}
-
-function sessionIdIsValid(
-  session: string | null | undefined,
-): session is string {
-  return (
-    session !== null &&
-    session !== undefined &&
-    SESSION_ID_PATTERN.test(session) &&
-    session !== "." &&
-    session !== ".."
   );
 }
 
@@ -633,7 +623,6 @@ function runVotingCommand(
           : "propose <L-id> --title=<見出し> --body=<本文> --fact=<事実>",
       ),
     );
-  const rawFact = values.fact;
 
   if (isHumanCaller(deps))
     return Promise.resolve(voteRejection("human-uses-retire"));
@@ -641,32 +630,31 @@ function runVotingCommand(
     return Promise.resolve(
       fail("worker session から vote・propose はできない"),
     );
-  const session = deps.sessionId;
   const reader = deps.voteReader;
-  if (!sessionIdIsValid(session) || (reader !== "claude" && reader !== "codex"))
+  if (reader !== "claude" && reader !== "codex")
     return Promise.resolve(voteRejection("no-session"));
 
   const store = defaultStoreDir(deps.home);
-  if (!storeExists(store)) return Promise.resolve(fail("store が未初期化"));
-  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   const extraRedact = loadRedactList(
     join(deps.home, ".claude/insight-distill-redact.txt"),
   );
-  const fact = preprocessText(rawFact, extraRedact);
-  if (fact.length > 200) return Promise.resolve(fail("fact length"));
-  const validFact = validateBody(fact, { allowUrl: false });
-  if (!validFact.ok) return Promise.resolve(fail(validFact.reason));
-
-  let title: string | undefined;
-  let body: string | undefined;
-  if (operation === "propose") {
-    title = preprocessText(values.title ?? "", extraRedact);
-    body = preprocessText(values.body ?? "", extraRedact);
-    const validTitle = validateTitle(title, { allowUrl: false });
-    if (!validTitle.ok) return Promise.resolve(fail(validTitle.reason));
-    const validBody = validateBody(body, { allowUrl: false });
-    if (!validBody.ok) return Promise.resolve(fail(validBody.reason));
-  }
+  const prepared = prepareVotingInput(
+    {
+      operation,
+      target,
+      session: deps.sessionId,
+      fact: values.fact,
+      title: values.title,
+      body: values.body,
+    },
+    extraRedact,
+  );
+  if (!prepared.ok && prepared.reason === "no-session")
+    return Promise.resolve(voteRejection(prepared.reason));
+  if (!storeExists(store)) return Promise.resolve(fail("store が未初期化"));
+  if (!prepared.ok) return Promise.resolve(fail(prepared.reason));
+  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  const { fact, title, body, session } = prepared.value;
 
   return withReconciledStoreLock(
     store,
@@ -773,9 +761,42 @@ function runVotingCommand(
     },
   ).then((locked) => {
     if (locked.ok) return locked.value;
-    return locked.reason === "timeout"
-      ? fail("store の lock を取れなかった", 2)
-      : voteRejection("read-failed");
+    if (locked.reason === "timeout")
+      return fail("store の lock を取れなかった", 2);
+    if (reader !== "codex") return voteRejection("read-failed");
+    const ledger = readLedger(store);
+    const common = readLearnings(store, COMMON_KEY);
+    const retired = readLearnings(store, "retired");
+    if (!ledger.ok || !common.ok || !retired.ok)
+      return voteRejection("read-failed");
+    const learningId = target.startsWith("P-")
+      ? ledger.records.find(
+          (r): r is Extract<LedgerRecord, { kind: "propose" }> =>
+            r.kind === "propose" && r.id === target,
+        )?.target
+      : target;
+    const entry = common.value.entries.find((r) => r.id === learningId);
+    if (!entry || retired.value.entries.some((r) => r.id === learningId))
+      return voteRejection("not-common");
+    const base = { repoKey, rev: revisionOf(entry), session, fact, reader };
+    const requestId = writeInboxRequest(
+      store,
+      prepared.value.operation === "vote"
+        ? { ...base, op: "vote", target: prepared.value.target }
+        : {
+            ...base,
+            op: "propose",
+            target: prepared.value.target,
+            title: prepared.value.title,
+            body: prepared.value.body,
+          },
+      deps.now,
+    );
+    return done(
+      0,
+      `${requestId}\n`,
+      "依頼として受け付けた。票として数えるかは取り込むときに決まる\n",
+    );
   });
 }
 
@@ -856,6 +877,7 @@ async function withReconciledStoreLock(
     (): RunLearningsCliResult => {
       applyInboxLocked(store, {
         today: todayOf(deps.now),
+        now: deps.now,
         runGit: deps.runGit,
         extraRedact,
       });

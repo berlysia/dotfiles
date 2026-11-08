@@ -13,6 +13,7 @@ import {
   abandonPendingApplies,
   applyChange as applyChangeImpl,
   previewChange,
+  prepareVotingInput,
   reconcileLedger,
   submitVote,
 } from "../../lib/agent-learnings/core/apply.ts";
@@ -36,6 +37,42 @@ const LATER = `${TODAY}T12:34:56.789Z`;
 const A = "L-000000000001" as const;
 const B = "L-000000000002" as const;
 const P1 = "P-000000000001" as const;
+
+describe("shared voting input preparation", () => {
+  const raw = {
+    operation: "vote" as const,
+    target: A,
+    session: "s1",
+    fact: "private\n event",
+  };
+  it("redacts and folds whitespace identically on repeated preparation", () => {
+    const result = prepareVotingInput(raw, [/private/g]);
+    ok(result.ok);
+    ok(!result.value.fact.includes("private"));
+    ok(result.value.fact.endsWith(" event"));
+    deepStrictEqual(prepareVotingInput(result.value, [/private/g]), result);
+    const folded = prepareVotingInput({ ...raw, fact: "first\n\tsecond" }, []);
+    ok(folded.ok);
+    strictEqual(folded.value.fact, "first second");
+  });
+  for (const change of [
+    { fact: "a".repeat(201) },
+    { fact: "https://example.com" },
+    { session: ".." },
+    { session: "a/b" },
+    { target: "R-000000000001" },
+    { operation: "propose" as const, target: P1, title: "title", body: "body" },
+    {
+      operation: "propose" as const,
+      title: "https://example.com",
+      body: "body",
+    },
+    { operation: "propose" as const, title: "title", body: "bad < body" },
+  ])
+    it(`rejects ${JSON.stringify(change)}`, () => {
+      strictEqual(prepareVotingInput({ ...raw, ...change }, []).ok, false);
+    });
+});
 const H1 = "A-000000000001" as const;
 const H2 = "A-000000000002" as const;
 const H3 = "A-000000000003" as const;

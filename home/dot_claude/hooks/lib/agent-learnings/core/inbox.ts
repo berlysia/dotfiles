@@ -15,6 +15,8 @@ import {
 import { join } from "node:path";
 import type { RunGit } from "../../run-git.ts";
 import { applyOps, type LearningOp } from "./ops.ts";
+import { prepareVotingInput, submitVote } from "./apply.ts";
+import type { LedgerRecord } from "./votes.ts";
 import { isValidRepoKey } from "../../repo-key.ts";
 import { withStoreLock } from "./lock.ts";
 import { parseTriggers } from "./triggers.ts";
@@ -35,7 +37,27 @@ export type InboxRequest =
       reader: string;
       on?: string[];
     }
-  | { op: "remove"; repoKey: string; id: string; reader: string };
+  | { op: "remove"; repoKey: string; id: string; reader: string }
+  | {
+      op: "vote";
+      repoKey: string | null;
+      target: `L-${string}` | `P-${string}`;
+      rev: string;
+      fact: string;
+      session: string;
+      reader: "codex";
+    }
+  | {
+      op: "propose";
+      repoKey: string | null;
+      target: `L-${string}`;
+      rev: string;
+      title: string;
+      body: string;
+      fact: string;
+      session: string;
+      reader: "codex";
+    };
 // 依頼ファイル: { schemaVersion: 1, requestId, requestedAt, ...InboxRequest }
 export type DrainResult = {
   applied: number;
@@ -49,6 +71,7 @@ export type DrainOptions = {
   today: string;
   runGit: RunGit;
   extraRedact: readonly RegExp[];
+  now?: Date;
 };
 
 export const INBOX_MAX_PER_DRAIN = 50;
@@ -89,7 +112,9 @@ export function writeInboxRequest(
           reader: request.reader,
           ...(request.on === undefined ? {} : { on: request.on }),
         }
-      : { ...base, id: request.id, reader: request.reader };
+      : request.op === "remove"
+        ? { ...base, id: request.id, reader: request.reader }
+        : { ...base, ...request };
   writeFileSyncAtomic(
     join(storePaths(store).inbox, `${now.getTime()}-${requestId}.json`),
     JSON.stringify(body),
@@ -168,16 +193,24 @@ function loadRequestFile(path: string): Loaded {
 type Validated =
   | {
       ok: true;
+      kind: "learning";
       requestId: string;
       reader: string;
       repoKey: string;
       op: LearningOp;
+    }
+  | {
+      ok: true;
+      kind: "voting";
+      requestId: string;
+      request: Extract<InboxRequest, { op: "vote" | "propose" }>;
     }
   | { ok: false; reason: string };
 
 function validateRequest(
   json: Record<string, unknown>,
   fileId: string,
+  extraRedact: readonly RegExp[],
 ): Validated {
   const evidenceFor = (requestId: string, reader: string): string =>
     `inbox ${requestId} from ${reader}`;
@@ -193,6 +226,57 @@ function validateRequest(
   if (reader !== "claude" && reader !== "codex")
     return { ok: false, reason: "invalid reader" };
   const op = json.op;
+  if (op === "vote" || op === "propose") {
+    if (reader !== "codex") return { ok: false, reason: "invalid reader" };
+    const repoKey = json.repoKey;
+    if (
+      repoKey !== null &&
+      (typeof repoKey !== "string" || !isValidRepoKey(repoKey))
+    )
+      return { ok: false, reason: "invalid repoKey" };
+    if (
+      typeof json.target !== "string" ||
+      typeof json.rev !== "string" ||
+      !/^[0-9a-f]{16}$/.test(json.rev) ||
+      typeof json.fact !== "string" ||
+      typeof json.session !== "string" ||
+      (op === "propose" &&
+        (typeof json.title !== "string" || typeof json.body !== "string"))
+    )
+      return { ok: false, reason: "invalid fields" };
+    const prepared = prepareVotingInput(
+      {
+        operation: op,
+        target: json.target,
+        session: json.session,
+        fact: json.fact,
+        ...(op === "propose"
+          ? { title: json.title as string, body: json.body as string }
+          : {}),
+      },
+      extraRedact,
+    );
+    if (!prepared.ok) return prepared;
+    const value = prepared.value;
+    const base = {
+      repoKey,
+      rev: json.rev,
+      fact: value.fact,
+      session: value.session,
+      reader: "codex" as const,
+    };
+    const request: Extract<InboxRequest, { op: "vote" | "propose" }> =
+      value.operation === "vote"
+        ? { ...base, op: "vote", target: value.target }
+        : {
+            ...base,
+            op: "propose",
+            target: value.target,
+            title: value.title,
+            body: value.body,
+          };
+    return { ok: true, kind: "voting", requestId, request };
+  }
   if (op !== "add" && op !== "remove")
     return { ok: false, reason: "invalid op" };
   const repoKey = json.repoKey;
@@ -216,6 +300,7 @@ function validateRequest(
     }
     return {
       ok: true,
+      kind: "learning",
       requestId,
       reader,
       repoKey,
@@ -232,6 +317,7 @@ function validateRequest(
     return { ok: false, reason: "invalid fields" };
   return {
     ok: true,
+    kind: "learning",
     requestId,
     reader,
     repoKey,
@@ -309,9 +395,58 @@ export function applyInboxLocked(
       result.unknownVersion += 1;
       continue;
     }
-    const request = validateRequest(loaded.json, fileId);
+    const request = validateRequest(loaded.json, fileId, opts.extraRedact);
     if (!request.ok) {
       reject(request.reason, fileId);
+      continue;
+    }
+    if (request.kind === "voting") {
+      const value = request.request;
+      const now = (opts.now ?? new Date()).toISOString();
+      const base = {
+        v: 1 as const,
+        repoKey: value.repoKey,
+        rev: value.rev,
+        session: value.session,
+        reader: value.reader,
+        fact: value.fact,
+        at: now,
+      };
+      const record: Extract<LedgerRecord, { kind: "vote" | "propose" }> =
+        value.op === "vote"
+          ? { ...base, kind: "vote", target: value.target }
+          : {
+              ...base,
+              target: value.target,
+              title: value.title,
+              body: value.body,
+              kind: "propose",
+              id: `P-${randomBytes(6).toString("hex")}`,
+            };
+      const submitted = submitVote({ store, record, now });
+      if (!submitted.ok) {
+        const reason = submitted.reason;
+        if (
+          reason === "read-failed" ||
+          reason === "ledger-inconsistent" ||
+          (reason.startsWith("cannot write ledger:") &&
+            reason !== "cannot write ledger: EISDIR" &&
+            reason !== "cannot write ledger: ENOTDIR") ||
+          reason === "short ledger write" ||
+          reason === "cannot read ledger end"
+        )
+          continue;
+        reject(reason, request.requestId);
+        continue;
+      }
+      unlinkSync(path);
+      result.applied++;
+      evidenceLines.push(
+        record.kind === "vote"
+          ? `vote ${record.target}`
+          : `propose ${record.id} ${record.target}`,
+        `  fact (${record.session}): ${record.fact}`,
+      );
       continue;
     }
     const file = readLearnings(store, request.repoKey);
@@ -345,7 +480,7 @@ export function applyInboxLocked(
     result.applied += 1;
     evidenceLines.push(...applied.value.evidence);
   }
-  result.remaining = names.length - index;
+  result.remaining = listRequestNames(paths.inbox).length;
 
   if (result.applied > 0) {
     commitStore(

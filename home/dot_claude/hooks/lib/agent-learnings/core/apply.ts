@@ -15,8 +15,89 @@ import {
   pendingApplies,
   ledgerStatus,
 } from "./voting.ts";
-import { normalizeHeading } from "./entry-text.ts";
+import {
+  normalizeHeading,
+  preprocessText,
+  validateBody,
+  validateTitle,
+} from "./entry-text.ts";
 import { MAX_ENTRIES } from "./ops.ts";
+
+type VotingText =
+  | {
+      operation: "vote";
+      target: `L-${string}` | `P-${string}`;
+      session: string;
+      fact: string;
+      title?: undefined;
+      body?: undefined;
+    }
+  | {
+      operation: "propose";
+      target: `L-${string}`;
+      session: string;
+      fact: string;
+      title: string;
+      body: string;
+    };
+
+export function prepareVotingInput(
+  input: {
+    operation: "vote" | "propose";
+    target: string;
+    session: string | null | undefined;
+    fact: string;
+    title?: string | undefined;
+    body?: string | undefined;
+  },
+  extraRedact: readonly RegExp[],
+): { ok: true; value: VotingText } | { ok: false; reason: string } {
+  const { session, operation, target } = input;
+  if (
+    !session ||
+    !/^[A-Za-z0-9_.:-]{1,200}$/.test(session) ||
+    session === "." ||
+    session === ".."
+  )
+    return { ok: false, reason: "no-session" };
+  if (
+    !(operation === "vote" ? /^[LP]-[0-9a-f]{12}$/ : /^L-[0-9a-f]{12}$/).test(
+      target,
+    )
+  )
+    return { ok: false, reason: "invalid target" };
+  const fact = preprocessText(input.fact, extraRedact);
+  if (fact.length > 200) return { ok: false, reason: "fact length" };
+  const validFact = validateBody(fact, { allowUrl: false });
+  if (!validFact.ok) return validFact;
+  if (operation === "vote")
+    return {
+      ok: true,
+      value: {
+        operation,
+        target: target as `L-${string}` | `P-${string}`,
+        session,
+        fact,
+      },
+    };
+  const title = preprocessText(input.title ?? "", extraRedact);
+  const body = preprocessText(input.body ?? "", extraRedact);
+  const validTitle = validateTitle(title, { allowUrl: false });
+  if (!validTitle.ok) return validTitle;
+  const validBody = validateBody(body, { allowUrl: false });
+  if (!validBody.ok) return validBody;
+  return {
+    ok: true,
+    value: {
+      operation,
+      target: target as `L-${string}`,
+      session,
+      fact,
+      title,
+      body,
+    },
+  };
+}
 
 export type ApplyAction = "retire" | "replace" | "restore";
 export type ApplyReason =
