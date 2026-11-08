@@ -129,7 +129,8 @@ function failure(result: GhRunResult, creating: boolean): GhResult<never> {
   const error: FeedbackError =
     result.spawnError === "ENOENT"
       ? "gh-missing"
-      : result.code === 4 || /authentication|gh auth login/i.test(result.stderr)
+      : result.code === 4 ||
+          /authentication|gh auth login|^gh-auth:/im.test(result.stderr)
         ? "auth"
         : result.timedOut ||
             /could not resolve|connection|timeout|TLS/i.test(result.stderr)

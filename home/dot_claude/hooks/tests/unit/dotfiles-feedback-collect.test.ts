@@ -125,7 +125,11 @@ it("list: unreachable gh still shows the local section and the reason", () =>
     strictEqual(view.open, null);
     const text = formatList(view);
     ok(text.includes(id(1)) && text.includes("未送"));
-    ok(text.includes("GitHub に届かない（gh auth login を実行する）"));
+    ok(
+      text.includes(
+        "GitHub に届かない（gh auth login、または Claude Code の外で gh-auth のロック解除・承認を行う）",
+      ),
+    );
   }));
 it("list: failed local items show the reason and days left", () =>
   fixture(async ({ root, deps }) => {

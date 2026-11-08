@@ -4,10 +4,15 @@ import { openGh, ghEnvironment } from "../../lib/dotfiles-feedback/gh.ts";
 import {
   FEEDBACK_REPO,
   FEEDBACK_LABELS,
+  ERROR_HINTS,
 } from "../../lib/dotfiles-feedback/constants.ts";
 import { fakeGh } from "../support/dotfiles-feedback-fake-gh.ts";
 const id = "20261029T100000Z-0123456789ab";
 const now = new Date("2026-10-29T10:00:00Z");
+it("gh: auth status hint includes gh-auth recovery outside Claude Code", () => {
+  ok(ERROR_HINTS.auth?.includes("Claude Code の外"));
+  ok(ERROR_HINTS.auth?.includes("ロック解除・承認"));
+});
 function fixture() {
   const fake = fakeGh();
   return {
@@ -122,6 +127,15 @@ for (const [code, stderr, spawnError, timedOut, expected, permanent] of [
   [null, "", "ENOENT", false, "gh-missing", false],
   [4, "", undefined, false, "auth", false],
   [1, "authentication required", undefined, false, "auth", false],
+  [1, "gh-auth: approval-required: approve", undefined, false, "auth", false],
+  [
+    1,
+    "warning\ngh-auth: the ghtkn agent is locked",
+    undefined,
+    false,
+    "auth",
+    false,
+  ],
   [1, "HTTP 422", undefined, false, "other", true],
   [null, "", undefined, true, "network", false],
   [1, "TLS connection", undefined, false, "network", false],

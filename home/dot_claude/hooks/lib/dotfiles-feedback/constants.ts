@@ -94,7 +94,7 @@ export const RECENT_TRIAGE_WINDOW_MS = 7 * DAY_MS;
 export const MAX_RECENT_TRIAGE = 20;
 export const INBOX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 export const ERROR_HINTS: Record<string, string> = {
-  auth: "gh auth login を実行する",
+  auth: "gh auth login、または Claude Code の外で gh-auth のロック解除・承認を行う",
   network: "ネットワークを確認する",
   "not-private": "宛先のリポジトリが private で berlysia のものか確認する",
   "gh-missing": "gh をインストールする",
