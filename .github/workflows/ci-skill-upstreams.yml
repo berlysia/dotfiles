@@ -1,17 +1,6 @@
 name: skill-upstreams Tests
 
 on:
-  push:
-    branches: [master, main]
-    paths:
-      - ".skills/**"
-      - ".github/scripts/check-skill-upstreams.sh"
-      - "tests/check-skill-upstreams/**"
-      - ".github/scripts/check-skill-refs.sh"
-      - "tests/check-skill-refs/**"
-      - ".github/workflows/ci-skill-upstreams.yml"
-      - ".github/workflows/skill-upstreams.yml"
-      - ".github/workflows/status-check.yml"
   pull_request:
     branches: [master, main]
     paths:
@@ -23,10 +12,13 @@ on:
       - ".github/workflows/ci-skill-upstreams.yml"
       - ".github/workflows/skill-upstreams.yml"
       - ".github/workflows/status-check.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "47 18 * * *"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

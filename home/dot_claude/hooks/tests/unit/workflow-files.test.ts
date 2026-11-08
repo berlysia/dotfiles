@@ -1,15 +1,18 @@
 #!/usr/bin/env node --test
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   findRepoToplevel,
   isProseOnlyChange,
@@ -549,5 +552,422 @@ describe("scopeRowsForOffer", () => {
       { entry: "src/", protected: false },
       { entry: "dangling/", protected: true },
     ]);
+  });
+});
+
+// ---- GitHub Actions workflow wiring ---------------------------------------------------------
+// The workflows are read as text: the repository has no YAML parser, and the checks below only
+// need a few top-level keys.
+
+const workflowsDir = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  ".github",
+  "workflows",
+);
+
+const readWorkflow = (file: string): string =>
+  readFileSync(join(workflowsDir, file), "utf8");
+
+const allWorkflowFiles = (): string[] =>
+  readdirSync(workflowsDir)
+    .filter((f) => f.endsWith(".yml"))
+    .sort();
+
+/** Lines of a top-level key's block, from the line after `key:` to the next top-level key. */
+function topBlock(text: string, key: string): string {
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.startsWith(`${key}:`));
+  if (start < 0) return "";
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^[A-Za-z_]/.test(lines[i] ?? "")) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start + 1, end).join("\n");
+}
+
+/** The block under an indent-2 key of `on:`, up to the next indent-2 key. */
+function eventBlock(text: string, event: string): string | null {
+  const lines = topBlock(text, "on").split("\n");
+  const start = lines.findIndex((l) => l.startsWith(`  ${event}:`));
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^ {2}[A-Za-z_]/.test(lines[i] ?? "")) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join("\n");
+}
+
+const hasEvent = (text: string, event: string): boolean =>
+  eventBlock(text, event) !== null;
+
+const workflowName = (text: string): string =>
+  (/^name: (.+)$/m.exec(text)?.[1] ?? "").replace(/^"(.*)"$/, "$1");
+
+const cronsOf = (text: string): string[] =>
+  [...(eventBlock(text, "schedule") ?? "").matchAll(/- cron: "([^"]+)"/g)].map(
+    (m) => m[1] ?? "",
+  );
+
+/** Job id -> the job's text, in file order. */
+function jobsOf(text: string): Map<string, string> {
+  const lines = topBlock(text, "jobs").split("\n");
+  const jobs = new Map<string, string>();
+  let id: string | null = null;
+  let body: string[] = [];
+  const flush = () => {
+    if (id !== null) jobs.set(id, body.join("\n"));
+  };
+  for (const line of lines) {
+    const m = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
+    if (m) {
+      flush();
+      id = m[1] ?? null;
+      body = [];
+    } else {
+      body.push(line);
+    }
+  }
+  flush();
+  return jobs;
+}
+
+const jobIf = (job: string): string | null => {
+  const m = /^ {4}if: (.+)$/m.exec(job);
+  return m ? (m[1] ?? "") : null;
+};
+
+/** Names of the inputs a workflow_dispatch declares, each with its type and default. */
+function dispatchInputs(text: string): Map<string, string> {
+  const block = eventBlock(text, "workflow_dispatch") ?? "";
+  const inputs = new Map<string, string>();
+  const lines = block.split("\n");
+  let current: string | null = null;
+  for (const line of lines) {
+    const name = /^ {6}([A-Za-z0-9_]+):\s*$/.exec(line);
+    if (name) {
+      current = name[1] ?? null;
+      inputs.set(current ?? "", "");
+    } else if (current !== null) {
+      const t = /^ {8}(type|default): (.+)$/.exec(line);
+      if (t) inputs.set(current, `${inputs.get(current)}${t[1]}=${t[2]};`);
+    }
+  }
+  return inputs;
+}
+
+type Ctx = {
+  event: string;
+  schedule: string;
+  macos: boolean;
+  full: boolean;
+  lint: string;
+};
+
+const DAILY = "47 18 * * *";
+const WEEKLY = "17 18 * * 0";
+const base: Ctx = {
+  event: "pull_request",
+  schedule: "",
+  macos: false,
+  full: false,
+  lint: "success",
+};
+const CASES: Record<string, Ctx> = {
+  pr: base,
+  push: { ...base, event: "push" },
+  daily: { ...base, event: "schedule", schedule: DAILY, lint: "success" },
+  weekly: { ...base, event: "schedule", schedule: WEEKLY, lint: "skipped" },
+  manual: { ...base, event: "workflow_dispatch" },
+  manualMacos: { ...base, event: "workflow_dispatch", macos: true },
+  manualFull: { ...base, event: "workflow_dispatch", full: true },
+  manualMacosLintFailed: {
+    ...base,
+    event: "workflow_dispatch",
+    macos: true,
+    lint: "failure",
+  },
+};
+
+/** Evaluate the small expression subset the workflows use, in JavaScript. */
+function evalExpr(expr: string, ctx: Ctx): unknown {
+  const inner = expr
+    .trim()
+    .replace(/^\$\{\{\s*/, "")
+    .replace(/\s*\}\}$/, "");
+  const js = inner
+    .replaceAll("github.event.schedule", "c.schedule")
+    .replaceAll("github.event_name", "c.event")
+    .replaceAll("inputs.macos", "c.macos")
+    .replaceAll("inputs.full", "c.full")
+    .replaceAll("needs.lint.result", "c.lint")
+    .replaceAll("cancelled()", "false")
+    .replaceAll("fromJSON(", "JSON.parse(")
+    .replace(/!=(?!=)/g, "!==")
+    .replace(/(?<![!=])==(?!=)/g, "===");
+  if (/[^\w\s.'"!&|()=[\],*-]/.test(js)) {
+    throw new Error(`unsupported expression: ${expr}`);
+  }
+  return new Function("c", `return (${js});`)(ctx);
+}
+
+const matrixOs = (text: string): string => {
+  const m = /^ {8}os: (.+)$/m.exec(text);
+  return m ? (m[1] ?? "") : "";
+};
+
+// Workflows that run on a pull request but are not required by status-check.yml. Both are
+// excluded on purpose: the doctor test needs the real chezmoi and the smoke test needs a pinned
+// ubuntu image, and neither has been made a required check.
+const NOT_REQUIRED_ON_PR = new Set([
+  "dotfiles-sync-doctor Tests",
+  "Smoke (chezmoi scripts)",
+]);
+
+const DAILY_FILES = [
+  "ci-lint.yml",
+  "ci-typescript.yml",
+  "ci-agent-vm.yml",
+  "ci-ask-grokbot.yml",
+  "ci-dotfiles-sync-doctor.yml",
+  "ci-git-worktree-cleanup.yml",
+  "ci-plamo-translate.yml",
+  "ci-skill-upstreams.yml",
+  "ci-smoke-chezmoi.yml",
+  "test-shell-compatibility.yml",
+];
+const WEEKLY_FILES = [
+  "ci-typescript.yml",
+  "ci-agent-vm.yml",
+  "ci-ask-grokbot.yml",
+  "ci-dotfiles-sync-doctor.yml",
+  "ci-git-worktree-cleanup.yml",
+  "test-shell-compatibility.yml",
+];
+const MATRIX_FILES = WEEKLY_FILES.filter((f) => f !== "ci-typescript.yml");
+
+describe("workflows: status-check wiring", () => {
+  it("lists exactly the pull_request workflows, apart from the explicit exclusions", () => {
+    const names = new Set<string>();
+    for (const file of allWorkflowFiles()) {
+      const text = readWorkflow(file);
+      if (hasEvent(text, "pull_request")) names.add(workflowName(text));
+    }
+    ok(names.size >= 5, `found only ${names.size} pull_request workflows`);
+    for (const excluded of NOT_REQUIRED_ON_PR) {
+      ok(names.has(excluded), `stale exclusion: ${excluded}`);
+    }
+    const expected = [...names]
+      .filter((n) => !NOT_REQUIRED_ON_PR.has(n))
+      .sort();
+
+    const status = readWorkflow("status-check.yml");
+    const triggers = [
+      ...(eventBlock(status, "workflow_run") ?? "").matchAll(
+        /^ {6}- "([^"]+)"\s*$/gm,
+      ),
+    ]
+      .map((m) => m[1] ?? "")
+      .sort();
+    const required = [
+      ...(
+        /const requiredWorkflows = \[([\s\S]*?)\];/.exec(status)?.[1] ?? ""
+      ).matchAll(/'([^']+)'/g),
+    ]
+      .map((m) => m[1] ?? "")
+      .sort();
+    deepStrictEqual(triggers, expected);
+    deepStrictEqual(required, expected);
+  });
+
+  it("runs only for pull_request workflow runs", () => {
+    const status = readWorkflow("status-check.yml");
+    strictEqual(
+      jobIf(jobsOf(status).get("status-check") ?? ""),
+      "github.event.workflow_run.event == 'pull_request'",
+    );
+  });
+});
+
+describe("workflows: ci-lint", () => {
+  const text = readWorkflow("ci-lint.yml");
+  const jobs = jobsOf(text);
+
+  it("is named Lint and has at most 3 jobs", () => {
+    strictEqual(workflowName(text), "Lint");
+    ok(jobs.size >= 1 && jobs.size <= 3, `jobs: ${[...jobs.keys()]}`);
+  });
+
+  it("is the only workflow with a push trigger, and only gitleaks runs on push", () => {
+    const withPush = allWorkflowFiles().filter((f) =>
+      hasEvent(readWorkflow(f), "push"),
+    );
+    deepStrictEqual(withPush, ["ci-lint.yml"]);
+    for (const [id, job] of jobs) {
+      if (id === "gitleaks") strictEqual(jobIf(job), null);
+      else strictEqual(jobIf(job), "github.event_name != 'push'", id);
+    }
+    ok(jobs.has("gitleaks"));
+  });
+
+  it("scans the whole history in gitleaks and gives each job its original permissions", () => {
+    const gitleaks = jobs.get("gitleaks") ?? "";
+    ok(
+      /^ {10}fetch-depth: 0$/m.test(gitleaks),
+      "gitleaks checkout fetch-depth",
+    );
+    strictEqual(topBlock(text, "permissions").trim(), "");
+    ok(/^permissions: \{\}$/m.test(text));
+    for (const [id, job] of jobs) {
+      ok(/^ {6}contents: read$/m.test(job), `${id}: contents: read`);
+      strictEqual(
+        /pull-requests: read/.test(job),
+        id === "gitleaks",
+        `${id}: pull-requests`,
+      );
+      ok(!/: write$/m.test(job), `${id}: no write permission`);
+    }
+  });
+});
+
+describe("workflows: triggers", () => {
+  it("puts the daily cron on 10 workflows and the weekly cron on the 6 with a macos input", () => {
+    for (const file of allWorkflowFiles()) {
+      const crons = cronsOf(readWorkflow(file));
+      if (!DAILY_FILES.includes(file)) continue;
+      const expected = WEEKLY_FILES.includes(file) ? [DAILY, WEEKLY] : [DAILY];
+      deepStrictEqual(crons, expected, file);
+    }
+    for (const file of DAILY_FILES) ok(allWorkflowFiles().includes(file), file);
+  });
+
+  it("writes only cron strings that the file schedules when it tells daily from weekly", () => {
+    for (const file of DAILY_FILES) {
+      const text = readWorkflow(file);
+      const crons = cronsOf(text);
+      const outside = text.replace(eventBlock(text, "schedule") ?? "", "");
+      const used = [...outside.matchAll(/'(\d+ \d+ \* \* [\d*])'/g)].map(
+        (m) => m[1] ?? "",
+      );
+      for (const cron of used) ok(crons.includes(cron), `${file}: ${cron}`);
+      if (MATRIX_FILES.includes(file)) {
+        ok(used.includes(WEEKLY), `${file}: weekly discriminator`);
+      }
+    }
+  });
+
+  it("gives workflow_dispatch the inputs of the table and no others", () => {
+    const withMacos = "type=boolean;default=false;";
+    const expected: Record<string, [string, string][]> = {
+      "ci-typescript.yml": [
+        ["macos", withMacos],
+        ["full", withMacos],
+      ],
+      "ci-agent-vm.yml": [["macos", withMacos]],
+      "ci-ask-grokbot.yml": [["macos", withMacos]],
+      "ci-dotfiles-sync-doctor.yml": [["macos", withMacos]],
+      "ci-git-worktree-cleanup.yml": [["macos", withMacos]],
+      "test-shell-compatibility.yml": [["macos", withMacos]],
+      "ci-lint.yml": [],
+      "ci-plamo-translate.yml": [],
+      "ci-skill-upstreams.yml": [],
+      "ci-smoke-chezmoi.yml": [],
+    };
+    for (const file of DAILY_FILES) {
+      const text = readWorkflow(file);
+      ok(hasEvent(text, "workflow_dispatch"), `${file}: workflow_dispatch`);
+      deepStrictEqual(
+        [...dispatchInputs(text)],
+        expected[file],
+        `${file}: inputs`,
+      );
+    }
+  });
+
+  it("selects macos-latest only on the weekly schedule and a manual macos=true run", () => {
+    const want: Record<string, string[]> = {
+      pr: ["ubuntu-latest"],
+      daily: ["ubuntu-latest"],
+      weekly: ["macos-latest"],
+      manual: ["ubuntu-latest"],
+      manualMacos: ["ubuntu-latest", "macos-latest"],
+      manualFull: ["ubuntu-latest"],
+    };
+    for (const file of MATRIX_FILES) {
+      const expr = matrixOs(readWorkflow(file));
+      ok(expr !== "", `${file}: matrix os`);
+      for (const [name, os] of Object.entries(want)) {
+        deepStrictEqual(
+          evalExpr(expr, CASES[name] as Ctx),
+          os,
+          `${file} ${name}`,
+        );
+      }
+    }
+  });
+
+  it("runs the TypeScript jobs as the plan says on each trigger", () => {
+    const jobs = jobsOf(readWorkflow("ci-typescript.yml"));
+    const cond = (id: string): string => jobIf(jobs.get(id) ?? "") ?? "true";
+    const run = (id: string, name: string): boolean =>
+      Boolean(evalExpr(cond(id), CASES[name] as Ctx));
+    // lint: skipped only on the weekly schedule.
+    for (const name of Object.keys(CASES)) {
+      strictEqual(run("lint", name), name !== "weekly", `lint ${name}`);
+    }
+    // perf and heavy: the daily schedule and a manual full run.
+    for (const name of Object.keys(CASES)) {
+      strictEqual(
+        run("test-slow", name),
+        name === "daily" || name === "manualFull",
+        `test-slow ${name}`,
+      );
+    }
+    // unit has no condition of its own and waits for lint.
+    strictEqual(jobIf(jobs.get("test") ?? ""), null);
+    ok(/^ {4}needs: lint$/m.test(jobs.get("test") ?? ""));
+    // macOS: the weekly schedule even though lint is skipped; a manual macos=true run only after
+    // lint passed; never on a pull request or the daily schedule.
+    const mac = (name: string) => run("japanese-check-macos", name);
+    strictEqual(mac("pr"), false);
+    strictEqual(mac("push"), false);
+    strictEqual(mac("daily"), false);
+    strictEqual(mac("weekly"), true);
+    strictEqual(mac("manual"), false);
+    strictEqual(mac("manualMacos"), true);
+    strictEqual(mac("manualMacosLintFailed"), false);
+    strictEqual(mac("manualFull"), false);
+    ok(/^ {4}needs: lint$/m.test(jobs.get("japanese-check-macos") ?? ""));
+  });
+});
+
+describe("workflows: concurrency", () => {
+  it("keeps runs of different kinds apart and cancels only pull_request runs", () => {
+    for (const file of DAILY_FILES) {
+      const block = topBlock(readWorkflow(file), "concurrency");
+      const group = /^ {2}group: (.+)$/m.exec(block)?.[1] ?? "";
+      const cancel = /^ {2}cancel-in-progress: (.+)$/m.exec(block)?.[1] ?? "";
+      ok(group.includes("github.workflow"), `${file}: workflow in group`);
+      ok(group.includes("github.event_name"), `${file}: event_name in group`);
+      ok(group.includes("github.event.schedule"), `${file}: schedule in group`);
+      ok(group.includes("github.ref"), `${file}: ref in group`);
+      strictEqual(
+        cancel,
+        `\${{ github.event_name == 'pull_request' }}`,
+        `${file}: cancel-in-progress`,
+      );
+    }
+    const lintGroup = topBlock(readWorkflow("ci-lint.yml"), "concurrency");
+    ok(lintGroup.includes("github.sha"), "ci-lint: sha for push");
   });
 });

@@ -3,20 +3,14 @@ name: CI Status Check
 on:
   workflow_run:
     workflows:
-      - "Shell Lint (shellcheck)"
+      - "Lint"
       - "TypeScript CI"
-      - "Secret Detection (gitleaks)"
-      - "Lint GitHub Actions"
       - "Shell Compatibility Test"
-      - "Validate Codex Config"
-      - "Validate JSON Templates"
       - "agent-vm Launcher Tests"
       - "git-worktree-cleanup Tests"
       - "ask-grokbot Tests"
       - "plamo-translate Tests"
       - "skill-upstreams Tests"
-      - "Format Check"
-      - "shiori Annotations"
     types:
       - completed
 
@@ -26,6 +20,9 @@ concurrency:
 
 jobs:
   status-check:
+    # Pushes, manual runs and schedules are not gated by this status. Skipping the job here keeps
+    # the daily and weekly runs from starting a billed job for each finished workflow.
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -49,20 +46,14 @@ jobs:
 
             // Required workflow names (must match the trigger list)
             const requiredWorkflows = [
-              'Shell Lint (shellcheck)',
+              'Lint',
               'TypeScript CI',
-              'Secret Detection (gitleaks)',
-              'Lint GitHub Actions',
               'Shell Compatibility Test',
-              'Validate Codex Config',
-              'Validate JSON Templates',
               'agent-vm Launcher Tests',
               'git-worktree-cleanup Tests',
               'ask-grokbot Tests',
               'plamo-translate Tests',
-              'skill-upstreams Tests',
-              'Format Check',
-              'shiori Annotations'
+              'skill-upstreams Tests'
             ];
 
             // Filter runs to only required workflows
