@@ -420,7 +420,7 @@ for (const permanent of [false, true])
 const labelCreates = (f: { fake: ReturnType<typeof fakeGh> }) =>
   f.fake.calls.filter((c) => c.argv[0] === "label").length;
 const destinationChecks = (f: { fake: ReturnType<typeof fakeGh> }) =>
-  f.fake.calls.filter((c) => c.argv[0] === "api" && c.argv.includes("user"))
+  f.fake.calls.filter((c) => c.argv[0] === "repo" && c.argv[1] === "view")
     .length;
 const labelsPath = (f: { root: string }) => join(f.root, "state/labels.json");
 

@@ -35,12 +35,22 @@ it("gh: environment is allow-listed and HOME comes from deps", async () => {
   const { fake, gh } = fixture();
   await gh.checkDestination();
   strictEqual(fake.calls[0]!.options.env.HOME, "/passwd/home");
-  deepStrictEqual(fake.calls[0]!.argv, ["api", "--method", "GET", "user"]);
+  // gh-auth picks the token from the call's target. An untargeted call
+  // (gh api user) would follow the cwd's remote and could reach the org agent.
+  deepStrictEqual(fake.calls[0]!.argv, [
+    "repo",
+    "view",
+    FEEDBACK_REPO,
+    "--json",
+    "isPrivate,owner,viewerPermission",
+  ]);
+  strictEqual(fake.calls.length, 1);
 });
-for (const field of ["login", "owner", "isPrivate"] as const)
+for (const field of ["viewerPermission", "owner", "isPrivate"] as const)
   it(`gh: destination rejects ${field}`, async () => {
     const { fake, gh } = fixture();
     if (field === "isPrivate") fake.isPrivate = false;
+    else if (field === "viewerPermission") fake.viewerPermission = "WRITE";
     else fake[field] = "other";
     const result = await gh.checkDestination();
     ok(!result.ok);

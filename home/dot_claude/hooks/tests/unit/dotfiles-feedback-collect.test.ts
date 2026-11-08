@@ -286,7 +286,7 @@ it("show: #N and an unknown id check the destination first, and a non-private on
     }
     ok(
       fake.calls.every(
-        (c) => c.argv[0] === "repo" || c.argv.includes("user"),
+        (c) => c.argv[0] === "repo" && c.argv[1] === "view",
         "only destination checks ran",
       ),
     );
