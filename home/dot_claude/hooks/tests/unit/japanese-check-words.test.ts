@@ -77,9 +77,9 @@ describe("data/words.json", () => {
     });
   };
 
-  it("loads all 34 named entries and every review entry without notices", () => {
+  it("loads all 35 named entries and every review entry without notices", () => {
     ok(parsed.ok);
-    strictEqual(named().length, 34);
+    strictEqual(named().length, 35);
     deepStrictEqual(parsed.notices, []);
     const compiled = compileEntries(parsed.entries);
     deepStrictEqual(compiled.notices, []);
