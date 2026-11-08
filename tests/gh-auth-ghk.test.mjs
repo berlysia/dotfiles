@@ -61,8 +61,16 @@ const FAKE_SYSTEMCTL = `#!/bin/bash
 s="$FAKE_STATE"
 shift # --user
 case "$1" in
-  is-active) [ -f "$s/org-active" ] ;;
-  restart) echo "systemctl restart $2" >> "$s/log"; exit "\${FAKE_RESTART_EXIT:-0}" ;;
+  is-active)
+    case "\${*: -1}" in
+      gh-pat-agent.service) [ -f "$s/pat-active" ] ;;
+      gh-org-agent.service) [ -f "$s/org-active" ] ;;
+      *) exit 64 ;;
+    esac ;;
+  restart)
+    echo "systemctl restart $2" >> "$s/log"
+    if [ "$2" = gh-pat-agent.service ]; then exit "\${FAKE_PAT_RESTART_EXIT:-0}"; fi
+    exit "\${FAKE_RESTART_EXIT:-0}" ;;
   *) exit 64 ;;
 esac
 `;
@@ -79,6 +87,11 @@ if [ "$FAKE_BUN_STUB" = 1 ]; then
   esac
   if [ -n "\${tag:-}" ]; then
     echo "entry $tag $* op=\${GH_AUTH_OP:-} core=$(ulimit -c)" >> "$FAKE_STATE/log"
+    if [ "$tag" = mine ] && [ "\${STUB_PAT_LOAD:-0}" = 1 ]; then
+      : > "$FAKE_STATE/pat-read-started"
+      sleep 0.3
+      echo 'pat load' >> "$FAKE_STATE/log"
+    fi
     sleep "\${STUB_SLEEP:-0}"
     exit "$code"
   fi
@@ -88,6 +101,7 @@ exec "${realBun}" run --silent "$script" "$@"
 // The real flock with its 5 s wait for a busy lock cut to 0.3 s, so the "lock
 // is held" tests do not each wait 5 s. Nothing else is changed.
 const FAKE_FLOCK = `#!/bin/bash
+printf '%s\\n' "$*" >> "$FAKE_STATE/flock-log"
 args=()
 while [ $# -gt 0 ]; do
   if [ "$1" = -w ] && [ "$2" = 5 ]; then args+=(-w 0.3); shift 2; else args+=("$1"); shift; fi
@@ -507,7 +521,8 @@ describe("ghk lock", { concurrency: true }, () => {
       ctx.set("info", STOPPED_INFO);
       const mine = await runGhk(ctx, ["lock", "mine"]);
       assert.equal(mine.status, 0, mine.out);
-      assert.match(mine.out, /ghk lock mine: already closed/);
+      assert.match(mine.out, /ghk lock mine: ghtkn already closed/);
+      assert.match(mine.out, /ghk lock mine: pat already closed/);
       const org = await runGhk(ctx, ["lock", "org"]);
       assert.equal(org.status, 0, org.out);
       assert.match(org.out, /ghk lock org: already closed/);
@@ -543,22 +558,181 @@ describe("ghk lock", { concurrency: true }, () => {
   }
 });
 
+describe(
+  "mine lock closes ghtkn and pat under one lock",
+  { concurrency: true },
+  () => {
+    for (const [name, running, mineExit, patExit, expected] of [
+      ["ghtkn stopped", false, 0, 0, 0],
+      ["ghtkn lock failed", true, 6, 0, 6],
+      ["pat restart failed", true, 0, 7, 7],
+      ["both failed", true, 6, 7, 6],
+    ]) {
+      test(name, opts, async (t) => {
+        const ctx = setup(t);
+        ctx.set("info", running ? LOCKED_INFO : STOPPED_INFO);
+        ctx.set("pat-active");
+        const result = await runGhk(ctx, ["lock", "mine"], {
+          tty: false,
+          extraEnv: {
+            FAKE_LOCK_EXIT: String(mineExit),
+            FAKE_PAT_RESTART_EXIT: String(patExit),
+          },
+        });
+        assert.equal(result.status, expected, result.out);
+        assert.deepEqual(ctx.log(), [
+          ...(running ? ["ghtkn agent lock"] : []),
+          "systemctl restart gh-pat-agent.service",
+        ]);
+        assert.match(result.out, /ghk lock mine: ghtkn/);
+        assert.match(result.out, /ghk lock mine: pat/);
+        if (!running) assert.match(result.out, /ghtkn already closed/);
+        if (mineExit) assert.match(result.out, /ghtkn could not lock/);
+        if (patExit) assert.match(result.out, /pat could not close/);
+      });
+    }
+
+    test(
+      "an inactive pat is not restarted even when ghtkn is running",
+      opts,
+      async (t) => {
+        const ctx = setup(t);
+        ctx.set("info", LOCKED_INFO);
+        const result = await runGhk(ctx, ["lock", "mine"]);
+        assert.equal(result.status, 0, result.out);
+        assert.deepEqual(ctx.log(), ["ghtkn agent lock"]);
+        assert.match(result.out, /pat already closed/);
+      },
+    );
+
+    test(
+      "one 0.2 second wait, no operations on timeout even if ghtkn is stopped",
+      opts,
+      async (t) => {
+        const ctx = setup(t);
+        ctx.set("info", STOPPED_INFO);
+        ctx.set("pat-active");
+        fs.mkdirSync(ctx.lockDir, { mode: 0o700 });
+        const holder = spawn(
+          realFlock,
+          [
+            path.join(ctx.lockDir, "ghtkn-unlock.lock"),
+            "sh",
+            "-c",
+            "echo held; sleep 30",
+          ],
+          {
+            stdio: ["ignore", "pipe", "ignore"],
+            detached: true,
+          },
+        );
+        ctx.onCleanup(() => process.kill(-holder.pid, "SIGKILL"));
+        await new Promise((resolve) => holder.stdout.once("data", resolve));
+        const began = Date.now();
+        const result = await runGhk(ctx, ["lock", "mine"], {
+          tty: false,
+          extraEnv: { GH_AUTH_LOCK_WAIT_SECONDS: "0.2" },
+        });
+        assert.equal(result.status, 9, result.out);
+        assert.ok(
+          Date.now() - began < 1000,
+          "lock waited more than the single injected wait",
+        );
+        assert.deepEqual(ctx.log(), []);
+        assert.deepEqual(
+          fs
+            .readFileSync(path.join(ctx.state, "flock-log"), "utf8")
+            .trim()
+            .split("\n"),
+          ["-w 0.2 -E 209 9"],
+        );
+      },
+    );
+
+    test(
+      "lock waits for unlock's PAT load, then closes both",
+      opts,
+      async (t) => {
+        const ctx = setup(t);
+        ctx.set("info", LOCKED_INFO);
+        ctx.set("pat-active");
+        const unlock = start(ctx, ["unlock", "mine"], {
+          tty: false,
+          extraEnv: { STUB_PAT_LOAD: "1" },
+        });
+        const deadline = Date.now() + 3000;
+        while (!fs.existsSync(path.join(ctx.state, "pat-read-started"))) {
+          assert.ok(Date.now() < deadline, "unlock did not take its lock");
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        const lock = start(ctx, ["lock", "mine"], {
+          tty: false,
+          extraEnv: { GH_AUTH_LOCK_WAIT_SECONDS: "2" },
+        });
+        const [unlocked, locked] = await Promise.all([unlock.done, lock.done]);
+        assert.equal(unlocked.status, 0, unlocked.out);
+        assert.equal(locked.status, 0, locked.out);
+        assert.deepEqual(
+          ctx
+            .log()
+            .filter(
+              (line) =>
+                line === "pat load" ||
+                line === "ghtkn agent lock" ||
+                line.startsWith("systemctl restart"),
+            ),
+          [
+            "pat load",
+            "ghtkn agent lock",
+            "systemctl restart gh-pat-agent.service",
+          ],
+        );
+      },
+    );
+
+    test("untargeted lock closes all three agents", opts, async (t) => {
+      const ctx = setup(t);
+      ctx.set("info", LOCKED_INFO);
+      ctx.set("pat-active");
+      ctx.set("org-active");
+      const result = await runGhk(ctx, ["lock"], { tty: false });
+      assert.equal(result.status, 0, result.out);
+      assert.deepEqual(ctx.log(), [
+        "ghtkn agent lock",
+        "systemctl restart gh-pat-agent.service",
+        "systemctl restart gh-org-agent.service",
+      ]);
+    });
+
+    test("help describes three agents", opts, async (t) => {
+      const ctx = setup(t);
+      const result = await runGhk(ctx, ["--help"]);
+      assert.match(result.out, /three agents/);
+      assert.match(result.out, /mine.*ghtkn.*PAT/i);
+    });
+  },
+);
+
 describe("ghk status", { concurrency: true }, () => {
   const ORG_SECRET = "ORG-TOKEN-SECRET-VALUE";
+  const PAT_SECRET = "PAT-TOKEN-SECRET-VALUE";
   const GHTKN_SECRET = "GHTKN-TOKEN-SECRET-VALUE";
 
   // The real org agent on the fake runtime dir. load = true gives it a token.
-  async function startOrgAgent(ctx, load) {
+  async function startOrgAgent(ctx, load, kind = "org") {
     const child = spawn(realBun, ["run", path.join(shareSrc, "agent.ts")], {
-      env: { ...ctx.env, GH_AUTH_AGENT_KIND: "org" },
+      env: { ...ctx.env, GH_AUTH_AGENT_KIND: kind },
       stdio: "ignore",
     });
     ctx.onCleanup(() => child.kill("SIGKILL"));
-    const socket = path.join(ctx.lockDir, "agent.sock");
+    const socket = path.join(
+      ctx.lockDir,
+      kind === "org" ? "agent.sock" : "pat.sock",
+    );
     for (let i = 0; i < 200; i++) {
       const answered = await new Promise((resolve) => {
         const s = net.createConnection(socket, () =>
-          s.write(`${JSON.stringify({ op: "get", kind: "org" })}\n`),
+          s.write(`${JSON.stringify({ op: "get", kind })}\n`),
         );
         s.on("data", () => {
           s.destroy();
@@ -574,7 +748,7 @@ describe("ghk status", { concurrency: true }, () => {
     await new Promise((resolve) => {
       const s = net.createConnection(socket, () =>
         s.write(
-          `${JSON.stringify({ op: "load", kind: "org", token: ORG_SECRET, expiresAt: future })}\n`,
+          `${JSON.stringify({ op: "load", kind, token: kind === "pat" ? PAT_SECRET : ORG_SECRET, expiresAt: future })}\n`,
         ),
       );
       s.on("data", () => s.end());
@@ -593,8 +767,9 @@ describe("ghk status", { concurrency: true }, () => {
     });
     const lines = r.out.split("\n").filter(Boolean);
     assert.equal(r.status, 0, r.out);
-    assert.equal(lines.length, 3, r.out);
+    assert.equal(lines.length, 4, r.out);
     assert.ok(!r.out.includes(ORG_SECRET), "org token on screen");
+    assert.ok(!r.out.includes(PAT_SECRET), "pat token on screen");
     assert.ok(!r.out.includes(GHTKN_SECRET), "ghtkn token on screen");
     assert.ok(!r.out.includes("MARKER-SECRET"), "marker value on screen");
     return lines;
@@ -604,17 +779,22 @@ describe("ghk status", { concurrency: true }, () => {
     const ctx = setup(t);
     ctx.set("info", infoWith({ running: true, locked: false }));
     await startOrgAgent(ctx, true);
+    await startOrgAgent(ctx, true, "pat");
     const lines = await status(ctx);
     assert.equal(lines[0], "mine (ghtkn): unlocked");
     assert.match(
       lines[1],
       /^org: open \(token valid until \d{4}-\d\d-\d\d \d\d:\d\d JST\)$/,
     );
-    assert.equal(lines[2], "refresh-pending: none");
+    assert.match(
+      lines[2],
+      /^pat: open \(token valid until \d{4}-\d\d-\d\d \d\d:\d\d JST\)$/,
+    );
+    assert.equal(lines[3], "refresh-pending: none");
   });
 
   test(
-    "a refresh-pending marker is shown on the third line",
+    "a refresh-pending marker is shown after the three agents",
     opts,
     async (t) => {
       const ctx = setup(t);
@@ -630,7 +810,7 @@ describe("ghk status", { concurrency: true }, () => {
       assert.equal(lines[0], "mine (ghtkn): locked");
       assert.equal(lines[1], "org: closed");
       assert.match(
-        lines[2],
+        lines[3],
         /^refresh-pending: .*refresh failed.*run: ghk login-org$/,
       );
     },
@@ -642,6 +822,7 @@ describe("ghk status", { concurrency: true }, () => {
     const lines = await status(ctx);
     assert.equal(lines[0], "mine (ghtkn): stopped");
     assert.equal(lines[1], "org: stopped");
+    assert.equal(lines[2], "pat: stopped");
   });
 
   test(
