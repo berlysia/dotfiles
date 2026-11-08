@@ -4,4 +4,4 @@
 # ~/.claude/hooks/cli/hook-timing.ts (home/dot_claude/hooks/cli/hook-timing.ts
 # in source). Kept as a separate process rather than a symlink so PATH lookup
 # sees a stable name, matching the workflow-cli launcher convention.
-exec bun run --silent "${HOME}/.claude/hooks/cli/hook-timing.ts" "$@"
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.claude/hooks/cli/hook-timing.ts" "$@"

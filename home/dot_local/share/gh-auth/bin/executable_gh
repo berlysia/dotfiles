@@ -19,7 +19,7 @@ self_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || fail "cannot 
 route="$(dirname -- "$self_dir")/route.ts"
 command -v bun >/dev/null 2>&1 || fail "bun is not on PATH"
 
-plan=$(GH_AUTH_SELF_DIR="$self_dir" bun run --silent "$route" "$@" 3>&1 1>&2) || fail "the route step failed (exit $?)"
+plan=$(GH_AUTH_SELF_DIR="$self_dir" bun --config=/dev/null --no-env-file --no-install run --silent "$route" "$@" 3>&1 1>&2) || fail "the route step failed (exit $?)"
 
 real_gh=""
 exit_code=""

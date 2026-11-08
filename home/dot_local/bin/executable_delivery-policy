@@ -53,4 +53,4 @@ exec env -i \
 	XDG_RUNTIME_DIR="/run/user/$(id -u)" \
 	LANG="C.UTF-8" \
 	"${codex_env[@]}" \
-	bun run --silent "$policy_home/.claude/hooks/cli/delivery-policy.ts" --cwd "$original_cwd" "$@"
+	bun --config=/dev/null --no-env-file --no-install run --silent "$policy_home/.claude/hooks/cli/delivery-policy.ts" --cwd "$original_cwd" "$@"

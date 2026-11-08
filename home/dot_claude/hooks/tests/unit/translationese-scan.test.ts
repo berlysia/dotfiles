@@ -726,9 +726,10 @@ describe("apply_patch (Codex)", () => {
     ok(found);
     strictEqual(found.matcher, "^(Bash|apply_patch|Write|Edit)$");
     strictEqual(found.hooks[0]?.timeout, 5);
-    strictEqual(
-      found.hooks[0]?.command,
-      "bun /home/u/.claude/hooks/implementations/translationese-scan.ts",
+    ok(
+      found.hooks[0]?.command.endsWith(
+        " /home/u/.claude/hooks/implementations/translationese-scan.ts",
+      ),
     );
   });
 });

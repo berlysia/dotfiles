@@ -74,7 +74,7 @@ sleep_pid=$!
 # stdout is buffered so that a crashing hook cannot emit half a decision.
 exec 3<&0
 (
-  "$bun_bin" "$impl" >"$work/out" 2>"$work/err"
+  "$bun_bin" --config=/dev/null --no-env-file --no-install "$impl" >"$work/out" 2>"$work/err"
   rc=$?
   : >"$work/done"
   kill -KILL "$sleep_pid" 2>/dev/null

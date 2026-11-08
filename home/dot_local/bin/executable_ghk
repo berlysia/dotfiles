@@ -83,7 +83,7 @@ mkdir -p "$lock_dir" && chmod 700 "$lock_dir"
 BUSY=209 # flock's exit code when a lock cannot be taken in time
 
 unlock_mine() {
-    flock "$lock_dir/ghtkn-unlock.lock" bun run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
+    flock "$lock_dir/ghtkn-unlock.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
     local rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
     # The App token check and the device flow, once at a time across terminals.
@@ -117,7 +117,7 @@ unlock_mine() {
 }
 
 unlock_org() {
-    flock "$lock_dir/org.lock" bun run --silent "$share/unlock-org.ts"
+    flock "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/unlock-org.ts"
 }
 
 ghtkn_running() {
@@ -194,10 +194,10 @@ lock)
     exit "$first_failure"
     ;;
 status)
-    bun run --silent "$share/shell-status.ts" --human
+    bun --config=/dev/null --no-env-file --no-install run --silent "$share/shell-status.ts" --human
     exit 0
     ;;
 login-org)
-    exec flock "$lock_dir/org.lock" bun run --silent "$share/login-org.ts"
+    exec flock "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/login-org.ts"
     ;;
 esac
