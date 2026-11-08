@@ -3,6 +3,10 @@
 {
   "PreToolUse": [
     {
+      "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+      "hooks": [{ "type": "command", "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
+    },
+    {
       "matcher": "Bash",
       "hooks": [{
         "type": "command",
@@ -164,6 +168,10 @@
   ],
   "PostToolUse": [
     {
+      "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+      "hooks": [{ "type": "command", "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
+    },
+    {
       "matcher": "EnterWorktree",
       "hooks": [{
         "type": "command",
@@ -293,6 +301,10 @@
     }
   ],
   "PostToolUseFailure": [
+    {
+      "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+      "hooks": [{ "type": "command", "command": "bun {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
+    },
     {
       "matcher": "Bash",
       "hooks": [
