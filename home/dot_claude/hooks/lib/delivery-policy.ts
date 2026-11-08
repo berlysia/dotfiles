@@ -1543,12 +1543,32 @@ export function decideMerge(state: MergeState): MergeDecision {
     return stop(30, "PR head is the default branch");
   }
   if (pr.isCrossRepository) return stop(30, "PR comes from a fork");
+  if (pr.mergeStateStatus === "DIRTY") {
+    return stop(
+      30,
+      "mergeStateStatus is DIRTY; merge or rebase the base branch to resolve conflicts",
+    );
+  }
 
   const verdict = judgeRequiredChecks(state);
   if (verdict.kind !== "passed") return verdict;
 
   if (pr.mergeStateStatus === "UNKNOWN") {
     return { kind: "wait", reason: "mergeStateStatus is UNKNOWN" };
+  }
+  if (pr.mergeStateStatus === "UNSTABLE") {
+    const outcomes = [
+      ...state.checkRuns.map(classifyCheckRun),
+      ...state.statusContexts.map((status) =>
+        classifyStatusState(status.state),
+      ),
+    ];
+    if (!outcomes.includes("fail") && outcomes.includes("pending")) {
+      return {
+        kind: "wait",
+        reason: "mergeStateStatus is UNSTABLE while checks are pending",
+      };
+    }
   }
   if (pr.mergeStateStatus !== "CLEAN") {
     return stop(30, `mergeStateStatus is ${pr.mergeStateStatus}`);

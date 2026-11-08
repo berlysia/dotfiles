@@ -503,6 +503,16 @@ describe("decideMerge table", () => {
     assert.equal(d.kind === "stop" && d.code, 30);
   });
 
+  it("stops on conflicts before waiting for required checks", () => {
+    const state = passingState({ checkRuns: [] });
+    const decision = decideMerge({
+      ...state,
+      pr: { ...state.pr, mergeStateStatus: "DIRTY" },
+    });
+    assert.ok(decision.kind === "stop" && decision.code === 30);
+    assert.match(decision.reason, /merge or rebase.*base branch/i);
+  });
+
   it("a failure wins over a pending check (row 6 before 7)", () => {
     const d = decideMerge(
       passingState({
@@ -529,6 +539,38 @@ describe("decideMerge table", () => {
     });
     assert.ok(blocked.kind === "stop" && blocked.code === 30);
     assert.match(blocked.reason, /BLOCKED/);
+  });
+
+  it("waits for a pending non-required check when UNSTABLE", () => {
+    const base = passingState();
+    const decision = decideMerge({
+      ...base,
+      pr: { ...base.pr, mergeStateStatus: "UNSTABLE" },
+      checkRuns: [
+        ...base.checkRuns,
+        { name: "optional", status: "IN_PROGRESS", conclusion: null, appId: 1 },
+      ],
+    });
+    assert.equal(decision.kind, "wait");
+  });
+
+  it("stops on UNSTABLE when a non-required check failed even if another is pending", () => {
+    const base = passingState();
+    const decision = decideMerge({
+      ...base,
+      pr: { ...base.pr, mergeStateStatus: "UNSTABLE" },
+      checkRuns: [
+        ...base.checkRuns,
+        { name: "optional", status: "IN_PROGRESS", conclusion: null, appId: 1 },
+        {
+          name: "failed",
+          status: "COMPLETED",
+          conclusion: "FAILURE",
+          appId: 1,
+        },
+      ],
+    });
+    assert.ok(decision.kind === "stop" && decision.code === 30);
   });
 
   it("an in-progress run waits, a cancelled run is 33, lowercase success passes", () => {
