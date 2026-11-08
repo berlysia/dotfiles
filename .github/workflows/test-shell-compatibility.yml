@@ -1,23 +1,6 @@
 name: Shell Compatibility Test
 
 on:
-  push:
-    branches: [master, main]
-    paths:
-      - "home/dot_shell_common/**"
-      - "home/dot_bashrc"
-      - "home/dot_bash_profile"
-      - "home/dot_zsh/**"
-      - "home/dot_zshenv"
-      - "home/dot_zshrc"
-      - ".github/workflows/test-shell-compatibility.yml"
-      - ".github/actions/install-chezmoi/**"
-      - "tests/shell-gate/**"
-      - "home/dot_codex/.config.toml"
-      - "home/.chezmoiignore"
-      # The fixture home is built with chezmoi apply, which reads the externals.
-      - "home/.chezmoiexternal.toml.tmpl"
-      - "home/.chezmoiscripts/run_onchange_install-packages-1-darwin.sh.tmpl"
   pull_request:
     branches: [master, main]
     paths:
@@ -35,17 +18,25 @@ on:
       # The fixture home is built with chezmoi apply, which reads the externals.
       - "home/.chezmoiexternal.toml.tmpl"
       - "home/.chezmoiscripts/run_onchange_install-packages-1-darwin.sh.tmpl"
-  workflow_dispatch: # Allow manual trigger
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run on macOS (billed at 10x the Linux rate)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "47 18 * * *"
+    - cron: "17 18 * * 0"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'schedule' && github.event.schedule == '17 18 * * 0' && '["macos-latest"]' || github.event_name == 'workflow_dispatch' && inputs.macos && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     permissions:

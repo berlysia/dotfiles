@@ -1,13 +1,6 @@
 name: plamo-translate Tests
 
 on:
-  push:
-    branches: [master, main]
-    paths:
-      - "home/dot_local/bin/executable_plamo-translate"
-      - "tests/plamo-translate/**"
-      - ".github/workflows/ci-plamo-translate.yml"
-      - "package.json"
   pull_request:
     branches: [master, main]
     paths:
@@ -16,9 +9,11 @@ on:
       - ".github/workflows/ci-plamo-translate.yml"
       - "package.json"
   workflow_dispatch:
+  schedule:
+    - cron: "47 18 * * *"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

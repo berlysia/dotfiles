@@ -54,7 +54,7 @@ echo
 # 丸ごと整形して stage し直すと未 stage の hunk まで commit に入るため。
 #
 # 全体 stage 以外の経路で混入した違反やフォーマッタ更新による drift は、
-# 必須チェックの ci-format.yml (リポジトリ全体に format:check) が検知する。
+# 必須チェックの ci-lint.yml (リポジトリ全体に format:check) が検知する。
 echo -e "${BLUE}🎨 Formatting staged files...${NC}"
 if command -v bun &> /dev/null; then
     if ! "${REPO_ROOT}/scripts/format-staged.sh"; then

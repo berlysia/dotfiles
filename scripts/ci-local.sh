@@ -24,8 +24,8 @@ Usage:
 
 Targets:
   typescript | ts   Run .github/workflows/ci-typescript.yml
-  codex            Run .github/workflows/validate-codex-config.yml
-  shell            Run .github/workflows/ci-shellcheck.yml (actrun cannot run jdx/mise-action; run ./scripts/lint-shell.sh directly instead)
+  codex            Run .github/workflows/ci-lint.yml (also covers the shell lint; actrun cannot run jdx/mise-action, so run ./scripts/lint-shell.sh directly for that part)
+  shell            Same workflow as codex: .github/workflows/ci-lint.yml
   all              Run all supported local workflows
   lint             Run actrun workflow lint
 
@@ -61,11 +61,8 @@ workflow_path() {
         typescript | ts)
             printf '%s\n' ".github/workflows/ci-typescript.yml"
             ;;
-        codex)
-            printf '%s\n' ".github/workflows/validate-codex-config.yml"
-            ;;
-        shell)
-            printf '%s\n' ".github/workflows/ci-shellcheck.yml"
+        codex | shell)
+            printf '%s\n' ".github/workflows/ci-lint.yml"
             ;;
         *)
             return 1
@@ -171,15 +168,12 @@ main() {
             ;;
         all)
             local typescript_workflow
-            local codex_workflow
-            local shell_workflow
+            local lint_workflow
             typescript_workflow="$(workflow_path typescript)"
-            codex_workflow="$(workflow_path codex)"
-            shell_workflow="$(workflow_path shell)"
+            lint_workflow="$(workflow_path codex)"
 
             run_workflow "${typescript_workflow}" ${extra_args[@]+"${extra_args[@]}"}
-            run_workflow "${codex_workflow}" ${extra_args[@]+"${extra_args[@]}"}
-            run_workflow "${shell_workflow}" ${extra_args[@]+"${extra_args[@]}"}
+            run_workflow "${lint_workflow}" ${extra_args[@]+"${extra_args[@]}"}
             ;;
         typescript | ts | codex | shell)
             local workflow

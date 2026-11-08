@@ -1,4 +1,4 @@
-# Shared by CI (.github/workflows/lint-actions.yml), scripts/lint-actions.sh and
+# Shared by CI (.github/workflows/ci-lint.yml), scripts/lint-actions.sh and
 # scripts/hooks/pre-push; each passes --config-file because a worktree lives under the
 # main checkout's .git/ and automatic discovery can pick up the main checkout's file.
 #

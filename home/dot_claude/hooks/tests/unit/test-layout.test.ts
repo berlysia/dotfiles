@@ -210,14 +210,9 @@ function workflowProblems(yml: string): string[] {
     "tests/install-chezmoi.test.mjs",
     "tests/chezmoiremove-coverage.test.mjs",
   ];
-  for (const [event, next] of [
-    ["push", "pull_request"],
-    ["pull_request", "workflow_dispatch"],
-  ] as const) {
-    const paths = workflowPaths(yml, event, next);
-    for (const path of required) {
-      if (!paths.includes(path)) problems.push(`${event} paths: ${path}`);
-    }
+  const paths = workflowPaths(yml, "pull_request", "workflow_dispatch");
+  for (const path of required) {
+    if (!paths.includes(path)) problems.push(`pull_request paths: ${path}`);
   }
   return problems;
 }
@@ -330,7 +325,7 @@ describe("heavy suite wiring (spec K5)", () => {
     ok(packageScriptProblems(noGlob).length > 0);
   });
 
-  it("runs the three suites in CI and watches tests/heavy in both path lists", () => {
+  it("runs the three suites in CI and watches tests/heavy in the pull_request path list", () => {
     const yml = readFileSync(
       join(repoRoot, ".github", "workflows", "ci-typescript.yml"),
       "utf8",
