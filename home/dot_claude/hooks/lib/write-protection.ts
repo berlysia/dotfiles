@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
+import { sharedTmpTarget } from "./shared-tmp.ts";
 import {
   errnoOf,
   isUnderRoot,
@@ -166,9 +167,14 @@ export function classifyWriteTarget(
     const w = worktreeCheck.candidate ? worktreeCheck.root : null;
     if (w !== null) {
       const realW = ctx.fs.realpath(w);
-      if (physical.path === realW && opts.worktreeRootIsContent)
+      const shared = sharedTmpTarget(w);
+      const effectivePath =
+        shared && isUnderRoot(physical.path, shared)
+          ? join(realW, ".tmp", relative(shared, physical.path))
+          : physical.path;
+      if (effectivePath === realW && opts.worktreeRootIsContent)
         return { kind: "worktree-content", worktreeRoot: w };
-      if (physical.path === realW || !isUnderRoot(physical.path, realW)) {
+      if (effectivePath === realW || !isUnderRoot(effectivePath, realW)) {
         return {
           kind: "hold",
           reason:
@@ -178,7 +184,7 @@ export function classifyWriteTarget(
       }
       const reason =
         findHoldSegment(relative(w, absPath), "worktree", ctx) ??
-        findHoldSegment(relative(realW, physical.path), "worktree", ctx);
+        findHoldSegment(relative(realW, effectivePath), "worktree", ctx);
       return reason
         ? { kind: "hold", reason }
         : { kind: "worktree-content", worktreeRoot: w };

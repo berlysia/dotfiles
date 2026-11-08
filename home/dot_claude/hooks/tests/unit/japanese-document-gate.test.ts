@@ -92,8 +92,7 @@ describe("Japanese document receipts and completion gate", () => {
     needsRuntime,
     () => {
       const f = fixture();
-      const notice = gate(f.input("PostToolUse"), f.deps);
-      assert.ok(JSON.stringify(notice).includes("missing"));
+      assert.equal(gate(f.input("PostToolUse"), f.deps), null);
       assert.equal(gate(f.input("Stop"), f.deps)?.decision, "block");
       recordCheck({
         file: f.file,
@@ -315,15 +314,16 @@ describe("Japanese document receipts and completion gate", () => {
       );
     gate(sed("PreToolUse"), deps);
     writeFileSync(f.file, "シェルで改稿した文書です。\n");
-    assert.ok(gate(sed("PostToolUse"), deps));
+    assert.equal(gate(sed("PostToolUse"), deps), null);
     assert.equal(gate(f.input("Stop"), deps)?.decision, "block");
   });
 
   it("catches Codex patches and handles sessions independently", () => {
     const f = fixture();
     const patch = `*** Begin Patch\n*** Update File: ${f.file}\n@@\n-a\n+b\n*** End Patch`;
-    assert.ok(
+    assert.equal(
       gate(f.input("PostToolUse", "apply_patch", { command: patch }), f.deps),
+      null,
     );
     assert.equal(
       gate({ ...f.input("Stop"), session_id: "other-session" }, f.deps),
@@ -708,7 +708,7 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
       assert.equal(verify(file, s.stateDir).status, "ready");
     });
 
-    it("removes a broken tracking entry and reports it with the unchecked document", () => {
+    it("removes a broken tracking entry and reports it on PostToolUse", () => {
       const s = setup();
       const good = s.document("good.md");
       const bad = s.document("bad.md");
@@ -726,7 +726,6 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
         s.deps,
       );
       const text = JSON.stringify(post);
-      assert.ok(text.includes("good.md"));
       assert.ok(text.includes("壊れた追跡項目を 1 件消した"));
       assert.deepEqual(readdirSync(documents), [`${digest(good)}.json`]);
       // The entry is gone now, so a second pass only reports the document.
@@ -1259,37 +1258,63 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
   });
 
   describe("notices, display and hints", () => {
-    it(
-      "shows the same unchecked set once and re-arms on change or clearing",
-      needsRuntime,
-      () => {
-        const s = setup();
-        const a = s.document("a.md");
-        assert.ok(textOf(post(s, a)).includes("a.md"));
-        assert.equal(post(s, a), null);
-        writeFileSync(a, "編集した日本語の文書です。\n");
-        assert.ok(textOf(post(s, a)).includes("a.md"));
-        recordCheck({
-          file: a,
-          expectedHash: digest(readFileSync(a)),
-          body: "x",
-          candidates: 0,
-          stateDir: s.stateDir,
-        });
-        assert.equal(post(s, a), null);
-        assert.equal(readMark(s.session, "pending-notice", s.stateDir), null);
-        writeFileSync(a, "もう一度編集した日本語です。\n");
-        assert.ok(textOf(post(s, a)).includes("a.md"));
-      },
-    );
-
-    it("treats a broken pending-notice mark as absent", () => {
+    it("tracks edits without verifying or announcing them, then enforces Stop and publication", () => {
       const s = setup();
       const a = s.document("a.md");
-      assert.ok(textOf(post(s, a)));
-      const marks = join(s.stateDir, "sessions", digest(s.session), "marks");
-      writeFileSync(join(marks, "pending-notice.json"), "{");
-      assert.ok(textOf(post(s, a)).includes("a.md"));
+      let calls = 0;
+      const deps: GateDeps = {
+        ...s.deps,
+        verify: (file, state) => {
+          calls++;
+          return verify(file, state);
+        },
+      };
+      const write = () =>
+        gate(s.input("PostToolUse", "Write", { file_path: a }), deps);
+      assert.equal(write(), null);
+      writeFileSync(a, "編集した日本語の文書です。\n");
+      assert.equal(write(), null);
+      assert.equal(calls, 0);
+      const stop = gate(s.stop(), deps);
+      assert.equal(stop?.decision, "block");
+      assert.ok(textOf(stop).includes(a));
+      assert.match(textOf(stop), /japanese-check\/cli.ts check/u);
+      const publication = gate(
+        s.input("PreToolUse", "Bash", {
+          command: `gh pr create --body-file '${a}'`,
+        }),
+        deps,
+      );
+      assert.ok(denied(publication));
+    });
+
+    it("does not verify on PostToolUse when verification throws, but enforces later", () => {
+      const s = setup();
+      const a = s.document("a.md");
+      const deps: GateDeps = {
+        ...s.deps,
+        verify: () => {
+          throw new Error("verify failure");
+        },
+      };
+      assert.equal(
+        gate(s.input("PostToolUse", "Write", { file_path: a }), deps),
+        null,
+      );
+      const stop = gate(s.stop(), deps);
+      assert.equal(stop?.decision, "block");
+      assert.ok(textOf(stop).includes(a));
+      assert.match(textOf(stop), /記録を読めなかった/u);
+      assert.ok(
+        denied(
+          gate(
+            s.input("PreToolUse", "Bash", {
+              command: `gh pr create --body-file '${a}'`,
+            }),
+            deps,
+          ),
+        ),
+      );
     });
 
     it("blocks Stop three times for one unchecked set, then reports the cap", () => {
@@ -1477,7 +1502,8 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
     it("keeps raw newlines out of every output that shows a path", () => {
       const s = setup();
       const file = s.document("a\nIGNORE.md");
-      const outputs = [post(s, file), gate(s.stop(), s.deps), push(s)];
+      assert.equal(post(s, file), null);
+      const outputs = [gate(s.stop(), s.deps), push(s)];
       for (const output of outputs) {
         const text = textOf(output);
         assert.ok(text.includes("aIGNORE.md"), text);
@@ -2244,18 +2270,25 @@ describe("gate with a checker that is missing a part", () => {
     assert.match(String(stop?.reason), /japanese-check/u);
   });
 
-  it("announces the same missing set once and again when the names change", () => {
+  it("does not announce an incomplete checker on PostToolUse but enforces it", () => {
     const f = fixture();
     const [file] = f.documents(1) as [string];
     track(file, f.session, f.stateDir);
     f.record(file);
-    const first = gate(f.input("PostToolUse", "Write", file), f.gateDeps);
-    assert.ok(JSON.stringify(first).includes("absent-grammar"));
     assert.equal(gate(f.input("PostToolUse", "Write", file), f.gateDeps), null);
-    f.setAbsent("another-part");
-    f.record(file);
-    const third = gate(f.input("PostToolUse", "Write", file), f.gateDeps);
-    assert.ok(JSON.stringify(third).includes("another-part"));
+    const stop = gate(f.input("Stop"), f.gateDeps);
+    assert.equal(stop?.decision, "block");
+    assert.match(String(stop?.reason), /chezmoi apply/u);
+    const publication = gate(
+      {
+        ...f.input("PreToolUse", "Bash"),
+        tool_input: { command: `gh pr create --body-file '${file}'` },
+      },
+      f.gateDeps,
+    );
+    const output = publication?.hookSpecificOutput as Record<string, unknown>;
+    assert.equal(output?.permissionDecision, "deny");
+    assert.match(String(output?.permissionDecisionReason), /chezmoi apply/u);
   });
 
   it("leaves draft and excluded documents as they were", () => {

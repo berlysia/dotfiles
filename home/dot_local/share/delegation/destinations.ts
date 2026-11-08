@@ -104,7 +104,7 @@ export function offloadDisplay(
   }
   const note = d.displayNote === undefined ? "" : `、${d.displayNote}`;
   const variant = d.variant === undefined ? "" : ` --variant ${d.variant}`;
-  return `${d.label} (delegation offload --exposure ${exposure} --model ${d.match.model}${variant} --brief-file <絶対パス>${write ? " --write" : ""}。シェル無し。テストはメインループで${note})`;
+  return `${d.label} (delegation offload --exposure ${exposure} --model ${d.match.model}${variant} --brief-file <絶対パス>${write ? " --write" : ""}。検査は sandbox_run で。メインループは差分を読み、検査を流し直す${note})`;
 }
 
 export function effortTrialDisplay(
