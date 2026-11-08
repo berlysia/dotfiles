@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
-# Local counterpart of .github/workflows/lint-actions.yml (jactionlint job)
+# Local counterpart of .github/workflows/ci-lint.yml (mise-checks job: jactionlint step)
 
 set -euo pipefail
 

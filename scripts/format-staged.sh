@@ -9,7 +9,7 @@
 #
 # oxfmt のフラグはここで再定義せず、package.json の format:files だけを呼ぶ
 # (フラグの二重管理で CI の format:check と対象がずれた過去がある)。
-# リポジトリ全体のずれは、必須チェックの ci-format.yml が検知する。
+# リポジトリ全体のずれは、必須チェックの ci-lint.yml が検知する。
 #
 # Exit codes: 0 成功 / 1 部分 stage の違反・oxfmt の異常終了・git の異常
 

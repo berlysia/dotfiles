@@ -1,16 +1,6 @@
 name: git-worktree-cleanup Tests
 
 on:
-  push:
-    branches: [master, main]
-    paths:
-      - "home/dot_local/bin/executable_git-worktree-cleanup"
-      - "home/dot_local/bin/executable_git-worktree-create"
-      - "home/dot_local/bin/executable_git-worktree-deps"
-      - "tests/git-worktree-cleanup/**"
-      - "tests/git-worktree-create/**"
-      - "tests/git-worktree-deps/**"
-      - ".github/workflows/ci-git-worktree-cleanup.yml"
   pull_request:
     branches: [master, main]
     paths:
@@ -22,10 +12,18 @@ on:
       - "tests/git-worktree-deps/**"
       - ".github/workflows/ci-git-worktree-cleanup.yml"
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run on macOS (billed at 10x the Linux rate)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "47 18 * * *"
+    - cron: "17 18 * * 0"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -36,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'schedule' && github.event.schedule == '17 18 * * 0' && '["macos-latest"]' || github.event_name == 'workflow_dispatch' && inputs.macos && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

@@ -1,27 +1,6 @@
 name: agent-vm Launcher Tests
 
 on:
-  push:
-    branches: [master, main]
-    paths:
-      - "home/dot_local/bin/executable_agent-vm"
-      - "home/dot_local/bin/executable_agent-vm-node-modules"
-      - "home/dot_codex/**"
-      - "home/.chezmoiremove"
-      - "tests/agent-vm/**"
-      - ".github/workflows/ci-agent-vm.yml"
-      - "agent-vm/**"
-      - "home/.chezmoi.toml.tmpl"
-      - "home/dot_config/mise/**"
-      - "home/.chezmoiscripts/**"
-      - "home/.chezmoiignore"
-      - "home/.chezmoidata/**"
-      - "home/.chezmoiexternal.toml.tmpl"
-      - "home/dot_shell_common/agent_vm.sh"
-      - "home/dot_shell_common/darwin.sh"
-      - "home/dot_zshenv"
-      - "home/dot_zshrc"
-      - "home/dot_zsh/**"
   pull_request:
     branches: [master, main]
     paths:
@@ -44,10 +23,18 @@ on:
       - "home/dot_zshrc"
       - "home/dot_zsh/**"
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run on macOS (billed at 10x the Linux rate)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "47 18 * * *"
+    - cron: "17 18 * * 0"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -58,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'schedule' && github.event.schedule == '17 18 * * 0' && '["macos-latest"]' || github.event_name == 'workflow_dispatch' && inputs.macos && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
