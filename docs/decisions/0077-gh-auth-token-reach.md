@@ -10,7 +10,7 @@ accepted (2026-11-09)
 
 - default の PAT（public_repo）は、org の OAuth と同じ org agent に置かれ、`ghk unlock org` で一緒に入っていた。org agent がロックされていると、他人の公開 repo を読む呼び出しや、自分の repo の外での `gh api user` まで止まった。
 - 2026-11-08、dotfiles-feedback が自分の repo の worktree の中でも org agent を求めて止まった。wrapper は `gh api --method GET user` の `--method` を見て、書き込みと判定していた。そのため、自分の repo での名指しなし読み取りを App のトークンに回す例外が適用されなかった。
-- ghtkn の App のユーザートークンは、App を入れていない公開 repo も読める（2026-11-09、gh 2.103.2）。ただし `user/orgs` と `user/repos` は、自分が App を入れた範囲しか返さない。
+- ghtkn の App のユーザートークンは、App を入れていない公開 repo も読める（2026-11-09、gh 2.103.2）。`user/repos` は PAT より多くの repo を返し、PAT で見える repo はすべて含む。`user/orgs` は App のトークンでは 0 件で、PAT（public_repo）では権限が足りず読めない。
 - PAT は public_repo だけを持ち、他人の private repo を読めない。App のトークンも読めない。
 
 新規にした理由: ADR-0046（delivery-policy の台帳）は gh の認証が閉じたときの待ち方を扱うが、どのトークンをどの呼び出しに渡すかを扱っていない。gh-auth の振り分けはこれまで commit の本文にしか記録が無かった。
@@ -62,9 +62,15 @@ accepted (2026-11-09)
 ## Consequences
 
 - PAT（公開 repo への書き込みができる）は、日常の `ghk unlock mine` で開くようになった。使える範囲は公開 repo に限られ、寿命の上限で閉じる。
-- R1: 自分の repo の外で `user/orgs` と `user/repos` を読むと、PAT のときより結果が少なくなりうる。差があっても振り分けは K1 のまま変えない。
+- R1: `user/*` の読み取りを App のトークンに移しても、PAT で読めていた結果は失われない。所属する org の一覧は、どちらのトークンでも読めない。
 - R3: agent や unit を変えて適用すると、ghtkn・org・pat の 3 つが閉じる。`ghk unlock mine` と `ghk unlock org` をやり直す。
 - 承認の境界は変わらない。会社の org への読み取りは従来どおり承認なしで org を使い、書き込みは従来どおり承認を求める。
+
+## Amendments
+
+### 2026-11-09: R1 の比較の結果を反映した
+
+`user/orgs` と `user/repos` を PAT と App のトークンで全ページ取得して比べ、Context と R1 の見立てを結果に合わせて直した。決定は変えていない。
 
 ## References
 
