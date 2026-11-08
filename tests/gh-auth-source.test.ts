@@ -30,7 +30,7 @@ test("source selection follows the routing table", async (t) => {
     {
       args: ["repo", "view", "cli/cli"],
       remote: "dwango",
-      expected: "default",
+      expected: "pat",
     },
     { args: ["pr", "view", "1"], remote: "dwango", expected: "org" },
     {
@@ -48,7 +48,7 @@ test("source selection follows the routing table", async (t) => {
     {
       args: ["issue", "create", "-R", "cli/cli", "-t", "x"],
       remote: null,
-      expected: "default",
+      expected: "pat",
     },
     {
       args: ["api", "repos/cli/cli"],
@@ -67,7 +67,7 @@ test("source selection follows the routing table", async (t) => {
       [
         ["dwango", "org"],
         [null, "org"],
-        ["berlysia", "default"],
+        ["berlysia", "pat"],
       ] as const
     ).map(([remote, expected]) => ({
       args: ["pr", "view", "1", "-R", "dwango/x"],
@@ -80,13 +80,13 @@ test("source selection follows the routing table", async (t) => {
       expected: "ghtkn",
     },
     { args: ["api", "user", "-X", "POST"], remote: null, expected: "approval" },
-    { args: ["co", "1"], remote: null, human: true, expected: "default" },
+    { args: ["co", "1"], remote: null, human: true, expected: "pat" },
     { args: ["api", "user"], remote: "berlysia", expected: "ghtkn" },
     {
       args: ["pr", "view", "1", "-R", "bad repo"],
       remote: null,
       human: true,
-      expected: "default",
+      expected: "pat",
     },
     {
       args: ["repo", "view", "cli/cli"],

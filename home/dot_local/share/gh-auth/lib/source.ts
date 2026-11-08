@@ -1,7 +1,7 @@
 import type { Access } from "./classify.ts";
 import type { OwnerResult } from "./owner.ts";
 
-export type Source = "ghtkn" | "org" | "default";
+export type Source = "ghtkn" | "org" | "pat";
 type Input = {
   owner: Exclude<OwnerResult, { kind: "other-host" }>;
   access: Access;
@@ -29,7 +29,7 @@ export function selectSource({
     case "other":
       if (humanAsked) return { stop: "confirm-human" };
       return {
-        source: approved ? "org" : access === "read" ? "ghtkn" : "default",
+        source: approved ? "org" : access === "read" ? "ghtkn" : "pat",
       };
     case "undetermined":
       if (humanAsked) return { stop: "confirm-human" };
@@ -41,6 +41,6 @@ export function selectSource({
         return { source: "ghtkn" };
       if (access === "write" && !human && !approved)
         return { stop: "approval" };
-      return { source: "default" };
+      return { source: "pat" };
   }
 }

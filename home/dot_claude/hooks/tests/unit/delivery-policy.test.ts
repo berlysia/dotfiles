@@ -916,6 +916,46 @@ describe("protected paths", () => {
 });
 
 describe("guarded home paths", () => {
+  it("protects the pat agent unit and drop-in at source and destination", () => {
+    assert.equal(
+      isProtectedPath("home/dot_config/systemd/user/gh-pat-agent.service.tmpl"),
+      true,
+    );
+    assert.equal(
+      isProtectedPath(
+        "home/dot_config/systemd/user/gh-pat-agent.service.d/override.conf",
+      ),
+      true,
+    );
+    assert.ok(
+      GUARDED_HOME_PATHS.includes(".config/systemd/user/gh-pat-agent.service"),
+    );
+    assert.ok(
+      GUARDED_HOME_PATHS.includes(
+        ".config/systemd/user/gh-pat-agent.service.d/",
+      ),
+    );
+  });
+
+  it("explicitly denies editing the deployed pat agent unit and drop-ins", () => {
+    const settings = JSON.parse(
+      readFileSync(
+        new URL("../../../.settings.permissions.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { deny: string[] };
+    assert.ok(
+      settings.deny.includes(
+        "Edit(~/.config/systemd/user/gh-pat-agent.service)",
+      ),
+    );
+    assert.ok(
+      settings.deny.includes(
+        "Edit(~/.config/systemd/user/gh-pat-agent.service.d/**)",
+      ),
+    );
+  });
+
   it("lists each path as an Edit deny rule", () => {
     const rules = guardedHomeDenyRules();
     for (const path of GUARDED_HOME_PATHS) {

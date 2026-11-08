@@ -3,17 +3,17 @@ import net from "node:net";
 import path from "node:path";
 import { agentSocketPath, type HeldToken } from "./lib/agent-client.ts";
 
-// Holds the org access token and the default PAT in memory, handed over once
-// by `ghk unlock org` right after this process starts. It never refreshes and
+// Holds one token in memory, handed over once after this process starts.
+// It never refreshes and
 // never sees a refresh token; systemd's RuntimeMaxSec ends it, and with it
 // the tokens. Wire format: lib/agent-client.ts.
 
 const MAX_REQUEST_BYTES = 16 * 1024;
 const READ_TIMEOUT_MS = 1_000;
 
-type Held = { org: HeldToken; default: HeldToken };
-let held: Held | null = null;
+let held: HeldToken | null = null;
 let loadAccepted = false;
+const kind = process.env.GH_AUTH_AGENT_KIND;
 
 function isHeldToken(v: unknown): v is HeldToken {
   const t = v as Record<string, unknown> | null;
@@ -38,22 +38,21 @@ export function handleRequest(line: string, now: Date = new Date()): unknown {
     return { error: "bad_json" };
   }
   if (req.op === "get") {
-    if (req.kind !== "org" && req.kind !== "default")
-      return { error: "bad_kind" };
-    const token = held?.[req.kind];
+    if (req.kind !== kind) return { error: "bad_kind" };
+    const token = held;
     if (!token || Date.parse(token.expiresAt) <= now.getTime())
       return { closed: true };
     return { ok: true, token: token.token, expiresAt: token.expiresAt };
   }
   if (req.op === "load") {
+    if (req.kind !== kind) return { error: "bad_kind" };
     if (loadAccepted) return { error: "already_loaded" };
-    if (!isHeldToken(req.org) || !isHeldToken(req.default))
-      return { error: "bad_load" };
+    if (!isHeldToken(req)) return { error: "bad_load" };
     loadAccepted = true;
-    // Copy only the two fields, so nothing else a caller sent stays in memory.
+    // Copy only these fields, so nothing else a caller sent stays in memory.
     held = {
-      org: { token: req.org.token, expiresAt: req.org.expiresAt },
-      default: { token: req.default.token, expiresAt: req.default.expiresAt },
+      token: req.token,
+      expiresAt: req.expiresAt,
     };
     return { ok: true };
   }
@@ -102,17 +101,23 @@ function prepareSocket(socketPath: string): void {
 }
 
 if (import.meta.main) {
-  const socketPath = agentSocketPath();
+  if (kind !== "org" && kind !== "pat") {
+    process.stderr.write(
+      "gh-auth-agent: GH_AUTH_AGENT_KIND must be org or pat\n",
+    );
+    process.exit(1);
+  }
+  const socketPath = agentSocketPath(kind);
   try {
     prepareSocket(socketPath);
   } catch (error) {
-    process.stderr.write(`gh-org-agent: ${(error as Error).message}\n`);
+    process.stderr.write(`gh-${kind}-agent: ${(error as Error).message}\n`);
     process.exit(1);
   }
   process.umask(0o077);
   const server = net.createServer(serve);
   server.on("error", (error) => {
-    process.stderr.write(`gh-org-agent: ${error.message}\n`);
+    process.stderr.write(`gh-${kind}-agent: ${error.message}\n`);
     process.exit(1);
   });
   // Handlers go in before listen: a client can connect (and systemd or a test

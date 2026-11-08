@@ -138,25 +138,27 @@ function ghtknToken(env: NodeJS.ProcessEnv): string {
   );
 }
 
-async function agentToken(kind: "org" | "default"): Promise<string> {
+async function agentToken(kind: "org" | "pat"): Promise<string> {
   const reply = await getToken(kind, undefined, AGENT_TIMEOUT_MS);
+  const unlock = kind === "org" ? CMD.unlockOrg : CMD.unlockMine;
+  const unit = kind === "org" ? "gh-org-agent" : "gh-pat-agent.service";
   switch (reply.kind) {
     case "token":
       return reply.token;
     case "closed":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent is locked; run ${CMD.unlockOrg} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent is locked; run ${unlock} ${OUTSIDE}`,
       );
     case "stopped":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent is not running; run systemctl --user start gh-org-agent, then ${CMD.unlockOrg} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent is not running; run systemctl --user start ${unit}, then ${unlock} ${OUTSIDE}`,
       );
     default:
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent did not answer; run systemctl --user restart gh-org-agent, then ${CMD.unlockOrg} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent did not answer; run systemctl --user restart ${unit}, then ${unlock} ${OUTSIDE}`,
       );
   }
 }

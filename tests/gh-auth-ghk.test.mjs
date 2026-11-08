@@ -550,7 +550,7 @@ describe("ghk status", { concurrency: true }, () => {
   // The real org agent on the fake runtime dir. load = true gives it a token.
   async function startOrgAgent(ctx, load) {
     const child = spawn(realBun, ["run", path.join(shareSrc, "agent.ts")], {
-      env: ctx.env,
+      env: { ...ctx.env, GH_AUTH_AGENT_KIND: "org" },
       stdio: "ignore",
     });
     ctx.onCleanup(() => child.kill("SIGKILL"));
@@ -574,7 +574,7 @@ describe("ghk status", { concurrency: true }, () => {
     await new Promise((resolve) => {
       const s = net.createConnection(socket, () =>
         s.write(
-          `${JSON.stringify({ op: "load", org: { token: ORG_SECRET, expiresAt: future }, default: { token: ORG_SECRET, expiresAt: future } })}\n`,
+          `${JSON.stringify({ op: "load", kind: "org", token: ORG_SECRET, expiresAt: future })}\n`,
         ),
       );
       s.on("data", () => s.end());

@@ -76,7 +76,7 @@ function setup({ prompt = true } = {}) {
 
 async function startAgent(ctx, load) {
   const child = spawn(bunPath, ["run", path.join(shareSrc, "agent.ts")], {
-    env: ctx.env,
+    env: { ...ctx.env, GH_AUTH_AGENT_KIND: "org" },
     stdio: "ignore",
   });
   cleanups.push(() => child.kill("SIGKILL"));
@@ -100,7 +100,7 @@ async function startAgent(ctx, load) {
   await new Promise((resolve) => {
     const s = net.createConnection(ctx.socketPath, () =>
       s.write(
-        `${JSON.stringify({ op: "load", org: { token: "t1", expiresAt: future }, default: { token: "t2", expiresAt: future } })}\n`,
+        `${JSON.stringify({ op: "load", kind: "org", token: "t1", expiresAt: future })}\n`,
       ),
     );
     s.on("data", () => s.end());

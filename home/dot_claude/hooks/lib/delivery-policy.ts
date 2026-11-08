@@ -906,6 +906,8 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/dot_config/systemd/user/ghtkn-agent.service.d/",
   "home/dot_config/systemd/user/gh-org-agent.service.tmpl",
   "home/dot_config/systemd/user/gh-org-agent.service.d/",
+  "home/dot_config/systemd/user/gh-pat-agent.service.tmpl",
+  "home/dot_config/systemd/user/gh-pat-agent.service.d/",
   "home/dot_local/bin/executable_ghk",
   "home/dot_shell_common/gh_auth_unlock.sh",
   "home/dot_config/mise/conf.d/gh-auth.toml",
@@ -990,6 +992,8 @@ export const GUARDED_HOME_PATHS: readonly string[] = [
   ".config/systemd/user/ghtkn-agent.service.d/",
   ".config/systemd/user/gh-org-agent.service",
   ".config/systemd/user/gh-org-agent.service.d/",
+  ".config/systemd/user/gh-pat-agent.service",
+  ".config/systemd/user/gh-pat-agent.service.d/",
   ".local/bin/ghk",
   ".shell_common/gh_auth_unlock.sh",
 ];

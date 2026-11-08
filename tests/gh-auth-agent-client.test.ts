@@ -9,7 +9,7 @@ import path from "node:path";
 import {
   agentSocketPath,
   getToken,
-  loadTokens,
+  loadToken,
 } from "../home/dot_local/share/gh-auth/lib/agent-client.ts";
 
 type Cleanup = { after: (fn: () => void) => void };
@@ -28,8 +28,8 @@ function tempDir(t: Cleanup): string {
 async function fakeAgent(
   t: Cleanup,
   reply: (socket: net.Socket, line: string) => void,
+  sock = path.join(tempDir(t), "agent.sock"),
 ): Promise<{ sock: string; lines: string[] }> {
-  const sock = path.join(tempDir(t), "agent.sock");
   const lines: string[] = [];
   const open = new Set<net.Socket>();
   const server = net.createServer((s) => {
@@ -55,10 +55,14 @@ async function fakeAgent(
 
 test("the socket path is under XDG_RUNTIME_DIR/gh-auth", () => {
   assert.equal(
-    agentSocketPath({ XDG_RUNTIME_DIR: "/run/user/1000" }),
+    agentSocketPath("org", { XDG_RUNTIME_DIR: "/run/user/1000" }),
     "/run/user/1000/gh-auth/agent.sock",
   );
-  assert.throws(() => agentSocketPath({}), /XDG_RUNTIME_DIR/);
+  assert.equal(
+    agentSocketPath("pat", { XDG_RUNTIME_DIR: "/run/user/1000" }),
+    "/run/user/1000/gh-auth/pat.sock",
+  );
+  assert.throws(() => agentSocketPath("org", {}), /XDG_RUNTIME_DIR/);
 });
 
 test("token: an ok reply carries the token and its expiry", async (t) => {
@@ -77,8 +81,42 @@ test("token: an ok reply carries the token and its expiry", async (t) => {
 
 test("token: the kind asked for goes on the wire", async (t) => {
   const agent = await fakeAgent(t, (s) => s.end('{"closed":true}\n'));
-  await getToken("default", agent.sock);
-  assert.deepEqual(agent.lines, ['{"op":"get","kind":"default"}']);
+  await getToken("pat", agent.sock);
+  assert.deepEqual(agent.lines, ['{"op":"get","kind":"pat"}']);
+});
+
+test("getToken and loadToken select each kind's socket by default", async (t) => {
+  const run = tempDir(t);
+  fs.mkdirSync(path.join(run, "gh-auth"));
+  const previous = process.env.XDG_RUNTIME_DIR;
+  process.env.XDG_RUNTIME_DIR = run;
+  t.after(() => {
+    if (previous === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = previous;
+  });
+  for (const kind of ["org", "pat"] as const) {
+    const held = { token: `${kind}_only`, expiresAt: EXPIRES };
+    const agent = await fakeAgent(
+      t,
+      (s, line) => {
+        const request = JSON.parse(line) as { op: string; kind: string };
+        assert.equal(request.kind, kind);
+        s.end(
+          `${JSON.stringify(request.op === "get" ? { ok: true, ...held } : { ok: true })}\n`,
+        );
+      },
+      agentSocketPath(kind),
+    );
+    assert.deepEqual(await loadToken(kind, held), { ok: true });
+    assert.deepEqual(await getToken(kind), { kind: "token", ...held });
+    assert.deepEqual(
+      agent.lines.map((line) => JSON.parse(line)),
+      [
+        { op: "load", kind, ...held },
+        { op: "get", kind },
+      ],
+    );
+  }
 });
 
 test("closed: a closed reply is kind closed", async (t) => {
@@ -128,26 +166,25 @@ test("no-answer: a closed connection or a malformed reply", async (t) => {
   assert.deepEqual(await getToken("org", partial.sock), { kind: "no-answer" });
 });
 
-test("loadTokens: ok, refused, stopped and no answer", async (t) => {
-  const org = { token: "gho_o", expiresAt: EXPIRES };
+test("loadToken: ok, refused, stopped and no answer", async (t) => {
   const pat = { token: "ghp_p", expiresAt: EXPIRES };
   const okAgent = await fakeAgent(t, (s) => s.end('{"ok":true}\n'));
-  assert.deepEqual(await loadTokens(org, pat, okAgent.sock), { ok: true });
+  assert.deepEqual(await loadToken("pat", pat, okAgent.sock), { ok: true });
   assert.deepEqual(JSON.parse(okAgent.lines[0] ?? ""), {
     op: "load",
-    org,
-    default: pat,
+    kind: "pat",
+    ...pat,
   });
 
   const refusing = await fakeAgent(t, (s) =>
     s.end('{"error":"already_loaded"}\n'),
   );
-  const refused = await loadTokens(org, pat, refusing.sock);
+  const refused = await loadToken("pat", pat, refusing.sock);
   assert.equal(refused.ok, false);
   assert.match(refused.ok ? "" : refused.reason, /already_loaded/);
 
-  const gone = await loadTokens(
-    org,
+  const gone = await loadToken(
+    "pat",
     pat,
     path.join(tempDir(t), "missing.sock"),
   );
@@ -155,7 +192,7 @@ test("loadTokens: ok, refused, stopped and no answer", async (t) => {
   assert.match(gone.ok ? "" : gone.reason, /not running/);
 
   const silent = await fakeAgent(t, () => {});
-  const unanswered = await loadTokens(org, pat, silent.sock, 100);
+  const unanswered = await loadToken("pat", pat, silent.sock, 100);
   assert.equal(unanswered.ok, false);
   assert.match(unanswered.ok ? "" : unanswered.reason, /did not answer/);
 });
