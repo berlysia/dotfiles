@@ -77,9 +77,9 @@ async function fixture(
     await fs.rm(root, { recursive: true, force: true });
   }
 }
-// 宛先の確認（api user と repo view）は別に数え、argvs は GitHub の閲覧・一覧だけを返す。
+// 宛先の確認（repo view）は別に数え、argvs は GitHub の閲覧・一覧だけを返す。
 const isCheck = (argv: readonly string[]) =>
-  argv[0] === "repo" || (argv[0] === "api" && argv.includes("user"));
+  argv[0] === "repo" && argv[1] === "view";
 const argvs = (fake: ReturnType<typeof fakeGh>) =>
   fake.calls.filter((c) => !isCheck(c.argv)).map((c) => c.argv.join(" "));
 const checks = (fake: ReturnType<typeof fakeGh>) =>
@@ -197,8 +197,8 @@ it("target: the destination is checked once before the first GitHub read of #N",
   fixture(async ({ fake, deps }) => {
     fake.issues.push(issue(7, id(1)));
     await resolveTarget("#7", deps);
-    strictEqual(checks(fake), 2);
-    ok(isCheck(fake.calls[0]!.argv) && isCheck(fake.calls[1]!.argv));
+    strictEqual(checks(fake), 1);
+    ok(isCheck(fake.calls[0]!.argv));
   }));
 for (const arg of ["#7", id(1)])
   it(`target: ${arg} against a non-private destination reads and lists nothing`, () =>
@@ -232,5 +232,5 @@ it("target: a shared ensureDestination makes later resolutions reuse one check",
     const shared = withEnsuredDestination(deps);
     await resolveTarget("#7", shared);
     await resolveTarget("#8", shared);
-    strictEqual(checks(fake), 2);
+    strictEqual(checks(fake), 1);
   }));

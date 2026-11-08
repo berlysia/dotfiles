@@ -59,6 +59,7 @@ export function fakeGh() {
     login: "berlysia",
     owner: "berlysia",
     isPrivate: true,
+    viewerPermission: "ADMIN",
     intercept: null as ((call: GhCall) => Promise<GhRunResult | null>) | null,
     // 指定した呼び出しを失敗・timeout・壊れた応答にする。
     failWhen(match: (argv: readonly string[]) => boolean, kind: FailureKind) {
@@ -91,6 +92,7 @@ export function fakeGh() {
         stdout = JSON.stringify({
           isPrivate: fake.isPrivate,
           owner: { login: fake.owner },
+          viewerPermission: fake.viewerPermission,
         });
       else if (argv[0] === "api") {
         const endpoint = argv.find((value) => value.startsWith("repos/")) ?? "";

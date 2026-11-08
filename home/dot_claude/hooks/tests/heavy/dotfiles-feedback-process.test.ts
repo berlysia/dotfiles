@@ -38,7 +38,7 @@ const finish = () => {
   const lines = fs.existsSync(issues) ? fs.readFileSync(issues, "utf8").split("\\n").filter(Boolean) : [];
   let out = "";
   if (argv[0] === "api" && argv.includes("user")) out = JSON.stringify({ login: "berlysia" });
-  else if (argv[0] === "repo") out = JSON.stringify({ isPrivate: true, owner: { login: "berlysia" } });
+  else if (argv[0] === "repo") out = JSON.stringify({ isPrivate: true, owner: { login: "berlysia" }, viewerPermission: "ADMIN" });
   else if (argv[0] === "api") out = lines.join("\\n");
   else if (argv[0] === "issue") {
     const number = lines.length + 1;
@@ -63,7 +63,7 @@ const issues = path.join(dir, "issues.jsonl");
 const lines = fs.existsSync(issues) ? fs.readFileSync(issues, "utf8").split("\\n").filter(Boolean) : [];
 let out = "";
 if (argv[0] === "api" && argv.includes("user")) out = JSON.stringify({ login: "berlysia" });
-else if (argv[0] === "repo") out = JSON.stringify({ isPrivate: true, owner: { login: "berlysia" } });
+else if (argv[0] === "repo") out = JSON.stringify({ isPrivate: true, owner: { login: "berlysia" }, viewerPermission: "ADMIN" });
 else if (argv[0] === "api" && argv.some((a) => a.endsWith("/comments"))) out = "";
 else if (argv[0] === "api") out = lines.join("\\n");
 process.stdout.write(out);

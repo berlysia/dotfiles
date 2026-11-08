@@ -868,12 +868,11 @@ it("issue: foreign or mid-body origin markers are not treated as ours", () =>
 // --- label の用意と宛先の確認（plan-4 #5） ---
 const isLabelCall = (argv: readonly string[]) => argv[0] === "label";
 const isDestinationCheck = (argv: readonly string[]) =>
-  argv[0] === "repo" || (argv[0] === "api" && argv.includes("user"));
+  argv[0] === "repo" && argv[1] === "view";
 const labelCreates = (ctx: Ctx) =>
   ctx.fake.calls.filter((c) => isLabelCall(c.argv)).length;
 const userChecks = (ctx: Ctx) =>
-  ctx.fake.calls.filter((c) => c.argv[0] === "api" && c.argv.includes("user"))
-    .length;
+  ctx.fake.calls.filter((c) => isDestinationCheck(c.argv)).length;
 const labelsFile = (ctx: Ctx) => join(ctx.root, "state/labels.json");
 const exists = (path: string) =>
   fs.lstat(path).then(
