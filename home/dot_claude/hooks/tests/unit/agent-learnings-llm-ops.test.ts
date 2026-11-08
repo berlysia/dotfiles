@@ -7,7 +7,7 @@ import {
 
 const ID = "L-0123456789ab";
 const wrap = (ops: unknown[], extra: Record<string, unknown> = {}): string =>
-  JSON.stringify({ schemaVersion: 1, ops, ...extra });
+  JSON.stringify({ schemaVersion: 2, ops, ...extra });
 const add = (n = 0) => ({
   op: "add",
   title: `t${n}`,
@@ -24,7 +24,7 @@ describe("parseLlmOps", () => {
     deepStrictEqual(r.ops[0], add());
   });
   it("accepts an unfenced whole-response object", () => {
-    const r = parseLlmOps('{"schemaVersion":1,"ops":[]}');
+    const r = parseLlmOps('{"schemaVersion":2,"ops":[]}');
     ok(r.ok);
     deepStrictEqual(r.ops, []);
   });
@@ -47,10 +47,10 @@ describe("parseLlmOps", () => {
   });
   it("rejects malformed responses as a whole", () => {
     const bad: string[] = [
-      wrap([], { schemaVersion: 2 }).replace('"schemaVersion":1,', ""),
-      JSON.stringify({ schemaVersion: 2, ops: [] }),
-      JSON.stringify({ schemaVersion: 1, ops: [], extra: 1 }),
-      JSON.stringify({ schemaVersion: 1 }),
+      wrap([], { schemaVersion: 2 }).replace('"schemaVersion":2,', ""),
+      JSON.stringify({ schemaVersion: 1, ops: [] }),
+      JSON.stringify({ schemaVersion: 2, ops: [], extra: 1 }),
+      JSON.stringify({ schemaVersion: 2 }),
       wrap([{ op: "rename", id: ID }]),
       wrap([{ op: "add", title: "t", body: "b" }]),
       wrap([{ op: "remove", id: ID, reason: "r", extra: 1 }]),
@@ -81,6 +81,38 @@ describe("parseLlmOps", () => {
     });
     strictEqual(parseLlmOps(wrap([1, 2, 3, 4, 5, 6].map(remove))).ok, false);
     ok(parseLlmOps(wrap([1, 2, 3, 4, 5].map(remove))).ok);
+  });
+});
+
+describe("vote and revise", () => {
+  const vote = { op: "vote", target: ID, evidence: "e" };
+  const revise = {
+    op: "revise",
+    target: ID,
+    title: "t",
+    body: "b",
+    evidence: "e",
+  };
+  it("separates valid operations and defers lengths and duplicates", () => {
+    const result = parseLlmOps(
+      wrap([vote, { ...vote, evidence: "x".repeat(201) }, revise]),
+    );
+    ok(result.ok);
+    strictEqual(result.votes.length, 2);
+    deepStrictEqual(result.revises, [revise]);
+    deepStrictEqual(result.ops, []);
+  });
+  it("rejects malformed operations and limits", () => {
+    for (const ops of [
+      Array(4).fill(vote),
+      Array(4).fill(revise),
+      [...Array(19).fill(add()), vote, revise],
+      [{ ...vote, extra: 1 }],
+      [{ op: "revise", target: ID, body: "b", evidence: "e" }],
+      [{ ...vote, target: "X-1" }],
+      [{ ...revise, target: "P-0123456789ab" }],
+    ])
+      strictEqual(parseLlmOps(wrap(ops)).ok, false);
   });
 });
 
