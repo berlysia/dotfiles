@@ -26,6 +26,7 @@ import {
 import { basename, join } from "node:path";
 import {
   buildUserPrompt,
+  prepareCommonPrompt,
   runDistill,
   type DistillQueryFn,
 } from "../hooks/lib/agent-learnings/claude/distill.ts";
@@ -37,6 +38,16 @@ import { isWorkerSession } from "../hooks/lib/agent-learnings/claude/worker-guar
 import type { RunGit } from "../hooks/lib/run-git.ts";
 import { runGit as realRunGit } from "../hooks/lib/run-git.ts";
 import { applyInboxLocked } from "../hooks/lib/agent-learnings/core/inbox.ts";
+import {
+  reconcileLedger,
+  submitVote,
+  type AppliedChange,
+} from "../hooks/lib/agent-learnings/core/apply.ts";
+import {
+  preprocessText,
+  validateBody,
+  validateTitle,
+} from "../hooks/lib/agent-learnings/core/entry-text.ts";
 import {
   COMMON_KEY,
   parseLearningsFile,
@@ -58,7 +69,11 @@ import {
   buildCandidates,
 } from "../hooks/lib/agent-learnings/core/promote.ts";
 import { blockedHeadings } from "../hooks/lib/agent-learnings/core/voting.ts";
-import { readLedger } from "../hooks/lib/agent-learnings/core/votes.ts";
+import {
+  ledgerSize,
+  readLedger,
+  type LedgerRecord,
+} from "../hooks/lib/agent-learnings/core/votes.ts";
 import {
   appendRunLog,
   claimJob,
@@ -126,7 +141,12 @@ function logRun(
   job: QueueJob,
   result: RunLogLine["result"],
   reason?: string,
-  counts: { applied?: number; dropped?: number; promoteBlocked?: number } = {},
+  counts: {
+    applied?: number;
+    dropped?: number;
+    promoteBlocked?: number;
+    votesDropped?: number;
+  } = {},
 ): void {
   try {
     const line: RunLogLine & { promoteBlocked: number } = {
@@ -137,6 +157,7 @@ function logRun(
       opsApplied: counts.applied ?? 0,
       opsDropped: counts.dropped ?? 0,
       promoteBlocked: counts.promoteBlocked ?? 0,
+      votesDropped: counts.votesDropped ?? 0,
       ...(reason === undefined ? {} : { reason }),
     };
     appendRunLog(run.deps.store, line);
@@ -283,13 +304,20 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
     noPromote,
   });
   const newId = (): string => `L-${randomBytes(6).toString("hex")}`;
+  const promptLedger = readLedger(store);
+  const shownCommon = prepareCommonPrompt(
+    commonFile.value,
+    promptLedger.ok ? promptLedger.records : null,
+    deps.now().toISOString(),
+  );
 
   const answer = await runDistill({
     queryFn: deps.queryFn,
     userPrompt: buildUserPrompt({
       today,
       repoLearnings: serializeLearningsFile(repoFile.value),
-      commonLearnings: serializeLearningsFile(commonFile.value),
+      commonLearnings: shownCommon.text,
+      ledgerReadable: promptLedger.ok,
       otherRepoLearnings: candidates.text,
       transcript: transcript.text,
     }),
@@ -310,6 +338,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
         applied: number;
         dropped: number;
         promoteBlocked: number;
+        votesDropped: number;
       }
     | { kind: "unreadable" }
     | { kind: "ops-rejected"; reason?: string };
@@ -322,19 +351,54 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
         runGit: deps.runGit,
         extraRedact: deps.extraRedact,
       });
+      const ledgerBefore = ledgerSize(store);
+      const changes: AppliedChange[] = [];
+      const reconcile = () => {
+        const result = reconcileLedger({
+          store,
+          today,
+          now: deps.now().toISOString(),
+          newApplyId: () => `A-${randomBytes(6).toString("hex")}`,
+        });
+        changes.push(...result.applied);
+      };
+      const commit = (lines: string[] = [], wroteFiles = false) => {
+        const applyLines = changes.flatMap((change) => [
+          `apply ${change.id} ${change.action} ${change.target} by ${change.by}`,
+          ...change.evidence.map(
+            (item) => `  fact (${item.session}): ${item.fact}`,
+          ),
+        ]);
+        if (
+          wroteFiles ||
+          (ledgerBefore !== null && ledgerSize(store) !== ledgerBefore)
+        )
+          commitStore(
+            store,
+            `learnings: session ${job.sessionId.slice(0, 8)} (${job.repoKey})\n\n${[...lines, ...applyLines].join("\n")}`,
+            deps.runGit,
+          );
+      };
+      reconcile();
+      const early = (outcome: Outcome): Outcome => {
+        commit();
+        return outcome;
+      };
       const current = readLearnings(store, job.repoKey);
-      if (!current.ok || current.value.readOnly) return { kind: "unreadable" };
+      if (!current.ok || current.value.readOnly)
+        return early({ kind: "unreadable" });
       const common = readLearnings(store, COMMON_KEY);
-      if (!common.ok || common.value.readOnly) return { kind: "unreadable" };
+      if (!common.ok || common.value.readOnly)
+        return early({ kind: "unreadable" });
       let blocked: ReadonlySet<string> = new Set();
       if (parsed.promotes.length > 0) {
         const retired = readLearnings(store, "retired");
         const ledger = readLedger(store);
         if (!retired.ok || !ledger.ok)
-          return {
+          return early({
             kind: "ops-rejected",
             reason: "promotion safety data unreadable",
-          };
+          });
         blocked = blockedHeadings({
           records: ledger.records,
           retired: retired.value.entries,
@@ -349,7 +413,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
         candidates.ids,
         deps.extraRedact,
       );
-      if (!groups.ok) return { kind: "ops-rejected" };
+      if (!groups.ok) return early({ kind: "ops-rejected" });
       const result = applyOps(current.value, parsed.ops, {
         today,
         repoKey: job.repoKey,
@@ -358,7 +422,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
         extraRedact: deps.extraRedact,
         droppableIds: shownIds,
       });
-      if (!result.ok) return { kind: "ops-rejected" };
+      if (!result.ok) return early({ kind: "ops-rejected" });
       const next = result.value;
       const promoted = applyPromotes({
         repoKey: job.repoKey,
@@ -375,9 +439,9 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
         blockedHeadings: blocked,
       });
       if (!promoted.ok)
-        return {
+        return early({
           kind: promoted.kind === "read-only" ? "unreadable" : "ops-rejected",
-        };
+        });
       const promo = promoted.value;
 
       // 書く順は common → 他の repo → 現在の repo。途中で落ちると重複が残る側に倒れる
@@ -389,23 +453,84 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
         serializeLearningsFile(current.value)
       )
         writes.push(promo.repoFile);
-      for (const file of writes)
-        if (!writeLearnings(store, file).ok) return { kind: "unreadable" };
-      if (writes.length > 0) {
-        const body = [
+      let wroteFiles = false;
+      for (const file of writes) {
+        if (!writeLearnings(store, file).ok) {
+          commit([], wroteFiles);
+          return { kind: "unreadable" };
+        }
+        wroteFiles = true;
+      }
+      const voteLines: string[] = [];
+      let votesDropped = 0;
+      let votesApplied = 0;
+      for (const op of [...parsed.votes, ...parsed.revises]) {
+        const target = op.target.startsWith("P-")
+          ? shownCommon.targets.get(op.target)
+          : op.target;
+        const rev =
+          target === undefined ? undefined : shownCommon.revisions.get(target);
+        const fact = preprocessText(op.evidence, deps.extraRedact);
+        const title =
+          op.op === "revise" ? preprocessText(op.title, deps.extraRedact) : "";
+        const body =
+          op.op === "revise" ? preprocessText(op.body, deps.extraRedact) : "";
+        if (
+          rev === undefined ||
+          fact.length > 200 ||
+          fact.includes("\n") ||
+          !validateBody(fact, { allowUrl: false }).ok ||
+          (op.op === "revise" &&
+            (!validateTitle(title, { allowUrl: false }).ok ||
+              !validateBody(body, { allowUrl: false }).ok))
+        ) {
+          votesDropped++;
+          continue;
+        }
+        const base = {
+          v: 1 as const,
+          rev,
+          fact,
+          session: job.sessionId,
+          reader: "worker" as const,
+          repoKey: job.repoKey,
+          at: deps.now().toISOString(),
+        };
+        const record: Extract<LedgerRecord, { kind: "vote" | "propose" }> =
+          op.op === "vote"
+            ? { ...base, kind: "vote", target: op.target }
+            : {
+                ...base,
+                kind: "propose",
+                id: `P-${randomBytes(6).toString("hex")}`,
+                target: op.target,
+                title,
+                body,
+              };
+        if (!submitVote({ store, record, now: base.at }).ok) {
+          votesDropped++;
+          continue;
+        }
+        votesApplied++;
+        voteLines.push(
+          record.kind === "vote"
+            ? `vote ${record.target}`
+            : `propose ${record.id} ${record.target}`,
+          `  fact (${job.sessionId}): ${fact}`,
+        );
+      }
+      if (votesApplied > 0) reconcile();
+      commit(
+        [
           ...next.evidence,
           ...promo.commitLines,
           ...(next.evictedIds.length > 0
             ? [`evicted: ${next.evictedIds.join(", ")}`]
             : []),
-        ].join("\n");
-        // commit に失敗しても学びは書けている。未 commit は status が知らせる
-        commitStore(
-          store,
-          `learnings: session ${job.sessionId.slice(0, 8)} (${job.repoKey})\n\n${body}`,
-          deps.runGit,
-        );
-      }
+          ...voteLines,
+        ],
+        writes.length > 0,
+      );
       writeProcessed(
         store,
         job.sessionId,
@@ -418,9 +543,14 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       completeJob(store, job.sessionId);
       return {
         kind: "applied",
-        applied: parsed.ops.length - next.droppedCount + promo.appliedCount,
+        applied:
+          parsed.ops.length -
+          next.droppedCount +
+          promo.appliedCount +
+          votesApplied,
         dropped: next.droppedCount + promo.droppedCount,
         promoteBlocked: promo.promoteBlocked,
+        votesDropped,
       };
     },
   );
@@ -444,6 +574,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
     applied: outcome.applied,
     dropped: outcome.dropped,
     promoteBlocked: outcome.promoteBlocked,
+    votesDropped: outcome.votesDropped,
   });
   // 処理中に session が続いた分は、改めて enqueue して次の起動で拾う。
   // endOffset とは比べない（書きかけの行が末尾にあると常に大きくなるため）

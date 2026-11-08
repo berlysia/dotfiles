@@ -41,7 +41,7 @@ export const user = (text: string): string =>
 export const utterances = (prefix: string, n: number): string[] =>
   Array.from({ length: n }, (_, i) => user(`${prefix}${i + 1}`));
 export const fenced = (ops: unknown[]): string =>
-  `\`\`\`json\n${JSON.stringify({ schemaVersion: 1, ops })}\n\`\`\``;
+  `\`\`\`json\n${JSON.stringify({ schemaVersion: 2, ops })}\n\`\`\``;
 export const addOp = (
   title = "Use bunfig preload",
   body = "Put it in bunfig.toml.",

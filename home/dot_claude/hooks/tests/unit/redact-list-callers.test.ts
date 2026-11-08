@@ -131,7 +131,7 @@ for (const path of ["CLI add", "worker", "SessionStart"] as const) {
                 type: "result",
                 subtype: "success",
                 result: JSON.stringify({
-                  schemaVersion: 1,
+                  schemaVersion: 2,
                   ops: [
                     {
                       op: "add",

@@ -20,7 +20,11 @@ import {
   type LearningEntry,
 } from "../../lib/agent-learnings/core/learnings-file.ts";
 import { withStoreLock } from "../../lib/agent-learnings/core/lock.ts";
-import { appendLedgerRecord } from "../../lib/agent-learnings/core/votes.ts";
+import {
+  appendLedgerRecord,
+  readLedger,
+  revisionOf,
+} from "../../lib/agent-learnings/core/votes.ts";
 import {
   enqueueJob,
   readProcessed,
@@ -46,6 +50,449 @@ import {
   withWorld,
   type World,
 } from "../support/agent-learnings-worker-fixture.ts";
+
+it("commits worker votes and retires a learning after two sessions", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    common.value.entries = [entry(1)];
+    ok(writeLearnings(w.store, common.value).ok);
+    const vote = {
+      op: "vote",
+      target: entry(1).id,
+      evidence: "observed event",
+    };
+    for (const sid of [SID, sidN(2)]) {
+      w.writeTranscript(utterances("event", 3), sid);
+      w.enqueue(sid);
+      const before = w.commits();
+      await runWorker(w.deps(w.queryFor(() => fenced([vote]))));
+      strictEqual(w.commits(), before + 1);
+      strictEqual(w.runs().at(-1)?.votesDropped, 0);
+      const records = readLedger(w.store);
+      ok(records.ok);
+      const votes = records.records.filter((r) => r.kind === "vote");
+      strictEqual(votes.length, sid === SID ? 1 : 2);
+      ok(votes.some((r) => r.session === sid && r.reader === "worker"));
+      const body = execFileSync("git", [
+        "-C",
+        w.store,
+        "log",
+        "-1",
+        "--format=%b",
+      ]).toString();
+      ok(body.includes(`vote ${entry(1).id}`));
+      ok(body.includes(`fact (${sid}): observed event`));
+      if (sid === SID) strictEqual(entriesOf(w, COMMON_KEY).length, 1);
+    }
+    const ledger = readLedger(w.store);
+    ok(ledger.ok);
+    strictEqual(
+      ledger.records.filter((r) => r.kind === "vote" && r.reader === "worker")
+        .length,
+      2,
+    );
+    strictEqual(entriesOf(w, COMMON_KEY).length, 0);
+    ok(entriesOf(w, "retired").some((e) => e.id === entry(1).id));
+    const log = execFileSync("git", [
+      "-C",
+      w.store,
+      "log",
+      "-1",
+      "--format=%b",
+    ]).toString();
+    ok(log.includes(`retire ${entry(1).id} by votes`));
+    ok(log.includes(`fact (${SID})`));
+    ok(log.includes(`fact (${sidN(2)})`));
+  }));
+
+it("accepts only the first of two votes for the same target in one response", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    common.value.entries = [entry(1)];
+    ok(writeLearnings(w.store, common.value).ok);
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    const vote = { op: "vote", target: entry(1).id, evidence: "first" };
+    await runWorker(
+      w.deps(w.queryFor(() => fenced([vote, { ...vote, evidence: "second" }]))),
+    );
+    const ledger = readLedger(w.store);
+    ok(ledger.ok);
+    const votes = ledger.records.filter((r) => r.kind === "vote");
+    strictEqual(votes.length, 1);
+    strictEqual(votes[0]?.fact, "first");
+    strictEqual(w.runs().at(-1)?.votesDropped, 1);
+  }));
+
+it("drops duplicate and unseen votes while applying repo operations", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    common.value.entries = [entry(1)];
+    ok(writeLearnings(w.store, common.value).ok);
+    const vote = { op: "vote", target: entry(1).id, evidence: "event" };
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    await runWorker(
+      w.deps(
+        w.queryFor(() =>
+          fenced([
+            // 1 応答の vote は 3 件まで（4 件目からは応答全体を拒否する）。
+            // 同じ応答の重複は直前のテストで確かめる
+            vote,
+            { ...vote, target: "L-aaaaaaaaaaaa" },
+            { ...vote, target: "P-aaaaaaaaaaaa" },
+            addOp(),
+          ]),
+        ),
+      ),
+    );
+    strictEqual(w.runs().at(-1)?.votesDropped, 2);
+    strictEqual(w.runs().at(-1)?.opsApplied, 2);
+    strictEqual(entriesOf(w).length, 1);
+    const ledger = readLedger(w.store);
+    ok(ledger.ok);
+    strictEqual(ledger.records.filter((r) => r.kind === "vote").length, 1);
+    const before = ledger.records;
+    appendFileSync(w.transcriptPath(), `${utterances("more", 3).join("\n")}\n`);
+    w.enqueue(SID, "PreCompact");
+    await runWorker(w.deps(w.queryFor(() => fenced([vote, addOp("another")]))));
+    strictEqual(w.runs().at(-1)?.votesDropped, 1);
+    strictEqual(entriesOf(w).length, 2);
+    const after = readLedger(w.store);
+    ok(after.ok);
+    deepStrictEqual(after.records, before);
+  }));
+
+it("submits revisions, redacts evidence and accepts another session's proposal vote", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    common.value.entries = [entry(1)];
+    ok(writeLearnings(w.store, common.value).ok);
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    const revise = {
+      op: "revise",
+      target: entry(1).id,
+      title: "revised",
+      body: "new body",
+      evidence: "secretword happened",
+    };
+    await runWorker(
+      w.deps(
+        w.queryFor(() =>
+          fenced([revise, revise, { ...revise, body: "https://example.org" }]),
+        ),
+        { extraRedact: [/secretword/g] },
+      ),
+    );
+    strictEqual(w.runs().at(-1)?.votesDropped, 2);
+    const ledger = readLedger(w.store);
+    ok(ledger.ok);
+    const proposal = ledger.records.find((r) => r.kind === "propose");
+    ok(proposal?.kind === "propose");
+    strictEqual(proposal.reader, "worker");
+    ok(!proposal.fact.includes("secretword"));
+    const sid = sidN(2);
+    w.writeTranscript(utterances("event", 3), sid);
+    w.enqueue(sid);
+    await runWorker(
+      w.deps(
+        w.queryFor(() =>
+          fenced([{ op: "vote", target: proposal.id, evidence: "confirmed" }]),
+        ),
+      ),
+    );
+    strictEqual(entriesOf(w, COMMON_KEY)[0]?.body, "new body");
+  }));
+
+it("drops a second revision from the same session in another job", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    common.value.entries = [entry(1)];
+    ok(writeLearnings(w.store, common.value).ok);
+    const revise = {
+      op: "revise",
+      target: entry(1).id,
+      title: "new",
+      body: "new body",
+      evidence: "event",
+    };
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue(SID, "PreCompact");
+    await runWorker(w.deps(w.queryFor(() => fenced([revise]))));
+    const before = readLedger(w.store);
+    ok(before.ok);
+    strictEqual(before.records.filter((r) => r.kind === "propose").length, 1);
+    appendFileSync(w.transcriptPath(), `${utterances("more", 3).join("\n")}\n`);
+    w.enqueue(SID, "SessionEnd");
+    await runWorker(
+      w.deps(w.queryFor(() => fenced([{ ...revise, title: "other" }]))),
+    );
+    strictEqual(w.runs().at(-1)?.votesDropped, 1);
+    const after = readLedger(w.store);
+    ok(after.ok);
+    deepStrictEqual(after.records, before.records);
+  }));
+
+it("drops a vote for a repo learning and applies the other operation", async () =>
+  withWorld(async (w) => {
+    const repo = readLearnings(w.store, KEY);
+    ok(repo.ok);
+    repo.value.entries = [entry(2)];
+    ok(writeLearnings(w.store, repo.value).ok);
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    await runWorker(
+      w.deps(
+        w.queryFor(() =>
+          fenced([
+            { op: "vote", target: entry(2).id, evidence: "event" },
+            addOp(),
+          ]),
+        ),
+      ),
+    );
+    strictEqual(w.runs().at(-1)?.votesDropped, 1);
+    strictEqual(entriesOf(w).length, 2);
+    const ledger = readLedger(w.store);
+    ok(ledger.ok);
+    ok(!ledger.records.some((r) => r.kind === "vote"));
+  }));
+
+it("rejects stale votes for both a learning and its proposal", async () => {
+  for (const useProposal of [false, true])
+    await withWorld(async (w) => {
+      const common = readLearnings(w.store, COMMON_KEY);
+      ok(common.ok);
+      common.value.entries = [entry(1)];
+      ok(writeLearnings(w.store, common.value).ok);
+      const proposal = {
+        v: 1 as const,
+        kind: "propose" as const,
+        id: "P-aaaaaaaaaaaa" as const,
+        target: entry(1).id as `L-${string}`,
+        rev: revisionOf(entry(1)),
+        title: "new",
+        body: "new body",
+        fact: "event",
+        session: sidN(3),
+        reader: "worker" as const,
+        repoKey: KEY,
+        at: new Date().toISOString(),
+      };
+      ok(appendLedgerRecord(w.store, proposal, []).ok);
+      w.writeTranscript(utterances("event", 3));
+      w.enqueue();
+      await runWorker(
+        w.deps(
+          w.queryFor(() => {
+            const current = readLearnings(w.store, COMMON_KEY);
+            ok(current.ok);
+            const first = current.value.entries[0];
+            ok(first);
+            first.body = "changed";
+            ok(writeLearnings(w.store, current.value).ok);
+            return fenced([
+              {
+                op: "vote",
+                target: useProposal ? proposal.id : entry(1).id,
+                evidence: "event",
+              },
+            ]);
+          }),
+        ),
+      );
+      strictEqual(w.runs().at(-1)?.votesDropped, 1);
+      if (useProposal) ok(w.prompts[0]?.includes(proposal.id));
+    });
+});
+
+it("recovers a pending apply and commits it even on a rejected response", async () => {
+  for (const rejected of [false, true])
+    await withWorld(async (w) => {
+      const common = readLearnings(w.store, COMMON_KEY);
+      ok(common.ok);
+      const learning = entry(1);
+      common.value.entries = [learning];
+      ok(writeLearnings(w.store, common.value).ok);
+      const pending = {
+        v: 1 as const,
+        kind: "apply" as const,
+        id: "A-aaaaaaaaaaaa" as const,
+        target: learning.id as `L-${string}`,
+        action: "retire" as const,
+        by: "votes" as const,
+        before: learning,
+        after: {
+          ...learning,
+          extra: [
+            ["retired", new Date().toISOString().slice(0, 10)],
+            ["by", "votes"],
+          ] as Array<[string, string]>,
+        },
+        from: "common" as const,
+        to: "retired" as const,
+        evidence: [{ session: "s1", fact: "event" }],
+        at: new Date().toISOString(),
+      };
+      ok(appendLedgerRecord(w.store, pending, []).ok);
+      w.writeTranscript(utterances("event", 3));
+      w.enqueue();
+      const before = w.commits();
+      const op = { op: "update", id: "L-ffffffffffff", evidence: "event" };
+      const vote = { op: "vote", target: learning.id, evidence: "event" };
+      await runWorker(
+        w.deps(w.queryFor(() => fenced(rejected ? [op, vote] : []))),
+      );
+      strictEqual(w.commits(), before + 1);
+      strictEqual(w.runs().at(-1)?.result, rejected ? "rejected" : "applied");
+      const ledger = readLedger(w.store);
+      ok(ledger.ok);
+      ok(
+        ledger.records.some((r) => r.kind === "done" && r.apply === pending.id),
+      );
+      ok(!ledger.records.some((r) => r.kind === "vote"));
+    });
+});
+
+it("drops votes when the ledger is unsafe while applying a repo add", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    common.value.entries = [entry(1)];
+    ok(writeLearnings(w.store, common.value).ok);
+    symlinkSync(join(w.root, "absent"), join(w.store, "votes.jsonl"));
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    await runWorker(
+      w.deps(
+        w.queryFor(() =>
+          fenced([
+            { op: "vote", target: entry(1).id, evidence: "event" },
+            addOp(),
+          ]),
+        ),
+      ),
+    );
+    strictEqual(w.runs().at(-1)?.votesDropped, 1);
+    strictEqual(entriesOf(w).length, 1);
+  }));
+
+it("drops a revision when three proposals are already open", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    const learning = entry(1);
+    common.value.entries = [learning];
+    ok(writeLearnings(w.store, common.value).ok);
+    for (let i = 0; i < 3; i++) {
+      ok(
+        appendLedgerRecord(
+          w.store,
+          {
+            v: 1,
+            kind: "propose",
+            id: `P-${i.toString().padStart(12, "0")}`,
+            target: learning.id as `L-${string}`,
+            rev: revisionOf(learning),
+            title: `proposal ${i}`,
+            body: "body",
+            fact: "event",
+            session: sidN(i + 3),
+            reader: "worker",
+            repoKey: KEY,
+            at: new Date().toISOString(),
+          },
+          [],
+        ).ok,
+      );
+    }
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    await runWorker(
+      w.deps(
+        w.queryFor(() =>
+          fenced([
+            {
+              op: "revise",
+              target: learning.id,
+              title: "fourth",
+              body: "body",
+              evidence: "event",
+            },
+          ]),
+        ),
+      ),
+    );
+    strictEqual(w.runs().at(-1)?.votesDropped, 1);
+  }));
+
+it("retries a version one response", async () =>
+  withWorld(async (w) => {
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    await runWorker(
+      w.deps(w.queryFor(() => JSON.stringify({ schemaVersion: 1, ops: [] }))),
+    );
+    strictEqual(w.runs().at(-1)?.result, "rejected");
+    strictEqual(names(storePaths(w.store).queue).length, 1);
+  }));
+
+it("continues repo operations when multiple pending applies make the ledger inconsistent", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    const learning = entry(1);
+    common.value.entries = [learning];
+    ok(writeLearnings(w.store, common.value).ok);
+    for (const id of ["A-aaaaaaaaaaaa", "A-bbbbbbbbbbbb"] as const) {
+      ok(
+        appendLedgerRecord(
+          w.store,
+          {
+            v: 1,
+            kind: "apply",
+            id,
+            target: learning.id as `L-${string}`,
+            action: "retire",
+            by: "votes",
+            before: learning,
+            after: {
+              ...learning,
+              extra: [
+                ["retired", new Date().toISOString().slice(0, 10)],
+                ["by", "votes"],
+              ],
+            },
+            from: "common",
+            to: "retired",
+            evidence: [{ session: "s1", fact: "event" }],
+            at: new Date().toISOString(),
+          },
+          [],
+        ).ok,
+      );
+    }
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    await runWorker(
+      w.deps(
+        w.queryFor(() =>
+          fenced([
+            { op: "vote", target: learning.id, evidence: "event" },
+            addOp(),
+          ]),
+        ),
+      ),
+    );
+    strictEqual(w.runs().at(-1)?.votesDropped, 1);
+    strictEqual(entriesOf(w).length, 1);
+  }));
 
 describe("runWorker happy path", () => {
   it("applies an add, commits with evidence, records the position", async () =>
