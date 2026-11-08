@@ -4,7 +4,6 @@ import {
   ATTRIBUTION_SKIPPED_MARK,
   defaultStateDir,
   digest,
-  PENDING_NOTICE_MARK,
   prepareState,
   STOP_BLOCK_MARK,
   StateDirError,
@@ -258,6 +257,17 @@ function evaluate(input: unknown, deps: GateDeps): Output | null {
   const { paths, removedCorrupt } = tracked(session, stateDir);
   const corruptNote =
     removedCorrupt > 0 ? `壊れた追跡項目を ${removedCorrupt} 件消した。` : "";
+  if (event === "PostToolUse") {
+    const text = [attributionNotice, corruptNote].filter(Boolean).join("\n");
+    return text
+      ? {
+          hookSpecificOutput: {
+            hookEventName: "PostToolUse",
+            additionalContext: text,
+          },
+        }
+      : null;
+  }
   const pending = paths
     .filter((file) => !inWorkflowDir(file))
     .map((file) => verifyOne(file, stateDir, deps.verify ?? verify))
@@ -270,22 +280,7 @@ function evaluate(input: unknown, deps: GateDeps): Output | null {
           item.status !== "excluded" &&
           (publishing || item.status !== "draft")),
     );
-  const postContext = (...parts: Array<string | null>) => {
-    const text = parts.filter(Boolean).join("\n");
-    return text
-      ? {
-          hookSpecificOutput: {
-            hookEventName: "PostToolUse",
-            additionalContext: text,
-          },
-        }
-      : null;
-  };
   if (!pending.length) {
-    if (event === "PostToolUse") {
-      deleteMark(session, PENDING_NOTICE_MARK, stateDir);
-      return postContext(attributionNotice, corruptNote);
-    }
     if (event === "Stop") deleteMark(session, STOP_BLOCK_MARK, stateDir);
     // Removing broken entries is never silent, even with nothing else to say.
     if (corruptNote)
@@ -347,11 +342,5 @@ function evaluate(input: unknown, deps: GateDeps): Output | null {
         permissionDecisionReason: reason,
       },
     };
-  // Show the same unchecked set once; a changed set or a cleared one re-arms.
-  const current = noticeDigest(pending);
-  const previous = readMark(session, PENDING_NOTICE_MARK, stateDir);
-  if (object(previous) && previous.digest === current)
-    return postContext(attributionNotice, corruptNote);
-  writeMark(session, PENDING_NOTICE_MARK, { digest: current }, stateDir);
-  return postContext(attributionNotice, reason);
+  return null;
 }
