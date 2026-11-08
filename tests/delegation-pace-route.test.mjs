@@ -3624,9 +3624,20 @@ const GO_DEEPSEEK_ROW = {
   effort: "high",
 };
 const SARASHINA_DISPLAY = DESTINATIONS["sarashina-mini"].display.replace(
-  "。シェル無し",
-  " --write。シェル無し",
+  "。検査は sandbox_run で",
+  " --write。検査は sandbox_run で",
 );
+test("offload display: checks run in sandbox_run and the main loop reruns them", () => {
+  const display = DESTINATIONS["opencode-go-deepseek"].display;
+  assert.ok(
+    display.includes(
+      "。検査は sandbox_run で。メインループは差分を読み、検査を流し直す",
+    ),
+    display,
+  );
+  assert.ok(!display.includes("シェル無し"), display);
+  assert.ok(SARASHINA_DISPLAY.includes(" --write。検査は sandbox_run で"));
+});
 const SARASHINA_HOLD = `保留: ${DESTINATIONS["sarashina-mini"].display} 公開リポジトリでないか判定できないので送らない（入力が学習に使われうる）`;
 // claude's week is ahead, codex has no room: only sarashina can take rule 2.
 const SARASHINA_ONLY = {
