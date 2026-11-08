@@ -19,6 +19,7 @@
  */
 
 import { defineHook } from "cc-hooks-ts";
+import { readImplNotes } from "../lib/workflow-impl-notes.ts";
 import { getProjectRoot } from "../lib/project-root.ts";
 import { parseApprovalUtterance } from "../lib/workflow-approval.ts";
 import {
@@ -146,7 +147,12 @@ const hook = defineHook({
       notes.push(
         "編集する前に文書を読み直す。取り消すには承認行を pending に戻す。",
       );
-      return context.json(approvalOutput(notes.join(" ")));
+      const { notice } = readImplNotes(wfDir);
+      return context.json(
+        approvalOutput(
+          `${notes.join(" ")}${notice === null ? "" : `\n${notice}`}`,
+        ),
+      );
     } catch (error) {
       console.error("[approval-recorder] internal error:", error);
       return context.json(

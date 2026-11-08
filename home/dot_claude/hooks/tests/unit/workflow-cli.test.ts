@@ -43,6 +43,7 @@ import {
   ROUND_BUDGET,
   ROUND_REFRAMER_CAP,
   ROUND_SELF_CAP,
+  countReviewerOutputsRounds,
   type RoundBudgetPhase,
 } from "../../lib/workflow-review-core.ts";
 import {
@@ -54,10 +55,44 @@ import {
   EnvironmentHelper,
   pendingWorkflowRepo,
   recordApprovalsForTest,
-  seedWorkflow,
+  seedWorkflow as seedWorkflowFixture,
 } from "../support/test-helpers.ts";
 
 const NOW = new Date("2026-09-10T05:00:00.000Z");
+
+function seedTriage(wf: string, doc: string, plan = 1): void {
+  const path = join(wf, doc);
+  if (!existsSync(path)) return;
+  const content = readFileSync(path, "utf8");
+  const round = countReviewerOutputsRounds(content);
+  writeFileSync(
+    path,
+    `${content}\n<!-- intent-triage: adopted=${plan}; excluded=0; plan=${plan}; impl=0; round=${round}; at=${NOW.toISOString()} -->\n`,
+  );
+}
+
+function seedWorkflow(options: Parameters<typeof seedWorkflowFixture>[0]) {
+  const result = seedWorkflowFixture(options);
+  if (options.round > 0) {
+    const path = join(result.wf, options.doc);
+    writeFileSync(
+      path,
+      `${readFileSync(path, "utf8")}\n<!-- auto-review: verdict=needs-work; hash=fixture; round=${options.round}; at=${NOW.toISOString()} -->\n`,
+    );
+  }
+  return result;
+}
+
+function fillVerdicts(wf: string, doc: string): void {
+  const path = join(wf, doc);
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      /^- verdict:[ \t]*$/gm,
+      "- verdict: pass",
+    ),
+  );
+}
 
 interface ApprovalQuestionShape {
   question: string;
@@ -71,6 +106,7 @@ describe("workflow-cli: stamp", () => {
       round: 1,
       ledgerSlugs: ["logic-validator"], // scope-justification-reviewer missing
     });
+    seedTriage(wf, "plan-1.md");
     const r = runWorkflowCli(
       [
         "stamp",
@@ -102,6 +138,7 @@ describe("workflow-cli: stamp", () => {
       round: 1,
       ledgerSlugs: ["logic-validator", "scope-justification-reviewer"],
     });
+    seedTriage(wf, "plan-1.md");
     const r = runWorkflowCli(
       [
         "stamp",
@@ -133,6 +170,7 @@ describe("workflow-cli: stamp", () => {
       round: 2,
       ledgerSlugs: ["logic-validator", "scope-justification-reviewer"],
     });
+    seedTriage(wf, "plan-1.md");
     const r = runWorkflowCli(
       [
         "stamp",
@@ -170,11 +208,12 @@ describe("workflow-cli: stamp", () => {
     const afterBaseline = new Date(Date.now() + 1_000).toISOString();
     writeFileSync(
       ledger,
-      [
+      `${[
         `test-ses\tlogic-validator\t${afterBaseline}`,
         `test-ses\tcompound-engineering:review:scope-justification-reviewer\t${afterBaseline}`,
-      ].join("\n") + "\n",
+      ].join("\n")}\n`,
     );
+    seedTriage(wf, "plan-2.md");
     const r = runWorkflowCli(
       [
         "stamp",
@@ -202,6 +241,7 @@ describe("workflow-cli: stamp", () => {
       round: 0,
       ledgerSlugs: ["logic-validator", "scope-justification-reviewer"],
     });
+    seedTriage(wf, "plan-3.md");
     const r = runWorkflowCli(
       [
         "stamp",
@@ -952,7 +992,9 @@ function seedSpec(options: {
   const content = decisionDoc(
     options.kd ?? KD_OLD,
     options.rounds,
-    options.markers ?? [],
+    options.markers?.length
+      ? options.markers
+      : [reviewMarker("needs-work", options.rounds)],
   );
   writeFileSync(join(wf, doc), content);
   if (options.baselineKd !== null && options.baselineKd !== undefined) {
@@ -1240,6 +1282,7 @@ describe("workflow-cli: stamp ignores reframer ledger lines", () => {
         "review-reframer",
       ],
     });
+    seedTriage(wf, PLAN);
     const r = runWorkflowCli(
       [
         "stamp",
@@ -1275,7 +1318,7 @@ function writeSpecAfterRound1(wf: string, withRound2: boolean): void {
     "### greenfield-perspective-reviewer",
     "- verdict: pass",
     "",
-    "<!-- auto-review: verdict=needs-work; hash=h; at=2026-01-01T00:00:00.000Z; reviewers=x -->",
+    "<!-- auto-review: verdict=needs-work; hash=h; round=1; at=2026-01-01T00:00:00.000Z; reviewers=x -->",
     "",
   ];
   const round2 = withRound2
@@ -1355,6 +1398,7 @@ describe("workflow-cli: delta re-review (K6)", () => {
       ledgerSlugs: ["logic-validator", "scope-justification-reviewer"],
     });
     writeSpecAfterRound1(wf, true);
+    seedTriage(wf, "spec.md");
     const r = runWorkflowCli(
       [
         "stamp",
@@ -1383,6 +1427,7 @@ describe("workflow-cli: delta re-review (K6)", () => {
       ledgerSlugs: ["logic-validator"],
     });
     writeSpecAfterRound1(wf, true);
+    seedTriage(wf, "spec.md");
     const r = runWorkflowCli(
       [
         "stamp",
@@ -1427,7 +1472,7 @@ describe("workflow-cli: delta re-review never exceeds a full round (K6)", () => 
         "### security-sentinel",
         "- verdict: needs-work",
         "",
-        "<!-- auto-review: verdict=needs-work; hash=h; at=2026-01-01T00:00:00.000Z; reviewers=x -->",
+        "<!-- auto-review: verdict=needs-work; hash=h; round=1; at=2026-01-01T00:00:00.000Z; reviewers=x -->",
         "",
         "## Reviewer Outputs (Round 2)",
         "",
@@ -1435,6 +1480,7 @@ describe("workflow-cli: delta re-review never exceeds a full round (K6)", () => 
       ].join("\n"),
     );
     writeFileSync(join(wf, "plan-1.md"), doc);
+    seedTriage(wf, "plan-1.md");
     const r = runWorkflowCli(
       [
         "stamp",
@@ -1465,7 +1511,18 @@ describe("workflow-cli: triage", () => {
       ledgerSlugs: [],
     });
     const r = runWorkflowCli(
-      ["triage", "plan-1.md", "--adopted", "3", "--excluded", "1"],
+      [
+        "triage",
+        "plan-1.md",
+        "--adopted",
+        "3",
+        "--excluded",
+        "1",
+        "--plan",
+        "3",
+        "--impl",
+        "0",
+      ],
       {
         cwd: wf,
         wfDir: wf,
@@ -1478,7 +1535,7 @@ describe("workflow-cli: triage", () => {
     const doc = readFileSync(join(wf, "plan-1.md"), "utf-8");
     assert.match(
       doc,
-      /<!-- intent-triage: adopted=3; excluded=1; at=2026-09-10T05:00:00\.000Z -->/,
+      /<!-- intent-triage: adopted=3; excluded=1; plan=3; impl=0; round=1; at=2026-09-10T05:00:00\.000Z -->/,
     );
   });
 });
@@ -1859,12 +1916,21 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
 
   it("imports a user's post-request approval at its presented hash, idempotently", () => {
     const { wf, deps, approve } = codexApprovalFixture();
+    writeFileSync(join(wf, "impl-notes.md"), "- [ ] pending\n- [x] done\n");
     const ask = runWorkflowCli(["ask-approval"], deps);
     assert.equal(ask.exitCode, 0, ask.stderr);
     approve();
     const sync = runWorkflowCli(["sync", "plan.md"], deps);
     assert.equal(sync.exitCode, 0, sync.stderr);
     assert.match(sync.stdout, /approved: plan.md/);
+    assert.ok(
+      sync.stdout
+        .split("\n")
+        .some(
+          (line) =>
+            line.includes("1") && line.includes(join(wf, "impl-notes.md")),
+        ),
+    );
     const ledger = readFileSync(join(wf, "approvals.log"), "utf8");
     assert.equal(
       JSON.parse(ledger).hash,
@@ -1891,6 +1957,21 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
     assert.equal(readFileSync(join(wf, "approvals.log"), "utf8"), ledger);
   });
 
+  it("sync preserves approval recording when impl-notes cannot be read", () => {
+    const { wf, deps, approve } = codexApprovalFixture();
+    mkdirSync(join(wf, "impl-notes.md"));
+    assert.equal(runWorkflowCli(["ask-approval"], deps).exitCode, 0);
+    approve();
+    const result = runWorkflowCli(["sync", "plan.md"], deps);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.match(result.stdout, /approved: plan.md/);
+    assert.match(result.stdout, /impl-notes.md を読めなかった:.*EISDIR/);
+    assert.match(
+      readFileSync(join(wf, "approvals.log"), "utf8"),
+      /"doc":"plan.md"/,
+    );
+  });
+
   it("registers an assignment without treating the request as a completed review", () => {
     const { wf, deps } = codexApprovalFixture();
     const registered = runWorkflowCli(
@@ -1912,6 +1993,7 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
       readFileSync(join(wf, "reviewer-runs.codex.jsonl"), "utf8"),
       "",
     );
+    seedTriage(wf, "plan.md");
     const stamp = runWorkflowCli(
       [
         "stamp",
@@ -2091,6 +2173,7 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
     const target = join(wf, "untrusted.jsonl");
     writeFileSync(target, "");
     symlinkSync(target, join(wf, "reviewer-runs.codex.jsonl"));
+    seedTriage(wf, "plan-1.md");
     const result = runWorkflowCli(
       [
         "stamp",
@@ -2124,6 +2207,7 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
       round: 1,
       ledgerSlugs: ["logic-validator", "scope-justification-reviewer"],
     });
+    seedTriage(wf, "plan-1.md");
     const result = runWorkflowCli(
       [
         "stamp",
@@ -2189,8 +2273,9 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
         codexHome: wf,
       },
     };
-    const stamp = (doc: string) =>
-      runWorkflowCli(
+    const stamp = (doc: string) => {
+      seedTriage(wf, doc);
+      return runWorkflowCli(
         [
           "stamp",
           doc,
@@ -2201,6 +2286,7 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
         ],
         deps,
       );
+    };
     assert.equal(stamp("plan-1.md").exitCode, 0);
     assert.equal(stamp("plan-2.md").exitCode, 1);
     const content = readFileSync(join(wf, "plan-1.md"), "utf8");
@@ -2321,6 +2407,7 @@ describe("workflow-cli: output provenance (spec K5)", () => {
     assert.equal(round.exitCode, 0, round.stderr);
     assert.deepEqual(lastLines(round.stdout), expected);
 
+    seedTriage(wf, "plan-1.md");
     const stamp = runWorkflowCli(
       [
         "stamp",
@@ -2335,8 +2422,20 @@ describe("workflow-cli: output provenance (spec K5)", () => {
     assert.equal(stamp.exitCode, 0, stamp.stderr);
     assert.deepEqual(lastLines(stamp.stdout), expected);
 
+    fillVerdicts(wf, "plan-1.md");
     const triage = runWorkflowCli(
-      ["triage", "plan-1.md", "--adopted", "1", "--excluded", "0"],
+      [
+        "triage",
+        "plan-1.md",
+        "--adopted",
+        "1",
+        "--excluded",
+        "0",
+        "--plan",
+        "1",
+        "--impl",
+        "0",
+      ],
       depsFor(wf),
     );
     assert.equal(triage.exitCode, 0, triage.stderr);
@@ -2724,14 +2823,30 @@ describe("workflow-cli: ask-approval and approval route", () => {
     assert.equal(run(["ask-approval"], wf).exitCode, 1);
   });
 
-  it("triage points at ask-approval", () => {
+  it("triage points at stamp", () => {
     const { wf } = approvalRepo(1);
+    const path = join(wf, "spec.md");
+    writeFileSync(
+      path,
+      `${readFileSync(path, "utf8")}\n## Reviewer Outputs (Round 1)\n- verdict: pass\n`,
+    );
     const r = run(
-      ["triage", "spec.md", "--adopted", "1", "--excluded", "0"],
+      [
+        "triage",
+        "spec.md",
+        "--adopted",
+        "1",
+        "--excluded",
+        "0",
+        "--plan",
+        "1",
+        "--impl",
+        "0",
+      ],
       wf,
     );
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(r.stdout, /workflow-cli ask-approval/);
+    assert.match(r.stdout, /workflow-cli stamp spec.md/);
   });
 
   it("status shows the route of the latest approval per document", () => {
@@ -3015,6 +3130,7 @@ describe("workflow-cli: reset", () => {
       readFileSync(join(wf, "plan.md"), "utf-8"),
       /## Reviewer Outputs \(Round 1\)/,
     );
+    seedTriage(wf, "plan.md");
     const stamp = cli(repo, wf, [
       "stamp",
       "plan.md",
@@ -3283,5 +3399,509 @@ describe("workflowHelpText", () => {
     ]) {
       assert.equal(workflowHelpText(argv), null, JSON.stringify(argv));
     }
+  });
+});
+
+describe("workflow-cli: round-scoped triage contract (T1)", () => {
+  const DOC = "plan-1.md";
+  const REVIEWERS = ["logic-validator", "scope-justification-reviewer"];
+  const counts = (adopted = "3", excluded = "1", plan = "1", impl = "2") => [
+    "--adopted",
+    adopted,
+    "--excluded",
+    excluded,
+    "--plan",
+    plan,
+    "--impl",
+    impl,
+  ];
+  function fixture(round = 2) {
+    const { wf } = seedWorkflowFixture({
+      doc: DOC,
+      round,
+      ledgerSlugs: REVIEWERS,
+    });
+    fillVerdicts(wf, DOC);
+    const path = join(wf, DOC);
+    const read = () => readFileSync(path, "utf8");
+    const cli = (...args: string[]) => runWorkflowCli(args, deps(wf));
+    const triage = (...args: string[]) => cli("triage", DOC, ...args);
+    const stamp = (verdict = "pass") =>
+      cli(
+        "stamp",
+        DOC,
+        "--verdict",
+        verdict,
+        "--reviewers",
+        REVIEWERS.join("+"),
+      );
+    return { wf, path, read, cli, triage, stamp };
+  }
+
+  it("requires all counts and rejects mismatches without changing the document", () => {
+    const f = fixture();
+    const before = f.read();
+    for (const args of [counts().slice(0, 4), counts("3", "0", "1", "1")]) {
+      const r = f.triage(...args);
+      assert.equal(r.exitCode, 1);
+      assert.match(r.stderr, /workflow-cli triage --help/);
+      assert.equal(f.read(), before);
+    }
+  });
+
+  for (const field of [0, 1, 2, 3]) {
+    for (const invalid of ["-1", "1.5", "oops", "", "9007199254740992"]) {
+      it(`rejects count ${field}=${JSON.stringify(invalid)} without a write`, () => {
+        const f = fixture();
+        const values = ["1", "0", "1", "0"];
+        values[field] = invalid;
+        const before = f.read();
+        const r = f.triage(
+          ...counts(...(values as [string, string, string, string])),
+        );
+        assert.equal(r.exitCode, 1);
+        assert.match(r.stderr, /non-negative safe integers/);
+        assert.equal(f.read(), before);
+      });
+    }
+  }
+
+  it("normalizes leading zeroes and accepts the safe integer boundary", () => {
+    const f = fixture();
+    assert.equal(f.triage(...counts("001", "00", "01", "00")).exitCode, 0);
+    assert.match(f.read(), /adopted=1; excluded=0; plan=1; impl=0; round=2/);
+    const max = String(Number.MAX_SAFE_INTEGER);
+    assert.equal(f.triage(...counts(max, "0", max, "0")).exitCode, 0);
+    assert.equal(f.stamp().exitCode, 0);
+  });
+
+  it("requires a round before triage", () => {
+    const f = fixture(0);
+    const before = f.read();
+    const r = f.triage(...counts("1", "0", "1", "0"));
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /workflow-cli round/);
+    assert.equal(f.read(), before);
+  });
+
+  it("refuses an unfinished current round and accepts failed reviewer results", () => {
+    const f = fixture();
+    writeFileSync(
+      f.path,
+      f
+        .read()
+        .replace(
+          "## Reviewer Outputs (Round 2)",
+          "## Reviewer Outputs (Round 2)\n### unavailable-reviewer\n- verdict: \n",
+        ),
+    );
+    const before = f.read();
+    const r = f.triage(...counts("1", "0", "1", "0"));
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /reviewer.*結果/);
+    assert.match(r.stderr, /verdict: failed/);
+    assert.equal(f.read(), before);
+    writeFileSync(
+      f.path,
+      before.replace(/- verdict: $/m, "- verdict: failed (launch error)"),
+    );
+    assert.equal(f.triage(...counts("1", "0", "1", "0")).exitCode, 0);
+  });
+
+  it("checks only the current round's verdicts, through subsections until the next H2", () => {
+    const f = fixture();
+    writeFileSync(
+      f.path,
+      f
+        .read()
+        .replace(
+          "## Reviewer Outputs (Round 1)",
+          "## Reviewer Outputs (Round 1)\n- verdict: \n",
+        ),
+    );
+    assert.equal(f.triage(...counts("1", "0", "1", "0")).exitCode, 0);
+    const content = f
+      .read()
+      .replace(
+        "## Reviewer Outputs (Round 2)",
+        "## Reviewer Outputs (Round 2)\n### pending\n- verdict: \t\n",
+      );
+    writeFileSync(f.path, content);
+    assert.equal(f.triage(...counts("1", "0", "1", "0")).exitCode, 1);
+    assert.equal(f.read(), content);
+  });
+
+  for (const notes of [
+    null,
+    "## plan-1.md Round 2\n- [ ] only one\n",
+    "## plan-1.md Round 2\n- [x] done\n- [x] done\n",
+    "## plan-1.md Round 1\n- [ ] old\n- [ ] old\n## other.md Round 2\n- [ ] other\n- [ ] other\n",
+  ]) {
+    it(`rejects missing pending impl lines: ${JSON.stringify(notes)}`, () => {
+      const f = fixture();
+      if (notes !== null) writeFileSync(join(f.wf, "impl-notes.md"), notes);
+      const before = f.read();
+      const r = f.triage(...counts());
+      assert.equal(r.exitCode, 1);
+      assert.match(r.stderr, /## plan-1\.md Round 2/);
+      assert.match(r.stderr, /- \[ \] reviewer:/);
+      assert.match(r.stderr, /workflow-cli triage --help/);
+      assert.equal(f.read(), before);
+    });
+  }
+
+  it("records the round and both axes; markers leave document and design hashes unchanged", () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.wf, "impl-notes.md"),
+      "## plan-1.md Round 2\n- [ ] first\n### details\n- [ ] second\n## plan-1.md Round 1\n- [ ] old\n- [ ] old\n- [ ] old\n",
+    );
+    const before = f.read();
+    const r = f.triage(...counts());
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(
+      f.read(),
+      /intent-triage: adopted=3; excluded=1; plan=1; impl=2; round=2; at=2026-09-10T05:00:00\.000Z/,
+    );
+    assert.match(
+      r.stdout,
+      /next: workflow-cli stamp plan-1\.md --verdict.*判断/,
+    );
+    assert.equal(
+      computeWorkflowRepoPlanHash(before),
+      computeWorkflowRepoPlanHash(f.read()),
+    );
+    assert.equal(
+      computeDecisionSectionsHash(before),
+      computeDecisionSectionsHash(f.read()),
+    );
+    assert.equal(wouldTouchApprovalStatus(before, f.read()), false);
+  });
+
+  it("accepts all findings excluded and proceeds to pass", () => {
+    const f = fixture();
+    const r = f.triage(...counts("0", "3", "0", "0"));
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(
+      r.stdout,
+      /next: workflow-cli stamp plan-1\.md --verdict pass/,
+    );
+    assert.equal(f.stamp().exitCode, 0);
+  });
+
+  it("Codex triage also points to stamp", () => {
+    const f = fixture();
+    const r = runWorkflowCli(["triage", DOC, ...counts("0", "0", "0", "0")], {
+      ...deps(f.wf),
+      codexSession: {
+        sessionId: "test-ses",
+        root: f.wf,
+        rolloutPath: join(f.wf, "parent.jsonl"),
+        codexHome: f.wf,
+      },
+    });
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(
+      r.stdout,
+      /next: workflow-cli stamp plan-1\.md --verdict pass/,
+    );
+    assert.doesNotMatch(r.stdout, /ask-approval/);
+  });
+
+  for (const marker of [
+    "",
+    "<!-- intent-triage: pending -->",
+    "<!-- intent-triage: adopted=1; excluded=0; at=old -->",
+    "<!-- intent-triage: adopted=1; excluded=0; plan=1; impl=0; round=1; at=old -->",
+  ]) {
+    it(`requires current-round triage before stamp: ${marker}`, () => {
+      const f = fixture();
+      writeFileSync(f.path, `${f.read()}\n${marker}\n`);
+      const before = f.read();
+      writeFileSync(join(f.wf, "reviewer-runs.log"), "");
+      const r = f.stamp();
+      assert.equal(r.exitCode, 1);
+      assert.match(
+        r.stderr,
+        /workflow-cli triage plan-1.md --adopted N --excluded M --plan P --impl I/,
+      );
+      assert.match(r.stderr, /workflow-cli stamp --help/);
+      assert.equal(f.read(), before);
+    });
+  }
+
+  for (const [plan, verdict, expected] of [
+    [0, "needs-work", 1],
+    [0, "blocker", 1],
+    [0, "pass", 0],
+    [2, "pass", 0],
+    [1, "needs-work", 0],
+    [1, "blocker", 0],
+  ] as const) {
+    it(`stamp plan=${plan}, verdict=${verdict} exits ${expected}`, () => {
+      const f = fixture();
+      seedTriage(f.wf, DOC, plan);
+      const before = f.read();
+      const r = f.stamp(verdict);
+      assert.equal(r.exitCode, expected, r.stderr);
+      if (expected === 1) {
+        assert.equal(f.read(), before);
+        assert.match(r.stderr, /workflow-cli stamp --help/);
+        if (verdict === "blocker") {
+          assert.doesNotMatch(r.stderr, /--verdict pass/);
+          assert.match(r.stderr, /triage.*分類/);
+        } else assert.match(r.stderr, /--verdict pass/);
+      }
+    });
+  }
+
+  it("uses the last triage for the current round", () => {
+    const f = fixture();
+    seedTriage(f.wf, DOC, 1);
+    seedTriage(f.wf, DOC, 0);
+    const before = f.read();
+    assert.equal(f.stamp("needs-work").exitCode, 1);
+    assert.equal(f.read(), before);
+    seedTriage(f.wf, DOC, 1);
+    assert.equal(f.stamp("needs-work").exitCode, 0);
+  });
+
+  it("rejects an unstamped round before extension flags and budget checks", () => {
+    const f = fixture();
+    const before = f.read();
+    const r = f.cli("round", DOC, "--extend", "--self-extend");
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /triage.*stamp/);
+    assert.equal(f.read(), before);
+  });
+
+  it("a previous round's stamp does not authorize another round", () => {
+    const f = fixture();
+    writeFileSync(
+      f.path,
+      `${f.read()}\n<!-- auto-review: verdict=needs-work; hash=x; round=1 -->\n`,
+    );
+    const before = f.read();
+    assert.equal(f.cli("round", DOC).exitCode, 1);
+    assert.equal(f.read(), before);
+  });
+
+  it("refuses unchanged pass before extension validation, allows changed documents", () => {
+    const f = fixture();
+    seedTriage(f.wf, DOC, 0);
+    assert.equal(f.stamp().exitCode, 0);
+    const before = f.read();
+    const r = f.cli("round", DOC, "--extend", "--self-extend");
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /ask-approval/);
+    assert.equal(f.read(), before);
+    writeFileSync(f.path, `${before}\nchanged requirement\n`);
+    assert.equal(f.cli("round", DOC).exitCode, 0);
+  });
+});
+
+describe("workflow-cli: next action and impl-notes (T1)", () => {
+  function fixture() {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), "cli-next-")));
+    const wf = join(repo, ".tmp", "sessions", "next1234");
+    mkdirSync(wf, { recursive: true });
+    writeFileSync(join(wf, "research.md"), "research");
+    const path = join(wf, "plan.md");
+    writeFileSync(
+      path,
+      "## Key Decisions\n- K1: classify findings\n## Approval\n- Plan Status: complete\n- Review Status: pending\n- Approval Status: pending\n",
+    );
+    writeFileSync(
+      join(wf, "reviewer-runs.log"),
+      [
+        "logic-validator",
+        "scope-justification-reviewer",
+        "decision-quality-reviewer",
+        "greenfield-perspective-reviewer",
+      ]
+        .map((slug) => `test-ses\t${slug}\t${NOW.toISOString()}\n`)
+        .join(""),
+    );
+    const cli = (...args: string[]) =>
+      runWorkflowCli(args, { ...deps(wf), cwd: repo });
+    const next = () => {
+      const r = cli("status");
+      assert.equal(r.exitCode, 0, r.stderr);
+      const lines = r.stdout
+        .split("\n")
+        .filter((line) => line.startsWith("Next:"));
+      assert.equal(lines.length, 1);
+      return lines[0] ?? "";
+    };
+    const triage = () =>
+      cli(
+        "triage",
+        "plan.md",
+        "--adopted",
+        "1",
+        "--excluded",
+        "0",
+        "--plan",
+        "1",
+        "--impl",
+        "0",
+      );
+    const stamp = (verdict: string) =>
+      cli(
+        "stamp",
+        "plan.md",
+        "--verdict",
+        verdict,
+        "--reviewers",
+        "logic-validator+scope-justification-reviewer+decision-quality-reviewer+greenfield-perspective-reviewer",
+      );
+    return { wf, path, cli, next, triage, stamp };
+  }
+
+  it("selects all seven states in order, including a changed pass", () => {
+    const f = fixture();
+    assert.match(f.next(), /workflow-cli round plan.md/);
+    assert.equal(f.cli("round", "plan.md").exitCode, 0);
+    assert.match(f.next(), /reviewer.*results/);
+    fillVerdicts(f.wf, "plan.md");
+    assert.match(f.next(), /workflow-cli triage plan.md/);
+    assert.equal(f.triage().exitCode, 0);
+    assert.match(f.next(), /workflow-cli stamp plan.md/);
+    assert.equal(f.stamp("needs-work").exitCode, 0);
+    assert.match(f.next(), /fix.*workflow-cli round plan.md/);
+    assert.equal(f.stamp("blocker").exitCode, 0);
+    assert.match(f.next(), /workflow-cli round plan.md/);
+    assert.equal(f.stamp("pass").exitCode, 0);
+    assert.match(f.next(), /workflow-cli ask-approval/);
+    const passed = readFileSync(f.path, "utf8");
+    writeFileSync(
+      f.path,
+      passed.replace("K1: classify findings", "K1: changed requirement"),
+    );
+    assert.match(f.next(), /workflow-cli round plan.md/);
+    writeFileSync(
+      f.path,
+      passed.replace("Approval Status: pending", "Approval Status: approved"),
+    );
+    recordApprovalsForTest(f.wf);
+    const notes = join(f.wf, "impl-notes.md");
+    writeFileSync(notes, "- [ ] first\n- [x] done\n- [ ] second\n");
+    assert.match(f.next(), /実装.*2 pending/);
+    const status = f.cli("status");
+    assert.ok(
+      status.stdout
+        .split("\n")
+        .some((line) => line.includes("2") && line.includes(notes)),
+    );
+  });
+
+  it("reports unreadable impl-notes without changing the gate diagnosis or exit code", () => {
+    const f = fixture();
+    const before = f.cli("status");
+    mkdirSync(join(f.wf, "impl-notes.md"));
+    const after = f.cli("status");
+    assert.equal(after.exitCode, before.exitCode);
+    assert.equal(
+      after.stdout.replace(/^impl-notes.md を読めなかった:.*\n/m, ""),
+      before.stdout,
+    );
+    assert.match(after.stdout, /impl-notes.md を読めなかった:.*EISDIR/);
+  });
+
+  it("omits the notice for absent or completed notes", () => {
+    const f = fixture();
+    assert.doesNotMatch(f.cli("status").stdout, /^impl-notes:/m);
+    writeFileSync(join(f.wf, "impl-notes.md"), "- [x] done\n");
+    assert.doesNotMatch(f.cli("status").stdout, /^impl-notes:/m);
+  });
+
+  it("status reads the same validated pinned workflow directory as the gate", () => {
+    const f = fixture();
+    const env = new EnvironmentHelper();
+    const sid = "session1234";
+    env.set("CODEX_THREAD_ID", undefined);
+    env.set("CLAUDE_TEST_CWD", resolve(f.wf, "../../.."));
+    env.set("CLAUDE_PROJECT_DIR", resolve(f.wf, "../../.."));
+    env.set("CLAUDE_CODE_SESSION_ID", sid);
+    env.set("DOCUMENT_WORKFLOW_DIR", f.wf);
+    try {
+      const notes = join(f.wf, "impl-notes.md");
+      writeFileSync(notes, "- [ ] pending\n");
+      const resolved = resolveCliDeps(["status"], NOW);
+      assert.ok("deps" in resolved);
+      assert.equal(resolved.deps.wfDir, f.wf);
+      assert.equal(resolved.deps.wfDirSource, "env");
+      assert.ok(
+        runWorkflowCli(["status"], resolved.deps).stdout.includes(notes),
+      );
+    } finally {
+      env.restore();
+    }
+  });
+});
+
+describe("workflow-cli: help contract (T1)", () => {
+  it("teaches the complete flow in order and links command help and classification", () => {
+    const text = workflowHelpText(["--help"]) ?? "";
+    let pos = text.indexOf("flow:");
+    for (const stage of [
+      "round:",
+      "reviewer:",
+      "impl-notes:",
+      "triage:",
+      "stamp:",
+      "ask-approval:",
+      "実装:",
+    ]) {
+      const next = text.indexOf(stage, pos + 1);
+      assert.ok(next > pos, stage);
+      pos = next;
+    }
+    assert.match(text, /intent-alignment-triage/);
+    assert.match(text, /triage --help/);
+    assert.match(text, /stamp --help/);
+    assert.match(text, /reset is not a way out when stuck/);
+  });
+
+  it("triage help includes counts, four criteria, examples and the next step", () => {
+    const text = workflowHelpText(["triage", "--help"]) ?? "";
+    for (const term of [
+      "--adopted N",
+      "--excluded M",
+      "--plan P",
+      "--impl I",
+      "P + I = N",
+      "元に戻せない",
+      "気づけない",
+      "深刻度が高い",
+      "頻繁に起きる",
+      "目的そのものを果たさない",
+      "負数",
+      "承認前",
+      "plan=0 なら pass",
+      "workflow-cli stamp",
+      "verdict: failed",
+    ])
+      assert.ok(text.includes(term), term);
+    assert.notEqual(text, workflowHelpText(["--help"]));
+  });
+
+  it("stamp help describes current triage and the zero-plan refusal", () => {
+    const text = workflowHelpText(["stamp", "--help"]) ?? "";
+    for (const term of [
+      "先に workflow-cli triage",
+      "今の round",
+      "triage marker",
+      "plan=0",
+      "needs-work / blocker",
+      "分類を見直す",
+      "ask-approval",
+    ])
+      assert.ok(text.includes(term), term);
+    const wf = realpathSync(mkdtempSync(join(tmpdir(), "cli-help-")));
+    const r = runWorkflowCli(["stamp", "--help"], deps(wf));
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.stdout, text);
+    assert.deepEqual(readdirSync(wf), []);
   });
 });

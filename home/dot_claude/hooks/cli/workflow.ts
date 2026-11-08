@@ -71,6 +71,7 @@ import {
 } from "../lib/workflow-gate.ts";
 import { isStrictlyUnderProjectSubdir } from "../lib/workflow-fs.ts";
 import {
+  parseLatestAutoReviewMarker,
   lastPassMarkerRound,
   latestMarkerAfterLastPass,
 } from "../lib/workflow-marker.ts";
@@ -114,6 +115,10 @@ import {
   type CodexSession,
   type CodexReviewRequest,
 } from "../lib/workflow-codex.ts";
+import {
+  countPendingImplNotes,
+  readImplNotes,
+} from "../lib/workflow-impl-notes.ts";
 import { recordOne } from "../lib/workflow-approval-record.ts";
 
 /** Where a workflow dir came from. `override` is a --wf-dir flag. */
@@ -271,6 +276,8 @@ export function runWorkflowCli(
   argv: string[],
   deps: RunWorkflowCliDeps,
 ): RunWorkflowCliResult {
+  const help = workflowHelpText(argv);
+  if (help !== null) return ok(help, null);
   const [command, ...rest] = argv;
   switch (command) {
     case "status":
@@ -280,13 +287,13 @@ export function runWorkflowCli(
     case "round":
       return cmdRound(rest, deps);
     case "stamp":
-      return cmdStamp(rest, deps);
+      return withCommandHelp(cmdStamp(rest, deps), "stamp");
     case "sync":
       return cmdSync(rest, deps);
     case "review-request":
       return cmdReviewRequest(rest, deps);
     case "triage":
-      return cmdTriage(rest, deps);
+      return withCommandHelp(cmdTriage(rest, deps), "triage");
     case "ask-approval":
       return cmdAskApproval(rest, deps);
     case "reset":
@@ -296,6 +303,18 @@ export function runWorkflowCli(
         `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|sync|review-request|triage|ask-approval|reset> [doc] [--flags]`,
       );
   }
+}
+
+function withCommandHelp(
+  result: RunWorkflowCliResult,
+  command: "triage" | "stamp",
+): RunWorkflowCliResult {
+  return result.exitCode === 0
+    ? result
+    : {
+        ...result,
+        stderr: `${result.stderr}help: workflow-cli ${command} --help\n`,
+      };
 }
 
 function err(message: string): RunWorkflowCliResult {
@@ -321,6 +340,19 @@ const BOOLEAN_FLAGS = new Set([
 
 const WORKFLOW_HELP = `usage: workflow-cli <command> [doc] [--flags]
 
+flow:
+  1. round: workflow-cli round <doc>
+  2. reviewer: run the reviewers and fill every - verdict: line; Codex uses review-request then sync
+  3. impl-notes: write implementation findings to <wfDir>/impl-notes.md under ## <doc> Round R
+  4. triage: workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I
+  5. stamp: workflow-cli stamp <doc> --verdict <pass|needs-work|blocker> --reviewers a+b
+  6. ask-approval: workflow-cli ask-approval; obtain human approval (Codex: sync <doc>)
+  7. 実装: read the approved plan and pending impl-notes, then implement within the plan's scope
+
+classification: intent-alignment-triage skill; plan=0 なら pass (blocker requires reclassification).
+details: workflow-cli triage --help / workflow-cli stamp --help
+reset is not a way out when stuck; use status and this help to find the next step.
+
 commands:
   status                      show the workflow state of the session
   dir                         print the workflow dir (wfDir=...)
@@ -339,10 +371,38 @@ flags:
   --self-extend --cause <v>   round: extend the round budget on your own
   --adopted <N>               triage: findings adopted
   --excluded <M>              triage: findings excluded
+  --plan <P>                  triage: findings to decide in the plan
+  --impl <I>                  triage: findings to handle during implementation
   --confirm                   reset: actually move the entries
   --wf-dir <dir>              target another workflow dir
   -h, --help                  print this help and exit 0
 `;
+
+const CLASSIFICATION_HELP = `分類: intent-alignment-triage skill。採用した指摘を次の基準で分ける。
+計画で決める: 元に戻せない、または起きても気づけない / 深刻度が高い（データの損失、秘密の漏えい、作業が進められなくなる） / 通常の使い方で頻繁に起きる / 作業の目的そのものを果たさない。
+例（計画で決める）: 承認前の triage 記録でも stamp が通り、未分類の指摘のまま承認へ進む。
+例（実装で拾う）: 負数の引数を拒否するテストが無い。
+plan=0 なら pass。blocker は深刻度の条件にあたるので triage の分類を見直す。
+`;
+
+const TRIAGE_HELP = `usage: workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I
+round → reviewer の結果を書く → impl-notes を書く → triage → stamp の順。
+4 つの値は必須の 0 以上の整数で、P + I = N。
+Reviewer Outputs が無い、今の round に空の - verdict: 行がある、件数が不整合なら拒否する。
+失敗した reviewer は - verdict: failed (<理由>) と書く。
+I > 0 なら <wfDir>/impl-notes.md の ## <doc> Round R に未処理の - [ ] が I 行以上必要。
+1 行の例: - [ ] reviewer: 指摘。仮の決定: 対応。確かめ方: テスト。
+次は workflow-cli stamp <doc> --verdict <pass|needs-work|blocker> --reviewers a+b。
+${CLASSIFICATION_HELP}`;
+
+const STAMP_HELP = `usage: workflow-cli stamp <doc> --verdict <pass|needs-work|blocker> --reviewers a+b
+round → reviewer → impl-notes → triage → stamp → ask-approval の順。
+先に workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I を実行する。
+今の round の triage marker が無ければ拒否する（旧形式・pending は数えない）。
+plan=0 の needs-work / blocker も拒否する。needs-work は --verdict pass で stamp する。
+blocker は triage の分類を見直す。pass は plan の件数を問わない。
+reviewer の起動証跡も必要。pass の後は workflow-cli ask-approval、non-pass の後は修正して workflow-cli round <doc>。
+${CLASSIFICATION_HELP}`;
 
 /**
  * Returns the help text when argv asks for it, otherwise null. Needs no deps,
@@ -353,7 +413,13 @@ flags:
 export function workflowHelpText(argv: string[]): string | null {
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
-    if (token === "-h" || token === "--help") return WORKFLOW_HELP;
+    if (token === "-h" || token === "--help") {
+      return argv[0] === "triage"
+        ? TRIAGE_HELP
+        : argv[0] === "stamp"
+          ? STAMP_HELP
+          : WORKFLOW_HELP;
+    }
     if (token?.startsWith("--") && !BOOLEAN_FLAGS.has(token.slice(2))) i++;
   }
   return null;
@@ -472,6 +538,68 @@ function extensionCountLine(wfDir: string, docName: string): string | null {
   return line === null ? null : `${docName}: ${line}`;
 }
 
+function currentRoundSection(content: string): string {
+  const headings = [
+    ...content.matchAll(/^## Reviewer Outputs \(Round \d+\)[ \t]*\r?$/gm),
+  ];
+  const last = headings.at(-1);
+  if (last === undefined) return "";
+  return (
+    content
+      .slice((last.index ?? 0) + last[0].length)
+      .split(/^#{1,2}[ \t]+/m)[0] ?? ""
+  );
+}
+
+function hasPendingVerdict(content: string): boolean {
+  return /^[ \t]*- verdict:[ \t]*\r?$/m.test(currentRoundSection(content));
+}
+
+function latestTriagePlan(content: string, round: number): number | null {
+  const markers = [
+    ...content.matchAll(
+      /<!--\s*intent-triage:\s*adopted=(\d+); excluded=(\d+); plan=(\d+); impl=(\d+); round=(\d+); at=[^>]+-->/g,
+    ),
+  ];
+  const latest = markers.filter((m) => Number(m[5]) === round).at(-1);
+  return latest === undefined ? null : Number(latest[3]);
+}
+
+function hasRoundStamp(content: string, round: number): boolean {
+  return [...content.matchAll(REVIEW_MARKER_REGEX)].some((m) => {
+    const field = /(?:auto-review:|;)\s*round=(\d+)(?:;|\s*-->)/.exec(m[0]);
+    return field !== null && Number(field[1]) === round;
+  });
+}
+
+function workflowNextAction(
+  wfDir: string,
+  docName: string,
+  pending: number,
+): string {
+  const docPath = resolve(wfDir, docName);
+  const content = existsSync(docPath) ? readFileSync(docPath, "utf8") : "";
+  const round = countReviewerOutputsRounds(content);
+  if (round === 0) return `workflow-cli round ${docName}`;
+  if (hasPendingVerdict(content))
+    return `run reviewer(s) and write their results in ${docName}; failed reviewers: - verdict: failed (<理由>)`;
+  const plan = latestTriagePlan(content, round);
+  if (plan === null)
+    return `workflow-cli triage ${docName} --adopted N --excluded M --plan P --impl I`;
+  if (!hasRoundStamp(content, round))
+    return `workflow-cli stamp ${docName} --verdict ${plan === 0 ? "pass" : "<pass|needs-work|blocker>"} --reviewers a+b`;
+  const marker = parseLatestAutoReviewMarker(content);
+  const hash = computeDocumentHash(
+    content,
+    normalizersFor(getWorkflowDocumentType(docPath) ?? "plan"),
+  );
+  if (marker?.verdict !== "pass" || marker.hash !== hash)
+    return `fix ${docName}, then workflow-cli round ${docName}`;
+  if (!evaluateApprovalReadiness(wfDir, docName).alreadyApproved)
+    return "workflow-cli ask-approval";
+  return `実装: read the approved ${docName} and implement it (impl-notes: ${pending} pending)`;
+}
+
 // ---------------------------------------------------------------------------
 // status
 // ---------------------------------------------------------------------------
@@ -558,7 +686,22 @@ function cmdStatus(
     );
   }
 
-  return ok(`${lines.join("\n")}\n`, warning);
+  const implNotes = readImplNotes(wfDir);
+  let nextDoc = docLabel;
+  if (twoLayer && evaluateApprovalReadiness(wfDir, "spec.md").alreadyApproved) {
+    const plans = summarizePlans(wfDir, deps.cwd);
+    nextDoc =
+      plans.find((plan) => plan.blockedBy)?.name ?? plans[0]?.name ?? docLabel;
+  }
+  const next = `Next: ${workflowNextAction(wfDir, nextDoc, countPendingImplNotes(implNotes.content))}`;
+  const output = lines.join("\n");
+  const withNext = /^Next:.*$/m.test(output)
+    ? output.replace(/^Next:.*$/gm, next)
+    : `${output}\n${next}`;
+  return ok(
+    `${withNext}\n${implNotes.notice ? `${implNotes.notice}\n` : ""}`,
+    warning,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -737,6 +880,21 @@ function cmdRound(
   const documentType = getWorkflowDocumentType(docPath) ?? "plan";
   const currentRound = countReviewerOutputsRounds(oldContent);
   const nextRound = currentRound + 1;
+  if (currentRound > 0 && !hasRoundStamp(oldContent, currentRound)) {
+    return err(
+      `round ${currentRound} is not stamped; run workflow-cli triage ${docName}, then workflow-cli stamp ${docName} (see workflow-cli triage --help and workflow-cli stamp --help)`,
+    );
+  }
+  const previous = parseLatestAutoReviewMarker(oldContent);
+  if (
+    previous?.verdict === "pass" &&
+    previous.hash ===
+      computeDocumentHash(oldContent, normalizersFor(documentType))
+  ) {
+    return err(
+      `the pass stamp still matches ${docName}; run workflow-cli ask-approval`,
+    );
+  }
 
   const requested: ExtensionApprover[] = [];
   if (flags["extend"] === "true") requested.push("human");
@@ -1020,6 +1178,20 @@ function cmdStamp(
     );
   }
 
+  const triagePlan = latestTriagePlan(oldContent, currentRound);
+  if (triagePlan === null) {
+    return err(
+      `round ${currentRound} has no current triage marker; run workflow-cli triage ${docName} --adopted N --excluded M --plan P --impl I (old-format and pending markers do not count)`,
+    );
+  }
+  if (triagePlan === 0 && verdict !== "pass") {
+    return err(
+      verdict === "blocker"
+        ? "blocker の指摘は深刻度の条件にあたるので、triage の分類を見直す。計画で決める指摘が 0 件のまま blocker では stamp できない。"
+        : `計画で決める指摘が 0 件なので workflow-cli stamp ${docName} --verdict pass --reviewers ${reviewersFlag} で stamp し、実装で拾う指摘は impl-notes.md へ。`,
+    );
+  }
+
   // Round N is held to the always-on reviewers Round N-1 left unresolved
   // (spec K6); anything ambiguous in Round N-1 falls back to the full set.
   // Content-selected reviewers are recommended for re-run but never required,
@@ -1119,7 +1291,7 @@ function cmdStamp(
 
   return {
     exitCode: 0,
-    stdout: `stamped ${docName}: verdict=${verdict} hash=${hash}\n${provenanceLines(wfDir, source, docPath)}`,
+    stdout: `stamped ${docName}: verdict=${verdict} hash=${hash}\nnext: ${verdict === "pass" ? "workflow-cli ask-approval" : `fix ${docName}, then workflow-cli round ${docName}`}\n${provenanceLines(wfDir, source, docPath)}`,
     stderr: stderrParts.length > 0 ? `${stderrParts.join("\n")}\n` : "",
   };
 }
@@ -1519,6 +1691,8 @@ function cmdSync(
         }
       } else notes.push("no matching user approval after the request");
     }
+    const implNotes = readImplNotes(wfDir);
+    if (implNotes.notice !== null) notes.push(implNotes.notice);
     return ok(`${notes.join("\n")}\n`, warning);
   } catch (error) {
     return err(`Codex sync failed: ${String(error)}`);
@@ -1537,13 +1711,27 @@ function cmdTriage(
   const docName = positional[0];
   const adopted = flags["adopted"];
   const excluded = flags["excluded"];
+  const plan = flags["plan"];
+  const impl = flags["impl"];
   if (!docName) {
     return err("triage requires a document name");
   }
   const triageNameError = bareDocumentNameError(docName);
   if (triageNameError) return err(triageNameError);
-  if (adopted === undefined || excluded === undefined) {
-    return err("triage requires --adopted N --excluded M");
+  if (
+    [adopted, excluded, plan, impl].some(
+      (value) =>
+        value === undefined ||
+        !/^\d+$/.test(value) ||
+        !Number.isSafeInteger(Number(value)),
+    )
+  ) {
+    return err(
+      "triage requires --adopted N --excluded M --plan P --impl I: all four must be non-negative safe integers",
+    );
+  }
+  if (Number(plan) + Number(impl) !== Number(adopted)) {
+    return err("triage requires plan + impl = adopted (P + I = N)");
   }
 
   const resolvedDir = resolveTargetWfDir(flags, deps);
@@ -1555,7 +1743,24 @@ function cmdTriage(
   }
 
   const oldContent = readFileSync(docPath, "utf-8");
-  const marker = `<!-- intent-triage: adopted=${adopted}; excluded=${excluded}; at=${deps.now.toISOString()} -->`;
+  const currentRound = countReviewerOutputsRounds(oldContent);
+  if (currentRound === 0)
+    return err(`no Reviewer Outputs; run workflow-cli round ${docName} first`);
+  if (hasPendingVerdict(oldContent)) {
+    return err(
+      "今の round に空の - verdict: 行がある。reviewer の結果を書いてから triage する。失敗した reviewer は - verdict: failed (<理由>) と書く。",
+    );
+  }
+  if (Number(impl) > 0) {
+    const heading = `${docName} Round ${currentRound}`;
+    const notes = readImplNotes(wfDir);
+    if (countPendingImplNotes(notes.content, heading) < Number(impl)) {
+      return err(
+        `${notes.notice === null ? "" : `${notes.notice}\n`}${resolve(wfDir, "impl-notes.md")} needs at least ${impl} pending lines under ## ${heading}\nexample: - [ ] reviewer: 指摘。仮の決定: 対応。確かめ方: テスト。`,
+      );
+    }
+  }
+  const marker = `<!-- intent-triage: adopted=${Number(adopted)}; excluded=${Number(excluded)}; plan=${Number(plan)}; impl=${Number(impl)}; round=${currentRound}; at=${deps.now.toISOString()} -->`;
   const newContent = `${oldContent.trimEnd()}\n${marker}\n`;
 
   if (wouldTouchApprovalStatus(oldContent, newContent)) {
@@ -1566,7 +1771,7 @@ function cmdTriage(
 
   writeFileSync(docPath, newContent);
   return ok(
-    `appended intent-triage marker to ${docName}\nnext: ${deps.codexSession ? "run workflow-cli ask-approval, show its documents and hashes in chat, then import the user's approve reply with workflow-cli sync" : "pass the output of `workflow-cli ask-approval` to AskUserQuestion to ask for approval"}\n${provenanceLines(wfDir, source, docPath)}`,
+    `appended intent-triage marker to ${docName}\nnext: workflow-cli stamp ${docName} --verdict ${Number(plan) === 0 ? "pass" : "<pass|needs-work|blocker> (判断に応じて選ぶ)"} --reviewers a+b\n${provenanceLines(wfDir, source, docPath)}`,
     warning,
   );
 }

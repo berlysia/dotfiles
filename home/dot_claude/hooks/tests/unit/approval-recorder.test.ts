@@ -69,6 +69,31 @@ describe("approval-recorder (spec K7)", () => {
     return { ctx, text: JSON.stringify(ctx.jsonCalls) };
   }
 
+  for (const scenario of ["pending", "absent", "done", "unreadable"]) {
+    it(`reports impl-notes (${scenario}) without changing approval recording`, async () => {
+      writeFileSync(join(wf, "plan.md"), buildPlanContent(REVIEWED));
+      const path = join(wf, "impl-notes.md");
+      if (scenario === "pending")
+        writeFileSync(path, "- [ ] first\n- [ ] second\n- [x] done\n");
+      if (scenario === "done") writeFileSync(path, "- [x] done\n");
+      if (scenario === "unreadable") mkdirSync(path);
+      const { ctx } = await say("承認");
+      const output = ctx.jsonCalls[0] as {
+        hookSpecificOutput: { additionalContext: string };
+      };
+      const lines = output.hookSpecificOutput.additionalContext.split("\n");
+      const notice = lines.filter((line) => line.includes("impl-notes"));
+      if (scenario === "pending") {
+        assert.equal(notice.length, 1);
+        assert.ok(notice[0]?.includes("2") && notice[0].includes(path));
+      } else if (scenario === "unreadable") {
+        assert.equal(notice.length, 1);
+        assert.match(notice[0] ?? "", /impl-notes\.md を読めなかった.*EISDIR/);
+      } else assert.equal(notice.length, 0);
+      assert.ok(existsSync(join(wf, "approvals.log")));
+    });
+  }
+
   it("records the only document awaiting approval and opens the gate", async () => {
     writeFileSync(join(wf, "plan.md"), buildPlanContent(REVIEWED));
     const { text } = await say("承認");

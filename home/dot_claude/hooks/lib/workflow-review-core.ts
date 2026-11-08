@@ -788,7 +788,7 @@ export function buildRecommendation(
 
   lines.push(
     "",
-    "THEN run /intent-alignment-triage to filter divergent findings that bend the original intent to reduce scope.",
+    "THEN fill the Reviewer Outputs, run /intent-alignment-triage (record it with `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I`), and only then `workflow-cli stamp`.",
     "Do NOT present review results to the user before completing the intent alignment triage.",
   );
 
