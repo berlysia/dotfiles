@@ -4,6 +4,8 @@ import type { RunGit } from "../../run-git.ts";
 import { fullLogs, loadMetrics } from "../core/metrics-log.ts";
 import { countJobs } from "../core/queue.ts";
 import { oldestUnpushedCommitTime } from "../core/store.ts";
+import { ledgerStatus, recentApplies } from "../core/voting.ts";
+import { readLedger } from "../core/votes.ts";
 
 const QUEUE_STALE_MS = 24 * 3_600_000;
 const UNPUSHED_STALE_MS = 7 * 86_400_000;
@@ -38,6 +40,40 @@ export function getLearningsHealthNotice(input: {
     if (fullLogs(input.store).length > 0) problems.push("記録のログが上限");
   } catch {
     // 指標の読み込みは知らせの本題ではない
+  }
+  try {
+    const ledger = readLedger(input.store);
+    if (ledger.ok) {
+      if (ledgerStatus(ledger.records).inconsistent)
+        problems.push("台帳の適用が途中で止まっている");
+      const completed = recentApplies(
+        ledger.records,
+        input.now.toISOString(),
+        7,
+      ).filter(
+        (apply) =>
+          apply.by === "votes" &&
+          apply.done &&
+          !apply.abandoned &&
+          !apply.restored,
+      );
+      const retired = completed.filter(
+        (apply) => apply.action === "retire",
+      ).length;
+      const replaced = completed.filter(
+        (apply) => apply.action === "replace",
+      ).length;
+      const summary = [
+        ...(retired > 0 ? [`${retired} 件引退`] : []),
+        ...(replaced > 0 ? [`${replaced} 件置き換え`] : []),
+      ];
+      if (summary.length > 0)
+        problems.push(
+          `7 日で common の学びを ${summary.join("、")}${replaced > 0 ? "た" : "した"}`,
+        );
+    }
+  } catch {
+    // 台帳が読めなくても既存の health notice は返す
   }
   if (problems.length === 0) return null;
   return `[agent-learnings] ${problems.join("、")}。対処: agent-learnings status`;

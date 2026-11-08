@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   realpathSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import {
   buildSessionLearningsContext,
   buildWorkerSpawnSpec,
   jobInputFromHook,
+  reconcileAtSessionStart,
 } from "../../lib/agent-learnings/claude/session-context.ts";
 import type { RunGit } from "../../lib/run-git.ts";
 import {
@@ -22,6 +24,11 @@ import {
   type LearningEntry,
 } from "../../lib/agent-learnings/core/learnings-file.ts";
 import { parseInjectionLines } from "../../lib/agent-learnings/core/metrics.ts";
+import {
+  appendLedgerRecord,
+  ledgerPath,
+  revisionOf,
+} from "../../lib/agent-learnings/core/votes.ts";
 import {
   defaultStoreDir,
   ensureStateDirs,
@@ -132,6 +139,117 @@ describe("buildSessionLearningsContext injection records", () => {
       ["L-000000000001", "session", "untagged"],
       ["L-000000000002", "session", "session"],
     ]);
+  });
+  it("adds the open proposal count after its common learning", async () => {
+    const target = entry(4, []);
+    const { home, store } = setup([]);
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: COMMON_KEY,
+        readOnly: false,
+        entries: [target],
+      }).ok,
+    );
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "propose",
+        id: "P-000000000001",
+        target: target.id,
+        rev: revisionOf(target),
+        title: "corrected title",
+        body: "corrected body",
+        fact: "Repeated reports confirm the correction.",
+        session: "s1",
+        reader: "claude",
+        repoKey: null,
+        at: "2026-10-22T00:00:00.000Z",
+      }).ok,
+    );
+
+    const text = await run(home);
+
+    ok(text?.includes(`  修正案 1 件: agent-learnings show --id ${target.id}`));
+  });
+  it("keeps SessionStart output when the ledger has no valid JSON rows", async () => {
+    const { home, store } = setup([entry(1, [])]);
+    writeFileSync(ledgerPath(store), "not json\n");
+
+    const text = await run(home);
+
+    ok(text?.includes("title 1: body 1"));
+    ok(!text?.includes("修正案"));
+  });
+  it("does not lock or commit when only unreachable reconcile work exists", async () => {
+    const unreachable = setup([]);
+    const target = entry(4, []);
+    for (const session of ["s1", "s2"]) {
+      ok(
+        appendLedgerRecord(unreachable.store, {
+          v: 1,
+          kind: "vote",
+          target: target.id as `L-${string}`,
+          rev: revisionOf(target),
+          fact: `fact ${session}`,
+          session,
+          reader: "claude",
+          repoKey: null,
+          at: "2026-10-22T00:00:00.000Z",
+        }).ok,
+      );
+    }
+
+    const inconsistent = setup([]);
+    for (let n = 1; n <= 2; n++) {
+      const targetEntry = entry(n, []);
+      const appended = appendLedgerRecord(inconsistent.store, {
+        v: 1,
+        kind: "apply",
+        id: `A-${n.toString().padStart(12, "0")}` as `A-${string}`,
+        target: targetEntry.id as `L-${string}`,
+        action: "retire",
+        by: "votes",
+        before: targetEntry,
+        after: null,
+        from: "common",
+        to: "retired",
+        evidence: [],
+        at: "2026-10-22T00:00:00.000Z",
+      });
+      ok(appended.ok, appended.ok ? "" : appended.reason);
+    }
+
+    const lockCalls: string[] = [];
+    const gitCalls: string[][] = [];
+    const lock = async <T>(
+      _stateDir: string,
+      _options: { waitMs: number },
+      work: () => T | Promise<T>,
+    ) => {
+      lockCalls.push("lock");
+      return { ok: true as const, value: await work() };
+    };
+    const runGit: RunGit = (args) => {
+      gitCalls.push([...args]);
+      return { ok: true, stdout: "" };
+    };
+
+    await reconcileAtSessionStart(
+      unreachable.store,
+      new Date("2026-10-22T00:00:00.000Z"),
+      runGit,
+      lock,
+    );
+    await reconcileAtSessionStart(
+      inconsistent.store,
+      new Date("2026-10-22T00:00:00.000Z"),
+      runGit,
+      lock,
+    );
+
+    deepStrictEqual(lockCalls, []);
+    deepStrictEqual(gitCalls, []);
   });
   it("does not create injections.log for a worker session", async () => {
     const { home, store } = setup([entry(1, [])]);

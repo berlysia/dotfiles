@@ -391,6 +391,8 @@ export type RunLogLine = {
   result: "applied" | "skipped" | "rejected" | "failed";
   opsApplied: number;
   opsDropped: number;
+  promoteBlocked?: number;
+  votesDropped?: number;
   reason?: string; // 固定の文言。LLM や transcript の文字列は入れない
 };
 
@@ -411,7 +413,10 @@ export function appendRunLog(store: string, line: RunLogLine): void {
   }
 }
 
-export type RunSummary = Record<RunLogLine["result"], number>;
+export type RunSummary = Record<RunLogLine["result"], number> & {
+  promoteBlocked: number;
+  votesDropped: number;
+};
 
 export function summarizeRuns(
   store: string,
@@ -423,6 +428,8 @@ export function summarizeRuns(
     skipped: 0,
     rejected: 0,
     failed: 0,
+    promoteBlocked: 0,
+    votesDropped: 0,
   };
   const path = storePaths(store).runsLog;
   let text: string;
@@ -458,12 +465,25 @@ export function summarizeRuns(
       const at = Date.parse(line.at ?? "");
       if (Number.isNaN(at) || at < since) continue;
       if (
-        line.result === "applied" ||
-        line.result === "skipped" ||
-        line.result === "rejected" ||
-        line.result === "failed"
+        line.result !== "applied" &&
+        line.result !== "skipped" &&
+        line.result !== "rejected" &&
+        line.result !== "failed"
       )
-        summary[line.result] += 1;
+        continue;
+      summary[line.result] += 1;
+      if (
+        typeof line.promoteBlocked === "number" &&
+        Number.isSafeInteger(line.promoteBlocked) &&
+        line.promoteBlocked > 0
+      )
+        summary.promoteBlocked += line.promoteBlocked;
+      if (
+        typeof line.votesDropped === "number" &&
+        Number.isSafeInteger(line.votesDropped) &&
+        line.votesDropped > 0
+      )
+        summary.votesDropped += line.votesDropped;
     } catch {
       // 壊れた行と、読み始めが途中の行は飛ばす
     }

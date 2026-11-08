@@ -226,10 +226,17 @@ describe("runLearningsCli", () => {
       ).stdout.trim();
       ok(/^L-[0-9a-f]{12}$/.test(commonId));
       ok((await runLearningsCli(["show"], deps)).stdout.includes("c: b"));
-      strictEqual(
-        (await runLearningsCli(["remove", commonId], outside)).exitCode,
-        0,
+      const removal = await runLearningsCli(["remove", commonId], outside);
+      strictEqual(removal.exitCode, 0);
+      const commonFile = parseLearningsFile(
+        readFileSync(join(store(outside), "common.md"), "utf8"),
       );
+      const retiredFile = parseLearningsFile(
+        readFileSync(join(store(outside), "retired.md"), "utf8"),
+      );
+      ok(commonFile.ok && retiredFile.ok);
+      ok(!commonFile.value.entries.some((entry) => entry.id === commonId));
+      ok(retiredFile.value.entries.some((entry) => entry.id === commonId));
     }));
   it("rejects human-only operations when an agent environment variable is present, even with a TTY", () =>
     withEnv(async (deps) => {
@@ -291,6 +298,9 @@ describe("runLearningsCli", () => {
         join(store(deps), "common.md"),
         "<!-- agent-learnings format: 1; key: common -->\n\n# Learnings: common\n\n## c\n<!-- id: L-0000000000c1; seen: 2; repos: github.com/foo/bar,github.com/x/y; updated: 2026-10-01 -->\nbody\n",
       );
+      const retired =
+        "<!-- agent-learnings format: 1; key: retired -->\n\n# Learnings: retired\n\n## r\n<!-- id: L-0000000000c2; seen: 1; repos: github.com/foo/bar; updated: 2026-10-01 -->\nbody\n";
+      writeFileSync(join(store(deps), "retired.md"), retired);
       const r = await runLearningsCli(
         ["rekey", "github.com/foo/bar", "github.com/foo/baz"],
         deps,
@@ -304,6 +314,10 @@ describe("runLearningsCli", () => {
       ok(moved.includes("repos: github.com/foo/baz;"));
       const common = readFileSync(join(store(deps), "common.md"), "utf8");
       ok(!common.includes("github.com/foo/bar"));
+      strictEqual(
+        readFileSync(join(store(deps), "retired.md"), "utf8"),
+        retired,
+      );
       strictEqual(
         (
           await runLearningsCli(
@@ -430,6 +444,45 @@ describe("runLearningsCli", () => {
           log,
           `learnings: promote ${id} -> ${commonId} (github.com/foo/bar)`,
         );
+      }));
+    it("rejects a manual promotion whose heading is retired", () =>
+      withEnv(async (deps) => {
+        await runLearningsCli(["init"], deps);
+        const id = await addOne(deps);
+        writeFileSync(
+          join(store(deps), "retired.md"),
+          serializeLearningsFile({
+            format: 1,
+            key: "retired",
+            readOnly: false,
+            entries: [
+              {
+                id: "L-000000000099",
+                title: "cp flag",
+                body: "an earlier retired rule",
+                seen: 1,
+                repos: [],
+                updated: "2026-11-08",
+                extra: [
+                  ["retired", "2026-11-08"],
+                  ["by", "human"],
+                ],
+              },
+            ],
+          }),
+        );
+        let asked = false;
+        const r = await runLearningsCli(["promote", id], {
+          ...deps,
+          confirm: async () => {
+            asked = true;
+            return true;
+          },
+        });
+        strictEqual(r.exitCode, 1);
+        ok(r.stderr.includes("引退済み・置き換え済みと同じ見出し"));
+        strictEqual(asked, false);
+        deepStrictEqual(entryIds((await paths(deps)).repo), [id]);
       }));
     it("warns about a repo name part in the text but still asks", () =>
       withEnv(async (deps) => {
@@ -1334,6 +1387,60 @@ describe("runLearningsCli on and tag", () => {
       );
       ok(r.stdout.includes("RESULT:true"), `${r.stdout} ${r.stderr}`);
     }),
+  );
+  it(
+    "a real CLI retirement moves common into retired through /dev/tty",
+    {
+      skip:
+        spawnSync("script", ["--version"]).status === null
+          ? "script is not installed"
+          : false,
+    },
+    () =>
+      withEnv(async (deps) => {
+        strictEqual((await runLearningsCli(["init"], deps)).exitCode, 0);
+        const added = await runLearningsCli(
+          ["add", "--common", "--title=human rule", "--body=keep this"],
+          deps,
+        );
+        strictEqual(added.exitCode, 0);
+        const childEnv = {
+          PATH: process.env["PATH"] ?? "",
+          HOME: deps.home,
+        };
+
+        const result = spawnSync(
+          "script",
+          ["-qc", `bun ${CLI_PATH} retire ${added.stdout.trim()}`, "/dev/null"],
+          {
+            cwd: deps.cwd,
+            env: childEnv,
+            input: "y\n",
+            encoding: "utf8",
+            timeout: 20_000,
+          },
+        );
+
+        strictEqual(result.status, 0, `${result.stdout} ${result.stderr}`);
+        ok(result.stdout.includes("適用した: 引退"), result.stdout);
+        const common = parseLearningsFile(
+          readFileSync(join(store(deps), "common.md"), "utf8"),
+        );
+        const retired = parseLearningsFile(
+          readFileSync(join(store(deps), "retired.md"), "utf8"),
+        );
+        ok(common.ok && retired.ok);
+        ok(
+          !common.value.entries.some(
+            (entry) => entry.id === added.stdout.trim(),
+          ),
+        );
+        ok(
+          retired.value.entries.some(
+            (entry) => entry.id === added.stdout.trim(),
+          ),
+        );
+      }),
   );
 });
 

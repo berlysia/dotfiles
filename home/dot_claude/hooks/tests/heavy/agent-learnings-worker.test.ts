@@ -5,6 +5,7 @@ import {
   existsSync,
   readFileSync,
   statSync,
+  symlinkSync,
   truncateSync,
   utimesSync,
   writeFileSync,
@@ -19,6 +20,7 @@ import {
   type LearningEntry,
 } from "../../lib/agent-learnings/core/learnings-file.ts";
 import { withStoreLock } from "../../lib/agent-learnings/core/lock.ts";
+import { appendLedgerRecord } from "../../lib/agent-learnings/core/votes.ts";
 import {
   enqueueJob,
   readProcessed,
@@ -640,9 +642,78 @@ describe("runWorker promotion", () => {
   const lastCommit = (w: World): string =>
     execFileSync("git", ["-C", w.store, "log", "-1", "--format=%B"]).toString();
 
+  it("does not include retired entries in other repo candidates", async () =>
+    withWorld(async (w) => {
+      putFile(w, "retired", [X]);
+      await run(w, () => fenced([]));
+      ok(!w.prompts[0]?.includes(X.id));
+    }));
+
+  it("skips a promotion whose heading is retired and records promoteBlocked", async () =>
+    withWorld(async (w) => {
+      putFile(w, OTHER, [X]);
+      putFile(w, "retired", [X]);
+      await run(w, () => fenced([promoteOp()]));
+      strictEqual(entriesOf(w, COMMON_KEY).length, 0);
+      strictEqual(entriesOf(w, OTHER).length, 1);
+      const raw = readFileSync(storePaths(w.store).runsLog, "utf8").trim();
+      const runLine = JSON.parse(raw) as { promoteBlocked: number };
+      strictEqual(runLine.promoteBlocked, 1);
+    }));
+
+  it("skips a promotion with a replaced heading", async () =>
+    withWorld(async (w) => {
+      putFile(w, OTHER, [X]);
+      const at = new Date().toISOString();
+      const replacement = {
+        v: 1,
+        kind: "apply",
+        id: "A-000000000001",
+        target: X.id,
+        action: "replace",
+        by: "votes",
+        before: X,
+        after: { ...X, title: "Use the safer cp option" },
+        from: "common",
+        to: "common",
+        evidence: [],
+        at,
+      } as const;
+      ok(appendLedgerRecord(w.store, replacement).ok);
+      ok(
+        appendLedgerRecord(w.store, {
+          v: 1,
+          kind: "done",
+          apply: replacement.id,
+          at,
+        }).ok,
+      );
+      await run(w, () => fenced([promoteOp()]));
+      strictEqual(entriesOf(w, COMMON_KEY).length, 0);
+      strictEqual(entriesOf(w, OTHER).length, 1);
+      const raw = readFileSync(storePaths(w.store).runsLog, "utf8").trim();
+      const runLine = JSON.parse(raw) as { promoteBlocked: number };
+      strictEqual(runLine.promoteBlocked, 1);
+    }));
+
+  it("stops promotion when the ledger is a symlink and records a reason", async () =>
+    withWorld(async (w) => {
+      putFile(w, OTHER, [X]);
+      const target = join(w.store, "ledger-target");
+      writeFileSync(target, "");
+      symlinkSync(target, join(w.store, "votes.jsonl"));
+      await run(w, () => fenced([promoteOp()]));
+      strictEqual(w.runs()[0]?.result, "rejected");
+      strictEqual(w.runs()[0]?.reason, "promotion safety data unreadable");
+      strictEqual(entriesOf(w, COMMON_KEY).length, 0);
+      strictEqual(entriesOf(w, OTHER).length, 1);
+    }));
+
   it("promotes a learning from another repo into common.md in one commit", async () =>
     withWorld(async (w) => {
       putFile(w, OTHER, [X]);
+      ok(!existsSync(join(w.store, "votes.jsonl")));
+      ok(!existsSync(join(w.store, "retired.md")));
       const before = w.commits();
       await run(w, () => fenced([promoteOp()]));
       const common = entriesOf(w, COMMON_KEY);

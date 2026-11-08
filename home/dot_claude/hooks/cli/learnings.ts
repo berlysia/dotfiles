@@ -12,7 +12,11 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { hasAgentEnv, isHumanCaller } from "../lib/agent-caller.ts";
+import {
+  detectAgent,
+  hasAgentEnv,
+  isHumanCaller,
+} from "../lib/agent-caller.ts";
 import {
   closeSync,
   constants,
@@ -38,12 +42,31 @@ import {
   COMMON_KEY,
   parseLearningsFile,
   serializeLearningsFile,
+  type LearningEntry,
   type LearningsFile,
 } from "../lib/agent-learnings/core/learnings-file.ts";
 import { withStoreLock } from "../lib/agent-learnings/core/lock.ts";
+import {
+  abandonPendingApplies,
+  applyChange,
+  previewChange,
+  reconcileLedger,
+  submitVote as submitVoteRecord,
+  type AppliedChange,
+  type ApplySnapshot,
+  type ReconcileResult,
+} from "../lib/agent-learnings/core/apply.ts";
 import { readNoPromote } from "../lib/agent-learnings/core/no-promote.ts";
 import { applyOps, type LearningOp } from "../lib/agent-learnings/core/ops.ts";
 import { promoteManually } from "../lib/agent-learnings/core/promote.ts";
+import {
+  blockedHeadings,
+  ledgerStatus,
+  openVotes,
+  recentApplies,
+  skippedThresholdCount,
+  type RejectionReason,
+} from "../lib/agent-learnings/core/voting.ts";
 import {
   applyRetag,
   countRetagLines,
@@ -78,7 +101,22 @@ import {
   loadMetrics,
   recordFeedback,
 } from "../lib/agent-learnings/core/metrics-log.ts";
-import { renderLearnings } from "../lib/agent-learnings/core/render.ts";
+import {
+  renderLearningsDetailed,
+  SECTION_BUDGET_BYTES,
+} from "../lib/agent-learnings/core/render.ts";
+import {
+  LEDGER_MAX_BYTES,
+  ledgerSize,
+  readLedger,
+  revisionOf,
+  type LedgerRecord,
+} from "../lib/agent-learnings/core/votes.ts";
+import {
+  preprocessText,
+  validateBody,
+  validateTitle,
+} from "../lib/agent-learnings/core/entry-text.ts";
 import { isValidRepoKey, resolveRepoKey } from "../lib/repo-key.ts";
 import {
   appendReadLog,
@@ -108,6 +146,10 @@ export interface RunLearningsCliDeps {
   agentEnv: boolean; // エージェントの実行環境を示す環境変数がある
   // feedback の reader。入口で detectFeedbackReader(Object.keys(process.env)) から決める
   feedbackReader: FeedbackReader;
+  sessionId?: string | null;
+  voteReader?: "claude" | "codex" | null;
+  workerEnv?: boolean;
+  submitVoteFn?: typeof submitVoteRecord;
   lockWaitMs: number;
   runGit: RunGit;
   // 昇格と人の tag の確認。message を見せて、利用者が y と答えたときだけ true を返す
@@ -126,6 +168,29 @@ const actorOf = (
 
 const REPO_KEY_SHAPE = "host/owner/repo（例: github.com/berlysia/awai）";
 
+export function detectVotingIdentity(
+  env: Readonly<Record<string, string | undefined>>,
+): { sessionId: string | null; voteReader: "claude" | "codex" | null } {
+  const names = Object.keys(env);
+  const agent = detectAgent(names);
+  const codexSandbox = names.some((name) => name.startsWith("CODEX_SANDBOX"));
+  const voteReader =
+    agent === "claude"
+      ? "claude"
+      : agent === "codex" && codexSandbox
+        ? "codex"
+        : null;
+  return {
+    sessionId:
+      voteReader === "claude"
+        ? (env["CLAUDE_CODE_SESSION_ID"] ?? null)
+        : voteReader === "codex"
+          ? (env["CODEX_THREAD_ID"] ?? null)
+          : null,
+    voteReader,
+  };
+}
+
 const USAGE = [
   "usage: agent-learnings <command>",
   "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]...",
@@ -134,7 +199,13 @@ const USAGE = [
   "  path [--common]",
   "  add --title=T --body=B [--common] [--on=TRIGGER]...",
   "                   --on は最大 4 個。session / cmd:<語> <語> / path:<部分>/<部分>/ / path:*.<a>.<b>",
-  "  remove <id>",
+  "  remove <id>    (common の学びはエージェントから消せない。vote を使う)",
+  "  vote <L-id|P-id> --fact=FACT",
+  "  propose <L-id> --title=T --body=B --fact=FACT",
+  "  retire <L-id>  (human only)",
+  "  adopt <P-id>   (human only)",
+  "  restore <L-id> (human only)",
+  "  abandon        (human only)",
   "  feedback <id> <helpful|mistimed|wrong> --at=<session|pre|fail|path>",
   "                   注入された学びが場面に合っていたかを返す（直近 14 日に出た組だけ受け付ける）",
   "  status",
@@ -153,7 +224,7 @@ const REQUEST_NAME = /^\d+-R-[0-9a-f]{12}\.json$/;
 const READS_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 const READS_TAIL_BYTES = 1024 * 1024;
 const HUMAN_ONLY_MESSAGE =
-  "この操作は人が端末から実行する（--common、URL を含む本文、promote、rekey、init）。エージェントからは実行できない\n";
+  "この操作は人が端末から実行する（--common、URL を含む本文、promote、rekey、init、retire、adopt、restore、abandon）。エージェントからは実行できない\n";
 
 const done = (
   exitCode: number,
@@ -185,6 +256,7 @@ interface ShowArgs {
   greps: readonly string[]; // 小文字化済み
   ids: readonly string[];
   on: Trigger | undefined;
+  retired: boolean;
 }
 
 // 不正な値はエージェントの入力そのもの。parseArgs の例外文にも値が入りうるので、
@@ -202,6 +274,7 @@ function parseShowArgs(
         grep: { type: "string", multiple: true },
         id: { type: "string", multiple: true },
         on: { type: "string", multiple: true },
+        retired: { type: "boolean" },
       },
       strict: true,
     }));
@@ -221,6 +294,7 @@ function parseShowArgs(
   }
   const greps = values.grep ?? [];
   const ids = values.id ?? [];
+  const retired = values.retired ?? false;
   if (
     greps.length > MAX_FILTER_FLAGS ||
     greps.some((word) => word.length === 0 || word.length > MAX_GREP_LENGTH)
@@ -234,6 +308,11 @@ function parseShowArgs(
       ok: false,
       message: `--id は ${MAX_FILTER_FLAGS} 個まで、L- と 12 桁の 16 進数`,
     };
+  if (retired && (ids.length > 0 || on !== undefined))
+    return {
+      ok: false,
+      message: "--retired は --grep とだけ組み合わせられる",
+    };
   return {
     ok: true,
     value: {
@@ -242,6 +321,7 @@ function parseShowArgs(
       greps: greps.map((word) => word.toLowerCase()),
       ids,
       on,
+      retired,
     },
   };
 }
@@ -271,6 +351,38 @@ function filterShow(file: LearningsFile, show: ShowArgs): LearningsFile {
       };
 }
 
+function renderRetired(file: LearningsFile, path: string): string {
+  const entries = file.entries.filter(
+    (entry) =>
+      validateTitle(entry.title, { allowUrl: true }).ok &&
+      validateBody(entry.body, { allowUrl: true }).ok,
+  );
+  const invalid = file.entries.length - entries.length;
+  const lines = [`## 引退済み 全文: ${path}`];
+  let bytes = 0;
+  let omitted = 0;
+  for (const [position, entry] of entries.entries()) {
+    const retiredAt =
+      entry.extra.find(([key]) => key === "retired")?.[1] ?? "不明";
+    const by = entry.extra.find(([key]) => key === "by")?.[1] ?? "不明";
+    const line = `- [${controlFree(entry.id)}] ${controlFree(entry.title)}: ${controlFree(entry.body)}（引退: ${controlFree(retiredAt)}、by: ${controlFree(by)}）`;
+    const lineBytes = Buffer.byteLength(line) + 1;
+    if (bytes + lineBytes > SECTION_BUDGET_BYTES) {
+      omitted = entries.length - position;
+      break;
+    }
+    bytes += lineBytes;
+    lines.push(line);
+  }
+  if (omitted > 0)
+    lines.push(
+      `…（${omitted} 件省略。agent-learnings show --grep=<語> で探せる）`,
+    );
+  if (invalid > 0)
+    lines.push(`（検査に通らない ${invalid} 件を表示しなかった）`);
+  return lines.length === 1 ? "" : lines.join("\n");
+}
+
 function runShow(
   args: readonly string[],
   deps: RunLearningsCliDeps,
@@ -284,12 +396,33 @@ function runShow(
     show.greps.length > 0 || show.ids.length > 0 || show.on !== undefined;
   // reads は「開始時に show したか」の指標。開始時と同じ全件（または session の絞り込み）だけ数える
   const countsAsRead =
+    !show.retired &&
     show.greps.length === 0 &&
     show.ids.length === 0 &&
     (show.on === undefined || show.on.kind === "session");
   try {
     const store = defaultStoreDir(deps.home);
     if (!storeExists(store)) return done(0);
+    if (show.retired) {
+      const retiredPath = join(store, "retired.md");
+      const retiredRead = readLearnings(store, "retired");
+      if (!retiredRead.ok)
+        return done(0, "", `学びファイルを読めなかった（${retiredPath}）\n`);
+      const retired =
+        show.greps.length > 0
+          ? filterEntries(retiredRead.value, show)
+          : retiredRead.value;
+      const rendered = renderRetired(retired, retiredPath);
+      return rendered === ""
+        ? done(
+            0,
+            "",
+            retiredRead.value.entries.length > 0
+              ? "一致する学びが無い（show --retired の項目）\n"
+              : "",
+          )
+        : done(0, `${rendered}\n`);
+    }
     const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, deps.runGit);
     if (repoKey === null) return done(0);
 
@@ -307,6 +440,26 @@ function runShow(
         ? filterShow(commonRead.value, show)
         : commonRead.value
       : null;
+    let proposalRecords: ReturnType<typeof openVotes>["proposals"] = [];
+    const commonProposalCounts = new Map<string, number>();
+    if (
+      commonRead.ok &&
+      (show.on === undefined || show.on.kind === "session")
+    ) {
+      const ledger = readLedger(store);
+      if (ledger.ok) {
+        proposalRecords = openVotes({
+          records: ledger.records,
+          common: commonRead.value.entries,
+          now: deps.now.toISOString(),
+        }).proposals;
+        for (const proposal of proposalRecords)
+          commonProposalCounts.set(
+            proposal.target,
+            (commonProposalCounts.get(proposal.target) ?? 0) + 1,
+          );
+      }
+    }
     // 開始時の絞り（--on=session だけ）で外れた、場面だけを持つ学びの件数。
     // 開始時の注入（claude/session-context.ts）と同じく、件数だけを 1 行で知らせる
     const sessionOnly =
@@ -352,22 +505,278 @@ function runShow(
         );
       }
     }
-    const rendered = renderLearnings({
+    const rendered = renderLearningsDetailed({
       repo,
       common,
       repoPath,
       commonPath,
+      ...(commonProposalCounts.size > 0 ? { commonProposalCounts } : {}),
       ...(filtered ? { omittedHint: FILTERED_OMITTED_HINT } : {}),
       ...(sceneOnlyCount > 0 ? { sceneOnlyCount } : {}),
     });
 
+    const proposalDetails =
+      show.ids.length > 0 && rendered !== null
+        ? proposalRecords.filter((proposal) =>
+            rendered.shown.some(
+              (item) =>
+                item.fileKey === COMMON_KEY && item.id === proposal.target,
+            ),
+          )
+        : [];
+    const details = proposalDetails.flatMap((proposal) => [
+      `- [${proposal.id}] ${controlFree(proposal.title)}: ${controlFree(proposal.body)}`,
+      `  事実: ${controlFree(proposal.fact)}`,
+      `  開いた票: ${proposal.votes}/2`,
+    ]);
+
     // --grep・--id と session 以外の --on は数えない。検索の回数で増えると
     // AGENTS.md が守られているかを判断できなくなる
     recordRead();
-    return done(0, rendered === null ? "" : `${rendered}\n`);
+    return done(
+      0,
+      rendered === null
+        ? ""
+        : `${rendered.text}${details.length > 0 ? `\n\n修正案\n${details.join("\n")}` : ""}\n`,
+    );
   } catch (error) {
     return done(0, "", `agent-learnings show failed: ${errorMessage(error)}\n`);
   }
+}
+
+const PROPOSAL_ID_PATTERN = /^P-[0-9a-f]{12}$/;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,200}$/;
+const REVISION_FALLBACK = "0000000000000000";
+
+function voteRejectionHint(reason: string): string | null {
+  const hints: Partial<Record<RejectionReason, string>> = {
+    "human-uses-retire": "人は agent-learnings retire・adopt を使う",
+    "no-session": "セッション id が分からない環境では票を出せない",
+    "not-common": "repo の学びは agent-learnings remove <id> で消す",
+    retired: "引退済み",
+    "closed-proposal": "提案は閉じた。必要なら出し直す",
+    expired: "提案は閉じた。必要なら出し直す",
+    "stale-rev":
+      "対象の本文が変わった。agent-learnings show --id <id> で見て出し直す",
+    "duplicate-session": "このセッションは既に票を出した",
+    "one-proposal-per-session": "このセッションは既に提案を出した",
+    "proposal-cap": "開ける提案は 3 件まで",
+  };
+  if (
+    reason === "ledger-full" ||
+    reason === "ledger-inconsistent" ||
+    reason === "read-failed"
+  )
+    return "人に agent-learnings status を確認してもらう";
+  return hints[reason as RejectionReason] ?? null;
+}
+
+function voteRejection(reason: string): RunLearningsCliResult {
+  const hint = voteRejectionHint(reason);
+  return fail(
+    hint === null ? `受け付けられなかった: ${reason}` : `${reason}: ${hint}`,
+  );
+}
+
+function sessionIdIsValid(
+  session: string | null | undefined,
+): session is string {
+  return (
+    session !== null &&
+    session !== undefined &&
+    SESSION_ID_PATTERN.test(session) &&
+    session !== "." &&
+    session !== ".."
+  );
+}
+
+function runVotingCommand(
+  operation: "vote" | "propose",
+  args: readonly string[],
+  deps: RunLearningsCliDeps,
+): Promise<RunLearningsCliResult> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: [...args],
+      options: {
+        fact: { type: "string" },
+        title: { type: "string" },
+        body: { type: "string" },
+      },
+      allowPositionals: true,
+      strict: true,
+    });
+  } catch {
+    return Promise.resolve(fail(`${operation} の引数が不正`));
+  }
+  const { values, positionals } = parsed;
+  const target = positionals[0];
+  const targetIsValid =
+    target !== undefined &&
+    (operation === "vote"
+      ? ID_PATTERN.test(target) || PROPOSAL_ID_PATTERN.test(target)
+      : ID_PATTERN.test(target));
+  if (
+    positionals.length !== 1 ||
+    !targetIsValid ||
+    values.fact === undefined ||
+    (operation === "propose" &&
+      (values.title === undefined || values.body === undefined)) ||
+    (operation === "vote" &&
+      (values.title !== undefined || values.body !== undefined))
+  )
+    return Promise.resolve(
+      fail(
+        operation === "vote"
+          ? "vote <L-id|P-id> --fact=<事実>"
+          : "propose <L-id> --title=<見出し> --body=<本文> --fact=<事実>",
+      ),
+    );
+  const rawFact = values.fact;
+
+  if (isHumanCaller(deps))
+    return Promise.resolve(voteRejection("human-uses-retire"));
+  if (deps.workerEnv === true)
+    return Promise.resolve(
+      fail("worker session から vote・propose はできない"),
+    );
+  const session = deps.sessionId;
+  const reader = deps.voteReader;
+  if (!sessionIdIsValid(session) || (reader !== "claude" && reader !== "codex"))
+    return Promise.resolve(voteRejection("no-session"));
+
+  const store = defaultStoreDir(deps.home);
+  if (!storeExists(store)) return Promise.resolve(fail("store が未初期化"));
+  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  const extraRedact = loadRedactList(
+    join(deps.home, ".claude/insight-distill-redact.txt"),
+  );
+  const fact = preprocessText(rawFact, extraRedact);
+  if (fact.length > 200) return Promise.resolve(fail("fact length"));
+  const validFact = validateBody(fact, { allowUrl: false });
+  if (!validFact.ok) return Promise.resolve(fail(validFact.reason));
+
+  let title: string | undefined;
+  let body: string | undefined;
+  if (operation === "propose") {
+    title = preprocessText(values.title ?? "", extraRedact);
+    body = preprocessText(values.body ?? "", extraRedact);
+    const validTitle = validateTitle(title, { allowUrl: false });
+    if (!validTitle.ok) return Promise.resolve(fail(validTitle.reason));
+    const validBody = validateBody(body, { allowUrl: false });
+    if (!validBody.ok) return Promise.resolve(fail(validBody.reason));
+  }
+
+  return withReconciledStoreLock(
+    store,
+    deps,
+    ({ reconciliation, reconcileAgain, applied, commit }) => {
+      if (!reconciliation.ok && reconciliation.reason === "read-failed")
+        return voteRejection("read-failed");
+      const ledger = readLedger(store);
+      if (!ledger.ok) return voteRejection("read-failed");
+      const common = readLearnings(store, COMMON_KEY);
+      const retired = readLearnings(store, "retired");
+      if (!common.ok || !retired.ok) return voteRejection("read-failed");
+      const proposal =
+        operation === "vote" && PROPOSAL_ID_PATTERN.test(target)
+          ? ledger.records.find(
+              (record): record is Extract<LedgerRecord, { kind: "propose" }> =>
+                record.kind === "propose" && record.id === target,
+            )
+          : undefined;
+      const learningId = proposal?.target ?? target;
+      const entry =
+        common.value.entries.find((item) => item.id === learningId) ??
+        retired.value.entries.find((item) => item.id === learningId);
+      const rev = entry ? revisionOf(entry) : REVISION_FALLBACK;
+      const record: Extract<LedgerRecord, { kind: "vote" | "propose" }> =
+        operation === "vote"
+          ? {
+              v: 1,
+              kind: "vote",
+              target: target as `L-${string}` | `P-${string}`,
+              rev,
+              fact,
+              session,
+              reader,
+              repoKey,
+              at: deps.now.toISOString(),
+            }
+          : {
+              v: 1,
+              kind: "propose",
+              id: `P-${randomBytes(6).toString("hex")}`,
+              target: target as `L-${string}`,
+              rev,
+              title: title ?? "",
+              body: body ?? "",
+              fact,
+              session,
+              reader,
+              repoKey,
+              at: deps.now.toISOString(),
+            };
+      const submit = deps.submitVoteFn ?? submitVoteRecord;
+      const submitted = submit({
+        store,
+        record,
+        now: deps.now.toISOString(),
+      });
+      if (!submitted.ok) return voteRejection(submitted.reason);
+
+      const recorded = readLedger(store);
+      const currentCommon = readLearnings(store, COMMON_KEY);
+      const count =
+        recorded.ok && currentCommon.ok
+          ? (openVotes({
+              records: recorded.records,
+              common: currentCommon.value.entries,
+              now: deps.now.toISOString(),
+            }).counts.get(
+              record.kind === "propose" ? record.id : record.target,
+            ) ?? 0)
+          : 0;
+      const targetLabel = record.kind === "propose" ? record.id : record.target;
+      const reconciled = reconcileAgain();
+      const subject =
+        record.kind === "propose"
+          ? `learnings: propose ${record.id} ${record.target} (${repoKey ?? "outside repo"})`
+          : `learnings: vote ${record.target} (${repoKey ?? "outside repo"})`;
+      const committed = commit(
+        commitMessage(
+          subject,
+          [`fact (${session}): ${fact}`],
+          [],
+          undefined,
+          applied(),
+        ),
+      );
+      if (!committed.ok)
+        return done(
+          3,
+          "",
+          `票は記録したが commit に失敗した: ${committed.reason}（次の commit で拾われる）\n`,
+        );
+      const appliedLines = reconciled.applied.map(
+        (change) =>
+          `適用した: ${change.action === "retire" ? "引退" : "置き換え"} ${change.target}（戻すなら agent-learnings restore ${change.target}、人だけ）`,
+      );
+      return done(
+        0,
+        [
+          `受け付けた: ${targetLabel}（開いた票 ${count}/2）`,
+          ...appliedLines,
+        ].join("\n") + "\n",
+      );
+    },
+  ).then((locked) => {
+    if (locked.ok) return locked.value;
+    return locked.reason === "timeout"
+      ? fail("store の lock を取れなかった", 2)
+      : voteRejection("read-failed");
+  });
 }
 
 function runPath(
@@ -392,16 +801,141 @@ function commitMessage(
   evictedIds: readonly string[],
   // 付け替えと add は誰の操作かを残す（環境からの推定）。worker と inbox は題で分かる
   actor?: Actor,
+  reconciled: readonly AppliedChange[] = [],
 ): string {
   const lines = [
     ...evidence,
     ...evictedIds.map((id) => `evict ${id}: over the entry cap`),
+    ...reconciled.flatMap((change) => [
+      `apply ${change.id} ${change.action} ${change.target} by ${change.by}`,
+      ...change.evidence.map(
+        (item) => `  fact (${item.session}): ${item.fact}`,
+      ),
+    ]),
     ...(actor === undefined ? [] : [`actor: ${actor}`]),
   ];
   return lines.length === 0 ? subject : `${subject}\n\n${lines.join("\n")}`;
 }
 
 const todayOf = (now: Date): string => now.toISOString().slice(0, 10);
+
+type ReconciledStoreContext = {
+  reconciliation: ReconcileResult;
+  reconcileAgain: () => ReconcileResult;
+  applied: () => readonly AppliedChange[];
+  commit: (message: string) => ReturnType<typeof commitStore>;
+};
+
+function reconciliationChanged(result: ReconcileResult): boolean {
+  return (
+    result.applied.length > 0 ||
+    result.abandonedCount > 0 ||
+    (!result.ok && result.reason === "write-failed")
+  );
+}
+
+function reconciliationWarning(result: ReconcileResult): string {
+  if (!result.ok && result.reason === "read-failed")
+    return "[agent-learnings] 台帳を読めない。対処: agent-learnings status\n";
+  if (!result.ok && result.reason === "write-failed")
+    return "[agent-learnings] 台帳の照合で書き込みに失敗した。対処: agent-learnings status\n";
+  return "";
+}
+
+async function withReconciledStoreLock(
+  store: string,
+  deps: RunLearningsCliDeps,
+  work: (context: ReconciledStoreContext) => RunLearningsCliResult,
+) {
+  const extraRedact = loadRedactList(
+    join(deps.home, ".claude/insight-distill-redact.txt"),
+  );
+  return await withStoreLock(
+    storePaths(store).state,
+    { waitMs: deps.lockWaitMs },
+    (): RunLearningsCliResult => {
+      applyInboxLocked(store, {
+        today: todayOf(deps.now),
+        runGit: deps.runGit,
+        extraRedact,
+      });
+      const reconciliation = reconcileLedger({
+        store,
+        today: todayOf(deps.now),
+        now: deps.now.toISOString(),
+        newApplyId: () => `A-${randomBytes(6).toString("hex")}`,
+      });
+      let commitAttempted = false;
+      let changed = reconciliationChanged(reconciliation);
+      const applied = [...reconciliation.applied];
+      const warnings = new Set<string>();
+      const warning = reconciliationWarning(reconciliation);
+      if (warning !== "") warnings.add(warning);
+      const reconcileAgain = (): ReconcileResult => {
+        const next = reconcileLedger({
+          store,
+          today: todayOf(deps.now),
+          now: deps.now.toISOString(),
+          newApplyId: () => `A-${randomBytes(6).toString("hex")}`,
+        });
+        applied.push(...next.applied);
+        changed ||= reconciliationChanged(next);
+        const nextWarning = reconciliationWarning(next);
+        if (nextWarning !== "") warnings.add(nextWarning);
+        return next;
+      };
+      const context: ReconciledStoreContext = {
+        reconciliation,
+        reconcileAgain,
+        applied: () => applied,
+        commit: (message) => {
+          commitAttempted = true;
+          return commitStore(store, message, deps.runGit);
+        },
+      };
+      let result: RunLearningsCliResult | undefined;
+      let workError: unknown;
+      let workThrew = false;
+      try {
+        result = work(context);
+      } catch (error) {
+        workThrew = true;
+        workError = error;
+      }
+      if (changed && !commitAttempted) {
+        const committed = context.commit(
+          commitMessage(
+            "learnings: reconcile votes",
+            [],
+            [],
+            undefined,
+            applied,
+          ),
+        );
+        if (!committed.ok) {
+          const mainError = workThrew ? `${errorMessage(workError)}\n` : "";
+          return done(
+            3,
+            result?.stdout ?? "",
+            `${mainError}${result?.stderr ?? ""}照合結果は書いたが commit に失敗した: ${committed.reason}\n`,
+          );
+        }
+      }
+      if (workThrew) {
+        const warningsText = [...warnings].join("");
+        if (warningsText !== "")
+          throw new Error(`${warningsText}${errorMessage(workError)}`);
+        throw workError;
+      }
+      if (result === undefined)
+        throw new Error("CLI command returned no result");
+      const warningsText = [...warnings].join("");
+      return warningsText === ""
+        ? result
+        : { ...result, stderr: `${warningsText}${result.stderr}` };
+    },
+  );
+}
 
 function inboxReader(deps: RunLearningsCliDeps): string {
   return deps.readerEnv === "claude" || deps.readerEnv === "codex"
@@ -441,23 +975,24 @@ async function runAdd(
   if (!values.common && repoKey === null)
     return fail("git リポジトリの中で実行する（共通の学びは --common）");
   const fileKey = values.common ? COMMON_KEY : (repoKey ?? COMMON_KEY);
-  const paths = storePaths(store);
-  const extraRedact = loadRedactList(
-    join(deps.home, ".claude/insight-distill-redact.txt"),
-  );
   const title = values.title;
   const body = values.body;
 
-  const locked = await withStoreLock(
-    paths.state,
-    { waitMs: deps.lockWaitMs },
-    (): RunLearningsCliResult => {
-      // 自分が持っている lock の中なので drainInbox ではなく applyInboxLocked を呼ぶ
-      applyInboxLocked(store, {
-        today: todayOf(deps.now),
-        runGit: deps.runGit,
-        extraRedact,
-      });
+  const locked = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ reconciliation, commit }) => {
+      if (
+        values.common &&
+        !reconciliation.ok &&
+        reconciliation.reason === "ledger-inconsistent"
+      )
+        return fail(
+          "台帳の適用が途中で止まっている。agent-learnings status を確認する",
+        );
+      const extraRedact = loadRedactList(
+        join(deps.home, ".claude/insight-distill-redact.txt"),
+      );
       const file = readLearnings(store, fileKey);
       if (!file.ok) return fail(file.reason);
       const ops: LearningOp[] = [
@@ -480,15 +1015,14 @@ async function runAdd(
       const written = writeLearnings(store, applied.value.file);
       if (!written.ok) return fail(written.reason);
       const id = applied.value.addedIds[0] ?? "";
-      const committed = commitStore(
-        store,
+      const committed = commit(
         commitMessage(
           `learnings: add ${id} (${fileKey})`,
           applied.value.evidence,
           applied.value.evictedIds,
           actorOf(deps),
+          reconciliation.applied,
         ),
-        deps.runGit,
       );
       if (!committed.ok) {
         return done(
@@ -526,6 +1060,348 @@ async function runAdd(
   );
 }
 
+type HumanChangeOperation = "retire" | "adopt" | "restore";
+type HumanChangePreview = {
+  target: `L-${string}`;
+  proposal?: `P-${string}`;
+  snapshot: ApplySnapshot;
+};
+
+function buildHumanChangePreview(
+  operation: HumanChangeOperation,
+  id: string,
+  store: string,
+  now: Date,
+): { ok: true; value: HumanChangePreview } | { ok: false; reason: string } {
+  const ledger = readLedger(store);
+  const common = readLearnings(store, COMMON_KEY);
+  const retired = readLearnings(store, "retired");
+  if (!ledger.ok) return { ok: false, reason: "read-failed" };
+  if (!common.ok || !retired.ok) return { ok: false, reason: "read-failed" };
+  let target = id as `L-${string}`;
+  let proposal: `P-${string}` | undefined;
+  if (operation === "adopt") {
+    const open = openVotes({
+      records: ledger.records,
+      common: common.value.entries,
+      now: now.toISOString(),
+    }).proposals.find((record) => record.id === id);
+    if (!open) return { ok: false, reason: "proposal-not-open" };
+    target = open.target;
+    proposal = open.id;
+  }
+  const preview = previewChange({
+    store,
+    target,
+    action: operation === "adopt" ? "replace" : operation,
+    by: "human",
+    today: todayOf(now),
+    now: now.toISOString(),
+    ...(proposal ? { proposal } : {}),
+  });
+  return preview.ok
+    ? {
+        ok: true,
+        value: {
+          target,
+          ...(proposal ? { proposal } : {}),
+          snapshot: preview.snapshot,
+        },
+      }
+    : { ok: false, reason: preview.reason };
+}
+
+function humanChangeFailure(reason: string): string {
+  if (reason === "read-failed")
+    return "台帳を読めない。agent-learnings status を確認する";
+  if (reason === "ledger-inconsistent")
+    return "台帳の適用が途中で止まっている。agent-learnings status を確認する";
+  if (reason === "proposal-not-open")
+    return "proposal-not-open: 提案は閉じたか失効した";
+  return reason;
+}
+
+function controlFree(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+}
+
+function humanChangeFingerprint(preview: HumanChangePreview): string {
+  const { snapshot } = preview;
+  return JSON.stringify([
+    preview.target,
+    preview.proposal ?? null,
+    snapshot.before?.title ?? null,
+    snapshot.before?.body ?? null,
+    snapshot.after?.title ?? null,
+    snapshot.after?.body ?? null,
+  ]);
+}
+
+function humanChangePrompt(
+  operation: HumanChangeOperation,
+  preview: HumanChangePreview,
+): string {
+  const before = preview.snapshot.before;
+  const after = preview.snapshot.after;
+  const lines =
+    operation === "retire"
+      ? [
+          "次の common の学びを引退する:",
+          `  ${controlFree(before?.title ?? "")}`,
+          `  ${controlFree(before?.body ?? "")}`,
+        ]
+      : operation === "adopt"
+        ? [
+            "次の修正案を採用する:",
+            `  現在: ${controlFree(before?.title ?? "")}`,
+            `  ${controlFree(before?.body ?? "")}`,
+            `  採用: ${controlFree(after?.title ?? "")}`,
+            `  ${controlFree(after?.body ?? "")}`,
+          ]
+        : [
+            "次の学びを戻す:",
+            `  ${controlFree(after?.title ?? "")}`,
+            `  ${controlFree(after?.body ?? "")}`,
+          ];
+  lines.push("実行する場合は y を入力する [y/N]: ");
+  return lines.join("\n");
+}
+
+async function runHumanChange(
+  operation: HumanChangeOperation,
+  args: readonly string[],
+  deps: RunLearningsCliDeps,
+): Promise<RunLearningsCliResult> {
+  const { positionals } = parseArgs({
+    args: [...args],
+    options: {},
+    allowPositionals: true,
+    strict: true,
+  });
+  const id = positionals[0];
+  const validId =
+    id !== undefined &&
+    (operation === "adopt"
+      ? PROPOSAL_ID_PATTERN.test(id)
+      : ID_PATTERN.test(id));
+  if (positionals.length !== 1 || !validId)
+    return fail(operation === "adopt" ? "adopt <P-id>" : `${operation} <L-id>`);
+  if (!isHumanCaller(deps))
+    return fail(
+      "この操作は人が端末から実行する。エージェントからは実行できない",
+    );
+
+  const store = defaultStoreDir(deps.home);
+  if (!storeExists(store)) return fail("store が未初期化");
+  const previewValue: { value: HumanChangePreview | null } = { value: null };
+  const previewLock = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ reconciliation }) => {
+      if (!reconciliation.ok)
+        return fail(humanChangeFailure(reconciliation.reason));
+      const preview = buildHumanChangePreview(operation, id, store, deps.now);
+      if (!preview.ok) return fail(humanChangeFailure(preview.reason));
+      previewValue.value = preview.value;
+      return done(0);
+    },
+  );
+  if (!previewLock.ok) return fail("store の lock を取れなかった", 2);
+  if (previewLock.value.exitCode !== 0) return previewLock.value;
+  const confirmed = previewValue.value;
+  if (!confirmed) return fail("対象を確認できなかった");
+  if (!(await deps.confirm(humanChangePrompt(operation, confirmed))))
+    return fail("変更しなかった");
+
+  const locked = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ reconciliation, applied, commit }) => {
+      if (!reconciliation.ok)
+        return fail(humanChangeFailure(reconciliation.reason));
+      const current = buildHumanChangePreview(operation, id, store, deps.now);
+      if (!current.ok) return fail(humanChangeFailure(current.reason));
+      if (
+        humanChangeFingerprint(current.value) !==
+        humanChangeFingerprint(confirmed)
+      )
+        return fail("確認の後に変わった。やり直す");
+      const result = applyChange({
+        store,
+        id: `A-${randomBytes(6).toString("hex")}`,
+        target: current.value.target,
+        action: operation === "adopt" ? "replace" : operation,
+        by: "human",
+        today: todayOf(deps.now),
+        now: deps.now.toISOString(),
+        ...(current.value.proposal ? { proposal: current.value.proposal } : {}),
+      });
+      if (!result.ok) return fail(humanChangeFailure(result.reason));
+      const subject =
+        operation === "adopt"
+          ? `learnings: adopt ${current.value.proposal} ${current.value.target}`
+          : `learnings: ${operation} ${current.value.target}`;
+      const committed = commit(
+        commitMessage(subject, [], [], actorOf(deps), applied()),
+      );
+      if (!committed.ok)
+        return done(
+          3,
+          "",
+          `学びは変更したが commit に失敗した: ${committed.reason}\n`,
+        );
+      const label =
+        operation === "adopt"
+          ? "置き換え"
+          : operation === "retire"
+            ? "引退"
+            : "復元";
+      return done(0, `適用した: ${label} ${current.value.target}\n`);
+    },
+  );
+  if (locked.ok) return locked.value;
+  return fail("store の lock を取れなかった", 2);
+}
+
+type AbandonPreview = {
+  applies: Array<Extract<LedgerRecord, { kind: "apply" }>>;
+  locations: Map<string, string>;
+};
+
+function readAbandonPreview(
+  store: string,
+): { ok: true; value: AbandonPreview } | { ok: false; reason: string } {
+  const ledger = readLedger(store);
+  const common = readLearnings(store, COMMON_KEY);
+  const retired = readLearnings(store, "retired");
+  if (!ledger.ok || !common.ok || !retired.ok)
+    return { ok: false, reason: "read-failed" };
+  const status = ledgerStatus(ledger.records);
+  if (!status.inconsistent) return { ok: false, reason: "not-inconsistent" };
+  const commonIds = new Set(common.value.entries.map((entry) => entry.id));
+  const retiredIds = new Set(retired.value.entries.map((entry) => entry.id));
+  const locations = new Map(
+    status.pending.map((apply) => {
+      const inCommon = commonIds.has(apply.target);
+      const inRetired = retiredIds.has(apply.target);
+      const location =
+        inCommon && inRetired
+          ? "両方にある"
+          : inCommon
+            ? "common にある"
+            : inRetired
+              ? "retired にある"
+              : "どちらにもない";
+      return [apply.id, location];
+    }),
+  );
+  return { ok: true, value: { applies: status.pending, locations } };
+}
+
+async function runAbandon(
+  args: readonly string[],
+  deps: RunLearningsCliDeps,
+): Promise<RunLearningsCliResult> {
+  const { positionals } = parseArgs({
+    args: [...args],
+    options: {},
+    allowPositionals: true,
+    strict: true,
+  });
+  if (positionals.length !== 0) return fail("abandon は引数を取らない");
+  if (!isHumanCaller(deps))
+    return fail(
+      "この操作は人が端末から実行する。エージェントからは実行できない",
+    );
+  const store = defaultStoreDir(deps.home);
+  if (!storeExists(store)) return fail("store が未初期化");
+
+  const previewValue: { value: AbandonPreview | null } = { value: null };
+  const previewLock = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ reconciliation }) => {
+      if (!reconciliation.ok && reconciliation.reason === "read-failed")
+        return fail("台帳を読めない。agent-learnings status を確認する");
+      const preview = readAbandonPreview(store);
+      if (!preview.ok)
+        return preview.reason === "not-inconsistent"
+          ? fail("止まっている適用は無い")
+          : fail("台帳を読めない。agent-learnings status を確認する");
+      previewValue.value = preview.value;
+      return done(0);
+    },
+  );
+  if (!previewLock.ok) return fail("store の lock を取れなかった", 2);
+  if (previewLock.value.exitCode !== 0) return previewLock.value;
+  const confirmed = previewValue.value;
+  if (!confirmed) return fail("止まっている適用は無い");
+  const prompt = [
+    "次の止まっている適用をまとめて中断する:",
+    ...confirmed.applies.map(
+      (apply) =>
+        `  ${apply.id} ${apply.action} ${apply.target}（${confirmed?.locations.get(apply.id) ?? "状態不明"}）`,
+    ),
+    "中断する場合は y を入力する [y/N]: ",
+  ].join("\n");
+  if (!(await deps.confirm(prompt))) return fail("中断しなかった");
+
+  const expectedIds = confirmed.applies.map((apply) => apply.id);
+  const locked = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ reconciliation, commit }) => {
+      if (!reconciliation.ok && reconciliation.reason === "read-failed")
+        return fail("台帳を読めない。agent-learnings status を確認する");
+      const current = readAbandonPreview(store);
+      if (!current.ok)
+        return current.reason === "not-inconsistent"
+          ? fail("止まっている適用は無い")
+          : fail("台帳を読めない。agent-learnings status を確認する");
+      const currentIds = current.value.applies.map((apply) => apply.id);
+      if (
+        currentIds.length !== expectedIds.length ||
+        currentIds.some((id, index) => id !== expectedIds[index])
+      )
+        return fail("確認の後に変わった。やり直す");
+      const result = abandonPendingApplies({
+        store,
+        now: deps.now.toISOString(),
+        expectedIds,
+      });
+      if (!result.ok) return fail(humanChangeFailure(result.reason));
+      const committed = commit(
+        commitMessage(
+          `learnings: abandon ${expectedIds.join(",")}`,
+          expectedIds.map((id) => `abandon ${id}: manual`),
+          [],
+          actorOf(deps),
+        ),
+      );
+      if (!committed.ok)
+        return done(
+          3,
+          "",
+          `適用は中断したが commit に失敗した: ${committed.reason}\n`,
+        );
+      const both = result.applies
+        .filter(
+          (apply) => current.value.locations.get(apply.id) === "両方にある",
+        )
+        .map(
+          (apply) =>
+            `両方に残っている。agent-learnings retire ${apply.target} で retired の側にまとめる`,
+        );
+      return done(
+        0,
+        [`中断した: ${result.applies.length} 件`, ...both].join("\n") + "\n",
+      );
+    },
+  );
+  if (locked.ok) return locked.value;
+  return fail("store の lock を取れなかった", 2);
+}
+
 async function runRemove(
   args: readonly string[],
   deps: RunLearningsCliDeps,
@@ -545,31 +1421,41 @@ async function runRemove(
   const store = defaultStoreDir(deps.home);
   if (!storeExists(store)) return fail("store が無い");
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
-  const paths = storePaths(store);
-  const extraRedact = loadRedactList(
-    join(deps.home, ".claude/insight-distill-redact.txt"),
-  );
-
-  const locked = await withStoreLock(
-    paths.state,
-    { waitMs: deps.lockWaitMs },
-    (): RunLearningsCliResult => {
-      applyInboxLocked(store, {
-        today: todayOf(deps.now),
-        runGit: deps.runGit,
-        extraRedact,
-      });
+  if (isHumanCaller(deps)) {
+    const repo = repoKey === null ? null : readLearnings(store, repoKey);
+    if (repo !== null && !repo.ok) return fail(repo.reason);
+    const repoContains =
+      repo?.ok && repo.value.entries.some((entry) => entry.id === id);
+    if (!repoContains) {
+      const common = readLearnings(store, COMMON_KEY);
+      if (common.ok && common.value.entries.some((entry) => entry.id === id))
+        return await runHumanChange("retire", [id], deps);
+    }
+  }
+  const locked = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ commit, applied }) => {
+      const extraRedact = loadRedactList(
+        join(deps.home, ".claude/insight-distill-redact.txt"),
+      );
       const keys = repoKey === null ? [COMMON_KEY] : [repoKey, COMMON_KEY];
       for (const key of keys) {
         const file = readLearnings(store, key);
         if (!file.ok) return fail(file.reason);
         if (!file.value.entries.some((entry) => entry.id === id)) continue;
+        if (key === COMMON_KEY)
+          return isHumanCaller(deps)
+            ? fail("確認の前に変わった。やり直す")
+            : fail(
+                "common の学びは消せない。誤りなら agent-learnings vote <id> --fact=… で票を出す",
+              );
         if (file.value.readOnly) {
           return fail(
             `${key} のファイルは読み取り専用（未対応の format）。手で直す`,
           );
         }
-        const applied = applyOps(
+        const removed = applyOps(
           file.value,
           [{ op: "remove", id, reason: "manual remove" }],
           {
@@ -580,17 +1466,17 @@ async function runRemove(
             extraRedact,
           },
         );
-        if (!applied.ok) return fail(applied.reason);
-        const written = writeLearnings(store, applied.value.file);
+        if (!removed.ok) return fail(removed.reason);
+        const written = writeLearnings(store, removed.value.file);
         if (!written.ok) return fail(written.reason);
-        const committed = commitStore(
-          store,
+        const committed = commit(
           commitMessage(
             `learnings: remove ${id} (${key})`,
-            applied.value.evidence,
+            removed.value.evidence,
             [],
+            actorOf(deps),
+            applied(),
           ),
-          deps.runGit,
         );
         if (!committed.ok)
           return done(
@@ -710,6 +1596,8 @@ function writeRetagged(
   lines: readonly string[],
   ops: readonly RetagOp[],
   deps: RunLearningsCliDeps,
+  commit: (message: string) => ReturnType<typeof commitStore>,
+  reconciled: readonly AppliedChange[],
 ): RunLearningsCliResult {
   // files は common → repo の順（groupRetag）。1 つの lock の中で両方を書く
   for (const file of files) {
@@ -720,10 +1608,8 @@ function writeRetagged(
     ops.length === 1
       ? `learnings: retag ${ops[0]?.id ?? ""}`
       : `learnings: retag ${ops.length} entries`;
-  const committed = commitStore(
-    store,
-    commitMessage(subject, lines, [], actorOf(deps)),
-    deps.runGit,
+  const committed = commit(
+    commitMessage(subject, lines, [], actorOf(deps), reconciled),
   );
   const stdout = lines.length === 0 ? "" : `${lines.join("\n")}\n`;
   if (!committed.ok)
@@ -790,7 +1676,6 @@ async function runTag(
   if (!storeExists(store)) return fail("store が無い");
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   if (repoKey === null) return fail("git リポジトリの中で実行する");
-  const paths = storePaths(store);
   const extraRedact = loadRedactList(
     join(deps.home, ".claude/insight-distill-redact.txt"),
   );
@@ -833,15 +1718,10 @@ async function runTag(
     confirmed = { planned: plan.planned };
   }
 
-  const locked = await withStoreLock(
-    paths.state,
-    { waitMs: deps.lockWaitMs },
-    (): RunLearningsCliResult => {
-      applyInboxLocked(store, {
-        today: todayOf(deps.now),
-        runGit: deps.runGit,
-        extraRedact,
-      });
+  const locked = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ commit, reconciliation }) => {
       const files = readBoth();
       if (!files.ok) return fail(files.reason);
       const again = planRetag(files, ops);
@@ -872,7 +1752,15 @@ async function runTag(
         written.push(applied.file);
         lines.push(...applied.lines);
       }
-      return writeRetagged(store, written, lines, ops, deps);
+      return writeRetagged(
+        store,
+        written,
+        lines,
+        ops,
+        deps,
+        commit,
+        reconciliation.applied,
+      );
     },
   );
   return locked.ok ? locked.value : lockFailed();
@@ -899,27 +1787,52 @@ async function runPromote(
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   if (repoKey === null) return fail("git リポジトリの中で実行する");
   const newId = (): string => `L-${randomBytes(6).toString("hex")}`;
-
-  // 確認は lock の外で取る（人の入力を待つ間、ほかの書き込みを止めない）
-  const previewRepo = readLearnings(store, repoKey);
-  const previewCommon = readLearnings(store, COMMON_KEY);
-  if (!previewRepo.ok) return fail(previewRepo.reason);
-  if (!previewCommon.ok) return fail(previewCommon.reason);
-  const shown = previewRepo.value.entries.find((entry) => entry.id === id);
-  if (shown === undefined)
-    return fail(
-      `${id} は現在の repo のファイルに無い（common.md の項目は移せない）`,
-    );
-  const preview = promoteManually({
-    repoKey,
-    today: todayOf(deps.now),
-    repoFile: previewRepo.value,
-    common: previewCommon.value,
-    noPromote: readNoPromote(store),
-    id,
-    newId,
-  });
-  if (!preview.ok) return fail(preview.reason);
+  const paths = storePaths(store);
+  const previewLocked = await withStoreLock(
+    paths.state,
+    { waitMs: deps.lockWaitMs },
+    () => {
+      const repo = readLearnings(store, repoKey);
+      const common = readLearnings(store, COMMON_KEY);
+      const retired = readLearnings(store, "retired");
+      const ledger = readLedger(store);
+      if (!repo.ok) return { ok: false as const, reason: repo.reason };
+      if (!common.ok) return { ok: false as const, reason: common.reason };
+      if (!retired.ok) return { ok: false as const, reason: retired.reason };
+      if (!ledger.ok) return { ok: false as const, reason: ledger.reason };
+      const shown = repo.value.entries.find((entry) => entry.id === id);
+      if (shown === undefined)
+        return {
+          ok: false as const,
+          reason: `${id} は現在の repo のファイルに無い（common.md の項目は移せない）`,
+        };
+      const preview = promoteManually({
+        repoKey,
+        today: todayOf(deps.now),
+        repoFile: repo.value,
+        common: common.value,
+        noPromote: readNoPromote(store),
+        id,
+        newId,
+        blockedHeadings: blockedHeadings({
+          records: ledger.records,
+          retired: retired.value.entries,
+        }),
+      });
+      return preview.ok
+        ? { ok: true as const, shown, preview }
+        : {
+            ok: false as const,
+            reason:
+              preview.reason === "retired/replaced heading"
+                ? "引退済み・置き換え済みと同じ見出し"
+                : preview.reason,
+          };
+    },
+  );
+  if (!previewLocked.ok) return fail("store の lock を取れなかった", 2);
+  if (!previewLocked.value.ok) return fail(previewLocked.value.reason);
+  const { shown, preview } = previewLocked.value;
   const approved = await deps.confirm(
     [
       "次の学びを共通の学び（全リポジトリで読まれる）へ移す:",
@@ -931,23 +1844,25 @@ async function runPromote(
   );
   if (!approved) return fail("移さなかった");
 
-  const paths = storePaths(store);
   const extraRedact = loadRedactList(
     join(deps.home, ".claude/insight-distill-redact.txt"),
   );
-  const locked = await withStoreLock(
-    paths.state,
-    { waitMs: deps.lockWaitMs },
-    (): RunLearningsCliResult => {
-      applyInboxLocked(store, {
-        today: todayOf(deps.now),
-        runGit: deps.runGit,
-        extraRedact,
-      });
+  const locked = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ reconciliation, commit }) => {
+      if (!reconciliation.ok && reconciliation.reason === "ledger-inconsistent")
+        return fail(
+          "台帳の適用が途中で止まっている。agent-learnings status を確認する",
+        );
       const repo = readLearnings(store, repoKey);
       const common = readLearnings(store, COMMON_KEY);
+      const retired = readLearnings(store, "retired");
+      const ledger = readLedger(store);
       if (!repo.ok) return fail(repo.reason);
       if (!common.ok) return fail(common.reason);
+      if (!retired.ok) return fail(retired.reason);
+      if (!ledger.ok) return fail(ledger.reason);
       const current = repo.value.entries.find((entry) => entry.id === id);
       if (
         current === undefined ||
@@ -963,22 +1878,31 @@ async function runPromote(
         noPromote: readNoPromote(store),
         id,
         newId,
+        blockedHeadings: blockedHeadings({
+          records: ledger.records,
+          retired: retired.value.entries,
+        }),
       });
-      if (!moved.ok) return fail(moved.reason);
+      if (!moved.ok)
+        return fail(
+          moved.reason === "retired/replaced heading"
+            ? "引退済み・置き換え済みと同じ見出し"
+            : moved.reason,
+        );
       // 書く順は common → 現在の repo。途中で落ちると重複が残る側に倒れる
       const wroteCommon = writeLearnings(store, moved.value.common);
       if (!wroteCommon.ok) return fail(wroteCommon.reason);
       const wroteRepo = writeLearnings(store, moved.value.repoFile);
       if (!wroteRepo.ok) return fail(wroteRepo.reason);
       const commonId = moved.value.commonId;
-      const committed = commitStore(
-        store,
+      const committed = commit(
         commitMessage(
           `learnings: promote ${id} -> ${commonId} (${repoKey})`,
           moved.value.commitLines,
           [],
+          actorOf(deps),
+          reconciliation.applied,
         ),
-        deps.runGit,
       );
       if (!committed.ok)
         return done(
@@ -1066,10 +1990,10 @@ async function runRekey(
   if (!present(oldPath)) return fail(`${oldKey} のファイルが無い`);
   if (present(newPath)) return fail(`${newKey} のファイルが既にある`);
 
-  const locked = await withStoreLock(
-    storePaths(store).state,
-    { waitMs: deps.lockWaitMs },
-    (): RunLearningsCliResult => {
+  const locked = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ reconciliation, commit }) => {
       const old = readLearnings(store, oldKey);
       if (!old.ok) return fail(old.reason);
       if (old.value.readOnly) return fail("読み取り専用のファイルは移せない");
@@ -1114,10 +2038,14 @@ async function runRekey(
         if (next !== text) writeFileSyncAtomic(path, next, 0o600);
       }
 
-      const committed = commitStore(
-        store,
-        `learnings: rekey ${oldKey} -> ${newKey}`,
-        deps.runGit,
+      const committed = commit(
+        commitMessage(
+          `learnings: rekey ${oldKey} -> ${newKey}`,
+          [],
+          [],
+          actorOf(deps),
+          reconciliation.applied,
+        ),
       );
       if (!committed.ok)
         return done(
@@ -1278,8 +2206,9 @@ function runFeedback(
       existsSync(`${path}.1`),
     );
     return fail(
-      "注入の記録が無い（直近 14 日にこの repo でこの場面に出た学びだけを評価できる）" +
-        (rotated ? "\n直近の回転で記録が .1 に移った可能性がある" : ""),
+      `注入の記録が無い（直近 14 日にこの repo でこの場面に出た学びだけを評価できる）${
+        rotated ? "\n直近の回転で記録が .1 に移った可能性がある" : ""
+      }`,
     );
   }
   const line = {
@@ -1433,6 +2362,67 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   lines.push(
     `worker (14d): applied ${runs.applied} skipped ${runs.skipped} rejected ${runs.rejected} failed ${runs.failed}`,
   );
+  if (runs.promoteBlocked > 0)
+    lines.push(`promoteBlocked (14d): ${runs.promoteBlocked}`);
+  if (runs.votesDropped > 0)
+    lines.push(`votesDropped (14d): ${runs.votesDropped}`);
+
+  const ledger = readLedger(store);
+  if (!ledger.ok) {
+    lines.push(`votes: 読めない（${controlFree(ledger.reason)}）`);
+  } else {
+    const common = readLearnings(store, COMMON_KEY);
+    const opened = common.ok
+      ? openVotes({
+          records: ledger.records,
+          common: common.value.entries,
+          now: deps.now.toISOString(),
+        })
+      : { counts: new Map<string, number>(), proposals: [] };
+    const openVoteCount = [...opened.counts.values()].reduce(
+      (sum, count) => sum + count,
+      0,
+    );
+    const size = ledgerSize(store);
+    lines.push(
+      `votes: open ${openVoteCount} proposals ${opened.proposals.length} malformed ${ledger.malformedCount} bytes ${size ?? "unknown"}${size !== null && size >= LEDGER_MAX_BYTES ? " full" : ""}`,
+    );
+
+    const recent = recentApplies(ledger.records, deps.now.toISOString(), 7);
+    for (const apply of recent) {
+      lines.push(
+        `applied: ${apply.id} ${apply.action} ${apply.target} by ${apply.by} ${apply.at.slice(0, 10)}`,
+      );
+      for (const evidence of apply.evidence)
+        lines.push(
+          `  fact (${controlFree(evidence.session)}): ${controlFree(evidence.fact)}`,
+        );
+      if (apply.abandoned) lines.push("  中断");
+      else if (apply.restored) lines.push("  戻した");
+      else if (apply.done)
+        lines.push(`  戻す: agent-learnings restore ${apply.target}`);
+      else lines.push("  適用中");
+    }
+
+    const skipped = common.ok
+      ? skippedThresholdCount({
+          records: ledger.records,
+          common: common.value.entries,
+          now: deps.now.toISOString(),
+        })
+      : 0;
+    if (skipped > 0) lines.push(`skipped thresholds: ${skipped}`);
+
+    const status = ledgerStatus(ledger.records);
+    if (status.inconsistent) {
+      lines.push(
+        `pending applies: ${status.pending.map((apply) => apply.id).join(", ")}`,
+      );
+      lines.push(
+        "直す: agent-learnings abandon（人だけ。不整合な未完了 apply をすべて閉じる）",
+      );
+    }
+  }
 
   const reads = countReads([paths.readsLog, paths.codexReadsLog], deps.now);
   lines.push(
@@ -1497,6 +2487,18 @@ export async function runLearningsCli(
         return await runRemove(rest, deps);
       case "feedback":
         return runFeedback(rest, deps);
+      case "vote":
+        return await runVotingCommand("vote", rest, deps);
+      case "propose":
+        return await runVotingCommand("propose", rest, deps);
+      case "retire":
+        return await runHumanChange("retire", rest, deps);
+      case "adopt":
+        return await runHumanChange("adopt", rest, deps);
+      case "restore":
+        return await runHumanChange("restore", rest, deps);
+      case "abandon":
+        return await runAbandon(rest, deps);
       case "status":
         return runStatus(deps);
       case "init": {
@@ -1551,6 +2553,8 @@ export async function confirmOnDevTty(message: string): Promise<boolean> {
 }
 
 if (import.meta.main) {
+  const envNames = Object.keys(process.env);
+  const { sessionId, voteReader } = detectVotingIdentity(process.env);
   const result = await runLearningsCli(process.argv.slice(2), {
     cwd: process.cwd(),
     home: getHomeDir(),
@@ -1559,6 +2563,9 @@ if (import.meta.main) {
     isTty: process.stdin.isTTY === true && process.stdout.isTTY === true,
     agentEnv: hasAgentEnv(Object.keys(process.env)),
     feedbackReader: detectFeedbackReader(Object.keys(process.env)),
+    sessionId,
+    voteReader,
+    workerEnv: process.env["AGENT_LEARNINGS_WORKER"] === "1",
     lockWaitMs: 10_000,
     runGit,
     confirm: confirmOnDevTty,

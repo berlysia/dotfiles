@@ -191,6 +191,7 @@ export type PromoteInput = {
   droppableIds: ReadonlySet<string>;
   // LLM に見せた候補の id
   shownCandidateIds: ReadonlySet<string>;
+  blockedHeadings?: ReadonlySet<string>;
 };
 export type PromoteResult =
   | {
@@ -202,6 +203,7 @@ export type PromoteResult =
         commitLines: string[];
         appliedCount: number;
         droppedCount: number;
+        promoteBlocked: number;
         // `on` を持つ項目を指していたので書き込みから外した promote の、その項目の id
         skippedIds: string[];
       };
@@ -235,6 +237,7 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
       appliedCount: 0,
       droppedCount: 0,
       skippedIds: [],
+      promoteBlocked: 0,
     },
   };
   if (input.ops.length === 0) return unchanged;
@@ -259,6 +262,8 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
   const resolved: Resolved[] = [];
   const skippedIds: string[] = [];
   let droppedCount = 0;
+  let promoteBlocked = 0;
+  const blockedIds: string[] = [];
   for (const op of input.ops) {
     const title = preprocessText(op.title, input.extraRedact);
     const body = preprocessText(op.body, input.extraRedact);
@@ -314,6 +319,15 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
     ]);
     if (!overlapsEnough([title, body], sources))
       return rejected("content overlap below the threshold");
+    const heading = normalizeHeading(title);
+    const existsInCommon = input.common.entries.some(
+      (entry) => normalizeHeading(entry.title) === heading,
+    );
+    if (!existsInCommon && input.blockedHeadings?.has(heading)) {
+      promoteBlocked += 1;
+      blockedIds.push(op.matchId);
+      continue;
+    }
     // 検査は全 op に行ったうえで、`on` を持つ項目を指す promote だけを書き込みから外す
     const withOn = [match.entry, ...(own ? [own] : [])].filter(hasOn);
     if (withOn.length > 0) {
@@ -336,6 +350,11 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
   };
   const commitLines: string[] = skippedIds.map(
     (id) => `skip promote ${id}: has on`,
+  );
+  commitLines.push(
+    ...blockedIds.map(
+      (id) => `skip promote ${id}: retired or replaced heading`,
+    ),
   );
   const protectedIds = new Set<string>();
 
@@ -384,6 +403,7 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
       appliedCount: resolved.length,
       droppedCount,
       skippedIds,
+      promoteBlocked,
     },
   };
 }
@@ -398,6 +418,7 @@ export type ManualPromoteInput = {
   noPromote: NoPromoteResult;
   id: string;
   newId: () => string;
+  blockedHeadings?: ReadonlySet<string>;
 };
 export type ManualPromoteResult =
   | {
@@ -430,6 +451,12 @@ export function promoteManually(
   if (!titleCheck.ok) return rejected(`title: ${titleCheck.reason}`);
   const bodyCheck = validateBody(source.body, { allowUrl: true });
   if (!bodyCheck.ok) return rejected(`body: ${bodyCheck.reason}`);
+  const heading = normalizeHeading(source.title);
+  const existsInCommon = input.common.entries.some(
+    (entry) => normalizeHeading(entry.title) === heading,
+  );
+  if (!existsInCommon && input.blockedHeadings?.has(heading))
+    return rejected("retired/replaced heading");
 
   const repoFile = structuredClone(input.repoFile);
   const common = structuredClone(input.common);

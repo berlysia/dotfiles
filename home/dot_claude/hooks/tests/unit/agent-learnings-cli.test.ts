@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
   realpathSync,
@@ -15,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import {
+  detectVotingIdentity,
   runLearningsCli,
   type RunLearningsCliDeps,
 } from "../../cli/learnings.ts";
@@ -25,14 +27,24 @@ import {
   type FeedbackLine,
   type InjectionLine,
 } from "../../lib/agent-learnings/core/metrics.ts";
+import { COMMON_KEY } from "../../lib/agent-learnings/core/learnings-file.ts";
 import {
   defaultStoreDir,
   ensureStateDirs,
   LOG_HARD_MAX_BYTES,
   LOG_MAX_BYTES,
+  readLearnings,
   storePaths,
   writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
+import {
+  appendLedgerRecord,
+  LEDGER_MAX_BYTES,
+  ledgerPath,
+  readLedger,
+  revisionOf,
+  type LedgerRecord,
+} from "../../lib/agent-learnings/core/votes.ts";
 
 // 実 git は使わない（unit は CLAUDE_TEST_FORBID_GIT=1）。repoKey は cwd ごとの偽の origin から決める
 const NOW = new Date("2026-10-22T00:00:00.000Z");
@@ -85,6 +97,9 @@ function setup(over: Partial<RunLearningsCliDeps> = {}) {
     isTty: false,
     agentEnv: true,
     feedbackReader: "claude",
+    sessionId: null,
+    voteReader: null,
+    workerEnv: false,
     lockWaitMs: 100,
     runGit: fakeGit,
     confirm: async () => false,
@@ -118,6 +133,101 @@ const put = (path: string, ...lines: string[]) =>
 const read = (path: string) =>
   existsSync(path) ? readFileSync(path, "utf8") : "";
 
+const recordingGit =
+  (messages: string[]): RunGit =>
+  (args, cwd) => {
+    if (args.includes("status")) return { ok: true, stdout: " M common.md" };
+    if (args.includes("commit")) {
+      messages.push(args.at(-1) ?? "");
+      return { ok: true, stdout: "" };
+    }
+    return fakeGit(args, cwd);
+  };
+
+function commonEntry(
+  id: `L-${string}`,
+  title = "common item",
+  body = "old body",
+) {
+  return {
+    id,
+    title,
+    body,
+    seen: 1,
+    repos: [REPO],
+    updated: "2026-10-01",
+    extra: [] as Array<[string, string]>,
+  };
+}
+
+function pendingRetirement(
+  id: `L-${string}`,
+  applyId: `A-${string}`,
+  at = NOW.toISOString(),
+): LedgerRecord {
+  const before = commonEntry(id);
+  return {
+    v: 1,
+    kind: "apply",
+    id: applyId,
+    target: id,
+    action: "retire",
+    by: "votes",
+    before,
+    after: null,
+    from: "common",
+    to: "retired",
+    evidence: [
+      { session: "s1", fact: "fact one" },
+      { session: "s2", fact: "fact two" },
+    ],
+    at,
+  };
+}
+
+function appendProposal(
+  store: string,
+  id: `P-${string}`,
+  session: string,
+  at = NOW.toISOString(),
+) {
+  return appendLedgerRecord(
+    store,
+    {
+      v: 1,
+      kind: "propose",
+      id,
+      target: ID,
+      rev: revisionOf(commonEntry(ID)),
+      title: `replacement ${session}`,
+      body: "replacement body",
+      fact: `observed by ${session}`,
+      session,
+      reader: "claude",
+      repoKey: null,
+      at,
+    },
+    [REPO],
+  );
+}
+
+function seedCommon(store: string, entries = [commonEntry(ID)]) {
+  ok(
+    writeLearnings(store, {
+      format: 1,
+      key: COMMON_KEY,
+      readOnly: false,
+      entries,
+    }).ok,
+  );
+}
+
+function entries(store: string, key: string) {
+  const file = readLearnings(store, key);
+  ok(file.ok);
+  return file.value.entries;
+}
+
 describe("agent-learnings show --on=session", () => {
   it("tells how many scene-only learnings were left out", async () => {
     const { deps, store } = setup();
@@ -146,6 +256,1253 @@ describe("agent-learnings show --on=session", () => {
       r.stdout,
     );
     ok(!r.stdout.includes("scene only"));
+  });
+});
+
+describe("agent-learnings ledger reconciliation", () => {
+  it("reconciles a pending apply and includes its evidence in the add commit", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({ runGit: recordingGit(messages) });
+    seedCommon(store);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+
+    const result = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 0);
+    strictEqual(entries(store, COMMON_KEY).length, 0);
+    strictEqual(entries(store, "retired").length, 1);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    ok(ledger.records.some((record) => record.kind === "done"));
+    strictEqual(messages.length, 1);
+    ok(
+      messages[0]?.includes(
+        "apply A-000000000001 retire L-000000000001 by votes",
+      ),
+    );
+    ok(messages[0]?.includes("fact (s1): fact one"));
+    ok(messages[0]?.includes("fact (s2): fact two"));
+  });
+
+  it("commits reconciliation even when the requested remove is rejected", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({ runGit: recordingGit(messages) });
+    seedCommon(store);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+
+    const result = await runLearningsCli(["remove", "L-000000000099"], deps);
+
+    strictEqual(result.exitCode, 1);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    ok(ledger.records.some((record) => record.kind === "done"));
+    strictEqual(messages.length, 1);
+    ok(
+      messages[0]?.includes(
+        "apply A-000000000001 retire L-000000000001 by votes",
+      ),
+    );
+  });
+
+  it("commits reconciliation when a vote is rejected after it retires the target", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({
+      runGit: recordingGit(messages),
+      sessionId: "s1",
+      voteReader: "claude",
+    });
+    seedCommon(store);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+
+    const result = await runLearningsCli(
+      ["vote", ID, "--fact=preserves stable behavior"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("retired"));
+    strictEqual(messages.length, 1);
+    ok(
+      messages[0]?.includes(
+        "apply A-000000000001 retire L-000000000001 by votes",
+      ),
+    );
+  });
+
+  it("commits reconciliation when the main command throws after applying it", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({
+      runGit: recordingGit(messages),
+      sessionId: "s1",
+      voteReader: "claude",
+      submitVoteFn: () => {
+        throw new Error("simulated vote failure");
+      },
+    });
+    seedCommon(store);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+
+    const result = await runLearningsCli(
+      ["vote", ID, "--fact=preserves stable behavior"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("simulated vote failure"));
+    strictEqual(messages.length, 1);
+    ok(
+      messages[0]?.includes(
+        "apply A-000000000001 retire L-000000000001 by votes",
+      ),
+    );
+  });
+
+  it("commits a partial reconcile and warns when a later reconcile write fails", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({ runGit: recordingGit(messages) });
+    const secondId = "L-000000000002" as const;
+    seedCommon(store, [commonEntry(ID), commonEntry(secondId)]);
+    ok(appendProposal(store, "P-000000000001", "s1").ok);
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "vote",
+        target: "P-000000000001",
+        rev: revisionOf(commonEntry(ID)),
+        fact: "confirms improved wording",
+        session: "s2",
+        reader: "claude",
+        repoKey: null,
+        at: NOW.toISOString(),
+      }).ok,
+    );
+    for (const session of ["s3", "s4"])
+      ok(
+        appendLedgerRecord(store, {
+          v: 1,
+          kind: "vote",
+          target: secondId,
+          rev: revisionOf(commonEntry(secondId)),
+          fact: `fact ${session}`,
+          session,
+          reader: "claude",
+          repoKey: null,
+          at: NOW.toISOString(),
+        }).ok,
+      );
+    writeFileSync(join(store, "retired.md"), "future format\n");
+
+    const result = await runLearningsCli(
+      ["add", "--title=repo item", "--body=repo body"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 0);
+    ok(result.stderr.includes("台帳の照合で書き込みに失敗した"));
+    strictEqual(entries(store, COMMON_KEY)[0]?.body, "replacement body");
+    strictEqual(entries(store, COMMON_KEY)[1]?.id, secondId);
+    strictEqual(messages.length, 1);
+    ok(messages[0]?.includes("apply A-"));
+  });
+
+  it("continues repo writes and reports an unreadable ledger", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({ runGit: recordingGit(messages) });
+    const target = join(store, "ledger-target");
+    writeFileSync(target, "");
+    symlinkSync(target, ledgerPath(store));
+
+    const result = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 0);
+    ok(result.stderr.includes("台帳を読めない"));
+    strictEqual(entries(store, REPO).length, 1);
+    strictEqual(messages.length, 1);
+  });
+
+  it("allows repo add but blocks promote while the ledger is inconsistent", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({
+      runGit: recordingGit(messages),
+      isTty: true,
+      agentEnv: false,
+      confirm: async () => true,
+    });
+    seedCommon(store, [commonEntry(ID), commonEntry("L-000000000002")]);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(
+        store,
+        pendingRetirement("L-000000000002", "A-000000000002"),
+      ).ok,
+    );
+
+    const commonAdd = await runLearningsCli(
+      ["add", "--common", "--title=blocked item", "--body=blocked body"],
+      deps,
+    );
+    strictEqual(commonAdd.exitCode, 1);
+    ok(commonAdd.stderr.includes("台帳の適用が途中で止まっている"));
+    strictEqual(entries(store, COMMON_KEY).length, 2);
+
+    const added = await runLearningsCli(
+      ["add", "--title=repo item", "--body=repo body"],
+      deps,
+    );
+    strictEqual(added.exitCode, 0);
+    const promoted = await runLearningsCli(
+      ["promote", added.stdout.trim()],
+      deps,
+    );
+
+    strictEqual(promoted.exitCode, 1);
+    ok(promoted.stderr.includes("台帳の適用が途中で止まっている"));
+    strictEqual(entries(store, COMMON_KEY).length, 2);
+  });
+
+  it("does not create a ledger when a store has no voting records", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({ runGit: recordingGit(messages) });
+
+    const result = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 0);
+    strictEqual(existsSync(ledgerPath(store)), false);
+    strictEqual(messages.length, 1);
+    ok(messages[0]?.includes("learnings: add"));
+    ok(!messages[0]?.includes("apply A-"));
+  });
+});
+
+describe("agent-learnings vote and propose", () => {
+  const voteArgs = ["vote", ID, "--fact=preserves stable behavior"];
+  const proposeArgs = [
+    "propose",
+    ID,
+    "--title=improved title",
+    "--body=improved body",
+    "--fact=observed repeated failures",
+  ];
+
+  it("records a first common vote and applies retirement after a second session", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({
+      runGit: recordingGit(messages),
+      sessionId: "s1",
+      voteReader: "claude",
+    });
+    seedCommon(store);
+
+    const first = await runLearningsCli(voteArgs, deps);
+    const second = await runLearningsCli(voteArgs, {
+      ...deps,
+      sessionId: "s2",
+    });
+
+    strictEqual(first.exitCode, 0);
+    ok(first.stdout.includes("開いた票 1/2"));
+    strictEqual(second.exitCode, 0);
+    ok(second.stdout.includes("開いた票 2/2"));
+    ok(second.stdout.includes("適用した: 引退 L-000000000001"));
+    ok(second.stdout.includes("agent-learnings restore L-000000000001"));
+    strictEqual(entries(store, COMMON_KEY).length, 0);
+    strictEqual(entries(store, "retired").length, 1);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    const votes = ledger.records.filter((record) => record.kind === "vote");
+    deepStrictEqual(
+      votes.map((record) => record.session),
+      ["s1", "s2"],
+    );
+    ok(messages[1]?.includes("fact (s1): preserves stable behavior"));
+    ok(messages[1]?.includes("fact (s2): preserves stable behavior"));
+  });
+
+  it("rejects a duplicate vote from the same session", async () => {
+    const { deps, store } = setup({ sessionId: "s1", voteReader: "claude" });
+    seedCommon(store);
+    strictEqual((await runLearningsCli(voteArgs, deps)).exitCode, 0);
+
+    const duplicate = await runLearningsCli(voteArgs, deps);
+
+    strictEqual(duplicate.exitCode, 1);
+    ok(duplicate.stderr.includes("duplicate-session"));
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    strictEqual(
+      ledger.records.filter((record) => record.kind === "vote").length,
+      1,
+    );
+  });
+
+  it("detects Codex identity and records CODEX_THREAD_ID as the session", async () => {
+    const identity = detectVotingIdentity({
+      CODEX_SANDBOX: "seatbelt",
+      CODEX_THREAD_ID: "t1",
+    });
+    deepStrictEqual(identity, { sessionId: "t1", voteReader: "codex" });
+    const { deps, store } = setup(identity);
+    seedCommon(store);
+
+    const result = await runLearningsCli(voteArgs, deps);
+
+    strictEqual(result.exitCode, 0);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    const vote = ledger.records.find((record) => record.kind === "vote");
+    ok(vote?.kind === "vote");
+    strictEqual(vote.session, "t1");
+    strictEqual(vote.reader, "codex");
+  });
+
+  it("rejects agents without a supported session id", async () => {
+    const environments = [
+      { CODEX_SANDBOX: "seatbelt" },
+      { OPENCODE: "1" },
+      { AI_AGENT: "x" },
+      { CLAUDECODE: "1" },
+    ];
+    for (const env of environments) {
+      const identity = detectVotingIdentity(env);
+      const { deps, store } = setup({ ...identity, agentEnv: true });
+      seedCommon(store);
+      const result = await runLearningsCli(voteArgs, deps);
+      strictEqual(result.exitCode, 1);
+      ok(result.stderr.includes("no-session"));
+      strictEqual(existsSync(ledgerPath(store)), false);
+    }
+  });
+
+  it("uses the human-only reason for a person at a TTY", async () => {
+    const { deps } = setup({ isTty: true, agentEnv: false });
+    const result = await runLearningsCli(voteArgs, deps);
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("human-uses-retire"));
+  });
+
+  it("requires a fact and rejects URL facts", async () => {
+    const { deps, store } = setup({
+      sessionId: "s1",
+      voteReader: "claude",
+    });
+    seedCommon(store);
+    const missing = await runLearningsCli(["vote", ID], deps);
+    const url = await runLearningsCli(
+      ["vote", ID, "--fact=https://example.com"],
+      deps,
+    );
+    strictEqual(missing.exitCode, 1);
+    strictEqual(url.exitCode, 1);
+    ok(url.stderr.includes("url"));
+    strictEqual(existsSync(ledgerPath(store)), false);
+  });
+
+  it("records a proposal and replaces its target after another session votes", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({
+      runGit: recordingGit(messages),
+      sessionId: "s1",
+      voteReader: "claude",
+    });
+    seedCommon(store);
+    const proposal = await runLearningsCli(proposeArgs, deps);
+    strictEqual(proposal.exitCode, 0);
+    ok(proposal.stdout.includes("P-"));
+    const proposalId = /P-[0-9a-f]{12}/.exec(proposal.stdout)?.[0];
+    ok(proposalId);
+
+    const accepted = await runLearningsCli(
+      ["vote", proposalId, "--fact=confirms improved wording"],
+      { ...deps, sessionId: "s2" },
+    );
+
+    strictEqual(accepted.exitCode, 0);
+    ok(accepted.stdout.includes("開いた票 2/2"));
+    ok(accepted.stdout.includes("適用した: 置き換え L-000000000001"));
+    strictEqual(entries(store, COMMON_KEY)[0]?.body, "improved body");
+    ok(messages[0]?.includes(`learnings: propose ${proposalId}`));
+  });
+
+  it("returns exit 3 when vote or propose records but commit fails", async () => {
+    const failingGit: RunGit = (args, cwd) => {
+      if (args.includes("commit")) return { ok: false, status: 1 };
+      return recordingGit([])(args, cwd);
+    };
+    for (const args of [voteArgs, proposeArgs]) {
+      const { deps, store } = setup({
+        runGit: failingGit,
+        sessionId: "s1",
+        voteReader: "claude",
+      });
+      seedCommon(store);
+
+      const result = await runLearningsCli(args, deps);
+
+      strictEqual(result.exitCode, 3);
+      ok(result.stderr.includes("commit に失敗した"));
+      const ledger = readLedger(store);
+      ok(ledger.ok);
+      ok(
+        ledger.records.some((record) =>
+          args[0] === "vote"
+            ? record.kind === "vote"
+            : record.kind === "propose",
+        ),
+      );
+    }
+  });
+
+  it("rejects a P-id vote after its target revision changes", async () => {
+    const { deps, store } = setup({ sessionId: "s2", voteReader: "claude" });
+    seedCommon(store);
+    ok(appendProposal(store, "P-000000000001", "s1").ok);
+    seedCommon(store, [commonEntry(ID, "changed title", "changed body")]);
+
+    const result = await runLearningsCli(
+      ["vote", "P-000000000001", "--fact=confirms issue"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("stale-rev"));
+  });
+
+  it("rejects a vote for a proposal closed by an apply", async () => {
+    const { deps, store } = setup({ sessionId: "s2", voteReader: "claude" });
+    seedCommon(store);
+    ok(appendProposal(store, "P-000000000001", "s1").ok);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "done",
+        apply: "A-000000000001",
+        at: NOW.toISOString(),
+      }).ok,
+    );
+
+    const result = await runLearningsCli(
+      ["vote", "P-000000000001", "--fact=confirms issue"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("closed-proposal"));
+  });
+
+  it("rejects a fourth open proposal", async () => {
+    const { deps, store } = setup({ sessionId: "s4", voteReader: "claude" });
+    seedCommon(store);
+    for (let n = 1; n <= 3; n++)
+      ok(
+        appendProposal(store, `P-${n.toString(16).padStart(12, "0")}`, `s${n}`)
+          .ok,
+      );
+
+    const result = await runLearningsCli(proposeArgs, deps);
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("proposal-cap"));
+  });
+
+  it("rejects votes for expired proposals", async () => {
+    const { deps, store } = setup({ sessionId: "s2", voteReader: "claude" });
+    seedCommon(store);
+    ok(
+      appendProposal(
+        store,
+        "P-000000000001",
+        "s1",
+        new Date(NOW.getTime() - 15 * DAY).toISOString(),
+      ).ok,
+    );
+
+    const result = await runLearningsCli(
+      ["vote", "P-000000000001", "--fact=confirms issue"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("expired"));
+  });
+
+  it("rejects votes for repo learnings with the remove instruction", async () => {
+    const { deps, store } = setup({ sessionId: "s1", voteReader: "claude" });
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: REPO,
+        readOnly: false,
+        entries: [commonEntry("L-000000000099")],
+      }).ok,
+    );
+
+    const result = await runLearningsCli(
+      ["vote", "L-000000000099", "--fact=not a common learning"],
+      deps,
+    );
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("not-common"));
+    ok(result.stderr.includes("agent-learnings remove"));
+  });
+
+  it("rejects unsafe session ids without changing the ledger", async () => {
+    for (const sessionId of ["../x", "..", "."]) {
+      const { deps, store } = setup({ sessionId, voteReader: "claude" });
+      seedCommon(store);
+      const result = await runLearningsCli(voteArgs, deps);
+      strictEqual(result.exitCode, 1);
+      ok(result.stderr.includes("no-session"));
+      strictEqual(existsSync(ledgerPath(store)), false);
+    }
+  });
+
+  it("rejects votes when multiple applies are unfinished", async () => {
+    const { deps, store } = setup({ sessionId: "s3", voteReader: "claude" });
+    seedCommon(store, [commonEntry(ID), commonEntry("L-000000000002")]);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(
+        store,
+        pendingRetirement("L-000000000002", "A-000000000002"),
+      ).ok,
+    );
+
+    const result = await runLearningsCli(voteArgs, deps);
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("ledger-inconsistent"));
+    ok(result.stderr.includes("agent-learnings status"));
+  });
+
+  it("uses a fallback message for an unlisted submitVote rejection", async () => {
+    const { deps, store } = setup({
+      sessionId: "s1",
+      voteReader: "claude",
+      submitVoteFn: () => ({ ok: false, reason: "unlisted" }),
+    });
+    seedCommon(store);
+
+    const result = await runLearningsCli(voteArgs, deps);
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("受け付けられなかった: unlisted"));
+  });
+
+  it("rejects votes from the worker session", async () => {
+    const { deps, store } = setup({
+      sessionId: "s1",
+      voteReader: "claude",
+      workerEnv: true,
+    });
+    seedCommon(store);
+
+    const result = await runLearningsCli(voteArgs, deps);
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("worker session"));
+    strictEqual(existsSync(ledgerPath(store)), false);
+  });
+});
+
+describe("agent-learnings human changes", () => {
+  const human = { isTty: true, agentEnv: false };
+
+  it("rejects retire, adopt, restore, and abandon from an agent even with a TTY", async () => {
+    const { deps } = setup({ isTty: true, agentEnv: true });
+    for (const args of [
+      ["retire", ID],
+      ["adopt", "P-000000000001"],
+      ["restore", ID],
+      ["abandon"],
+    ]) {
+      const result = await runLearningsCli(args, deps);
+      strictEqual(result.exitCode, 1);
+      ok(result.stderr.includes("人が端末から実行する"));
+    }
+  });
+
+  it("retires common with a human apply and actor in the commit", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({
+      ...human,
+      runGit: recordingGit(messages),
+      confirm: async () => true,
+    });
+    seedCommon(store);
+
+    const result = await runLearningsCli(["retire", ID], deps);
+
+    strictEqual(result.exitCode, 0);
+    strictEqual(entries(store, COMMON_KEY).length, 0);
+    strictEqual(entries(store, "retired").length, 1);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    ok(
+      ledger.records.some(
+        (record) => record.kind === "apply" && record.by === "human",
+      ),
+    );
+    ok(ledger.records.some((record) => record.kind === "done"));
+    ok(messages[0]?.includes("actor: human"));
+  });
+
+  it("does not write when retirement is declined or the preview changes", async () => {
+    const declined = setup({ ...human, confirm: async () => false });
+    seedCommon(declined.store);
+    const before = JSON.stringify(entries(declined.store, COMMON_KEY));
+    const no = await runLearningsCli(["retire", ID], declined.deps);
+    strictEqual(no.exitCode, 1);
+    strictEqual(JSON.stringify(entries(declined.store, COMMON_KEY)), before);
+    strictEqual(existsSync(ledgerPath(declined.store)), false);
+
+    let changedStore = "";
+    const changed = setup({
+      ...human,
+      confirm: async () => {
+        seedCommon(changedStore, [
+          commonEntry(ID, "changed title", "changed body"),
+        ]);
+        return true;
+      },
+    });
+    changedStore = changed.store;
+    seedCommon(changed.store);
+    const result = await runLearningsCli(["retire", ID], changed.deps);
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("確認の後に変わった"));
+    strictEqual(entries(changed.store, COMMON_KEY)[0]?.body, "changed body");
+    strictEqual(existsSync(ledgerPath(changed.store)), false);
+  });
+
+  it("refuses to retire a repo learning", async () => {
+    const { deps, store } = setup({ ...human });
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: REPO,
+        readOnly: false,
+        entries: [commonEntry(ID)],
+      }).ok,
+    );
+    const result = await runLearningsCli(["retire", ID], deps);
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("not-common"));
+  });
+
+  it("routes a human common remove through retirement and blocks agent removal", async () => {
+    const messages: string[] = [];
+    const humanDeps = setup({
+      ...human,
+      runGit: recordingGit(messages),
+      confirm: async () => true,
+    });
+    seedCommon(humanDeps.store);
+    const retired = await runLearningsCli(["remove", ID], humanDeps.deps);
+    strictEqual(retired.exitCode, 0);
+    strictEqual(entries(humanDeps.store, COMMON_KEY).length, 0);
+    strictEqual(entries(humanDeps.store, "retired").length, 1);
+    ok(messages[0]?.includes("actor: human"));
+
+    const agent = setup();
+    seedCommon(agent.store);
+    const blocked = await runLearningsCli(["remove", ID], agent.deps);
+    strictEqual(blocked.exitCode, 1);
+    ok(
+      blocked.stderr.includes(
+        "common の学びは消せない。誤りなら agent-learnings vote <id> --fact=… で票を出す",
+      ),
+    );
+    strictEqual(entries(agent.store, COMMON_KEY).length, 1);
+  });
+
+  it("keeps agent repo remove behavior", async () => {
+    const { deps, store } = setup();
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: REPO,
+        readOnly: false,
+        entries: [commonEntry(ID)],
+      }).ok,
+    );
+    const result = await runLearningsCli(["remove", ID], deps);
+    strictEqual(result.exitCode, 0);
+    strictEqual(entries(store, REPO).length, 0);
+  });
+
+  it("adopts an open proposal and rejects closed or expired proposals", async () => {
+    const messages: string[] = [];
+    const adopted = setup({
+      ...human,
+      runGit: recordingGit(messages),
+      confirm: async () => true,
+    });
+    seedCommon(adopted.store);
+    ok(appendProposal(adopted.store, "P-000000000001", "s1").ok);
+    const result = await runLearningsCli(
+      ["adopt", "P-000000000001"],
+      adopted.deps,
+    );
+    strictEqual(result.exitCode, 0);
+    strictEqual(
+      entries(adopted.store, COMMON_KEY)[0]?.body,
+      "replacement body",
+    );
+    const adoptedLedger = readLedger(adopted.store);
+    ok(adoptedLedger.ok);
+    ok(
+      adoptedLedger.records.some(
+        (record) => record.kind === "apply" && record.by === "human",
+      ),
+    );
+    ok(messages[0]?.includes("actor: human"));
+
+    const expired = setup({ ...human, confirm: async () => true });
+    seedCommon(expired.store);
+    ok(
+      appendProposal(
+        expired.store,
+        "P-000000000001",
+        "s1",
+        new Date(NOW.getTime() - 15 * DAY).toISOString(),
+      ).ok,
+    );
+    const old = await runLearningsCli(
+      ["adopt", "P-000000000001"],
+      expired.deps,
+    );
+    strictEqual(old.exitCode, 1);
+    ok(old.stderr.includes("proposal-not-open"));
+
+    const closed = setup({ ...human, confirm: async () => true });
+    seedCommon(closed.store);
+    ok(appendProposal(closed.store, "P-000000000001", "s1").ok);
+    const retired = await runLearningsCli(["retire", ID], closed.deps);
+    strictEqual(retired.exitCode, 0);
+    const closedProposal = await runLearningsCli(
+      ["adopt", "P-000000000001"],
+      closed.deps,
+    );
+    strictEqual(closedProposal.exitCode, 1);
+    ok(closedProposal.stderr.includes("proposal-not-open"));
+  });
+
+  it("rechecks an adopt preview after confirmation", async () => {
+    let store = "";
+    const { deps, store: currentStore } = setup({
+      ...human,
+      confirm: async () => {
+        seedCommon(store, [commonEntry(ID, "changed title", "changed body")]);
+        return true;
+      },
+    });
+    store = currentStore;
+    seedCommon(store);
+    ok(appendProposal(store, "P-000000000001", "s1").ok);
+
+    const result = await runLearningsCli(["adopt", "P-000000000001"], deps);
+
+    strictEqual(result.exitCode, 1);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    ok(!ledger.records.some((record) => record.kind === "apply"));
+  });
+
+  it("restores a retirement once and enforces the common entry cap", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({
+      ...human,
+      runGit: recordingGit(messages),
+      confirm: async () => true,
+    });
+    seedCommon(store);
+    strictEqual((await runLearningsCli(["retire", ID], deps)).exitCode, 0);
+    const restored = await runLearningsCli(["restore", ID], deps);
+    strictEqual(restored.exitCode, 0);
+    strictEqual(entries(store, COMMON_KEY).length, 1);
+    ok(messages[0]?.includes("actor: human"));
+    ok(messages[1]?.includes("actor: human"));
+    const twice = await runLearningsCli(["restore", ID], deps);
+    strictEqual(twice.exitCode, 1);
+    ok(twice.stderr.includes("nothing-to-undo"));
+
+    strictEqual((await runLearningsCli(["retire", ID], deps)).exitCode, 0);
+    const full = Array.from({ length: 40 }, (_, index) =>
+      commonEntry(
+        `L-${(index + 100).toString(16).padStart(12, "0")}`,
+        `full entry ${index}`,
+      ),
+    );
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: COMMON_KEY,
+        readOnly: false,
+        entries: full,
+      }).ok,
+    );
+    const rejected = await runLearningsCli(["restore", ID], deps);
+    strictEqual(rejected.exitCode, 1);
+    ok(rejected.stderr.includes("common-full"));
+  });
+
+  it("rechecks a restore preview after confirmation", async () => {
+    let store = "";
+    let confirmations = 0;
+    const messages: string[] = [];
+    const { deps, store: currentStore } = setup({
+      ...human,
+      runGit: recordingGit(messages),
+      confirm: async () => {
+        confirmations += 1;
+        if (confirmations === 2) {
+          const retired = readLearnings(store, "retired");
+          ok(retired.ok);
+          ok(
+            writeLearnings(store, {
+              ...retired.value,
+              entries: retired.value.entries.map((item) => ({
+                ...item,
+                body: "changed after confirmation",
+              })),
+            }).ok,
+          );
+        }
+        return true;
+      },
+    });
+    store = currentStore;
+    seedCommon(store);
+    strictEqual((await runLearningsCli(["retire", ID], deps)).exitCode, 0);
+
+    const result = await runLearningsCli(["restore", ID], deps);
+
+    strictEqual(confirmations, 2);
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("確認の後に変わった"));
+    strictEqual(
+      entries(store, "retired")[0]?.body,
+      "changed after confirmation",
+    );
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    strictEqual(
+      ledger.records.filter((record) => record.kind === "apply").length,
+      1,
+    );
+  });
+
+  it("abandons all stopped applies without rewriting learning files", async () => {
+    const messages: string[] = [];
+    let confirmations = 0;
+    const { deps, store } = setup({
+      ...human,
+      runGit: recordingGit(messages),
+      confirm: async () => ((confirmations += 1), true),
+    });
+    seedCommon(store, [commonEntry(ID), commonEntry("L-000000000002")]);
+    const before = JSON.stringify(entries(store, COMMON_KEY));
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(
+        store,
+        pendingRetirement("L-000000000002", "A-000000000002"),
+      ).ok,
+    );
+
+    const result = await runLearningsCli(["abandon"], deps);
+
+    strictEqual(result.exitCode, 0);
+    ok(result.stdout.includes("中断した: 2 件"));
+    strictEqual(confirmations, 1);
+    strictEqual(JSON.stringify(entries(store, COMMON_KEY)), before);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    deepStrictEqual(
+      ledger.records
+        .filter((record) => record.kind === "abandon")
+        .map((record) => [record.apply, record.reason]),
+      [
+        ["A-000000000001", "manual"],
+        ["A-000000000002", "manual"],
+      ],
+    );
+    ok(messages[0]?.includes("actor: human"));
+    strictEqual((await runLearningsCli(["abandon"], deps)).exitCode, 1);
+  });
+
+  it("lets reconciliation finish a single pending apply before refusing abandon", async () => {
+    const { deps, store } = setup({ ...human, confirm: async () => true });
+    seedCommon(store);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+
+    const result = await runLearningsCli(["abandon"], deps);
+
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("止まっている適用は無い"));
+    strictEqual(entries(store, COMMON_KEY).length, 0);
+    strictEqual(entries(store, "retired").length, 1);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    ok(ledger.records.some((record) => record.kind === "done"));
+    ok(!ledger.records.some((record) => record.kind === "abandon"));
+  });
+
+  it("abandons a single non-latest pending apply and status guides the recovery", async () => {
+    const prompts: string[] = [];
+    const { deps, store } = setup({
+      ...human,
+      confirm: async (message) => (prompts.push(message), true),
+    });
+    const secondId = "L-000000000002" as const;
+    seedCommon(store, [commonEntry(ID), commonEntry(secondId)]);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(store, pendingRetirement(secondId, "A-000000000002"))
+        .ok,
+    );
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "done",
+        apply: "A-000000000002",
+        at: NOW.toISOString(),
+      }).ok,
+    );
+
+    const status = await runLearningsCli(["status"], deps);
+    ok(status.stdout.includes("pending applies: A-000000000001"));
+    ok(status.stdout.includes("未完了 apply をすべて閉じる"));
+
+    const result = await runLearningsCli(["abandon"], deps);
+
+    strictEqual(result.exitCode, 0);
+    strictEqual(prompts.length, 1);
+    ok(prompts[0]?.includes("A-000000000001"));
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    ok(
+      ledger.records.some(
+        (record) =>
+          record.kind === "abandon" &&
+          record.apply === "A-000000000001" &&
+          record.reason === "manual",
+      ),
+    );
+    ok(
+      !ledger.records.some(
+        (record) =>
+          record.kind === "abandon" && record.apply === "A-000000000002",
+      ),
+    );
+  });
+
+  it("rechecks abandon apply IDs after confirmation", async () => {
+    let store = "";
+    let confirmations = 0;
+    const { deps, store: currentStore } = setup({
+      ...human,
+      confirm: async () => {
+        confirmations += 1;
+        ok(
+          appendLedgerRecord(
+            currentStore,
+            pendingRetirement(ID, "A-000000000003"),
+          ).ok,
+        );
+        return true;
+      },
+    });
+    store = currentStore;
+    const secondId = "L-000000000002" as const;
+    seedCommon(store, [commonEntry(ID), commonEntry(secondId)]);
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(store, pendingRetirement(secondId, "A-000000000002"))
+        .ok,
+    );
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "done",
+        apply: "A-000000000002",
+        at: NOW.toISOString(),
+      }).ok,
+    );
+
+    const result = await runLearningsCli(["abandon"], deps);
+
+    strictEqual(confirmations, 1);
+    strictEqual(result.exitCode, 1);
+    ok(result.stderr.includes("確認の後に変わった"));
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    ok(!ledger.records.some((record) => record.kind === "abandon"));
+  });
+
+  it("reports the common and retired overlap after abandoning and retires it", async () => {
+    const prompts: string[] = [];
+    const { deps, store } = setup({
+      ...human,
+      confirm: async (message) => (prompts.push(message), true),
+    });
+    const retiredEntry = {
+      ...commonEntry(ID),
+      extra: [
+        ["retired", "2026-10-01"],
+        ["by", "votes"],
+      ] as Array<[string, string]>,
+    };
+    seedCommon(store, [commonEntry(ID), commonEntry("L-000000000002")]);
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: "retired",
+        readOnly: false,
+        entries: [retiredEntry],
+      }).ok,
+    );
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(
+        store,
+        pendingRetirement("L-000000000002", "A-000000000002"),
+      ).ok,
+    );
+
+    const abandoned = await runLearningsCli(["abandon"], deps);
+
+    strictEqual(abandoned.exitCode, 0);
+    ok(prompts[0]?.includes("両方にある"));
+    ok(abandoned.stdout.includes("agent-learnings retire L-000000000001"));
+    strictEqual((await runLearningsCli(["retire", ID], deps)).exitCode, 0);
+    strictEqual(entries(store, COMMON_KEY).length, 1);
+    strictEqual(entries(store, "retired").length, 1);
+  });
+
+  it("does not auto-apply old votes after manual abandon", async () => {
+    const { deps, store } = setup({ ...human, confirm: async () => true });
+    seedCommon(store, [commonEntry(ID), commonEntry("L-000000000002")]);
+    const rev = revisionOf(commonEntry(ID));
+    for (const session of ["s1", "s2"])
+      ok(
+        appendLedgerRecord(store, {
+          v: 1,
+          kind: "vote",
+          target: ID,
+          rev,
+          fact: `fact ${session}`,
+          session,
+          reader: "claude",
+          repoKey: null,
+          at: NOW.toISOString(),
+        }).ok,
+      );
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(
+        store,
+        pendingRetirement("L-000000000002", "A-000000000002"),
+      ).ok,
+    );
+    strictEqual((await runLearningsCli(["abandon"], deps)).exitCode, 0);
+
+    const added = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+
+    strictEqual(added.exitCode, 0);
+    strictEqual(entries(store, COMMON_KEY).length, 2);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    strictEqual(
+      ledger.records.filter(
+        (record) => record.kind === "apply" && record.target === ID,
+      ).length,
+      1,
+    );
+  });
+
+  it("allows a human retirement even when the ledger is above four MiB", async () => {
+    const { deps, store } = setup({ ...human, confirm: async () => true });
+    seedCommon(store);
+    writeFileSync(ledgerPath(store), "");
+    truncateSync(ledgerPath(store), LEDGER_MAX_BYTES + 1);
+
+    const result = await runLearningsCli(["retire", ID], deps);
+
+    strictEqual(result.exitCode, 0);
+    strictEqual(entries(store, COMMON_KEY).length, 0);
+    strictEqual(entries(store, "retired").length, 1);
+  });
+
+  it("blocks human common remove while the ledger is unreadable or inconsistent", async () => {
+    const unreadable = setup({ ...human });
+    seedCommon(unreadable.store);
+    const target = join(unreadable.store, "ledger-target");
+    writeFileSync(target, "");
+    symlinkSync(target, ledgerPath(unreadable.store));
+    let asked = false;
+    const readFailed = await runLearningsCli(["remove", ID], {
+      ...unreadable.deps,
+      confirm: async () => (asked = true),
+    });
+    strictEqual(readFailed.exitCode, 1);
+    ok(readFailed.stderr.includes("agent-learnings status"));
+    strictEqual(asked, false);
+
+    const inconsistent = setup({ ...human });
+    seedCommon(inconsistent.store);
+    ok(
+      appendLedgerRecord(
+        inconsistent.store,
+        pendingRetirement(ID, "A-000000000001"),
+      ).ok,
+    );
+    ok(
+      appendLedgerRecord(
+        inconsistent.store,
+        pendingRetirement("L-000000000002", "A-000000000002"),
+      ).ok,
+    );
+    const blocked = await runLearningsCli(["remove", ID], inconsistent.deps);
+    strictEqual(blocked.exitCode, 1);
+    ok(blocked.stderr.includes("agent-learnings status"));
+  });
+});
+
+describe("agent-learnings retired and open proposals", () => {
+  it("shows retired entries and metadata outside a repo without recording a read", async () => {
+    const { deps, store, paths } = setup({ cwd: "/outside" });
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: "retired",
+        readOnly: false,
+        entries: [
+          {
+            ...commonEntry("L-000000000011", "old one", "first body"),
+            extra: [
+              ["retired", "2026-10-01"],
+              ["by", "votes"],
+            ],
+          },
+          {
+            ...commonEntry("L-000000000012", "old two", "second body"),
+            extra: [
+              ["retired", "2026-10-02"],
+              ["by", "human\u001b[31m"],
+            ],
+          },
+        ],
+      }).ok,
+    );
+
+    const all = await runLearningsCli(["show", "--retired"], deps);
+    const filtered = await runLearningsCli(
+      ["show", "--retired", "--grep=second"],
+      deps,
+    );
+
+    strictEqual(all.exitCode, 0);
+    ok(all.stdout.includes("old one: first body"));
+    ok(all.stdout.includes("引退: 2026-10-01、by: votes"));
+    ok(all.stdout.includes("引退: 2026-10-02、by: human[31m"));
+    ok(!all.stdout.includes("\u001b"));
+    strictEqual(filtered.exitCode, 0);
+    ok(!filtered.stdout.includes("old one"));
+    ok(filtered.stdout.includes("old two"));
+    strictEqual(read(paths.readsLog), "");
+  });
+
+  it("shows open proposals in --id details and adds proposal count rows", async () => {
+    const { deps, store } = setup();
+    seedCommon(store);
+    ok(appendProposal(store, "P-000000000001", "s1").ok);
+    ok(
+      appendProposal(
+        store,
+        "P-000000000002",
+        "s2",
+        new Date(NOW.getTime() - 15 * DAY).toISOString(),
+      ).ok,
+    );
+
+    const detail = await runLearningsCli(["show", "--id", ID], deps);
+    const all = await runLearningsCli(["show"], deps);
+    const session = await runLearningsCli(["show", "--on=session"], deps);
+
+    for (const result of [detail, all, session])
+      strictEqual(result.exitCode, 0);
+    ok(detail.stdout.includes("修正案 1 件"));
+    ok(detail.stdout.includes("[P-000000000001] replacement s1"));
+    ok(detail.stdout.includes("replacement body"));
+    ok(detail.stdout.includes("事実: observed by s1"));
+    ok(detail.stdout.includes("開いた票: 1/2"));
+    ok(!detail.stdout.includes("P-000000000002"));
+    ok(all.stdout.includes(`修正案 1 件: agent-learnings show --id ${ID}`));
+    ok(session.stdout.includes(`修正案 1 件: agent-learnings show --id ${ID}`));
+  });
+
+  it("strips control characters from show --id proposal details", async () => {
+    const { deps, store } = setup();
+    seedCommon(store);
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "propose",
+        id: "P-000000000001",
+        target: ID,
+        rev: revisionOf(commonEntry(ID)),
+        title: "replacement \u001b[31m title",
+        body: "replacement body",
+        fact: "observed \u001b[31m fact",
+        session: "s1",
+        reader: "claude",
+        repoKey: null,
+        at: NOW.toISOString(),
+      }).ok,
+    );
+
+    const result = await runLearningsCli(["show", "--id", ID], deps);
+
+    strictEqual(result.exitCode, 0);
+    ok(!result.stdout.includes("\u001b"));
+    ok(result.stdout.includes("replacement [31m title"));
+    ok(result.stdout.includes("observed [31m fact"));
+  });
+
+  it("does not read the ledger or add proposal rows for scene-only show", async () => {
+    const { deps, store } = setup();
+    const sceneEntry = {
+      ...commonEntry(ID),
+      extra: [["on", "cmd:git commit"]] as Array<[string, string]>,
+    };
+    seedCommon(store, [sceneEntry]);
+    ok(appendProposal(store, "P-000000000001", "s1").ok);
+    const target = join(store, "ledger-target");
+    writeFileSync(target, "");
+    rmSync(ledgerPath(store));
+    symlinkSync(target, ledgerPath(store));
+
+    const result = await runLearningsCli(["show", "--on=cmd:git commit"], deps);
+
+    strictEqual(result.exitCode, 0);
+    ok(result.stdout.includes("common item"));
+    ok(!result.stdout.includes("修正案"));
+    ok(!result.stderr.includes("台帳"));
   });
 });
 
@@ -524,6 +1881,199 @@ describe("agent-learnings status (metrics)", () => {
   });
 });
 
+describe("agent-learnings status (voting)", () => {
+  it("lists recent apply evidence and restore guidance", async () => {
+    const { deps, store } = setup();
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "done",
+        apply: "A-000000000001",
+        at: NOW.toISOString(),
+      }).ok,
+    );
+
+    const result = await runLearningsCli(["status"], deps);
+    const lines = result.stdout.split("\n");
+
+    strictEqual(result.exitCode, 0);
+    ok(
+      lines.includes(
+        "applied: A-000000000001 retire L-000000000001 by votes 2026-10-22",
+      ),
+    );
+    ok(lines.includes("  fact (s1): fact one"));
+    ok(lines.includes("  fact (s2): fact two"));
+    ok(lines.includes("  戻す: agent-learnings restore L-000000000001"));
+    ok(
+      lines.some((line) =>
+        line.startsWith("votes: open 0 proposals 0 malformed 0 bytes "),
+      ),
+    );
+  });
+
+  it("marks a recent apply as restored and omits the restore apply itself", async () => {
+    const { deps, store } = setup();
+    ok(appendLedgerRecord(store, pendingRetirement(ID, "A-000000000001")).ok);
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "done",
+        apply: "A-000000000001",
+        at: NOW.toISOString(),
+      }).ok,
+    );
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "apply",
+        id: "A-000000000002",
+        target: ID,
+        action: "restore",
+        undoes: "A-000000000001",
+        by: "human",
+        before: commonEntry(ID),
+        after: commonEntry(ID),
+        from: "retired",
+        to: "common",
+        evidence: [],
+        at: NOW.toISOString(),
+      }).ok,
+    );
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "done",
+        apply: "A-000000000002",
+        at: NOW.toISOString(),
+      }).ok,
+    );
+
+    const result = await runLearningsCli(["status"], deps);
+
+    ok(
+      result.stdout.includes(
+        "applied: A-000000000001 retire L-000000000001 by votes",
+      ),
+    );
+    ok(result.stdout.includes("  戻した"));
+    ok(!result.stdout.includes("applied: A-000000000002"));
+  });
+
+  it("shows votes, proposals, malformed rows, and skipped thresholds", async () => {
+    const { deps, store } = setup();
+    seedCommon(store);
+    const rev = revisionOf(commonEntry(ID));
+    ok(
+      appendLedgerRecord(store, {
+        v: 1,
+        kind: "vote",
+        target: ID,
+        rev,
+        fact: "A report confirms the issue.",
+        session: "s1",
+        reader: "claude",
+        repoKey: null,
+        at: NOW.toISOString(),
+      }).ok,
+    );
+    ok(appendProposal(store, "P-000000000001", "s2").ok);
+    const missing = "L-000000000099";
+    for (const session of ["s3", "s4"])
+      ok(
+        appendLedgerRecord(store, {
+          v: 1,
+          kind: "vote",
+          target: missing,
+          rev,
+          fact: `A report from ${session} confirms the issue.`,
+          session,
+          reader: "claude",
+          repoKey: null,
+          at: NOW.toISOString(),
+        }).ok,
+      );
+    put(ledgerPath(store), "not json\n");
+
+    const result = await runLearningsCli(["status"], deps);
+
+    ok(result.stdout.includes("votes: open 4 proposals 1 malformed 1 bytes "));
+    ok(result.stdout.includes("skipped thresholds: 1"));
+  });
+
+  it("reports inconsistent applies and unreadable ledgers", async () => {
+    const inconsistent = setup();
+    seedCommon(inconsistent.store, [
+      commonEntry(ID),
+      commonEntry("L-000000000002"),
+    ]);
+    ok(
+      appendLedgerRecord(
+        inconsistent.store,
+        pendingRetirement(ID, "A-000000000001"),
+      ).ok,
+    );
+    ok(
+      appendLedgerRecord(
+        inconsistent.store,
+        pendingRetirement("L-000000000002", "A-000000000002"),
+      ).ok,
+    );
+    const blocked = await runLearningsCli(["status"], inconsistent.deps);
+    ok(
+      blocked.stdout.includes(
+        "pending applies: A-000000000001, A-000000000002",
+      ),
+    );
+    ok(blocked.stdout.includes("直す: agent-learnings abandon"));
+
+    const unreadable = setup();
+    const target = join(unreadable.store, "ledger-target");
+    writeFileSync(target, "");
+    symlinkSync(target, ledgerPath(unreadable.store));
+    const status = await runLearningsCli(["status"], unreadable.deps);
+    ok(status.stdout.includes("votes: 読めない（symlinked ledger）"));
+  });
+
+  it("marks an oversized ledger full", async () => {
+    const { deps, store } = setup();
+    writeFileSync(ledgerPath(store), "");
+    truncateSync(ledgerPath(store), LEDGER_MAX_BYTES);
+
+    const result = await runLearningsCli(["status"], deps);
+
+    ok(result.stdout.includes(`bytes ${LEDGER_MAX_BYTES} full`));
+  });
+
+  it("sums optional worker run counters and treats missing counters as zero", async () => {
+    const { deps, paths } = setup();
+    const line = (extra: Record<string, number>) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        at: NOW.toISOString(),
+        sessionId: "s",
+        result: "skipped",
+        opsApplied: 0,
+        opsDropped: 0,
+        ...extra,
+      });
+    writeFileSync(
+      paths.runsLog,
+      [line({ promoteBlocked: 2 }), line({})].join("\n") + "\n",
+    );
+
+    const result = await runLearningsCli(["status"], deps);
+
+    ok(result.stdout.includes("promoteBlocked (14d): 2"));
+    ok(!result.stdout.includes("votesDropped (14d):"));
+
+    writeFileSync(paths.runsLog, line({ votesDropped: 3 }) + "\n");
+    const dropped = await runLearningsCli(["status"], deps);
+    ok(dropped.stdout.includes("votesDropped (14d): 3"));
+  });
+});
+
 describe("feedback hint wiring", () => {
   it("keeps the USAGE line for feedback", async () => {
     const { deps } = setup();
@@ -534,5 +2084,41 @@ describe("feedback hint wiring", () => {
       ),
     );
     deepStrictEqual(r.exitCode, 0);
+  });
+
+  it("lists the six vote and human change commands in help", async () => {
+    const { deps } = setup();
+    const result = await runLearningsCli(["--help"], deps);
+    for (const command of [
+      "vote <L-id|P-id> --fact=FACT",
+      "propose <L-id> --title=T --body=B --fact=FACT",
+      "retire <L-id>  (human only)",
+      "adopt <P-id>   (human only)",
+      "restore <L-id> (human only)",
+      "abandon        (human only)",
+    ])
+      ok(result.stdout.includes(command), command);
+    ok(
+      result.stdout.includes(
+        "common の学びはエージェントから消せない。vote を使う",
+      ),
+    );
+  });
+
+  it("allows vote and propose without allowing human-only changes", () => {
+    const settings = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, "../../../.settings.permissions.json"),
+        "utf8",
+      ),
+    ) as { allow: string[] };
+    ok(settings.allow.includes("Bash(agent-learnings vote *)"));
+    ok(settings.allow.includes("Bash(agent-learnings propose *)"));
+    for (const command of ["retire", "adopt", "restore", "abandon"])
+      ok(
+        !settings.allow.some((rule) =>
+          rule.startsWith(`Bash(agent-learnings ${command} `),
+        ),
+      );
   });
 });

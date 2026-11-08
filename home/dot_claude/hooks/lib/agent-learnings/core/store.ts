@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { RunGit } from "../../run-git.ts";
 import {
   COMMON_KEY,
+  RETIRED_KEY,
   parseLearningsFile,
   serializeLearningsFile,
   type LearningsFile,
@@ -241,11 +242,13 @@ function checkReposDir(store: string): string | null {
 }
 
 function filePathFor(store: string, key: string): string {
-  return key === COMMON_KEY ? commonFilePath(store) : repoFilePath(store, key);
+  if (key === COMMON_KEY) return commonFilePath(store);
+  if (key === RETIRED_KEY) return join(store, "retired.md");
+  return repoFilePath(store, key);
 }
 
 export function readLearnings(store: string, key: string): Parsed {
-  if (key !== COMMON_KEY) {
+  if (key !== COMMON_KEY && key !== RETIRED_KEY) {
     const problem = checkReposDir(store);
     if (problem !== null) return { ok: false, reason: problem };
   }
@@ -286,7 +289,7 @@ export function writeLearnings(
   file: LearningsFile,
 ): { ok: true } | { ok: false; reason: string } {
   if (file.readOnly) return { ok: false, reason: "read-only file" };
-  if (file.key !== COMMON_KEY) {
+  if (file.key !== COMMON_KEY && file.key !== RETIRED_KEY) {
     const problem = checkReposDir(store);
     if (problem !== null) return { ok: false, reason: problem };
   }

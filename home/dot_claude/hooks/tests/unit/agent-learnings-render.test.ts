@@ -66,6 +66,61 @@ describe("renderLearnings", () => {
     ok(out.includes("/r/file.md") && out.includes("/c/common.md"));
     ok(!out.includes("省略"));
   });
+  it("directs common mistakes to vote and repo mistakes to remove", () => {
+    const out =
+      renderLearnings({
+        repo: f("k/a/b", [e(1, 1, "2026-10-10")]),
+        common: f("common", [e(9, 1, "2026-10-01")]),
+        repoPath: "/r/file.md",
+        commonPath: "/c/common.md",
+      }) ?? "";
+    ok(
+      out.includes(
+        "誤っている repo の学びは `agent-learnings remove <id>` で消せる。common の学びは `agent-learnings vote <id> --fact=…` で票を出す。",
+      ),
+    );
+  });
+  it("adds common proposal counts after entries and charges the row to the section budget", () => {
+    const target = e(9, 1, "2026-10-01");
+    const out = renderLearningsDetailed({
+      repoPath: "/r",
+      commonPath: "/c",
+      repo: null,
+      common: f("common", [target]),
+      commonProposalCounts: new Map([[target.id, 2]]),
+    });
+    ok(
+      out?.text.includes(
+        `  修正案 2 件: agent-learnings show --id ${target.id}`,
+      ),
+    );
+    ok(out?.text.indexOf(`修正案 2 件`) > out.text.indexOf(target.title));
+
+    const many = Array.from({ length: 40 }, (_, index) =>
+      e(index + 10, 1, "2026-10-01", "a".repeat(350)),
+    );
+    const cut = renderLearningsDetailed({
+      repoPath: "/r",
+      commonPath: "/c",
+      repo: null,
+      common: f("common", many),
+      commonProposalCounts: new Map(many.map((entry) => [entry.id, 1])),
+    });
+    ok(cut?.text.includes("件省略"));
+    ok(cut !== null && cut.shown.length < many.length);
+    for (const item of cut?.shown ?? [])
+      ok(
+        cut?.text.includes(
+          `  修正案 1 件: agent-learnings show --id ${item.id}`,
+        ),
+      );
+    const section =
+      cut?.text.split("\n## 共通 ")[1]?.split("\n").slice(1) ?? [];
+    const entryBytes = section
+      .filter((line) => line.startsWith("- [") || line.startsWith("  修正案 "))
+      .reduce((total, line) => total + Buffer.byteLength(line) + 1, 0);
+    ok(entryBytes <= SECTION_BUDGET_BYTES);
+  });
   it("cuts each section at the byte budget and says it was cut", () => {
     const many = Array.from({ length: 40 }, (_, i) =>
       e(i + 1, 1, "2026-10-10", "あ".repeat(400)),
@@ -257,6 +312,7 @@ describe("renderSituation", () => {
     );
     const out = renderSituation(sel(entries), "pre", 16384, null);
     ok(out.text !== null);
+    ok(!out.text.includes("修正案"));
     ok(Buffer.byteLength(out.text) <= 2048);
     strictEqual(out.items.length, 1);
     strictEqual(

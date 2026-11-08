@@ -22,6 +22,18 @@ const SAMPLE = [
 ].join("\n");
 
 describe("parseLearningsFile", () => {
+  it("round-trips retired entries and their metadata", () => {
+    const text = SAMPLE.replaceAll("github.com/berlysia/foo -->", "retired -->")
+      .replace("# Learnings: github.com/berlysia/foo", "# Learnings: retired")
+      .replace("extra: kept", "retired: 2026-10-16; by: votes")
+      .replace(
+        "updated: 2026-10-14 -->",
+        "updated: 2026-10-14; retired: 2026-10-17; by: human -->",
+      );
+    const parsed = parseLearningsFile(text);
+    ok(parsed.ok);
+    strictEqual(serializeLearningsFile(parsed.value), text);
+  });
   it("round-trips the canonical form", () => {
     const parsed = parseLearningsFile(SAMPLE);
     ok(parsed.ok);

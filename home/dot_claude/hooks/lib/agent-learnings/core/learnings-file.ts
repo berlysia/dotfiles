@@ -20,6 +20,7 @@ export type Parsed =
   | { ok: false; reason: string };
 
 export const COMMON_KEY = "common";
+export const RETIRED_KEY = "retired";
 
 const HEADER = /^<!-- agent-learnings format: (\d+); key: (\S+) -->$/;
 const ID_PATTERN = /^L-[0-9a-f]{12}$/;
@@ -111,7 +112,7 @@ export function parseLearningsFile(text: string): Parsed {
   }
   const format = Number(header[1]);
   const key = header[2] ?? "";
-  if (key !== COMMON_KEY && !isValidRepoKey(key))
+  if (key !== COMMON_KEY && key !== RETIRED_KEY && !isValidRepoKey(key))
     return { ok: false, reason: "header key" };
 
   let entries: LearningEntry[] = [];
