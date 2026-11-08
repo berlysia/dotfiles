@@ -117,6 +117,28 @@ describe("approval-answer-recorder (spec K2/K3)", () => {
     };
   }
 
+  for (const scenario of ["pending", "absent", "done", "unreadable"]) {
+    it(`reports impl-notes (${scenario}) without changing approval recording`, async () => {
+      const path = join(wf, "impl-notes.md");
+      if (scenario === "pending")
+        writeFileSync(path, "- [ ] first\n- [ ] second\n- [x] done\n");
+      if (scenario === "done") writeFileSync(path, "- [x] done\n");
+      if (scenario === "unreadable") mkdirSync(path);
+      const { output } = await fire(answerResponse("spec.md"));
+      assert.ok(output);
+      const lines = output.hookSpecificOutput.additionalContext.split("\n");
+      const notice = lines.filter((line) => line.includes("impl-notes"));
+      if (scenario === "pending") {
+        assert.equal(notice.length, 1);
+        assert.ok(notice[0]?.includes("2") && notice[0].includes(path));
+      } else if (scenario === "unreadable") {
+        assert.equal(notice.length, 1);
+        assert.match(notice[0] ?? "", /impl-notes\.md を読めなかった.*EISDIR/);
+      } else assert.equal(notice.length, 0);
+      assert.match(logText(), /"doc":"spec\.md"/);
+    });
+  }
+
   it("records the approved documents and reports them", async () => {
     const { output } = await fire(answerResponse("spec.md"));
     assert.ok(output);

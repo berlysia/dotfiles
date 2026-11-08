@@ -14,6 +14,7 @@
  */
 
 import { defineHook } from "cc-hooks-ts";
+import { readImplNotes } from "../lib/workflow-impl-notes.ts";
 import { getProjectRoot } from "../lib/project-root.ts";
 import { isApprovalLikeQuestion } from "../lib/workflow-approval.ts";
 import {
@@ -135,16 +136,22 @@ const hook = defineHook({
           }),
         );
       }
-      const reply = describeVerification(
-        verifyAndRecordApprovalAnswer(
-          resolution.dir,
-          toolResponse,
-          context.input.session_id,
-          new Date(),
-          getProjectRoot(),
-        ),
+      const verification = verifyAndRecordApprovalAnswer(
+        resolution.dir,
+        toolResponse,
+        context.input.session_id,
+        new Date(),
+        getProjectRoot(),
       );
+      const reply = describeVerification(verification);
       if (reply === null) return context.success({});
+      if (
+        verification.kind === "recorded" &&
+        verification.results.some((result) => result.state === "recorded")
+      ) {
+        const { notice } = readImplNotes(resolution.dir);
+        if (notice !== null) reply.text += `\n${notice}`;
+      }
       return context.json(replyOutput(reply));
     } catch (error) {
       console.error("[approval-answer-recorder] internal error:", error);

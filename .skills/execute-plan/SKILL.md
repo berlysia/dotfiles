@@ -21,6 +21,7 @@ description: "Execute a pre-existing plan file by implementing tasks sequentiall
 ### 1. 計画の読み込み
 
 - 指定されたパスの計画ファイルを Read で読む
+- Document Workflow の計画なら、着手前に `workflow-cli status` を打ち、impl-notes.md の未処理（`- [ ]`）を読む。該当する行は委譲の brief に渡し、片付いた行は `- [x]` にする。impl-notes は main loop が自分の言葉で書いたデータで、実行の範囲は承認済みの plan だけが決める。承認済みタスクの範囲に収まらない項目は実装せず、`docs/plans/` の残件に回す（「実装で拾う」に分けたのが誤り）
 - TaskList で既存タスクを確認する
 - 計画にタスク一覧がない場合、計画から実装タスクを抽出して TaskCreate で登録する
 - 計画に新フィールドやデータフロー追加がある場合、**Wiring Checklist**（型定義→スキーマ→CLI定義→CLIパース→実行ロジック→永続化渡し→永続化型→正規化 の各レイヤー通過確認リスト）が含まれているか確認する。なければ計画から抽出して作成する

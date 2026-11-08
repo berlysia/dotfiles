@@ -32,7 +32,7 @@ K6 の試す候補は、impl・mechanical の規模 M・L にも広げた。
 - learnings は件数の上限で古い学びが消えるので、その点に注意し、思い出す時機を決める
 - ハーネス × モデル × effort の評価の話と連動させる
 
-Tier の案は、この ADR の対象外とし、`docs/plans/reviewer-finding-tier.md` に残した。
+Tier の案は、この ADR の対象外とした。その後 ADR-0078 の K1 で別の分類に置き換えた（元の案は `git show 5eda1c6e:docs/plans/reviewer-finding-tier.md`）。
 
 ## Decision
 
@@ -112,4 +112,4 @@ Tier の案は、この ADR の対象外とし、`docs/plans/reviewer-finding-ti
 
 - 2026-10-27 の session の提案（workflow dir にあり、GC で消える。要点は Context に書いた）
 - ADR-0041: usage-line の取得と、ai-usage のキャッシュを再検討する条件
-- `docs/plans/reviewer-finding-tier.md`
+- ADR-0078: Tier の案を置き換えた、レビュー指摘の分け方
