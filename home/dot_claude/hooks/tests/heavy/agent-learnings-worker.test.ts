@@ -13,6 +13,8 @@ import {
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { runWorker } from "../../../scripts/learnings-worker.ts";
+import { runLearningsCli } from "../../cli/learnings.ts";
+import { prepareVotingInput } from "../../lib/agent-learnings/core/apply.ts";
 import { writeInboxRequest } from "../../lib/agent-learnings/core/inbox.ts";
 import {
   COMMON_KEY,
@@ -50,6 +52,131 @@ import {
   withWorld,
   type World,
 } from "../support/agent-learnings-worker-fixture.ts";
+
+it("uses shared preparation for worker evidence, including folded newlines and redaction", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    common.value.entries = [entry(1)];
+    ok(writeLearnings(w.store, common.value).ok);
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    const fact = "private\n event";
+    const extraRedact = [/private/g];
+    const expected = prepareVotingInput(
+      { operation: "vote", target: entry(1).id, session: SID, fact },
+      extraRedact,
+    );
+    ok(expected.ok);
+    await runWorker({
+      ...w.deps(
+        w.queryFor(() =>
+          fenced([{ op: "vote", target: entry(1).id, evidence: fact }]),
+        ),
+      ),
+      extraRedact,
+    });
+    const ledger = readLedger(w.store);
+    ok(ledger.ok);
+    const vote = ledger.records.find((r) => r.kind === "vote");
+    ok(vote?.kind === "vote");
+    strictEqual(vote.fact, expected.value.fact);
+  }));
+
+for (const fact of ["https://example.com", "a".repeat(201)])
+  it(`rejects worker evidence with the shared rule: ${fact.slice(0, 25)}`, async () =>
+    withWorld(async (w) => {
+      const common = readLearnings(w.store, COMMON_KEY);
+      ok(common.ok);
+      common.value.entries = [entry(1)];
+      ok(writeLearnings(w.store, common.value).ok);
+      w.writeTranscript(utterances("event", 3));
+      w.enqueue();
+      strictEqual(
+        prepareVotingInput(
+          { operation: "vote", target: entry(1).id, session: SID, fact },
+          [],
+        ).ok,
+        false,
+      );
+      await runWorker(
+        w.deps(
+          w.queryFor(() =>
+            fenced([{ op: "vote", target: entry(1).id, evidence: fact }]),
+          ),
+        ),
+      );
+      const ledger = readLedger(w.store);
+      ok(ledger.ok);
+      strictEqual(ledger.records.filter((r) => r.kind === "vote").length, 0);
+      strictEqual(w.runs().at(-1)?.votesDropped, 1);
+    }));
+
+it("reconciles imported inbox votes in the worker's existing initial reconciliation", async () =>
+  withWorld(async (w) => {
+    const common = readLearnings(w.store, COMMON_KEY);
+    ok(common.ok);
+    common.value.entries = [entry(1)];
+    ok(writeLearnings(w.store, common.value).ok);
+    const now = new Date("2026-11-08T00:00:00Z");
+    ok(
+      appendLedgerRecord(
+        w.store,
+        {
+          v: 1,
+          kind: "vote",
+          target: entry(1).id,
+          rev: revisionOf(entry(1)),
+          fact: "first event",
+          session: "claude-session",
+          reader: "claude",
+          repoKey: KEY,
+          at: now.toISOString(),
+        },
+        [],
+      ).ok,
+    );
+    writeInboxRequest(
+      w.store,
+      {
+        op: "vote",
+        target: entry(1).id,
+        repoKey: null,
+        rev: revisionOf(entry(1)),
+        fact: "second event",
+        session: "t1",
+        reader: "codex",
+      },
+      now,
+    );
+    w.writeTranscript(utterances("event", 3));
+    w.enqueue();
+    await runWorker(
+      w.deps(
+        w.queryFor(() => fenced([])),
+        { now: () => now },
+      ),
+    );
+    strictEqual(names(storePaths(w.store).inbox).length, 0);
+    strictEqual(entriesOf(w, COMMON_KEY).length, 0);
+    ok(entriesOf(w, "retired").some((e) => e.id === entry(1).id));
+    const result = await runLearningsCli(
+      ["add", "--title=repo item", "--body=repo body"],
+      {
+        home: w.home,
+        cwd: w.repo,
+        now,
+        readerEnv: undefined,
+        isTty: false,
+        agentEnv: true,
+        lockWaitMs: 0,
+        runGit: w.deps(w.queryFor(() => fenced([]))).runGit,
+        confirm: async () => false,
+      },
+    );
+    strictEqual(result.exitCode, 0, result.stderr);
+    strictEqual(entriesOf(w, COMMON_KEY).length, 0);
+  }));
 
 it("commits worker votes and retires a learning after two sessions", async () =>
   withWorld(async (w) => {

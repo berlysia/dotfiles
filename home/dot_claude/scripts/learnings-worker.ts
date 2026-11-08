@@ -40,14 +40,10 @@ import { runGit as realRunGit } from "../hooks/lib/run-git.ts";
 import { applyInboxLocked } from "../hooks/lib/agent-learnings/core/inbox.ts";
 import {
   reconcileLedger,
+  prepareVotingInput,
   submitVote,
   type AppliedChange,
 } from "../hooks/lib/agent-learnings/core/apply.ts";
-import {
-  preprocessText,
-  validateBody,
-  validateTitle,
-} from "../hooks/lib/agent-learnings/core/entry-text.ts";
 import {
   COMMON_KEY,
   parseLearningsFile,
@@ -347,6 +343,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
     { waitMs: deps.lockWaitMs ?? STORE_LOCK_WAIT_MS },
     (): Outcome => {
       applyInboxLocked(store, {
+        now: deps.now(),
         today,
         runGit: deps.runGit,
         extraRedact: deps.extraRedact,
@@ -470,23 +467,21 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
           : op.target;
         const rev =
           target === undefined ? undefined : shownCommon.revisions.get(target);
-        const fact = preprocessText(op.evidence, deps.extraRedact);
-        const title =
-          op.op === "revise" ? preprocessText(op.title, deps.extraRedact) : "";
-        const body =
-          op.op === "revise" ? preprocessText(op.body, deps.extraRedact) : "";
-        if (
-          rev === undefined ||
-          fact.length > 200 ||
-          fact.includes("\n") ||
-          !validateBody(fact, { allowUrl: false }).ok ||
-          (op.op === "revise" &&
-            (!validateTitle(title, { allowUrl: false }).ok ||
-              !validateBody(body, { allowUrl: false }).ok))
-        ) {
+        const prepared = prepareVotingInput(
+          {
+            operation: op.op === "vote" ? "vote" : "propose",
+            target: op.target,
+            session: job.sessionId,
+            fact: op.evidence,
+            ...(op.op === "revise" ? { title: op.title, body: op.body } : {}),
+          },
+          deps.extraRedact,
+        );
+        if (rev === undefined || !prepared.ok) {
           votesDropped++;
           continue;
         }
+        const { fact, title, body } = prepared.value;
         const base = {
           v: 1 as const,
           rev,
@@ -504,8 +499,8 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
                 kind: "propose",
                 id: `P-${randomBytes(6).toString("hex")}`,
                 target: op.target,
-                title,
-                body,
+                title: title ?? "",
+                body: body ?? "",
               };
         if (!submitVote({ store, record, now: base.at }).ok) {
           votesDropped++;

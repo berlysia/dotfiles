@@ -47,7 +47,7 @@ accepted (2026-10-15)
 
 ### 書き込み
 
-- 書き込みはすべて操作の列（add・update・remove・promote）を検査して適用する。追記はしない。ファイル全体を LLM に書き換えさせない。全部か無しかで適用する
+- 学びファイルへの書き込みはすべて操作の列（add・update・remove・promote）を検査して適用する。追記はしない。ファイル全体を LLM に書き換えさせない。全部か無しかで適用する。common への票（vote・propose）は台帳へ追記する（ADR-0076）
 - 本文は短い 1 段落にする。正規化と redaction の後に、構造を壊しうる記法（見出し、コードフェンス、HTML コメント、リンク）と鍵らしき文字列を拒否する
 - 記録してよいのは、会話中に実際に起きた出来事に結びつく学び（失敗から修正、利用者の訂正、失敗したコマンドと通ったコマンド、利用者が明言した方針）。各操作に evidence を必須にする
 - 1 ファイルの項目数に上限を置き、超えたら `seen` の少ない順、`updated` の古い順に追い出す
@@ -61,7 +61,7 @@ accepted (2026-10-15)
 - worker は transcript を縮約する。入れるのは利用者が打った発言・assistant の本文・`is_error` の tool_result だけ。ほかの tool_result（ファイルの中身や Web ページ）は入れない
 - 縮約に redaction をかけ、隔離した LLM（sonnet）に操作の列を作らせる。LLM は tool・設定・MCP・plugin・セッションの永続化を持たず、常に拒否する `canUseTool` と 1 回の費用の上限を付けて呼ぶ。環境変数は名前を列挙した許可リストだけを渡す
 - 再帰の防止は二重。worker の Claude は hooks を読み込まず、読み込まれても `AGENT_LEARNINGS_WORKER=1` で hook が何もしない
-- worker が書くのは現在の repo の学びファイルだけ。common を変えるのは昇格と人だけ
+- worker が直接書くのは現在の repo の学びファイルだけ。common を変えるのは、昇格と人の操作と、別々の 2 セッションの票による引退・置き換え（ADR-0076）
 - LLM の応答は操作の種類ごとに件数の上限を持つ
 
 ### 読み込みと共有
@@ -69,7 +69,7 @@ accepted (2026-10-15)
 - Claude は SessionStart hook が学びを `additionalContext` でモデルに渡す（`systemMessage` は UI にしか出ない）。大きさで切り、表示の前に再検査する
 - Codex は AGENTS.md の指示で `agent-learnings show --reader codex` を実行して読む
 - Codex の sandbox が書けるのは `~/.local/share/agent-learnings/.state/codex/` だけ。store 全体を書けるようにすると、Codex が store の `.git/config` に filter を書き、Claude 側の次の `git add` で sandbox の外のコマンドが走りうるため
-- `default.rules` と Claude の permissions は、サブコマンドごとに `show`・`add`・`remove`・`status`・`path` だけを許す
+- Claude の permissions は、サブコマンドごとに `show`・`add`・`remove`・`status`・`path`・`vote`・`propose` だけを許す。Codex の `default.rules` は `agent-learnings` の全サブコマンドを許し、人だけの操作は CLI が拒否する。エージェントの `remove` は common の学びに効かない
 - `--common`・URL を含む本文・`rekey`・`init`・`promote` は、TTY があり、エージェントの環境変数（`CLAUDECODE` など）が無いときだけ通す。これは誤用を防ぐ安全策で、境界ではない
 - `/record-learnings` は削除した
 
@@ -113,3 +113,7 @@ Codex の `default.rules` で `allow` に一致したコマンドは、確認な
 学びファイル（format）・queue のジョブ・LLM の応答（schemaVersion）は版を持つ。版を上げるときは、新しい版を読める側を先に配る。読めない版のファイルは読み取り専用になり、ジョブは failed に回る。
 
 未対応の課題は `docs/plans/agent-learnings-followups.md` にある。
+
+## Amendments
+
+- 2026-11-08: common の学びを票で引退・置き換えできるようにし、エージェントの `remove` を repo の学びに限った。古い common の学びが注入され続けたため。決定は ADR-0076 にある。

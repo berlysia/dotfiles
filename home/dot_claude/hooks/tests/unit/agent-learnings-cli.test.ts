@@ -1,11 +1,15 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -21,6 +25,12 @@ import {
   type RunLearningsCliDeps,
 } from "../../cli/learnings.ts";
 import type { RunGit } from "../../lib/run-git.ts";
+import { prepareVotingInput } from "../../lib/agent-learnings/core/apply.ts";
+import {
+  applyInboxLocked,
+  writeInboxRequest,
+  type InboxRequest,
+} from "../../lib/agent-learnings/core/inbox.ts";
 import {
   formatFeedbackLine,
   formatInjectionLine,
@@ -87,6 +97,7 @@ function setup(over: Partial<RunLearningsCliDeps> = {}) {
   mkdirSync(join(store, "repos"), { mode: 0o700 });
   ensureStateDirs(store);
   mkdirSync(storePaths(store).codex, { recursive: true });
+  mkdirSync(storePaths(store).inbox, { recursive: true });
   storeLog.stdout = "";
   storeLog.ok = true;
   const deps: RunLearningsCliDeps = {
@@ -483,7 +494,468 @@ describe("agent-learnings ledger reconciliation", () => {
   });
 });
 
+describe("inbox voting validation and recovery", () => {
+  const request = (
+    over: Partial<Extract<InboxRequest, { op: "vote" }>> = {},
+  ): Extract<InboxRequest, { op: "vote" }> => ({
+    op: "vote",
+    target: ID,
+    rev: revisionOf(commonEntry(ID)),
+    session: "t1",
+    reader: "codex",
+    repoKey: null,
+    fact: "private\n event",
+    ...over,
+  });
+  const drain = (store: string, messages: string[] = []) =>
+    applyInboxLocked(store, {
+      today: "2026-10-22",
+      now: NOW,
+      runGit: recordingGit(messages),
+      extraRedact: [/private/g],
+    });
+  it("redacts handwritten facts, uses ingestion time, and commits vote evidence outside a repo", () => {
+    const { store, paths } = setup();
+    seedCommon(store);
+    writeInboxRequest(store, request(), new Date("2000-01-01"));
+    const messages: string[] = [];
+    strictEqual(drain(store, messages).applied, 1);
+    strictEqual(readdirSync(paths.inbox).length, 0);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    const vote = ledger.records[0];
+    ok(vote?.kind === "vote");
+    const expected = prepareVotingInput({ operation: "vote", ...request() }, [
+      /private/g,
+    ]);
+    ok(expected.ok);
+    strictEqual(vote.fact, expected.value.fact);
+    strictEqual(vote.at, NOW.toISOString());
+    strictEqual(vote.reader, "codex");
+    ok(messages[0]?.includes(`vote ${ID}`));
+    ok(messages[0]?.includes(`fact (t1): ${expected.value.fact}`));
+  });
+  it("rejects malformed handwritten requests and accepts only the first session vote", () => {
+    const { store, paths } = setup();
+    seedCommon(store);
+    const changes = [
+      {},
+      {},
+      { reader: "claude" },
+      { reader: "worker" },
+      { fact: "https://example.com" },
+      { fact: "a".repeat(201) },
+      { session: ".." },
+      { target: "R-000000000001" },
+      { repoKey: "../bad" },
+      { fact: 42 },
+    ];
+    changes.forEach((change, index) => {
+      const id = `R-${String(index + 1).padStart(12, "0")}`;
+      writeFileSync(
+        join(paths.inbox, `${1000 + index}-${id}.json`),
+        JSON.stringify({
+          schemaVersion: 1,
+          requestedAt: NOW.toISOString(),
+          requestId: id,
+          ...request(),
+          ...change,
+        }),
+      );
+    });
+    const result = drain(store);
+    strictEqual(result.applied, 1);
+    strictEqual(result.rejected, changes.length - 1);
+    ok(read(join(paths.rejected, "reasons.log")).includes("duplicate-session"));
+  });
+  it("rejects a stale vote while continuing to import another request", () => {
+    const { store, paths } = setup();
+    seedCommon(store);
+    writeInboxRequest(store, request(), NOW);
+    seedCommon(store, [commonEntry(ID, "common item", "changed body")]);
+    writeInboxRequest(
+      store,
+      request({
+        session: "t2",
+        rev: revisionOf(commonEntry(ID, "common item", "changed body")),
+      }),
+      new Date(NOW.getTime() + 1),
+    );
+    const result = drain(store);
+    strictEqual(result.applied, 1);
+    strictEqual(result.rejected, 1);
+    ok(read(join(paths.rejected, "reasons.log")).includes("stale-rev"));
+  });
+  it("keeps unreadable and inconsistent ledger requests for a later drain", async () => {
+    const unreadable = setup();
+    seedCommon(unreadable.store);
+    symlinkSync(
+      join(unreadable.store, "common.md"),
+      ledgerPath(unreadable.store),
+    );
+    writeInboxRequest(unreadable.store, request(), NOW);
+    strictEqual(drain(unreadable.store).remaining, 1);
+    strictEqual(readdirSync(unreadable.paths.inbox).length, 1);
+    const recovered = setup();
+    seedCommon(recovered.store);
+    ok(
+      appendLedgerRecord(
+        recovered.store,
+        pendingRetirement(ID, "A-000000000001"),
+        [],
+      ).ok,
+    );
+    writeInboxRequest(recovered.store, request(), NOW);
+    ok(
+      appendLedgerRecord(
+        recovered.store,
+        pendingRetirement(ID, "A-000000000002"),
+        [],
+      ).ok,
+    );
+    strictEqual(drain(recovered.store).remaining, 1);
+    ok(
+      appendLedgerRecord(
+        recovered.store,
+        { v: 1, kind: "done", apply: "A-000000000001", at: NOW.toISOString() },
+        [],
+      ).ok,
+    );
+    ok(
+      appendLedgerRecord(
+        recovered.store,
+        { v: 1, kind: "done", apply: "A-000000000002", at: NOW.toISOString() },
+        [],
+      ).ok,
+    );
+    strictEqual(drain(recovered.store).applied, 1);
+  });
+  it("creates a proposal at ingestion and commits its generated id", () => {
+    const { store } = setup();
+    seedCommon(store);
+    writeInboxRequest(
+      store,
+      {
+        ...request(),
+        op: "propose",
+        target: ID,
+        title: "replacement",
+        body: "replacement body",
+      },
+      NOW,
+    );
+    const messages: string[] = [];
+    strictEqual(drain(store, messages).applied, 1);
+    const ledger = readLedger(store);
+    ok(ledger.ok);
+    const proposal = ledger.records[0];
+    ok(proposal?.kind === "propose");
+    ok(messages[0]?.includes(`propose ${proposal.id} ${ID}`));
+  });
+  it("rejects full-ledger, retired, closed and expired votes permanently", () => {
+    for (const scenario of ["full", "retired", "closed", "expired"] as const) {
+      const { store, paths } = setup();
+      seedCommon(store);
+      let target: `L-${string}` | `P-${string}` = ID;
+      if (scenario === "full")
+        writeFileSync(ledgerPath(store), " ".repeat(LEDGER_MAX_BYTES + 1));
+      if (scenario === "retired") {
+        seedCommon(store, []);
+        ok(
+          writeLearnings(store, {
+            format: 1,
+            key: "retired",
+            readOnly: false,
+            entries: [commonEntry(ID)],
+          }).ok,
+        );
+      }
+      if (scenario === "closed" || scenario === "expired") {
+        target = "P-000000000001";
+        if (scenario === "expired")
+          ok(
+            appendProposal(store, target, "s0", "2026-01-01T00:00:00.000Z").ok,
+          );
+      }
+      writeInboxRequest(store, request({ target }), NOW);
+      strictEqual(drain(store).rejected, 1, scenario);
+      strictEqual(readdirSync(paths.inbox).length, 0);
+    }
+  });
+});
+
+describe("inbox append retry", () => {
+  it("rejects an unsafe ledger encountered while opening it for append", (t) => {
+    for (const code of ["ELOOP", "EISDIR", "ENOTDIR"]) {
+      const { store, paths } = setup();
+      seedCommon(store);
+      writeInboxRequest(
+        store,
+        {
+          op: "vote",
+          target: ID,
+          rev: revisionOf(commonEntry(ID)),
+          session: "t1",
+          reader: "codex",
+          repoKey: null,
+          fact: "observed event",
+        },
+        NOW,
+      );
+      const open = fs.openSync;
+      const mocked = t.mock.method(fs, "openSync", (path, flags, mode) => {
+        if (
+          path === ledgerPath(store) &&
+          typeof flags === "number" &&
+          (flags & fs.constants.O_RDWR) !== 0
+        )
+          throw Object.assign(new Error("unsafe ledger"), { code });
+        return open(path, flags, mode);
+      });
+      syncBuiltinESMExports();
+      try {
+        const result = applyInboxLocked(store, {
+          today: "2026-10-22",
+          now: NOW,
+          runGit: fakeGit,
+          extraRedact: [],
+        });
+        strictEqual(result.rejected, 1, code);
+        strictEqual(result.remaining, 0);
+        strictEqual(readdirSync(paths.inbox).length, 0);
+      } finally {
+        mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+  });
+  it("retains a transient append failure and retries once the ledger is writable", () => {
+    const { store, paths } = setup();
+    seedCommon(store);
+    writeFileSync(ledgerPath(store), "");
+    writeInboxRequest(
+      store,
+      {
+        op: "vote",
+        target: ID,
+        rev: revisionOf(commonEntry(ID)),
+        session: "t1",
+        reader: "codex",
+        repoKey: null,
+        fact: "observed event",
+      },
+      NOW,
+    );
+    chmodSync(ledgerPath(store), 0o400);
+    const drain = () =>
+      applyInboxLocked(store, {
+        today: "2026-10-22",
+        now: NOW,
+        runGit: fakeGit,
+        extraRedact: [],
+      });
+    try {
+      const result = drain();
+      strictEqual(result.applied, 0);
+      strictEqual(result.rejected, 0);
+      strictEqual(result.remaining, 1);
+    } finally {
+      chmodSync(ledgerPath(store), 0o600);
+    }
+    strictEqual(drain().applied, 1);
+    strictEqual(readdirSync(paths.inbox).length, 0);
+  });
+});
+
 describe("agent-learnings vote and propose", () => {
+  it("detects Codex outside the sandbox without overriding Claude or OpenCode", () => {
+    for (const env of [
+      { CODEX_THREAD_ID: "t1", AI_AGENT: "codex" },
+      { CODEX_THREAD_ID: "t1" },
+    ])
+      deepStrictEqual(detectVotingIdentity(env), {
+        sessionId: "t1",
+        voteReader: "codex",
+      });
+    deepStrictEqual(
+      detectVotingIdentity({
+        CLAUDECODE: "1",
+        CODEX_THREAD_ID: "t1",
+        CLAUDE_CODE_SESSION_ID: "s",
+      }),
+      { sessionId: "s", voteReader: "claude" },
+    );
+    deepStrictEqual(
+      detectVotingIdentity({
+        CLAUDE_CODE_SESSION_ID: "s",
+        CODEX_THREAD_ID: "t1",
+      }),
+      { sessionId: "s", voteReader: "claude" },
+    );
+    deepStrictEqual(
+      detectVotingIdentity({ OPENCODE: "1", CODEX_THREAD_ID: "t1" }),
+      { sessionId: null, voteReader: null },
+    );
+    deepStrictEqual(detectVotingIdentity({}), {
+      sessionId: null,
+      voteReader: null,
+    });
+  });
+  it("queues Codex votes and proposals with the observed common revision when the lock is unwritable", async () => {
+    for (const args of [
+      ["vote", ID, "--fact=private\n event"],
+      ["vote", "P-000000000001", "--fact=observed event"],
+      [
+        "propose",
+        ID,
+        "--title=better title",
+        "--body=better body",
+        "--fact=observed event",
+      ],
+    ]) {
+      const { deps, store, paths } = setup({
+        ...detectVotingIdentity({
+          CODEX_SANDBOX: "seatbelt",
+          CODEX_THREAD_ID: "t1",
+        }),
+        cwd: "/outside",
+      });
+      seedCommon(store);
+      ok(appendProposal(store, "P-000000000001", "s0").ok);
+      mkdirSync(join(deps.home, ".claude"), { recursive: true });
+      writeFileSync(
+        join(deps.home, ".claude/insight-distill-redact.txt"),
+        "private\n",
+      );
+      chmodSync(paths.state, 0o500);
+      try {
+        const result = await runLearningsCli(args, deps);
+        strictEqual(result.exitCode, 0, result.stderr);
+        ok(/^R-[0-9a-f]{12}\n$/.test(result.stdout));
+        ok(result.stderr.includes("票として数えるかは取り込むときに決まる"));
+        const names = readdirSync(paths.inbox);
+        strictEqual(names.length, 1);
+        const name = names[0];
+        ok(name);
+        const request = JSON.parse(
+          read(join(paths.inbox, name)),
+        ) as InboxRequest;
+        ok(request.op === "vote" || request.op === "propose");
+        strictEqual(request.op, args[0]);
+        strictEqual(request.reader, "codex");
+        strictEqual(request.session, "t1");
+        strictEqual(request.repoKey, null);
+        strictEqual(request.rev, revisionOf(commonEntry(ID)));
+        ok(!request.fact.includes("private"));
+        chmodSync(paths.state, 0o700);
+        strictEqual(
+          applyInboxLocked(store, {
+            today: "2026-10-22",
+            now: NOW,
+            runGit: fakeGit,
+            extraRedact: [/private/g],
+          }).applied,
+          1,
+        );
+        const ledger = readLedger(store);
+        ok(ledger.ok);
+        const record = ledger.records.at(-1);
+        ok(record?.kind === "vote" || record?.kind === "propose");
+        strictEqual(record.fact, request.fact);
+      } finally {
+        chmodSync(paths.state, 0o700);
+      }
+    }
+  });
+  it("does not queue non-Codex, unsafe, non-common, retired, or unreadable requests", async () => {
+    for (const scenario of [
+      "claude",
+      "url",
+      "repo",
+      "retired",
+      "ledger",
+      "common",
+    ] as const) {
+      const { deps, store, paths } = setup({
+        sessionId: "t1",
+        voteReader: scenario === "claude" ? "claude" : "codex",
+      });
+      seedCommon(
+        store,
+        scenario === "repo" || scenario === "retired" ? [] : undefined,
+      );
+      if (scenario === "retired")
+        ok(
+          writeLearnings(store, {
+            format: 1,
+            key: "retired",
+            readOnly: false,
+            entries: [commonEntry(ID)],
+          }).ok,
+        );
+      if (scenario === "repo")
+        ok(
+          writeLearnings(store, {
+            format: 1,
+            key: REPO,
+            readOnly: false,
+            entries: [commonEntry(ID)],
+          }).ok,
+        );
+      if (scenario === "ledger")
+        symlinkSync(join(store, "common.md"), ledgerPath(store));
+      if (scenario === "common")
+        writeFileSync(join(store, "common.md"), "invalid file");
+      chmodSync(paths.state, 0o500);
+      try {
+        const result = await runLearningsCli(
+          [
+            "vote",
+            ID,
+            scenario === "url"
+              ? "--fact=https://example.com"
+              : "--fact=observed event",
+          ],
+          deps,
+        );
+        strictEqual(result.exitCode, 1, scenario);
+        strictEqual(readdirSync(paths.inbox).length, 0, scenario);
+      } finally {
+        chmodSync(paths.state, 0o700);
+      }
+    }
+  });
+  it("uses shared preparation for CLI facts and rejections", async () => {
+    for (const fact of [
+      "private\n event",
+      "https://example.com",
+      "a".repeat(201),
+    ]) {
+      const { deps, store } = setup({ sessionId: "s1", voteReader: "claude" });
+      seedCommon(store);
+      mkdirSync(join(deps.home, ".claude"), { recursive: true });
+      writeFileSync(
+        join(deps.home, ".claude/insight-distill-redact.txt"),
+        "private\n",
+      );
+      const expected = prepareVotingInput(
+        { operation: "vote", target: ID, session: "s1", fact },
+        [/private/g],
+      );
+      const result = await runLearningsCli(
+        ["vote", ID, `--fact=${fact}`],
+        deps,
+      );
+      strictEqual(result.exitCode, expected.ok ? 0 : 1);
+      if (expected.ok) {
+        const ledger = readLedger(store);
+        ok(ledger.ok);
+        const vote = ledger.records.find((r) => r.kind === "vote");
+        ok(vote?.kind === "vote");
+        strictEqual(vote.fact, expected.value.fact);
+      } else ok(result.stderr.includes(expected.reason));
+    }
+  });
   const voteArgs = ["vote", ID, "--fact=preserves stable behavior"];
   const proposeArgs = [
     "propose",

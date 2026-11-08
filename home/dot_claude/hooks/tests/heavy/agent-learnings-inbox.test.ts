@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -20,9 +21,20 @@ import {
 } from "../../lib/agent-learnings/core/inbox.ts";
 import {
   initStore,
+  defaultStoreDir,
   readLearnings,
   storePaths,
+  writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
+import {
+  runLearningsCli,
+  type RunLearningsCliDeps,
+} from "../../cli/learnings.ts";
+import {
+  appendLedgerRecord,
+  readLedger,
+  revisionOf,
+} from "../../lib/agent-learnings/core/votes.ts";
 
 async function withStore(fn: (store: string) => Promise<void>): Promise<void> {
   const root = realpathSync(
@@ -37,6 +49,187 @@ async function withStore(fn: (store: string) => Promise<void>): Promise<void> {
   }
 }
 const KEY = "github.com/foo/bar";
+
+describe("Codex inbox votes through CLI writes", () => {
+  const id = "L-000000000001" as const;
+  const now = new Date("2026-11-08T00:00:00Z");
+  const learning = {
+    id,
+    title: "common heading",
+    body: "common body",
+    seen: 1,
+    repos: [KEY],
+    updated: "2026-11-08",
+    extra: [],
+  };
+  const withCli = (
+    fn: (store: string, deps: RunLearningsCliDeps) => Promise<void>,
+  ) =>
+    withStore(async (store) => {
+      const home = realpathSync(mkdtempSync(join(tmpdir(), "al-inbox-cli-")));
+      try {
+        mkdirSync(join(home, ".local/share"), { recursive: true });
+        symlinkSync(store, defaultStoreDir(home));
+        const repo = join(home, "repo");
+        execFileSync("git", ["init", "-q", repo]);
+        execFileSync("git", [
+          "-C",
+          repo,
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/foo/bar.git",
+        ]);
+        ok(
+          writeLearnings(store, {
+            format: 1,
+            key: "common",
+            readOnly: false,
+            entries: [learning],
+          }).ok,
+        );
+        await fn(store, {
+          home,
+          cwd: repo,
+          now,
+          readerEnv: undefined,
+          isTty: false,
+          agentEnv: true,
+          sessionId: "claude-session",
+          voteReader: "claude",
+          lockWaitMs: 0,
+          runGit,
+          confirm: async () => false,
+        });
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    });
+  for (const threshold of [false, true])
+    it(
+      threshold
+        ? "retires a common learning when add imports the second session vote"
+        : "imports a Codex vote on add and commits its session evidence",
+      () =>
+        withCli(async (store, deps) => {
+          if (threshold)
+            strictEqual(
+              (await runLearningsCli(["vote", id, "--fact=first event"], deps))
+                .exitCode,
+              0,
+            );
+          writeInboxRequest(
+            store,
+            {
+              op: "vote",
+              repoKey: null,
+              target: id,
+              rev: revisionOf(learning),
+              fact: "observed event",
+              session: "t1",
+              reader: "codex",
+            },
+            now,
+          );
+          const added = await runLearningsCli(
+            ["add", "--title=repo item", "--body=repo body"],
+            deps,
+          );
+          strictEqual(added.exitCode, 0, added.stderr);
+          const ledger = readLedger(store);
+          ok(ledger.ok);
+          const vote = ledger.records.find(
+            (r) => r.kind === "vote" && r.reader === "codex",
+          );
+          ok(vote?.kind === "vote");
+          strictEqual(vote.session, "t1");
+          strictEqual(readdirSync(storePaths(store).inbox).length, 0);
+          const log = execFileSync("git", [
+            "-C",
+            store,
+            "log",
+            "--format=%B",
+          ]).toString();
+          ok(log.includes(`vote ${id}`));
+          ok(log.includes("fact (t1): observed event"));
+          const retired = readLearnings(store, "retired");
+          ok(retired.ok);
+          strictEqual(
+            retired.value.entries.some((e) => e.id === id),
+            threshold,
+          );
+        }),
+    );
+  it("keeps inconsistent requests until human abandon, then imports them on the next write", () =>
+    withCli(async (store, deps) => {
+      for (const applyId of ["A-000000000001", "A-000000000002"] as const)
+        ok(
+          appendLedgerRecord(
+            store,
+            {
+              v: 1,
+              kind: "apply",
+              id: applyId,
+              target: id,
+              action: "retire",
+              by: "votes",
+              before: learning,
+              after: null,
+              from: "common",
+              to: "retired",
+              evidence: [],
+              at: now.toISOString(),
+            },
+            [],
+          ).ok,
+        );
+      writeInboxRequest(
+        store,
+        {
+          op: "vote",
+          repoKey: null,
+          target: id,
+          rev: revisionOf(learning),
+          fact: "observed event",
+          session: "t1",
+          reader: "codex",
+        },
+        now,
+      );
+      strictEqual(
+        (
+          await runLearningsCli(
+            ["add", "--title=first item", "--body=repo body"],
+            deps,
+          )
+        ).exitCode,
+        0,
+      );
+      strictEqual(readdirSync(storePaths(store).inbox).length, 1);
+      const abandoned = await runLearningsCli(["abandon"], {
+        ...deps,
+        isTty: true,
+        agentEnv: false,
+        confirm: async () => true,
+      });
+      strictEqual(abandoned.exitCode, 0, abandoned.stderr);
+      strictEqual(
+        (
+          await runLearningsCli(
+            ["add", "--title=second item", "--body=repo body"],
+            deps,
+          )
+        ).exitCode,
+        0,
+      );
+      strictEqual(readdirSync(storePaths(store).inbox).length, 0);
+      const ledger = readLedger(store);
+      ok(
+        ledger.ok &&
+          ledger.records.some((r) => r.kind === "vote" && r.session === "t1"),
+      );
+    }));
+});
 
 describe("inbox", () => {
   it("writes a request that drain applies and commits", () =>
