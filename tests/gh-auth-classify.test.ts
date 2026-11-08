@@ -37,9 +37,9 @@ const cases: Array<{
     expected: "write",
   },
   {
-    name: "explicit GET method is still classified as a write",
+    name: "explicit GET method is classified as a read",
     args: ["api", "repos/dwango/x", "-X", "GET"],
-    expected: "write",
+    expected: "read",
   },
   {
     name: "method override header is a write",
@@ -98,7 +98,7 @@ const cases: Array<{
   {
     name: "api explicit GET method long form",
     args: ["api", "repos/dwango/x", "--method", "GET"],
-    expected: "write",
+    expected: "read",
   },
   {
     name: "api attached DELETE short method",
@@ -178,4 +178,35 @@ test("T2 read/write cases", async (t) => {
       assert.equal(classify(row.args), row.expected);
     });
   }
+});
+
+test("explicit API methods and field safety", async (t) => {
+  const rows: Array<[string[], "read" | "write"]> = [
+    [["api", "--method", "GET", "user"], "read"],
+    [["api", "--method=GET", "user"], "read"],
+    [["api", "-XGET", "repos/a/b/issues", "-f", "state=open"], "read"],
+    [["api", "-X", "get", "user"], "read"],
+    [["api", "--method", "GET", "user", "--input", "f"], "write"],
+    [["api", "-X", "GET", "-X", "POST", "user"], "write"],
+    [["api", "--method", "POST", "user"], "write"],
+    [["api", "user", "-f", "a=b"], "write"],
+    [["api", "-X", "GET", "graphql", "-f", "query=mutation{x}"], "write"],
+    [["api", "-X", "GET", "graphql", "-f", "query={viewer{login}}"], "write"],
+    [["api", "-X", "GET", "user", "-F", "k=@f"], "write"],
+    [["api", "-X", "GET", "user", "--field=k=@f"], "write"],
+    [["api", "-X", "GET", "user", "-f", "k=@f"], "read"],
+    [["api", "-X", "GET", "graphql", "-F", "query=@file"], "write"],
+    [
+      ["api", "-X", "GET", "user", "-H", "X-HTTP-Method-Override: POST"],
+      "write",
+    ],
+    [
+      ["api", "-X", "GET", "user", "-H", "Accept: application/vnd.github+json"],
+      "read",
+    ],
+    [["api", "-X", "GET", "-X", "GET", "user"], "read"],
+    [["api", "user", "--method"], "write"],
+  ];
+  for (const [args, expected] of rows)
+    await t.test(args.join(" "), () => assert.equal(classify(args), expected));
 });

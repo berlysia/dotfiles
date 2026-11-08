@@ -86,6 +86,7 @@ export type OwnerResult =
       // The cwd remote is the user's own repository on github.com. Used only
       // to pick the App token for no-target reads (spec K11).
       remoteIsSelf: boolean;
+      companyInvolved?: boolean;
     };
 
 type Target = { host: string; owner: string };
@@ -240,7 +241,14 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   const undetermined = (
     cause: "no-target" | "split" | "unreadable",
     reason: string,
-  ): OwnerResult => ({ kind: "undetermined", cause, reason, remoteIsSelf });
+    companyInvolved?: boolean,
+  ): OwnerResult => ({
+    kind: "undetermined",
+    cause,
+    reason,
+    remoteIsSelf,
+    ...(companyInvolved === undefined ? {} : { companyInvolved }),
+  });
 
   // Hosts first, from every place gh reads one.
   const hosts: string[] = [];
@@ -303,13 +311,20 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   }
 
   const owners = [...new Set(explicit.map((t) => t.owner))];
+  const companyInvolved = [...owners, ...(remote ? [remote.owner] : [])].some(
+    (owner) => input.companyOrgs.includes(owner),
+  );
   if (owners.length > 1) {
-    return undetermined("split", "several owners");
+    return undetermined("split", "several owners", companyInvolved);
   }
   let owner: string | null = owners[0] ?? null;
   if (owner !== null) {
     if (remote && remote.owner !== owner) {
-      return undetermined("split", "explicit target and remote differ");
+      return undetermined(
+        "split",
+        "explicit target and remote differ",
+        companyInvolved,
+      );
     }
   } else if (repoScoped && remote) {
     owner = remote.owner;

@@ -351,10 +351,8 @@ export function openGh(
   }
   return {
     async checkDestination(): Promise<GhResult<void>> {
-      // Not `gh api user`: a call that names no repository makes gh-auth pick
-      // the token from the cwd's remote, so outside the owner's repositories
-      // it asks the org agent. ADMIN on a personal repository is held only by
-      // its owner, so it stands in for checking the signed-in login.
+      // ADMIN on a personal repository is held only by its owner, so it stands
+      // in for checking the signed-in login.
       const repo = await call([
         "repo",
         "view",
