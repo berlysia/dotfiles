@@ -19,6 +19,8 @@ read-before: ["Bash(git commit)"]
 - Conventional Commit format: `<type>(<scope>): <description>`
 - Types: feat, fix, refactor, test, docs, chore, perf, style, build, ci
 - Present tense imperative, lowercase, no trailing period
+- Apply the `pr-description` skill's 「タイトル」 criteria to the description.
+- Follow the `pr-description` skill's 「リンクの書き方」 for links.
 - Commit body follows [Contextual Commits](https://github.com/berserkdisruptors/contextual-commits) — use action lines (`intent`, `decision`, `rejected`, `constraint`, `learned`) to capture reasoning the diff cannot show
 - Use `/commit` for complex multi-type changes
 - PR titles and descriptions: follow the `pr-description` skill
