@@ -72,6 +72,7 @@ python3 ../yomiyasu/scripts/yomiyasu_check.py run --source <原文のコピー>.
 
 - `--source` は照合する原文。重ねるときは、最初の原文のコピー（`../ja-fact-preservation/SKILL.md` の「重ねて使うときの原文」で作ったもの）のパスを渡す。コピーを使えば、原文のファイルを最終稿で上書きしたときに、原文と最終稿が同じファイルになって止まることがない。
 - 新規作成のときは `--source` を渡さず、`--material <資料>` を渡す。`--material` は何個でも足せる。
+- `--material` を受け付けるのは `yomiyasu_check.py run` であり、japanese-check の `check` では使えない。
 - `--final` は最終稿のファイル。ファイルを作らない対話では `--stdin` を使い、標準入力に原文、最終稿、資料を区切りの行つきで渡す。
 - `--stance` は、文書の主たる立場（勧め、決まり、説明）。決めきれないときは省く。
 - `--doc-type` と `--reader` は、入口が種類と読み手の段階を決めたときだけ足す。
