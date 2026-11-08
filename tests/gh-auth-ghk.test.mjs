@@ -629,17 +629,14 @@ describe(
         );
         ctx.onCleanup(() => process.kill(-holder.pid, "SIGKILL"));
         await new Promise((resolve) => holder.stdout.once("data", resolve));
-        const began = Date.now();
         const result = await runGhk(ctx, ["lock", "mine"], {
           tty: false,
           extraEnv: { GH_AUTH_LOCK_WAIT_SECONDS: "0.2" },
         });
         assert.equal(result.status, 9, result.out);
-        assert.ok(
-          Date.now() - began < 1000,
-          "lock waited more than the single injected wait",
-        );
         assert.deepEqual(ctx.log(), []);
+        // One flock call with the injected wait proves a single wait; a
+        // wall-clock bound failed under a loaded full run (spawn alone > 1 s).
         assert.deepEqual(
           fs
             .readFileSync(path.join(ctx.state, "flock-log"), "utf8")

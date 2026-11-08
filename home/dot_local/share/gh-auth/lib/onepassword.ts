@@ -91,7 +91,15 @@ export class OnePassword {
   }
 
   private run(args: string[], input?: string): OpResult<string> {
-    const r = spawnSync(this.command, args, {
+    // op reads a piped template only when its stdin is a FIFO. spawnSync hands
+    // the child a socket (Node) or a memfd (Bun), which op ignores: `item edit`
+    // then saves the item unchanged and `item create` asks for --category. A
+    // shell pipe gives op a real FIFO and keeps the values off disk and argv.
+    const [file, argv] =
+      input === undefined
+        ? [this.command, args]
+        : ["sh", ["-c", 'cat | "$0" "$@"', this.command, ...args]];
+    const r = spawnSync(file, argv, {
       input,
       encoding: "utf8",
       env: { ...process.env, ...this.sessionEnv },
