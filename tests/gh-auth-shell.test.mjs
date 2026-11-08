@@ -17,6 +17,7 @@ const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
 const hasScript = spawnSync("sh", ["-c", "command -v script"]).status === 0;
 
 const FAKE_GHTKN = `#!/bin/sh
+if [ -n "\${FAKE_GHTKN_STALL:-}" ]; then exec sleep 5; fi
 case "$FAKE_GHTKN" in
   unlocked) echo '{"agent":{"running":true,"locked":false}}' ;;
   locked) echo '{"agent":{"running":true,"locked":true}}' ;;
@@ -34,7 +35,7 @@ afterEach(() => {
   for (const fn of cleanups.splice(0).reverse()) fn();
 });
 
-function setup({ prompt = true } = {}) {
+function setup({ prompt = true, pat = "token" } = {}) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-shell-")),
   );
@@ -70,13 +71,41 @@ function setup({ prompt = true } = {}) {
     FAKE_LOG: log,
   };
   const socketPath = path.join(run, "gh-auth/agent.sock");
+  fs.mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
+  if (pat !== "stopped") {
+    const sockets = new Set();
+    const server = net
+      .createServer((socket) => {
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
+        socket.on("error", () => {});
+        let buffer = "";
+        socket.on("data", (chunk) => {
+          buffer += chunk.toString();
+          if (!buffer.includes("\n")) return;
+          assert.deepEqual(JSON.parse(buffer.split("\n")[0]), {
+            op: "get",
+            kind: "pat",
+          });
+          if (pat === "no-answer") return;
+          socket.end(
+            `${JSON.stringify(pat === "token" ? { ok: true, token: "PAT-MUST-NOT-BE-PRINTED", expiresAt: "2099-01-01T00:00:00Z" } : { closed: true })}\n`,
+          );
+        });
+      })
+      .listen(path.join(run, "gh-auth/pat.sock"));
+    cleanups.push(() => {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    });
+  }
   const calls = () => fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
   return { env, socketPath, calls, stderr: path.join(root, "stderr") };
 }
 
 async function startAgent(ctx, load) {
   const child = spawn(bunPath, ["run", path.join(shareSrc, "agent.ts")], {
-    env: ctx.env,
+    env: { ...ctx.env, GH_AUTH_AGENT_KIND: "org" },
     stdio: "ignore",
   });
   cleanups.push(() => child.kill("SIGKILL"));
@@ -100,7 +129,7 @@ async function startAgent(ctx, load) {
   await new Promise((resolve) => {
     const s = net.createConnection(ctx.socketPath, () =>
       s.write(
-        `${JSON.stringify({ op: "load", org: { token: "t1", expiresAt: future }, default: { token: "t2", expiresAt: future } })}\n`,
+        `${JSON.stringify({ op: "load", kind: "org", token: "t1", expiresAt: future })}\n`,
       ),
     );
     s.on("data", () => s.end());
@@ -174,7 +203,7 @@ test("an AI shell reports nothing", opts, async () => {
   assert.deepEqual(ctx.calls(), []);
 });
 
-test("both agents open: no output, quickly", opts, async () => {
+test("all three agents open: no output, quickly", opts, async () => {
   const ctx = setup();
   await startAgent(ctx, true);
   const r = await source(ctx);
@@ -196,7 +225,7 @@ test(
     assert.equal(r.out, "");
     assert.equal(
       r.stderr,
-      "gh-auth: mine=locked org=closed (unlock: ghk unlock)\n",
+      "gh-auth: mine=locked org=closed (unlock: ghk unlock mine; ghk unlock org)\n",
     );
     assert.deepEqual(ctx.calls(), []);
   },
@@ -208,7 +237,7 @@ test("a stopped org agent gets a one-line start hint", opts, async () => {
   assert.equal(r.out, "");
   assert.equal(
     r.stderr,
-    "gh-auth: org=stopped (systemctl --user start gh-org-agent.service) (unlock: ghk unlock)\n",
+    "gh-auth: org=stopped (systemctl --user start gh-org-agent.service) (unlock: ghk unlock org)\n",
   );
   assert.deepEqual(ctx.calls(), []);
 });
@@ -219,18 +248,18 @@ test("both stopped agents get start hints on one line", opts, async () => {
   assert.equal(r.out, "");
   assert.equal(
     r.stderr,
-    "gh-auth: mine=stopped (systemctl --user start ghtkn-agent.service) org=stopped (systemctl --user start gh-org-agent.service) (unlock: ghk unlock)\n",
+    "gh-auth: mine=stopped (systemctl --user start ghtkn-agent.service) org=stopped (systemctl --user start gh-org-agent.service) (unlock: ghk unlock mine; ghk unlock org)\n",
   );
   assert.deepEqual(ctx.calls(), []);
 });
 
-test("a silent org agent is passed over after 0.5 s", opts, async () => {
+test("a silent org agent gets guidance after 0.5 s", opts, async () => {
   const ctx = setup();
   await startSilentAgent(ctx);
   const r = await source(ctx);
   assert.equal(r.status, 0);
   assert.doesNotMatch(r.out, /gh-auth:/);
-  assert.equal(r.stderr, "");
+  assert.equal(r.stderr, "gh-auth: org=no-answer (unlock: ghk unlock org)\n");
   assert.ok(r.ms < 1000, `took ${r.ms} ms`);
 });
 
@@ -240,6 +269,66 @@ test("locked mine is reported when org does not answer", opts, async () => {
   const r = await source(ctx, { ghtkn: "locked" });
   assert.equal(r.status, 0);
   assert.equal(r.out, "");
-  assert.equal(r.stderr, "gh-auth: mine=locked (unlock: ghk unlock)\n");
+  assert.equal(
+    r.stderr,
+    "gh-auth: mine=locked org=no-answer (unlock: ghk unlock mine; ghk unlock org)\n",
+  );
   assert.deepEqual(ctx.calls(), []);
+});
+
+for (const [pat, orgOpen, unlock] of [
+  ["closed", false, "ghk unlock mine; ghk unlock org"],
+  ["closed", true, "ghk unlock mine"],
+  ["token", false, "ghk unlock org"],
+  ["stopped", true, "ghk unlock mine"],
+  ["no-answer", true, "ghk unlock mine"],
+]) {
+  test(
+    `per-agent guidance: pat=${pat}, org=${orgOpen ? "token" : "closed"}`,
+    opts,
+    async () => {
+      const ctx = setup({ pat });
+      await startAgent(ctx, orgOpen);
+      const result = await source(ctx);
+      assert.equal(result.status, 0);
+      assert.match(result.stderr, new RegExp(`\\(unlock: ${unlock}\\)`));
+      if (pat !== "token")
+        assert.match(result.stderr, new RegExp(`pat=${pat}`));
+      if (pat === "stopped")
+        assert.match(
+          result.stderr,
+          /pat=stopped \(systemctl --user start gh-pat-agent.service\)/,
+        );
+      assert.deepEqual(ctx.calls(), []);
+    },
+  );
+}
+
+test("shell-status includes pat=closed in its single line", opts, async () => {
+  const ctx = setup({ pat: "closed" });
+  await startAgent(ctx, false);
+  const result = await new Promise((resolve) => {
+    const child = spawn(
+      bunPath,
+      ["run", path.join(shareSrc, "shell-status.ts")],
+      { env: { ...ctx.env, FAKE_GHTKN: "unlocked" } },
+    );
+    let out = "";
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+    });
+    child.on("close", (status) => resolve({ status, out }));
+  });
+  assert.deepEqual(result, {
+    status: 0,
+    out: "ghtkn=unlocked org=closed pat=closed\n",
+  });
+});
+
+test("all three timeouts run in parallel", opts, async () => {
+  const ctx = setup({ pat: "no-answer" });
+  await startSilentAgent(ctx);
+  const result = await source(ctx, { extraEnv: { FAKE_GHTKN_STALL: "1" } });
+  assert.match(result.stderr, /org=no-answer pat=no-answer/);
+  assert.ok(result.ms < 950, `two 500 ms probes took ${result.ms} ms`);
 });

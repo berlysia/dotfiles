@@ -1,4 +1,4 @@
-// The org agent (agent.ts) run as a process on a unix socket in a temp
+// The org and PAT agents (agent.ts) run as a process on a unix socket in a temp
 // XDG_RUNTIME_DIR. Module state in agent.ts is global (one accepted load per
 // process), so each test starts its own agent instead of importing
 // handleRequest.
@@ -37,15 +37,17 @@ function agentEnv(ctx: Ctx): Record<string, string> {
   return {
     PATH: `${path.dirname(bunPath)}:/usr/bin:/bin`,
     XDG_RUNTIME_DIR: ctx.run,
+    GH_AUTH_AGENT_KIND: "org",
   };
 }
 
 async function startAgent(
   ctx: Ctx,
   t: { after: (fn: () => void) => void },
+  kind = "org",
 ): Promise<ChildProcess> {
   const child = spawn(bunPath, ["run", agentTs], {
-    env: agentEnv(ctx),
+    env: { ...agentEnv(ctx), GH_AUTH_AGENT_KIND: kind },
     stdio: ["ignore", "ignore", "pipe"],
   });
   t.after(() => child.kill("SIGKILL"));
@@ -107,86 +109,96 @@ async function ask(sock: string, request: unknown): Promise<unknown> {
   return JSON.parse(r.data);
 }
 
-const load = (sock: string, org: unknown, def: unknown) =>
-  ask(sock, { op: "load", org, default: def });
+const load = (sock: string, token: object, kind = "org") =>
+  ask(sock, { op: "load", kind, ...token });
 
-test("get on an empty agent answers closed for both kinds", async (t) => {
+test("get on an empty agent answers closed only for its kind", async (t) => {
   const ctx = setup(t);
-  await startAgent(ctx, t);
-  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "org" }), {
+  ctx.sock = path.join(ctx.dir, "pat.sock");
+  await startAgent(ctx, t, "pat");
+  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "pat" }), {
     closed: true,
   });
-  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "default" }), {
+  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "org" }), {
+    error: "bad_kind",
+  });
+  assert.deepEqual(await ask(ctx.sock, { op: "load", kind: "org", ...ORG }), {
+    error: "bad_kind",
+  });
+  assert.deepEqual(
+    await ask(ctx.sock, { op: "load", org: ORG, default: PAT }),
+    { error: "bad_kind" },
+  );
+  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "pat" }), {
     closed: true,
   });
 });
 
-test("load hands over both tokens; get default returns the PAT", async (t) => {
-  const ctx = setup(t);
-  await startAgent(ctx, t);
-  assert.deepEqual(await load(ctx.sock, ORG, PAT), { ok: true });
-  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "default" }), {
-    ok: true,
-    ...PAT,
+test("two agents in one runtime dir hold separate tokens and accept one load", async (t) => {
+  const org = setup(t);
+  const pat = { ...org, sock: path.join(org.dir, "pat.sock") };
+  await startAgent(org, t);
+  await startAgent(pat, t, "pat");
+  assert.notEqual(fs.statSync(org.sock).ino, fs.statSync(pat.sock).ino);
+  assert.deepEqual(await load(org.sock, ORG), { ok: true });
+  assert.deepEqual(await load(pat.sock, PAT, "pat"), { ok: true });
+  assert.deepEqual(await load(pat.sock, ORG, "pat"), {
+    error: "already_loaded",
   });
-  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "org" }), {
+  assert.deepEqual(await ask(org.sock, { op: "get", kind: "org" }), {
     ok: true,
     ...ORG,
   });
+  assert.deepEqual(await ask(pat.sock, { op: "get", kind: "pat" }), {
+    ok: true,
+    ...PAT,
+  });
+  assert.deepEqual(await load(pat.sock, ORG, "org"), { error: "bad_kind" });
 });
 
 test("a token past its expiry is answered as closed", async (t) => {
   const ctx = setup(t);
   await startAgent(ctx, t);
-  const past = "2000-01-01T00:00:00.000Z";
-  assert.deepEqual(await load(ctx.sock, { ...ORG, expiresAt: past }, PAT), {
-    ok: true,
-  });
+  assert.deepEqual(
+    await load(ctx.sock, { ...ORG, expiresAt: "2000-01-01T00:00:00.000Z" }),
+    { ok: true },
+  );
   assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "org" }), {
     closed: true,
   });
-  assert.equal(
-    ((await ask(ctx.sock, { op: "get", kind: "default" })) as { ok: boolean })
-      .ok,
-    true,
-  );
 });
 
-test("a second load is refused and the first values stay", async (t) => {
-  const ctx = setup(t);
-  await startAgent(ctx, t);
-  assert.deepEqual(await load(ctx.sock, ORG, PAT), { ok: true });
-  const other = { token: "gho_other_value_ccc", expiresAt: FUTURE };
-  const second = (await load(ctx.sock, other, other)) as { error?: string };
-  assert.equal(typeof second.error, "string");
-  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "org" }), {
-    ok: true,
-    ...ORG,
+for (const kind of [undefined, "default"]) {
+  test(`startup rejects kind=${kind} before creating a socket`, (t) => {
+    const ctx = setup(t);
+    const r = spawnSync(bunPath, ["run", agentTs], {
+      env: { ...agentEnv(ctx), GH_AUTH_AGENT_KIND: kind },
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /GH_AUTH_AGENT_KIND/);
+    assert.equal(fs.existsSync(ctx.dir), false);
   });
-  assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "default" }), {
-    ok: true,
-    ...PAT,
-  });
-});
+}
 
 test("a malformed load is refused without using up the one load", async (t) => {
   const ctx = setup(t);
   await startAgent(ctx, t);
   const bad = [
-    [ORG, undefined],
-    [{ token: "", expiresAt: FUTURE }, PAT],
-    [{ token: 5, expiresAt: FUTURE }, PAT],
-    [{ token: "x", expiresAt: "not a date" }, PAT],
-    [null, PAT],
+    {},
+    { token: "", expiresAt: FUTURE },
+    { token: 5, expiresAt: FUTURE },
+    { token: "x", expiresAt: "not a date" },
+    { token: "x" },
   ];
-  for (const [org, def] of bad) {
-    const reply = (await load(ctx.sock, org, def)) as { error?: string };
-    assert.equal(typeof reply.error, "string", JSON.stringify([org, def]));
+  for (const token of bad) {
+    assert.deepEqual(await load(ctx.sock, token), { error: "bad_load" });
   }
   assert.deepEqual(await ask(ctx.sock, { op: "get", kind: "org" }), {
     closed: true,
   });
-  assert.deepEqual(await load(ctx.sock, ORG, PAT), { ok: true });
+  assert.deepEqual(await load(ctx.sock, ORG), { ok: true });
 });
 
 test("extra fields in a load are not kept or served", async (t) => {
@@ -197,13 +209,13 @@ test("extra fields in a load are not kept or served", async (t) => {
   const ctx = setup(t);
   await startAgent(ctx, t);
   const canary = "ghr_fake_refresh_canary_zzz";
-  const reply = await load(
-    ctx.sock,
-    { ...ORG, refreshToken: canary, nested: { refresh_token: canary } },
-    { ...PAT, refreshToken: canary },
-  );
+  const reply = await load(ctx.sock, {
+    ...ORG,
+    refreshToken: canary,
+    nested: { refresh_token: canary },
+  });
   assert.deepEqual(reply, { ok: true });
-  for (const kind of ["org", "default"]) {
+  for (const kind of ["org"]) {
     const r = await raw(ctx.sock, `${JSON.stringify({ op: "get", kind })}\n`);
     assert.ok(!r.data.includes(canary));
     assert.deepEqual(Object.keys(JSON.parse(r.data)).sort(), [
@@ -235,7 +247,7 @@ test("bad requests get an error reply and the agent keeps serving", async (t) =>
     assert.ok(r.closedByPeer, label);
     assert.equal(typeof JSON.parse(r.data).error, "string", label);
   }
-  assert.deepEqual(await load(ctx.sock, ORG, PAT), { ok: true });
+  assert.deepEqual(await load(ctx.sock, ORG), { ok: true });
 });
 
 test("a request over 16 KiB is refused and the agent keeps serving", async (t) => {
@@ -247,7 +259,7 @@ test("a request over 16 KiB is refused and the agent keeps serving", async (t) =
   // The reply may be lost if the reset races it; when it arrives it is an
   // error, never a token.
   if (r.data !== "") assert.equal(JSON.parse(r.data).error, "too_large");
-  assert.deepEqual(await load(ctx.sock, ORG, PAT), { ok: true });
+  assert.deepEqual(await load(ctx.sock, ORG), { ok: true });
   // The same size with a newline inside the first 16 KiB is still served.
   const padded = `${JSON.stringify({ op: "get", kind: "org" })}\n${"b".repeat(100)}`;
   const ok = await raw(ctx.sock, padded);
@@ -272,7 +284,7 @@ test("idle clients (nothing sent, or a line that never ends) are dropped after a
       `dropped after ${r.elapsedMs} ms`,
     );
   }
-  assert.deepEqual(await load(ctx.sock, ORG, PAT), { ok: true });
+  assert.deepEqual(await load(ctx.sock, ORG), { ok: true });
 });
 
 test("the socket is mode 600 and its directory 700", async (t) => {

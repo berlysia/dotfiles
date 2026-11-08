@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -77,11 +78,21 @@ const state = process.env.FAKE_STATE;
 const args = process.argv.slice(2);
 if (args[0] === "--version") process.exit(0);
 fs.appendFileSync(path.join(state, "op-args.log"), JSON.stringify(args) + "\\n");
-if (args[0] === "whoami") process.exit(0);
+if (args[0] === "whoami") process.exit(process.env.FAKE_OP_REQUIRE_SIGNIN && !process.env.OP_SESSION_FAKE ? 1 : 0);
+if (args[0] === "signin") {
+  if (process.env.FAKE_OP_SIGNIN_FAIL) process.exit(1);
+  process.stdout.write('export OP_SESSION_FAKE="test-session"\\n');
+  process.exit(0);
+}
 if (args[0] === "item" && args[1] === "get") {
   if (process.env.FAKE_OP_FAIL) {
     process.stderr.write("[ERROR] " + (process.env.FAKE_OP_STDERR ?? "fake failure") + "\\n");
     process.exit(1);
+  }
+  if (args[2] === "pat-item") {
+    if (process.env.FAKE_OP_REQUIRE_SIGNIN && !process.env.OP_SESSION_FAKE) process.exit(3);
+    process.stdout.write(fs.readFileSync(path.join(state, "pat-item.json"), "utf8"));
+    process.exit(0);
   }
   const value = fs.readFileSync(path.join(state, "op-item-value"), "utf8");
   process.stdout.write(JSON.stringify({ id: args[2], fields: [{ id: "password", value }] }));
@@ -95,6 +106,10 @@ shift  # --user
 case "$1" in
   restart)
     echo "restart $2" >> "$s/log"
+    if [ "$2" = gh-pat-agent.service ]; then
+      echo '{}' > "$s/pat-token"
+      exit 0
+    fi
     echo locked > "$s/agent"
     rm -f "$s/info-requested"
     [ -f "$s/cap-after-restart" ] && cp "$s/cap-after-restart" "$s/cap"
@@ -141,9 +156,21 @@ function setup({
   fs.mkdirSync(path.join(home, ".local/share"), { recursive: true });
   fs.symlinkSync(shareSrc, path.join(home, ".local/share/gh-auth"));
   fs.mkdirSync(path.join(root, "config/gh-auth"), { recursive: true });
-  fs.copyFileSync(
-    path.join(repo, "home/dot_config/gh-auth/config.json"),
+  const config = JSON.parse(
+    fs.readFileSync(
+      path.join(repo, "home/dot_config/gh-auth/config.json"),
+      "utf8",
+    ),
+  );
+  config.onePassword = {
+    vault: "",
+    orgOauthItem: "",
+    defaultPatItem: "",
+    ghtknPassphraseItem: "",
+  };
+  fs.writeFileSync(
     path.join(root, "config/gh-auth/config.json"),
+    JSON.stringify(config),
   );
   for (const dir of [bin, state, run]) fs.mkdirSync(dir, { mode: 0o700 });
   fs.writeFileSync(path.join(bin, "ghtkn"), FAKE_GHTKN, { mode: 0o755 });
@@ -338,6 +365,9 @@ async function flow(init, body) {
     key = true,
     opExe = false,
     value = PASSPHRASE,
+    pat = false,
+    patOpen = false,
+    patExpired = false,
     ...rest
   } = init;
   const ctx = setup(rest);
@@ -345,6 +375,7 @@ async function flow(init, body) {
   const configFile = path.join(ctx.root, "config/gh-auth/config.json");
   const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   config.onePassword = { ...config.onePassword, vault };
+  if (pat) config.onePassword.defaultPatItem = "pat-item";
   if (omitItemKey) delete config.onePassword.ghtknPassphraseItem;
   else config.onePassword.ghtknPassphraseItem = item;
   fs.writeFileSync(configFile, JSON.stringify(config));
@@ -367,6 +398,64 @@ async function flow(init, body) {
       : [];
   };
   ctx.itemGets = () => ctx.opCalls().filter((a) => a[0] === "item");
+  let patServer;
+  const patSockets = new Set();
+  ctx.patRequests = [];
+  if (pat) {
+    const held = {
+      token: "ghp_test_only_mine_pat",
+      expiresAt: patExpired ? "2000-01-01T00:00:00Z" : "2099-01-01T00:00:00Z",
+    };
+    fs.writeFileSync(
+      path.join(ctx.state, "pat-item.json"),
+      JSON.stringify({
+        fields: [
+          { id: "credential", value: held.token },
+          { id: "expires_at", value: held.expiresAt },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(ctx.state, "pat-token"),
+      JSON.stringify(patOpen ? held : {}),
+    );
+    const socketDir = path.join(ctx.env.XDG_RUNTIME_DIR, "gh-auth");
+    fs.mkdirSync(socketDir, { recursive: true });
+    patServer = net.createServer((socket) => {
+      patSockets.add(socket);
+      socket.on("close", () => patSockets.delete(socket));
+      socket.on("error", () => {});
+      let buffer = "";
+      socket.on("data", (chunk) => {
+        buffer += chunk.toString();
+        if (!buffer.includes("\n")) return;
+        const request = JSON.parse(buffer.split("\n")[0]);
+        ctx.patRequests.push(request);
+        assert.equal(request.kind, "pat");
+        if (request.op === "load") {
+          fs.writeFileSync(
+            path.join(ctx.state, "pat-token"),
+            JSON.stringify({
+              token: request.token,
+              expiresAt: request.expiresAt,
+            }),
+          );
+          socket.end('{"ok":true}\n');
+        } else {
+          const token = JSON.parse(
+            fs.readFileSync(path.join(ctx.state, "pat-token"), "utf8"),
+          );
+          socket.end(
+            `${JSON.stringify(token.token ? { ok: true, ...token } : { closed: true })}\n`,
+          );
+        }
+      });
+    });
+    await new Promise((resolve, reject) => {
+      patServer.once("error", reject);
+      patServer.listen(path.join(socketDir, "pat.sock"), resolve);
+    });
+  }
   ctx.received = () => {
     const file = path.join(ctx.state, "received");
     return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
@@ -374,6 +463,10 @@ async function flow(init, body) {
   try {
     await body(ctx);
   } finally {
+    if (patServer) {
+      for (const socket of patSockets) socket.destroy();
+      await new Promise((resolve) => patServer.close(resolve));
+    }
     spawnSync("pkill", ["-9", "-f", ctx.root]);
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
@@ -416,6 +509,140 @@ function assertNoPassphrase(ctx, out) {
 }
 
 const READ_FROM_OP = /type the passphrase/;
+
+describe(
+  "PAT loading on every successful mine exit",
+  { concurrency: true },
+  () => {
+    const rows = [
+      { name: "already unlocked", init: { agent: "unlocked" } },
+      {
+        name: "1Password passphrase",
+        env: { FAKE_UNLOCK_MODE: "accept" },
+        items: ["item-pp", "pat-item"],
+      },
+      { name: "manual", args: ["--manual"] },
+      { name: "passphrase item unset", init: { item: "" } },
+      { name: "first unlock without a key", init: { key: false } },
+      {
+        name: "pty cannot start and falls back",
+        env: { FAKE_UNLOCK_MODE: "early-once" },
+        items: ["item-pp", "pat-item"],
+      },
+      {
+        name: "untypable passphrase falls back",
+        init: { value: "line one\nline two" },
+        items: ["item-pp", "pat-item"],
+      },
+    ];
+    for (const row of rows)
+      test(row.name, opts, () =>
+        flow({ pat: true, ...row.init }, async (ctx) => {
+          const result = await runAsync(ctx, {
+            args: row.args,
+            extraEnv: { FAKE_OP_REQUIRE_SIGNIN: "1", ...row.env },
+          });
+          assert.equal(result.status, 0, result.out);
+          assert.equal(
+            ctx.opCalls().filter((args) => args[0] === "signin").length,
+            1,
+          );
+          assert.deepEqual(
+            ctx.itemGets().map((args) => args[2]),
+            row.items ?? ["pat-item"],
+          );
+          assert.equal(
+            ctx.patRequests.filter((request) => request.op === "load").length,
+            1,
+          );
+          assert.equal(
+            ctx.log().filter((line) => line === "restart gh-pat-agent.service")
+              .length,
+            1,
+          );
+          assertNoPassphrase(ctx, result.out);
+        }),
+      );
+
+    test("an open PAT requires neither op nor a restart", opts, () =>
+      flow({ pat: true, patOpen: true, agent: "unlocked" }, async (ctx) => {
+        const result = await runAsync(ctx);
+        assert.equal(result.status, 0, result.out);
+        assert.deepEqual(ctx.opCalls(), []);
+        assert.deepEqual(ctx.log(), []);
+        assert.deepEqual(ctx.patRequests, [{ op: "get", kind: "pat" }]);
+      }),
+    );
+
+    for (const agent of ["unlocked", "locked"])
+      test(`failed sign-in is not retried (${agent})`, opts, () =>
+        flow({ pat: true, agent }, async (ctx) => {
+          const result = await runAsync(ctx, {
+            extraEnv: { FAKE_OP_REQUIRE_SIGNIN: "1", FAKE_OP_SIGNIN_FAIL: "1" },
+          });
+          assert.equal(result.status, 0, result.out);
+          assert.equal(
+            ctx.opCalls().filter((args) => args[0] === "signin").length,
+            1,
+          );
+          assert.match(
+            result.out,
+            /ghk unlock mine: the pat agent was not loaded \(1Password could not be opened\);/,
+          );
+          assert.equal(
+            ctx.patRequests.some((request) => request.op === "load"),
+            false,
+          );
+          assert.equal(
+            ctx.log().includes("restart gh-pat-agent.service"),
+            false,
+          );
+        }),
+      );
+
+    test("ghtkn exit 6 never queries or loads the PAT", opts, () =>
+      flow({ pat: true }, async (ctx) => {
+        const result = await runAsync(ctx, {
+          args: ["--manual"],
+          extraEnv: { FAKE_UNLOCK_EXIT: "6" },
+        });
+        assert.equal(result.status, 6, result.out);
+        assert.deepEqual(ctx.patRequests, []);
+        assert.deepEqual(ctx.opCalls(), []);
+      }),
+    );
+
+    test(
+      "an expired PAT preserves ghtkn success and prints one diagnostic",
+      opts,
+      () =>
+        flow(
+          { pat: true, patExpired: true, agent: "unlocked" },
+          async (ctx) => {
+            const result = await runAsync(ctx, {
+              extraEnv: { FAKE_OP_REQUIRE_SIGNIN: "1", TZ: "UTC" },
+            });
+            assert.equal(result.status, 0, result.out);
+            assert.match(
+              result.out,
+              /the pat agent was not loaded \(the PAT expired at 2000-01-01 00:00 UTC\); create a new public_repo PAT/,
+            );
+            assert.equal(
+              result.out
+                .split(/\r?\n/)
+                .filter((line) => line.includes("the pat agent was not loaded"))
+                .length,
+              1,
+            );
+            assert.equal(
+              ctx.patRequests.some((request) => request.op === "load"),
+              false,
+            );
+          },
+        ),
+    );
+  },
+);
 
 describe("ghk unlock mine with a 1Password item", { concurrency: true }, () => {
   test("types the 1Password value through a terminal and exits 0", opts, () =>
