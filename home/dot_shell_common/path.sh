@@ -1,6 +1,11 @@
 #!/bin/sh
 # Common PATH configuration for all shells
 
+if [ -n "${WSL_DISTRO_NAME:-}" ] && [ -d /usr/lib/wsl/lib ]; then
+  # shellcheck disable=SC2123 # PATH is intentionally extended
+  case ":$PATH:" in *:/usr/lib/wsl/lib:*) :;; *) PATH="${PATH:+$PATH:}/usr/lib/wsl/lib";; esac
+fi
+
 # Define paths to add (as an array for easier maintenance)
 # shellcheck disable=SC2154 # PNPM_HOME is exported in env.sh
 _common_paths=(
