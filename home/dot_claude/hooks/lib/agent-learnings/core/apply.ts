@@ -2,6 +2,7 @@ import type { LearningEntry, LearningsFile } from "./learnings-file.ts";
 import { readLearnings, writeLearnings } from "./store.ts";
 import {
   appendLedgerRecord,
+  appendLedgerRecords,
   readLedger,
   revisionOf,
   type EntrySnapshot,
@@ -11,6 +12,8 @@ import {
   blockedHeadings,
   evaluateAcceptance,
   reachedThresholds,
+  pendingApplies,
+  ledgerStatus,
 } from "./voting.ts";
 import { normalizeHeading } from "./entry-text.ts";
 import { MAX_ENTRIES } from "./ops.ts";
@@ -82,6 +85,12 @@ type Snapshot = {
   undoes?: `A-${string}`;
 };
 
+export type ApplySnapshot = Snapshot;
+
+export type PreviewChangeResult =
+  | { ok: true; snapshot: ApplySnapshot; message?: string }
+  | { ok: false; reason: ApplyReason };
+
 const cloneEntry = (entry: LearningEntry): LearningEntry => ({
   ...entry,
   repos: [...entry.repos],
@@ -90,18 +99,6 @@ const cloneEntry = (entry: LearningEntry): LearningEntry => ({
 
 const sameText = (a: LearningEntry, b: LearningEntry): boolean =>
   a.title === b.title && a.body === b.body;
-
-const pendingApplies = (records: readonly LedgerRecord[]) => {
-  const terminal = new Set(
-    records
-      .filter((record) => record.kind === "done" || record.kind === "abandon")
-      .map((record) => record.apply),
-  );
-  return records.filter(
-    (record): record is Extract<LedgerRecord, { kind: "apply" }> =>
-      record.kind === "apply" && !terminal.has(record.id),
-  );
-};
 
 function loadState(store: string): State | null {
   const ledger = readLedger(store);
@@ -533,6 +530,29 @@ export function applyChange(input: {
   return { ok: true, value: summaryFromApply(apply, built.message) };
 }
 
+export function previewChange(input: {
+  store: string;
+  target: `L-${string}`;
+  action: ApplyAction;
+  by: "votes" | "human";
+  today: string;
+  now: string;
+  evidence?: Array<{ session: string; fact: string }>;
+  proposal?: `P-${string}`;
+}): PreviewChangeResult {
+  const state = loadState(input.store);
+  if (!state) return { ok: false, reason: "read-failed" };
+  if (pendingApplies(state.ledger).length > 0)
+    return { ok: false, reason: "ledger-inconsistent" };
+  const built = buildSnapshot(state, input);
+  if (typeof built === "string") return { ok: false, reason: built };
+  return {
+    ok: true,
+    snapshot: built.snapshot,
+    ...(built.message ? { message: built.message } : {}),
+  };
+}
+
 export function submitVote(input: {
   store: string;
   record: Extract<LedgerRecord, { kind: "vote" | "propose" }>;
@@ -540,7 +560,7 @@ export function submitVote(input: {
 }): SubmitResult {
   const state = loadState(input.store);
   if (!state) return { ok: false, reason: "read-failed" };
-  if (pendingApplies(state.ledger).length >= 2)
+  if (ledgerStatus(state.ledger).inconsistent)
     return { ok: false, reason: "ledger-inconsistent" };
   const targetId = input.record.target;
   const learningsId = targetId.startsWith("P-")
@@ -585,6 +605,46 @@ function writeAbandon(
     reason,
     at: now,
   });
+}
+
+export type AbandonPendingResult =
+  | {
+      ok: true;
+      applies: Array<Extract<LedgerRecord, { kind: "apply" }>>;
+    }
+  | {
+      ok: false;
+      reason: "read-failed" | "not-inconsistent" | "changed" | string;
+    };
+
+export function abandonPendingApplies(input: {
+  store: string;
+  now: string;
+  expectedIds: readonly `A-${string}`[];
+}): AbandonPendingResult {
+  const state = loadState(input.store);
+  if (!state) return { ok: false, reason: "read-failed" };
+  const status = ledgerStatus(state.ledger);
+  if (!status.inconsistent) return { ok: false, reason: "not-inconsistent" };
+  const ids = status.pending.map((apply) => apply.id);
+  if (
+    ids.length !== input.expectedIds.length ||
+    ids.some((id, index) => id !== input.expectedIds[index])
+  )
+    return { ok: false, reason: "changed" };
+  const appended = appendLedgerRecords(
+    input.store,
+    status.pending.map((apply) => ({
+      v: 1 as const,
+      kind: "abandon" as const,
+      apply: apply.id,
+      reason: "manual",
+      at: input.now,
+    })),
+  );
+  return appended.ok
+    ? { ok: true, applies: status.pending }
+    : { ok: false, reason: appended.reason };
 }
 
 function recoverPending(
@@ -794,7 +854,7 @@ export function reconcileLedger(input: {
       ledgerInconsistent: false,
     };
   const pending = pendingApplies(state.ledger);
-  if (pending.length > 1) {
+  if (ledgerStatus(state.ledger).inconsistent) {
     return {
       ok: false,
       reason: "ledger-inconsistent",

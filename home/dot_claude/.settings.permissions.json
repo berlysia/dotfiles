@@ -64,6 +64,8 @@
     "Bash(agent-learnings show)",
     "Bash(agent-learnings add *)",
     "Bash(agent-learnings remove *)",
+    "Bash(agent-learnings vote *)",
+    "Bash(agent-learnings propose *)",
     "Bash(agent-learnings feedback *)",
     "Bash(agent-learnings status)",
     "Bash(agent-learnings path *)",

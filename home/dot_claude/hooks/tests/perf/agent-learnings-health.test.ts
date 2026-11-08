@@ -16,12 +16,14 @@
 // fresh process and that machine. Read that latency from
 // ~/.claude/logs/hook-timing.jsonl with the `hook-timing` command.
 import { ok } from "node:assert";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { after, before, describe, it } from "node:test";
 import { getLearningsHealthNotice } from "../../lib/agent-learnings/claude/health.ts";
+import { buildSessionLearningsContext } from "../../lib/agent-learnings/claude/session-context.ts";
 import { runGit } from "../../lib/run-git.ts";
 import {
   formatFeedbackLine,
@@ -32,7 +34,16 @@ import {
   LOG_HARD_MAX_BYTES,
   LOG_MAX_BYTES,
   storePaths,
+  writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
+import {
+  COMMON_KEY,
+  type LearningEntry,
+} from "../../lib/agent-learnings/core/learnings-file.ts";
+import {
+  ledgerPath,
+  revisionOf,
+} from "../../lib/agent-learnings/core/votes.ts";
 
 const RUNS = 20;
 const P95_LIMIT_MS = 250;
@@ -133,6 +144,91 @@ describe("getLearningsHealthNotice latency", () => {
     ok(
       ratio <= TAIL_RATIO_LIMIT,
       `p50 ${capped.toFixed(1)}ms / ${base.toFixed(1)}ms = ${ratio.toFixed(2)} > ${TAIL_RATIO_LIMIT}`,
+    );
+  });
+});
+
+describe("SessionStart learning and health latency with a large vote ledger", () => {
+  it("keeps p95 within 250 ms for a near-4 MB ledger", async () => {
+    const home = join(root, "session-home");
+    const repo = join(root, "session-repo");
+    const store = join(home, ".local/share/agent-learnings");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", [
+      "-C",
+      repo,
+      "remote",
+      "add",
+      "origin",
+      "https://github.com/a/b.git",
+    ]);
+    ok(initStore(store, runGit).ok);
+    const entry: LearningEntry = {
+      id: "L-000000000001",
+      title: "large ledger item",
+      body: "body",
+      seen: 1,
+      repos: ["github.com/a/b"],
+      updated: "2026-10-01",
+      extra: [],
+    };
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: COMMON_KEY,
+        readOnly: false,
+        entries: [entry],
+      }).ok,
+    );
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: "github.com/a/b",
+        readOnly: false,
+        entries: [],
+      }).ok,
+    );
+    const at = NOW.toISOString();
+    const rev = revisionOf(entry);
+    const vote = (session: string) =>
+      `${JSON.stringify({
+        v: 1,
+        kind: "vote",
+        target: entry.id,
+        rev,
+        fact: "observed usage",
+        session,
+        reader: "claude",
+        repoKey: null,
+        at,
+      })}\n`;
+    const prefix = `${vote("s1")}${vote("s2")}`;
+    const filler = vote("s3");
+    const count = Math.floor(
+      (LOG_HARD_MAX_BYTES - Buffer.byteLength(prefix) - 256) /
+        Buffer.byteLength(filler),
+    );
+    writeFileSync(ledgerPath(store), `${prefix}${filler.repeat(count)}`);
+    const samples: number[] = [];
+    for (let i = 0; i < RUNS; i++) {
+      const start = performance.now();
+      await buildSessionLearningsContext({
+        cwd: repo,
+        home,
+        runGit,
+        now: NOW,
+      });
+      getLearningsHealthNotice({ store, now: NOW, runGit });
+      samples.push(performance.now() - start);
+    }
+    const sorted = [...samples].sort((a, b) => a - b);
+    const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1] ?? Infinity;
+    console.error(
+      `SessionStart learning + health [near-4 MB ledger]: p95=${p95.toFixed(1)}ms (n=${samples.length})`,
+    );
+    ok(
+      p95 <= P95_LIMIT_MS,
+      `SessionStart learning + health p95 ${p95.toFixed(1)}ms > ${P95_LIMIT_MS}ms`,
     );
   });
 });

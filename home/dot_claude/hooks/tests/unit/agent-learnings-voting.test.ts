@@ -1,15 +1,34 @@
 import { deepStrictEqual, strictEqual } from "node:assert";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { LearningEntry } from "../../lib/agent-learnings/core/learnings-file.ts";
 import {
   blockedHeadings,
   evaluateAcceptance,
   reachedThresholds,
+  openVotes,
+  recentApplies,
+  ledgerStatus,
+  skippedThresholdCount,
 } from "../../lib/agent-learnings/core/voting.ts";
 import {
   revisionOf,
+  LEDGER_MAX_BYTES,
+  ledgerPath,
+  ledgerSize,
+  appendLedgerRecord,
+  readLedger,
   type LedgerRecord,
 } from "../../lib/agent-learnings/core/votes.ts";
+import { LOG_HARD_MAX_BYTES } from "../../lib/agent-learnings/core/store.ts";
 
 const NOW = "2026-11-08T00:00:00.000Z";
 const A = "L-000000000001" as const;
@@ -20,6 +39,7 @@ const P3 = "P-000000000003" as const;
 const H1 = "A-000000000001" as const;
 const H2 = "A-000000000002" as const;
 const H3 = "A-000000000003" as const;
+const H4 = "A-000000000004" as const;
 const entry = (
   id: typeof A | typeof B,
   title = id,
@@ -78,6 +98,7 @@ const apply = (
   before = entry(target, "X"),
   after: LearningEntry | null = entry(target, "Y"),
   undoes?: typeof H1,
+  at = NOW,
 ): LedgerRecord => ({
   v: 1,
   kind: "apply",
@@ -91,7 +112,223 @@ const apply = (
   from: "common",
   to: "common",
   evidence: [],
-  at: NOW,
+  at,
+});
+
+describe("ledger summaries", () => {
+  it("only lists current, unexpired proposals", () => {
+    const records = [
+      propose(P1, "a", revA, "2026-10-24T00:00:00.000Z"),
+      propose(P2, "b", "old"),
+      propose(P3, "c"),
+      vote(P3, "d"),
+    ];
+    const summary = openVotes({ records, common, now: NOW });
+    deepStrictEqual(
+      summary.proposals.map((p) => p.id),
+      [P3],
+    );
+    strictEqual(summary.counts.has(P1), false);
+    strictEqual(summary.counts.has(P2), false);
+    strictEqual(summary.counts.get(P3), 2);
+  });
+  it("does not list proposals closed by an apply", () => {
+    const summary = openVotes({
+      records: [
+        propose(P1, "a"),
+        apply(H1),
+        { v: 1, kind: "done", apply: H1, at: NOW },
+      ],
+      common,
+      now: NOW,
+    });
+    deepStrictEqual(summary.proposals, []);
+  });
+  it("counts open retirement votes and proposal votes", () => {
+    const summary = openVotes({
+      records: [propose(P1, "a"), vote(P1, "b"), vote(A, "c")],
+      common,
+      now: NOW,
+    });
+    deepStrictEqual(
+      summary.proposals.map((p) => [p.id, p.votes]),
+      [[P1, 2]],
+    );
+    strictEqual(summary.counts.get(A), 1);
+    strictEqual(summary.counts.get(P1), 2);
+  });
+  it("reports completion, abandonment and restore", () => {
+    const records: LedgerRecord[] = [
+      apply(
+        H1,
+        A,
+        "retire",
+        entry(A),
+        null,
+        undefined,
+        "2026-11-05T00:00:00.000Z",
+      ),
+      { v: 1, kind: "done", apply: H1, at: NOW },
+      apply(
+        H2,
+        A,
+        "replace",
+        entry(A),
+        entry(A),
+        undefined,
+        "2026-11-03T00:00:00.000Z",
+      ),
+      { v: 1, kind: "abandon", apply: H2, reason: "failure", at: NOW },
+      apply(
+        H3,
+        A,
+        "retire",
+        entry(A),
+        null,
+        undefined,
+        "2026-11-02T00:00:00.000Z",
+      ),
+      { v: 1, kind: "done", apply: H3, at: NOW },
+      apply(H4, A, "restore", entry(A), entry(A), H3, NOW),
+      { v: 1, kind: "done", apply: H4, at: NOW },
+    ];
+    const recent = recentApplies(records, NOW, 7);
+    strictEqual(recent.length, 3);
+    deepStrictEqual(
+      recent.map(({ id, action, by, done, abandoned, restored }) => ({
+        id,
+        action,
+        by,
+        done,
+        abandoned,
+        restored,
+      })),
+      [
+        {
+          id: H1,
+          action: "retire",
+          by: "votes",
+          done: true,
+          abandoned: false,
+          restored: false,
+        },
+        {
+          id: H2,
+          action: "replace",
+          by: "votes",
+          done: false,
+          abandoned: true,
+          restored: false,
+        },
+        {
+          id: H3,
+          action: "retire",
+          by: "votes",
+          done: true,
+          abandoned: false,
+          restored: true,
+        },
+      ],
+    );
+  });
+  it("closes old votes after a manual abandon but not a reconcile abandon", () => {
+    const votes = [vote(A, "s1"), vote(A, "s2")];
+    const pending = apply(H1, A, "retire", entry(A), null);
+    const manual = openVotes({
+      records: [
+        ...votes,
+        pending,
+        { v: 1, kind: "abandon", apply: H1, reason: "manual", at: NOW },
+      ],
+      common: [entry(A)],
+      now: NOW,
+    });
+    const reconciled = openVotes({
+      records: [
+        ...votes,
+        pending,
+        { v: 1, kind: "abandon", apply: H1, reason: "target missing", at: NOW },
+      ],
+      common: [entry(A)],
+      now: NOW,
+    });
+
+    strictEqual(manual.counts.has(A), false);
+    strictEqual(reconciled.counts.get(A), 2);
+  });
+  it("reports unfinished applies in order and missing targets", () => {
+    deepStrictEqual(
+      ledgerStatus([apply(H1)]).pending.map((a) => a.id),
+      [H1],
+    );
+    strictEqual(ledgerStatus([apply(H1)]).inconsistent, false);
+    const status = ledgerStatus([apply(H1), apply(H2)]);
+    deepStrictEqual(
+      status.pending.map((a) => a.id),
+      [H1, H2],
+    );
+    strictEqual(status.inconsistent, true);
+    strictEqual(
+      ledgerStatus([
+        apply(H1),
+        { v: 1, kind: "done", apply: H1, at: NOW },
+        apply(H2),
+      ]).inconsistent,
+      false,
+    );
+    strictEqual(
+      skippedThresholdCount({
+        records: [vote(A, "a"), vote(A, "b")],
+        common: [],
+        now: NOW,
+      }),
+      1,
+    );
+  });
+  it("exports the byte limit and reads ledger size without following symlinks", () => {
+    const store = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-learnings-voting-")),
+    );
+    try {
+      strictEqual(LEDGER_MAX_BYTES, LOG_HARD_MAX_BYTES);
+      strictEqual(ledgerSize(store), 0);
+      writeFileSync(ledgerPath(store), "12345");
+      strictEqual(ledgerSize(store), 5);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
+  });
+  it("reads appended, replaced and truncated ledger contents after a cached read", () => {
+    const store = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-learnings-ledger-cache-")),
+    );
+    mkdirSync(join(store, ".state"), { recursive: true });
+    try {
+      strictEqual(appendLedgerRecord(store, vote(A, "s1")).ok, true);
+      const first = readLedger(store);
+      strictEqual(first.ok && first.records.length, 1);
+
+      strictEqual(appendLedgerRecord(store, vote(A, "s2")).ok, true);
+      const appended = readLedger(store);
+      strictEqual(appended.ok && appended.records.length, 2);
+
+      writeFileSync(ledgerPath(store), `${JSON.stringify(vote(A, "s3"))}\n`);
+      const replaced = readLedger(store);
+      strictEqual(replaced.ok && replaced.records.length, 1);
+      strictEqual(
+        replaced.ok && replaced.records[0]?.kind === "vote"
+          ? replaced.records[0].session
+          : null,
+        "s3",
+      );
+
+      writeFileSync(ledgerPath(store), "");
+      const truncated = readLedger(store);
+      strictEqual(truncated.ok && truncated.records.length, 0);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
+  });
 });
 
 function check(

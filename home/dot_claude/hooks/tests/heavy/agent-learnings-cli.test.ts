@@ -226,10 +226,17 @@ describe("runLearningsCli", () => {
       ).stdout.trim();
       ok(/^L-[0-9a-f]{12}$/.test(commonId));
       ok((await runLearningsCli(["show"], deps)).stdout.includes("c: b"));
-      strictEqual(
-        (await runLearningsCli(["remove", commonId], outside)).exitCode,
-        0,
+      const removal = await runLearningsCli(["remove", commonId], outside);
+      strictEqual(removal.exitCode, 0);
+      const commonFile = parseLearningsFile(
+        readFileSync(join(store(outside), "common.md"), "utf8"),
       );
+      const retiredFile = parseLearningsFile(
+        readFileSync(join(store(outside), "retired.md"), "utf8"),
+      );
+      ok(commonFile.ok && retiredFile.ok);
+      ok(!commonFile.value.entries.some((entry) => entry.id === commonId));
+      ok(retiredFile.value.entries.some((entry) => entry.id === commonId));
     }));
   it("rejects human-only operations when an agent environment variable is present, even with a TTY", () =>
     withEnv(async (deps) => {
@@ -1380,6 +1387,60 @@ describe("runLearningsCli on and tag", () => {
       );
       ok(r.stdout.includes("RESULT:true"), `${r.stdout} ${r.stderr}`);
     }),
+  );
+  it(
+    "a real CLI retirement moves common into retired through /dev/tty",
+    {
+      skip:
+        spawnSync("script", ["--version"]).status === null
+          ? "script is not installed"
+          : false,
+    },
+    () =>
+      withEnv(async (deps) => {
+        strictEqual((await runLearningsCli(["init"], deps)).exitCode, 0);
+        const added = await runLearningsCli(
+          ["add", "--common", "--title=human rule", "--body=keep this"],
+          deps,
+        );
+        strictEqual(added.exitCode, 0);
+        const childEnv = {
+          PATH: process.env["PATH"] ?? "",
+          HOME: deps.home,
+        };
+
+        const result = spawnSync(
+          "script",
+          ["-qc", `bun ${CLI_PATH} retire ${added.stdout.trim()}`, "/dev/null"],
+          {
+            cwd: deps.cwd,
+            env: childEnv,
+            input: "y\n",
+            encoding: "utf8",
+            timeout: 20_000,
+          },
+        );
+
+        strictEqual(result.status, 0, `${result.stdout} ${result.stderr}`);
+        ok(result.stdout.includes("適用した: 引退"), result.stdout);
+        const common = parseLearningsFile(
+          readFileSync(join(store(deps), "common.md"), "utf8"),
+        );
+        const retired = parseLearningsFile(
+          readFileSync(join(store(deps), "retired.md"), "utf8"),
+        );
+        ok(common.ok && retired.ok);
+        ok(
+          !common.value.entries.some(
+            (entry) => entry.id === added.stdout.trim(),
+          ),
+        );
+        ok(
+          retired.value.entries.some(
+            (entry) => entry.id === added.stdout.trim(),
+          ),
+        );
+      }),
   );
 });
 

@@ -317,6 +317,8 @@ describe("countJobs and runs.log", () => {
         skipped: 0,
         rejected: 1,
         failed: 0,
+        promoteBlocked: 0,
+        votesDropped: 0,
       });
     });
   });

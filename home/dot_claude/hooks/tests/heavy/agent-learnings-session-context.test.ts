@@ -26,6 +26,15 @@ import {
   storePaths,
   writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
+import {
+  appendLedgerRecord,
+  readLedger,
+  type LedgerRecord,
+} from "../../lib/agent-learnings/core/votes.ts";
+import {
+  COMMON_KEY,
+  type LearningEntry,
+} from "../../lib/agent-learnings/core/learnings-file.ts";
 import { writeInboxRequest } from "../../lib/agent-learnings/core/inbox.ts";
 import {
   claimJob,
@@ -83,6 +92,127 @@ describe("buildSessionLearningsContext", () => {
         readFileSync(join(store, ".state/reads.log"), "utf8").includes(
           '"reader":"claude"',
         ),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  function setupPendingRetirement() {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-learnings-reconcile-start-")),
+    );
+    const repo = join(root, "repo");
+    const home = join(root, "home");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", [
+      "-C",
+      repo,
+      "remote",
+      "add",
+      "origin",
+      "https://github.com/foo/bar.git",
+    ]);
+    const store = defaultStoreDir(home);
+    ok(initStore(store, runGit).ok);
+    const entry: LearningEntry = {
+      id: "L-000000000001",
+      title: "pending item",
+      body: "body",
+      seen: 1,
+      repos: ["github.com/foo/bar"],
+      updated: "2026-10-01",
+      extra: [],
+    };
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: COMMON_KEY,
+        readOnly: false,
+        entries: [entry],
+      }).ok,
+    );
+    const apply: LedgerRecord = {
+      v: 1,
+      kind: "apply",
+      id: "A-000000000001",
+      target: entry.id,
+      action: "retire",
+      by: "votes",
+      before: entry,
+      after: null,
+      from: "common",
+      to: "retired",
+      evidence: [
+        { session: "s1", fact: "fact one" },
+        { session: "s2", fact: "fact two" },
+      ],
+      at: "2026-11-08T00:00:00.000Z",
+    };
+    ok(appendLedgerRecord(store, apply).ok);
+    return { root, repo, home, store, entry };
+  }
+
+  it("reconciles a pending apply under lock and commits it before rendering", async () => {
+    const { root, repo, home, store, entry } = setupPendingRetirement();
+    try {
+      const before = Number(
+        execFileSync(
+          "git",
+          ["--git-dir", join(store, ".git"), "rev-list", "--count", "HEAD"],
+          { encoding: "utf8" },
+        ).trim(),
+      );
+      const output = await buildSessionLearningsContext({
+        cwd: repo,
+        home,
+        runGit,
+        now: new Date("2026-11-08T00:00:00.000Z"),
+      });
+      ok(output === null || !output.includes(entry.title));
+      const ledger = readLedger(store);
+      ok(ledger.ok);
+      ok(ledger.records.some((record) => record.kind === "done"));
+      const after = Number(
+        execFileSync(
+          "git",
+          ["--git-dir", join(store, ".git"), "rev-list", "--count", "HEAD"],
+          { encoding: "utf8" },
+        ).trim(),
+      );
+      strictEqual(after, before + 1);
+      const message = execFileSync(
+        "git",
+        ["--git-dir", join(store, ".git"), "log", "-1", "--format=%B"],
+        { encoding: "utf8" },
+      );
+      ok(
+        message.includes("apply A-000000000001 retire L-000000000001 by votes"),
+      );
+      ok(message.includes("fact (s1): fact one"));
+      ok(message.includes("fact (s2): fact two"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the existing start output when the lock is unavailable", async () => {
+    const { root, repo, home, store, entry } = setupPendingRetirement();
+    const lock = join(storePaths(store).state, "lock");
+    try {
+      writeFileSync(lock, `${process.pid} ${Date.now()}`);
+      const output = await buildSessionLearningsContext({
+        cwd: repo,
+        home,
+        runGit,
+        now: new Date("2026-11-08T00:00:00.000Z"),
+      });
+      ok(output?.includes(entry.title));
+      const ledger = readLedger(store);
+      ok(ledger.ok);
+      strictEqual(
+        ledger.records.some((record) => record.kind === "done"),
+        false,
       );
     } finally {
       rmSync(root, { recursive: true, force: true });

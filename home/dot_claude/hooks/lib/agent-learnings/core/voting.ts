@@ -75,11 +75,17 @@ function analyze(input: {
   );
   const starts = new Map<string, number>();
   const applies: Analysis["applies"] = [];
+  const applyTargets = new Map<string, string>();
   for (let row = 0; row < input.records.length; row += 1) {
     const record = input.records[row];
-    if (record?.kind !== "apply") continue;
-    applies.push({ record, row });
-    if (!abandoned.has(record.id)) starts.set(record.target, row);
+    if (record?.kind === "apply") {
+      applies.push({ record, row });
+      applyTargets.set(record.id, record.target);
+      if (!abandoned.has(record.id)) starts.set(record.target, row);
+    } else if (record?.kind === "abandon" && record.reason === "manual") {
+      const target = applyTargets.get(record.apply);
+      if (target) starts.set(target, row);
+    }
   }
 
   const proposals = new Map<string, ProposalState>();
@@ -303,6 +309,105 @@ export function reachedThresholds(input: {
       earliestByTarget.set(candidate.target, candidate);
   }
   return [...earliestByTarget.values()].sort((a, b) => a.row - b.row);
+}
+
+export function pendingApplies(records: readonly LedgerRecord[]) {
+  const terminal = new Set(
+    records
+      .filter((r) => r.kind === "done" || r.kind === "abandon")
+      .map((r) => r.apply),
+  );
+  return records.filter(
+    (r): r is Extract<LedgerRecord, { kind: "apply" }> =>
+      r.kind === "apply" && !terminal.has(r.id),
+  );
+}
+
+export function ledgerStatus(records: readonly LedgerRecord[]) {
+  const pending = pendingApplies(records);
+  const latest = [...records].reverse().find((r) => r.kind === "apply");
+  return {
+    pending,
+    inconsistent:
+      pending.length > 1 ||
+      (pending.length === 1 &&
+        latest?.kind === "apply" &&
+        latest.id !== pending[0]?.id),
+  };
+}
+
+export function openVotes(input: {
+  records: readonly LedgerRecord[];
+  common: readonly LearningEntry[];
+  now: string;
+}) {
+  const analysis = analyze(input);
+  const proposals = [...analysis.proposals.values()].filter(
+    (p) =>
+      !p.expired &&
+      p.record.rev === p.currentRev &&
+      input.common.some((e) => e.id === p.record.target) &&
+      !proposalClosedByApply(p, analysis, input.records),
+  );
+  return {
+    proposals: proposals.map((p) => ({ ...p.record, votes: p.sessions.size })),
+    counts: new Map(
+      [...analysis.retiredVotes]
+        .map(([id, sessions]): [string, number] => [id, sessions.size])
+        .concat(
+          proposals.map(
+            (p) => [p.record.id, p.sessions.size] as [string, number],
+          ),
+        ),
+    ),
+  };
+}
+
+export function recentApplies(
+  records: readonly LedgerRecord[],
+  now: string,
+  days: number,
+) {
+  const done = new Set(
+    records.filter((r) => r.kind === "done").map((r) => r.apply),
+  );
+  const abandoned = new Set(
+    records.filter((r) => r.kind === "abandon").map((r) => r.apply),
+  );
+  const restored = new Set(
+    records
+      .filter(
+        (r) =>
+          r.kind === "apply" &&
+          r.action === "restore" &&
+          done.has(r.id) &&
+          !abandoned.has(r.id),
+      )
+      .map((r) => (r.kind === "apply" ? r.undoes : undefined)),
+  );
+  return records
+    .filter(
+      (r): r is Extract<LedgerRecord, { kind: "apply" }> =>
+        r.kind === "apply" &&
+        r.action !== "restore" &&
+        Date.parse(r.at) >= Date.parse(now) - days * 86400000 &&
+        Date.parse(r.at) <= Date.parse(now),
+    )
+    .map((r) => ({
+      ...r,
+      done: done.has(r.id),
+      abandoned: abandoned.has(r.id),
+      restored: restored.has(r.id),
+    }));
+}
+
+export function skippedThresholdCount(input: {
+  records: readonly LedgerRecord[];
+  common: readonly LearningEntry[];
+  now: string;
+}) {
+  const ids = new Set(input.common.map((e) => e.id));
+  return reachedThresholds(input).filter((r) => !ids.has(r.target)).length;
 }
 
 export function blockedHeadings(input: {

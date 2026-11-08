@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -6,12 +7,17 @@ import { drainInbox } from "../core/inbox.ts";
 import type { RunGit } from "../../run-git.ts";
 import { COMMON_KEY, type LearningsFile } from "../core/learnings-file.ts";
 import { countJobs, enqueueJob } from "../core/queue.ts";
+import { reconcileLedger, type AppliedChange } from "../core/apply.ts";
+import { withStoreLock } from "../core/lock.ts";
+import { ledgerStatus, openVotes, reachedThresholds } from "../core/voting.ts";
+import { readLedger } from "../core/votes.ts";
 import { feedbackHint, renderLearningsDetailed } from "../core/render.ts";
 import { resolveRepoKey } from "../../repo-key.ts";
 import { filterByTrigger, type Trigger } from "../core/triggers.ts";
 import {
   appendReadLog,
   commonFilePath,
+  commitStore,
   defaultStoreDir,
   ensureStateDirs,
   readLearnings,
@@ -23,6 +29,64 @@ import { buildWorkerEnv } from "./worker-env.ts";
 import { isWorkerSession } from "./worker-guard.ts";
 
 const SESSION: Trigger = { kind: "session" };
+
+function applyCommitLines(applied: readonly AppliedChange[]): string[] {
+  return applied.flatMap((change) => [
+    `apply ${change.id} ${change.action} ${change.target} by ${change.by}`,
+    ...change.evidence.map((item) => `  fact (${item.session}): ${item.fact}`),
+  ]);
+}
+
+export function reconcileAtSessionStart(
+  store: string,
+  now: Date,
+  runGit: RunGit,
+  withLock: typeof withStoreLock = withStoreLock,
+): Promise<void> {
+  const ledger = readLedger(store);
+  const common = readLearnings(store, COMMON_KEY);
+  const retired = readLearnings(store, "retired");
+  if (!ledger.ok || !common.ok || !retired.ok) return Promise.resolve();
+  const status = ledgerStatus(ledger.records);
+  if (status.inconsistent) return Promise.resolve();
+  const pending = status.pending.length === 1;
+  const commonIds = new Set(common.value.entries.map((entry) => entry.id));
+  const reached = reachedThresholds({
+    records: ledger.records,
+    common: common.value.entries,
+    now: now.toISOString(),
+  }).some((target) => commonIds.has(target.target));
+  if (!pending && !reached) return Promise.resolve();
+
+  return withLock(storePaths(store).state, { waitMs: 0 }, () => {
+    const result = reconcileLedger({
+      store,
+      today: now.toISOString().slice(0, 10),
+      now: now.toISOString(),
+      newApplyId: () => `A-${randomBytes(6).toString("hex")}`,
+    });
+    const changed =
+      result.applied.length > 0 ||
+      result.abandonedCount > 0 ||
+      (!result.ok && result.reason === "write-failed");
+    if (!changed) return;
+    const lines = applyCommitLines(result.applied);
+    const message =
+      lines.length === 0
+        ? "learnings: reconcile votes"
+        : `learnings: reconcile votes\n\n${lines.join("\n")}`;
+    const committed = commitStore(store, message, runGit);
+    if (!committed.ok)
+      console.error(
+        "[agent-learnings] 台帳の照合結果を commit できなかった。対処: agent-learnings status",
+      );
+  }).then((locked) => {
+    if (!locked.ok && locked.reason === "unwritable")
+      console.error(
+        "[agent-learnings] 台帳の照合用 lock を取れなかった。対処: agent-learnings status",
+      );
+  });
+}
 
 // SessionStart で Claude の文脈へ渡す学び。store が無い・repo の外なら null。
 // Codex が inbox に置いた依頼はここで取り込む（lock が取れなければ飛ばす）。
@@ -49,6 +113,14 @@ export async function buildSessionLearningsContext(input: {
     ),
   });
 
+  try {
+    await reconcileAtSessionStart(store, input.now, input.runGit);
+  } catch (error) {
+    console.error(
+      `[agent-learnings] SessionStart の台帳照合に失敗した: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
   // 開始時は `on` が無い学びと `session` の学びだけ（show --on=session と同じ関数）。
   // 外れた分は場面だけを持つ学び（無効な `on` は絞りに残る）で、件数だけを知らせる
   const sessionOnly = (file: LearningsFile | null) => {
@@ -61,6 +133,21 @@ export async function buildSessionLearningsContext(input: {
   };
   const repoRead = readLearnings(store, repoKey);
   const commonRead = readLearnings(store, COMMON_KEY);
+  const commonProposalCounts = new Map<string, number>();
+  if (commonRead.ok) {
+    const ledger = readLedger(store);
+    if (ledger.ok) {
+      for (const proposal of openVotes({
+        records: ledger.records,
+        common: commonRead.value.entries,
+        now: input.now.toISOString(),
+      }).proposals)
+        commonProposalCounts.set(
+          proposal.target,
+          (commonProposalCounts.get(proposal.target) ?? 0) + 1,
+        );
+    }
+  }
   const repo = sessionOnly(repoRead.ok ? repoRead.value : null);
   const common = sessionOnly(commonRead.ok ? commonRead.value : null);
   const rendered = renderLearningsDetailed({
@@ -69,6 +156,7 @@ export async function buildSessionLearningsContext(input: {
     sceneOnlyCount: repo.dropped + common.dropped,
     repoPath: repoFilePath(store, repoKey),
     commonPath: commonFilePath(store),
+    ...(commonProposalCounts.size > 0 ? { commonProposalCounts } : {}),
     hint: feedbackHint("session"),
   });
   if (rendered === null) return null;

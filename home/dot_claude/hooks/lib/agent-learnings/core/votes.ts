@@ -82,6 +82,7 @@ type JsonValue =
   | { [key: string]: JsonValue };
 
 const LEDGER_NAME = "votes.jsonl";
+export const LEDGER_MAX_BYTES = LOG_HARD_MAX_BYTES;
 const LEARNING_ID = /^L-[0-9a-f]{12}$/;
 const PROPOSAL_ID = /^P-[0-9a-f]{12}$/;
 const APPLY_ID = /^A-[0-9a-f]{12}$/;
@@ -89,6 +90,35 @@ const REVISION = /^[0-9a-f]{16}$/;
 const MAX_SESSION_LENGTH = 200;
 
 export const ledgerPath = (store: string): string => join(store, LEDGER_NAME);
+
+type LedgerCache = {
+  path: string;
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  result: Extract<LedgerReadResult, { ok: true }>;
+};
+
+let lastLedgerCache: LedgerCache | null = null;
+
+export function ledgerSize(store: string): number | null {
+  try {
+    const fd = openSync(
+      ledgerPath(store),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const stat = fstatSync(fd);
+      return stat.isFile() ? stat.size : null;
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? 0 : null;
+  }
+}
 
 export function revisionOf(
   entry: Pick<LearningEntry, "title" | "body">,
@@ -370,10 +400,11 @@ function normalizeText(record: LedgerRecord): LedgerRecord {
 }
 
 export function readLedger(store: string): LedgerReadResult {
+  const path = ledgerPath(store);
   let fd: number;
   try {
     fd = openSync(
-      ledgerPath(store),
+      path,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
   } catch (error) {
@@ -383,9 +414,27 @@ export function readLedger(store: string): LedgerReadResult {
     return { ok: false, reason: `cannot read ledger: ${code ?? "unknown"}` };
   }
   let text: string;
+  let signature: Omit<LedgerCache, "path" | "result">;
   try {
-    if (!fstatSync(fd).isFile())
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile())
       return { ok: false, reason: "ledger is not a regular file" };
+    signature = {
+      dev: stat.dev,
+      ino: stat.ino,
+      size: stat.size,
+      mtimeNs: stat.mtimeNs,
+      ctimeNs: stat.ctimeNs,
+    };
+    if (
+      lastLedgerCache?.path === path &&
+      lastLedgerCache.dev === signature.dev &&
+      lastLedgerCache.ino === signature.ino &&
+      lastLedgerCache.size === signature.size &&
+      lastLedgerCache.mtimeNs === signature.mtimeNs &&
+      lastLedgerCache.ctimeNs === signature.ctimeNs
+    )
+      return lastLedgerCache.result;
     text = readFileSync(fd, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -413,7 +462,9 @@ export function readLedger(store: string): LedgerReadResult {
     }
     records.push(value);
   }
-  return { ok: true, records, malformedCount };
+  const result = { ok: true as const, records, malformedCount };
+  lastLedgerCache = { path, ...signature, result };
+  return result;
 }
 
 export function appendLedgerRecord(
@@ -460,6 +511,68 @@ export function appendLedgerRecord(
     }
     const data = Buffer.from(
       `${prefix}${JSON.stringify(normalized)}\n`,
+      "utf8",
+    );
+    if (writeSync(fd, data) !== data.length)
+      return { ok: false, reason: "short ledger write" };
+    return { ok: true };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { ok: false, reason: `cannot write ledger: ${code ?? "unknown"}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function appendLedgerRecords(
+  store: string,
+  records: readonly LedgerRecord[],
+  targetRepos: readonly string[] = [],
+): LedgerWriteResult {
+  const normalized = records.map(normalizeText);
+  for (const record of normalized) {
+    const validation = validateLedgerRecord(record, targetRepos);
+    if (!validation.ok) return validation;
+  }
+  if (normalized.length === 0) return { ok: true };
+
+  let fd: number;
+  try {
+    fd = openSync(
+      ledgerPath(store),
+      constants.O_RDWR |
+        constants.O_APPEND |
+        constants.O_CREAT |
+        constants.O_NOFOLLOW |
+        constants.O_NONBLOCK,
+      0o600,
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP") return { ok: false, reason: "symlinked ledger" };
+    return { ok: false, reason: `cannot write ledger: ${code ?? "unknown"}` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile())
+      return { ok: false, reason: "ledger is not a regular file" };
+    if (
+      stat.size >= LOG_HARD_MAX_BYTES &&
+      normalized.some(
+        (record) => record.kind === "propose" || record.kind === "vote",
+      )
+    )
+      return { ok: false, reason: "ledger-full" };
+
+    let prefix = "";
+    if (stat.size > 0) {
+      const lastByte = Buffer.alloc(1);
+      if (readSync(fd, lastByte, 0, 1, stat.size - 1) !== 1)
+        return { ok: false, reason: "cannot read ledger end" };
+      if (lastByte[0] !== 10) prefix = "\n";
+    }
+    const data = Buffer.from(
+      `${prefix}${normalized.map((record) => JSON.stringify(record)).join("\n")}\n`,
       "utf8",
     );
     if (writeSync(fd, data) !== data.length)

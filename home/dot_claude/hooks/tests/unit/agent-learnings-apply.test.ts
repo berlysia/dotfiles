@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
+  abandonPendingApplies,
   applyChange as applyChangeImpl,
+  previewChange,
   reconcileLedger,
   submitVote,
 } from "../../lib/agent-learnings/core/apply.ts";
@@ -205,6 +207,90 @@ const applyChange = (
 ) => applyChangeImpl({ ...input, now: NOW });
 
 describe("agent-learnings apply and reconciliation", () => {
+  it("previews a human change without writing the ledger or learning files", () => {
+    withStore((store) => {
+      const original = entry(A);
+      writeFiles(store, [original]);
+      const commonBefore = readFileSync(join(store, "common.md"), "utf8");
+      const retiredBefore = readFileSync(join(store, "retired.md"), "utf8");
+
+      const preview = previewChange({
+        store,
+        target: A,
+        action: "retire",
+        by: "human",
+        today: TODAY,
+        now: NOW,
+      });
+
+      ok(preview.ok);
+      strictEqual(preview.snapshot.before?.title, original.title);
+      strictEqual(preview.snapshot.before?.body, original.body);
+      strictEqual(readFileSync(join(store, "common.md"), "utf8"), commonBefore);
+      strictEqual(
+        readFileSync(join(store, "retired.md"), "utf8"),
+        retiredBefore,
+      );
+      const ledger = readLedger(store);
+      ok(ledger.ok);
+      strictEqual(ledger.records.length, 0);
+    });
+  });
+
+  it("abandons every pending apply together without changing learning files", () => {
+    withStore((store) => {
+      writeFiles(store, [entry(A), entry(B)]);
+      append(store, applyRecord({ id: H1 }));
+      append(store, applyRecord({ id: H2, target: B }));
+      const commonBefore = readFileSync(join(store, "common.md"), "utf8");
+      const retiredBefore = readFileSync(join(store, "retired.md"), "utf8");
+
+      const abandoned = abandonPendingApplies({
+        store,
+        now: LATER,
+        expectedIds: [H1, H2],
+      });
+
+      ok(abandoned.ok);
+      deepStrictEqual(
+        abandoned.applies.map((apply) => apply.id),
+        [H1, H2],
+      );
+      strictEqual(readFileSync(join(store, "common.md"), "utf8"), commonBefore);
+      strictEqual(
+        readFileSync(join(store, "retired.md"), "utf8"),
+        retiredBefore,
+      );
+      const ledger = readLedger(store);
+      ok(ledger.ok);
+      deepStrictEqual(
+        ledger.records
+          .filter((record) => record.kind === "abandon")
+          .map((record) => [record.apply, record.reason, record.at]),
+        [
+          [H1, "manual", LATER],
+          [H2, "manual", LATER],
+        ],
+      );
+    });
+  });
+
+  it("refuses to manually abandon one pending apply", () => {
+    withStore((store) => {
+      append(store, applyRecord({ id: H1 }));
+      const before = readFileSync(ledgerPath(store), "utf8");
+
+      const result = abandonPendingApplies({
+        store,
+        now: LATER,
+        expectedIds: [H1],
+      });
+
+      deepStrictEqual(result, { ok: false, reason: "not-inconsistent" });
+      strictEqual(readFileSync(ledgerPath(store), "utf8"), before);
+    });
+  });
+
   it("retires an entry after two sessions vote", () => {
     withStore((store) => {
       const original = entry(A);
