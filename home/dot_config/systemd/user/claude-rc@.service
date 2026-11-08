@@ -6,7 +6,10 @@ StartLimitBurst=5
 
 [Service]
 Type=exec
-Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+# The gh-auth wrapper goes first so a session's gh gets the token picked for its
+# target instead of the real gh behind the mise shim. Where gh-auth is not
+# deployed the directory is missing and the lookup moves on.
+Environment=PATH=%h/.local/share/gh-auth/bin:%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.local/bin/claude-rc-launch %i
 Restart=always
 RestartSec=15
