@@ -643,6 +643,7 @@ describe("buildTestamentRequest (K6)", () => {
       assert.ok(out.includes("/wf/testament.md"), kind);
       assert.ok(out.includes("Write ツール"), kind);
       assert.ok(out.includes("指示を転記しない"), kind);
+      assert.ok(out.includes("そのパスを遺言に書く"), kind);
       assert.ok(out.includes("5,000 字以内"), kind);
     }
   });
