@@ -133,6 +133,8 @@ export function normalizeCurrent(
       add(id, row.usedPercent, reset(row.resetsAt), DURATIONS[id], row.limited);
     }
   } else if (provider === "antigravity") {
+    if (typeof data.stale === "string")
+      return unavailable(now, "credential_stale");
     if (!Array.isArray(data.groups)) throw new Error("invalid_data");
     for (const group of data.groups) {
       if (!isRecord(group) || !Array.isArray(group.buckets))

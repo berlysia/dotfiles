@@ -311,7 +311,7 @@ test("payload filters models, sanitizes API text and sends the fixed request sha
   );
 });
 
-test("expiry at one hour ago or within the 60-second margin fails without requests", async (t) => {
+test("expiry at one hour ago or within the 60-second margin is stale without requests", async (t) => {
   const box = sandbox(t);
   const stub = await startStub(t, (record, response) =>
     defaultReply(record, response),
@@ -320,14 +320,12 @@ test("expiry at one hour ago or within the 60-second margin fails without reques
   for (const milliseconds of [-3_600_000, 30_000]) {
     const expiry = new Date(now + milliseconds).toISOString();
     box.saveCredential(expiry);
-    await assert.rejects(fetchUsage(box, stub, { now: () => now }), (error) => {
-      assert.equal(
-        error.message,
-        `Antigravity credential expired at ${expiry}; run agy to refresh`,
-      );
-      assert.equal(errorCode(error), "authentication");
-      return true;
-    });
+    const data = await fetchUsage(box, stub, { now: () => now });
+    assert.equal(
+      data.stale,
+      `Antigravity credential expired at ${expiry}; run agy to refresh`,
+    );
+    assert.equal(data.groups, undefined);
   }
   assert.equal(stub.requests.length, 0);
 });
@@ -390,14 +388,11 @@ test("quota 401 writes a private hash marker and blocks the same token until it 
   assert.equal(statSync(dirname(box.markerFile)).mode & 0o777, 0o700);
 
   const requestCount = stub.requests.length;
-  await assert.rejects(fetchUsage(box, stub), (error) => {
-    assert.equal(
-      error.message,
-      `Antigravity credential rejected earlier (marker: ${box.markerFile}); run agy to sign in again`,
-    );
-    assert.equal(errorCode(error), "authentication");
-    return true;
-  });
+  const blocked = await fetchUsage(box, stub);
+  assert.equal(
+    blocked.stale,
+    `Antigravity credential rejected earlier (marker: ${box.markerFile}); run agy to sign in again`,
+  );
   assert.equal(stub.requests.length, requestCount);
 
   box.saveCredential(expiryAfter(3_600_000), "changed-access-secret");
@@ -832,7 +827,7 @@ test("--help lists antigravity, and a missing --auth-file fails without API acce
   assert.equal(result.stdout, "");
 });
 
-test("human failures append the latest observations from only the last seven days", (t) => {
+test("stale human lines append the latest observations from only the last seven days", (t) => {
   const box = sandbox(t);
   const now = Date.now();
   const sampledAtFiveHour = now - 5_000;
@@ -861,8 +856,8 @@ test("human failures append the latest observations from only the last seven day
   ]);
   box.saveCredential(expiryAfter(-3_600_000));
   const result = runMain(box, ["antigravity"]);
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /failed: Antigravity credential expired/);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /stale: Antigravity credential expired/);
   assert.match(
     result.stdout,
     new RegExp(
@@ -873,8 +868,8 @@ test("human failures append the latest observations from only the last seven day
   const emptyBox = sandbox(t);
   emptyBox.saveCredential(expiryAfter(-3_600_000));
   const noObservations = runMain(emptyBox, ["antigravity"]);
-  assert.equal(noObservations.status, 1);
-  assert.match(noObservations.stdout, /failed: Antigravity credential expired/);
+  assert.equal(noObservations.status, 0);
+  assert.match(noObservations.stdout, /stale: Antigravity credential expired/);
   assert.doesNotMatch(noObservations.stdout, /; last /);
 
   const oldBox = sandbox(t);
@@ -892,11 +887,11 @@ test("human failures append the latest observations from only the last seven day
   ]);
   oldBox.saveCredential(expiryAfter(-3_600_000));
   const tooOld = runMain(oldBox, ["antigravity"]);
-  assert.equal(tooOld.status, 1);
+  assert.equal(tooOld.status, 0);
   assert.doesNotMatch(tooOld.stdout, /; last /);
 });
 
-test("--auth-file, --json and DB errors keep failed lines free of history", (t) => {
+test("--auth-file, --json and DB errors keep stale lines free of history", (t) => {
   const box = sandbox(t);
   const now = Date.now();
   insertObservations(box, [
@@ -912,15 +907,21 @@ test("--auth-file, --json and DB errors keep failed lines free of history", (t) 
   ]);
   box.saveCredential(expiryAfter(-3_600_000));
   const authFile = runMain(box, ["antigravity", "--auth-file", box.authFile]);
-  assert.equal(authFile.status, 1);
-  assert.match(authFile.stdout, /failed: Antigravity credential expired/);
+  assert.equal(authFile.status, 0);
+  assert.match(authFile.stdout, /stale: Antigravity credential expired/);
   assert.doesNotMatch(authFile.stdout, /; last /);
 
   const json = runMain(box, ["antigravity", "--json"]);
-  assert.equal(json.status, 1);
-  assert.equal(json.stdout, "");
-  assert.match(json.stderr, /credential expired/);
-  assert.doesNotMatch(json.stderr, /; last /);
+  assert.equal(json.status, 0, json.stderr);
+  assert.match(JSON.parse(json.stdout).stale, /credential expired/);
+  assert.doesNotMatch(json.stdout, /; last /);
+
+  const summary = runMain(box, ["antigravity", "--summary"]);
+  assert.equal(summary.status, 0, summary.stderr);
+  const entry = JSON.parse(summary.stdout).providers.antigravity;
+  assert.equal(entry.ok, true);
+  assert.equal(entry.fiveHour, null);
+  assert.equal(entry.weekly, null);
 
   const invalidDatabasePath = join(box.root, "database-is-a-directory");
   mkdirSync(invalidDatabasePath);
@@ -930,13 +931,13 @@ test("--auth-file, --json and DB errors keep failed lines free of history", (t) 
   assert.equal(dbError.status, 1);
   assert.match(
     dbError.stdout,
-    /Antigravity.*failed: Antigravity credential expired/,
+    /Antigravity.*stale: Antigravity credential expired/,
   );
   assert.match(dbError.stdout, /Claude.*failed:/);
   assert.doesNotMatch(dbError.stdout, /; last /);
 });
 
-test("a matching rejection marker shows the last history in the failed CLI line", (t) => {
+test("a matching rejection marker shows the last history in the stale CLI line", (t) => {
   const box = sandbox(t);
   const now = Date.now();
   const token = "rejected-access-secret";
@@ -968,7 +969,7 @@ test("a matching rejection marker shows the last history in the failed CLI line"
     { mode: 0o600 },
   );
   const result = runMain(box, ["antigravity"]);
-  assert.equal(result.status, 1);
+  assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /rejected earlier/);
   assert.match(result.stdout, /last .*: 5h 12% .*week 30%/);
   assert.ok(result.stdout.includes(box.markerFile));

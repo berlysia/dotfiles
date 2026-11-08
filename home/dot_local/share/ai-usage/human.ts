@@ -23,6 +23,8 @@ export type HumanRow =
       ok: true;
       data: Record<string, unknown>;
       summary: ProviderSummary;
+      /** Appended verbatim, e.g. the last stored values of a stale provider. */
+      note?: string;
     }
   | { provider: string; ok: false; error: string };
 
@@ -58,6 +60,8 @@ function describeRow(row: HumanRow): string {
   const { summary } = row;
   if (row.provider === "antigravity") {
     const data = isRecord(row.data) ? row.data : {};
+    if (typeof data.stale === "string")
+      return `stale: ${data.stale}${row.note ?? ""}`;
     const formatQuota = (label: string, window: UsageWindow) =>
       formatWindow(label, {
         ...window,

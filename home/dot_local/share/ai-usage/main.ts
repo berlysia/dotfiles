@@ -316,7 +316,9 @@ async function main(): Promise<void> {
         !opts.summary &&
         !opts.json &&
         results.some(
-          (result) => result.provider === "antigravity" && !result.ok,
+          (result) =>
+            result.provider === "antigravity" &&
+            (!result.ok || typeof result.data.stale === "string"),
         )
       ) {
         const now = Date.now();
@@ -353,17 +355,19 @@ async function main(): Promise<void> {
   if (!opts.summary && !opts.json) {
     process.stdout.write(
       formatHuman(
-        results.map((result) =>
-          result.ok
+        results.map((result) => {
+          const note = lastUsage.get(result.provider);
+          return result.ok
             ? {
                 ...result,
                 summary: SUMMARIZERS[result.provider](result.data),
+                ...(note === undefined ? {} : { note }),
               }
             : {
                 ...result,
-                error: `${result.error}${lastUsage.get(result.provider) ?? ""}`,
-              },
-        ),
+                error: `${result.error}${note ?? ""}`,
+              };
+        }),
       ),
     );
     if (results.some((result) => !result.ok)) process.exitCode = 1;

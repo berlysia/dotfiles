@@ -312,14 +312,21 @@ export async function fetchAntigravityUsage(
   const path = authPath(opts);
   const auth = readCredential(path);
   const nowMs = now();
+  // An expired or already-rejected token is the normal state while agy sits
+  // idle, not a failure: report it as stale so callers' exit codes stay 0.
+  const stale = (reason: string) => ({
+    fetchedAt: new Date(nowMs).toISOString(),
+    authSource: path,
+    stale: reason,
+  });
   if (Number.isFinite(auth.expiryMs) && auth.expiryMs <= nowMs + 60_000)
-    throw new AntigravityError(
+    return stale(
       `Antigravity credential expired at ${new Date(auth.expiryMs).toISOString()}; run agy to refresh`,
     );
 
   const hash = createHash("sha256").update(auth.accessToken).digest("hex");
   if (readMarker(markerFile) === hash)
-    throw new AntigravityError(
+    return stale(
       `Antigravity credential rejected earlier (marker: ${markerFile}); run agy to sign in again`,
     );
 
