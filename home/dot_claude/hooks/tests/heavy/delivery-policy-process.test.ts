@@ -16,6 +16,7 @@ import { after, describe, it } from "node:test";
 import {
   appendLedger,
   buildDeliveryPolicyQuestion,
+  ghCommand,
   ledgerPath,
 } from "../../lib/delivery-policy.ts";
 import { hasBun } from "../support/claude-worktree-entry-fixture.ts";
@@ -326,15 +327,24 @@ console.log(JSON.stringify({ ok: resolved.ok, home: resolved.deps?.home }));
       assert.notEqual(userInfo().homedir, fakeHome);
     });
 
-    it("show runs as a process in a git repo with a fake gh first on PATH", () => {
-      const repo = freshDir("dp-cli-repo-");
-      const git = spawnSync("git", ["init", "-q", repo], { encoding: "utf8" });
-      assert.equal(git.status, 0, git.stderr);
-      const bin = freshDir("dp-cli-bin-");
-      const fakeGh = join(bin, "gh");
-      writeFileSync(
-        fakeGh,
-        `#!/usr/bin/env bash
+    it(
+      "show runs as a process in a git repo with a fake gh first on PATH",
+      {
+        skip:
+          ghCommand() !== "gh" &&
+          "the passwd home's gh-auth wrapper takes precedence over PATH",
+      },
+      () => {
+        const repo = freshDir("dp-cli-repo-");
+        const git = spawnSync("git", ["init", "-q", repo], {
+          encoding: "utf8",
+        });
+        assert.equal(git.status, 0, git.stderr);
+        const bin = freshDir("dp-cli-bin-");
+        const fakeGh = join(bin, "gh");
+        writeFileSync(
+          fakeGh,
+          `#!/usr/bin/env bash
 if [ "$1" = "repo" ] && [ "$2" = "view" ]; then
   echo '{"nameWithOwner":"dp-fake-owner/dp-fake-repo","owner":{"id":"x","login":"dp-fake-owner"},"isInOrganization":false,"defaultBranchRef":{"name":"main"},"url":"https://github.com/dp-fake-owner/dp-fake-repo"}'
   exit 0
@@ -342,16 +352,17 @@ fi
 echo "unexpected gh call: $*" >&2
 exit 1
 `,
-      );
-      chmodSync(fakeGh, 0o755);
-      const r = spawnSync("bun", [CLI, "--cwd", repo, "show"], {
-        cwd: HOOKS_DIR,
-        env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
-        encoding: "utf8",
-      });
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, "delivery-policy: scope: unrecorded\n");
-    });
+        );
+        chmodSync(fakeGh, 0o755);
+        const r = spawnSync("bun", [CLI, "--cwd", repo, "show"], {
+          cwd: HOOKS_DIR,
+          env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+          encoding: "utf8",
+        });
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(r.stdout, "delivery-policy: scope: unrecorded\n");
+      },
+    );
 
     it("exits 2 without --cwd, as a process", () => {
       const r = spawnSync("bun", [CLI, "show"], {
