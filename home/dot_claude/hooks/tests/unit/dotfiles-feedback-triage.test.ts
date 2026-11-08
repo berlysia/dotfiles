@@ -1,5 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, mock } from "node:test";
 import {
@@ -63,7 +64,7 @@ type Ctx = {
   with(over: Partial<TriageDeps>): TriageDeps;
 };
 async function fixture(run: (ctx: Ctx) => Promise<void>) {
-  const base = await fs.mkdtemp(join(import.meta.dirname, ".feedback-triage-"));
+  const base = await fs.mkdtemp(join(tmpdir(), "feedback-triage-"));
   const root = join(base, "spool");
   const repoDir = join(base, "repo");
   await fs.mkdir(join(repoDir, "docs/plans"), { recursive: true });
