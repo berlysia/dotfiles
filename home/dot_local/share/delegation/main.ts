@@ -463,15 +463,26 @@ type Judgement = Pick<
   | "note"
 >;
 
+function invalidChoice(flag: string, values: readonly string[]): void {
+  process.stderr.write(
+    `delegation: --${flag} must be one of: ${values.join(", ")}\n`,
+  );
+}
+
 function readJudgement(args: Args): Judgement | null {
   const kind = flagString(args, "kind");
   const size = flagString(args, "size");
   const verdict = flagString(args, "verdict");
-  if (
-    !isOneOf(KINDS, kind) ||
-    !isOneOf(SIZES, size) ||
-    !isOneOf(VERDICTS, verdict)
-  ) {
+  if (!isOneOf(KINDS, kind)) {
+    invalidChoice("kind", KINDS);
+    return null;
+  }
+  if (!isOneOf(SIZES, size)) {
+    invalidChoice("size", SIZES);
+    return null;
+  }
+  if (!isOneOf(VERDICTS, verdict)) {
+    invalidChoice("verdict", VERDICTS);
     return null;
   }
   const out: Judgement = { kind, size, verdict };
@@ -481,7 +492,12 @@ function readJudgement(args: Args): Judgement | null {
     ["triage-excluded", "triageExcluded"],
   ] as const) {
     const n = countFlag(args, flag);
-    if (n === "bad") return null;
+    if (n === "bad") {
+      process.stderr.write(
+        `delegation: --${flag} must be a non-negative integer\n`,
+      );
+      return null;
+    }
     if (n !== undefined) out[key] = n;
   }
   const note = flagString(args, "note");
@@ -540,7 +556,13 @@ function cmdRecordManual(args: Args, now: Date): number {
   const j = readJudgement(args);
   const harness = flagString(args, "harness");
   const effort = flagString(args, "effort") ?? "unknown";
-  if (j === null || !isOneOf(HARNESSES, harness) || !isOneOf(EFFORTS, effort)) {
+  if (j === null) return 1;
+  if (!isOneOf(HARNESSES, harness)) {
+    invalidChoice("harness", HARNESSES);
+    return 1;
+  }
+  if (!isOneOf(EFFORTS, effort)) {
+    invalidChoice("effort", EFFORTS);
     return 1;
   }
   const store = openStore();
@@ -737,7 +759,14 @@ async function cmdRoute(args: Args, now: Date): Promise<number> {
     (harness === "codex"
       ? process.env.CODEX_THREAD_ID
       : process.env.CLAUDE_CODE_SESSION_ID);
-  if (!isOneOf(KINDS, kind) || !isOneOf(SIZES, size)) return 1;
+  if (!isOneOf(KINDS, kind)) {
+    invalidChoice("kind", KINDS);
+    return 1;
+  }
+  if (!isOneOf(SIZES, size)) {
+    invalidChoice("size", SIZES);
+    return 1;
+  }
   if (session !== undefined && !isToolUseId(session)) return 1;
   const exposureFlag = flagString(args, "exposure");
   if (exposureFlag !== undefined && !isExposure(exposureFlag)) {

@@ -612,10 +612,34 @@ describe("delegation cli (process)", { concurrency: 4 }, () => {
     }
   });
 
-  it("route without --kind still exits 1", async () => {
+  it("route and record report missing or invalid judgement flags", async () => {
     const sb = sandbox();
     try {
-      assert.equal((await sb.run(["route", "--size", "M"])).status, 1);
+      for (const [argv, flag] of [
+        [["route", "--size", "M"], "kind"],
+        [["route", "--kind", "impl", "--size", "bad"], "size"],
+        [
+          ["record", "d-000000000000", "--size", "M", "--verdict", "adopted"],
+          "kind",
+        ],
+        [
+          [
+            "record",
+            "d-000000000000",
+            "--kind",
+            "impl",
+            "--size",
+            "M",
+            "--verdict",
+            "bad",
+          ],
+          "verdict",
+        ],
+      ]) {
+        const result = await sb.run(argv);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, new RegExp(`--${flag}.*one of`));
+      }
     } finally {
       sb.done();
     }
