@@ -126,8 +126,20 @@ const state = process.env.FAKE_STATE;
 const args = process.argv.slice(2);
 fs.appendFileSync(path.join(state, "op-args.log"), JSON.stringify(args) + "\\n");
 const writes = args[0] === "item" && (args[1] === "create" || args[1] === "edit");
-const stdin = writes && !process.stdin.isTTY ? fs.readFileSync(0, "utf8") : "";
+// The real op (2.41) reads a piped template only when stdin is a FIFO; a
+// socket or memfd stdin (what Node's and Bun's spawnSync give) is ignored, and
+// edit then saves the item unchanged.
+const stdin = writes && fs.fstatSync(0).isFIFO() ? fs.readFileSync(0, "utf8") : "";
 if (stdin) fs.appendFileSync(path.join(state, "op-stdin.log"), stdin + "\\n");
+if (writes && args[1] === "create" && !stdin) {
+  process.stderr.write("[ERROR] provide the item category with '--category' flag\\n");
+  process.exit(1);
+}
+if (writes && args[1] === "edit" && !stdin) {
+  const file = path.join(state, "items", args[2] + ".json");
+  process.stdout.write(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "{}");
+  process.exit(0);
+}
 const items = path.join(state, "items");
 fs.mkdirSync(items, { recursive: true });
 const failOn = process.env.FAKE_OP_FAIL ?? "";
