@@ -1,13 +1,13 @@
 import net from "node:net";
 import path from "node:path";
 
-// The org agent's wire format, fixed for plan-2 and the shell: one request
+// Each agent's wire format: one request
 // and one reply per connection, each a single line of JSON.
-//   {"op":"get","kind":"org"|"default"}  -> {"ok":true,"token":..,"expiresAt":..} | {"closed":true}
-//   {"op":"load","org":{token,expiresAt},"default":{token,expiresAt}} -> {"ok":true} | {"error":..}
+//   {"op":"get","kind":"org"|"pat"} -> {"ok":true,"token":..,"expiresAt":..} | {"closed":true}
+//   {"op":"load","kind":"org"|"pat","token":..,"expiresAt":..} -> {"ok":true} | {"error":..}
 // Anything else gets {"error":...} or a closed connection.
 
-export type TokenKind = "org" | "default";
+export type TokenKind = "org" | "pat";
 export type HeldToken = { token: string; expiresAt: string };
 
 export type AgentReply =
@@ -16,17 +16,20 @@ export type AgentReply =
   | { kind: "stopped" }
   | { kind: "no-answer" };
 
-export function agentSocketPath(env: NodeJS.ProcessEnv = process.env): string {
+export function agentSocketPath(
+  kind: TokenKind,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
   const run = env.XDG_RUNTIME_DIR;
   if (!run) throw new Error("XDG_RUNTIME_DIR is not set");
-  return path.join(run, "gh-auth", "agent.sock");
+  return path.join(run, "gh-auth", kind === "org" ? "agent.sock" : "pat.sock");
 }
 
 // Sends one line and resolves with the reply line, null on no answer within
 // timeoutMs, or "stopped" when nothing listens on the socket.
 export function exchange(
   request: unknown,
-  socketPath: string = agentSocketPath(),
+  socketPath: string,
   timeoutMs = 500,
 ): Promise<string | null | "stopped"> {
   return new Promise((resolve) => {
@@ -63,7 +66,11 @@ export async function getToken(
   socketPath?: string,
   timeoutMs = 500,
 ): Promise<AgentReply> {
-  const line = await exchange({ op: "get", kind }, socketPath, timeoutMs);
+  const line = await exchange(
+    { op: "get", kind },
+    socketPath ?? agentSocketPath(kind),
+    timeoutMs,
+  );
   if (line === "stopped") return { kind: "stopped" };
   if (line === null) return { kind: "no-answer" };
   try {
@@ -82,29 +89,35 @@ export async function getToken(
   return { kind: "no-answer" };
 }
 
-export async function loadTokens(
-  org: HeldToken,
-  defaultPat: HeldToken,
+export async function loadToken(
+  kind: TokenKind,
+  held: HeldToken,
   socketPath?: string,
   timeoutMs = 2_000,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const line = await exchange(
-    { op: "load", org, default: defaultPat },
-    socketPath,
+    { op: "load", kind, token: held.token, expiresAt: held.expiresAt },
+    socketPath ?? agentSocketPath(kind),
     timeoutMs,
   );
   if (line === "stopped")
-    return { ok: false, reason: "the org agent is not running" };
+    return { ok: false, reason: `the ${kind} agent is not running` };
   if (line === null)
-    return { ok: false, reason: "the org agent did not answer" };
+    return {
+      ok: false,
+      reason: `the ${kind} agent did not answer (timed out)`,
+    };
   try {
     const reply = JSON.parse(line) as Record<string, unknown>;
     if (reply.ok === true) return { ok: true };
     return {
       ok: false,
-      reason: `the org agent refused the load: ${String(reply.error)}`,
+      reason: `the ${kind} agent refused the load: ${String(reply.error)}`,
     };
   } catch {
-    return { ok: false, reason: "the org agent answered with malformed JSON" };
+    return {
+      ok: false,
+      reason: `the ${kind} agent answered with malformed JSON`,
+    };
   }
 }

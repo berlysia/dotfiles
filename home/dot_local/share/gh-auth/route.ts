@@ -17,6 +17,7 @@ import { readConfig } from "./lib/config.ts";
 import { isHuman } from "./lib/human.ts";
 import { resolveOwner, readRemote } from "./lib/owner.ts";
 import { markerLine, readMarker } from "./lib/pending-marker.ts";
+import { selectSource, type Source } from "./lib/source.ts";
 
 // The decision half of the gh wrapper (bin/executable_gh). It never runs gh:
 // it writes steps for the wrapper on fd 3, one per line, tab separated:
@@ -137,30 +138,30 @@ function ghtknToken(env: NodeJS.ProcessEnv): string {
   );
 }
 
-async function agentToken(kind: "org" | "default"): Promise<string> {
+async function agentToken(kind: "org" | "pat"): Promise<string> {
   const reply = await getToken(kind, undefined, AGENT_TIMEOUT_MS);
+  const unlock = kind === "org" ? CMD.unlockOrg : CMD.unlockMine;
+  const unit = kind === "org" ? "gh-org-agent" : "gh-pat-agent.service";
   switch (reply.kind) {
     case "token":
       return reply.token;
     case "closed":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent is locked; run ${CMD.unlockOrg} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent is locked; run ${unlock} ${OUTSIDE}`,
       );
     case "stopped":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent is not running; run systemctl --user start gh-org-agent, then ${CMD.unlockOrg} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent is not running; run systemctl --user start ${unit}, then ${unlock} ${OUTSIDE}`,
       );
     default:
       return stop(
         EXIT_AGENT,
-        `gh-auth: the org agent did not answer; run systemctl --user restart gh-org-agent, then ${CMD.unlockOrg} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent did not answer; run systemctl --user restart ${unit}, then ${unlock} ${OUTSIDE}`,
       );
   }
 }
-
-type Source = "ghtkn" | "org" | "default";
 
 async function main(): Promise<never> {
   const args = process.argv.slice(2);
@@ -224,10 +225,6 @@ async function main(): Promise<never> {
 
   const access = classify(args);
   const approved = issued;
-  const needApproval = () => {
-    if (human) return;
-    stop(EXIT_APPROVAL, approvalRetryLine(args));
-  };
   const confirmHuman = (what: string) => {
     if (!askYesNo(`gh-auth: use the broad OAuth token for ${what}?`)) {
       stop(1, "gh-auth: not approved; nothing was run");
@@ -242,40 +239,27 @@ async function main(): Promise<never> {
     args[0] === "pr" &&
     args[1] === "merge";
 
+  const decision = selectSource({
+    owner,
+    access,
+    human,
+    approved,
+    humanAsked,
+    deliveryPolicyMerge,
+  });
   let source: Source;
-  switch (owner.kind) {
-    case "self":
-      source = "ghtkn";
-      break;
-    case "company":
-      if (access === "write" && !human && !approved && !deliveryPolicyMerge)
-        needApproval();
-      source = "org";
-      break;
-    case "other":
-      if (humanAsked) {
-        confirmHuman(`${owner.owner} (${access})`);
-        source = "org";
-      } else source = approved ? "org" : "default";
-      break;
-    case "undetermined":
-      if (humanAsked) {
-        confirmHuman(`a call whose owner is not known (${owner.reason})`);
-        source = "org";
-      } else if (
-        access === "read" &&
-        owner.cause === "no-target" &&
-        owner.remoteIsSelf
-      ) {
-        // spec K11: in the user's own repository a read that names no target
-        // (`gh api user`, a GraphQL query) takes the App token, so the user's
-        // own PRs and merges never wait on the org agent.
-        source = "ghtkn";
-      } else {
-        if (access === "write" && !human && !approved) needApproval();
-        source = "default";
-      }
-      break;
+  if ("source" in decision) source = decision.source;
+  else if (decision.stop === "approval") {
+    stop(EXIT_APPROVAL, approvalRetryLine(args));
+  } else {
+    const what =
+      owner.kind === "other"
+        ? `${owner.owner} (${access})`
+        : owner.kind === "undetermined"
+          ? `a call whose owner is not known (${owner.reason})`
+          : "the call";
+    confirmHuman(what);
+    source = "org";
   }
 
   const token = source === "ghtkn" ? ghtknToken(env) : await agentToken(source);

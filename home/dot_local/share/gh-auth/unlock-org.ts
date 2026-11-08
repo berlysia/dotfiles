@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { getToken, loadTokens } from "./lib/agent-client.ts";
+import { getToken, loadToken } from "./lib/agent-client.ts";
 import { CMD } from "./lib/commands.ts";
 import { readConfig } from "./lib/config.ts";
 import { coreLimitIsZero } from "./lib/core-limit.ts";
@@ -18,11 +18,7 @@ import {
   readMarker,
   writeMarker,
 } from "./lib/pending-marker.ts";
-import {
-  formatIsoLocal,
-  lifetimeNote,
-  readStopTime,
-} from "./lib/local-time.ts";
+import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
 import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 
 // Exit codes:
@@ -38,7 +34,6 @@ import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 const UNIT = "gh-org-agent.service";
 const RETRY_LOGIN = CMD.loginOrg;
 const MINUTE = 60_000;
-const PAT_WARN_DAYS = 14;
 
 function fail(code: number, message: string): never {
   process.stderr.write(`${CMD.unlockOrg}: ${message}\n`);
@@ -59,11 +54,11 @@ if (!coreLimitIsZero())
 const config = readConfig();
 if (!config.ok) fail(2, config.reason);
 const { agentLifetimeMinutes } = config.config;
-const { vault, orgOauthItem, defaultPatItem } = config.config.onePassword;
-if (vault === "" || orgOauthItem === "" || defaultPatItem === "") {
+const { vault, orgOauthItem } = config.config.onePassword;
+if (vault === "" || orgOauthItem === "") {
   fail(
     2,
-    "set onePassword.vault, orgOauthItem and defaultPatItem in ~/.config/gh-auth/config.json",
+    "set onePassword.vault and orgOauthItem in ~/.config/gh-auth/config.json",
   );
 }
 
@@ -83,8 +78,6 @@ const signedIn = op.ensureSignedIn();
 if (!signedIn.ok) fail(10, `${signedIn.reason}; ${opGuidance(op.command)}`);
 const stored = op.readOAuth(vault, orgOauthItem);
 if (!stored.ok) fail(10, `${stored.reason}; ${opGuidance(op.command)}`);
-const pat = op.readPat(vault, defaultPatItem);
-if (!pat.ok) fail(10, `${pat.reason}; ${opGuidance(op.command)}`);
 
 let tokens = stored.value;
 const remaining = (iso: string) => Date.parse(iso) - Date.now();
@@ -169,17 +162,12 @@ const deadline = Date.now() + 5_000;
 while ((await getToken("org")).kind !== "closed" && Date.now() < deadline) {
   await new Promise((r) => setTimeout(r, 100));
 }
-const loaded = await loadTokens(
-  { token: tokens.accessToken, expiresAt: tokens.accessExpiresAt },
-  { token: pat.value.token, expiresAt: pat.value.expiresAt },
-);
+const loaded = await loadToken("org", {
+  token: tokens.accessToken,
+  expiresAt: tokens.accessExpiresAt,
+});
 if (!loaded.ok) fail(13, loaded.reason);
 
-if (remaining(pat.value.expiresAt) <= PAT_WARN_DAYS * 24 * 60 * MINUTE) {
-  process.stderr.write(
-    `${CMD.unlockOrg}: the default PAT expires at ${formatIsoLocal(pat.value.expiresAt)}; create a new public_repo PAT on GitHub and update its 1Password item\n`,
-  );
-}
 process.stderr.write(
   `${CMD.unlockOrg}: the org agent holds the tokens until it stops ${lifetimeNote(agentLifetimeMinutes, readStopTime(UNIT))}\n`,
 );

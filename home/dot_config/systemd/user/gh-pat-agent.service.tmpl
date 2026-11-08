@@ -1,0 +1,18 @@
+{{- $cfg := include "dot_config/gh-auth/config.json" | fromJson -}}
+# Holds the default PAT in memory until the agent stops.
+[Unit]
+Description=gh pat agent (default PAT in memory)
+
+[Service]
+Type=simple
+Environment=HOME=%h
+Environment=GH_AUTH_AGENT_KIND=pat
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/mise/shims/bun run %h/.local/share/gh-auth/agent.ts
+Restart=on-failure
+RestartSec=5
+RuntimeMaxSec={{ $cfg.agentLifetimeMinutes }}min
+LimitCORE=0
+
+[Install]
+WantedBy=default.target
