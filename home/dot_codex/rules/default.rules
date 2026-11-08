@@ -171,6 +171,7 @@ prefix_rule(
         "delivery-policy",
         "dotfiles-feedback",
         "dotfiles-sync-doctor",
+        "due-notice",
         "gemini-polish",
         "git-worktree-cleanup",
         "git-worktree-create",

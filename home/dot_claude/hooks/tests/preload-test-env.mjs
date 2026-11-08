@@ -68,6 +68,10 @@ delete process.env.CLAUDE_PROJECT_DIR;
 // 通知を試すテストは session.ts の依存を注入して使う。
 process.env.CLAUDE_HOOKS_DISABLE_FEEDBACK_NOTICE = "1";
 
+// Repository-root session fixtures must not inherit the real overdue index.
+// Due-notice tests explicitly clear this override for their isolated roots.
+process.env.CLAUDE_HOOKS_DISABLE_DUE_NOTICE = "1";
+
 // Test fixtures from mkdtemp pile up in /tmp, and systemd-tmpfiles wipes /tmp
 // at boot before sysinit.target, so a week of leftovers held up WSL's dbus and
 // logind for minutes. Cleaning up here rather than in each test file means a

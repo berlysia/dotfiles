@@ -1229,15 +1229,94 @@ describe("dotfiles-feedback section", () => {
   it("keeps the learnings context and adds the line after it", () => {
     strictEqual(mergeAdditionalContext("learned", "notice"), "learned\nnotice");
     strictEqual(
-      mergeAdditionalContext("learned", "notice", "dependencies"),
+      mergeAdditionalContext("learned", "notice", ["dependencies"]),
       "learned\nnotice\ndependencies",
     );
     strictEqual(mergeAdditionalContext(null, "notice"), "notice");
     strictEqual(
-      mergeAdditionalContext(null, null, "dependencies"),
+      mergeAdditionalContext(null, null, ["dependencies"]),
       "dependencies",
     );
     strictEqual(mergeAdditionalContext("learned", null), "learned");
     strictEqual(mergeAdditionalContext(null, null), null);
+  });
+});
+
+describe("due notice wiring", () => {
+  const env = new EnvironmentHelper();
+  let root: string;
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "session-due-")));
+    env.set("HOME", isolatedHome(root));
+    env.set("CLAUDE_TEST_CWD", root);
+    env.set("CLAUDE_HOOKS_DISABLE_DUE_NOTICE", undefined);
+    env.set("AGENT_LEARNINGS_WORKER", undefined);
+    env.set("CLAUDE_ENV_FILE", undefined);
+    env.set("DOCUMENT_WORKFLOW_DIR", undefined);
+  });
+  afterEach(() => {
+    env.restore();
+    rmSync(root, { recursive: true, force: true });
+  });
+  function writeIndex() {
+    mkdirSync(join(root, "docs/plans"), { recursive: true });
+    writeFileSync(join(root, "docs/plans/due.md"), "- 2000-01-01 [x](a.md)\n");
+  }
+  async function run() {
+    const context = createSessionStartContext("startup", { cwd: root });
+    await invokeRun(sessionHook, context);
+    return context.jsonCalls[0];
+  }
+  it("appends the overdue line to systemMessage and last in additionalContext", async () => {
+    writeIndex();
+    const output = await run();
+    const lines = output.systemMessage.split("\n");
+    const due = lines.find((line: string) => line.startsWith("[due]"));
+    ok(due);
+    strictEqual(
+      output.hookSpecificOutput.additionalContext.split("\n").at(-1),
+      due,
+    );
+  });
+  for (const key of [
+    "AGENT_LEARNINGS_WORKER",
+    "CLAUDE_HOOKS_DISABLE_DUE_NOTICE",
+  ])
+    it(`suppresses due notice with ${key}=1`, async () => {
+      writeIndex();
+      env.set(key, "1");
+      const output = await run();
+      ok(!output.systemMessage.includes("[due]"));
+      ok(!output.hookSpecificOutput?.additionalContext?.includes("[due]"));
+    });
+  it("keeps directory read failures out of model context", async () => {
+    mkdirSync(join(root, "docs/plans/due.md"), { recursive: true });
+    const output = await run();
+    ok(output.systemMessage.includes("[due] docs/plans/due.md を読めなかった"));
+    ok(!output.hookSpecificOutput?.additionalContext?.includes("[due]"));
+  });
+  it("keeps FIFO read failures out of model context", async () => {
+    mkdirSync(join(root, "docs/plans"), { recursive: true });
+    execFileSync("mkfifo", [join(root, "docs/plans/due.md")]);
+    const output = await run();
+    ok(output.systemMessage.includes("[due] docs/plans/due.md を読めなかった"));
+    ok(!output.hookSpecificOutput?.additionalContext?.includes("[due]"));
+  });
+  it("stays silent without docs", async () => {
+    const output = await run();
+    ok(!output.systemMessage.includes("[due]"));
+    ok(!output.hookSpecificOutput?.additionalContext?.includes("[due]"));
+  });
+  it("merges any number of extra lines without empty lines", () => {
+    strictEqual(
+      mergeAdditionalContext("learned", "notice", [
+        "dependencies",
+        null,
+        "",
+        "due",
+      ]),
+      "learned\nnotice\ndependencies\ndue",
+    );
+    strictEqual(mergeAdditionalContext(null, null, []), null);
   });
 });

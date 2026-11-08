@@ -26,9 +26,11 @@ worker の `votesDropped` は版の違いだけでなく、重複や失効など
 
 ## 4 週間後の点検
 
+<!-- due: 2026-12-06 -->
+
 2026-12-06 に、閾値、知らせの読み飛ばし、復元の件数を点検する。`agent-learnings status` と store の git log で適用数と `restore` の件数を数える。worker の票の拒否と inbox の reasons.log も読み、2 セッションの閾値と 7 日間の知らせを見直す。
 
-自動の予約は置いていない。点検は手元の store を読むので、クラウドで動く予約からは実行できない。
+`docs/plans/due.md` に載せた。期日の当日以降、その repo の開始時に知らせが出る
 
 ## sandbox の中からの Codex の票
 

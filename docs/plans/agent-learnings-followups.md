@@ -4,6 +4,8 @@ ADR-0032 の作業で範囲の外に回した課題。
 
 ## 2 週間後の点検（2026-10-29 以降）
 
+<!-- due: 2026-10-29 -->
+
 store の `git log` と `agent-learnings status` で次を数え、定数（40 項目・8KB・3 回・200 件・Jaccard 0.2・remove 5・promote 3）を見直す。
 
 - 利用者が消した項目の割合（有害さ）
@@ -52,6 +54,8 @@ merge と `chezmoi apply` の後、`agent-learnings show --grep=zzz-nomatch` が
 1 回 3 件・2KB、1 セッション 12 件・16KB の上限（ADR-0042 K6）は暫定の値。`agent-learnings status` の `injections (14d)` と、セッションごとの場面の state（`~/.claude/state/agent-learnings/<session>.injected`）の行数で、上限に達した回数を数えて直す。
 
 ## reader の無い注入の記録を受理から外す（2026-11-05 以降）
+
+<!-- due: 2026-11-05 -->
 
 注入の記録に reader を足したのは 2026-10-22 の配備から。それより前の記録は reader を持たず、評価の受理の根拠として、どの reader の評価でも受け付けている（ADR-0042 の受け入れたリスク）。14 日の窓から古い記録が出る 2026-11-05 以降に、評価の reader が `claude` か `codex` のときは reader の無い記録を受理の根拠から外す。
 

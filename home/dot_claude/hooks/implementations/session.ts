@@ -25,6 +25,13 @@ import {
 import { isWorkerSession } from "../lib/agent-learnings/claude/worker-guard.ts";
 import { readInbox, readLastFlush } from "../lib/dotfiles-feedback/cache.ts";
 import { DOTFILES_REPO_KEY } from "../lib/dotfiles-feedback/constants.ts";
+import {
+  buildDueNotice,
+  FAILED_LINE,
+  localToday,
+  parseDueIndex,
+  readDueIndex,
+} from "../lib/due-notice.ts";
 import { buildDependencyNotice } from "../lib/dependency-notice.ts";
 import {
   resolvePasswdHome,
@@ -334,9 +341,9 @@ export function setFeedbackSectionDepsForTesting(
 export function mergeAdditionalContext(
   learnings: string | null,
   feedbackLine: string | null,
-  extraLine: string | null = null,
+  extraLines: readonly (string | null)[] = [],
 ): string | null {
-  const parts = [learnings, feedbackLine, extraLine].filter(
+  const parts = [learnings, feedbackLine, ...extraLines].filter(
     (part): part is string => part !== null && part !== "",
   );
   return parts.length > 0 ? parts.join("\n") : null;
@@ -539,10 +546,27 @@ const hook = defineHook({
         console.error("dependency notice failed:", error);
       }
       if (dependencyNotice) messages.push(dependencyNotice);
+      let dueLine: string | null = null;
+      if (
+        !isWorkerSession(process.env) &&
+        process.env["CLAUDE_HOOKS_DISABLE_DUE_NOTICE"] !== "1"
+      ) {
+        try {
+          const index = readDueIndex(cwd);
+          if (index.kind === "failed") messages.push(FAILED_LINE);
+          else if (index.kind === "text") {
+            const { entries, invalid } = parseDueIndex(index.text);
+            dueLine = buildDueNotice(entries, invalid, localToday(new Date()));
+            if (dueLine) messages.push(dueLine);
+          }
+        } catch (error) {
+          console.error("due notice failed:", error);
+        }
+      }
       const additionalContext = mergeAdditionalContext(
         learningsContext,
         feedbackLine,
-        dependencyNotice,
+        [dependencyNotice, dueLine],
       );
       return context.json({
         event: "SessionStart",
