@@ -210,10 +210,16 @@ test("linger warning does not change success", (t) => {
   assert.match(r.stderr, /loginctl enable-linger/);
 });
 test("migration preserves contents, conflicts, and failures", (t) => {
-  const rendered = spawnSync("chezmoi", ["execute-template"], {
-    input: readFileSync(template, "utf8"),
-    encoding: "utf8",
-  });
+  // The template emits the script only on Linux; render it as Linux so every
+  // OS checks the same script instead of an empty one.
+  const rendered = spawnSync(
+    "chezmoi",
+    ["execute-template", "--override-data", '{"chezmoi":{"os":"linux"}}'],
+    {
+      input: readFileSync(template, "utf8"),
+      encoding: "utf8",
+    },
+  );
   assert.equal(rendered.status, 0, rendered.stderr);
   for (const scenario of ["old", "both", "none", "failure"]) {
     const f = fixture(t),

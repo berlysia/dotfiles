@@ -54,11 +54,11 @@ if [[ "$command" == restart ]]; then
   shift
   targets=("$@")
   if ((${#targets[@]} == 0)); then
-    targets=("${listed[@]}")
+    targets=(${listed[@]+"${listed[@]}"})
     [[ ! -f "$marker" ]] || targets+=(codex)
   fi
-  for n in "${targets[@]}"; do
-    if [[ "$n" == codex && -f "$marker" ]] || [[ " ${listed[*]} " == *" $n "* ]]; then
+  for n in ${targets[@]+"${targets[@]}"}; do
+    if [[ "$n" == codex && -f "$marker" ]] || [[ " ${listed[*]+${listed[*]}} " == *" $n "* ]]; then
       continue
     fi
     echo "rc-sync: '$n' is not in $list or enabled by $marker" >&2
@@ -78,7 +78,7 @@ for f in "$wants"/claude-rc@*.service; do
   enabled+=("${n%.service}")
 done
 if [[ "$command" == status ]]; then
-  for n in $(printf '%s\n' "${listed[@]}" "${enabled[@]}" | sort -u); do
+  for n in $(printf '%s\n' ${listed[@]+"${listed[@]}"} ${enabled[@]+"${enabled[@]}"} | sort -u); do
     printf '%-24s %s\n' "$n" "$(systemctl --user is-active "claude-rc@$n.service" || true)"
   done
   if [[ ! -f "$marker" ]]; then
@@ -102,7 +102,7 @@ if [[ "$command" == restart ]]; then
   systemctl --user daemon-reload
   units=()
   self=""
-  for n in "${targets[@]}"; do
+  for n in ${targets[@]+"${targets[@]}"}; do
     if [[ "$n" == codex ]]; then unit=codex-rc.service; else unit="claude-rc@$n.service"; fi
     systemctl --user reset-failed "$unit" 2>/dev/null || true
     if grep -qF "/$unit" "${RC_SYNC_CGROUP_FILE:-/proc/self/cgroup}" 2>/dev/null; then
@@ -122,13 +122,13 @@ if [[ "$command" == restart ]]; then
   exit 0
 fi
 systemctl --user daemon-reload
-for n in "${enabled[@]}"; do
-  if [[ ! " ${listed[*]} " == *" $n "* ]]; then
+for n in ${enabled[@]+"${enabled[@]}"}; do
+  if [[ ! " ${listed[*]+${listed[*]}} " == *" $n "* ]]; then
     echo "remove: $n"
     systemctl --user disable --now "claude-rc@$n.service"
   fi
 done
-for n in "${listed[@]}"; do
+for n in ${listed[@]+"${listed[@]}"}; do
   echo "ensure: $n"
   systemctl --user enable "claude-rc@$n.service" >/dev/null 2>&1
   systemctl --user reset-failed "claude-rc@$n.service" 2>/dev/null || true
