@@ -17,11 +17,9 @@ if [ "$show_notice" -eq 1 ] && [ -t 1 ]; then
     echo "" >&2
 fi
 
-# If no arguments provided, use intelligent defaults
+# If no arguments are provided, use the default verbosity.
 if [ $# -eq 0 ]; then
-    # Auto-detect mode and run with appropriate verbosity
-    exec "$SCRIPT_DIR/test_suite.sh" --verbose
-else
-    # Pass through all user arguments
-    exec "$SCRIPT_DIR/test_suite.sh" "$@"
+    set -- --verbose
 fi
+
+exec /bin/sh "$SCRIPT_DIR/test_suite.sh" "$@"

@@ -5,7 +5,8 @@ show_help() {
 Usage: dotfiles <command>
 
   dotfiles worktree <create|deps|cleanup> [args...]  Manage Git worktrees
-  dotfiles tools                                        List tools and how to run them
+  dotfiles doctor [args...]                        Diagnose the shell environment
+  dotfiles tools                                   List tools and how to run them
 HELP
 }
 
@@ -36,7 +37,8 @@ Commands on PATH after deployment
   Sessions       claude-sessions, claude-task-list-id
   Remote         rc-sync, claude-rc-launch (configured remote-control services;
                  claude-rc-launch is the service entry point)
-  Dotfiles       dotfiles-sync-doctor, dotfiles-feedback
+  Dotfiles       dotfiles doctor (requires the deployed shell configuration)
+                 dotfiles-sync-doctor, dotfiles-feedback
   VM and SSH     agent-vm (macOS host with OrbStack)
                  agent-vm-node-modules (inside agent VM)
                  tailnet-ssh.mts (macOS/Linux with configured Tailscale/SSH)
@@ -48,10 +50,6 @@ Commands on PATH after deployment
   Inquiry        ask-grokbot (configured Grok backend)
 
 Direct invocation after deployment
-  Shell health
-    "$HOME/.shell_common/doctor"
-    Requires the deployed shell configuration.
-
   GitHub authentication
     "$HOME/.local/share/gh-auth/bin/gh" <gh arguments>
     Linux with the GitHub auth configuration, Bun and gh.
@@ -133,6 +131,10 @@ TOOLS
 case ${1-} in
     ''|-h|--help)
         show_help
+        ;;
+    doctor)
+        shift
+        exec "$HOME/.shell_common/doctor" "$@"
         ;;
     worktree)
         shift
