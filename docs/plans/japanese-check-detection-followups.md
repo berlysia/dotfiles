@@ -4,7 +4,7 @@
 
 ## 語の置き場
 
-語の置き場は、japanese-check の一覧（`home/dot_claude/japanese-check/data/words.json`）に決まった（ADR-0050）。名指しの直訳語は `action: fix` の項目として hook と check が、名指しでない語は `action: review` の項目として check が照合する。
+語の置き場は、japanese-check の一覧（`home/dot_local/share/japanese-check/data/words.json`）に決まった（ADR-0050）。名指しの直訳語は `action: fix` の項目として hook と check が、名指しでない語は `action: review` の項目として check が照合する。
 
 - 調べた資料の語は、この一覧に足す
 - `no-ai-words` の辞書の語（「入口」「土台」「事故」「既定」「定石」「効く」「静か」）は、もう一覧にある。資料から足すのは、辞書に無い語（別物、要点など）と文書の構成の型である

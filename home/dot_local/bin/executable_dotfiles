@@ -40,7 +40,8 @@ Commands on PATH after deployment
   VM and SSH     agent-vm (macOS host with OrbStack)
                  agent-vm-node-modules (inside agent VM)
                  tailnet-ssh.mts (macOS/Linux with configured Tailscale/SSH)
-  Text           textlint-global (installed textlint dependencies),
+  Text           japanese-check check <file> (Node 24+ and installed analyzer),
+                 textlint-global (installed textlint dependencies),
                  gemini-polish (configured Gemini backend),
                  plamo-translate (WSL with Windows llama-server, or an
                  existing loopback server via PLAMO_TRANSLATE_URL)
@@ -58,25 +59,21 @@ Direct invocation after deployment
     are called by the wrapper, ghk and the auth services.
 
   Delegated sandbox
-    bun "$HOME/.local/share/delegation/offload-run.ts" <subcommand> [args...]
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.local/share/delegation/offload-run.ts" <subcommand> [args...]
     Linux with bubblewrap and the delegation runtime.
-
-  Japanese document checks
-    node "$HOME/.claude/japanese-check/cli.ts" check <file>
-    Requires Node with TypeScript support and deployed checker dependencies.
 
   Claude maintenance (requires the deployed Claude configuration)
     bash "$HOME/.claude/scripts/show-missing-plugins.sh"
     bash "$HOME/.claude/scripts/sync-enabled-plugins.sh"
       Plugin commands require Claude CLI and jq.
-    bun "$HOME/.claude/scripts/update-auto-approve.ts" --help
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/update-auto-approve.ts" --help
       Requires Bun and Claude permission logs for analysis.
-    bun "$HOME/.claude/scripts/reviewer-run.ts" [args...]
-    bun "$HOME/.claude/scripts/reviewer-codex-run.ts" [args...]
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/reviewer-run.ts" [args...]
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/reviewer-codex-run.ts" [args...]
       Reviewer launchers require Bun and the configured reviewer backend.
-    bun "$HOME/.claude/scripts/learnings-worker.ts" [args...]
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/learnings-worker.ts" [args...]
       Worker requires Bun and the learnings worker input.
-    bun "$HOME/.claude/scripts/speak-notification.ts" <Notification|Stop|Error>
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/speak-notification.ts" <Notification|Stop|Error>
       Requires Bun and the local notification backend.
 
 Skill scripts
@@ -105,15 +102,15 @@ From the dotfiles checkout root
   bash scripts/install-skills.sh [args...]         Bash; local skill deployment
   bash scripts/setup-claude-skills.sh [args...]     Bash; Claude skill setup
   bash scripts/sync-claude-config.sh [args...]      Bash; Claude config setup
-  bun mods/workflow-band/preview.ts                Bun; Mod preview
-  bun run build:safe-grep                         Bun; build OpenCode search tool
-  bun run build:sandbox-tool                      Bun; build OpenCode sandbox tool
-  bun run ci:local                                Bun and repo CI dependencies
-  bun run lint:shell                              mise and pinned ShellCheck
-  bun run lint:actions                            repo CI dependencies
-  bun run lint:codex                              repo config and lint dependencies
-  bun run smoke:chezmoi                           chezmoi and repo test dependencies
-  bun run smoke:provisioning                      chezmoi and repo test dependencies
+  bun --config=/dev/null --no-env-file --no-install mods/workflow-band/preview.ts                Bun; Mod preview
+  bun --config=/dev/null --no-env-file --no-install run build:safe-grep                         Bun; build OpenCode search tool
+  bun --config=/dev/null --no-env-file --no-install run build:sandbox-tool                      Bun; build OpenCode sandbox tool
+  bun --config=/dev/null --no-env-file --no-install run ci:local                                Bun and repo CI dependencies
+  bun --config=/dev/null --no-env-file --no-install run lint:shell                              mise and pinned ShellCheck
+  bun --config=/dev/null --no-env-file --no-install run lint:actions                            repo CI dependencies
+  bun --config=/dev/null --no-env-file --no-install run lint:codex                              repo config and lint dependencies
+  bun --config=/dev/null --no-env-file --no-install run smoke:chezmoi                           chezmoi and repo test dependencies
+  bun --config=/dev/null --no-env-file --no-install run smoke:provisioning                      chezmoi and repo test dependencies
   bash scripts/format-codex-config.sh             Bash; repo Codex config
   bash scripts/format-staged.sh                   Git; staged files and formatters
   bash scripts/install-hooks.sh                   Git; local clone

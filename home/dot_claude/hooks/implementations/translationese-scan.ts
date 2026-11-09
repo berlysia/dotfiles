@@ -13,6 +13,7 @@ import { join, posix, resolve } from "node:path";
 import { defineHook } from "cc-hooks-ts";
 import { prepareDenyInput } from "../lib/deny-input.ts";
 import { patchSections } from "../lib/agent-learnings/codex/patch-paths.ts";
+import { japaneseCheckModule } from "../lib/japanese-check-path.ts";
 import "../types/tool-schemas.ts";
 
 // Warns (never blocks) when a Japanese deliverable contains a word the user
@@ -26,11 +27,12 @@ import "../types/tool-schemas.ts";
 export const WORD_LIST_RELATIVE_PATH =
   ".claude/skills/ja-notation/references/translationese-words.json";
 
-export type WordsModule = typeof import("../../japanese-check/words.ts");
+export type WordsModule =
+  typeof import("../../../dot_local/share/japanese-check/words.ts");
 
 // test が差し替えられるようにオブジェクトに持つ
 export const deps: { loadWords: () => Promise<WordsModule> } = {
-  loadWords: () => import("../../japanese-check/words.ts"),
+  loadWords: () => import(japaneseCheckModule("words.ts")),
 };
 
 const MAX_LIST_BYTES = 256 * 1024;
@@ -237,7 +239,7 @@ export function toNewShape(parsed: unknown): unknown {
 
 interface LoadedWords {
   words: WordsModule;
-  compiled: import("../../japanese-check/words.ts").CompiledEntry[];
+  compiled: import("../../../dot_local/share/japanese-check/words.ts").CompiledEntry[];
   notices: string[];
 }
 

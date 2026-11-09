@@ -12,6 +12,20 @@
 {{- if not $base -}}
 {{-   fail "dot_codex/.config.toml has no keys; an empty base would drop every forced key from ~/.codex/config.toml" -}}
 {{- end -}}
+{{- $stateHome := env "XDG_STATE_HOME" -}}
+{{- if not (hasPrefix "/" $stateHome) -}}
+{{-   $stateHome = joinPath .chezmoi.homeDir ".local" "state" -}}
+{{- end -}}
+{{- $stateDir := joinPath $stateHome "japanese-check" -}}
+{{- with get $base "sandbox_workspace_write" -}}
+{{-   if hasKey . "writable_roots" -}}
+{{-     $roots := list -}}
+{{-     range .writable_roots -}}
+{{-       $roots = append $roots (replace "__JAPANESE_CHECK_STATE_DIR__" $stateDir .) -}}
+{{-     end -}}
+{{-     $_ := set . "writable_roots" $roots -}}
+{{-   end -}}
+{{- end -}}
 {{- $overlay := dict -}}
 {{- $overlayName := printf ".config.%s.toml" .chezmoi.hostname -}}
 {{- if stat (joinPath .chezmoi.sourceDir "dot_codex" $overlayName) -}}

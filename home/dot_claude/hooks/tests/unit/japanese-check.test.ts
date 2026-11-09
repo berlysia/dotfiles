@@ -26,15 +26,18 @@ import {
   outline,
   splitSentences,
   terms,
-} from "../../../japanese-check/analyze.ts";
-import type { OutlineEntry } from "../../../japanese-check/analyze.ts";
+} from "../../../../dot_local/share/japanese-check/analyze.ts";
+import type { OutlineEntry } from "../../../../dot_local/share/japanese-check/analyze.ts";
 import { splitSentencesReference } from "../support/split-sentences-reference.ts";
-import { main, parseArguments } from "../../../japanese-check/cli.ts";
+import {
+  main,
+  parseArguments,
+} from "../../../../dot_local/share/japanese-check/cli.ts";
 import {
   keepComments,
   paragraphs,
   proseLines,
-} from "../../../japanese-check/markdown.ts";
+} from "../../../../dot_local/share/japanese-check/markdown.ts";
 import {
   CHECKER_VERSION_FILES,
   checkerVersion,
@@ -42,37 +45,37 @@ import {
   recordCheck,
   recordDecision,
   verify,
-} from "../../../japanese-check/receipts.ts";
+} from "../../../../dot_local/share/japanese-check/receipts.ts";
 import {
   HASHED_PROFILE_FIELDS,
   PROFILE_FIELDS,
   UNHASHED_PROFILE_FIELDS,
-} from "../../../japanese-check/profiles.ts";
+} from "../../../../dot_local/share/japanese-check/profiles.ts";
 import {
   HASHED_WORD_FIELDS,
   UNHASHED_WORD_FIELDS,
   WORD_FIELDS,
-} from "../../../japanese-check/words.ts";
-import type { DependencyEntry } from "../../../japanese-check/deps.ts";
+} from "../../../../dot_local/share/japanese-check/words.ts";
+import type { DependencyEntry } from "../../../../dot_local/share/japanese-check/deps.ts";
 import {
   atomicJson,
   defaultStateDir,
   digest,
   prepareState,
   StateDirError,
-} from "../../../japanese-check/state.ts";
-import type { StateOps } from "../../../japanese-check/state.ts";
-import { tracked } from "../../../japanese-check/tracking.ts";
+} from "../../../../dot_local/share/japanese-check/state.ts";
+import type { StateOps } from "../../../../dot_local/share/japanese-check/state.ts";
+import { tracked } from "../../../../dot_local/share/japanese-check/tracking.ts";
 import {
   ANALYZER_IDENTITY,
   decodeTokens,
   dictionaryIdentity,
-} from "../../../japanese-check/adapter-lindera-unidic.ts";
+} from "../../../../dot_local/share/japanese-check/adapter-lindera-unidic.ts";
 import {
   AnalyzerOutputError,
   isProperNoun,
   isVerb,
-} from "../../../japanese-check/contract.ts";
+} from "../../../../dot_local/share/japanese-check/contract.ts";
 import {
   createTestTokenizer,
   needsRuntime,
@@ -411,7 +414,10 @@ describe("outline CLI process", () => {
     const content = "一文目。二文目。\n\n「行く。」次の文。\n";
     writeFileSync(file, content);
     const cli = fileURLToPath(
-      new URL("../../../japanese-check/cli.ts", import.meta.url),
+      new URL(
+        "../../../../dot_local/share/japanese-check/cli.ts",
+        import.meta.url,
+      ),
     );
     const result = spawnSync(process.execPath, [cli, "outline", file], {
       encoding: "utf8",
@@ -914,7 +920,7 @@ describe("Japanese checker CLI", () => {
 
 describe("japanese-check module boundaries", () => {
   const dir = fileURLToPath(
-    new URL("../../../japanese-check/", import.meta.url),
+    new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
   );
   const files = readdirSync(dir).filter((name) => name.endsWith(".ts"));
 
@@ -1107,8 +1113,8 @@ describe("japanese-check state directory", () => {
         results.push(defaultStateDir());
       }
       assert.deepEqual(results, [
-        "/x/h/.claude/state/japanese-check",
-        "/x/h/.claude/state/japanese-check",
+        "/x/h/.local/state/japanese-check",
+        "/x/h/.local/state/japanese-check",
       ]);
     } finally {
       process.chdir(cwd);
@@ -1121,12 +1127,15 @@ describe("japanese-check state directory", () => {
     const home = fresh();
     const target = join(home, "elsewhere");
     mkdirSync(target);
-    mkdirSync(join(home, ".claude", "state"), { recursive: true });
-    symlinkSync(target, join(home, ".claude", "state", "japanese-check"));
+    mkdirSync(join(home, ".local", "state"), { recursive: true });
+    symlinkSync(target, join(home, ".local", "state", "japanese-check"));
     const file = join(home, "doc.md");
     writeFileSync(file, "文書です。\n");
     const cli = fileURLToPath(
-      new URL("../../../japanese-check/cli.ts", import.meta.url),
+      new URL(
+        "../../../../dot_local/share/japanese-check/cli.ts",
+        import.meta.url,
+      ),
     );
     const result = spawnSync(
       process.execPath,
@@ -1140,7 +1149,7 @@ describe("japanese-check state directory", () => {
 
 describe("checker version", () => {
   const checkerSource = fileURLToPath(
-    new URL("../../../japanese-check/", import.meta.url),
+    new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
   );
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "japanese-check-version-")),
@@ -1395,7 +1404,7 @@ describe("checker version", () => {
 
 describe("receipts with a checker that is missing a part", () => {
   const checkerSource = fileURLToPath(
-    new URL("../../../japanese-check/", import.meta.url),
+    new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
   );
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "japanese-check-incomplete-")),
@@ -1518,7 +1527,7 @@ describe("receipts with a checker that is missing a part", () => {
 
 describe("japanese-check import closure", () => {
   const dir = fileURLToPath(
-    new URL("../../../japanese-check/", import.meta.url),
+    new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
   );
   const staticImport =
     /(?:\bimport|\bexport)\s+(?:type\s+)?(?:[^"';]*?\sfrom\s+)?["']([^"']+)["']/gu;

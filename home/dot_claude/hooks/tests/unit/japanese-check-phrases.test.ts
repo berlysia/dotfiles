@@ -3,21 +3,21 @@
 // rebuilt checks are held to the same cases.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { check } from "../../../japanese-check/analyze.ts";
-import type { Tokenizer } from "../../../japanese-check/contract.ts";
-import { AnalyzerOutputError } from "../../../japanese-check/contract.ts";
-import { matchKeeps } from "../../../japanese-check/keep.ts";
+import { check } from "../../../../dot_local/share/japanese-check/analyze.ts";
+import type { Tokenizer } from "../../../../dot_local/share/japanese-check/contract.ts";
+import { AnalyzerOutputError } from "../../../../dot_local/share/japanese-check/contract.ts";
+import { matchKeeps } from "../../../../dot_local/share/japanese-check/keep.ts";
 import {
   keepComments,
   paragraphs,
   proseLines,
   proseMasks,
-} from "../../../japanese-check/markdown.ts";
+} from "../../../../dot_local/share/japanese-check/markdown.ts";
 import {
   phraseFindings,
   selectPhraseFindings,
-} from "../../../japanese-check/phrases.ts";
-import type { Finding } from "../../../japanese-check/types.ts";
+} from "../../../../dot_local/share/japanese-check/phrases.ts";
+import type { Finding } from "../../../../dot_local/share/japanese-check/types.ts";
 import {
   createTestTokenizer,
   needsRuntime,

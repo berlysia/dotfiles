@@ -248,5 +248,12 @@ expect "M10: a profile cannot carry the forced sandbox_mode / approval_policy, a
     '.sandbox_mode == "workspace-write" and .approval_policy == "on-request" and .profile == "x"
      and .profiles.x == {"model": "o4-mini"} and .profiles.y == {"model": "gpt-5"}'
 
+new_case
+cp "$PROJECT_ROOT/home/dot_codex/.config.toml" "$CASE/src/dot_codex/.config.toml"
+XDG_STATE_HOME="$CASE/custom state/" expect "M11: Codex can write to the absolute XDG state directory" \
+    ".sandbox_workspace_write.writable_roots | index(\"$CASE/custom state/japanese-check\") != null"
+XDG_STATE_HOME=relative expect "M12: a relative XDG state directory uses the home default" \
+    ".sandbox_workspace_write.writable_roots | index(\"$HOME/.local/state/japanese-check\") != null"
+
 echo "Passed: $PASSED, Failed: $FAILED"
 [[ "$FAILED" -eq 0 ]]

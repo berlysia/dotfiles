@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 export const RECEIPTS_DIR = "receipts";
 export const SESSIONS_DIR = "sessions";
@@ -33,7 +33,10 @@ export function homeDirectory(): string {
 // Under the home directory, not the repository: the state must not depend on
 // the cwd of whichever process runs, and must stay out of any work tree.
 export function defaultStateDir(): string {
-  return join(homeDirectory(), ".claude", "state", "japanese-check");
+  const xdg = process.env.XDG_STATE_HOME;
+  const base =
+    xdg && isAbsolute(xdg) ? xdg : join(homeDirectory(), ".local", "state");
+  return join(base, "japanese-check");
 }
 
 export function object(value: unknown): value is Record<string, unknown> {
@@ -119,6 +122,30 @@ export function prepareState(
   }
   // The path may have been swapped between the first lstat and the chmod.
   inspect(stateDir, ops);
+}
+
+export function migrateState(): void {
+  const previous = join(homeDirectory(), ".claude", "state", "japanese-check");
+  const current = defaultStateDir();
+  if (previous !== current && statePathExists(previous)) {
+    inspect(previous, defaultOps);
+    if (statePathExists(current)) inspect(current, defaultOps);
+    mkdirSync(dirname(current), { recursive: true, mode: 0o700 });
+    // rename replaces an empty destination atomically. A nonempty destination
+    // or a different filesystem causes it to fail with the old state intact.
+    renameSync(previous, current);
+  }
+  prepareState(current);
+}
+
+function statePathExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if (missing(error)) return false;
+    throw error;
+  }
 }
 
 export function temporaryName(path: string): string {

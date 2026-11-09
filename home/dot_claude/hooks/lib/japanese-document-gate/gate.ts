@@ -1,25 +1,5 @@
 import { readFileSync } from "node:fs";
-import { verify } from "../../../japanese-check/receipts.ts";
-import {
-  ATTRIBUTION_SKIPPED_MARK,
-  defaultStateDir,
-  digest,
-  prepareState,
-  STOP_BLOCK_MARK,
-  StateDirError,
-} from "../../../japanese-check/state.ts";
-import type { Verification } from "../../../japanese-check/receipts.ts";
-import {
-  deleteMark,
-  hasMark,
-  pruneState,
-  readMark,
-  saveSnapshot,
-  takeSnapshot,
-  track,
-  tracked,
-  writeMark,
-} from "../../../japanese-check/tracking.ts";
+import type { Verification } from "../../../../dot_local/share/japanese-check/receipts.ts";
 import {
   autoTrackable,
   fileTargets,
@@ -29,10 +9,38 @@ import {
 import type { Candidates } from "./discovery.ts";
 import { analyzePublication } from "./publication.ts";
 import { object } from "./shared.ts";
+import { japaneseCheckModule } from "../japanese-check-path.ts";
 import { sanitizeForDisplay } from "../sanitize-display.ts";
 import { shellSingleQuote } from "../shell-quote.ts";
 
-const CLI = "node ~/.claude/japanese-check/cli.ts";
+const { verify } = (await import(
+  japaneseCheckModule("receipts.ts")
+)) as typeof import("../../../../dot_local/share/japanese-check/receipts.ts");
+const {
+  ATTRIBUTION_SKIPPED_MARK,
+  defaultStateDir,
+  digest,
+  prepareState,
+  STOP_BLOCK_MARK,
+  StateDirError,
+} = (await import(
+  japaneseCheckModule("state.ts")
+)) as typeof import("../../../../dot_local/share/japanese-check/state.ts");
+const {
+  deleteMark,
+  hasMark,
+  pruneState,
+  readMark,
+  saveSnapshot,
+  takeSnapshot,
+  track,
+  tracked,
+  writeMark,
+} = (await import(
+  japaneseCheckModule("tracking.ts")
+)) as typeof import("../../../../dot_local/share/japanese-check/tracking.ts");
+
+const CLI = "japanese-check";
 const STOP_BLOCK_LIMIT = 3;
 
 export interface GateDeps {
@@ -79,7 +87,7 @@ function attributeBashWrites(
   if (!snapshot || !after?.ok) {
     if (hasMark(session, ATTRIBUTION_SKIPPED_MARK, stateDir)) return null;
     writeMark(session, ATTRIBUTION_SKIPPED_MARK, true, stateDir);
-    return "[japanese-document-gate] この Bash 呼び出しで書かれた日本語文書を特定できませんでした（呼び出しの識別子か git の一覧が得られない）。Bash で日本語文書を書いたなら、node ~/.claude/japanese-check/cli.ts track <文書> --session <session_id> で追跡に加えてください。この知らせはセッションに 1 回だけ出ます。";
+    return "[japanese-document-gate] この Bash 呼び出しで書かれた日本語文書を特定できませんでした（呼び出しの識別子か git の一覧が得られない）。Bash で日本語文書を書いたなら、japanese-check track <文書> --session <session_id> で追跡に加えてください。この知らせはセッションに 1 回だけ出ます。";
   }
   for (const file of new Set([...after.paths, ...Object.keys(snapshot)])) {
     if (!autoTrackable(file, cwd)) continue;

@@ -24,8 +24,8 @@ import {
   mapPartOfSpeech,
   mergeAsciiRuns,
   platformPackageName,
-} from "../../../japanese-check/adapter-lindera-unidic.ts";
-import { calques } from "../../../japanese-check/analyze.ts";
+} from "../../../../dot_local/share/japanese-check/adapter-lindera-unidic.ts";
+import { calques } from "../../../../dot_local/share/japanese-check/analyze.ts";
 import {
   AnalyzerOutputError,
   isNoun,
@@ -35,9 +35,9 @@ import {
   makeTokenizer,
   renyokei,
   validateTokens,
-} from "../../../japanese-check/contract.ts";
-import type { AnalyzedToken } from "../../../japanese-check/contract.ts";
-import { proseLines } from "../../../japanese-check/markdown.ts";
+} from "../../../../dot_local/share/japanese-check/contract.ts";
+import type { AnalyzedToken } from "../../../../dot_local/share/japanese-check/contract.ts";
+import { proseLines } from "../../../../dot_local/share/japanese-check/markdown.ts";
 import { rawEntry, reviewFrom } from "../support/japanese-check-words.ts";
 import {
   RUNTIME_DIR,

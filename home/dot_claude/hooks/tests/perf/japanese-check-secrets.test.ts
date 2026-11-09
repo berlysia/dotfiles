@@ -1,7 +1,7 @@
 // Upper bounds only. Behaviour is covered in unit/japanese-check-secrets.test.ts.
 import { ok } from "node:assert";
 import { describe, it } from "node:test";
-import { scanSecrets } from "../../../japanese-check/secrets.ts";
+import { scanSecrets } from "../../../../dot_local/share/japanese-check/secrets.ts";
 
 describe("secret shape scan time", () => {
   it("scans hostile 256 KB lines within two seconds each", () => {
