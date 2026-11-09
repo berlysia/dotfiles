@@ -94,6 +94,7 @@ install-packages-*-windows.ps1
 !.local/bin
 !.local/bin/hook-timing
 !.local/bin/dotfiles
+!.local/bin/formal-check
 !.local/bin/japanese-check
 !.local/bin/workflow-cli
 !.local/bin/git-worktree-create
