@@ -1,9 +1,11 @@
 #!/bin/sh
 # shellcheck shell=sh
 # shellcheck disable=SC3043,SC2154,SC3067
+# shellcheck source=/dev/null
+[ -f "$SHELL_COMMON/time_limit.sh" ] && . "$SHELL_COMMON/time_limit.sh"
 
 _shell_updates_start() {
-  local cache now last bin dir count timeout_cmd name interval
+  local cache now last bin dir count name interval
   cache=${XDG_CACHE_HOME:-$HOME/.cache}/shell-updates
   now=$(date +%s) || return 0
   for name in chezmoi mise; do
@@ -15,15 +17,11 @@ _shell_updates_start() {
       cat "$cache/$name.msg"
     fi
   done
-  timeout_cmd=
-  if command -v timeout >/dev/null 2>&1; then timeout_cmd=timeout
-  elif command -v gtimeout >/dev/null 2>&1; then timeout_cmd=gtimeout
-  fi
-  if [ -n "$timeout_cmd" ] && [ -f "$cache/dotfiles.dir" ]; then
+  if command -v time_limit_available >/dev/null 2>&1 && time_limit_available && [ -f "$cache/dotfiles.dir" ]; then
     IFS= read -r dir < "$cache/dotfiles.dir"
     if [ -d "$dir" ]; then
       # shellcheck disable=SC1083
-      count=$(GIT_OPTIONAL_LOCKS=0 "$timeout_cmd" 1 git -C "$dir" rev-list --count HEAD..@{u} 2>/dev/null) || count=
+      count=$(GIT_OPTIONAL_LOCKS=0 time_limit 1 git -C "$dir" rev-list --count HEAD..@{u} 2>/dev/null) || count=
       case $count in ''|*[!0-9]*) ;; *) [ "$count" -gt 0 ] && printf "💡 dotfiles: %s commit(s) behind remote (run 'chezmoi update' to update)\n" "$count" ;; esac
     fi
   fi

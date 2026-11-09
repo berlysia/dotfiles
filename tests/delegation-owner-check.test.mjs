@@ -197,7 +197,16 @@ test("owner-check: a gh that fails (not signed in) is owner-unverifiable", async
 test("owner-check: a gh that outlives the limit is killed with its child", async () => {
   await withWorld({}, async (w) => {
     const pidFile = join(w.root, "child.pid");
-    w.writeGh({ extra: `sleep 30 & echo $! > '${pidFile}'; wait` });
+    w.writeGh({
+      extra: `[ -z "$STUB_WARMUP" ] || exit 0; sleep 30 & echo $! > '${pidFile}'; wait`,
+    });
+    // macOS scans a freshly written script on its first exec (0.1-1.5 s measured), and that time
+    // would count against the limit: a kill before the script writes the pid file reads as a
+    // missing file, not as a test of the group kill. Why not a longer limit: the scan time has
+    // no upper bound under load, so a warm-up exec pays it before the clock starts.
+    childProcess.spawnSync(w.gh, [], {
+      env: { ...w.env, STUB_WARMUP: "1" },
+    });
     const started = Date.now();
     const v = await w.check({ timeoutMs: 300 });
     assert.equal(v.ok, false);

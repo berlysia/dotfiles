@@ -981,8 +981,16 @@ function wslInitFixture(t) {
   mkdirSync(bin, { recursive: true });
   mkdirSync(shell, { recursive: true });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
-  const command = (path, body) =>
+  // The first exec of a freshly written script takes 0.1-1.5 s on macOS (security scan).
+  // init.sh runs several of these stubs, so the scans add up against the probe's limit and
+  // the run's own guard. Pay each one here; HOME points nowhere so no stub leaves a record.
+  const command = (path, body) => {
     writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    spawnSync(path, [], {
+      env: { PATH: "/usr/bin:/bin", HOME: join(home, "missing") },
+      stdio: "ignore",
+    });
+  };
   command(join(bin, "uname"), "echo Linux");
   command(
     join(bin, "grep"),
@@ -1001,6 +1009,10 @@ function wslInitFixture(t) {
       .pathname,
     join(shell, "wsl_ssh_agent.sh"),
   );
+  symlinkSync(
+    new URL("../home/dot_shell_common/time_limit.sh", import.meta.url).pathname,
+    join(shell, "time_limit.sh"),
+  );
   const init = new URL("../home/dot_shell_common/init.sh", import.meta.url)
     .pathname;
   const env = {
@@ -1011,7 +1023,7 @@ function wslInitFixture(t) {
     PATH: `${bin}:/usr/bin:/bin`,
     SSH_CONNECTION: "remote",
     SSH_AUTH_SOCK: "/forwarded",
-    SHELL_SSH_AGENT_TIMEOUT: "0.05",
+    SHELL_SSH_AGENT_TIMEOUT: "0.15",
     HAS_MISE: "0",
     HAS_OPAM: "0",
   };
@@ -1063,6 +1075,7 @@ test("WSL init starts the bridge when forwarded agent fails or times out", (t) =
 
 test("WSL init does not probe without timeout or outside SSH", (t) => {
   const f = wslInitFixture(t);
+  // Only these three commands: no timeout, gtimeout or perl, so time_limit has no method.
   const limited = join(f.home, "limited");
   mkdirSync(limited);
   for (const name of ["uname", "grep", "ssh-add"])

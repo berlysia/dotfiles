@@ -18,7 +18,6 @@ import {
   fileOf,
   filesResult,
   injectedDeps,
-  statLine,
 } from "../support/sessions-inject.ts";
 
 const SESSION_202 = "00000000-0000-4000-8000-000000000202";
@@ -43,10 +42,10 @@ function depsFor(
   );
   return injectedDeps({
     readSessionFiles: () => filesResult(files),
-    readStat: (pid) => {
+    readProcessStart: (pid) => {
       const start = procStarts.get(pid);
-      if (pid === SELF_PID || start === undefined) return statLine(pid, "1");
-      return statLine(pid, start);
+      if (pid === SELF_PID || start === undefined) return "1";
+      return start;
     },
     identifyRepo: async () => GIT,
     ...overrides,
@@ -195,8 +194,8 @@ describe("listSessions row building", () => {
       [fileOf(201)],
       {},
       {
-        readStat: (pid) => {
-          if (pid === SELF_PID) return statLine(pid, "1");
+        readProcessStart: (pid) => {
+          if (pid === SELF_PID) return "1";
           throw Object.assign(new Error("EACCES"), { code: "EACCES" });
         },
       },
@@ -210,8 +209,8 @@ describe("listSessions row building", () => {
       [fileOf(201), fileOf(202)],
       {},
       {
-        readStat: () => {
-          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        readProcessStart: () => {
+          throw new Error("process inspection unavailable");
         },
       },
     );

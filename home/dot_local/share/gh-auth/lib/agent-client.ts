@@ -51,8 +51,12 @@ export function exchange(
       if (nl >= 0) done(data.slice(0, nl));
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
+      // connect() on a path that is not a socket gives ECONNREFUSED on Linux
+      // but ENOTSOCK on macOS; both mean nothing listens there.
       done(
-        error.code === "ENOENT" || error.code === "ECONNREFUSED"
+        error.code === "ENOENT" ||
+          error.code === "ECONNREFUSED" ||
+          error.code === "ENOTSOCK"
           ? "stopped"
           : null,
       );

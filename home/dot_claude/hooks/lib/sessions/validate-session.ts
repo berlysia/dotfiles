@@ -1,3 +1,4 @@
+import { isProcessStartShape } from "../platform.ts";
 import type { SessionStatus } from "./types.ts";
 
 export type ValidSession = {
@@ -14,7 +15,6 @@ export type ValidSession = {
 // a file written by another process.
 export type ValidateResult = { ok: true; value: ValidSession } | { ok: false };
 
-const PROC_START = /^[0-9]{1,20}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // NUL, C0, DEL, C1. Cut before the value reaches git.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -44,7 +44,8 @@ export function validateSession(text: string, filePid: number): ValidateResult {
   ) {
     return FAIL;
   }
-  if (typeof procStart !== "string" || !PROC_START.test(procStart)) return FAIL;
+  if (typeof procStart !== "string" || !isProcessStartShape(procStart))
+    return FAIL;
   if (typeof sessionId !== "string" || !UUID.test(sessionId)) return FAIL;
   if (typeof cwd !== "string" || !cwd.startsWith("/") || CONTROL.test(cwd))
     return FAIL;

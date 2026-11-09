@@ -27,8 +27,21 @@ function fixture(t) {
   mkdirSync(bin, { recursive: true });
   mkdirSync(cache, { recursive: true });
   mkdirSync(join(root, ".local/bin"), { recursive: true });
-  const command = (name, body, dir = bin) =>
-    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  // The first exec of a freshly written script can take 0.1-1.5 s on macOS (security
+  // scan), and a time_limit around the stub counts that time. Each stub therefore
+  // exits at once when STUB_WARMUP is set and is run that way right after writing, so
+  // the scan is paid before any test clock starts.
+  const command = (name, body, dir = bin) => {
+    const path = join(dir, name);
+    writeFileSync(
+      path,
+      `#!/bin/sh\n[ -z "$STUB_WARMUP" ] || exit 0\n${body}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    spawnSync(path, { env: { STUB_WARMUP: "1", PATH: "/usr/bin:/bin" } });
+  };
   command(
     "chezmoi",
     'case "$1" in --version) echo "chezmoi version v1.0.0" ;; source-path) printf "%s\\n" "$HOME" ;; esac',
@@ -44,7 +57,12 @@ function fixture(t) {
     HOME: root,
     XDG_CACHE_HOME: join(root, "cache"),
     PATH: `${bin}:/usr/bin:/bin`,
-    SHELL_UPDATES_TIMEOUT_SCALE: "0.005",
+    SHELL_COMMON: resolve("home/dot_shell_common"),
+    // The first exec of a freshly written script takes 100-400 ms on macOS (security
+    // scan), and that time counts against the limit. The scale must stay well above it
+    // for tests that expect the command to finish; the test that expects expiry warms
+    // its stub first and shrinks the scale.
+    SHELL_UPDATES_TIMEOUT_SCALE: "0.05",
   };
   const run = (...args) =>
     spawnSync("sh", [worker, ...args], {
@@ -208,6 +226,7 @@ function fakeWorker(f, body) {
   f.command("worker.sh", body, dir);
   return join(f.root, "shell");
 }
+// PATH with no timeout, gtimeout or perl, so time_limit has no method at all.
 function withoutTimeout(f) {
   const bin = join(f.root, "limited");
   mkdirSync(bin);
@@ -220,11 +239,18 @@ function withoutTimeout(f) {
     "rm",
     "mv",
     "awk",
+    "dirname",
     "grep",
     "head",
     "mktemp",
   ])
-    symlinkSync(`/usr/bin/${name}`, join(bin, name));
+    // Where a tool lives differs between distros (/usr/bin/cat vs /bin/cat), so look it up.
+    symlinkSync(
+      ["/usr/bin", "/bin"]
+        .map((dir) => join(dir, name))
+        .find((path) => existsSync(path)),
+      join(bin, name),
+    );
   return bin;
 }
 
@@ -486,8 +512,11 @@ test("timed out fetch terminates its grandchild and releases lock", async (t) =>
   });
   await until(() => {
     try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      return stat.split(" ")[2] === "Z";
+      // `ps` instead of /proc, which macOS lacks; empty output means the pid is gone.
+      const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+        encoding: "utf8",
+      }).stdout.trim();
+      return state === "" || state.startsWith("Z");
     } catch (error) {
       if (error.code === "ENOENT") return true;
       throw error;

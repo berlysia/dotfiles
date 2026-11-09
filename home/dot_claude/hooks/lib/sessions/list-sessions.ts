@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { compareProcessStart, readProcessStart } from "../platform.ts";
 import { isAddressableName, sanitizeLabel } from "../sanitize-label.ts";
-import { liveness, type ReadStat } from "./liveness.ts";
+import { liveness, type ReadProcessStart } from "./liveness.ts";
 import { identifyRepo, defaultRepoIdentityDeps } from "./repo-identity.ts";
 import {
   readSessionFiles,
@@ -22,7 +22,7 @@ export type ListSessionsDeps = {
   readSessionFiles: (
     dir: string,
   ) => ReadSessionFilesResult | Promise<ReadSessionFilesResult>;
-  readStat: ReadStat;
+  readProcessStart: ReadProcessStart;
   selfPid: number;
   identifyRepo: (cwd: string, signal: AbortSignal) => Promise<RepoIdentity>;
   setTimer: (callback: () => void, ms: number) => unknown;
@@ -49,7 +49,7 @@ export type ListSessionsResult =
 export function defaultListSessionsDeps(): ListSessionsDeps {
   return {
     readSessionFiles: (dir) => readSessionFiles(dir),
-    readStat: (pid) => readFileSync(`/proc/${pid}/stat`, "utf8"),
+    readProcessStart,
     selfPid: process.pid,
     identifyRepo: (cwd, signal) =>
       identifyRepo(cwd, defaultRepoIdentityDeps, signal),
@@ -84,12 +84,12 @@ const ERROR_IDENTITY: RepoIdentity = {
 const compareCodeUnits = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
 
-// BigInt: a 20-digit start time can exceed 2^53 and Number would merge two
-// different values.
+// Start identity first because it is the process's own clock; startedAt is
+// the session's and would not separate two processes of one resumed session.
+// The comparison lives in platform.ts since its form differs per OS.
 function newerProcess(a: ValidSession, b: ValidSession): ValidSession {
-  const sa = BigInt(a.procStart);
-  const sb = BigInt(b.procStart);
-  if (sa !== sb) return sa > sb ? a : b;
+  const order = compareProcessStart(a.procStart, b.procStart);
+  if (order !== 0) return order > 0 ? a : b;
   return a.pid <= b.pid ? a : b;
 }
 
@@ -218,11 +218,12 @@ export async function listSessions(
   if (!read.ok) return { ok: false, error: read.error };
   const { files, scanned, skippedBeforeContent } = read.value;
 
-  // If /proc itself is unreadable every pid would look dead and the list would
-  // come back empty; "unknown" keeps the rows visible instead.
+  // If process inspection itself is broken (no /proc, no ps) every pid would
+  // look dead and the list would come back empty; "unknown" keeps the rows
+  // visible instead. Our own pid must exist, so undefined is a failure too.
   let procReadable = true;
   try {
-    deps.readStat(deps.selfPid);
+    if (deps.readProcessStart(deps.selfPid) === undefined) procReadable = false;
   } catch {
     procReadable = false;
   }
@@ -237,7 +238,11 @@ export async function listSessions(
       continue;
     }
     const state = procReadable
-      ? liveness(result.value.pid, result.value.procStart, deps.readStat)
+      ? liveness(
+          result.value.pid,
+          result.value.procStart,
+          deps.readProcessStart,
+        )
       : "unknown";
     if (state === "dead") continue;
     alive.push(result.value);

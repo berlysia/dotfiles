@@ -25,13 +25,6 @@ export const inject = JSON.parse(
   readFileSync(join(FIXTURES, "dir-basic.inject.json"), "utf8"),
 ) as Inject;
 
-const enoent = () =>
-  Object.assign(new Error("ENOENT"), { code: "ENOENT" as const });
-
-/** A /proc/<pid>/stat line whose 22nd field is `procStart`. */
-export const statLine = (pid: number, procStart: string): string =>
-  `${pid} (x) S ${"0 ".repeat(18)}${procStart} 0`;
-
 export function injectedDeps(overrides: Partial<ListSessionsDeps> = {}): {
   deps: ListSessionsDeps;
   identifyCalls: string[];
@@ -39,14 +32,11 @@ export function injectedDeps(overrides: Partial<ListSessionsDeps> = {}): {
   const identifyCalls: string[] = [];
   const deps: ListSessionsDeps = {
     readSessionFiles: (dir) => readSessionFiles(dir),
-    readStat: (pid) => {
-      if (pid === SELF_PID) return statLine(pid, "1");
-      if (inject.liveness[String(pid)] !== "alive") throw enoent();
+    readProcessStart: (pid) => {
+      if (pid === SELF_PID) return "1";
+      if (inject.liveness[String(pid)] !== "alive") return undefined;
       const text = readFileSync(join(FIXTURE_DIR, `${pid}.json`), "utf8");
-      return statLine(
-        pid,
-        (JSON.parse(text) as { procStart: string }).procStart,
-      );
+      return (JSON.parse(text) as { procStart: string }).procStart;
     },
     selfPid: SELF_PID,
     identifyRepo: async (cwd) => {

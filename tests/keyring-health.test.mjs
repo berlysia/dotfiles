@@ -10,9 +10,7 @@ const script = path.join(
   import.meta.dirname,
   "../home/dot_shell_common/keyring_health.sh",
 );
-const timeoutPath = spawnSync("sh", ["-c", "command -v timeout"], {
-  encoding: "utf8",
-}).stdout.trim();
+const shellCommon = path.join(import.meta.dirname, "../home/dot_shell_common");
 
 const FAKE_BUSCTL = `#!/bin/sh
 case "$FAKE_BUSCTL" in
@@ -37,8 +35,8 @@ before(() => {
   withoutBusctl = path.join(dir, "without");
   for (const bin of [withBusctl, withoutBusctl]) {
     fs.mkdirSync(bin);
-    fs.symlinkSync(timeoutPath, path.join(bin, "timeout"));
-    for (const tool of ["sleep", "sh"]) {
+    // No timeout or gtimeout here: time_limit falls back to perl.
+    for (const tool of ["sleep", "sh", "perl"]) {
       const real = spawnSync("sh", ["-c", `command -v ${tool}`], {
         encoding: "utf8",
       }).stdout.trim();
@@ -53,7 +51,7 @@ after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 function run(
   mode,
-  { bin = withBusctl, limit = "0.2", bus = "unix:path=/nonexistent" } = {},
+  { bin = withBusctl, limit = "5", bus = "unix:path=/nonexistent" } = {},
 ) {
   const probe = `. "${script}"; echo "leak=[\${_kr_limit-}\${_kr_out-}\${_kr_rc-}\${_kr_warn-}]"`;
   const started = Date.now();
@@ -61,6 +59,7 @@ function run(
     env: {
       PATH: bin,
       HOME: dir,
+      SHELL_COMMON: shellCommon,
       FAKE_BUSCTL: mode,
       KEYRING_HEALTH_TIMEOUT: limit,
       ...(bus ? { DBUS_SESSION_BUS_ADDRESS: bus } : {}),
@@ -75,30 +74,26 @@ function run(
 const warnings = (stderr) =>
   stderr.split("\n").filter((l) => l.startsWith("warning:"));
 
-describe(
-  "keyring_health.sh",
-  { skip: !timeoutPath && "timeout is not installed" },
-  () => {
-    it("warns once within the limit when the keyring does not answer", () => {
-      const { stderr, ms } = run("sleep");
-      assert.equal(warnings(stderr).length, 1);
-      assert.ok(ms >= 150 && ms < 500, `took ${ms} ms`);
-    });
+describe("keyring_health.sh", () => {
+  it("warns once within the limit when the keyring does not answer", () => {
+    const { stderr, ms } = run("sleep", { limit: "0.2" });
+    assert.equal(warnings(stderr).length, 1);
+    assert.ok(ms >= 150 && ms < 900, `took ${ms} ms`);
+  });
 
-    it("warns on a D-Bus timeout or no-reply error", () => {
-      assert.equal(warnings(run("timeout").stderr).length, 1);
-      assert.equal(warnings(run("noreply").stderr).length, 1);
-    });
+  it("warns on a D-Bus timeout or no-reply error", () => {
+    assert.equal(warnings(run("timeout").stderr).length, 1);
+    assert.equal(warnings(run("noreply").stderr).length, 1);
+  });
 
-    for (const mode of ["true", "false", "service", "object"]) {
-      it(`stays silent for ${mode}`, () => {
-        assert.equal(run(mode).stderr, "");
-      });
-    }
-
-    it("stays silent without busctl or without a session bus", () => {
-      assert.equal(run("sleep", { bin: withoutBusctl }).stderr, "");
-      assert.equal(run("sleep", { bus: "" }).stderr, "");
+  for (const mode of ["true", "false", "service", "object"]) {
+    it(`stays silent for ${mode}`, () => {
+      assert.equal(run(mode).stderr, "");
     });
-  },
-);
+  }
+
+  it("stays silent without busctl or without a session bus", () => {
+    assert.equal(run("sleep", { bin: withoutBusctl }).stderr, "");
+    assert.equal(run("sleep", { bus: "" }).stderr, "");
+  });
+});

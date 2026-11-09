@@ -39,6 +39,8 @@ cd "$policy_home/.claude/hooks" || {
 
 # A selector only: the CLI verifies the parent rollout in the passwd home's
 # .codex directory. Do not inherit CODEX_HOME or other caller-chosen paths.
+# Expanded below as ${codex_env[@]+...}: macOS /bin/bash is 3.2, where
+# "${codex_env[@]}" on an empty array is an unbound-variable error under set -u.
 codex_env=()
 if [[ -n ${CODEX_THREAD_ID+x} ]]; then
 	codex_env=("CODEX_THREAD_ID=$CODEX_THREAD_ID")
@@ -52,5 +54,5 @@ exec env -i \
 	PATH="$policy_home/.local/share/gh-auth/bin:$policy_home/.local/share/mise/shims:/usr/bin:/bin" \
 	XDG_RUNTIME_DIR="/run/user/$(id -u)" \
 	LANG="C.UTF-8" \
-	"${codex_env[@]}" \
+	${codex_env[@]+"${codex_env[@]}"} \
 	bun --config=/dev/null --no-env-file --no-install run --silent "$policy_home/.claude/hooks/cli/delivery-policy.ts" --cwd "$original_cwd" "$@"
