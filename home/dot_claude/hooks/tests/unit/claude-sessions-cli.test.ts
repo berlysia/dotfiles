@@ -16,6 +16,7 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runCli, type RunCliDeps } from "../../cli/claude-sessions.ts";
 import { emitAndExit } from "../../lib/emit-and-exit.ts";
+import { readProcessStart } from "../../lib/platform.ts";
 import {
   SCHEMA_VERSION,
   SESSION_LIST_KEYS,
@@ -658,13 +659,8 @@ describe("claude-sessions as a process", () => {
     const home = realpathSync(mkdtempSync(join(tmp, "home-")));
     const dir = join(home, ".claude", "sessions");
     mkdirSync(dir, { recursive: true });
-    const stat = readFileSync("/proc/self/stat", "utf8");
-    const after = stat
-      .slice(stat.lastIndexOf(")") + 1)
-      .trim()
-      .split(/\s+/);
-    // The test process itself is the "session"; its start time is field 22.
-    const procStart = after[19] as string;
+    // The test process itself is the "session".
+    const procStart = readProcessStart(process.pid) as string;
     writeFileSync(
       join(dir, `${process.pid}.json`),
       JSON.stringify({

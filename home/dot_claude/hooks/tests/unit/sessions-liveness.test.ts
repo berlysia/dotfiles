@@ -1,50 +1,37 @@
 #!/usr/bin/env node --test
 
 import { strictEqual } from "node:assert";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { liveness } from "../../lib/sessions/liveness.ts";
-
-// Fields 3..21 are 19 tokens (state + 18 numbers), then field 22 is starttime.
-const statLine = (comm: string, startTime: string, filler = 18): string =>
-  `1234 (${comm}) S ${Array.from({ length: filler }, () => "1").join(" ")} ${startTime} 999 888`;
-
-const throwing = (code: string) => (): string => {
-  throw Object.assign(new Error(code), { code });
-};
+import { readProcessStart } from "../../lib/platform.ts";
 
 describe("liveness", () => {
-  it("is alive when the 20th token after the last ) matches, even if comm contains )", () => {
+  it("is alive when the start identity matches", () => {
     strictEqual(
-      liveness(1234, "43648818", () => statLine("a) b", "43648818")),
+      liveness(1234, "43648818", () => "43648818"),
       "alive",
     );
   });
-  it("is dead when the start time differs (recycled pid)", () => {
+  it("is alive for the macOS lstart form, double space included", () => {
+    const lstart = "Mon Nov  9 01:50:51 2026";
     strictEqual(
-      liveness(1234, "1", () => statLine("a) b", "43648818")),
+      liveness(1234, lstart, () => lstart),
+      "alive",
+    );
+  });
+  it("is dead when the start identity differs (recycled pid)", () => {
+    strictEqual(
+      liveness(1234, "1", () => "43648818"),
       "dead",
     );
   });
-  it("is unknown when fewer than 20 tokens follow the last )", () => {
-    // 19 tokens: state + 17 fillers + starttime
+  it("is dead when the pid does not exist", () => {
     strictEqual(
-      liveness(1234, "5", () => statLine("a", "5", 17).split(" 999")[0]!),
-      "unknown",
+      liveness(1234, "1", () => undefined),
+      "dead",
     );
   });
-  it("is unknown without a )", () => {
-    strictEqual(
-      liveness(1234, "1", () => "garbage"),
-      "unknown",
-    );
-  });
-  it("is dead on ENOENT and ESRCH", () => {
-    strictEqual(liveness(1234, "1", throwing("ENOENT")), "dead");
-    strictEqual(liveness(1234, "1", throwing("ESRCH")), "dead");
-  });
-  it("is unknown on EACCES and on an error without a code", () => {
-    strictEqual(liveness(1234, "1", throwing("EACCES")), "unknown");
+  it("is unknown when the reader throws", () => {
     strictEqual(
       liveness(1234, "1", () => {
         throw new Error("boom");
@@ -52,20 +39,10 @@ describe("liveness", () => {
       "unknown",
     );
   });
-  it("reads field 22 of this machine's /proc/self/stat", (t) => {
-    let line: string;
-    try {
-      line = readFileSync("/proc/self/stat", "utf8");
-    } catch {
-      t.skip("no /proc");
-      return;
-    }
-    const after = line
-      .slice(line.lastIndexOf(")") + 1)
-      .trim()
-      .split(/\s+/);
+  it("is alive for this process through the platform layer", () => {
+    const own = readProcessStart(process.pid);
     strictEqual(
-      liveness(1, after[19]!, () => line),
+      liveness(process.pid, own as string, readProcessStart),
       "alive",
     );
   });

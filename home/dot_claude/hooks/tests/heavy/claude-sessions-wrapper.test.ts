@@ -22,6 +22,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { notStrictEqual, ok, strictEqual } from "node:assert";
 import type { SessionList } from "../../lib/sessions/types.ts";
+import { readProcessStart } from "../../lib/platform.ts";
 
 const HOOKS = fileURLToPath(new URL("../..", import.meta.url));
 const WRAPPER_SRC = fileURLToPath(
@@ -66,13 +67,7 @@ const makeCwd = (name: string) => {
   return dir;
 };
 
-const startTimeOfSelf = (): string => {
-  const stat = readFileSync("/proc/self/stat", "utf8");
-  return stat
-    .slice(stat.lastIndexOf(")") + 1)
-    .trim()
-    .split(/\s+/)[19] as string;
-};
+const startTimeOfSelf = (): string => readProcessStart(process.pid) as string;
 
 describe("claude-sessions wrapper", () => {
   it("does not run a bunfig.toml preload from the cwd", () => {
