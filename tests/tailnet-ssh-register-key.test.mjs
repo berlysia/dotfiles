@@ -1,66 +1,40 @@
 import assert from "node:assert/strict";
 import {
-  copyFileSync,
   existsSync,
   chmodSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test, { after } from "node:test";
-import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
+import { spawnSync, execFileSync } from "node:child_process";
+
 import {
   fingerprint,
-  inventoryTemplate,
   parseInventoryItem,
   validateRegisterKeyRequestText,
   buildRegisterKeyEdit,
   registerKey,
 } from "../home/dot_local/bin/executable_tailnet-ssh.mts";
+import { legacyInventoryItem } from "./lib/tailnet-ssh-fixture.mjs";
+
 import {
-  createTailnetFixture,
-  legacyInventoryItem,
-} from "./lib/tailnet-ssh-fixture.mjs";
+  fx,
+  keyDirectory,
+  key,
+  fixture,
+  sectionItemFromModel,
+  requestText,
+  newHost,
+  registrationScenario,
+  lockPaths,
+  assertLockClean,
+  createRegisterCliHarness,
+} from "./lib/tailnet-ssh-register-key-support.mjs";
 
-const fx = createTailnetFixture();
 after(() => fx.cleanup());
-const { keyDirectory, key, fixture, scenario } = fx;
-
-function sectionItemFromModel(model) {
-  return inventoryTemplate(legacyInventoryItem(model.inventory));
-}
-
-function requestText(name, publicKey, host, keyFingerprint = undefined) {
-  return JSON.stringify({
-    name,
-    publicKey,
-    ...(keyFingerprint !== undefined ? { keyFingerprint } : {}),
-    ...(host ? { host } : {}),
-  });
-}
-
-function newHost(overrides = {}) {
-  return {
-    name: "new-host",
-    hostname: "new-host.invalid",
-    user: "fictional-user",
-    platform: process.platform === "darwin" ? "darwin" : "linux",
-    localHostname: "new-host-machine.invalid",
-    ...overrides,
-  };
-}
-
-function registrationScenario(t) {
-  const model = scenario(t);
-  model.inventory.machines.forEach((machine, index) => {
-    machine.localHostname = `fixture-machine-${index}.invalid`;
-  });
-  return model;
-}
 
 test("register-key request validation accepts keygen output and strips comments", () => {
   const plain = key(60);
@@ -503,17 +477,6 @@ function runRegisterHarness(harness, options = {}) {
     writeOutput: (text) => harness.output.push(text),
     ...options,
   });
-}
-
-function lockPaths(home) {
-  const directory = join(home, ".config", "tailnet-ssh");
-  return { directory, path: join(directory, "register-key.lock") };
-}
-
-function assertLockClean(home) {
-  const { directory, path } = lockPaths(home);
-  assert.equal(existsSync(path), false);
-  assert.deepEqual(readdirSync(directory), []);
 }
 
 test("register-key write sequence uses the verified ID and vault for all six calls", (t) => {
@@ -1032,135 +995,6 @@ test("register-key removes its lock and temporary file after success, validation
   assert.deepEqual(readdirSync(directory), ["register-key.lock"]);
 });
 
-function createRegisterCliHarness(t, options = {}) {
-  const model = registrationScenario(t);
-  const home = fixture(t);
-  const initial = sectionItemFromModel(model);
-  const publicKey = options.publicKey ?? key(82);
-  const request = requestText(
-    options.name ?? "cli-register-key",
-    publicKey,
-    options.host,
-  );
-  const validated = validateRegisterKeyRequestText(request);
-  const dryRun = buildRegisterKeyEdit(initial, validated).item;
-  const bin = join(home, "bin");
-  mkdirSync(bin);
-  const itemPath = join(home, "item.json");
-  const dryRunPath = join(home, "dry-run.json");
-  const requestPath = join(home, "request.json");
-  const helperPath = join(home, "tailnet-ssh.mts");
-  const logPath = join(home, "op.log");
-  const markerPath = join(home, "op.marker");
-  const getReleasePath = join(home, "get.release");
-  const getCountPath = join(home, "get-count");
-  writeFileSync(itemPath, JSON.stringify(initial));
-  writeFileSync(dryRunPath, JSON.stringify(options.dryRun ?? dryRun));
-  writeFileSync(requestPath, request);
-  copyFileSync(
-    new URL(
-      "../home/dot_local/bin/executable_tailnet-ssh.mts",
-      import.meta.url,
-    ),
-    helperPath,
-  );
-  const opPath = join(bin, "op");
-  writeFakeBin(
-    opPath,
-    `#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.TAILNET_TEST_LOG, JSON.stringify(args) + "\\n");
-if (args[1] === "get") {
-  const countPath = process.env.TAILNET_TEST_GET_COUNT;
-  const count = Number(fs.existsSync(countPath) ? fs.readFileSync(countPath, "utf8") : "0") + 1;
-  fs.writeFileSync(countPath, String(count));
-  if (count === 1 && process.env.TAILNET_TEST_MARKER) {
-    fs.writeFileSync(process.env.TAILNET_TEST_MARKER, "get");
-    if (process.env.TAILNET_TEST_GET_RELEASE) {
-      while (!fs.existsSync(process.env.TAILNET_TEST_GET_RELEASE)) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-      }
-    }
-  }
-  process.stdout.write(fs.readFileSync(process.env.TAILNET_TEST_ITEM, "utf8"));
-} else if (args[1] === "list") {
-  const item = JSON.parse(fs.readFileSync(process.env.TAILNET_TEST_ITEM, "utf8"));
-  process.stdout.write(JSON.stringify([{ id: item.id, title: "Tailnet SSH inventory" }]));
-} else if (args[1] === "edit" && args.includes("--dry-run")) {
-  process.stdout.write(fs.readFileSync(process.env.TAILNET_TEST_DRY_RUN, "utf8"));
-} else if (args[1] === "edit") {
-  if (process.env.TAILNET_TEST_EDIT_MARKER) {
-    fs.writeFileSync(process.env.TAILNET_TEST_EDIT_MARKER, "edit");
-    process.kill(process.ppid, "SIGTERM");
-  }
-}
-`,
-  );
-  const env = {
-    ...process.env,
-    HOME: home,
-    PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}`,
-    TAILNET_TEST_ITEM: itemPath,
-    TAILNET_TEST_DRY_RUN: dryRunPath,
-    TAILNET_TEST_LOG: logPath,
-    TAILNET_TEST_MARKER: options.markerFirstGet ? markerPath : "",
-    TAILNET_TEST_GET_RELEASE: options.holdFirstGet ? getReleasePath : "",
-    TAILNET_TEST_GET_COUNT: getCountPath,
-  };
-  return {
-    bin,
-    dryRun,
-    env,
-    getCountPath,
-    getReleasePath,
-    helperPath,
-    home,
-    initial,
-    logPath,
-    markerPath,
-    opPath,
-    requestPath,
-  };
-}
-
-function spawnRegisterCli(
-  harness,
-  args = ["register-key", harness.requestPath],
-) {
-  const child = spawn(process.execPath, [harness.helperPath, ...args], {
-    env: harness.env,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
-  child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
-  child.stdin.end();
-  return {
-    child,
-    output: () => ({ stdout, stderr }),
-    exited: new Promise((resolve) => {
-      child.once("exit", (code, signal) => resolve({ code, signal }));
-    }),
-  };
-}
-
-async function waitForFile(path, child, timeoutMs = 2500, output) {
-  const deadline = Date.now() + timeoutMs;
-  while (
-    !existsSync(path) &&
-    Date.now() < deadline &&
-    child.exitCode === null
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.ok(
-    existsSync(path),
-    `timed out waiting for ${path} (exit ${child.exitCode}; stderr: ${output ? output().stderr : "n/a"})`,
-  );
-}
-
 test("register-key CLI displays the dry-run and refuses writes with piped stdin", (t) => {
   const harness = createRegisterCliHarness(t, { host: newHost() });
   const result = spawnSync(
@@ -1226,190 +1060,4 @@ test("register-key CLI validates filenames and private-key content before op", (
   assert.ok(!privateJsonResult.stdout.includes(privateKey.trim()));
   assert.ok(!privateJsonResult.stderr.includes(privateKey.trim()));
   assert.equal(existsSync(harness.logPath), false);
-});
-
-test("register-key CLI rejects duplicate keys before listing and validates argument counts", (t) => {
-  const harness = createRegisterCliHarness(t, { name: "duplicate-cli-key" });
-  writeFileSync(harness.requestPath, requestText("duplicate-cli-key", key(1)));
-  const duplicate = spawnSync(
-    process.execPath,
-    [harness.helperPath, "register-key", harness.requestPath],
-    { encoding: "utf8", env: harness.env },
-  );
-  assert.equal(duplicate.status, 1);
-  assert.match(duplicate.stderr, /A key is registered more than once/);
-  assert.deepEqual(
-    readFileSync(harness.logPath, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line).slice(0, 2)),
-    [["item", "get"]],
-  );
-
-  rmSync(harness.logPath);
-  for (const args of [
-    ["register-key"],
-    ["register-key", harness.requestPath, "extra.json"],
-  ]) {
-    const result = spawnSync(process.execPath, [harness.helperPath, ...args], {
-      encoding: "utf8",
-      env: harness.env,
-    });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /Usage: tailnet-ssh register-key/);
-  }
-  assert.equal(existsSync(harness.logPath), false);
-});
-
-test("register-key help is side-effect free", (t) => {
-  const harness = createRegisterCliHarness(t);
-  const result = spawnSync(process.execPath, [harness.helperPath, "--help"], {
-    encoding: "utf8",
-    env: harness.env,
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /register-key <request\.json>/);
-  assert.equal(existsSync(harness.logPath), false);
-});
-
-test("register-key releases its lock after SIGTERM and SIGINT during op get", async (t) => {
-  for (const signal of ["SIGTERM", "SIGINT"]) {
-    await t.test(signal, async (st) => {
-      const harness = createRegisterCliHarness(st, {
-        markerFirstGet: true,
-        holdFirstGet: true,
-      });
-      const running = spawnRegisterCli(harness);
-      let result;
-      try {
-        await waitForFile(
-          harness.markerPath,
-          running.child,
-          2500,
-          running.output,
-        );
-        assert.equal(existsSync(lockPaths(harness.home).path), true);
-        running.child.kill(signal);
-      } finally {
-        writeFileSync(harness.getReleasePath, "released");
-        result = await running.exited;
-      }
-      assert.ok(result.code !== 0 || result.signal !== null);
-      assertLockClean(harness.home);
-    });
-  }
-});
-
-test("register-key keeps the lock until a writing edit finishes after SIGTERM", async (t) => {
-  const harness = createRegisterCliHarness(t, { host: newHost() });
-  const driverPath = join(harness.home, "register-driver.mjs");
-  writeFileSync(
-    driverPath,
-    `import { readFileSync } from "node:fs";
-import { registerKey } from "./tailnet-ssh.mts";
-try {
-  registerKey(readFileSync(process.env.TAILNET_TEST_REQUEST, "utf8"), process.env.HOME, undefined, {
-    stdinIsTTY: true,
-    stdoutIsTTY: true,
-    readConfirmation: () => "y",
-    writeOutput: () => {},
-  });
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
-}
-`,
-  );
-  const expected = buildRegisterKeyEdit(
-    harness.initial,
-    validateRegisterKeyRequestText(readFileSync(harness.requestPath, "utf8")),
-  );
-  const finalPath = join(harness.home, "final.json");
-  writeFileSync(finalPath, JSON.stringify(expected.item));
-  const editMarker = join(harness.home, "edit.marker");
-  const editReleasePath = join(harness.home, "edit.release");
-  const countedOpPath = join(harness.bin, "op");
-  writeFakeBin(
-    countedOpPath,
-    `#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.TAILNET_TEST_LOG, JSON.stringify(args) + "\\n");
-if (args[1] === "get") {
-  const count = Number(fs.existsSync(process.env.TAILNET_TEST_GET_COUNT) ? fs.readFileSync(process.env.TAILNET_TEST_GET_COUNT, "utf8") : "0") + 1;
-  fs.writeFileSync(process.env.TAILNET_TEST_GET_COUNT, String(count));
-  process.stdout.write(fs.readFileSync(count === 3 ? process.env.TAILNET_TEST_FINAL : process.env.TAILNET_TEST_ITEM, "utf8"));
-} else if (args[1] === "list") {
-  const item = JSON.parse(fs.readFileSync(process.env.TAILNET_TEST_ITEM, "utf8"));
-  process.stdout.write(JSON.stringify([{ id: item.id, title: "Tailnet SSH inventory" }]));
-} else if (args[1] === "edit" && args.includes("--dry-run")) {
-  process.stdout.write(fs.readFileSync(process.env.TAILNET_TEST_DRY_RUN, "utf8"));
-} else if (args[1] === "edit") {
-  fs.writeFileSync(process.env.TAILNET_TEST_EDIT_MARKER, "edit");
-  while (!fs.existsSync(process.env.TAILNET_TEST_EDIT_RELEASE)) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-  }
-}
-`,
-  );
-  const driverEnv = {
-    ...harness.env,
-    TAILNET_TEST_REQUEST: harness.requestPath,
-    TAILNET_TEST_FINAL: finalPath,
-    TAILNET_TEST_EDIT_MARKER: editMarker,
-    TAILNET_TEST_EDIT_RELEASE: editReleasePath,
-  };
-  const driver = spawn(process.execPath, [driverPath], {
-    env: driverEnv,
-    stdio: ["ignore", "ignore", "ignore"],
-  });
-  const driverExit = new Promise((resolve) => driver.once("exit", resolve));
-  let exit;
-  try {
-    await waitForFile(editMarker, driver);
-    assert.equal(existsSync(lockPaths(harness.home).path), true);
-    driver.kill("SIGTERM");
-    const second = spawnSync(
-      process.execPath,
-      [harness.helperPath, "register-key", harness.requestPath],
-      { encoding: "utf8", env: harness.env },
-    );
-    assert.equal(second.status, 1);
-    assert.match(second.stderr, /register-key lock is held/);
-    assert.equal(driver.exitCode, null);
-    assert.equal(existsSync(lockPaths(harness.home).path), true);
-  } finally {
-    writeFileSync(editReleasePath, "released");
-    exit = await driverExit;
-  }
-  assert.ok(exit !== 0);
-  assertLockClean(harness.home);
-});
-
-test("register-key serializes simultaneous CLI processes", async (t) => {
-  const concurrent = createRegisterCliHarness(t, {
-    markerFirstGet: true,
-    holdFirstGet: true,
-  });
-  const firstRun = spawnRegisterCli(concurrent);
-  let secondOutcome;
-  try {
-    await waitForFile(concurrent.markerPath, firstRun.child);
-    const secondRun = spawnRegisterCli(concurrent);
-    secondOutcome = await secondRun.exited;
-  } finally {
-    writeFileSync(concurrent.getReleasePath, "released");
-  }
-  const firstOutcome = await firstRun.exited;
-  const outcomes = [firstOutcome, secondOutcome];
-  assert.ok(outcomes.every(({ code }) => code !== 0));
-  const calls = readFileSync(concurrent.logPath, "utf8").trim().split("\n");
-  assert.equal(calls.length, 3);
-  const loggedArgs = calls.map((line) => JSON.parse(line));
-  assert.deepEqual(
-    loggedArgs.map((args) => args[1]),
-    ["get", "list", "edit"],
-  );
-  assert.ok(loggedArgs[2].includes("--dry-run"));
-  assertLockClean(concurrent.home);
 });
