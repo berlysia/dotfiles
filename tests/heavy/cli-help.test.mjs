@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -68,7 +69,11 @@ const ROWS = [
     from: ["bun", "run", DELIVERY_POLICY_CLI],
     expect: "delivery-policy",
   },
-  { key: "dotfiles", expect: "dotfiles", subs: ["worktree", "tools"] },
+  {
+    key: "dotfiles",
+    expect: "dotfiles",
+    subs: ["worktree", "doctor", "tools"],
+  },
   { key: "dotfiles-feedback", expect: "dotfiles-feedback", word: "使い方" },
   { key: "dotfiles-sync-doctor", expect: "dotfiles-sync-doctor" },
   { key: "doctor", from: "shell", expect: "Test Suite" },
@@ -279,7 +284,15 @@ before(() => {
     join(REPO, "mods/workflow-band"),
     join(fakeHome, ".claude/mods/workflow-band"),
   );
-  link(join(REPO, "home/dot_shell_common"), join(fakeHome, ".shell_common"));
+  const shellCommon = join(fakeHome, ".shell_common");
+  cpSync(join(REPO, "home/dot_shell_common"), shellCommon, { recursive: true });
+  // Match the installed names and modes. chezmoi sets +x via executable_.
+  copyFileSync(
+    join(shellCommon, "executable_doctor"),
+    join(shellCommon, "doctor"),
+  );
+  chmodSync(join(shellCommon, "doctor"), 0o755);
+  chmodSync(join(shellCommon, "test_suite.sh"), 0o644);
   // git-worktree-create and -cleanup source ../lib/worktree-location.sh, deployed to ~/.local/lib.
   link(join(REPO, "home/dot_local/lib"), join(fakeHome, ".local/lib"));
   for (const f of readdirSync(BIN_SRC)) {
@@ -379,6 +392,14 @@ const rowByKey = (key) => ROWS.find((r) => r.key === key);
 // ---- Cases -----------------------------------------------------------------
 test("every command in the source has a table row and vice versa", () => {
   assertTableMatchesGlob(globCommandNames(), ROWS.map(globName));
+});
+
+test("dotfiles doctor --help runs the deployed doctor with a non-executable test suite", () => {
+  assertHelp(
+    "dotfiles doctor --help",
+    rowByKey("doctor"),
+    launch(rowByKey("dotfiles"), ["doctor", "--help"]),
+  );
 });
 
 test("matcher names a command that is missing from the table or from the glob", () => {
