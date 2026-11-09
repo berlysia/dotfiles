@@ -601,6 +601,7 @@ async function awaitLauncher(
 export async function sendSystemNotification(
   message: string,
   config: UnifiedVoiceConfig,
+  timeoutMs = SYSTEM_NOTIFICATION_LAUNCH_TIMEOUT_MS,
 ): Promise<void> {
   if (!config.behavior.systemNotifications) return;
 
@@ -617,20 +618,17 @@ export async function sendSystemNotification(
 
       // Use bash -c to handle nohup and redirects properly
       const cmd = `nohup '${wslNotifySendPath}' --category '${wslDistroName}' '${fullMessage}' >/dev/null 2>&1 &`;
-      outcome = await awaitLauncher(
-        $`bash -c ${cmd}`.quiet(),
-        SYSTEM_NOTIFICATION_LAUNCH_TIMEOUT_MS,
-      );
+      outcome = await awaitLauncher($`bash -c ${cmd}`.quiet(), timeoutMs);
     } else {
       // Non-WSL Linux: Use notify-send directly
       outcome = await awaitLauncher(
         $`notify-send 'Claude Code' ${escapedMessage}`.quiet(),
-        SYSTEM_NOTIFICATION_LAUNCH_TIMEOUT_MS,
+        timeoutMs,
       );
     }
     if (outcome === "timeout") {
       logMessage(
-        `Failed to send system notification: ${message} (launcher did not return within ${SYSTEM_NOTIFICATION_LAUNCH_TIMEOUT_MS}ms)`,
+        `Failed to send system notification: ${message} (launcher did not return within ${timeoutMs}ms)`,
         config,
       );
     } else {

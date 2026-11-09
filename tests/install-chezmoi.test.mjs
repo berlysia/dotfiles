@@ -4,8 +4,8 @@
 // stub curl/uname, so what is tested is the text that CI executes.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -214,8 +214,7 @@ function run(command, args, options = {}) {
 }
 
 function writeExecutable(path, content) {
-  writeFileSync(path, content);
-  chmodSync(path, 0o755);
+  writeFakeBin(path, content);
 }
 
 const CURL_STUB = `#!/usr/bin/env bash
@@ -262,7 +261,7 @@ function makeWorld({
 
   writeExecutable(
     join(pack, "chezmoi"),
-    `#!/bin/sh\necho "chezmoi version v${version}"\n`,
+    '#!/bin/sh\necho "chezmoi version v$CHEZMOI_VERSION"\n',
   );
   writeFileSync(join(pack, "README.md"), "readme\n");
   const tarball = `chezmoi_${version}_linux_amd64.tar.gz`;
@@ -364,7 +363,9 @@ test("success: installs a verified binary into a new install-dir with hardened c
     );
     const installed = join(world.installDir, "chezmoi");
     assert.equal(
-      run(installed, ["--version"]).stdout.trim(),
+      run(installed, ["--version"], {
+        env: { ...process.env, CHEZMOI_VERSION: world.version },
+      }).stdout.trim(),
       `chezmoi version v${world.version}`,
     );
     assert.equal(result.curlCalls.length, 2);
@@ -524,7 +525,7 @@ test("a failed check leaves an existing chezmoi untouched", () => {
   withWorld({}, (world) => {
     mkdirSync(world.installDir, { recursive: true });
     const existing = join(world.installDir, "chezmoi");
-    writeExecutable(existing, "#!/bin/sh\necho old\n");
+    writeFileSync(existing, "#!/bin/sh\necho old\n", { mode: 0o755 });
     replaceChecksumsLine(world, (line) =>
       isTarballLine(world)(line)
         ? `${line[0] === "0" ? "1" : "0"}${line.slice(1)}`

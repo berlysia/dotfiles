@@ -1,9 +1,9 @@
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import assert from "node:assert/strict";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -12,20 +12,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
+import { Worker } from "node:worker_threads";
 import { createHash } from "node:crypto";
-import childProcess, { execFileSync } from "node:child_process";
-import { EventEmitter } from "node:events";
-import { syncBuiltinESMExports } from "node:module";
+import { execFileSync } from "node:child_process";
 import { withHome } from "./lib/delegation-offload-home.mjs";
 import * as offloadModule from "../home/dot_local/share/delegation/offload.ts";
-import {
-  listPending,
-  openStore,
-} from "../home/dot_local/share/delegation/store.ts";
 import {
   buildChildEnv,
   buildLogLine,
@@ -55,6 +48,16 @@ import {
   verifyAuthProviders,
   verifyOffload,
 } from "../home/dot_local/share/delegation/offload.ts";
+import {
+  FIXTURE_KEY,
+  makeDb,
+  GO_KIMI,
+  CURRENT_MODEL,
+  LEGACY_GLM,
+  SARASHINA_MODEL,
+  withOffloadWorld,
+  seedEntranceFiles,
+} from "./lib/delegation-offload-world.mjs";
 
 // Values before the lists moved into exposure-rules.json (behavior must not change).
 const READ_DENY_BEFORE = [
@@ -262,27 +265,6 @@ const OFFLOAD_SRC = join(
   import.meta.dirname,
   "../home/dot_local/share/delegation/offload.ts",
 );
-const FIXTURE_KEY = "fixture-fixture-fixture";
-
-function makeDb(path, rows, { wal = false, columns } = {}) {
-  const db = new DatabaseSync(path);
-  if (wal) {
-    db.exec("PRAGMA journal_mode = WAL");
-    db.exec("PRAGMA wal_autocheckpoint = 0");
-  }
-  if (rows !== null) {
-    db.exec(
-      `CREATE TABLE credential (${columns ?? "integration_id TEXT, active INTEGER, value TEXT"})`,
-    );
-    for (const [id, active] of rows) {
-      db.prepare(
-        "INSERT INTO credential (integration_id, active, value) VALUES (?, ?, ?)",
-      ).run(id, active, FIXTURE_KEY);
-    }
-  }
-  chmodSync(path, 0o600);
-  return db;
-}
 
 // ---- pure comparison ------------------------------------------------------
 
@@ -652,10 +634,6 @@ test("collectAuthInputs ignores XDG and credential env vars", () => {
 
 // ---- arguments --------------------------------------------------------------
 
-const GO_KIMI = "opencode-go/kimi-k2.7-code";
-const CURRENT_MODEL = GO_KIMI;
-const LEGACY_GLM = "zai-coding-plan/glm-5.3";
-const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const FREE_GLM = "opencode/glm-5.3-flash-free";
 const GO_MODELS = [
   "opencode-go/kimi-k2.7-code",
@@ -1023,7 +1001,7 @@ test("secret shapes: no tracked docs/decisions document matches any shape", () =
   assert.deepEqual(hits, []);
 });
 
-test("checkBriefBytes: adversarial 100KB inputs finish within one second each", () => {
+test("checkBriefBytes: adversarial 100KB inputs finish within one second each", async () => {
   const size = 100 * 1024;
   const fill = (unit) =>
     unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
@@ -1042,9 +1020,47 @@ test("checkBriefBytes: adversarial 100KB inputs finish within one second each", 
   for (const [label, text] of Object.entries(inputs)) {
     const bytes = Buffer.from(text);
     assert.equal(bytes.length <= size, true, label);
-    const start = performance.now();
-    offloadModule.checkBriefBytes(bytes);
-    const ms = performance.now() - start;
+    const ms = await new Promise((resolve, reject) => {
+      const worker = new Worker(
+        `import { parentPort, workerData } from "node:worker_threads";
+         const { checkBriefBytes } = await import(workerData.module);
+         const bytes = Buffer.from(workerData.bytes);
+         const start = process.threadCpuUsage();
+         checkBriefBytes(bytes);
+         const elapsed = process.threadCpuUsage(start);
+         parentPort.postMessage((elapsed.user + elapsed.system) / 1000);`,
+        {
+          // The test preload changes process umask, which workers cannot do.
+          execArgv: [],
+          eval: true,
+          workerData: {
+            module: new URL(
+              "../home/dot_local/share/delegation/offload.ts",
+              import.meta.url,
+            ).href,
+            bytes,
+          },
+        },
+      );
+      const timer = setTimeout(() => {
+        worker.terminate();
+        reject(new Error(`${label}: worker exceeded 5 s`));
+      }, 5000);
+      worker.once("message", (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+      worker.once("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      worker.once("exit", (code) => {
+        if (code !== 0) {
+          clearTimeout(timer);
+          reject(new Error(`${label}: worker exited ${code}`));
+        }
+      });
+    });
     assert.ok(ms < 1000, `${label}: ${ms.toFixed(0)} ms`);
   }
 });
@@ -1698,9 +1714,7 @@ test("collectOffloadInputs reads plugins/ once into one snapshot", () => {
   withHome(({ root }) => {
     const bin = join(root, "bin");
     mkdirSync(bin);
-    writeFileSync(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n", {
-      mode: 0o755,
-    });
+    writeFakeBin(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n");
     const cfg = join(root, ".config", "opencode");
     const plugins = join(cfg, "plugins");
     mkdirSync(cfg, { recursive: true });
@@ -1989,9 +2003,7 @@ function withLegacyDir(fn) {
   return withHome(({ root }) => {
     const bin = join(root, "pathbin");
     mkdirSync(bin);
-    writeFileSync(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n", {
-      mode: 0o755,
-    });
+    writeFakeBin(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n");
     const legacy = join(root, ".opencode");
     mkdirSync(join(legacy, "bin"), { recursive: true });
     writeFileSync(join(legacy, "bin", "opencode"), "x");
@@ -2006,908 +2018,6 @@ function withLegacyDir(fn) {
     return fn({ root, legacy, env, found });
   });
 }
-
-const OFFLOAD_WORLD_ENV_KEYS = new Set([
-  "HOME",
-  "XDG_DATA_HOME",
-  "XDG_CONFIG_HOME",
-  "ZAI_API_KEY",
-  "ZAI_CODING_API_KEY",
-  "SARASHINA_API_KEY",
-]);
-
-function isOffloadWorldEnv(key) {
-  return OFFLOAD_WORLD_ENV_KEYS.has(key) || key.startsWith("OPENCODE_");
-}
-
-async function withGitTopLevelStub(repo, fn, getOrigin = () => null) {
-  const original = childProcess.spawnSync;
-  childProcess.spawnSync = (command, args, options) => {
-    // The owner check reads the origin with `git -C <root> remote get-url origin`.
-    if (
-      command === "git" &&
-      args?.[0] === "-C" &&
-      args?.[1] === repo &&
-      args?.[2] === "remote" &&
-      args?.[3] === "get-url"
-    ) {
-      const origin = getOrigin();
-      return {
-        error: undefined,
-        status: origin === null ? 2 : 0,
-        signal: null,
-        output: [],
-        pid: 0,
-        stdout: origin === null ? "" : `${origin}\n`,
-        stderr: "",
-      };
-    }
-    if (
-      command === "git" &&
-      args?.[0] === "rev-parse" &&
-      args?.[1] === "--show-toplevel" &&
-      options?.cwd === repo
-    ) {
-      return {
-        error: undefined,
-        status: 0,
-        signal: null,
-        output: [],
-        pid: 0,
-        stdout: repo,
-        stderr: "",
-      };
-    }
-    return Reflect.apply(original, childProcess, [command, args, options]);
-  };
-  syncBuiltinESMExports();
-  try {
-    return await fn();
-  } finally {
-    childProcess.spawnSync = original;
-    syncBuiltinESMExports();
-  }
-}
-
-/**
- * Write the seven files the entrance requires in the record (both plugins, the
- * four offload-run files, a bwrap on PATH) and return them as record targets.
- * `binDir` must be on `env.PATH`, before any real bwrap.
- */
-function seedEntranceFiles(env, binDir) {
-  mkdirSync(binDir, { recursive: true });
-  const bwrap = join(binDir, "bwrap");
-  writeFileSync(bwrap, "#!/bin/sh\n", { mode: 0o755 });
-  chmodSync(bwrap, 0o755);
-  const plugins = join(env.HOME, ".config", "opencode", "plugins");
-  const delegation = join(env.HOME, ".local", "share", "delegation");
-  mkdirSync(plugins, { recursive: true });
-  mkdirSync(delegation, { recursive: true });
-  for (const t of requiredTargetsOf(env)) {
-    if (t.label !== "bwrap") writeFileSync(t.path, `${t.label} fixture\n`);
-  }
-  return requiredTargetsOf(env).map((t) => ({
-    path: t.path,
-    sha256: createHash("sha256").update(readFileSync(t.path)).digest("hex"),
-  }));
-}
-
-async function withOffloadWorld(fn) {
-  const root = realpathSync(
-    mkdtempSync(join(tmpdir(), "delegation-offload-world-")),
-  );
-  const saved = {};
-  for (const key of Object.keys(process.env)) {
-    if (isOffloadWorldEnv(key)) {
-      saved[key] = process.env[key];
-      delete process.env[key];
-    }
-  }
-
-  const w = {
-    root,
-    bin: join(root, "bin"),
-    repo: join(root, "work", "repo"),
-    legacy: join(root, ".opencode"),
-    authDir: join(root, ".local", "share", "opencode"),
-    configDir: join(root, ".config", "opencode"),
-    brief: join(root, "brief.md"),
-    marker: join(root, "start-marker"),
-    executable: join(root, "bin", "opencode"),
-    env: {
-      HOME: root,
-      XDG_DATA_HOME: join(root, ".local", "share"),
-      XDG_CONFIG_HOME: join(root, ".config"),
-      PATH: `${join(root, "bin")}:/usr/bin:/bin`,
-    },
-  };
-  Object.assign(process.env, {
-    HOME: w.env.HOME,
-    XDG_DATA_HOME: w.env.XDG_DATA_HOME,
-    XDG_CONFIG_HOME: w.env.XDG_CONFIG_HOME,
-  });
-
-  const fakeSource = (versionHook = "", revision = 0) => `#!${process.execPath}
-const fs = require("node:fs");
-const revision = ${revision};
-if (process.argv[2] === "--version") {
-${versionHook}
-  process.stdout.write("2.2.0\\n");
-  process.exit(0);
-}
-fs.writeFileSync(${JSON.stringify(w.marker)}, String(revision));
-process.exit(0);
-`;
-  w.fakeSource = fakeSource;
-  w.writeFake = ({ versionHook = "", revision = 0 } = {}) => {
-    const source = fakeSource(versionHook, revision);
-    writeFileSync(w.executable, source, { mode: 0o755 });
-    chmodSync(w.executable, 0o755);
-    return source;
-  };
-  w.writeRecord = (models = [CURRENT_MODEL]) => {
-    const inputs = collectOffloadInputs(w.env);
-    assert.equal(inputs.realpath, w.executable);
-    const record = buildVerifiedRecord({
-      inputs,
-      version: "2.2.0",
-      models,
-      targets: seedEntranceFiles(w.env, w.bin),
-      now: new Date("2026-10-30T00:00:00.000Z"),
-    });
-    offloadModule.writeVerifiedRecord(w.env, record);
-    // Rows are usable only while their provider is stored.
-    const stored = Object.fromEntries(
-      models
-        .map((m) => m.split("/")[0])
-        .map((provider) => [provider, { key: "fixture" }]),
-    );
-    writeFileSync(join(w.authDir, "auth.json"), JSON.stringify(stored), {
-      mode: 0o600,
-    });
-    return record;
-  };
-  w.run = async ({
-    exposure = "external-ok",
-    model = CURRENT_MODEL,
-    variant,
-    brief = w.brief,
-    dir = w.repo,
-    owner = {},
-    harness,
-    session,
-  } = {}) => {
-    let stderr = "";
-    const originalWrite = process.stderr.write;
-    process.stderr.write = (chunk) => {
-      stderr += Buffer.isBuffer(chunk) ? chunk.toString() : String(chunk);
-      return true;
-    };
-    try {
-      const code = await offloadModule.runOffload(
-        [
-          "--exposure",
-          exposure,
-          "--model",
-          model,
-          ...(variant === undefined ? [] : ["--variant", variant]),
-          "--brief-file",
-          brief,
-          "--dir",
-          dir,
-          ...(harness === undefined ? [] : ["--harness", harness]),
-          ...(session === undefined ? [] : ["--session", session]),
-        ],
-        { env: w.env, cwd: w.root, owner: { gh: w.gh, ...owner } },
-      );
-      return { code, stderr };
-    } finally {
-      process.stderr.write = originalWrite;
-    }
-  };
-  // Fake gh for the private-ok owner check: `api user` prints the login, and
-  // `repo view` prints the JSON in `view` (null: exit 1). Calls are appended
-  // to w.ghLog, one line per call, with the working directory.
-  w.gh = join(root, "bin", "fake-gh");
-  w.ghLog = join(root, "gh-calls.log");
-  w.writeGh = ({ login = "berlysia", view = undefined, extra = "" } = {}) => {
-    const body =
-      view === undefined
-        ? JSON.stringify({
-            owner: { id: "x", login: "berlysia" },
-            isInOrganization: false,
-          })
-        : view;
-    writeFileSync(
-      w.gh,
-      `#!/bin/sh
-echo "$1 $2 $(pwd)" >> '${w.ghLog}'
-${extra}
-if [ "$1" = api ]; then echo '${login}'; exit 0; fi
-${body === null ? "exit 1" : `echo '${body}'`}
-`,
-      { mode: 0o755 },
-    );
-  };
-  w.ghCalls = () =>
-    existsSync(w.ghLog)
-      ? readFileSync(w.ghLog, "utf8").split("\n").filter(Boolean)
-      : [];
-  w.origin = "git@github.com:berlysia/dotfiles.git";
-  w.logResults = () => {
-    const path = join(offloadDirPath(w.env), "offload.log");
-    return existsSync(path)
-      ? readFileSync(path, "utf8")
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => JSON.parse(line))
-      : [];
-  };
-
-  try {
-    mkdirSync(w.bin, { recursive: true });
-    mkdirSync(w.repo, { recursive: true });
-    mkdirSync(join(w.legacy, "bin"), { recursive: true });
-    mkdirSync(join(w.legacy, "node_modules"));
-    mkdirSync(w.authDir, { recursive: true, mode: 0o700 });
-    chmodSync(w.authDir, 0o700);
-    mkdirSync(w.configDir, { recursive: true });
-    writeFileSync(
-      join(w.legacy, "package.json"),
-      JSON.stringify({ dependencies: { "@opencode-ai/plugin": "2.2.0" } }),
-    );
-    writeFileSync(join(w.legacy, ".gitignore"), "node_modules\n");
-    writeFileSync(join(w.configDir, "opencode.jsonc"), "{}\n");
-    writeFileSync(w.brief, "Reply with OK.\n", { mode: 0o600 });
-    w.writeFake();
-    w.writeGh();
-    return await withGitTopLevelStub(
-      w.repo,
-      () => fn(w),
-      () => w.origin,
-    );
-  } finally {
-    for (const key of Object.keys(process.env)) {
-      if (isOffloadWorldEnv(key)) delete process.env[key];
-    }
-    Object.assign(process.env, saved);
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-test("checkLaunchDir: home worktree allows the installer contents in ~/.opencode", async () => {
-  await withOffloadWorld((w) => {
-    const result = checkLaunchDir({
-      dir: w.repo,
-      write: false,
-      home: w.root,
-    });
-    assert.equal(result.ok, true, result.ok ? "" : result.reason);
-  });
-});
-
-test("checkLaunchDir: refuses ~/opencode.jsonc while skipping ~/.opencode", async () => {
-  await withOffloadWorld((w) => {
-    const path = join(w.root, "opencode.jsonc");
-    writeFileSync(path, "{}\n");
-    const result = checkLaunchDir({
-      dir: w.repo,
-      write: false,
-      home: w.root,
-    });
-    assert.equal(result.ok, false);
-    assert.ok(result.reason.includes(path), result.reason);
-  });
-});
-
-test("checkLaunchDir: refuses ~/opencode.json while skipping ~/.opencode", async () => {
-  await withOffloadWorld((w) => {
-    const path = join(w.root, "opencode.json");
-    writeFileSync(path, "{}\n");
-    const result = checkLaunchDir({
-      dir: w.repo,
-      write: false,
-      home: w.root,
-    });
-    assert.equal(result.ok, false);
-    assert.ok(result.reason.includes(path), result.reason);
-  });
-});
-
-test("checkLaunchDir: refuses .opencode between home and the worktree", async () => {
-  await withOffloadWorld((w) => {
-    const path = join(w.root, "work", ".opencode");
-    mkdirSync(path);
-    const result = checkLaunchDir({
-      dir: w.repo,
-      write: false,
-      home: w.root,
-    });
-    assert.equal(result.ok, false);
-    assert.ok(result.reason.includes(path), result.reason);
-  });
-});
-
-test("checkLaunchDir: refuses .opencode inside the worktree", async () => {
-  await withOffloadWorld((w) => {
-    const path = join(w.repo, ".opencode");
-    mkdirSync(path);
-    const result = checkLaunchDir({
-      dir: w.repo,
-      write: false,
-      home: w.root,
-    });
-    assert.equal(result.ok, false);
-    assert.ok(result.reason.includes(path), result.reason);
-  });
-});
-
-// The symlink rule of the entrance (--write): refuse only a link whose target
-// is edit-denied while its own name is not. The deny lists are the real
-// exposure-rules.json, loaded by checkLaunchDir itself.
-function linkEntrance(w, links, write) {
-  const made = [];
-  try {
-    for (const [name, target] of links) {
-      mkdirSync(dirname(join(w.repo, name)), { recursive: true });
-      symlinkSync(target, join(w.repo, name));
-      made.push(join(w.repo, name));
-    }
-    return checkLaunchDir({ dir: w.repo, write, home: w.root });
-  } finally {
-    for (const path of made) rmSync(path, { force: true });
-  }
-}
-
-test("checkLaunchDir --write: links that cannot reach a protected file by an unprotected name pass", async () => {
-  await withOffloadWorld((w) => {
-    writeFileSync(join(w.repo, "CLAUDE.md"), "x");
-    mkdirSync(join(w.repo, ".skills"));
-    writeFileSync(join(w.repo, ".skills", "s.md"), "x");
-    mkdirSync(join(w.repo, "src"));
-    writeFileSync(join(w.repo, "src", "a.txt"), "x");
-    for (const link of [
-      ["AGENTS.md", "CLAUDE.md"], // both names edit-denied
-      [".codex/skills", "../.skills"], // only the link is denied
-      [".github/workflows/l.txt", "../../src/a.txt"], // only the link is denied
-    ]) {
-      for (const write of [true, false]) {
-        const r = linkEntrance(w, [link], write);
-        assert.equal(
-          r.ok,
-          true,
-          `${link[0]} write=${write}: ${r.ok ? "" : r.reason}`,
-        );
-      }
-    }
-  });
-});
-
-test("checkLaunchDir --write: an unprotected name for a protected target is refused, and only with --write", async () => {
-  await withOffloadWorld((w) => {
-    writeFileSync(join(w.repo, "CLAUDE.md"), "x");
-    const refused = linkEntrance(w, [["notes.md", "CLAUDE.md"]], true);
-    assert.equal(refused.ok, false);
-    assert.ok(
-      refused.reason.includes(
-        "保護された実体を保護されない名前で書ける symlink",
-      ),
-      refused.reason,
-    );
-    assert.ok(refused.reason.includes("notes.md"), refused.reason);
-    const readOnly = linkEntrance(w, [["notes.md", "CLAUDE.md"]], false);
-    assert.equal(readOnly.ok, true, readOnly.ok ? "" : readOnly.reason);
-  });
-});
-
-test("checkLaunchDir --write: outside, broken and read-denied links are still refused", async () => {
-  await withOffloadWorld((w) => {
-    const outside = join(w.root, "outside");
-    mkdirSync(outside);
-    writeFileSync(join(w.repo, ".env"), "x");
-    const cases = [
-      ["out", outside, "作業ツリーの外を指す symlink"],
-      ["gone", "missing-target", "壊れた symlink か循環"],
-      ["secret", ".env", "読み取り不可のパスを指す symlink"],
-    ];
-    for (const [name, target, reason] of cases) {
-      for (const write of [true, false]) {
-        const r = linkEntrance(w, [[name, target]], write);
-        assert.equal(r.ok, false, `${name} write=${write}`);
-        assert.ok(r.reason.includes(reason), `${name}: ${r.reason}`);
-      }
-    }
-  });
-});
-
-test("~/.opencode/plugin: launch-dir check skips it but collection reports its path", async () => {
-  await withOffloadWorld((w) => {
-    const path = join(w.legacy, "plugin");
-    mkdirSync(path);
-    const launch = checkLaunchDir({
-      dir: w.repo,
-      write: false,
-      home: w.root,
-    });
-    assert.equal(launch.ok, true, launch.ok ? "" : launch.reason);
-    assert.ok(collectOffloadInputs(w.env).foundConfigPaths.includes(path));
-  });
-});
-
-test("runOffload: existing ~/.opencode/plugin is refused by verification", async () => {
-  await withOffloadWorld(async (w) => {
-    const plugin = join(w.legacy, "plugin");
-    mkdirSync(plugin);
-    w.writeRecord();
-    const result = await w.run();
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（verify）/);
-    assert.ok(result.stderr.includes(plugin), result.stderr);
-    assert.equal(w.logResults().at(-1).result, "verify");
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: an otherwise identical installer setup launches", async () => {
-  await withOffloadWorld(async (w) => {
-    w.writeRecord();
-    const result = await w.run();
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(existsSync(w.marker), true);
-    assert.equal(w.logResults().at(-1).result, "spawned");
-  });
-});
-
-test("runOffload: Codex owns one completed pending and emits its adoption ID", async () => {
-  await withOffloadWorld(async (w) => {
-    w.writeRecord();
-    w.env.CODEX_THREAD_ID = "codex-session";
-    const result = await w.run();
-    assert.equal(result.code, 0, result.stderr);
-    const pending = listPending(openStore(w.env));
-    assert.equal(pending.length, 1);
-    assert.equal(pending[0].sessionId, "codex-session");
-    assert.equal(pending[0].harness, "opencode");
-    assert.equal(pending[0].endReason, "answer");
-    assert.ok(pending[0].closedAt);
-    assert.match(result.stderr, new RegExp(pending[0].id));
-  });
-});
-
-test("runOffload: Codex pending records the explicit variant as effort", async () => {
-  await withOffloadWorld(async (w) => {
-    w.writeRecord(["opencode-go/deepseek-v4.1-flash"]);
-    w.env.CODEX_THREAD_ID = "codex-session";
-    const result = await w.run({
-      model: "opencode-go/deepseek-v4.1-flash",
-      variant: "high",
-    });
-    assert.equal(result.code, 0, result.stderr);
-    const pending = listPending(openStore(w.env));
-    assert.equal(pending.length, 1);
-    assert.equal(pending[0].model, "opencode-go/deepseek-v4.1-flash");
-    assert.equal(pending[0].effort, "high");
-  });
-});
-
-test("runOffload: explicit harness overrides Codex detection without a duplicate pending", async () => {
-  await withOffloadWorld(async (w) => {
-    w.writeRecord();
-    w.env.CODEX_THREAD_ID = "codex-session";
-    const result = await w.run({ harness: "claude" });
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(listPending(openStore(w.env)).length, 0);
-  });
-});
-
-test("runOffload: explicit session wins and nonzero exit records error", async () => {
-  await withOffloadWorld(async (w) => {
-    w.env.CODEX_THREAD_ID = "codex-session";
-    writeFileSync(
-      w.executable,
-      w.fakeSource().replace(/process.exit\(0\);\n$/, "process.exit(3);\n"),
-    );
-    w.writeRecord();
-    const result = await w.run({ session: "explicit-session" });
-    assert.equal(result.code, 3, result.stderr);
-    const pending = listPending(openStore(w.env));
-    assert.equal(pending.length, 1);
-    assert.equal(pending[0].sessionId, "explicit-session");
-    assert.equal(pending[0].endReason, "error");
-  });
-});
-
-test("runOffload: Codex timeout closes the pending as aborted", async () => {
-  await withOffloadWorld(async (w) => {
-    w.env.CODEX_THREAD_ID = "codex-session";
-    w.env.DELEGATION_OFFLOAD_TIMEOUT_MS = "30";
-    writeFileSync(
-      w.executable,
-      w
-        .fakeSource()
-        .replace(/process.exit\(0\);\n$/, "setInterval(() => {}, 1000);\n"),
-    );
-    w.writeRecord();
-    const result = await w.run();
-    assert.equal(result.code, 124, result.stderr);
-    const pending = listPending(openStore(w.env));
-    assert.equal(pending.length, 1);
-    assert.equal(pending[0].endReason, "aborted");
-    assert.ok(pending[0].closedAt);
-  });
-});
-
-test("runOffload: private-ok launches a Go model and logs the exposure", async () => {
-  for (const [exposure, model] of [
-    ["private-ok", "opencode-go/kimi-k2.7-code"],
-    ["external-ok", "opencode-go/kimi-k2.7-code"],
-  ]) {
-    await withOffloadWorld(async (w) => {
-      w.writeRecord([model]);
-      const result = await w.run({ exposure, model });
-      assert.equal(result.code, 0, result.stderr);
-      const last = w.logResults().at(-1);
-      assert.equal(last.result, "spawned");
-      assert.equal(last.exposure, exposure);
-      assert.equal(last.v, 1);
-    });
-  }
-});
-
-test("runOffload: private-ok with a non-Go model is refused with exposure and model in the log", async () => {
-  await withOffloadWorld(async (w) => {
-    w.writeRecord([SARASHINA_MODEL]);
-    const result = await w.run({
-      exposure: "private-ok",
-      model: SARASHINA_MODEL,
-    });
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（args）/);
-    assert.match(result.stderr, /自分の非公開を渡せる/);
-    const last = w.logResults().at(-1);
-    assert.equal(last.result, "args");
-    assert.equal(last.exposure, "private-ok");
-    assert.equal(last.model, SARASHINA_MODEL);
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: the removed GLM model is refused before opencode starts", async () => {
-  await withOffloadWorld(async (w) => {
-    w.writeRecord([LEGACY_GLM]);
-    const result = await w.run({ model: LEGACY_GLM });
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（args）/);
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: private-ok without a verified record is refused", async () => {
-  await withOffloadWorld(async (w) => {
-    const result = await w.run({
-      exposure: "private-ok",
-      model: "opencode-go/kimi-k2.7-code",
-    });
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（verify）/);
-    assert.equal(w.logResults().at(-1).exposure, "private-ok");
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: private-ok refusals after parsing keep the exposure in the log (secret brief, foreign auth)", async () => {
-  await withOffloadWorld(async (w) => {
-    const model = "opencode-go/kimi-k2.7-code";
-    w.writeRecord([model]);
-    writeFileSync(w.brief, `token ghp_${"a".repeat(24)}\n`, { mode: 0o600 });
-    const result = await w.run({ exposure: "private-ok", model });
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（brief）/);
-    assert.match(result.stderr, /秘密/);
-    assert.equal(w.logResults().at(-1).exposure, "private-ok");
-    assert.equal(existsSync(w.marker), false);
-  });
-  await withOffloadWorld(async (w) => {
-    const model = "opencode-go/kimi-k2.7-code";
-    w.writeRecord([model]);
-    makeDb(join(w.authDir, "opencode.db"), [["google", 1]]).close();
-    const result = await w.run({ exposure: "private-ok", model });
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（verify）/);
-    assert.match(result.stderr, /許可されない provider/);
-    assert.equal(w.logResults().at(-1).exposure, "private-ok");
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: stored zai auth is refused and names the logout recovery", async () => {
-  await withOffloadWorld(async (w) => {
-    const model = "opencode-go/kimi-k2.7-code";
-    makeDb(join(w.authDir, "opencode.db"), [
-      ["opencode-go", 1],
-      ["zai-coding-plan", 1],
-    ]).close();
-    w.writeRecord([model]);
-    const result = await w.run({ exposure: "private-ok", model });
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /opencode auth logout zai-coding-plan/);
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-const REASON_LINE = /^reason=(not-own-repo|owner-unverifiable)$/m;
-
-test("runOffload: private-ok with the owner's own repository launches and asks gh in the launch directory", async () => {
-  await withOffloadWorld(async (w) => {
-    const model = "opencode-go/kimi-k2.7-code";
-    w.writeRecord([model]);
-    const result = await w.run({ exposure: "private-ok", model });
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(REASON_LINE.test(result.stderr), false);
-    assert.deepEqual(
-      w.ghCalls().map((c) => c.split(" ")[0]),
-      ["api", "repo"],
-    );
-  });
-});
-
-test("runOffload: private-ok asks gh in the resolved git root even through a symlinked --dir", async () => {
-  await withOffloadWorld(async (w) => {
-    const model = "opencode-go/kimi-k2.7-code";
-    w.writeRecord([model]);
-    const alias = join(w.root, "alias");
-    symlinkSync(w.repo, alias);
-    w.writeGh({ extra: `pwd -P >> '${join(w.root, "gh-pwd.log")}'` });
-    const result = await w.run({ exposure: "private-ok", model, dir: alias });
-    assert.equal(result.code, 0, result.stderr);
-    const pwds = readFileSync(join(w.root, "gh-pwd.log"), "utf8")
-      .split("\n")
-      .filter(Boolean);
-    assert.deepEqual(pwds, [w.repo, w.repo]);
-  });
-});
-
-test("runOffload: private-ok refuses another account's repository with one reason line", async () => {
-  await withOffloadWorld(async (w) => {
-    const model = "opencode-go/kimi-k2.7-code";
-    w.writeRecord([model]);
-    w.writeGh({
-      view: '{"owner":{"login":"someone"},"isInOrganization":false}',
-    });
-    const result = await w.run({ exposure: "private-ok", model });
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /拒否（owner）/);
-    assert.equal(
-      result.stderr.split("\n").filter((l) => l.startsWith("reason=")).length,
-      1,
-    );
-    assert.match(result.stderr, /^reason=not-own-repo$/m);
-    assert.equal(existsSync(w.marker), false);
-    const last = w.logResults().at(-1);
-    assert.equal(last.result, "owner");
-    assert.equal(last.exposure, "private-ok");
-  });
-});
-
-test("runOffload: private-ok refuses an organization, a failing gh and a missing origin as unverifiable", async () => {
-  const cases = [
-    (w) =>
-      w.writeGh({
-        view: '{"owner":{"login":"berlysia"},"isInOrganization":true}',
-      }),
-    (w) => w.writeGh({ view: null }),
-    (w) => w.writeGh({ view: '{"owner":{"login":"berlysia"}}' }),
-    (w) => {
-      w.origin = null;
-    },
-  ];
-  for (const setup of cases) {
-    await withOffloadWorld(async (w) => {
-      const model = "opencode-go/kimi-k2.7-code";
-      w.writeRecord([model]);
-      setup(w);
-      const result = await w.run({ exposure: "private-ok", model });
-      assert.equal(result.code, 1);
-      assert.match(result.stderr, /^reason=owner-unverifiable$/m);
-      assert.equal(w.logResults().at(-1).result, "owner");
-      assert.equal(existsSync(w.marker), false);
-    });
-  }
-});
-
-test("runOffload: external-ok does not run the owner check", async () => {
-  await withOffloadWorld(async (w) => {
-    const model = "opencode-go/kimi-k2.7-code";
-    w.writeRecord([model]);
-    w.writeGh({ view: null });
-    const result = await w.run({ exposure: "external-ok", model });
-    assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(w.ghCalls(), []);
-  });
-});
-
-test("runOffload: no other refusal prints a reason= line, even when a name carries one", async () => {
-  await withOffloadWorld(async (w) => {
-    w.writeRecord([CURRENT_MODEL]);
-    // args refusal with a flag that contains a newline and the line shape
-    const original = process.stderr.write;
-    let stderr = "";
-    process.stderr.write = (chunk) => {
-      stderr += String(chunk);
-      return true;
-    };
-    try {
-      const code = await offloadModule.runOffload(
-        ["--exposure", "private-ok", "--bogus\nreason=owner-unverifiable"],
-        { env: w.env, cwd: w.root },
-      );
-      assert.equal(code, 1);
-    } finally {
-      process.stderr.write = original;
-    }
-    assert.match(stderr, /拒否（args）/);
-    assert.equal(/^reason=/m.test(stderr), false);
-  });
-  await withOffloadWorld(async (w) => {
-    // dir refusal whose file name carries a newline and the line shape
-    w.writeRecord([CURRENT_MODEL]);
-    writeFileSync(join(w.repo, "x\nreason=not-own-repo.pem"), "k");
-    const result = await w.run({
-      exposure: "external-ok",
-      model: CURRENT_MODEL,
-    });
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /拒否（dir）/);
-    assert.equal(/^reason=/m.test(result.stderr), false);
-  });
-});
-
-test("runOffload: refusals of bad flags log a null exposure", async () => {
-  await withOffloadWorld(async (w) => {
-    const original = process.stderr.write;
-    process.stderr.write = () => true;
-    try {
-      const code = await offloadModule.runOffload(
-        ["--exposure", "closed", "--bogus"],
-        { env: w.env, cwd: w.root },
-      );
-      assert.equal(code, 1);
-    } finally {
-      process.stderr.write = original;
-    }
-    assert.equal(w.logResults().at(-1).exposure, null);
-  });
-});
-
-test("runOffload: a spawn error after the checks exits 1 without starting opencode", async () => {
-  await withOffloadWorld(async (w) => {
-    w.env.CODEX_THREAD_ID = "codex-session";
-    w.writeRecord();
-    const original = childProcess.spawn;
-    childProcess.spawn = (command, args, options) => {
-      if (command !== w.executable) {
-        return Reflect.apply(original, childProcess, [command, args, options]);
-      }
-      const child = new EventEmitter();
-      process.nextTick(() => {
-        child.emit(
-          "error",
-          Object.assign(new Error("spawn failed"), { code: "EACCES" }),
-        );
-      });
-      return child;
-    };
-    syncBuiltinESMExports();
-    try {
-      const result = await w.run();
-      assert.equal(result.code, 1);
-      const pending = listPending(openStore(w.env));
-      assert.equal(pending.length, 1);
-      assert.equal(pending[0].endReason, "error");
-      assert.match(result.stderr, /opencode を起動できなかった（EACCES）/);
-      assert.equal(existsSync(w.marker), false);
-    } finally {
-      childProcess.spawn = original;
-      syncBuiltinESMExports();
-    }
-  });
-});
-
-test("runOffload: a plugin added during --version fails the launch re-check", async () => {
-  await withOffloadWorld(async (w) => {
-    const plugin = join(w.legacy, "plugin");
-    w.writeFake({
-      versionHook: `fs.mkdirSync(${JSON.stringify(plugin)}, { recursive: true });`,
-    });
-    w.writeRecord();
-    const result = await w.run();
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（verify）/);
-    assert.match(result.stderr, /起動直前の再照合/);
-    assert.ok(result.stderr.includes(plugin), result.stderr);
-    assert.equal(w.logResults().at(-1).result, "verify");
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: opencode.jsonc added during --version fails the dir check", async () => {
-  await withOffloadWorld(async (w) => {
-    const config = join(w.repo, "opencode.jsonc");
-    w.writeFake({
-      versionHook: `fs.writeFileSync(${JSON.stringify(config)}, ${JSON.stringify("{}\\n")});`,
-    });
-    w.writeRecord();
-    const result = await w.run();
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（dir）/);
-    assert.ok(result.stderr.includes(config), result.stderr);
-    assert.equal(w.logResults().at(-1).result, "dir");
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: an outside symlink added during --version fails the dir check", async () => {
-  await withOffloadWorld(async (w) => {
-    const outside = join(w.root, "outside");
-    const link = join(w.repo, "outside-link");
-    mkdirSync(outside);
-    w.writeFake({
-      versionHook: `fs.symlinkSync(${JSON.stringify(outside)}, ${JSON.stringify(link)});`,
-    });
-    w.writeRecord();
-    const result = await w.run();
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（dir）/);
-    assert.equal(w.logResults().at(-1).result, "dir");
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: a record without the requested model during --version fails the re-check", async () => {
-  await withOffloadWorld(async (w) => {
-    const replacement = join(w.root, "record-after-version.json");
-    const recordPath = offloadRecordPath(w.env);
-    w.writeFake({
-      versionHook: `fs.copyFileSync(${JSON.stringify(replacement)}, ${JSON.stringify(recordPath)});`,
-    });
-    w.writeRecord();
-    const inputs = collectOffloadInputs(w.env);
-    const replacementRecord = buildVerifiedRecord({
-      inputs,
-      version: "2.2.0",
-      models: [SARASHINA_MODEL],
-      targets: seedEntranceFiles(w.env, w.bin),
-      now: new Date("2026-10-30T00:00:00.000Z"),
-    });
-    writeFileSync(replacement, JSON.stringify(replacementRecord), {
-      mode: 0o600,
-    });
-    const result = await w.run();
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（verify）/);
-    assert.match(result.stderr, /起動直前の再照合/);
-    assert.equal(w.logResults().at(-1).result, "verify");
-    assert.equal(existsSync(w.marker), false);
-  });
-});
-
-test("runOffload: an executable replaced during --version fails the re-check", async () => {
-  await withOffloadWorld(async (w) => {
-    const replacement = join(w.root, "opencode-replacement");
-    w.writeFake({
-      versionHook: `fs.copyFileSync(${JSON.stringify(replacement)}, process.argv[1]);`,
-    });
-    w.writeRecord();
-    writeFileSync(replacement, w.fakeSource("", 1), { mode: 0o755 });
-    chmodSync(replacement, 0o755);
-    const result = await w.run();
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /拒否（verify）/);
-    assert.match(result.stderr, /起動直前の再照合/);
-    assert.equal(w.logResults().at(-1).result, "verify");
-    assert.equal(existsSync(w.marker), false);
-  });
-});
 
 test("~/.opencode: installer lock files are allowed by launch check and collection", async () => {
   await withOffloadWorld((w) => {
@@ -3446,35 +2556,6 @@ test("buildChildEnv: OFFLOAD_SANDBOX_TARGETS comes only from the caller's list",
     "OFFLOAD_SANDBOX_TARGETS" in buildChildEnv({ PATH: "/bin" }),
     false,
   );
-});
-
-test("runOffload: the launched opencode gets the record's five targets in OFFLOAD_SANDBOX_TARGETS and no XDG_DATA_HOME", async () => {
-  await withOffloadWorld(async (w) => {
-    const dump = join(w.root, "child-env.json");
-    writeFileSync(
-      w.executable,
-      `#!${process.execPath}
-const fs = require("node:fs");
-if (process.argv[2] === "--version") { process.stdout.write("2.2.0\\n"); process.exit(0); }
-fs.writeFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env));
-process.exit(0);
-`,
-      { mode: 0o755 },
-    );
-    chmodSync(w.executable, 0o755);
-    const record = w.writeRecord();
-    const result = await w.run();
-    assert.equal(result.code, 0, result.stderr);
-    const childEnv = JSON.parse(readFileSync(dump, "utf8"));
-    assert.equal("XDG_DATA_HOME" in childEnv, false);
-    const labels = new Set(["safe_grep.ts", "sandbox_run.ts"]);
-    const expected = requiredTargetsOf(w.env)
-      .filter((t) => !labels.has(t.label))
-      .map((t) => record.targets.find((r) => r.path === t.path));
-    assert.equal(expected.length, 5);
-    assert.ok(expected.every((t) => t !== undefined));
-    assert.deepEqual(JSON.parse(childEnv.OFFLOAD_SANDBOX_TARGETS), expected);
-  });
 });
 
 test("buildLogLine: shape, no brief text, bounded size", () => {

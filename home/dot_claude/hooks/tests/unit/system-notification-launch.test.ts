@@ -5,18 +5,17 @@
 import { ok, strictEqual } from "node:assert";
 import { spawn } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  writeFileSync,
   realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { writeFakeBin } from "../support/fake-bin.ts";
 
 const FIXTURE = join(
   import.meta.dirname,
@@ -31,8 +30,7 @@ let binDir: string;
 
 function writeFake(name: string, body: string): void {
   const path = join(binDir, name);
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
-  chmodSync(path, 0o755);
+  writeFakeBin(path, `#!/bin/sh\n${body}\n`);
 }
 
 function markerPath(): string {
@@ -94,14 +92,18 @@ describe("sendSystemNotification launch", () => {
   });
 
   it("linux: launches notify-send before the parent exits", async () => {
-    writeFake("notify-send", `echo "$@" > "${markerPath()}"`);
-    const { code } = await runChild({ FIXTURE_PLATFORM: "linux" });
+    writeFake("notify-send", 'echo "$@" > "$FIXTURE_DIR/marker"');
+    const { code } = await runChild({
+      FIXTURE_PLATFORM: "linux",
+      FIXTURE_CAPTURE_TIMEOUT: "1",
+    });
     strictEqual(code, 0);
+    strictEqual(readFileSync(join(dir, "timeout"), "utf8"), "2000");
     ok(readFileSync(markerPath(), "utf8").includes("hello"));
   });
 
   it("wsl: launches the bash launcher with nohup before the parent exits", async () => {
-    writeFake("bash", `echo "$@" > "${markerPath()}"`);
+    writeFake("bash", 'echo "$@" > "$FIXTURE_DIR/marker"');
     const { code } = await runChild({ FIXTURE_PLATFORM: "wsl" });
     strictEqual(code, 0);
     const marker = readFileSync(markerPath(), "utf8");
@@ -126,16 +128,20 @@ describe("sendSystemNotification launch", () => {
   it("a notify-send that hangs is abandoned after the cap", async () => {
     writeFake(
       "notify-send",
-      `echo $$ > "${join(dir, "sleep.pid")}"\nexec sleep 6`,
+      'echo $$ > "$FIXTURE_DIR/sleep.pid"\nexec sleep 6',
     );
-    const { code, elapsedMs } = await runChild({ FIXTURE_PLATFORM: "linux" });
+    const { code, elapsedMs } = await runChild({
+      FIXTURE_PLATFORM: "linux",
+      FIXTURE_TIMEOUT_MS: "200",
+    });
     strictEqual(code, 0);
-    ok(elapsedMs < 5000, `child took ${elapsedMs}ms`);
+    ok(elapsedMs >= 200 && elapsedMs < 1500, `child took ${elapsedMs}ms`);
+    ok(readLog().includes("launcher did not return within 200ms"));
     ok(readLog().includes(FAILURE_LOG));
   });
 
   it("systemNotifications=false launches nothing", async () => {
-    writeFake("notify-send", `echo "$@" > "${markerPath()}"`);
+    writeFake("notify-send", 'echo "$@" > "$FIXTURE_DIR/marker"');
     const { code } = await runChild({
       FIXTURE_PLATFORM: "linux",
       FIXTURE_SYSTEM_NOTIFICATIONS: "false",

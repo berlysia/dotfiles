@@ -10,6 +10,13 @@ on:
       - "package.json"
       - "bun.lock"
       - "tsconfig.json"
+      # pre-commit が実行しない変更も CI の unit テストで確かめる。
+      - "tests/**"
+      - "scripts/run-unit-tests.mjs"
+      - "scripts/select-related-tests.mjs"
+      - "scripts/os-only-tests.mjs"
+      - "scripts/hooks/**"
+      - "bunfig.toml"
       - ".oxfmtrc.json"
       - ".oxlintrc.json"
       - ".github/workflows/ci-typescript.yml"

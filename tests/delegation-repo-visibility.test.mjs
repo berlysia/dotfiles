@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,12 +33,24 @@ afterEach(() => rmSync(root, { recursive: true }));
 
 const script = (name, body) => {
   const path = join(root, "bin", name);
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
-  chmodSync(path, 0o755);
+  writeFakeBin(path, `#!/bin/sh\n${body}\n`);
 };
-const fakeGit = (origin, status = 0) =>
-  script("git", `printf '%s\\n' '${origin}'\nexit ${status}`);
-const fakeGh = (body) => script("gh", body);
+const fakeGit = (origin, status = 0) => {
+  const path = join(root, "bin", "git");
+  writeFileSync(`${path}.origin`, `${origin}\n`);
+  writeFileSync(`${path}.status`, String(status));
+  script("git", 'cat "$0.origin"\nexit "$(cat "$0.status")"');
+};
+const fakeGh = (body) => {
+  const path = join(root, "bin", "gh");
+  if (body.startsWith('echo "$@" >'))
+    body = 'echo "$@" > "$(dirname "$0")/../gh-args"\necho public';
+  if (body.startsWith("echo called >"))
+    body = 'echo called > "$(dirname "$0")/../gh-args"\necho public';
+  if (body.startsWith("env >"))
+    body = 'env > "$(dirname "$0")/../gh-env"\necho public';
+  writeFakeBin(path, `#!/bin/sh\n${body}\n`);
+};
 const GH_CALLS = () => join(root, "gh-args");
 
 describe("repoIsPublic: true", () => {
@@ -162,7 +174,7 @@ describe("repoIsPublic: environment handed to gh", () => {
     fakeGit("x");
     script(
       "git",
-      `env > '${join(root, "git-env")}'\necho 'git@github.com:o/r.git'`,
+      'env > "$(dirname "$0")/../git-env"\necho "git@github.com:o/r.git"',
     );
     fakeGh("echo public");
     repoIsPublic({ ...env, GIT_DIR: "/elsewhere/.git" }, root);

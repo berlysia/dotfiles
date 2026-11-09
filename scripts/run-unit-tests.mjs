@@ -1,36 +1,38 @@
 #!/usr/bin/env node
 // Runs `node --test` over the given test files, leaving out the files whose
-// code is not deployed on this OS.
+// code is not deployed on this OS (the table is scripts/os-only-tests.mjs).
 //
-// This table is the one place that says a test file belongs to one OS. Test
-// files do not check process.platform themselves: a check scattered across
-// files is easy to add for a symptom and never removed, and nobody can see at a
-// glance which suites a macOS run leaves out.
-// Why not derive the table from home/.chezmoiignore: a file there names deployed
-// paths, not the test files that exercise them, and the mapping would still have
-// to be written somewhere.
+// With --related-staged=<file> (a `git diff --cached --name-status -z` dump) it
+// runs only the files the staged paths can affect; see select-related-tests.mjs.
+// This script never starts git: unit tests forbid it, and the pre-commit hook
+// is the one that reads the index.
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-
-const OS_ONLY = {
-  "tests/gh-auth-pty-unlock.test.ts": {
-    os: ["linux"],
-    reason:
-      "gh-auth is deployed only on Linux (home/.chezmoiignore); pty-unlock drives util-linux script and reads /proc",
-  },
-  "tests/gh-auth-shell.test.mjs": {
-    os: ["linux"],
-    reason:
-      "gh_auth_unlock.sh is deployed only on Linux (home/.chezmoiignore); the test runs it under util-linux script",
-  },
-};
+import { OS_ONLY } from "./os-only-tests.mjs";
+import { DEFAULT_LIMIT, selectRelatedTests } from "./select-related-tests.mjs";
 
 const PRELOAD = "./home/dot_claude/hooks/tests/preload-test-env.mjs";
 
+// Tests override the platform to exercise the OS exclusion on any host.
+const platform = process.env.RUN_UNIT_TESTS_PLATFORM || process.platform;
+
 const args = process.argv.slice(2);
-const flags = args.filter((arg) => arg.startsWith("-"));
-const files = args.filter((arg) => !arg.startsWith("-"));
+const RELATED_STAGED = "--related-staged=";
+const RELATED_LIMIT = "--related-limit=";
+const relatedStaged = args
+  .find((arg) => arg.startsWith(RELATED_STAGED))
+  ?.slice(RELATED_STAGED.length);
+const limitText = args
+  .find((arg) => arg.startsWith(RELATED_LIMIT))
+  ?.slice(RELATED_LIMIT.length);
+// The runner consumes its own options: node would reject them or, worse, read
+// them as test names.
+const passArgs = args.filter(
+  (arg) => !arg.startsWith(RELATED_STAGED) && !arg.startsWith(RELATED_LIMIT),
+);
+const flags = passArgs.filter((arg) => arg.startsWith("-"));
+const files = passArgs.filter((arg) => !arg.startsWith("-"));
 
 // A renamed or deleted file would leave a stale entry that silently stops
 // excluding anything, so the table is checked on every run.
@@ -42,14 +44,96 @@ if (stale.length > 0) {
   process.exit(2);
 }
 
-const selected = files.filter((file) => {
-  const entry = OS_ONLY[file];
-  if (!entry || entry.os.includes(process.platform)) return true;
-  console.error(
-    `run-unit-tests: skipping ${file} on ${process.platform} (${entry.os.join(", ")} only: ${entry.reason})`,
+// None of these says the tests passed: a commit that reaches them was not
+// checked by this run, and the message must not read as if it was.
+function stopWithoutRunning(lines) {
+  for (const line of lines) console.error(`run-unit-tests: ${line}`);
+  process.exit(0);
+}
+
+function reportExcluded(excluded) {
+  return excluded.map(
+    ({ file, os, reason }) =>
+      `skipping ${file} on ${platform} (${os.join(", ")} only: ${reason})`,
   );
+}
+
+function stopOverLimit(result) {
+  const subject =
+    result.path !== undefined
+      ? `${result.path} affects every test file`
+      : result.count !== undefined
+        ? `${result.count} related unit test files`
+        : result.reason;
+  stopWithoutRunning([
+    `NOT RUN: ${subject}; limit is ${result.limit} files, so no unit test was run here.`,
+    ...(result.failed ? [`reason: ${result.reason}`] : []),
+    "CI's `Tests (unit)` checks this change; run `bun run test` to check it locally.",
+  ]);
+}
+
+let candidates = files;
+if (relatedStaged !== undefined) {
+  const limit = limitText === undefined ? DEFAULT_LIMIT : Number(limitText);
+  if (!Number.isInteger(limit) || limit < 1) {
+    console.error(`run-unit-tests: invalid --related-limit=${limitText}`);
+    process.exit(2);
+  }
+  let nameStatusZ;
+  try {
+    nameStatusZ = readFileSync(relatedStaged, "utf8");
+  } catch (error) {
+    stopOverLimit({
+      limit,
+      reason: `could not read ${relatedStaged}: ${error.message}`,
+      failed: true,
+    });
+  }
+  const result = selectRelatedTests({
+    nameStatusZ,
+    testFiles: files,
+    readFile: (path) => readFileSync(path, "utf8"),
+    platform,
+    osOnly: OS_ONLY,
+    limit,
+  });
+  if (result.kind === "none") {
+    stopWithoutRunning([
+      "NOT RUN: no unit test is related to the staged files.",
+    ]);
+  }
+  if (result.kind === "os-excluded") {
+    stopWithoutRunning([
+      ...reportExcluded(result.excluded),
+      `NOT RUN: every related unit test is excluded on ${platform}.`,
+    ]);
+  }
+  if (result.kind === "over-limit") stopOverLimit(result);
+  for (const line of reportExcluded(result.excluded)) {
+    console.error(`run-unit-tests: ${line}`);
+  }
+  console.error(
+    `run-unit-tests: running ${result.files.length} related unit test file(s) of ${files.length}`,
+  );
+  candidates = result.files;
+}
+
+const selected = candidates.filter((file) => {
+  const entry = OS_ONLY[file];
+  if (!entry || entry.os.includes(platform)) return true;
+  if (relatedStaged === undefined) {
+    console.error(
+      `run-unit-tests: skipping ${file} on ${platform} (${entry.os.join(", ")} only: ${entry.reason})`,
+    );
+  }
   return false;
 });
+
+// node --test with no file arguments searches the working directory for every
+// test, so an empty list must not reach it.
+if (selected.length === 0) {
+  stopWithoutRunning(["NOT RUN: no test file is left to run on this OS."]);
+}
 
 // Fixtures put Unix sockets up to about 65 bytes below the per-file temp dir
 // (e.g. dotfiles-test-XXXXXX/gh-auth-shell-XXXXXX/run/gh-auth/agent.sock), and

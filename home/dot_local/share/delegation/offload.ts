@@ -208,8 +208,9 @@ function errnoCode(e: unknown): string | undefined {
   return (e as NodeJS.ErrnoException).code;
 }
 
-function authDirPath(): string {
-  return join(homedir(), ...AUTH_DIR_SEGMENTS);
+function authDirPath(env: Env): string {
+  // HOME may be absent for direct callers and minimal environments.
+  return join(env.HOME ?? homedir(), ...AUTH_DIR_SEGMENTS);
 }
 
 function readAuthFile(path: string): AuthFileInput {
@@ -387,8 +388,8 @@ function statAuthFile(path: string): AuthFileStat | null {
  * The location is fixed under the home directory; opencode started by the
  * entry gets no XDG variables, so it reads the same place.
  */
-export function collectAuthInputs(_env: Env): AuthInputs {
-  const dir = authDirPath();
+export function collectAuthInputs(env: Env): AuthInputs {
+  const dir = authDirPath(env);
   const authPath = join(dir, "auth.json");
   const dbPath = join(dir, "opencode.db");
   const { input: authDir, failed } = readAuthDir(dir);
@@ -434,6 +435,7 @@ const KEY_REISSUE_NOTE =
  */
 export function verifyAuthProviders(
   inputs: AuthInputs,
+  env: Env = {},
 ): { ok: true; providers: string[] } | VerifyFailure {
   const { authFiles, authDir, authFile, authDb } = inputs;
 
@@ -473,7 +475,7 @@ export function verifyAuthProviders(
     };
   }
   if (authDir.mode !== null && (authDir.mode & 0o022) !== 0) {
-    const dir = authDirPath();
+    const dir = authDirPath(env);
     return {
       ok: false,
       reason: "認証の置き場の dir に group か other が書ける",
@@ -928,6 +930,7 @@ export function checkLaunchDir(opts: {
   budgetMs?: number;
   /** Verification script only: its fake trees hold fake secrets on purpose. Never set by the entrance. */
   allowSecretFiles?: boolean;
+  env?: Env;
 }): DirCheck {
   const loaded = loadExposureRules();
   if (!loaded.ok) {
@@ -944,13 +947,16 @@ export function checkLaunchDir(opts: {
   }
   let home: string;
   try {
-    home = realpathSync(opts.home ?? homedir());
+    // Direct callers may omit both home and env.
+    home = realpathSync(opts.home ?? opts.env?.HOME ?? homedir());
   } catch {
     return { ok: false, reason: "home を解決できない" };
   }
 
   const gitEnv: Env = {};
-  for (const [k, v] of Object.entries(process.env)) {
+  // runOffload always passes env. Direct callers (tests/opencode-containment.mjs)
+  // pass none and must keep PATH and HOME for git, so they get the process env.
+  for (const [k, v] of Object.entries(opts.env ?? process.env)) {
     if (!k.startsWith("GIT_")) gitEnv[k] = v;
   }
   const top = spawnSync("git", ["rev-parse", "--show-toplevel"], {
@@ -1592,6 +1598,7 @@ function pluginsDirProblem(
  * path, which verifyOffload refuses.
  */
 export function requiredTargetsOf(env: Env): RequiredTarget[] {
+  // HOME may be absent in a minimal environment.
   const home = env.HOME ?? homedir();
   const plugins = join(home, ".config", "opencode", "plugins");
   const delegation = join(home, ".local", "share", "delegation");
@@ -1626,6 +1633,7 @@ export function sandboxTargetsOf(
 
 /** Gather everything verifyOffload compares. Starts nothing. */
 export function collectOffloadInputs(env: Env): OffloadInputs {
+  // HOME may be absent in a minimal environment.
   const home = env.HOME ?? homedir();
   const realpath = findOpencode(env);
   const record = readRecordState(env);
@@ -1665,7 +1673,10 @@ export type VerifyResult =
  * reported as `resolve` before the record is looked at. Throws if the
  * destination tables are malformed (an implementation error, not a verdict).
  */
-export function verifyOffload(inputs: OffloadInputs): VerifyResult {
+export function verifyOffload(
+  inputs: OffloadInputs,
+  env: Env = {},
+): VerifyResult {
   if (inputs.realpath === null) {
     return {
       ok: false,
@@ -1735,7 +1746,7 @@ export function verifyOffload(inputs: OffloadInputs): VerifyResult {
   if (pluginsProblem !== null) {
     return refuse(`記録に無い opencode の設定がある: ${pluginsProblem}`);
   }
-  const auth = verifyAuthProviders(inputs);
+  const auth = verifyAuthProviders(inputs, env);
   if (!auth.ok) return refuse(auth.reason, auth.recovery);
   const models = usableRows(record.rows, auth.providers).map((r) => r.model);
   if (models.length === 0) {
@@ -1987,9 +1998,9 @@ function inertLine(text: string): string {
 }
 
 /** Changed paths after a --write run, with ignored entries summarised. */
-function writeChangeReport(dir: string): string[] {
+function writeChangeReport(dir: string, env: Env): string[] {
   const gitEnv: Env = {};
-  for (const [k, v] of Object.entries(process.env)) {
+  for (const [k, v] of Object.entries(env)) {
     if (!k.startsWith("GIT_")) gitEnv[k] = v;
   }
   const lines: string[] = [];
@@ -2035,14 +2046,23 @@ function signalExitCode(signal: NodeJS.Signals | null, code: number | null) {
  * Run the offload entry: check, log, start opencode, wait. Returns the exit
  * code. Refusals are always exit code 1 with one offload.log line.
  */
+// Existing direct callers capture the process stream; the CLI uses the injected variant.
 export async function runOffload(
   argv: readonly string[],
-  ctx: {
-    env: Env;
-    cwd: string;
-    /** Test injection for the private-ok owner check; the entry point passes none. */
-    owner?: Pick<OwnerCheckOptions, "gh" | "timeoutMs" | "now" | "uid">;
-  },
+  ctx: OffloadContext,
+): Promise<number> {
+  return runOffloadWithIo(argv, { ...ctx, stderr: process.stderr });
+}
+
+type OffloadContext = {
+  env: Env;
+  cwd: string;
+  owner?: Pick<OwnerCheckOptions, "gh" | "timeoutMs" | "now" | "uid">;
+};
+
+export async function runOffloadWithIo(
+  argv: readonly string[],
+  ctx: OffloadContext & { stderr: { write(chunk: string): unknown } },
 ): Promise<number> {
   const { env } = ctx;
   const parsed = parseOffloadArgs(argv, { cwd: ctx.cwd, env });
@@ -2056,7 +2076,7 @@ export async function runOffload(
     planSha256: null,
     exposure: parsed.exposure,
   };
-  const err = (text: string) => process.stderr.write(`${text}\n`);
+  const err = (text: string) => ctx.stderr.write(`${text}\n`);
 
   const refuse = (
     result: OffloadResult,
@@ -2114,7 +2134,7 @@ export async function runOffload(
   const inputs = collectOffloadInputs(env);
   let verdict: VerifyResult;
   try {
-    verdict = verifyOffload(inputs);
+    verdict = verifyOffload(inputs, env);
   } catch {
     return refuse("verify", "照合中に例外が起きた");
   }
@@ -2172,7 +2192,12 @@ export async function runOffload(
     );
   }
 
-  const launch = checkLaunchDir({ dir: args.dir, write: args.write });
+  const launch = checkLaunchDir({
+    dir: args.dir,
+    write: args.write,
+    env,
+    ...(env.HOME === undefined ? {} : { home: env.HOME }),
+  });
   if (!launch.ok) return refuse("dir", launch.reason);
 
   // Only a private-ok launch sends non-public content, so only it needs to
@@ -2189,7 +2214,7 @@ export async function runOffload(
 
   let recheck: VerifyResult;
   try {
-    recheck = verifyOffload(collectOffloadInputs(env));
+    recheck = verifyOffload(collectOffloadInputs(env), env);
   } catch {
     return refuse("verify", "起動直前の再照合中に例外が起きた");
   }
@@ -2347,7 +2372,7 @@ export async function runOffload(
   }
 
   if (args.write) {
-    for (const line of writeChangeReport(launch.realpath)) err(line);
+    for (const line of writeChangeReport(launch.realpath, env)) err(line);
   }
   return code;
 }

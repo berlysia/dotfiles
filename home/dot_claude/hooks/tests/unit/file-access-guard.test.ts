@@ -64,8 +64,8 @@ describe("file-access-guard.ts hook behavior", () => {
 
   describe("file access control", () => {
     it("should block Read access outside repository", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
-      process.env.CLAUDE_TEST_CWD = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
+      process.env.CLAUDE_TEST_CWD = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
@@ -76,19 +76,19 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should allow Read access within repository", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
-      process.env.CLAUDE_TEST_CWD = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
+      process.env.CLAUDE_TEST_CWD = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
-        file_path: "/home/user/project/src/index.ts",
+        file_path: "/fakehome/user/project/src/index.ts",
       });
       await invokeRun(hook, context);
       context.assertSuccess({});
     });
 
     it("should allow Write access in temp directories", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Write", {
@@ -100,11 +100,11 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should allow Write access within repository", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Write", {
-        file_path: "/home/user/project/README.md",
+        file_path: "/fakehome/user/project/README.md",
         content: "# Project",
       });
       await invokeRun(hook, context);
@@ -112,11 +112,11 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should block Edit outside repository", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Edit", {
-        file_path: "/home/user/other-project/.env",
+        file_path: "/fakehome/user/other-project/.env",
         old_string: "old",
         new_string: "new",
       });
@@ -125,7 +125,7 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should block MultiEdit outside repository", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "MultiEdit", {
@@ -139,8 +139,8 @@ describe("file-access-guard.ts hook behavior", () => {
 
   describe("path resolution", () => {
     it("should handle relative paths", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
-      process.env.CLAUDE_TEST_CWD = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
+      process.env.CLAUDE_TEST_CWD = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
@@ -151,8 +151,8 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should block parent directory traversal", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
-      process.env.CLAUDE_TEST_CWD = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
+      process.env.CLAUDE_TEST_CWD = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
@@ -163,12 +163,12 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should handle symlinks trying to escape", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       // Simulate a symlink that points outside
       const context = createPreToolUseContextFor(hook, "Read", {
-        file_path: "/home/user/project/link-to-outside",
+        file_path: "/fakehome/user/project/link-to-outside",
       });
       await invokeRun(hook, context);
 
@@ -177,7 +177,7 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should handle home directory paths", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
@@ -192,7 +192,7 @@ describe("file-access-guard.ts hook behavior", () => {
 
   describe("Bash command filtering", () => {
     it("should block Bash commands accessing outside files", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Bash", {
@@ -203,8 +203,8 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should allow Bash commands within repository", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
-      process.env.CLAUDE_TEST_CWD = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
+      process.env.CLAUDE_TEST_CWD = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Bash", {
@@ -216,7 +216,7 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should block rm commands outside repository", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Bash", {
@@ -240,11 +240,11 @@ describe("file-access-guard.ts hook behavior", () => {
 
   describe("special directories", () => {
     it("should allow access to node_modules within repo", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
-        file_path: "/home/user/project/node_modules/package/index.js",
+        file_path: "/fakehome/user/project/node_modules/package/index.js",
       });
       await invokeRun(hook, context);
 
@@ -252,11 +252,11 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should allow access to .git within repo", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
-        file_path: "/home/user/project/.git/config",
+        file_path: "/fakehome/user/project/.git/config",
       });
       await invokeRun(hook, context);
 
@@ -264,7 +264,7 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should block access to system directories", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const systemPaths = [
@@ -329,7 +329,7 @@ describe("file-access-guard.ts hook behavior", () => {
 
   describe("error handling", () => {
     it("should handle missing file_path", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
@@ -354,7 +354,7 @@ describe("file-access-guard.ts hook behavior", () => {
     });
 
     it("should provide clear error messages", async () => {
-      process.env.CLAUDE_TEST_REPO_ROOT = "/home/user/project";
+      process.env.CLAUDE_TEST_REPO_ROOT = "/fakehome/user/project";
       const hook = fileAccessGuardHook;
 
       const context = createPreToolUseContextFor(hook, "Read", {
@@ -366,7 +366,8 @@ describe("file-access-guard.ts hook behavior", () => {
       const reason = resp.hookSpecificOutput?.permissionDecisionReason || "";
       ok(reason.includes("denied") || reason.includes("Access"));
       ok(
-        reason.includes("/home/user/project") || reason.includes("Repository"),
+        reason.includes("/fakehome/user/project") ||
+          reason.includes("Repository"),
       );
     });
   });
@@ -429,8 +430,8 @@ describe("file-access-guard.ts hook behavior", () => {
     beforeEach(() => {
       home = mkdtempSync(join(realpathSync("/tmp"), "fag-home-"));
       envHelper.set("HOME", home);
-      envHelper.set("CLAUDE_TEST_REPO_ROOT", "/home/user/project");
-      envHelper.set("CLAUDE_TEST_CWD", "/home/user/project");
+      envHelper.set("CLAUDE_TEST_REPO_ROOT", "/fakehome/user/project");
+      envHelper.set("CLAUDE_TEST_CWD", "/fakehome/user/project");
     });
 
     afterEach(() => {
@@ -447,11 +448,11 @@ describe("file-access-guard.ts hook behavior", () => {
     };
 
     it("denies a sibling whose name starts with the repository root", async () => {
-      (await read("/home/user/project-other/secret.txt")).assertDeny();
+      (await read("/fakehome/user/project-other/secret.txt")).assertDeny();
     });
 
     it("allows the repository root itself", async () => {
-      (await read("/home/user/project")).assertSuccess({});
+      (await read("/fakehome/user/project")).assertSuccess({});
     });
 
     it("lets NotebookEdit write inside the repository", async () => {
@@ -459,7 +460,7 @@ describe("file-access-guard.ts hook behavior", () => {
         fileAccessGuardHook,
         "NotebookEdit",
         {
-          notebook_path: "/home/user/project/n.ipynb",
+          notebook_path: "/fakehome/user/project/n.ipynb",
           new_source: "x",
         },
       );
@@ -472,25 +473,25 @@ describe("file-access-guard.ts hook behavior", () => {
         mkdirSync(join(home, ".claude"), { recursive: true });
         writeFileSync(
           join(home, ".claude", "settings.json"),
-          JSON.stringify({ additionalDirectories: ["/home/user/extra"] }),
+          JSON.stringify({ additionalDirectories: ["/fakehome/user/extra"] }),
         );
       });
 
       it("allows Read inside an additional directory", async () => {
-        (await read("/home/user/extra/notes.md")).assertSuccess({});
+        (await read("/fakehome/user/extra/notes.md")).assertSuccess({});
       });
 
       it("denies a sibling whose name starts with an additional directory", async () => {
-        (await read("/home/user/extra-other/notes.md")).assertDeny();
+        (await read("/fakehome/user/extra-other/notes.md")).assertDeny();
       });
 
       it("allows Read inside an additional directory written with a trailing slash", async () => {
         writeFileSync(
           join(home, ".claude", "settings.json"),
-          JSON.stringify({ additionalDirectories: ["/home/user/extra/"] }),
+          JSON.stringify({ additionalDirectories: ["/fakehome/user/extra/"] }),
         );
-        (await read("/home/user/extra/notes.md")).assertSuccess({});
-        (await read("/home/user/extra-other/notes.md")).assertDeny();
+        (await read("/fakehome/user/extra/notes.md")).assertSuccess({});
+        (await read("/fakehome/user/extra-other/notes.md")).assertDeny();
       });
 
       it("denies NotebookEdit inside an additional directory without an Edit pattern", async () => {
@@ -498,7 +499,7 @@ describe("file-access-guard.ts hook behavior", () => {
           fileAccessGuardHook,
           "NotebookEdit",
           {
-            notebook_path: "/home/user/extra/n.ipynb",
+            notebook_path: "/fakehome/user/extra/n.ipynb",
             new_source: "x",
           },
         );
@@ -511,7 +512,7 @@ describe("file-access-guard.ts hook behavior", () => {
           fileAccessGuardHook,
           "NotebookEdit",
           {
-            notebook_path: "/home/user/other/n.ipynb",
+            notebook_path: "/fakehome/user/other/n.ipynb",
             new_source: "x",
           },
         );
@@ -522,7 +523,7 @@ describe("file-access-guard.ts hook behavior", () => {
       it("lets Glob read inside an additional directory", async () => {
         const ctx = createPreToolUseContextFor(fileAccessGuardHook, "Glob", {
           pattern: "*.md",
-          path: "/home/user/extra",
+          path: "/fakehome/user/extra",
         });
         await invokeRun(fileAccessGuardHook, ctx);
         ctx.assertSuccess({});
@@ -770,7 +771,7 @@ describe("file-access-guard.ts hook behavior", () => {
       // Isolates settings: a real ~/.claude/settings.json may carry Edit(//tmp/**).
       H = mkdtempSync(join(TMP, "fag-home-"));
       envHelper.set("HOME", H);
-      envHelper.set("CLAUDE_TEST_REPO_ROOT", "/home/user/project");
+      envHelper.set("CLAUDE_TEST_REPO_ROOT", "/fakehome/user/project");
     });
 
     afterEach(() => {

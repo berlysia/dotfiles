@@ -1,7 +1,7 @@
 #!/bin/bash
 # Git pre-commit hook
 # - Secret detection with gitleaks
-# - Hook tests when hook files are modified
+# - Unit tests related to the staged files
 
 set -euo pipefail
 
@@ -211,36 +211,38 @@ fi
 echo
 
 #
-# 6. Hook Tests (existing functionality)
+# 6. Unit tests
 #
+# Only the unit tests that the staged paths can affect run here
+# (scripts/select-related-tests.mjs decides; this hook only hands over the
+# index). A selection that is empty or too large ends with exit 0 and a message
+# that says nothing ran: CI's `Tests (unit)` is the check for those commits.
+# FORCE_HOOK_TESTS=1 runs the whole suite instead.
+# The list is NUL-separated because a path may hold spaces or newlines.
 HOOKS_PROJECT_DIR="${REPO_ROOT}"
 STAGED_FILES=$(git diff --cached --name-only)
 
-HOOK_FILES_MODIFIED=false
-for file in $STAGED_FILES; do
-    case "$file" in
-        *claude/hooks/*)
-            HOOK_FILES_MODIFIED=true
-            break
-            ;;
-    esac
-done
-
-if [ "$HOOK_FILES_MODIFIED" = true ] || [ "${FORCE_HOOK_TESTS:-}" = "1" ]; then
-    echo -e "${BLUE}🧪 Running hook tests...${NC}"
+if [ -n "$STAGED_FILES" ]; then
+    echo -e "${BLUE}🧪 Running unit tests related to the staged files...${NC}"
 
     if command -v bun &> /dev/null && [ -f "${HOOKS_PROJECT_DIR}/package.json" ] && jq -e '.scripts.test' "${HOOKS_PROJECT_DIR}/package.json" &> /dev/null; then
-        if ! (cd "${HOOKS_PROJECT_DIR}" && bun run test); then
-            echo -e "${RED}❌ Hook tests failed!${NC}"
-            EXIT_CODE=1
+        if [ "${FORCE_HOOK_TESTS:-}" = "1" ]; then
+            UNIT_TEST_ARGS=()
         else
-            echo -e "${GREEN}✓ Hook tests passed${NC}"
+            STAGED_LIST=$(mktemp)
+            trap 'rm -f "$STAGED_LIST"' EXIT
+            git diff --cached --name-status -z > "$STAGED_LIST"
+            UNIT_TEST_ARGS=("--related-staged=${STAGED_LIST}")
+        fi
+        if ! (cd "${HOOKS_PROJECT_DIR}" && bun run test "${UNIT_TEST_ARGS[@]+"${UNIT_TEST_ARGS[@]}"}"); then
+            echo -e "${RED}❌ Unit tests failed!${NC}"
+            EXIT_CODE=1
         fi
     else
-        echo -e "${YELLOW}⚠ No hook test runner found, skipping${NC}"
+        echo -e "${YELLOW}⚠ No unit test runner found, skipping${NC}"
     fi
 else
-    echo -e "${GREEN}✓ No hook files modified, skipping tests${NC}"
+    echo -e "${GREEN}✓ No files staged, skipping unit tests${NC}"
 fi
 
 echo
@@ -254,9 +256,9 @@ echo
 # every apply.
 #
 # The check is split in two files. tests/chezmoiremove-coverage.test.mjs holds
-# the pure-function cases, which the full `bun run test` above already runs, so
-# it runs here only when that suite was skipped. tests/heavy/ holds the cases
-# that read the real repository through git. `bun run test` does not include
+# the pure-function cases, which step 6 runs only when FORCE_HOOK_TESTS=1 asks
+# for the whole suite, so it runs here in every other case. tests/heavy/ holds
+# the cases that read the real repository through git. `bun run test` does not include
 # them, so they run here whenever an input changed, whatever step 6 did.
 # CLAUDE_TEST_FORBID_GIT='' keeps a git shim leaked from a parent environment
 # from failing them.
@@ -278,7 +280,7 @@ done
 if [ "$CHEZMOIREMOVE_INPUTS_CHANGED" = true ]; then
     echo -e "${BLUE}🧹 Checking .chezmoiremove coverage...${NC}"
     CHEZMOIREMOVE_OK=true
-    if [ "$HOOK_FILES_MODIFIED" != true ] && [ "${FORCE_HOOK_TESTS:-}" != "1" ]; then
+    if [ "${FORCE_HOOK_TESTS:-}" != "1" ]; then
         if ! (cd "${REPO_ROOT}" && node --import ./home/dot_claude/hooks/tests/preload-test-env.mjs --test tests/chezmoiremove-coverage.test.mjs); then
             CHEZMOIREMOVE_OK=false
         fi

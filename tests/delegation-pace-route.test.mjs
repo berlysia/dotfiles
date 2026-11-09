@@ -1,7 +1,9 @@
+import { Readable } from "node:stream";
+import { runCli } from "../home/dot_local/share/delegation/cli.ts";
 import assert from "node:assert/strict";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -385,13 +387,10 @@ function sandbox() {
   const store = openStore(env, { retryDelayMs: 0 });
   const fake = join(root, "fake-ai-usage");
   const setUsage = (usage) => {
-    writeFileSync(
-      fake,
-      `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(usage)}\nJSON\n`,
-    );
-    chmodSync(fake, 0o755);
+    writeFileSync(`${fake}.data`, `${JSON.stringify(usage)}\n`);
+    writeFakeBin(fake, '#!/bin/sh\ncat "$0.data"\n');
   };
-  const run = (args, now = NOW, extraEnv = {}) =>
+  const processRun = (args, now = NOW, extraEnv = {}) =>
     new Promise((resolve) => {
       const child = spawn(process.execPath, [main, ...args], {
         env: {
@@ -409,6 +408,33 @@ function sandbox() {
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stdout, stderr }));
     });
+  const run = async (args, now = NOW, extraEnv = {}) => {
+    let stdout = "";
+    let stderr = "";
+    const status = await runCli(args, {
+      env: {
+        PATH: process.env.PATH,
+        ...env,
+        DELEGATION_NOW: now,
+        DELEGATION_AI_USAGE_BIN: fake,
+        DELEGATION_USAGE_LINE_DIR: usageLineDir,
+        ...extraEnv,
+      },
+      cwd: process.cwd(),
+      stdin: Readable.from([]),
+      stdout: {
+        write: (s) => {
+          stdout += s;
+        },
+      },
+      stderr: {
+        write: (s) => {
+          stderr += s;
+        },
+      },
+    });
+    return { status, stdout, stderr };
+  };
   setUsage(usageOf({}));
   return {
     root,
@@ -417,6 +443,7 @@ function sandbox() {
     store,
     setUsage,
     run,
+    processRun,
     done: () => rmSync(root, { recursive: true }),
   };
 }
@@ -539,8 +566,9 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
           claude: { week: 40, daysLeft: 6.58 },
         }),
       );
-      const r = await sb.run(ROUTE);
+      const r = await sb.processRun(ROUTE);
       assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stderr, "");
       assert.equal(r.stdout.split("\n")[0], "delegation route v1");
       assert.match(r.stdout, /codex 5h=under week=under/);
       assert.match(r.stdout, /claude 5h=under week=ahead/);
@@ -553,7 +581,10 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
   it("route: --kind / --size are required and checked", async () => {
     const sb = sandbox();
     try {
-      assert.equal((await sb.run(["route", "--size", "M"])).status, 1);
+      const missing = await sb.processRun(["route", "--size", "M"]);
+      assert.equal(missing.status, 1);
+      assert.equal(missing.stdout, "");
+      assert.notEqual(missing.stderr, "");
       assert.equal((await sb.run(["route", "--kind", "impl"])).status, 1);
       assert.equal(
         (await sb.run(["route", "--kind", "bogus", "--size", "M"])).status,
@@ -3980,11 +4011,12 @@ describe("fetchUsage: exit codes and candidates", () => {
     mkdirSync(first);
     mkdirSync(join(home, ".local", "bin"), { recursive: true });
     const script = (path, status, stdout) => {
-      writeFileSync(
+      writeFileSync(`${path}.out`, `${stdout}\n`);
+      writeFileSync(`${path}.status`, String(status));
+      writeFakeBin(
         path,
-        `#!/bin/sh\ncat <<'OUT'\n${stdout}\nOUT\nexit ${status}\n`,
+        '#!/bin/sh\ncat "$0.out"\nexit "$(cat "$0.status")"\n',
       );
-      chmodSync(path, 0o755);
     };
     return {
       env: { HOME: home, PATH: `${first}:${process.env.PATH}` },
@@ -4060,16 +4092,15 @@ describe("route process: sarashina wiring", { concurrency: 4 }, () => {
     const dir = join(sb.root, "bin");
     mkdirSync(dir);
     const calls = join(sb.root, "gh-calls");
-    writeFileSync(
+    writeFakeBin(
       join(dir, "git"),
       "#!/bin/sh\necho 'git@github.com:berlysia/dotfiles.git'\n",
     );
-    writeFileSync(
+    writeFileSync(join(dir, "gh.visibility"), `${visibility}\n`);
+    writeFakeBin(
       join(dir, "gh"),
-      `#!/bin/sh\necho "$@" >> '${calls}'\necho '${visibility}'\n`,
+      '#!/bin/sh\necho "$@" >> "$(dirname "$0")/../gh-calls"\ncat "$0.visibility"\n',
     );
-    chmodSync(join(dir, "git"), 0o755);
-    chmodSync(join(dir, "gh"), 0o755);
     return {
       calls,
       env: {
@@ -4900,10 +4931,14 @@ describe("route output: opencode-go", () => {
     const sb = sandbox();
     try {
       sb.setUsage(usageOf(GO_ONLY));
-      const known = await sb.run([...ROUTE, "--exclude", "opencode-go"]);
+      const known = await sb.processRun([...ROUTE, "--exclude", "opencode-go"]);
       assert.equal(known.status, 0, known.stderr);
       assert.deepEqual(goLines(known.stdout), []);
-      const unknown = await sb.run([...ROUTE, "--exclude", "opencode-gx"]);
+      const unknown = await sb.processRun([
+        ...ROUTE,
+        "--exclude",
+        "opencode-gx",
+      ]);
       assert.equal(unknown.status, 2);
     } finally {
       sb.done();
