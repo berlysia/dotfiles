@@ -4,12 +4,14 @@
 # Reads the login collection's Locked property with a time limit; whether it
 # is locked is not reported. Silent without busctl, a session bus, a secret
 # service or a login collection, so hosts without a keyring (agent-vm) never
-# see a warning. Read from human.sh; defines no functions.
+# see a warning. Read from human.sh; defines no functions of its own.
 
-if command -v busctl >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 &&
+# shellcheck source=/dev/null
+[ -f "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh" ] && . "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh"
+if command -v busctl >/dev/null 2>&1 && command -v time_limit_available >/dev/null 2>&1 && time_limit_available &&
   { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ]; }; then
   _kr_limit="${KEYRING_HEALTH_TIMEOUT:-1}"
-  _kr_out=$(timeout "$_kr_limit" busctl --user --timeout="$_kr_limit" get-property \
+  _kr_out=$(time_limit "$_kr_limit" busctl --user --timeout="$_kr_limit" get-property \
     org.freedesktop.secrets /org/freedesktop/secrets/collection/login \
     org.freedesktop.Secret.Collection Locked 2>&1)
   _kr_rc=$?

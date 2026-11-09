@@ -34,10 +34,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 rm -rf "$cache"/lock.reclaim.*
-timeout_cmd=
-if command -v timeout >/dev/null 2>&1; then timeout_cmd=timeout
-elif command -v gtimeout >/dev/null 2>&1; then timeout_cmd=gtimeout
-fi
+# This script runs as its own `sh`, so it cannot rely on the parent's functions;
+# SHELL_COMMON is exported by the shell rc files but not guaranteed here, so locate
+# time_limit.sh relative to this file.
+# shellcheck source=/dev/null
+. "$(dirname "$0")/../time_limit.sh" || exit 0
+have_time_limit=
+time_limit_available && have_time_limit=1
 scale=${SHELL_UPDATES_TIMEOUT_SCALE:-1}
 seconds() { awk -v n="$1" -v s="$scale" 'BEGIN { print n * s }'; }
 write_msg() {
@@ -59,8 +62,8 @@ for name do
       else write_msg chezmoi ''; fi
       ;;
     mise)
-      [ -n "$timeout_cmd" ] || continue
-      output=$("$timeout_cmd" -k "$(seconds 5)" "$(seconds 10)" "$HOME/.local/bin/mise" --version 2>&1) || continue
+      [ -n "$have_time_limit" ] || continue
+      output=$(time_limit -k "$(seconds 5)" "$(seconds 10)" "$HOME/.local/bin/mise" --version 2>&1) || continue
       latest=$(printf '%s\n' "$output" | grep 'available' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
       current=$(printf '%s\n' "$output" | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
       if [ -n "$latest" ] && [ -n "$current" ]; then
@@ -69,8 +72,8 @@ for name do
       else write_msg mise ''; fi
       ;;
     dotfiles)
-      if [ -n "$timeout_cmd" ]; then
-        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' "$timeout_cmd" -k "$(seconds 5)" "$(seconds 60)" chezmoi git fetch -- --quiet >/dev/null 2>&1 || :
+      if [ -n "$have_time_limit" ]; then
+        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' time_limit -k "$(seconds 5)" "$(seconds 60)" chezmoi git fetch -- --quiet >/dev/null 2>&1 || :
         chezmoi source-path > "$cache/dotfiles.dir"
       fi
       ;;
