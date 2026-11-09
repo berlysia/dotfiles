@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -385,11 +385,8 @@ function sandbox() {
   const store = openStore(env, { retryDelayMs: 0 });
   const fake = join(root, "fake-ai-usage");
   const setUsage = (usage) => {
-    writeFileSync(
-      fake,
-      `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(usage)}\nJSON\n`,
-    );
-    chmodSync(fake, 0o755);
+    writeFileSync(`${fake}.data`, `${JSON.stringify(usage)}\n`);
+    writeFakeBin(fake, '#!/bin/sh\ncat "$0.data"\n');
   };
   const run = (args, now = NOW, extraEnv = {}) =>
     new Promise((resolve) => {
@@ -3980,11 +3977,12 @@ describe("fetchUsage: exit codes and candidates", () => {
     mkdirSync(first);
     mkdirSync(join(home, ".local", "bin"), { recursive: true });
     const script = (path, status, stdout) => {
-      writeFileSync(
+      writeFileSync(`${path}.out`, `${stdout}\n`);
+      writeFileSync(`${path}.status`, String(status));
+      writeFakeBin(
         path,
-        `#!/bin/sh\ncat <<'OUT'\n${stdout}\nOUT\nexit ${status}\n`,
+        '#!/bin/sh\ncat "$0.out"\nexit "$(cat "$0.status")"\n',
       );
-      chmodSync(path, 0o755);
     };
     return {
       env: { HOME: home, PATH: `${first}:${process.env.PATH}` },
@@ -4060,16 +4058,15 @@ describe("route process: sarashina wiring", { concurrency: 4 }, () => {
     const dir = join(sb.root, "bin");
     mkdirSync(dir);
     const calls = join(sb.root, "gh-calls");
-    writeFileSync(
+    writeFakeBin(
       join(dir, "git"),
       "#!/bin/sh\necho 'git@github.com:berlysia/dotfiles.git'\n",
     );
-    writeFileSync(
+    writeFileSync(join(dir, "gh.visibility"), `${visibility}\n`);
+    writeFakeBin(
       join(dir, "gh"),
-      `#!/bin/sh\necho "$@" >> '${calls}'\necho '${visibility}'\n`,
+      '#!/bin/sh\necho "$@" >> "$(dirname "$0")/../gh-calls"\ncat "$0.visibility"\n',
     );
-    chmodSync(join(dir, "git"), 0o755);
-    chmodSync(join(dir, "gh"), 0o755);
     return {
       calls,
       env: {

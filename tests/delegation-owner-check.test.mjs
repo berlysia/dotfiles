@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import {
@@ -76,15 +77,31 @@ function world({ origin = "git@github.com:berlysia/dotfiles.git" } = {}) {
     cacheDir: join(root, ".local", "state", "delegation"),
     cacheFile: join(root, ".local", "state", "delegation", "owner-cache.json"),
     writeGh({ login = "berlysia", view = VIEW_MINE, extra = "" } = {}) {
-      writeFileSync(
+      writeFileSync(`${w.gh}.login`, `${login}\n`);
+      writeFileSync(`${w.gh}.view`, `${view ?? ""}\n`);
+      writeFileSync(`${w.gh}.status`, view === null ? "1" : "0");
+      let action = "";
+      if (extra === "exit 1") action = "exit 1";
+      else if (extra.includes("sleep 30"))
+        action = 'sleep 30 & echo $! > "$(dirname "$0")/../child.pid"; wait';
+      else if (extra.startsWith("head ")) action = extra;
+      else if (extra.startsWith("env "))
+        action = 'env >> "$(dirname "$0")/../env.dump"';
+      else if (extra.startsWith("pwd "))
+        action = 'pwd -P >> "$(dirname "$0")/../pwd.log"';
+      // The stub text must stay the same across tests so writeFakeBin's cache
+      // skips macOS's first-exec scan; an unknown extra would otherwise be dropped
+      // without notice.
+      else if (extra !== "") throw new Error(`writeGh: unknown extra ${extra}`);
+      writeFakeBin(
         w.gh,
         `#!/bin/sh
-echo "$1 $2" >> '${w.log}'
-${extra}
-if [ "$1" = api ]; then echo '${login}'; exit 0; fi
-${view === null ? "exit 1" : `echo '${view}'`}
+echo "$1 $2" >> "$(dirname "$0")/../gh.log"
+${action}
+if [ "$1" = api ]; then cat "$0.login"; exit 0; fi
+[ "$(cat "$0.status")" = 0 ] || exit 1
+cat "$0.view"
 `,
-        { mode: 0o755 },
       );
     },
     calls() {
@@ -198,14 +215,7 @@ test("owner-check: a gh that outlives the limit is killed with its child", async
   await withWorld({}, async (w) => {
     const pidFile = join(w.root, "child.pid");
     w.writeGh({
-      extra: `[ -z "$STUB_WARMUP" ] || exit 0; sleep 30 & echo $! > '${pidFile}'; wait`,
-    });
-    // macOS scans a freshly written script on its first exec (0.1-1.5 s measured), and that time
-    // would count against the limit: a kill before the script writes the pid file reads as a
-    // missing file, not as a test of the group kill. Why not a longer limit: the scan time has
-    // no upper bound under load, so a warm-up exec pays it before the clock starts.
-    childProcess.spawnSync(w.gh, [], {
-      env: { ...w.env, STUB_WARMUP: "1" },
+      extra: "sleep 30",
     });
     const started = Date.now();
     const v = await w.check({ timeoutMs: 300 });
@@ -242,9 +252,10 @@ test("owner-check: the caller's GH_REPO, GH_HOST and DELEGATION_GH_BIN do not re
     const envDump = join(w.root, "env.dump");
     const marker = join(w.root, "fake-bin-ran");
     const fakeBin = join(w.bin, "other-gh");
-    writeFileSync(fakeBin, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, {
-      mode: 0o755,
-    });
+    writeFakeBin(
+      fakeBin,
+      '#!/bin/sh\ntouch "$(dirname "$0")/../fake-bin-ran"\nexit 1\n',
+    );
     w.writeGh({ extra: `env >> '${envDump}'` });
     const v = await withOrigin(w, () =>
       checkRepoOwner({

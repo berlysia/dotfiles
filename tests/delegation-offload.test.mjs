@@ -1,3 +1,4 @@
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import assert from "node:assert/strict";
 import {
   chmodSync,
@@ -1698,9 +1699,7 @@ test("collectOffloadInputs reads plugins/ once into one snapshot", () => {
   withHome(({ root }) => {
     const bin = join(root, "bin");
     mkdirSync(bin);
-    writeFileSync(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n", {
-      mode: 0o755,
-    });
+    writeFakeBin(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n");
     const cfg = join(root, ".config", "opencode");
     const plugins = join(cfg, "plugins");
     mkdirSync(cfg, { recursive: true });
@@ -1989,9 +1988,7 @@ function withLegacyDir(fn) {
   return withHome(({ root }) => {
     const bin = join(root, "pathbin");
     mkdirSync(bin);
-    writeFileSync(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n", {
-      mode: 0o755,
-    });
+    writeFakeBin(join(bin, "opencode"), "#!/bin/sh\necho 2.2.0\n");
     const legacy = join(root, ".opencode");
     mkdirSync(join(legacy, "bin"), { recursive: true });
     writeFileSync(join(legacy, "bin", "opencode"), "x");
@@ -2218,15 +2215,19 @@ process.exit(0);
             isInOrganization: false,
           })
         : view;
-    writeFileSync(
+    writeFileSync(`${w.gh}.login`, `${login}\n`);
+    writeFileSync(`${w.gh}.view`, `${body ?? ""}\n`);
+    writeFileSync(`${w.gh}.status`, body === null ? "1" : "0");
+    const action = extra ? 'pwd -P >> "$(dirname "$0")/../gh-pwd.log"' : "";
+    writeFakeBin(
       w.gh,
       `#!/bin/sh
-echo "$1 $2 $(pwd)" >> '${w.ghLog}'
-${extra}
-if [ "$1" = api ]; then echo '${login}'; exit 0; fi
-${body === null ? "exit 1" : `echo '${body}'`}
+echo "$1 $2 $(pwd)" >> "$(dirname "$0")/../gh-calls.log"
+${action}
+if [ "$1" = api ]; then cat "$0.login"; exit 0; fi
+[ "$(cat "$0.status")" = 0 ] || exit 1
+cat "$0.view"
 `,
-      { mode: 0o755 },
     );
   };
   w.ghCalls = () =>

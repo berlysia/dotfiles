@@ -26,6 +26,7 @@ import {
   writeMarker,
 } from "../home/dot_local/share/gh-auth/lib/pending-marker.ts";
 import { GH_OAUTH_CLIENT_SECRET } from "../home/dot_local/share/gh-auth/lib/oauth.ts";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 
 const repo = path.join(import.meta.dirname, "..");
 const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
@@ -216,7 +217,9 @@ function setup(orgOauthItem = "") {
   fs.mkdirSync(path.join(home, ".local/share"), { recursive: true });
   fs.symlinkSync(shareSrc, path.join(home, ".local/share/gh-auth"));
   for (const dir of [bin, state, run]) fs.mkdirSync(dir, { mode: 0o700 });
-  fs.writeFileSync(path.join(bin, "op"), FAKE_OP, { mode: 0o755 });
+  writeFakeBin(path.join(bin, "op"), FAKE_OP, {
+    warmupPath: path.dirname(bunPath),
+  });
   const config = JSON.parse(
     fs.readFileSync(
       path.join(repo, "home/dot_config/gh-auth/config.json"),
@@ -438,7 +441,9 @@ function passphraseFixture(fields: unknown) {
   const state = path.join(root, "state");
   fs.mkdirSync(bin);
   fs.mkdirSync(path.join(state, "items"), { recursive: true });
-  fs.writeFileSync(path.join(bin, "op"), FAKE_OP, { mode: 0o755 });
+  writeFakeBin(path.join(bin, "op"), FAKE_OP, {
+    warmupPath: path.dirname(bunPath),
+  });
   fs.writeFileSync(
     path.join(state, "items/pp1.json"),
     JSON.stringify({ id: "pp1", fields }),

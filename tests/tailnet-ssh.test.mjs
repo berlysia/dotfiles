@@ -13,6 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { spawnSync, execFileSync } from "node:child_process";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import {
   applySettings,
   replaceBlock,
@@ -697,10 +698,9 @@ test("inventory-template CLI help and conversion perform only a read", (t) => {
   const logPath = join(home, "op.log");
   writeFileSync(itemPath, JSON.stringify(legacyInventoryItem(model.inventory)));
   const opPath = join(bin, "op");
-  writeFileSync(
+  writeFakeBin(
     opPath,
     '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TAILNET_TEST_LOG"\ncat "$TAILNET_TEST_ITEM"\n',
-    { mode: 0o700 },
   );
   const helper = join(home, "tailnet-ssh.mts");
   copyFileSync(
@@ -981,16 +981,7 @@ function wslInitFixture(t) {
   mkdirSync(bin, { recursive: true });
   mkdirSync(shell, { recursive: true });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
-  // The first exec of a freshly written script takes 0.1-1.5 s on macOS (security scan).
-  // init.sh runs several of these stubs, so the scans add up against the probe's limit and
-  // the run's own guard. Pay each one here; HOME points nowhere so no stub leaves a record.
-  const command = (path, body) => {
-    writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-    spawnSync(path, [], {
-      env: { PATH: "/usr/bin:/bin", HOME: join(home, "missing") },
-      stdio: "ignore",
-    });
-  };
+  const command = (path, body) => writeFakeBin(path, `#!/bin/sh\n${body}\n`);
   command(join(bin, "uname"), "echo Linux");
   command(
     join(bin, "grep"),

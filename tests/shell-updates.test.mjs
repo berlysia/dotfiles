@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 
 const worker = resolve("home/dot_shell_common/updates/worker.sh");
 const common = resolve("home/dot_shell_common/updates/_common.sh");
@@ -27,20 +28,9 @@ function fixture(t) {
   mkdirSync(bin, { recursive: true });
   mkdirSync(cache, { recursive: true });
   mkdirSync(join(root, ".local/bin"), { recursive: true });
-  // The first exec of a freshly written script can take 0.1-1.5 s on macOS (security
-  // scan), and a time_limit around the stub counts that time. Each stub therefore
-  // exits at once when STUB_WARMUP is set and is run that way right after writing, so
-  // the scan is paid before any test clock starts.
   const command = (name, body, dir = bin) => {
     const path = join(dir, name);
-    writeFileSync(
-      path,
-      `#!/bin/sh\n[ -z "$STUB_WARMUP" ] || exit 0\n${body}\n`,
-      {
-        mode: 0o755,
-      },
-    );
-    spawnSync(path, { env: { STUB_WARMUP: "1", PATH: "/usr/bin:/bin" } });
+    writeFakeBin(path, `#!/bin/sh\n${body}\n`);
   };
   command(
     "chezmoi",

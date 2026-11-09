@@ -6,13 +6,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import {
   fingerprint,
   inventoryTemplate,
@@ -1065,11 +1065,8 @@ function createRegisterCliHarness(t, options = {}) {
     helperPath,
   );
   const opPath = join(bin, "op");
-  // Write under a temporary name and rename into place: executing a script
-  // right after writing it can fail with ETXTBSY when another test forks while
-  // the write descriptor is still open.
-  writeFileSync(
-    `${opPath}.tmp`,
+  writeFakeBin(
+    opPath,
     `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -1099,10 +1096,7 @@ if (args[1] === "get") {
   }
 }
 `,
-    { mode: 0o700 },
   );
-  chmodSync(`${opPath}.tmp`, 0o700);
-  renameSync(`${opPath}.tmp`, opPath);
   const env = {
     ...process.env,
     HOME: home,
@@ -1335,8 +1329,8 @@ try {
   const editMarker = join(harness.home, "edit.marker");
   const editReleasePath = join(harness.home, "edit.release");
   const countedOpPath = join(harness.bin, "op");
-  writeFileSync(
-    `${countedOpPath}.tmp`,
+  writeFakeBin(
+    countedOpPath,
     `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -1357,10 +1351,7 @@ if (args[1] === "get") {
   }
 }
 `,
-    { mode: 0o700 },
   );
-  chmodSync(`${countedOpPath}.tmp`, 0o700);
-  renameSync(`${countedOpPath}.tmp`, countedOpPath);
   const driverEnv = {
     ...harness.env,
     TAILNET_TEST_REQUEST: harness.requestPath,

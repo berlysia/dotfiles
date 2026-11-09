@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -213,11 +214,11 @@ const routeUsageEntry = (weekly, extra = {}) => ({
 function seedRouteUsage(sb, providers) {
   const usageBin = join(sb.root, "ai-usage");
   const usage = { fetchedAt: "2026-10-29T00:00:00.000Z", providers };
-  writeFileSync(
+  writeFileSync(`${usageBin}.data`, `${JSON.stringify(usage)}\n`);
+  writeFakeBin(
     usageBin,
-    `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(usage)}'\n`,
+    '#!/bin/sh\nwhile IFS= read -r line; do printf "%s\\n" "$line"; done < "$0.data"\n',
   );
-  chmodSync(usageBin, 0o755);
   return usageBin;
 }
 
@@ -2108,11 +2109,11 @@ describe("delegation cli: model from the agent definition", () => {
             },
           },
         };
-        writeFileSync(
+        writeFileSync(`${usageBin}.data`, `${JSON.stringify(usage)}\n`);
+        writeFakeBin(
           usageBin,
-          `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(usage)}'\n`,
+          '#!/bin/sh\nwhile IFS= read -r line; do printf "%s\\n" "$line"; done < "$0.data"\n',
         );
-        chmodSync(usageBin, 0o755);
 
         const r = await sb.run(
           [
