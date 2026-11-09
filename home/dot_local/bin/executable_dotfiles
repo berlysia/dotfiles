@@ -47,6 +47,8 @@ Commands on PATH after deployment
                  gemini-polish (configured Gemini backend),
                  plamo-translate (WSL with Windows llama-server, or an
                  existing loopback server via PLAMO_TRANSLATE_URL)
+  Verification   formal-check <formal.json> (Node and installed formal-check skill)
+                 Z3 and TLA+ need their installed runtimes; TLA+ also needs Java.
   Inquiry        ask-grokbot (configured Grok backend)
 
 Direct invocation after deployment
@@ -79,9 +81,6 @@ Skill scripts
   or .skills when running from the dotfiles checkout.
   node <skills>/adr-session/scripts/adr-list.mjs <ADR directory>
     Requires Node and a directory of ADRs.
-  node <skills>/formal-check/scripts/run.mjs <formal.json> --inspect
-    Requires Node and a formal manifest. Runs using Z3 or TLA+ need their
-    installed runtime dependencies; TLA+ also needs Java.
   bash <skills>/claude-action-bootstrap/scripts/verify-prerequisites.sh [args...]
   bash <skills>/claude-action-bootstrap/scripts/verify-secrets.sh [args...]
     Requires the target GitHub repository and authenticated gh.

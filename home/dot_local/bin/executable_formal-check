@@ -1,0 +1,19 @@
+#!/bin/sh
+
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        -h|--help)
+            printf '%s\n' \
+                'Usage: formal-check <formal.json> [--json] [--explore] [--expect-digest <sha256>]' \
+                '       formal-check <formal.json> --inspect [--json]'
+            exit 0
+            ;;
+    esac
+fi
+
+runner="$HOME/.claude/skills/formal-check/scripts/run.mjs"
+if [ ! -r "$runner" ]; then
+    printf 'formal-check: cannot read %s; run chezmoi apply to install the skill\n' "$runner" >&2
+    exit 1
+fi
+exec node "$runner" "$@"
