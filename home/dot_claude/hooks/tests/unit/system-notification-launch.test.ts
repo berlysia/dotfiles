@@ -93,8 +93,12 @@ describe("sendSystemNotification launch", () => {
 
   it("linux: launches notify-send before the parent exits", async () => {
     writeFake("notify-send", 'echo "$@" > "$FIXTURE_DIR/marker"');
-    const { code } = await runChild({ FIXTURE_PLATFORM: "linux" });
+    const { code } = await runChild({
+      FIXTURE_PLATFORM: "linux",
+      FIXTURE_CAPTURE_TIMEOUT: "1",
+    });
     strictEqual(code, 0);
+    strictEqual(readFileSync(join(dir, "timeout"), "utf8"), "2000");
     ok(readFileSync(markerPath(), "utf8").includes("hello"));
   });
 
@@ -126,9 +130,13 @@ describe("sendSystemNotification launch", () => {
       "notify-send",
       'echo $$ > "$FIXTURE_DIR/sleep.pid"\nexec sleep 6',
     );
-    const { code, elapsedMs } = await runChild({ FIXTURE_PLATFORM: "linux" });
+    const { code, elapsedMs } = await runChild({
+      FIXTURE_PLATFORM: "linux",
+      FIXTURE_TIMEOUT_MS: "200",
+    });
     strictEqual(code, 0);
-    ok(elapsedMs < 5000, `child took ${elapsedMs}ms`);
+    ok(elapsedMs >= 200 && elapsedMs < 1500, `child took ${elapsedMs}ms`);
+    ok(readLog().includes("launcher did not return within 200ms"));
     ok(readLog().includes(FAILURE_LOG));
   });
 

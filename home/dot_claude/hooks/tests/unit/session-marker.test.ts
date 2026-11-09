@@ -177,10 +177,15 @@ describe("createMarker under contention", () => {
     import.meta.url,
   ).href;
 
-  function runChild(dir: string, names: string[], startAt: number) {
+  function runChild(dir: string, names: string[]) {
     const code = `
       import { createMarker } from ${JSON.stringify(sessionMarkerUrl)};
-      const [dir, startAt, ...names] = process.argv.slice(1);
+      import { createInterface } from 'node:readline';
+      const [dir, ...names] = process.argv.slice(1);
+      const input = createInterface({ input: process.stdin });
+      process.stdout.write('ready\\n');
+      const startAt = await new Promise(resolve => input.once('line', resolve));
+      input.close();
       const out = [];
       for (const name of names) {
         while (Date.now() < Number(startAt)) {}
@@ -188,21 +193,37 @@ describe("createMarker under contention", () => {
       }
       process.stdout.write(JSON.stringify(out));
     `;
-    return new Promise<boolean[]>((resolve, reject) => {
+    let start!: (startAt: number) => void;
+    let readyResolve!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      readyResolve = resolve;
+    });
+    const result = new Promise<boolean[]>((resolve, reject) => {
       const child = spawn(
         process.execPath,
-        ["--input-type=module", "-e", code, dir, String(startAt), ...names],
-        { stdio: ["ignore", "pipe", "inherit"] },
+        ["--input-type=module", "-e", code, dir, ...names],
+        { stdio: ["pipe", "pipe", "inherit"] },
       );
       let stdout = "";
-      child.stdout.on("data", (chunk) => (stdout += chunk));
-      child.on("error", reject);
+      start = (startAt) => child.stdin.end(`${startAt}\n`);
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+        if (stdout.startsWith("ready\n")) {
+          stdout = stdout.slice(6);
+          readyResolve();
+        }
+      });
+      child.on("error", (error) => {
+        readyResolve();
+        reject(error);
+      });
       child.on("close", (status) =>
         status === 0
           ? resolve(JSON.parse(stdout) as boolean[])
-          : reject(new Error(`child exited ${status}`)),
+          : (readyResolve(), reject(new Error(`child exited ${status}`))),
       );
     });
+    return { ready, result, start };
   }
 
   for (const stale of [false, true]) {
@@ -216,11 +237,11 @@ describe("createMarker under contention", () => {
           backdate(join(dir, name), now, 2 * HOUR);
         }
       }
-      const startAt = Date.now() + 1500;
-      const [a, b] = await Promise.all([
-        runChild(dir, names, startAt),
-        runChild(dir, names, startAt),
-      ]);
+      const children = [runChild(dir, names), runChild(dir, names)];
+      await Promise.all(children.map((child) => child.ready));
+      const startAt = Date.now() + 100;
+      children.forEach((child) => child.start(startAt));
+      const [a, b] = await Promise.all(children.map((child) => child.result));
       names.forEach((name, i) => {
         assert.equal(
           Number(a[i]) + Number(b[i]),
