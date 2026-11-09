@@ -31,7 +31,7 @@ writable_roots = [
 ]
 
 [shell_environment_policy]
-inherit = 'none'
+inherit = 'all'
 
 [shell_environment_policy.filters]
 EDITOR = 'include'
@@ -53,6 +53,7 @@ USER = 'include'
 XDG_CACHE_HOME = 'include'
 XDG_CONFIG_HOME = 'include'
 XDG_DATA_HOME = 'include'
+XDG_RUNTIME_DIR = 'include'
 
 [shell_environment_policy.set]
 PATH = '__CHEZMOI_HOME__/.local/share/gh-auth/bin:__CHEZMOI_HOME__/.local/share/mise/shims:__CHEZMOI_HOME__/.cargo/bin:/snap/bin:__CHEZMOI_HOME__/.local/share/pnpm:__CHEZMOI_HOME__/go/bin:__CHEZMOI_HOME__/workspace/depot_tools:__CHEZMOI_HOME__/google-cloud-sdk/bin:__CHEZMOI_HOME__/.moon/bin:__CHEZMOI_HOME__/.deno/bin:__CHEZMOI_HOME__/.local/.bin:__CHEZMOI_HOME__/.local/bin:/bin:/usr/bin:/usr/ucb:/usr/local/bin'
