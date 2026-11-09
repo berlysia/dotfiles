@@ -14,9 +14,9 @@ Claude Code の TypeScript Hook 実装のテスト。`node:test` と `node:asser
 
 ## node:test のスイート（unit / perf / heavy）
 
-- `bun run test`: `home/dot_claude/hooks/tests/unit/*.test.ts` と、リポジトリ直下の `tests/` の unit に残る `*.test.mjs` を並列に実行する。completion gate と pre-commit が実行するのはこれだけで、経過時間を assert するテストと、git を起動するテストは置かない（`home/dot_claude/hooks/tests/unit/test-layout.test.ts` が配線と置き場を検査し、git の shim が起動を見張る）
+- `bun run test`: `home/dot_claude/hooks/tests/unit/*.test.ts` と、リポジトリ直下の `tests/` の unit に残る `*.test.mjs` を並列に実行する。completion gate が実行するのはこれだけで、pre-commit はこのうち stage したファイルに関係するものだけを `scripts/select-related-tests.mjs` で選んで流す（関係するテストが無い、OS で全部外れる、上限（既定 10 本）を超える、`package.json` など全体の入力を変えた、のいずれかのときは何も流さず、案内を出して終了コード 0 になる。全体は CI の `Tests (unit)` が流す。`FORCE_HOOK_TESTS=1` なら全体を流す）。経過時間を assert するテストと、git を起動するテストは置かない（`home/dot_claude/hooks/tests/unit/test-layout.test.ts` が配線と置き場を検査し、git の shim が起動を見張る）
 - `bun run test:perf`: `home/dot_claude/hooks/tests/perf/*.test.ts` をファイルごとに直列で実行する。ReDoS などの線形時間ガードと、経過時間の上限の assert を置く。CI（`ci-typescript.yml`）と `bun run check` が実行する
-- `bun run test:heavy`: `home/dot_claude/hooks/tests/heavy/*.test.ts` と `tests/heavy/*.test.mjs` を直列で実行する。CI と `bun run check` が実行する。pre-commit は、`.chezmoiremove` 周辺を変えたときだけ `tests/heavy/chezmoiremove-coverage.test.mjs` を直接走らせる
+- `bun run test:heavy`: `home/dot_claude/hooks/tests/heavy/*.test.ts` と `tests/heavy/*.test.mjs` を直列で実行する。CI と `bun run check` が実行する。pre-commit の起動そのものは `tests/heavy/pre-commit-unit-tests.test.mjs` が確かめる。pre-commit は、`.chezmoiremove` 周辺を変えたときだけ `tests/heavy/chezmoiremove-coverage.test.mjs` を直接走らせる
 - hook を編集した session では、`chezmoi apply` の前に `bun run test:heavy` も走らせる。apply すると `~/.claude/hooks/` に配られ、CI を通る前に使われるため
 - unit・perf・heavy は互いを import しない。共有する helper は `home/dot_claude/hooks/tests/support/`（リポジトリ直下の `tests/` では `tests/lib/`）に置く。support に置くのは helper を作る関数と定数だけで、トップレベルの `let` と `after`・`afterEach`・`beforeEach` の登録は置かない（test-layout が検査する）。unit が import する support は、import のときも呼んだときも git を起動しない
 - テストのプロセスでは bash-parser の解析予算が 10 秒になる（`preload-test-env.mjs`）。本番の 100 ms で測るテストは `home/dot_claude/hooks/tests/perf/parse-budget.test.ts` に置く
