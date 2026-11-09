@@ -86,7 +86,7 @@ export function ensureOwnedDir(path: string): void {
 }
 
 export function openStore(
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined>,
   opts: { retryDelayMs?: number; maxAttempts?: number } = {},
 ): Store {
   const dir = resolveDataDir(env);

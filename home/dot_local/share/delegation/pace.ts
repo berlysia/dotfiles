@@ -356,7 +356,7 @@ export function fetchUsage(
       encoding: "utf8",
       timeout: AI_USAGE_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
-      env: { ...process.env, ...env },
+      env,
     });
     // Status 1 means "some provider failed" and still carries the envelope,
     // so one provider's outage must not blank the others' windows. Anything
