@@ -1,0 +1,17 @@
+{{ if eq .chezmoi.os "linux" -}}
+#!/bin/bash
+set -euo pipefail
+old="$HOME/.config/claude-rc/projects"
+new="$HOME/.config/rc/claude-projects"
+if [[ -e "$old" ]]; then
+    if [[ -e "$new" ]]; then
+        echo "[rc] WARNING: both $old and $new exist; leaving both unchanged" >&2
+    elif mkdir -p "$HOME/.config/rc" && mv -- "$old" "$new"; then
+        echo "[rc] moved $old to $new" >&2
+        rmdir "$HOME/.config/claude-rc" 2>/dev/null || true
+    else
+        echo "[rc] WARNING: failed to migrate $old to $new" >&2
+    fi
+fi
+exit 0
+{{ end -}}
