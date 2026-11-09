@@ -160,6 +160,7 @@ describe("selectRelatedTests", () => {
   const GLOBAL_PATHS = [
     "scripts/run-unit-tests.mjs",
     "scripts/select-related-tests.mjs",
+    "scripts/os-only-tests.mjs",
     PRELOAD,
     "home/dot_claude/hooks/tests/support/git-shim.mjs",
     "package.json",

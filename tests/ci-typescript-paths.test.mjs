@@ -5,6 +5,7 @@ import test from "node:test";
 const required = [
   "scripts/run-unit-tests.mjs",
   "scripts/select-related-tests.mjs",
+  "scripts/os-only-tests.mjs",
   "home/dot_claude/hooks/tests/**/*.mjs",
   "package.json",
   "bun.lock",
