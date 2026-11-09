@@ -216,9 +216,12 @@ describe("adr-list", () => {
   });
 
   it("18 sorts by code point", () => {
-    const dir = fixture({ "b.md": "# b\n", "a.md": "# a\n", "B.md": "# B\n" });
+    // Names differ by letter, not only by case: B.md and b.md collide on a
+    // case-insensitive filesystem (macOS default). "C" before "a" still tells
+    // code-point order from locale order.
+    const dir = fixture({ "b.md": "# b\n", "a.md": "# a\n", "C.md": "# C\n" });
     const names = bodyLines(run([dir]).out).map((l) => l.split("\t")[0]);
-    assert.deepEqual(names, ["B.md", "a.md", "b.md"]);
+    assert.deepEqual(names, ["C.md", "a.md", "b.md"]);
   });
 
   it("19 FIFO and unreadable files are skipped without hanging", () => {

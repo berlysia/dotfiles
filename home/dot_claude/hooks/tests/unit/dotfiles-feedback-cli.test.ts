@@ -501,8 +501,11 @@ it("isConfirmed accepts only y and Y", () => {
 });
 it("real runEditor returns the exit status without a shell", async () => {
   const deps = buildCliDeps("/passwd/home");
-  strictEqual(await deps.runEditor(["/bin/true"]), 0);
-  strictEqual(await deps.runEditor(["/bin/false"]), 1);
+  // /bin/true does not exist on macOS (it is /usr/bin/true); the running node
+  // binary is the one executable that is at a known path on both.
+  const node = process.execPath;
+  strictEqual(await deps.runEditor([node, "-e", "process.exit(0)"]), 0);
+  strictEqual(await deps.runEditor([node, "-e", "process.exit(1)"]), 1);
   strictEqual(await deps.runEditor([]), null);
 });
 it("real makeTempDir is private and removeTree deletes it", async (t) => {

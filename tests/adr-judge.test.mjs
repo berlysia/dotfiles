@@ -66,14 +66,19 @@ function setup({
   writeFileSync(
     claudePath,
     `#!/bin/sh
-n=$(( $(ls "${log}" | grep -c '^stdin') + 1 ))
+# GNU stat -c and BSD stat -f differ, so modes come from node, which both platforms have.
+# n and home use only shell builtins and come first: the timeout test kills claude after
+# 150 ms, and process spawns are slow enough on macOS to lose the home record otherwise.
+[ -z "$STUB_WARMUP" ] || exit 0
+n=1
+while [ -e "${log}/stdin.$n" ] || [ -e "${log}/home.$n" ]; do n=$((n + 1)); done
+echo "$HOME" > "${log}/home.$n"
 cat > "${log}/stdin.$n"
 printf '%s\\n' "$@" > "${log}/args.$n"
-env > "${log}/env.$n"
-stat -c %a "$HOME" "$HOME/.claude" "$HOME/.claude/.credentials.json" > "${log}/modes.$n"
-ls -A "$HOME" "$HOME/.claude" > "${log}/ls.$n"
 pwd > "${log}/cwd.$n"
-echo "$HOME" > "${log}/home.$n"
+env > "${log}/env.$n"
+ls -A "$HOME" "$HOME/.claude" > "${log}/ls.$n"
+node -e 'for (const p of process.argv.slice(1)) console.log((require("node:fs").statSync(p).mode & 0o777).toString(8))' "$HOME" "$HOME/.claude" "$HOME/.claude/.credentials.json" > "${log}/modes.$n"
 ${body}
 `,
     { mode: 0o755 },
@@ -199,6 +204,13 @@ describe("isolation", () => {
 
   it("removes temp dirs even when claude times out", async () => {
     const c = setup({ body: "exec sleep 5" });
+    // macOS scans a freshly written script on its first exec (0.1-1.5 s measured), which would
+    // count against the 150 ms limit. Why only here: the other cases have a 5 s limit, and a
+    // warm-up in setup() added about 3.7 s to this file.
+    spawnSync(c.claudePath, [], {
+      env: { STUB_WARMUP: "1" },
+      stdio: "ignore",
+    });
     const r = await runJudge({ ...c.options, timeouts: { perCall: 150 } });
     assert.equal(r.exitCode, 0);
     assert.equal(r.undetermined, 1);
