@@ -93,6 +93,7 @@ install-packages-*-windows.ps1
 !.local
 !.local/bin
 !.local/bin/hook-timing
+!.local/bin/dotfiles
 !.local/bin/workflow-cli
 !.local/bin/git-worktree-create
 !.local/bin/git-worktree-deps
