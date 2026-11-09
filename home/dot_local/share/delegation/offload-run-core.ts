@@ -660,8 +660,18 @@ export function findHostOverlap(
   hostPaths: readonly string[],
 ): string | null {
   for (const host of hostPaths) {
+    // Both spellings are compared: where a shown path is a symlink (/etc ->
+    // /private/etc), a root spelled through the link only overlaps the
+    // unresolved host path, while a canonical root only overlaps the real one.
     const real = realOrSelf(host);
-    if (within(root, real) || within(real, root)) return host;
+    if (
+      within(root, host) ||
+      within(host, root) ||
+      within(root, real) ||
+      within(real, root)
+    ) {
+      return host;
+    }
   }
   return null;
 }
