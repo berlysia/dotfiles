@@ -11,10 +11,10 @@ import {
   buildReviewEntries,
   calques,
   check,
-} from "../../../japanese-check/analyze.ts";
-import type { ReviewEntry } from "../../../japanese-check/analyze.ts";
-import { proseLines } from "../../../japanese-check/markdown.ts";
-import { parseWordList } from "../../../japanese-check/words.ts";
+} from "../../../../dot_local/share/japanese-check/analyze.ts";
+import type { ReviewEntry } from "../../../../dot_local/share/japanese-check/analyze.ts";
+import { proseLines } from "../../../../dot_local/share/japanese-check/markdown.ts";
+import { parseWordList } from "../../../../dot_local/share/japanese-check/words.ts";
 import { SHIPPED_WORD_LIST } from "../support/japanese-check-words.ts";
 import {
   createTestTokenizer,

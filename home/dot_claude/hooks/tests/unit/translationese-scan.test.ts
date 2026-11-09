@@ -25,7 +25,7 @@ import {
   findHits,
   selectEntries,
   validateWordList,
-} from "../../../japanese-check/words.ts";
+} from "../../../../dot_local/share/japanese-check/words.ts";
 import {
   createPostToolUseContextFor,
   EnvironmentHelper,
@@ -39,7 +39,7 @@ const REPO_LIST = join(
 );
 const DATA_LIST = join(
   REPO_ROOT,
-  "home/dot_claude/japanese-check/data/words.json",
+  "home/dot_local/share/japanese-check/data/words.json",
 );
 const HOOK_PATH = join(
   import.meta.dirname,

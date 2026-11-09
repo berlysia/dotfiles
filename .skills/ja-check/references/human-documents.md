@@ -17,10 +17,10 @@
 5. 原文か資料と読み比べ、事実・条件・否定・確度を保ったことを確認する。検出ゼロでもこの照合を省かない。残す候補には文脈上の理由を付け、check の出力の hash を使って review を実行する。検査結果と判断の理由は文書の外の作業報告へまとめる。本文だけを返す指定がある場合も検査と判断の記録は省略せず、検証済みの本文だけを返す。
 
 ```bash
-node ~/.claude/japanese-check/cli.ts check <提出する本文.md> --genre tech
-node ~/.claude/japanese-check/cli.ts check <最終稿.md> --source <原文のコピー.md>
-node ~/.claude/japanese-check/cli.ts review <最終稿.md> --hash <出力のhash> --reason <残した各候補の理由>
-node ~/.claude/japanese-check/cli.ts verify <最終稿.md>
+japanese-check check <提出する本文.md> --genre tech
+japanese-check check <最終稿.md> --source <原文のコピー.md>
+japanese-check review <最終稿.md> --hash <出力のhash> --reason <残した各候補の理由>
+japanese-check verify <最終稿.md>
 ```
 
 Codex からも同じ CLI を呼ぶ。`--genre` は tech、business、essay から実際の用途で選び、決まらなければ省く。出力は常に JSON。個別の lint コマンドだけでは形態素解析を使う直訳候補を検査できないため、必須手順の代わりにしない。

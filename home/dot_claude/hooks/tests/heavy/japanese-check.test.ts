@@ -15,14 +15,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it, mock } from "node:test";
-import { calques } from "../../../japanese-check/analyze.ts";
-import { main, parseArguments } from "../../../japanese-check/cli.ts";
-import { parseMarker } from "../../../japanese-check/keep.ts";
-import { proseLines } from "../../../japanese-check/markdown.ts";
-import { recordDecision, verify } from "../../../japanese-check/receipts.ts";
-import type { Receipt } from "../../../japanese-check/receipts.ts";
-import { WORD_LIST_SCHEMA } from "../../../japanese-check/words.ts";
-import { digest } from "../../../japanese-check/state.ts";
+import { calques } from "../../../../dot_local/share/japanese-check/analyze.ts";
+import {
+  main,
+  parseArguments,
+} from "../../../../dot_local/share/japanese-check/cli.ts";
+import { parseMarker } from "../../../../dot_local/share/japanese-check/keep.ts";
+import { proseLines } from "../../../../dot_local/share/japanese-check/markdown.ts";
+import {
+  recordDecision,
+  verify,
+} from "../../../../dot_local/share/japanese-check/receipts.ts";
+import type { Receipt } from "../../../../dot_local/share/japanese-check/receipts.ts";
+import { WORD_LIST_SCHEMA } from "../../../../dot_local/share/japanese-check/words.ts";
+import { digest } from "../../../../dot_local/share/japanese-check/state.ts";
 import {
   createTestTokenizer,
   needsRuntime,
@@ -1031,7 +1037,10 @@ describe("keep markers", () => {
     it("shows kept when the CLI runs as a process", needsRuntime, () => {
       const doc = fresh(`数を足す。${mark("translation-candidate", "足す")}\n`);
       const cli = fileURLToPath(
-        new URL("../../../japanese-check/cli.ts", import.meta.url),
+        new URL(
+          "../../../../dot_local/share/japanese-check/cli.ts",
+          import.meta.url,
+        ),
       );
       const result = spawnSync(
         process.execPath,

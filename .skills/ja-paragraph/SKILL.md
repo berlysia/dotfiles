@@ -34,7 +34,7 @@ disable-model-invocation: true
 材料は、japanese-check の `outline` の出力のうち、段落の要素（`kind` が `paragraph`）だけにする。段落の要素は `line`（行番号）、`text`（先頭の文）、`last`（末尾の文。文が 1 つ以下なら `null`）、`sentences`（文の数）を持つ。
 
 - 入口がすでに japanese-check の `check` を走らせていれば、その JSON の `outline` の欄を使う。
-- 走らせていなければ、`node ~/.claude/japanese-check/cli.ts outline <file>` を単独で走らせる。
+- 走らせていなければ、`japanese-check outline <file>` を単独で走らせる。
 
 判断の根拠に、本文と `check` の JSON の `paragraphs` の欄を使わない。これは判断の材料を絞るための約束であって、本文を文脈から切り離すものではない。
 

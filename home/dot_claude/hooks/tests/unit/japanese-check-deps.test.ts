@@ -21,21 +21,21 @@ import {
   findDependencyInGroup,
   resolveRuntimeDir,
   runtimeDirState,
-} from "../../../japanese-check/deps.ts";
+} from "../../../../dot_local/share/japanese-check/deps.ts";
 import {
   ANALYZER_DEPENDENCIES,
   LINDERA_VERSION,
   platformPackageName,
-} from "../../../japanese-check/adapter-lindera-unidic.ts";
+} from "../../../../dot_local/share/japanese-check/adapter-lindera-unidic.ts";
 import {
   needsRuntime,
   placeDictionary,
 } from "../support/japanese-check-runtime.ts";
-import { digest } from "../../../japanese-check/state.ts";
-import { readFileBounded } from "../../../japanese-check/safe-read.ts";
+import { digest } from "../../../../dot_local/share/japanese-check/state.ts";
+import { readFileBounded } from "../../../../dot_local/share/japanese-check/safe-read.ts";
 
 const checkerSource = fileURLToPath(
-  new URL("../../../japanese-check/", import.meta.url),
+  new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
 );
 const repositoryRoot = fileURLToPath(
   new URL("../../../../../", import.meta.url),
@@ -527,7 +527,7 @@ export class Tokenizer {
         assert.ok(!result.stderr.includes(own.runtime));
         const receipts = join(
           own.base,
-          "state-home/.claude/state/japanese-check/receipts",
+          "state-home/.local/state/japanese-check/receipts",
         );
         assert.throws(() => readdirSync(receipts));
       },

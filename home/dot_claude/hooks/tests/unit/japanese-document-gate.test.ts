@@ -32,22 +32,25 @@ import type {
 } from "../../lib/japanese-document-gate/discovery.ts";
 import { analyzePublication } from "../../lib/japanese-document-gate/publication.ts";
 import { getHomeDir } from "../../lib/path-utils.ts";
-import { main } from "../../../japanese-check/cli.ts";
+import { main } from "../../../../dot_local/share/japanese-check/cli.ts";
 import {
   checkerVersion,
   clearCheckerVersionCache,
   recordCheck,
   recordDecision,
   verify,
-} from "../../../japanese-check/receipts.ts";
-import type { DependencyEntry } from "../../../japanese-check/deps.ts";
-import { defaultStateDir, digest } from "../../../japanese-check/state.ts";
+} from "../../../../dot_local/share/japanese-check/receipts.ts";
+import type { DependencyEntry } from "../../../../dot_local/share/japanese-check/deps.ts";
+import {
+  defaultStateDir,
+  digest,
+} from "../../../../dot_local/share/japanese-check/state.ts";
 import {
   readMark,
   saveSnapshot,
   track,
   tracked,
-} from "../../../japanese-check/tracking.ts";
+} from "../../../../dot_local/share/japanese-check/tracking.ts";
 import { needsRuntime } from "../support/japanese-check-runtime.ts";
 import { shellSingleQuote } from "../../lib/shell-quote.ts";
 
@@ -526,20 +529,33 @@ describe("Codex writable roots and japanese-check state setup", () => {
       .replace(/\{\{ end -\}\}\s*$/u, "");
   }
 
-  function runScript(home: string) {
+  function runScript(home: string, xdgStateHome = "") {
+    const checker = join(home, ".local/share/japanese-check");
+    mkdirSync(checker, { recursive: true });
+    writeFileSync(
+      join(checker, "state.ts"),
+      readFileSync(
+        new URL(
+          "../../../../dot_local/share/japanese-check/state.ts",
+          import.meta.url,
+        ),
+      ),
+    );
     return spawnSync("bash", ["-c", renderScript()], {
       cwd: home,
       encoding: "utf8",
-      env: { ...process.env, HOME: home },
+      env: { ...process.env, HOME: home, XDG_STATE_HOME: xdgStateHome },
     });
   }
 
   it("adds the state directory to writable roots and preserves the existing roots", () => {
     const home = process.env.HOME ?? "";
-    const rendered = readFileSync(codexConfig, "utf8").replaceAll(
-      "__CHEZMOI_HOME__",
-      home,
-    );
+    const rendered = readFileSync(codexConfig, "utf8")
+      .replaceAll("__CHEZMOI_HOME__", home)
+      .replaceAll(
+        "__JAPANESE_CHECK_STATE_DIR__",
+        join(home, ".local/state/japanese-check"),
+      );
     const rootsBlock = /writable_roots = \[([\s\S]*?)\]/u.exec(rendered)?.[1];
     assert.ok(rootsBlock);
     const roots = [...rootsBlock.matchAll(/^\s*'([^']+)',?\s*$/gmu)].map(
@@ -549,7 +565,7 @@ describe("Codex writable roots and japanese-check state setup", () => {
     assert.deepEqual(roots, [
       join(home, ".cache/mise"),
       join(home, ".local/share/agent-learnings/.state/codex"),
-      join(home, ".claude/state/japanese-check"),
+      join(home, ".local/state/japanese-check"),
     ]);
   });
 
@@ -560,13 +576,61 @@ describe("Codex writable roots and japanese-check state setup", () => {
     try {
       const first = runScript(home);
       assert.equal(first.status, 0, first.stderr);
-      const stateDir = join(home, ".claude/state/japanese-check");
+      const stateDir = join(home, ".local/state/japanese-check");
       assert.equal(lstatSync(stateDir).mode & 0o777, 0o700);
       writeFileSync(join(stateDir, "keep.json"), "keep");
 
       const second = runScript(home);
       assert.equal(second.status, 0, second.stderr);
       assert.equal(readFileSync(join(stateDir, "keep.json"), "utf8"), "keep");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("moves legacy records into an absolute XDG state directory and is retryable", () => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "japanese-check-state-migrate-")),
+    );
+    try {
+      const previous = join(home, ".claude/state/japanese-check");
+      const stateHome = join(home, "custom state");
+      const current = join(stateHome, "japanese-check");
+      mkdirSync(join(previous, "receipts"), { recursive: true });
+      writeFileSync(join(previous, "receipts", "keep.json"), "keep");
+      mkdirSync(current, { recursive: true });
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = runScript(home, stateHome);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(
+          readFileSync(join(current, "receipts", "keep.json"), "utf8"),
+          "keep",
+        );
+        assert.equal(lstatSync(current).mode & 0o777, 0o700);
+      }
+      assert.throws(() => lstatSync(previous), { code: "ENOENT" });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves both stores when the destination already contains records", () => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "japanese-check-state-conflict-")),
+    );
+    try {
+      const previous = join(home, ".claude/state/japanese-check");
+      const current = join(home, ".local/state/japanese-check");
+      mkdirSync(previous, { recursive: true });
+      mkdirSync(current, { recursive: true });
+      writeFileSync(join(previous, "record.json"), "old");
+      writeFileSync(join(current, "record.json"), "new");
+
+      const result = runScript(home, "relative-is-ignored");
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.equal(readFileSync(join(previous, "record.json"), "utf8"), "old");
+      assert.equal(readFileSync(join(current, "record.json"), "utf8"), "new");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -1278,7 +1342,7 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
       const stop = gate(s.stop(), deps);
       assert.equal(stop?.decision, "block");
       assert.ok(textOf(stop).includes(a));
-      assert.match(textOf(stop), /japanese-check\/cli.ts check/u);
+      assert.match(textOf(stop), /japanese-check check/u);
       const publication = gate(
         s.input("PreToolUse", "Bash", {
           command: `gh pr create --body-file '${a}'`,
@@ -1837,7 +1901,7 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
       try {
         assert.equal(
           defaultStateDir(),
-          join(getHomeDir(), ".claude", "state", "japanese-check"),
+          join(getHomeDir(), ".local", "state", "japanese-check"),
         );
       } finally {
         if (saved === undefined) delete process.env.HOME;
@@ -2139,7 +2203,7 @@ describe("autoTrackable through the gate", () => {
 
 describe("gate with a checker that is missing a part", () => {
   const checkerSource = fileURLToPath(
-    new URL("../../../japanese-check/", import.meta.url),
+    new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
   );
   const root = realpathSync(
     mkdtempSync(join(tmpdir(), "japanese-gate-incomplete-")),

@@ -12,12 +12,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createAnalyzer } from "../../../japanese-check/adapter-lindera-unidic.ts";
-import { makeTokenizer } from "../../../japanese-check/contract.ts";
+import { createAnalyzer } from "../../../../dot_local/share/japanese-check/adapter-lindera-unidic.ts";
+import { makeTokenizer } from "../../../../dot_local/share/japanese-check/contract.ts";
 import {
   resolveRuntimeDir,
   runtimeDirState,
-} from "../../../japanese-check/deps.ts";
+} from "../../../../dot_local/share/japanese-check/deps.ts";
 
 // Resolved by the production function, so the tests and the checker cannot
 // disagree about where the runtime is.

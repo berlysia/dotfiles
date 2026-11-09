@@ -68,6 +68,7 @@ const ROWS = [
     from: ["bun", "run", DELIVERY_POLICY_CLI],
     expect: "delivery-policy",
   },
+  { key: "dotfiles", expect: "dotfiles", subs: ["worktree", "tools"] },
   { key: "dotfiles-feedback", expect: "dotfiles-feedback", word: "使い方" },
   { key: "dotfiles-sync-doctor", expect: "dotfiles-sync-doctor" },
   { key: "doctor", from: "shell", expect: "Test Suite" },
@@ -78,6 +79,11 @@ const ROWS = [
   { key: "git-worktree-create", expect: "git-worktree-create" },
   { key: "git-worktree-deps", expect: "git-worktree-deps" },
   { key: "hook-timing", expect: "hook-timing" },
+  {
+    key: "japanese-check",
+    expect: "japanese-check",
+    subs: ["check", "verify"],
+  },
   { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
@@ -264,6 +270,10 @@ before(() => {
   link(
     join(REPO, "home/dot_local/share/delegation"),
     join(fakeHome, ".local/share/delegation"),
+  );
+  link(
+    join(REPO, "home/dot_local/share/japanese-check"),
+    join(fakeHome, ".local/share/japanese-check"),
   );
   link(
     join(REPO, "mods/workflow-band"),

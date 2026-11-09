@@ -1,0 +1,169 @@
+#!/bin/sh
+
+show_help() {
+    cat <<'HELP'
+Usage: dotfiles <command>
+
+  dotfiles worktree <create|deps|cleanup> [args...]  Manage Git worktrees
+  dotfiles tools                                        List tools and how to run them
+HELP
+}
+
+worktree_help() {
+    cat <<'HELP'
+Usage: dotfiles worktree <command> [args...]
+
+  create    Create a worktree (git-worktree-create)
+  deps      Prepare its dependencies (git-worktree-deps)
+  cleanup   Remove finished worktrees (git-worktree-cleanup)
+
+Run dotfiles worktree <command> --help for its options.
+HELP
+}
+
+show_tools() {
+    cat <<'TOOLS'
+Dotfiles tool index
+
+Commands on PATH after deployment
+  Git            dotfiles worktree create|deps|cleanup (Git and a local checkout)
+                 git-worktree-create, git-worktree-deps, git-worktree-cleanup
+                 ghk (Linux; configured GitHub auth)
+  AI usage       ai-usage, claude-usage, codex-usage, cursor-usage
+                 Provider credentials are needed for live account queries.
+  Workflow       workflow-cli, workflow-band-preview, delivery-policy,
+                 delegation, due-notice, hook-timing, agent-learnings
+  Sessions       claude-sessions, claude-task-list-id
+  Remote         rc-sync, claude-rc-launch (configured remote-control services;
+                 claude-rc-launch is the service entry point)
+  Dotfiles       dotfiles-sync-doctor, dotfiles-feedback
+  VM and SSH     agent-vm (macOS host with OrbStack)
+                 agent-vm-node-modules (inside agent VM)
+                 tailnet-ssh.mts (macOS/Linux with configured Tailscale/SSH)
+  Text           japanese-check check <file> (Node 24+ and installed analyzer),
+                 textlint-global (installed textlint dependencies),
+                 gemini-polish (configured Gemini backend),
+                 plamo-translate (WSL with Windows llama-server, or an
+                 existing loopback server via PLAMO_TRANSLATE_URL)
+  Inquiry        ask-grokbot (configured Grok backend)
+
+Direct invocation after deployment
+  Shell health
+    "$HOME/.shell_common/doctor"
+    Requires the deployed shell configuration.
+
+  GitHub authentication
+    "$HOME/.local/share/gh-auth/bin/gh" <gh arguments>
+    Linux with the GitHub auth configuration, Bun and gh.
+    Use ghk for unlock, lock and status. The other scripts in gh-auth
+    are called by the wrapper, ghk and the auth services.
+
+  Delegated sandbox
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.local/share/delegation/offload-run.ts" <subcommand> [args...]
+    Linux with bubblewrap and the delegation runtime.
+
+  Claude maintenance (requires the deployed Claude configuration)
+    bash "$HOME/.claude/scripts/show-missing-plugins.sh"
+    bash "$HOME/.claude/scripts/sync-enabled-plugins.sh"
+      Plugin commands require Claude CLI and jq.
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/update-auto-approve.ts" --help
+      Requires Bun and Claude permission logs for analysis.
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/reviewer-run.ts" [args...]
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/reviewer-codex-run.ts" [args...]
+      Reviewer launchers require Bun and the configured reviewer backend.
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/learnings-worker.ts" [args...]
+      Worker requires Bun and the learnings worker input.
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/speak-notification.ts" <Notification|Stop|Error>
+      Requires Bun and the local notification backend.
+
+Skill scripts
+  Replace <skills> with the installed skills directory (e.g. ~/.claude/skills)
+  or .skills when running from the dotfiles checkout.
+  node <skills>/adr-session/scripts/adr-list.mjs <ADR directory>
+    Requires Node and a directory of ADRs.
+  node <skills>/formal-check/scripts/run.mjs <formal.json> --inspect
+    Requires Node and a formal manifest. Runs using Z3 or TLA+ need their
+    installed runtime dependencies; TLA+ also needs Java.
+  bash <skills>/claude-action-bootstrap/scripts/verify-prerequisites.sh [args...]
+  bash <skills>/claude-action-bootstrap/scripts/verify-secrets.sh [args...]
+    Requires the target GitHub repository and authenticated gh.
+  python3 <skills>/imozuru/scripts/<script>.py [args...]
+    Scripts: chain, fetch, digest, report, watch, dashboard, skin,
+    make_guide_shots, make_textures. Requires Python; see the skill for
+    topic inputs and dependencies for each operation.
+  python3 <skills>/yomiyasu/scripts/yomiyasu_lint.py <file>
+  python3 <skills>/yomiyasu/scripts/yomiyasu_diff.py [args...]
+  python3 <skills>/yomiyasu/scripts/yomiyasu_check.py [args...]
+    Requires Python and Markdown inputs; see the skill for each command.
+
+From the dotfiles checkout root
+  node scripts/adr-judge.mjs [args...]              Node; ADR inputs
+  bash scripts/skill-inventory.sh [args...]        Bash; skill/checklist inputs
+  bash scripts/install-skills.sh [args...]         Bash; local skill deployment
+  bash scripts/setup-claude-skills.sh [args...]     Bash; Claude skill setup
+  bash scripts/sync-claude-config.sh [args...]      Bash; Claude config setup
+  bun --config=/dev/null --no-env-file --no-install mods/workflow-band/preview.ts                Bun; Mod preview
+  bun --config=/dev/null --no-env-file --no-install run build:safe-grep                         Bun; build OpenCode search tool
+  bun --config=/dev/null --no-env-file --no-install run build:sandbox-tool                      Bun; build OpenCode sandbox tool
+  bun --config=/dev/null --no-env-file --no-install run ci:local                                Bun and repo CI dependencies
+  bun --config=/dev/null --no-env-file --no-install run lint:shell                              mise and pinned ShellCheck
+  bun --config=/dev/null --no-env-file --no-install run lint:actions                            repo CI dependencies
+  bun --config=/dev/null --no-env-file --no-install run lint:codex                              repo config and lint dependencies
+  bun --config=/dev/null --no-env-file --no-install run smoke:chezmoi                           chezmoi and repo test dependencies
+  bun --config=/dev/null --no-env-file --no-install run smoke:provisioning                      chezmoi and repo test dependencies
+  bash scripts/format-codex-config.sh             Bash; repo Codex config
+  bash scripts/format-staged.sh                   Git; staged files and formatters
+  bash scripts/install-hooks.sh                   Git; local clone
+  bash scripts/fetch-japanese-check-dictionary.sh  network and checker setup
+  bash scripts/test-codex-config-merge.sh         Bash; repo test dependencies
+  bash scripts/test-codex-config-scripts.sh       Bash; repo test dependencies
+  node scripts/run-unit-tests.mjs <test files>    Node; installed test dependencies
+  bash .github/scripts/check-skill-upstreams.sh   Git and upstream access
+  bash .github/scripts/check-trailing-commas.sh   Bash; checkout files
+  bash .github/scripts/validate-json-templates.sh  chezmoi and jq
+  bash agent-vm/bootstrap.sh                      inside an agent VM
+  bash agent-vm/golden-seal.sh                     inside an agent VM being sealed
+  Additional development and test tasks are listed in package.json.
+
+Interactive shell functions (after loading the shell configuration)
+  extract, ope, opr, opri, opl, oprg, oprgi, oplg, dotfiles_doctor
+TOOLS
+}
+
+case ${1-} in
+    ''|-h|--help)
+        show_help
+        ;;
+    worktree)
+        shift
+        case ${1-} in
+            ''|-h|--help)
+                worktree_help
+                ;;
+            create|deps|cleanup)
+                command_name="git-worktree-$1"
+                shift
+                exec "$command_name" "$@"
+                ;;
+            *)
+                printf 'dotfiles worktree: unknown command: %s\n' "$1" >&2
+                worktree_help >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    tools)
+        case "$#:${2-}" in
+            1:|2:-h|2:--help) show_tools ;;
+            *)
+                printf '%s\n' 'Usage: dotfiles tools' >&2
+                exit 2
+                ;;
+        esac
+        ;;
+    *)
+        printf 'dotfiles: unknown command: %s\n' "$1" >&2
+        show_help >&2
+        exit 2
+        ;;
+esac

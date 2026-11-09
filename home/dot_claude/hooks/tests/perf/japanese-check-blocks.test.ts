@@ -1,8 +1,8 @@
 // Upper bounds only. Behaviour is covered in unit/japanese-check-blocks.test.ts.
 import { ok } from "node:assert";
 import { describe, it } from "node:test";
-import { blockFindings } from "../../../japanese-check/blocks.ts";
-import { blockLines } from "../../../japanese-check/markdown.ts";
+import { blockFindings } from "../../../../dot_local/share/japanese-check/blocks.ts";
+import { blockLines } from "../../../../dot_local/share/japanese-check/markdown.ts";
 
 const SIZE = 20_000;
 const LIMIT_MS = 1_000;

@@ -28,7 +28,7 @@ disable-model-invocation: true
 
 ### 自然な日本語の補助検査
 
-この役割を読む入口では、textlint より前（yomiyasu 単独なら最初の run より前）に、`node ~/.claude/japanese-check/cli.ts check <本文>` を 1 回実行する。出力は JSON。技術なら `--genre tech`、業務なら `--genre business`、エッセイなら `--genre essay` を足す。決まらなければ省く。Codex からも同じ CLI を使う。Python は使わない。
+この役割を読む入口では、textlint より前（yomiyasu 単独なら最初の run より前）に、`japanese-check check <本文>` を 1 回実行する。出力は JSON。技術なら `--genre tech`、業務なら `--genre business`、エッセイなら `--genre essay` を足す。決まらなければ省く。Codex からも同じ CLI を使う。Python は使わない。
 
 - tanteki の入口が区分を決めたら、その文書の `check` はすべて `--profile <対応表の profile>` を付ける。必須の検査で最終稿にかける `check` も同じ指定にする。対応表は `../tanteki/references/document-types.md` にあるので、ここには写さない。`--profile` を付けると、行の genre が `--genre` より優先され、`stock-boundary` と `table-cell-length` の候補が加わる。受領証は最後の `check` の profile を持つので、最終稿を profile なしで走らせ直さない。区分が決まらない文書（tanteki の入口を使わない文書）は、今までどおり `--profile` を付けない。
 - 検査器か profile の表が変わると、既存の受領証はすべて古くなる。配布のあとで最初に行う `check` では、profile つきで検査し直した文書に、表の長いセルや作業の追跡が候補として増えうる。直すか、keep の注記で理由を残す。

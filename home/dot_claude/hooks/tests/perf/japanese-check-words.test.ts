@@ -6,21 +6,27 @@ import { describe, it } from "node:test";
 import {
   buildReviewEntries,
   calques,
-} from "../../../japanese-check/analyze.ts";
-import type { ReviewEntry } from "../../../japanese-check/analyze.ts";
-import { proseLines } from "../../../japanese-check/markdown.ts";
-import { createAnalyzer } from "../../../japanese-check/adapter-lindera-unidic.ts";
-import { validateTokens } from "../../../japanese-check/contract.ts";
-import type { AnalyzedToken, Token } from "../../../japanese-check/contract.ts";
+} from "../../../../dot_local/share/japanese-check/analyze.ts";
+import type { ReviewEntry } from "../../../../dot_local/share/japanese-check/analyze.ts";
+import { proseLines } from "../../../../dot_local/share/japanese-check/markdown.ts";
+import { createAnalyzer } from "../../../../dot_local/share/japanese-check/adapter-lindera-unidic.ts";
+import { validateTokens } from "../../../../dot_local/share/japanese-check/contract.ts";
+import type {
+  AnalyzedToken,
+  Token,
+} from "../../../../dot_local/share/japanese-check/contract.ts";
 import { RUNTIME_DIR } from "../support/japanese-check-runtime.ts";
 import {
   compileEntries,
   findHits,
   parseWordList,
-} from "../../../japanese-check/words.ts";
+} from "../../../../dot_local/share/japanese-check/words.ts";
 
 const WORDS_JSON = readFileSync(
-  join(import.meta.dirname, "../../../japanese-check/data/words.json"),
+  join(
+    import.meta.dirname,
+    "../../../../dot_local/share/japanese-check/data/words.json",
+  ),
   "utf-8",
 );
 

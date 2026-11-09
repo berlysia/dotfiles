@@ -18,7 +18,7 @@ textlint-global --format json /absolute/path/to/design.md
 japanese-check の `check` には、文書の区分に対応する種類を `--profile` で渡します。区分から種類への対応は[文書分類](document-types.md#検査コマンドの指定値)の表にあります。
 
 ```sh
-node ~/.claude/japanese-check/cli.ts check --profile design /absolute/path/to/design.md
+japanese-check check --profile design /absolute/path/to/design.md
 ```
 
 同じ文書の `check` は、最終稿も含めてすべて同じ `--profile` で走らせます。`--profile` を付けない `check` では、作業進捗の検査と表のセルの検査は動きません。

@@ -372,7 +372,14 @@ function cpuGeneration() {
 function measureCheckTime(adrText, work) {
   const file = join(work, "adr-0036.md");
   writeFileSync(file, adrText);
-  const cli = join(REPO_ROOT, "home", "dot_claude", "japanese-check", "cli.ts");
+  const cli = join(
+    REPO_ROOT,
+    "home",
+    "dot_local",
+    "share",
+    "japanese-check",
+    "cli.ts",
+  );
   const once = () => {
     const start = performance.now();
     const result = spawnSync(

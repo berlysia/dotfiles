@@ -22,7 +22,7 @@ import {
   compileEntries,
   findHits,
   validateWordList,
-} from "../../../japanese-check/words.ts";
+} from "../../../../dot_local/share/japanese-check/words.ts";
 
 const REPO_LIST = join(
   import.meta.dirname,
