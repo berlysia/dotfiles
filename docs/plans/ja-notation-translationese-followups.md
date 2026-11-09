@@ -10,7 +10,7 @@
 
 ## hook と CLAUDE.md の読み先を data/words.json に移す
 
-名指しの直訳語の一覧は 2 つある。旧の `.skills/ja-notation/references/translationese-words.json`（配列、`kind` なし）と、新の `home/dot_claude/japanese-check/data/words.json`（`schema: 1`）である。hook `translationese-scan.ts` とグローバル CLAUDE.md の `## Language` は、まだ旧の一覧を読む。hook は旧の形を新の形へ変えてから照合する。
+名指しの直訳語の一覧は 2 つある。旧の `.skills/ja-notation/references/translationese-words.json`（配列、`kind` なし）と、新の `home/dot_local/share/japanese-check/data/words.json`（`schema: 1`）である。hook `translationese-scan.ts` とグローバル CLAUDE.md の `## Language` は、まだ旧の一覧を読む。hook は旧の形を新の形へ変えてから照合する。
 
 - **分かっていること**: 新の一覧には、名指しでない語（`action: review`）も入った（ADR-0050）。旧の一覧は `kind` を持てないので、名指しの語だけを両方に持つ。新旧の一致の test（`tests/unit/translationese-scan.test.ts`）は、新の一覧の名指しの項目だけを旧の一覧と比べる
 - **再開の入口**: hook の読み先を新の一覧に移し、`kind: named-translationese` の項目だけを照合する。CLAUDE.md の規則と `ja-notation/SKILL.md` の「両方に足す」を直し、旧の一覧と変換の関数と一致の test を消す

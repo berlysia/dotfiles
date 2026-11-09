@@ -11,9 +11,12 @@ import {
   selectEntries,
   validateWordList,
   type WordEntry,
-} from "../../../japanese-check/words.ts";
+} from "../../../../dot_local/share/japanese-check/words.ts";
 
-const CHECK_DIR = join(import.meta.dirname, "../../../japanese-check");
+const CHECK_DIR = join(
+  import.meta.dirname,
+  "../../../../dot_local/share/japanese-check",
+);
 const WORDS_JSON = readFileSync(join(CHECK_DIR, "data/words.json"), "utf-8");
 
 interface Raw {

@@ -1,0 +1,18 @@
+[Unit]
+Description=Codex Remote Control daemon
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=PATH=%h/.local/share/gh-auth/bin:%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+# systemd does not look up ExecStart in Environment=PATH, so go through env.
+# `start` exits 1 with "connection is errored" when the relay still holds the
+# previous connection (seen right after a stop). The daemon it spawned recovers
+# and connects on its own, but a failed ExecStart would make systemd kill it, so
+# the failure is ignored; `rc-sync status` still shows a daemon that is not running.
+ExecStart=-/usr/bin/env codex remote-control start
+ExecStop=-/usr/bin/env codex remote-control stop
+# stdout stays in the journal: start prints a few lines, including the error above.
+
+[Install]
+WantedBy=default.target

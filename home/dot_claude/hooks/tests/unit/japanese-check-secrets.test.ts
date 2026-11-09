@@ -14,8 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
-import { scanSecrets } from "../../../japanese-check/secrets.ts";
-import type { SecretKind } from "../../../japanese-check/secrets.ts";
+import { scanSecrets } from "../../../../dot_local/share/japanese-check/secrets.ts";
+import type { SecretKind } from "../../../../dot_local/share/japanese-check/secrets.ts";
 
 const kindsOf = (text: string): SecretKind[] =>
   scanSecrets(text).map((hit) => hit.kind);
@@ -134,7 +134,7 @@ describe("secrets subcommand", () => {
   );
   after(() => rmSync(root, { recursive: true, force: true }));
   const source = fileURLToPath(
-    new URL("../../../japanese-check/", import.meta.url),
+    new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
   );
   const copy = join(root, "japanese-check");
   cpSync(source, copy, { recursive: true });

@@ -18,4 +18,9 @@ export const OS_ONLY = {
     reason:
       "gh_auth_unlock.sh is deployed only on Linux (home/.chezmoiignore); the test runs it under util-linux script",
   },
+  "tests/rc-sync.test.mjs": {
+    os: ["linux"],
+    reason:
+      "rc-sync manages systemd user units; with PATH=/usr/bin:/bin the test runs it under macOS bash 3.2, where an empty array under set -u is an unbound variable",
+  },
 };

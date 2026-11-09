@@ -11,7 +11,7 @@ import {
   check,
   facts,
   terms,
-} from "../../../japanese-check/analyze.ts";
+} from "../../../../dot_local/share/japanese-check/analyze.ts";
 import {
   AnalyzerOutputError,
   isAdjective,
@@ -28,17 +28,17 @@ import {
   makeTokenizer,
   renyokei,
   validateTokens,
-} from "../../../japanese-check/contract.ts";
+} from "../../../../dot_local/share/japanese-check/contract.ts";
 import type {
   AnalyzedToken,
   ConjugationKind,
-} from "../../../japanese-check/contract.ts";
-import { CHECKER_VERSION_FILES } from "../../../japanese-check/receipts.ts";
-import { proseLines } from "../../../japanese-check/markdown.ts";
+} from "../../../../dot_local/share/japanese-check/contract.ts";
+import { CHECKER_VERSION_FILES } from "../../../../dot_local/share/japanese-check/receipts.ts";
+import { proseLines } from "../../../../dot_local/share/japanese-check/markdown.ts";
 import {
   validateWordList,
   WORD_LIST_SCHEMA,
-} from "../../../japanese-check/words.ts";
+} from "../../../../dot_local/share/japanese-check/words.ts";
 import { rawEntry, reviewFrom } from "../support/japanese-check-words.ts";
 
 const tok = (
@@ -286,7 +286,9 @@ describe("checks over a fake adapter", () => {
 
 // Structural rules. The type checker is the main guard (a Token has no readable
 // part of speech); these catch what slips past it.
-const dir = fileURLToPath(new URL("../../../japanese-check/", import.meta.url));
+const dir = fileURLToPath(
+  new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
+);
 const sourceFiles = () => readdirSync(dir).filter((n) => n.endsWith(".ts"));
 
 const ADAPTERS = ["adapter-lindera-unidic.ts"];

@@ -21,7 +21,7 @@
 
 ## 実行環境
 
-TypeScript を直接実行できる Node.js 24 以上を使う。Bun でも実行できる。配布先は `~/.claude/japanese-check/` で、Codex からも同じ場所を使う。
+TypeScript を直接実行できる Node.js 24 以上を使う。Bun でも実行できる。配布先は `~/.local/share/japanese-check/` で、Codex からも同じ場所を使う。
 
 形態素解析には npm の `lindera`（Rust 製、バージョンは `~/.config/japanese-check/package.json` に固定）と、UniDic の辞書を使う。Python は不要である。解析器は `~/.config/japanese-check/` に `chezmoi apply` が入れ、辞書は同じ場所の `unidic/` に展開される（展開後は約 191 MB）。辞書は読み込む直前に、ファイルごとのハッシュが固定値と一致するか確かめる。実行中に原稿をネットワークへ送らない。
 
@@ -30,8 +30,8 @@ lindera-unidic のエンジンを利用し、単語・品詞・辞書形を校�
 ## 呼び出し
 
 ```bash
-node ~/.claude/japanese-check/cli.ts check draft.md --genre tech
-node ~/.claude/japanese-check/cli.ts check revised.md --source original.md
+japanese-check check draft.md --genre tech
+japanese-check check revised.md --source original.md
 ```
 
 JSON に次の情報をまとめて出す。原文と最終稿は別ファイルを指定する。Git から原文を読み出す機能は持たない。

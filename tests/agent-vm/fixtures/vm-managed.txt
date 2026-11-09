@@ -33,6 +33,8 @@
 .local
 .local/bin
 .local/bin/hook-timing
+.local/bin/dotfiles
+.local/bin/japanese-check
 .local/bin/workflow-cli
 .local/bin/git-worktree-create
 .local/bin/git-worktree-deps
@@ -42,6 +44,8 @@
 .local/bin/claude-task-list-id
 .local/bin/dotfiles-feedback
 .local/share
+.local/share/japanese-check
+.local/share/japanese-check/**
 .local/share/private-skills
 .chezmoiscripts/install-packages-0-prepare.sh
 .chezmoiscripts/00-install-mise-tools.sh

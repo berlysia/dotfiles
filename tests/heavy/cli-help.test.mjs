@@ -50,7 +50,7 @@ const ROWS = [
   { key: "ai-usage", expect: "ai-usage" },
   { key: "ask-grokbot", expect: "ask-grokbot" },
   { key: "claude-rc-launch", expect: "claude-rc-launch" },
-  { key: "claude-rc-sync", expect: "claude-rc-sync" },
+  { key: "rc-sync", expect: "rc-sync" },
   { key: "claude-sessions", expect: "claude-sessions" },
   { key: "claude-task-list-id", expect: "claude-task-list-id" },
   { key: "claude-usage", ...AI_USAGE },
@@ -68,6 +68,7 @@ const ROWS = [
     from: ["bun", "run", DELIVERY_POLICY_CLI],
     expect: "delivery-policy",
   },
+  { key: "dotfiles", expect: "dotfiles", subs: ["worktree", "tools"] },
   { key: "dotfiles-feedback", expect: "dotfiles-feedback", word: "使い方" },
   { key: "dotfiles-sync-doctor", expect: "dotfiles-sync-doctor" },
   { key: "doctor", from: "shell", expect: "Test Suite" },
@@ -78,6 +79,11 @@ const ROWS = [
   { key: "git-worktree-create", expect: "git-worktree-create" },
   { key: "git-worktree-deps", expect: "git-worktree-deps" },
   { key: "hook-timing", expect: "hook-timing" },
+  {
+    key: "japanese-check",
+    expect: "japanese-check",
+    subs: ["check", "verify"],
+  },
   { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
@@ -141,8 +147,8 @@ const PROBES = [
     "dotfiles-feedback",
     [sub, "--help"],
   ]),
-  ["claude-rc-sync", ["status", "--help"]],
-  ["claude-rc-sync", ["restart", "--help"]],
+  ["rc-sync", ["status", "--help"]],
+  ["rc-sync", ["restart", "--help"]],
   ["git-worktree-cleanup", ["probe-branch", "--help"]],
   ["git-worktree-create", ["probe-branch", "--help"]],
   ["git-worktree-deps", ["probe-dir", "--help"]],
@@ -264,6 +270,10 @@ before(() => {
   link(
     join(REPO, "home/dot_local/share/delegation"),
     join(fakeHome, ".local/share/delegation"),
+  );
+  link(
+    join(REPO, "home/dot_local/share/japanese-check"),
+    join(fakeHome, ".local/share/japanese-check"),
   );
   link(
     join(REPO, "mods/workflow-band"),

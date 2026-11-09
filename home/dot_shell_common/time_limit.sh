@@ -15,7 +15,8 @@
 time_limit_available() {
   command -v timeout >/dev/null 2>&1 && return 0
   command -v gtimeout >/dev/null 2>&1 && return 0
-  command -v perl >/dev/null 2>&1 && perl -MTime::HiRes -MPOSIX -e 1 >/dev/null 2>&1
+  # dash's `command -v` exits 127 for a missing name (bash: 1), so map every "no" to 1.
+  command -v perl >/dev/null 2>&1 && perl -MTime::HiRes -MPOSIX -e 1 >/dev/null 2>&1 || return 1
 }
 
 # time_limit [-k GRACE] SECS CMD [ARGS...]

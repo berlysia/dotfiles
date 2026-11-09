@@ -58,7 +58,7 @@ const commands = new Set([
   "secrets",
 ]);
 const usage =
-  "node cli.ts <check|lint|calques|outline|terms|paragraphs|newfacts|verify|review|defer|exclude|track|secrets> <file> [--source original.md] [--genre tech|business|essay] [--profile ID [--reader adhd]] [--artifact document.pdf] [--hash SHA256 --reason TEXT] [--session ID] [--no-record]";
+  "Usage: japanese-check <check|lint|calques|outline|terms|paragraphs|newfacts|verify|review|defer|exclude|track|secrets> <file> [--source original.md] [--genre tech|business|essay] [--profile ID [--reader adhd]] [--artifact document.pdf] [--hash SHA256 --reason TEXT] [--session ID] [--no-record]";
 
 export function parseArguments(args: string[]) {
   const [command, ...rest] = args;
@@ -248,7 +248,7 @@ export async function main(
   args: string[],
   options: { stateDir?: string; wordListPath?: string } = {},
 ): Promise<void> {
-  if (args.length === 1 && args[0] === "--help") {
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
     console.log(usage);
     return;
   }

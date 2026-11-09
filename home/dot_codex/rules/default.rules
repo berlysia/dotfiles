@@ -161,7 +161,7 @@ prefix_rule(
         "ai-usage",
         "ask-grokbot",
         "claude-rc-launch",
-        "claude-rc-sync",
+        "rc-sync",
         "claude-sessions",
         "claude-task-list-id",
         "claude-usage",

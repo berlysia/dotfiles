@@ -2,20 +2,20 @@
 // test can pass the shipped data/words.json or a hand-made list.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildReviewEntries } from "../../../japanese-check/analyze.ts";
+import { buildReviewEntries } from "../../../../dot_local/share/japanese-check/analyze.ts";
 import type {
   ReviewEntry,
   ReviewKind,
-} from "../../../japanese-check/analyze.ts";
+} from "../../../../dot_local/share/japanese-check/analyze.ts";
 import {
   parseWordList,
   validateWordList,
   WORD_LIST_SCHEMA,
-} from "../../../japanese-check/words.ts";
+} from "../../../../dot_local/share/japanese-check/words.ts";
 
 export const SHIPPED_WORD_LIST = join(
   import.meta.dirname,
-  "../../../japanese-check/data/words.json",
+  "../../../../dot_local/share/japanese-check/data/words.json",
 );
 
 function build(

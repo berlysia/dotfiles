@@ -11,6 +11,8 @@ import { join } from "node:path";
 // This list is maintained by hand, so a new run script that writes somewhere
 // needs a new entry here.
 export const KEEP = [
+  // User project list is moved by run_before_migrate-rc-config; deleting it would lose data.
+  ".config/claude-rc/projects",
   // run_after_10-install-hook-deps.sh.tmpl: `bun install` in ~/.claude
   ".claude/bun.lock",
   ".claude/node_modules/**",

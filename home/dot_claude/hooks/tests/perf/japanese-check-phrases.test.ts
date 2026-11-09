@@ -2,10 +2,13 @@
 // The analyzer is faked so the time is that of the checks themselves.
 import { ok } from "node:assert";
 import { describe, it } from "node:test";
-import { makeTokenizer } from "../../../japanese-check/contract.ts";
-import type { AnalyzedToken } from "../../../japanese-check/contract.ts";
-import { proseLines, proseMasks } from "../../../japanese-check/markdown.ts";
-import { phraseFindings } from "../../../japanese-check/phrases.ts";
+import { makeTokenizer } from "../../../../dot_local/share/japanese-check/contract.ts";
+import type { AnalyzedToken } from "../../../../dot_local/share/japanese-check/contract.ts";
+import {
+  proseLines,
+  proseMasks,
+} from "../../../../dot_local/share/japanese-check/markdown.ts";
+import { phraseFindings } from "../../../../dot_local/share/japanese-check/phrases.ts";
 
 type Unit = Pick<AnalyzedToken, "surface" | "pos" | "lemma">;
 

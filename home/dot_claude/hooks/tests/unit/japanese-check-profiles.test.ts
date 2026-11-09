@@ -18,9 +18,13 @@ import {
   resolveModules,
   UNHASHED_PROFILE_FIELDS,
   validateProfiles,
-} from "../../../japanese-check/profiles.ts";
-import type { ProfileRow } from "../../../japanese-check/profiles.ts";
-import { GENRES, READERS, STRUCTURES } from "../../../japanese-check/types.ts";
+} from "../../../../dot_local/share/japanese-check/profiles.ts";
+import type { ProfileRow } from "../../../../dot_local/share/japanese-check/profiles.ts";
+import {
+  GENRES,
+  READERS,
+  STRUCTURES,
+} from "../../../../dot_local/share/japanese-check/types.ts";
 
 function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {

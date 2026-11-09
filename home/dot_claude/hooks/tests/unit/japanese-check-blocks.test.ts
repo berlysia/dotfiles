@@ -8,15 +8,15 @@ import { after, describe, it } from "node:test";
 import {
   blockFindings,
   inactiveBlockRules,
-} from "../../../japanese-check/blocks.ts";
-import type { BlockFlags } from "../../../japanese-check/blocks.ts";
+} from "../../../../dot_local/share/japanese-check/blocks.ts";
+import type { BlockFlags } from "../../../../dot_local/share/japanese-check/blocks.ts";
 import {
   blockLines,
   keepComments,
   paragraphs,
   proseLines,
-} from "../../../japanese-check/markdown.ts";
-import { loadProfiles } from "../../../japanese-check/profiles.ts";
+} from "../../../../dot_local/share/japanese-check/markdown.ts";
+import { loadProfiles } from "../../../../dot_local/share/japanese-check/profiles.ts";
 import { needsRuntime, runtimeEnv } from "../support/japanese-check-runtime.ts";
 
 // Built from lines so that no formatter rewrites the indentation that the
@@ -499,7 +499,10 @@ describe("check with --profile through the CLI", () => {
   );
   after(() => rmSync(root, { recursive: true, force: true }));
   const cli = fileURLToPath(
-    new URL("../../../japanese-check/cli.ts", import.meta.url),
+    new URL(
+      "../../../../dot_local/share/japanese-check/cli.ts",
+      import.meta.url,
+    ),
   );
   let number = 0;
 
