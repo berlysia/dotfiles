@@ -23,6 +23,7 @@
 .claude/japanese-check/adapter-lindera-unidic.ts
 .claude/japanese-check/analyze.ts
 .claude/japanese-check/blocks.ts
+.claude/japanese-check/cli.ts
 .claude/japanese-check/contract.ts
 .claude/japanese-check/data/profiles.json
 .claude/japanese-check/data/words.json
