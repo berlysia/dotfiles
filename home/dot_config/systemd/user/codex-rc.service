@@ -1,0 +1,13 @@
+[Unit]
+Description=Codex Remote Control daemon
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=PATH=%h/.local/share/gh-auth/bin:%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env codex remote-control start
+ExecStop=-/usr/bin/env codex remote-control stop
+StandardOutput=null
+
+[Install]
+WantedBy=default.target

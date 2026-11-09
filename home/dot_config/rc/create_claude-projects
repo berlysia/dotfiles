@@ -1,4 +1,5 @@
-# claude remote-control servers, one per line. Apply changes with: claude-rc-sync
+# claude remote-control servers, one per line. Apply changes with: rc-sync
+# To start codex at boot, create ~/.config/rc/codex, then run rc-sync.
 #
 #   <name>  <path>  [spawn]  [extra flags for `claude remote-control`...]
 #

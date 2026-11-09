@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Start `claude remote-control` for one project listed in ~/.config/claude-rc/projects.
+# Start `claude remote-control` for one project listed in ~/.config/rc/claude-projects.
 # Called by claude-rc@<name>.service. Exit 64 = configuration error (systemd won't retry).
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   cat <<'EOF'
-claude-rc-launch - start `claude remote-control` for one project in ~/.config/claude-rc/projects
+claude-rc-launch - start `claude remote-control` for one project in ~/.config/rc/claude-projects
 
 Usage:
   claude-rc-launch <name>
@@ -22,7 +22,7 @@ EOF
 fi
 
 name="${1:?usage: claude-rc-launch <name>}"
-list="${CLAUDE_RC_PROJECTS:-$HOME/.config/claude-rc/projects}"
+list="${RC_CONFIG_DIR:-$HOME/.config/rc}/claude-projects"
 
 [[ -f "$list" ]] || {
   echo "claude-rc: project list not found: $list" >&2

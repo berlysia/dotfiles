@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${1:-}" == --help || "${1:-}" == -h ]] || \
+  [[ ( "${1:-}" == status || "${1:-}" == restart ) && ( "${2:-}" == --help || "${2:-}" == -h ) ]]; then
+  cat <<'HELP'
+rc-sync - synchronize Remote Control services with the local configuration
+
+Usage:
+  rc-sync                    enable/start configured services and disable removed ones
+  rc-sync status             show service state
+  rc-sync restart [name...]  restart configured services
+  rc-sync --help             show this help
+
+Create ~/.config/rc/codex to enable codex auto-start, then run rc-sync.
+The marker controls auto-start only and does not change remote control settings.
+Disabling codex or running rc-sync restart codex also stops the daemon used by Windows.
+To disable remote control itself, run: codex app-server daemon disable-remote-control
+Status does not check connection state.
+Restarting Claude services drops live sessions; they resume on the next message.
+
+Exit codes:
+  0  done
+  1  obsolete configuration or invalid restart target
+HELP
+  exit 0
+fi
+
+command="${1:-}"
+config="${RC_CONFIG_DIR:-$HOME/.config/rc}"
+list="$config/claude-projects"
+marker="$config/codex"
+old="$HOME/.config/claude-rc/projects"
+wants="$HOME/.config/systemd/user/default.target.wants"
+if [[ -e "$old" ]]; then
+  echo "rc-sync: old project list $old exists; migrate it to $list before continuing" >&2
+  exit 1
+fi
+listed=()
+if [[ -f "$list" ]]; then
+  while read -r n _; do
+    if [[ ! "$n" =~ ^[A-Za-z0-9._-]+$ ]]; then
+      echo "skip: invalid name '$n' (use letters, digits, . _ -)" >&2
+      continue
+    fi
+    if [[ "$n" == codex ]]; then
+      echo "rc-sync: codex is a reserved project name in $list" >&2
+      exit 1
+    fi
+    listed+=("$n")
+  done < <(awk '$0 !~ /^[[:space:]]*(#|$)/ { print $1 }' "$list")
+fi
+if [[ "$command" == restart ]]; then
+  shift
+  targets=("$@")
+  if ((${#targets[@]} == 0)); then
+    targets=("${listed[@]}")
+    [[ ! -f "$marker" ]] || targets+=(codex)
+  fi
+  for n in "${targets[@]}"; do
+    if [[ "$n" == codex && -f "$marker" ]] || [[ " ${listed[*]} " == *" $n "* ]]; then
+      continue
+    fi
+    echo "rc-sync: '$n' is not in $list or enabled by $marker" >&2
+    exit 1
+  done
+fi
+if ((${#listed[@]})) || [[ -f "$marker" ]]; then
+  linger="$(loginctl show-user "${USER:-$(id -un)}" -p Linger --value 2>/dev/null || true)"
+  if [[ "$linger" != yes ]]; then
+    echo "rc-sync: warning: linger is not enabled; run loginctl enable-linger ${USER:-$(id -un)}" >&2
+  fi
+fi
+enabled=()
+for f in "$wants"/claude-rc@*.service; do
+  [[ -e "$f" ]] || continue
+  n="${f##*/claude-rc@}"
+  enabled+=("${n%.service}")
+done
+if [[ "$command" == status ]]; then
+  for n in $(printf '%s\n' "${listed[@]}" "${enabled[@]}" | sort -u); do
+    printf '%-24s %s\n' "$n" "$(systemctl --user is-active "claude-rc@$n.service" || true)"
+  done
+  if [[ ! -f "$marker" ]]; then
+    echo 'codex                    not managed; create ~/.config/rc/codex for auto-start only (remote control settings are unchanged)'
+  else
+    unit="$(systemctl --user is-active codex-rc.service 2>/dev/null || true)"
+    unit="${unit:-unknown}"
+    daemon="$(codex app-server daemon version 2>/dev/null | jq -er '.status | select(. == "running" or . == "stopped")' 2>/dev/null || true)"
+    daemon="${daemon:-unknown}"
+    setting="$(jq -er '.remoteControlEnabled | select(type == "boolean") | tostring' "$HOME/.codex/app-server-daemon/settings.json" 2>/dev/null || true)"
+    setting="${setting:-unknown}"
+    printf 'codex                    unit=%s daemon=%s remoteControlEnabled=%s' "$unit" "$daemon" "$setting"
+    if [[ "$unit" != active || "$daemon" != running || "$setting" != true ]]; then
+      printf ' (rc-sync restart codex)'
+    fi
+    printf '\n'
+  fi
+  exit 0
+fi
+if [[ "$command" == restart ]]; then
+  systemctl --user daemon-reload
+  units=()
+  self=""
+  for n in "${targets[@]}"; do
+    if [[ "$n" == codex ]]; then unit=codex-rc.service; else unit="claude-rc@$n.service"; fi
+    systemctl --user reset-failed "$unit" 2>/dev/null || true
+    if grep -qF "/$unit" "${RC_SYNC_CGROUP_FILE:-/proc/self/cgroup}" 2>/dev/null; then
+      self="$unit"
+    else
+      units+=("$unit")
+    fi
+  done
+  if ((${#units[@]})); then
+    echo "restart: ${units[*]}"
+    systemctl --user restart "${units[@]}"
+  fi
+  if [[ -n "$self" ]]; then
+    echo "restart: $self (queued last; this shell runs inside it and will be killed)"
+    systemctl --user restart --no-block "$self"
+  fi
+  exit 0
+fi
+systemctl --user daemon-reload
+for n in "${enabled[@]}"; do
+  if [[ ! " ${listed[*]} " == *" $n "* ]]; then
+    echo "remove: $n"
+    systemctl --user disable --now "claude-rc@$n.service"
+  fi
+done
+for n in "${listed[@]}"; do
+  echo "ensure: $n"
+  systemctl --user enable "claude-rc@$n.service" >/dev/null 2>&1
+  systemctl --user reset-failed "claude-rc@$n.service" 2>/dev/null || true
+  systemctl --user start "claude-rc@$n.service"
+done
+if [[ -f "$marker" ]]; then
+  systemctl --user enable codex-rc.service >/dev/null 2>&1
+  systemctl --user reset-failed codex-rc.service 2>/dev/null || true
+  systemctl --user start codex-rc.service
+elif [[ -e "$wants/codex-rc.service" ]]; then
+  systemctl --user disable --now codex-rc.service
+fi
