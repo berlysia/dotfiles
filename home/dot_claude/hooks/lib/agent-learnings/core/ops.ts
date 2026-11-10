@@ -60,6 +60,8 @@ export type OpsResult =
         updatedIds: string[];
         removedIds: string[];
         evictedIds: string[];
+        // 追い出した entry の本体。archive に移すために呼び出し側へ返す
+        evictedEntries: LearningEntry[];
         evidence: string[];
         droppedCount: number;
       };
@@ -72,9 +74,14 @@ export function evictEntries(
   entries: readonly LearningEntry[],
   protectedIds: ReadonlySet<string>,
   limit: number,
-): { entries: LearningEntry[]; evictedIds: string[] } {
+): {
+  entries: LearningEntry[];
+  evictedIds: string[];
+  evictedEntries: LearningEntry[];
+} {
   const excess = entries.length - limit;
-  if (excess <= 0) return { entries: [...entries], evictedIds: [] };
+  if (excess <= 0)
+    return { entries: [...entries], evictedIds: [], evictedEntries: [] };
   const candidates = entries
     .map((entry, position) => ({ entry, position }))
     .filter(({ entry }) => !protectedIds.has(entry.id))
@@ -89,6 +96,7 @@ export function evictEntries(
   return {
     entries: entries.filter((e) => !drop.has(e.id)),
     evictedIds: candidates.map((c) => c.entry.id),
+    evictedEntries: candidates.map((c) => c.entry),
   };
 }
 
@@ -282,6 +290,7 @@ export function applyOps(
       updatedIds,
       removedIds,
       evictedIds,
+      evictedEntries: evicted.evictedEntries,
       evidence,
       droppedCount,
     },

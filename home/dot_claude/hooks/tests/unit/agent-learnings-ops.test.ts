@@ -182,6 +182,38 @@ describe("applyOps", () => {
     strictEqual(r.value.file.entries.length, MAX_ENTRIES);
     deepStrictEqual(r.value.evictedIds, [entry(8).id]);
   });
+  it("returns the evicted entry itself, with every field as it was in the file", () => {
+    const full = Array.from({ length: MAX_ENTRIES }, (_, i) =>
+      entry(i + 1, { seen: 2, updated: "2026-10-10" }),
+    );
+    const victim = entry(8, {
+      title: "victim title",
+      body: "victim body",
+      seen: 1,
+      updated: "2026-10-11",
+      repos: [KEY, "github.com/x/y"],
+      extra: [["on", "cmd:git commit"]],
+    });
+    full[7] = victim;
+    const expected = structuredClone(victim);
+    const r = applyOps(
+      file(full),
+      [{ op: "add", title: "new", body: "b", evidence: "e" }],
+      ctx(),
+    );
+    ok(r.ok);
+    deepStrictEqual(r.value.evictedEntries, [expected]);
+  });
+  it("returns no evicted entries when the file stays within the cap", () => {
+    const r = applyOps(
+      file(Array.from({ length: MAX_ENTRIES - 1 }, (_, i) => entry(i + 1))),
+      [{ op: "add", title: "new", body: "b", evidence: "e" }],
+      ctx(),
+    );
+    ok(r.ok);
+    deepStrictEqual(r.value.evictedIds, []);
+    deepStrictEqual(r.value.evictedEntries, []);
+  });
   it("refuses read-only files", () => {
     strictEqual(
       applyOps(
@@ -359,6 +391,10 @@ describe("evictEntries", () => {
     ];
     const r = evictEntries(entries, new Set(), 1);
     deepStrictEqual(r.evictedIds, [entry(3).id, entry(4).id, entry(2).id]);
+    deepStrictEqual(
+      r.evictedEntries.map((e) => e.id),
+      r.evictedIds,
+    );
     deepStrictEqual(
       r.entries.map((e) => e.id),
       [entry(1).id],

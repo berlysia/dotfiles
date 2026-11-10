@@ -289,6 +289,9 @@ describe("applyPromotes", () => {
     strictEqual(v.common.entries.length, 40);
     ok(!v.common.entries.some((e) => e.id === idOf(100)));
     ok(v.commitLines.some((l) => l === `evicted ${idOf(100)}`));
+    deepStrictEqual(v.evictedEntries, [
+      entry(100, { seen: 1, updated: "2026-01-01" }),
+    ]);
     ok(v.commitLines[0]?.startsWith("promote "));
   });
   it("applies in order so a later promote with the same heading merges", () => {
@@ -431,6 +434,8 @@ describe("promoteManually", () => {
     ok(r.ok);
     strictEqual(r.value.common.entries.length, 40);
     ok(r.value.commitLines.some((l) => l.startsWith("evicted ")));
+    strictEqual(r.value.evictedEntries.length, 1);
+    ok(full.some((e) => e.id === r.value.evictedEntries[0]?.id));
   });
   it("reports a read-only common", () => {
     const r = manual({ common: file("common", [], true) });
