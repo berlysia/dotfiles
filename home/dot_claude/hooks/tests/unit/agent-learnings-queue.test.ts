@@ -6,11 +6,17 @@ import {
   rmSync,
   statSync,
   realpathSync,
+  writeFileSync,
+  readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { enqueueJob } from "../../lib/agent-learnings/core/queue.ts";
+import {
+  countJobs,
+  enqueueJob,
+  summarizeRuns,
+} from "../../lib/agent-learnings/core/queue.ts";
 import {
   ensureStateDirs,
   storePaths,
@@ -43,6 +49,77 @@ describe("ensureStateDirs / enqueueJob", () => {
       ensureStateDirs(store); // idempotent
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("unreadable queue data", () => {
+  it("counts unreadable failed jobs", () => {
+    const store = realpathSync(mkdtempSync(join(tmpdir(), "al-queue-")));
+    try {
+      ensureStateDirs(store);
+      enqueueJob(store, input(), NOW);
+      const paths = storePaths(store);
+      writeFileSync(
+        join(paths.failed, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.json"),
+        Buffer.alloc(439),
+      );
+      writeFileSync(
+        join(paths.failed, `${SID}.json`),
+        readFileSync(join(paths.queue, `${SID}.json`)),
+      );
+      const counts = countJobs(store);
+      strictEqual(counts.failed, 2);
+      strictEqual(counts.unreadable, 1);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
+  });
+  it("counts incomplete runs and accepts a complete final line without newline", () => {
+    const store = realpathSync(mkdtempSync(join(tmpdir(), "al-runs-")));
+    try {
+      ensureStateDirs(store);
+      const path = storePaths(store).runsLog;
+      writeFileSync(
+        path,
+        `{"at":"${NOW.toISOString()}","result":"applied"}\n{"at":`,
+      );
+      strictEqual(summarizeRuns(store, NOW, 14).unreadable, 1);
+      writeFileSync(path, `{"at":"${NOW.toISOString()}","result":"applied"}`);
+      const summary = summarizeRuns(store, NOW, 14);
+      strictEqual(summary.applied, 1);
+      strictEqual(summary.unreadable, 0);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
+  });
+  it("keeps a complete first record at the truncated tail boundary", () => {
+    const store = realpathSync(
+      mkdtempSync(join(tmpdir(), "al-runs-boundary-")),
+    );
+    try {
+      ensureStateDirs(store);
+      const line = `{"at":"${NOW.toISOString()}","result":"applied"}\n`;
+      const tail = line + "\n".repeat(1024 * 1024 - line.length);
+      writeFileSync(storePaths(store).runsLog, `${"x".repeat(100)}${tail}`);
+      const summary = summarizeRuns(store, NOW, 14);
+      strictEqual(summary.applied, 1);
+      strictEqual(summary.unreadable, 0);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
+  });
+  it("ignores the first partial line of a truncated tail", () => {
+    const store = realpathSync(mkdtempSync(join(tmpdir(), "al-runs-tail-")));
+    try {
+      ensureStateDirs(store);
+      writeFileSync(
+        storePaths(store).runsLog,
+        `${"x".repeat(1024 * 1024)}\n{broken\n`,
+      );
+      strictEqual(summarizeRuns(store, NOW, 14).unreadable, 1);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
     }
   });
 });

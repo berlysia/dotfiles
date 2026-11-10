@@ -61,7 +61,11 @@ describe("line format and parse", () => {
       "kind",
       "trigger",
     ]);
-    deepStrictEqual(parseInjectionLines(text), { lines: [i], unknown: 0 });
+    deepStrictEqual(parseInjectionLines(text), {
+      lines: [i],
+      unknown: 0,
+      unreadable: 0,
+    });
     const f = fb("wrong");
     deepStrictEqual(Object.keys(JSON.parse(formatFeedbackLine(f))), [
       "v",
@@ -76,7 +80,28 @@ describe("line format and parse", () => {
     deepStrictEqual(parseFeedbackLines(formatFeedbackLine(f)), {
       lines: [f],
       unknown: 0,
+      unreadable: 0,
     });
+  });
+
+  it("counts malformed lines including NUL prefixes", () => {
+    const valid = formatInjectionLine(inj());
+    const parsed = parseInjectionLines(`${valid}\0\n{broken\n${valid}`);
+    strictEqual(parsed.lines.length, 2);
+    strictEqual(parsed.unreadable, 2);
+    strictEqual(parsed.unknown, 0);
+    strictEqual(
+      parseInjectionLines(`${"\0".repeat(100)}${valid}`).unreadable,
+      1,
+    );
+  });
+  it("counts non-objects and invalid objects but not blank lines", () => {
+    const parsed = parseInjectionLines(
+      `\nnull\n{}\n${formatInjectionLine(inj())}`,
+    );
+    strictEqual(parsed.unreadable, 2);
+    strictEqual(parsed.unknown, 1);
+    strictEqual(parsed.lines.length, 1);
   });
 
   it("accepts untagged", () => {
@@ -106,7 +131,7 @@ describe("line format and parse", () => {
       const r = parseInjectionLines(`${JSON.stringify(record)}\n`);
       deepStrictEqual(
         r,
-        { lines: [], unknown: 1 },
+        { lines: [], unknown: 1, unreadable: 1 },
         JSON.stringify(record).slice(0, 80),
       );
     }
@@ -114,13 +139,13 @@ describe("line format and parse", () => {
       parseFeedbackLines(
         `${JSON.stringify({ ...fb("wrong"), reader: "human" })}\n`,
       ),
-      { lines: [], unknown: 1 },
+      { lines: [], unknown: 1, unreadable: 1 },
     );
     deepStrictEqual(
       parseFeedbackLines(
         `${JSON.stringify({ ...fb("wrong"), verdict: "good" })}\n`,
       ),
-      { lines: [], unknown: 1 },
+      { lines: [], unknown: 1, unreadable: 1 },
     );
   });
 
@@ -128,6 +153,7 @@ describe("line format and parse", () => {
     deepStrictEqual(parseInjectionLines('\n{"v":1,"at":\n[1]\n"x"\nnull\n\n'), {
       lines: [],
       unknown: 0,
+      unreadable: 4,
     });
   });
 
@@ -136,6 +162,7 @@ describe("line format and parse", () => {
     deepStrictEqual(parseInjectionLines(`${line}\n`), {
       lines: [],
       unknown: 1,
+      unreadable: 1,
     });
   });
 });
@@ -174,7 +201,11 @@ describe("injection reader", () => {
       const i = inj({ reader });
       const text = formatInjectionLine(i);
       strictEqual(JSON.parse(text).reader, reader);
-      deepStrictEqual(parseInjectionLines(text), { lines: [i], unknown: 0 });
+      deepStrictEqual(parseInjectionLines(text), {
+        lines: [i],
+        unknown: 0,
+        unreadable: 0,
+      });
     }
     ok(!("reader" in JSON.parse(formatInjectionLine(inj()))));
   });
@@ -203,7 +234,7 @@ describe("injection reader", () => {
 
 describe("findAcceptingInjection by reader", () => {
   const q = { repoKey: REPO, id: ID, kind: "pre" as RecordKind, now: NOW };
-  it("matches the same reader or reader-less lines for claude/codex", () => {
+  it("matches only the same reader for claude/codex", () => {
     strictEqual(
       findAcceptingInjection([inj({ reader: "claude" })], {
         ...q,
@@ -217,8 +248,14 @@ describe("findAcceptingInjection by reader", () => {
         reader: "codex",
       }),
     );
-    ok(findAcceptingInjection([inj()], { ...q, reader: "codex" }));
-    ok(findAcceptingInjection([inj()], { ...q, reader: "claude" }));
+    strictEqual(
+      findAcceptingInjection([inj()], { ...q, reader: "codex" }),
+      null,
+    );
+    strictEqual(
+      findAcceptingInjection([inj()], { ...q, reader: "claude" }),
+      null,
+    );
     strictEqual(
       findAcceptingInjection([inj({ reader: "codex" })], {
         ...q,
@@ -226,6 +263,17 @@ describe("findAcceptingInjection by reader", () => {
       }),
       null,
     );
+  });
+  it("selects the matching reader over a newer reader-less record", () => {
+    const matching = inj({ reader: "claude", ago: 2 });
+    strictEqual(
+      findAcceptingInjection([matching, inj()], { ...q, reader: "claude" }),
+      matching,
+    );
+  });
+  it("accepts a reader-less record when reader is omitted", () => {
+    const line = inj();
+    strictEqual(findAcceptingInjection([line], q), line);
   });
   it("accepts any reader for an unknown feedback reader", () => {
     for (const reader of ["claude", "codex", undefined] as const)

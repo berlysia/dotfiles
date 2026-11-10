@@ -31,6 +31,7 @@ import {
 export type LoadedInjections = {
   lines: InjectionLine[];
   unknown: number;
+  unreadable: number;
   // 末尾 1MB で切って読んだか（14 日の窓が短くなっている可能性の目印）
   truncated: boolean;
 };
@@ -38,38 +39,51 @@ export type LoadedInjections = {
 export function loadInjections(store: string): LoadedInjections {
   const lines: InjectionLine[] = [];
   let unknown = 0;
+  let unreadable = 0;
   let truncated = false;
   for (const path of injectionLogPaths(store)) {
     const tail = readLogTailInfo(path, LOG_MAX_BYTES);
     if (tail === null) continue;
     const parsed = parseInjectionLines(tail.text);
+    const firstUnreadable = tail.truncated
+      ? parseInjectionLines(tail.text.split("\n", 1)[0] ?? "").unreadable
+      : 0;
     lines.push(...parsed.lines);
     unknown += parsed.unknown;
+    unreadable += parsed.unreadable - firstUnreadable;
     truncated = truncated || tail.truncated;
   }
-  return { lines, unknown, truncated };
+  return { lines, unknown, unreadable, truncated };
 }
 
 export function loadFeedback(store: string): {
   lines: FeedbackLine[];
   unknown: number;
+  unreadable: number;
 } {
   const paths = storePaths(store);
   const lines: FeedbackLine[] = [];
   let unknown = 0;
+  let unreadable = 0;
   for (const path of [paths.feedbackLog, paths.codexFeedbackLog]) {
     const tail = readLogTailInfo(path, LOG_MAX_BYTES);
     if (tail === null) continue;
     const parsed = parseFeedbackLines(tail.text);
+    const firstUnreadable = tail.truncated
+      ? parseFeedbackLines(tail.text.split("\n", 1)[0] ?? "").unreadable
+      : 0;
     lines.push(...parsed.lines);
     unknown += parsed.unknown;
+    unreadable += parsed.unreadable - firstUnreadable;
   }
-  return { lines, unknown };
+  return { lines, unknown, unreadable };
 }
 
 export type LoadedMetrics = MetricsSummary & {
   injectionsUnknown: number;
   feedbackUnknown: number;
+  injectionsUnreadable: number;
+  feedbackUnreadable: number;
   injectionsTruncated: boolean;
   // 読んだ範囲の正しい行のうち最古の at（無ければ null）
   oldestInjectionAt: string | null;
@@ -90,6 +104,8 @@ export function loadMetrics(store: string, now: Date): LoadedMetrics {
     }),
     injectionsUnknown: injections.unknown,
     feedbackUnknown: feedback.unknown,
+    injectionsUnreadable: injections.unreadable,
+    feedbackUnreadable: feedback.unreadable,
     injectionsTruncated: injections.truncated,
     oldestInjectionAt: oldest,
   };

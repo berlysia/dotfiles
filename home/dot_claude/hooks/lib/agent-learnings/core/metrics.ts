@@ -144,42 +144,49 @@ function checkFeedback(raw: Record<string, unknown>): FeedbackLine | null {
   };
 }
 
-// 空行（書き込みの先頭の改行）・JSON として読めない行・オブジェクトでない行は捨て、
-// オブジェクトで検査に通らない行だけを unknown に数える
+// 空行は数えず、検査に通らないオブジェクトは unknown と unreadable の両方に数える
 function parseLines<T>(
   text: string,
   check: (raw: Record<string, unknown>) => T | null,
-): { lines: T[]; unknown: number } {
+): { lines: T[]; unknown: number; unreadable: number } {
   const lines: T[] = [];
   let unknown = 0;
+  let unreadable = 0;
   for (const line of text.split("\n")) {
     if (line === "") continue;
     if (line.length > MAX_LINE_LENGTH) {
       unknown += 1;
+      unreadable += 1;
       continue;
     }
     let raw: unknown;
     try {
       raw = JSON.parse(line);
     } catch {
+      unreadable += 1;
       continue;
     }
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      unreadable += 1;
+      continue;
+    }
     const checked = check(raw as Record<string, unknown>);
-    if (checked === null) unknown += 1;
-    else lines.push(checked);
+    if (checked === null) {
+      unknown += 1;
+      unreadable += 1;
+    } else lines.push(checked);
   }
-  return { lines, unknown };
+  return { lines, unknown, unreadable };
 }
 
 export const parseInjectionLines = (
   text: string,
-): { lines: InjectionLine[]; unknown: number } =>
+): { lines: InjectionLine[]; unknown: number; unreadable: number } =>
   parseLines(text, checkInjection);
 
 export const parseFeedbackLines = (
   text: string,
-): { lines: FeedbackLine[]; unknown: number } =>
+): { lines: FeedbackLine[]; unknown: number; unreadable: number } =>
   parseLines(text, checkFeedback);
 
 // 値は見ず、変数の有無だけで決める。CLAUDECODE を AI_AGENT より先に見るのは、
@@ -201,7 +208,7 @@ const inWindow = (at: string, now: Date): boolean => {
 };
 
 // 同じ組で窓の中の最新の行（同時刻なら後ろの行）。
-// reader が claude・codex の評価は、同じ reader の行か reader の無い行（配備前の古い行）だけで受理する。
+// reader が claude・codex の評価は、同じ reader の行だけで受理する。
 // unknown（人が端末から打った）は reader を問わない。reader 省略は unknown と同じ
 export function findAcceptingInjection(
   injections: readonly InjectionLine[],
@@ -223,12 +230,7 @@ export function findAcceptingInjection(
       !inWindow(line.at, query.now)
     )
       continue;
-    if (
-      reader !== "unknown" &&
-      line.reader !== undefined &&
-      line.reader !== reader
-    )
-      continue;
+    if (reader !== "unknown" && line.reader !== reader) continue;
     if (best === null || atMs(line.at) >= atMs(best.at)) best = line;
   }
   return best;

@@ -2190,7 +2190,10 @@ describe("agent-learnings retired and open proposals", () => {
 describe("agent-learnings feedback", () => {
   it("accepts a recorded (repo, id, kind) and writes reader and the recorded trigger", async () => {
     const { deps, paths } = setup();
-    put(paths.injectionsLog, formatInjectionLine(injection()));
+    put(
+      paths.injectionsLog,
+      formatInjectionLine(injection({ reader: "claude" })),
+    );
     const r = await runLearningsCli(
       ["feedback", ID, "mistimed", "--at=pre"],
       deps,
@@ -2270,7 +2273,10 @@ describe("agent-learnings feedback", () => {
   });
   it("writes to codex/feedback.log for the codex reader", async () => {
     const { deps, paths } = setup({ feedbackReader: "codex" });
-    put(paths.injectionsLog, formatInjectionLine(injection()));
+    put(
+      paths.injectionsLog,
+      formatInjectionLine(injection({ reader: "codex" })),
+    );
     const r = await runLearningsCli(
       ["feedback", ID, "wrong", "--at=pre"],
       deps,
@@ -2293,7 +2299,9 @@ describe("agent-learnings feedback", () => {
     const { deps, paths } = setup();
     put(
       paths.injectionsLog,
-      formatInjectionLine(injection({ kind: "session", trigger: "untagged" })),
+      formatInjectionLine(
+        injection({ kind: "session", trigger: "untagged", reader: "claude" }),
+      ),
     );
     strictEqual(
       (await runLearningsCli(["feedback", ID, "helpful", "--at=session"], deps))
@@ -2375,7 +2383,10 @@ describe("agent-learnings feedback", () => {
   });
   it("refuses to write when feedback.log is full", async () => {
     const { deps, paths } = setup();
-    put(paths.injectionsLog, formatInjectionLine(injection()));
+    put(
+      paths.injectionsLog,
+      formatInjectionLine(injection({ reader: "claude" })),
+    );
     writeFileSync(paths.feedbackLog, "");
     truncateSync(paths.feedbackLog, LOG_HARD_MAX_BYTES + 1);
     const r = await runLearningsCli(
@@ -2411,6 +2422,43 @@ describe("agent-learnings feedback", () => {
 });
 
 describe("agent-learnings status (metrics)", () => {
+  it("shows unreadable log rows only when present", async () => {
+    const { deps, paths } = setup();
+    ok(
+      !(await runLearningsCli(["status"], deps)).stdout.includes(
+        "unreadable log rows",
+      ),
+    );
+    writeFileSync(paths.runsLog, "{broken\n");
+    ok(
+      (await runLearningsCli(["status"], deps)).stdout.includes(
+        "unreadable log rows (tail): runs 1 injections 0 feedback 0 reads 0",
+      ),
+    );
+  });
+  it("aggregates unreadable feedback and reads across readers and ignores truncated fragments", async () => {
+    const { deps, paths } = setup();
+    writeFileSync(paths.injectionsLog, `${"x".repeat(LOG_MAX_BYTES)}\n{bad\n`);
+    writeFileSync(paths.feedbackLog, "{bad\n");
+    writeFileSync(paths.codexFeedbackLog, "null\n");
+    writeFileSync(paths.readsLog, `${"x".repeat(LOG_MAX_BYTES)}\n{bad\n`);
+    writeFileSync(paths.codexReadsLog, "null\n");
+    const out = (await runLearningsCli(["status"], deps)).stdout;
+    ok(
+      out.includes(
+        "unreadable log rows (tail): runs 0 injections 1 feedback 2 reads 2",
+      ),
+    );
+  });
+  it("reports unreadable failed jobs in queue status", async () => {
+    const { deps, paths } = setup();
+    writeFileSync(
+      join(paths.failed, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.json"),
+      Buffer.alloc(439),
+    );
+    const out = (await runLearningsCli(["status"], deps)).stdout;
+    ok(out.includes("failed: 1 (unreadable 1)"));
+  });
   const reviewSetup = () => {
     const ctx = setup();
     put(
