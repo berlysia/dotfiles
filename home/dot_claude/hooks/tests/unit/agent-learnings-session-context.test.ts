@@ -124,14 +124,16 @@ describe("buildSessionLearningsContext injection records", () => {
       env: env ?? {},
     });
 
-  it("records untagged and session items as kind session and ends with the hint", async () => {
+  it("records untagged and session items as kind session and gives no feedback hint", async () => {
     const { home, store } = setup([
       entry(1, []),
       entry(2, [["on", "session"]]),
       entry(3, [["on", "cmd:git commit"]]),
     ]);
     const text = await run(home);
-    ok(text?.split("\n").some((l) => l.includes("--at=session")));
+    ok(text !== null);
+    // 開始時に出た学びは評価の対象外なので、案内を付けない
+    ok(!text.includes("agent-learnings feedback"));
     const lines = parseInjectionLines(
       readFileSync(storePaths(store).injectionsLog, "utf8"),
     ).lines;

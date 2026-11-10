@@ -15,7 +15,7 @@ import { reconcileLedger, type AppliedChange } from "../core/apply.ts";
 import { withStoreLock } from "../core/lock.ts";
 import { ledgerStatus, openVotes, reachedThresholds } from "../core/voting.ts";
 import { readLedger } from "../core/votes.ts";
-import { feedbackHint, renderLearningsDetailed } from "../core/render.ts";
+import { renderLearningsDetailed } from "../core/render.ts";
 import { resolveRepoKey } from "../../repo-key.ts";
 import { filterByTrigger, type Trigger } from "../core/triggers.ts";
 import {
@@ -161,7 +161,7 @@ export async function buildSessionLearningsContext(input: {
     repoPath: repoFilePath(store, repoKey),
     commonPath: commonFilePath(store),
     ...(commonProposalCounts.size > 0 ? { commonProposalCounts } : {}),
-    hint: feedbackHint("session"),
+    // 評価の案内（hint）は付けない。開始時は 20 件を超える索引が並び、評価の手間を場面の注入に集めるため
     index: true,
   });
   if (rendered === null) return null;
