@@ -762,3 +762,224 @@ describe("applyOps provenance (src and why)", () => {
     strictEqual(e?.seen, 2);
   });
 });
+
+describe("applyOps review and review-fix", () => {
+  const NOW = "2026-10-15T09:08:07Z";
+  const extraOf = (e: LearningEntry | undefined, key: string) =>
+    e?.extra.find(([k]) => k === key)?.[1];
+  const marked = (n: number, extra: Array<[string, string]> = []) =>
+    entry(n, {
+      seen: 3,
+      extra: [
+        ["on", "path:home/"],
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "w"],
+        ["checked", "2026-10-01T00:00:00Z"],
+        ["doubt", "2026-10-01T00:00:00Z"],
+        ["dup", entry(2).id],
+        ...extra,
+      ],
+    });
+
+  it("review ok sets checked and clears doubt and dup, nothing else", () => {
+    const before = marked(1);
+    const r = applyOps(
+      file([before, entry(2)]),
+      [
+        {
+          op: "review",
+          id: before.id,
+          checked: NOW,
+          doubt: null,
+          dup: null,
+        },
+      ],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "checked"), NOW);
+    strictEqual(extraOf(e, "doubt"), undefined);
+    strictEqual(extraOf(e, "dup"), undefined);
+    strictEqual(extraOf(e, "on"), "path:home/");
+    strictEqual(extraOf(e, "src"), "aaaaaaaa@1-2");
+    strictEqual(e?.body, before.body);
+    strictEqual(e?.updated, before.updated);
+    strictEqual(e?.seen, 3);
+  });
+  it("review doubt sets checked and doubt and keeps body, updated and seen", () => {
+    const before = entry(1);
+    const r = applyOps(
+      file([before]),
+      [{ op: "review", id: before.id, checked: NOW, doubt: NOW }],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "checked"), NOW);
+    strictEqual(extraOf(e, "doubt"), NOW);
+    strictEqual(e?.body, before.body);
+    strictEqual(e?.updated, before.updated);
+    strictEqual(e?.seen, before.seen);
+  });
+  it("review dup sets checked and dup and leaves doubt as it was", () => {
+    const before = marked(1);
+    const r = applyOps(
+      file([before, entry(2), entry(3)]),
+      [
+        {
+          op: "review",
+          id: before.id,
+          checked: NOW,
+          dup: entry(3).id,
+        },
+      ],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "dup"), entry(3).id);
+    strictEqual(extraOf(e, "doubt"), "2026-10-01T00:00:00Z");
+    strictEqual(extraOf(e, "checked"), NOW);
+  });
+  it("rejects a dup whose partner is missing or is the entry itself", () => {
+    const f = file([entry(1)]);
+    for (const dup of [entry(9).id, entry(1).id]) {
+      const r = applyOps(
+        f,
+        [{ op: "review", id: entry(1).id, checked: NOW, dup }],
+        ctx(),
+      );
+      strictEqual(r.ok, false);
+    }
+  });
+  it("rejects a review of an unknown id and a malformed time", () => {
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [{ op: "review", id: entry(9).id, checked: NOW }],
+        ctx(),
+      ).ok,
+      false,
+    );
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [{ op: "review", id: entry(1).id, checked: "yesterday" }],
+        ctx(),
+      ).ok,
+      false,
+    );
+  });
+  it("review-fix changes the body, keeps on and seen, advances updated and clears marks", () => {
+    const before = marked(1);
+    const r = applyOps(
+      file([before, entry(2)]),
+      [
+        {
+          op: "review-fix",
+          id: before.id,
+          body: "fixed body",
+          evidence: "the transcript shows the opposite",
+          src: "bbbbbbbb@5-90",
+        },
+      ],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(e?.body, "fixed body");
+    strictEqual(e?.title, before.title);
+    strictEqual(extraOf(e, "on"), "path:home/");
+    strictEqual(e?.seen, 3);
+    strictEqual(e?.updated, NOW);
+    strictEqual(extraOf(e, "checked"), NOW);
+    strictEqual(extraOf(e, "doubt"), undefined);
+    strictEqual(extraOf(e, "dup"), undefined);
+    strictEqual(extraOf(e, "src"), "bbbbbbbb@5-90");
+    strictEqual(extraOf(e, "why"), "the transcript shows the opposite");
+    deepStrictEqual(r.value.updatedIds, [before.id]);
+  });
+  it("review-fix with the same body behaves like ok", () => {
+    const before = marked(1);
+    const r = applyOps(
+      file([before, entry(2)]),
+      [
+        {
+          op: "review-fix",
+          id: before.id,
+          body: before.body,
+          evidence: "same",
+          src: "bbbbbbbb@5-90",
+        },
+      ],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(e?.updated, before.updated);
+    strictEqual(extraOf(e, "src"), "aaaaaaaa@1-2");
+    strictEqual(extraOf(e, "checked"), NOW);
+    strictEqual(extraOf(e, "doubt"), undefined);
+    strictEqual(extraOf(e, "dup"), undefined);
+    deepStrictEqual(r.value.updatedIds, []);
+  });
+  it("review-fix applies the same body checks as update", () => {
+    for (const body of ["has <tag>", "x".repeat(500), ""]) {
+      strictEqual(
+        applyOps(
+          file([entry(1)]),
+          [
+            {
+              op: "review-fix",
+              id: entry(1).id,
+              body,
+              evidence: "e",
+              src: "bbbbbbbb@5-90",
+            },
+          ],
+          ctx(),
+        ).ok,
+        false,
+      );
+    }
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [
+          {
+            op: "review-fix",
+            id: entry(1).id,
+            body: "ok",
+            evidence: "",
+            src: "bbbbbbbb@5-90",
+          },
+        ],
+        ctx(),
+      ).ok,
+      false,
+    );
+  });
+  it("rejects two ops on the same id", () => {
+    const r = applyOps(
+      file([entry(1)]),
+      [
+        { op: "review", id: entry(1).id, checked: NOW },
+        { op: "update", id: entry(1).id, body: "x", evidence: "e" },
+      ],
+      ctx(),
+    );
+    strictEqual(r.ok, false);
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [
+          { op: "review", id: entry(1).id, checked: NOW },
+          { op: "review", id: entry(1).id, checked: NOW },
+        ],
+        ctx(),
+      ).ok,
+      false,
+    );
+  });
+});

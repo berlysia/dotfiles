@@ -272,3 +272,21 @@ describe("parseLlmOps with on", () => {
     strictEqual(parseLlmOps(wrap(ops)).ok, false);
   });
 });
+
+describe("parseLlmOps rejects review ops", () => {
+  it("rejects a review or review-fix op in a normal extraction response", () => {
+    for (const op of [
+      { op: "review", id: "L-aaaaaaaaaaaa", checked: "2026-10-15T00:00:00Z" },
+      {
+        op: "review-fix",
+        id: "L-aaaaaaaaaaaa",
+        body: "b",
+        evidence: "e",
+        src: "aaaaaaaa@1-2",
+      },
+    ]) {
+      const r = parseLlmOps(JSON.stringify({ schemaVersion: 2, ops: [op] }));
+      strictEqual(r.ok, false);
+    }
+  });
+});
