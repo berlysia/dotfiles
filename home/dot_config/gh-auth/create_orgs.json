@@ -1,0 +1,4 @@
+{
+  "help": "List the GitHub orgs you use from this machine in lowercase; they get the org OAuth token and AI writes to them need approval; use [] for none; chezmoi apply never overwrites this file.",
+  "orgs": null
+}

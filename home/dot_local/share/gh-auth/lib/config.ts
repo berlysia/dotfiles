@@ -8,7 +8,6 @@ export const MAX_AGENT_LIFETIME_MINUTES = 8 * 60 - 10;
 
 export type GhAuthConfig = {
   agentLifetimeMinutes: number;
-  companyOrgs: readonly string[];
   // 1Password IDs (not values): the vault, the OAuth item, the default PAT
   // item and the ghtkn passphrase item. Empty until the user creates the items.
   onePassword: {
@@ -25,8 +24,7 @@ export type ConfigResult =
   | { ok: false; reason: string };
 
 export function defaultConfigPath(): string {
-  const base = process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config");
-  return path.join(base, "gh-auth", "config.json");
+  return path.join(homedir(), ".config", "gh-auth", "config.json");
 }
 
 export function parseConfig(raw: unknown): ConfigResult {
@@ -50,20 +48,6 @@ export function parseConfig(raw: unknown): ConfigResult {
       ok: false,
       reason: `agentLifetimeMinutes must be below ${MAX_AGENT_LIFETIME_MINUTES}`,
     };
-  }
-  const orgs = r.companyOrgs;
-  if (
-    !Array.isArray(orgs) ||
-    !orgs.every((o) => typeof o === "string" && o.length > 0)
-  ) {
-    return {
-      ok: false,
-      reason: "companyOrgs must be a list of non-empty strings",
-    };
-  }
-  // Owners are compared lowercased; an uppercase entry would never match.
-  if (orgs.some((o) => o !== o.toLowerCase())) {
-    return { ok: false, reason: "companyOrgs must be lowercase" };
   }
   const op = r.onePassword as Record<string, unknown> | null;
   const opKeys = ["vault", "orgOauthItem", "defaultPatItem"] as const;
@@ -95,7 +79,6 @@ export function parseConfig(raw: unknown): ConfigResult {
     ok: true,
     config: {
       agentLifetimeMinutes: minutes,
-      companyOrgs: orgs as string[],
       onePassword: {
         vault: op.vault as string,
         orgOauthItem: op.orgOauthItem as string,

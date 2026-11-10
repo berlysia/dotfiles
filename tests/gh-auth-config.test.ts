@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   MAX_AGENT_LIFETIME_MINUTES,
+  defaultConfigPath,
   parseConfig,
   readConfig,
 } from "../home/dot_local/share/gh-auth/lib/config.ts";
@@ -17,7 +18,6 @@ const shipped = path.join(
 function base(overrides: Record<string, unknown> = {}) {
   return {
     agentLifetimeMinutes: 450,
-    companyOrgs: ["dwango"],
     onePassword: { vault: "", orgOauthItem: "", defaultPatItem: "" },
     promptOnShellStart: false,
     ...overrides,
@@ -29,7 +29,6 @@ test("the shipped config.json is valid and enables the shell prompt", () => {
   assert.ok(result.ok, result.ok ? "" : result.reason);
   assert.equal(result.config.agentLifetimeMinutes, 450);
   assert.equal(result.config.promptOnShellStart, true);
-  assert.ok(result.config.companyOrgs.includes("tskaigi"));
 });
 
 test("7h30m passes and 7h50m (8h minus 10m) fails", () => {
@@ -41,9 +40,7 @@ test("7h30m passes and 7h50m (8h minus 10m) fails", () => {
   assert.equal(parseConfig(base({ agentLifetimeMinutes: "450" })).ok, false);
 });
 
-test("rejects uppercase or empty org names and missing fields", () => {
-  assert.equal(parseConfig(base({ companyOrgs: ["Dwango"] })).ok, false);
-  assert.equal(parseConfig(base({ companyOrgs: [""] })).ok, false);
+test("rejects missing fields", () => {
   assert.equal(parseConfig(base({ promptOnShellStart: "no" })).ok, false);
   assert.equal(parseConfig(base({ onePassword: {} })).ok, false);
   assert.equal(parseConfig([]).ok, false);
@@ -141,4 +138,34 @@ test("the shipped config.json carries ghtknPassphraseItem as a string", () => {
   const result = readConfig(shipped);
   assert.ok(result.ok);
   assert.equal(typeof result.config.onePassword.ghtknPassphraseItem, "string");
+});
+
+test("config path follows HOME even when XDG differs", () => {
+  const oldHome = process.env.HOME;
+  const oldXdg = process.env.XDG_CONFIG_HOME;
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "gh-config-home-")),
+  );
+  try {
+    process.env.HOME = root;
+    process.env.XDG_CONFIG_HOME = path.join(root, "other");
+    assert.equal(
+      defaultConfigPath(),
+      path.join(root, ".config/gh-auth/config.json"),
+    );
+  } finally {
+    if (oldHome === undefined) delete process.env.HOME;
+    else process.env.HOME = oldHome;
+    if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = oldXdg;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("legacy org list is ignored whether present or absent", () => {
+  for (const input of [base(), base({ companyOrgs: ["Bad"] })]) {
+    const result = parseConfig(input);
+    assert.ok(result.ok);
+    assert.equal("companyOrgs" in result.config, false);
+  }
 });

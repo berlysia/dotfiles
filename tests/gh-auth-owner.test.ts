@@ -7,7 +7,7 @@ import {
   type Remote,
 } from "../home/dot_local/share/gh-auth/lib/owner.ts";
 
-const COMPANY_ORGS = ["dwango"];
+const USED_ORGS = ["dwango"];
 
 type OwnerCase = {
   name: string;
@@ -30,10 +30,10 @@ const cases: OwnerCase[] = [
     owner: "berlysia",
   },
   {
-    name: "company org from the cwd remote",
+    name: "used org from the cwd remote",
     args: ["pr", "create"],
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   {
@@ -85,7 +85,7 @@ const cases: OwnerCase[] = [
     remoteIsSelf: true,
   },
   {
-    name: "api user on a company remote has no target and is not self",
+    name: "api user on a used org remote has no target and is not self",
     args: ["api", "user"],
     remote: { host: "github.com", owner: "dwango" },
     expected: "undetermined",
@@ -93,24 +93,24 @@ const cases: OwnerCase[] = [
     remoteIsSelf: false,
   },
   {
-    name: "api target matches the company remote",
+    name: "api target matches the used org remote",
     args: ["api", "repos/dwango/x/issues", "--input", "-"],
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   {
-    name: "explicit GET keeps the company owner",
+    name: "explicit GET keeps the used org owner",
     args: ["api", "repos/dwango/x", "-X", "GET"],
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   {
-    name: "method override header keeps the company owner",
+    name: "method override header keeps the used org owner",
     args: ["api", "repos/dwango/x", "-H", "X-HTTP-Method-Override: POST"],
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   ...[
@@ -121,10 +121,10 @@ const cases: OwnerCase[] = [
     ["api", "repos/dwango/x", "--input=-"],
     ["api", "repos/dwango/x", "--paginate", "--jq", ".name"],
   ].map((args) => ({
-    name: `${args.join(" ")} keeps its company API target`,
+    name: `${args.join(" ")} keeps its used org API target`,
     args,
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company" as const,
+    expected: "used-org" as const,
     owner: "dwango",
   })),
   {
@@ -166,18 +166,18 @@ const cases: OwnerCase[] = [
     remoteIsSelf: true,
   },
   {
-    name: "GH_REPO supplies a company target outside a repository",
+    name: "GH_REPO supplies a used org target outside a repository",
     args: ["issue", "list"],
     remote: null,
     env: { GH_REPO: "dwango/x" },
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   {
-    name: "--owner supplies a company target outside a repository",
+    name: "--owner supplies a used org target outside a repository",
     args: ["repo", "list", "--owner", "dwango"],
     remote: null,
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   {
@@ -213,10 +213,10 @@ const cases: OwnerCase[] = [
     remoteIsSelf: true,
   },
   {
-    name: "pr checks uses the company remote",
+    name: "pr checks uses the used org remote",
     args: ["pr", "checks", "1"],
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   ...[
@@ -226,24 +226,24 @@ const cases: OwnerCase[] = [
     ["run", "download", "1"],
     ["release", "download", "v1"],
   ].map((args) => ({
-    name: `${args.join(" ")} uses the company owner`,
+    name: `${args.join(" ")} uses the used org owner`,
     args,
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company" as const,
+    expected: "used-org" as const,
     owner: "dwango",
   })),
   {
     name: "explicit URL encoded with host, owner and repo is accepted",
     args: ["api", "repos/dwango/x", "--method", "GET"],
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   {
     name: "repo flag compares owners case insensitively",
     args: ["pr", "list", "-R", "DWANGO/x"],
     remote: { host: "github.com", owner: "dwango" },
-    expected: "company",
+    expected: "used-org",
     owner: "dwango",
   },
   {
@@ -299,7 +299,7 @@ test("T1 owner cases", async (t) => {
         args: row.args,
         env: row.env ?? {},
         remote: row.remote,
-        companyOrgs: COMPANY_ORGS,
+        usedOrgs: USED_ORGS,
       });
       assert.equal(result.kind, row.expected);
       if (result.kind === "undetermined") {
@@ -337,7 +337,7 @@ test("parseRemoteUrl accepts scp, ssh and https URLs and normalizes case", () =>
   assert.equal(parseRemoteUrl("not a remote"), null);
 });
 
-test("split reports company involvement", async (t) => {
+test("split reports used org involvement", async (t) => {
   const rows: Array<[string[], string | null, boolean | null]> = [
     [["repo", "view", "cli/cli"], "dwango", true],
     [["repo", "view", "cli/cli"], "berlysia", false],
@@ -346,20 +346,20 @@ test("split reports company involvement", async (t) => {
     [["api", "repos/a/b", "--repo", "c/d"], null, false],
     [["pr", "list", "--repo", "dwango/x", "--repo", "c/d"], null, true],
   ];
-  for (const [args, owner, company] of rows)
+  for (const [args, owner, usedOrg] of rows)
     await t.test(`${args.join(" ")} / ${owner}`, () => {
       const result = resolveOwner({
         args,
         env: {},
         remote: owner ? { host: "github.com", owner } : null,
-        companyOrgs: COMPANY_ORGS,
+        usedOrgs: USED_ORGS,
       });
-      if (company === null) assert.equal(result.kind, "company");
+      if (usedOrg === null) assert.equal(result.kind, "used-org");
       else {
         assert.equal(result.kind, "undetermined");
         if (result.kind === "undetermined") {
           assert.equal(result.cause, "split");
-          assert.equal(result.companyInvolved, company);
+          assert.equal(result.usedOrgInvolved, usedOrg);
         }
       }
     });

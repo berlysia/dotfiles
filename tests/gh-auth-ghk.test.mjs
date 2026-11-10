@@ -126,10 +126,10 @@ function setup(t, { token = true } = {}) {
   const run = path.join(root, "run");
   fs.mkdirSync(path.join(home, ".local/share"), { recursive: true });
   fs.symlinkSync(shareSrc, path.join(home, ".local/share/gh-auth"));
-  fs.mkdirSync(path.join(root, "config/gh-auth"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".config/gh-auth"), { recursive: true });
   fs.copyFileSync(
     path.join(repo, "home/dot_config/gh-auth/config.json"),
-    path.join(root, "config/gh-auth/config.json"),
+    path.join(home, ".config/gh-auth/config.json"),
   );
   for (const dir of [bin, state, run]) fs.mkdirSync(dir, { mode: 0o700 });
   for (const [name, text] of [

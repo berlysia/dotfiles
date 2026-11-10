@@ -227,9 +227,9 @@ function setup(orgOauthItem = "") {
     ),
   );
   config.onePassword = { vault: "vault1", orgOauthItem, defaultPatItem: "" };
-  fs.mkdirSync(path.join(root, "config/gh-auth"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".config/gh-auth"), { recursive: true });
   fs.writeFileSync(
-    path.join(root, "config/gh-auth/config.json"),
+    path.join(home, ".config/gh-auth/config.json"),
     JSON.stringify(config),
   );
   const env: Record<string, string> = {
@@ -333,7 +333,7 @@ test("a read-back that differs fails and keeps the marker", opts, async () => {
       path.join(ctx.state, "items/itemX.json"),
       JSON.stringify({ id: "itemX", fields: [] }),
     );
-    const config = path.join(ctx.env.XDG_CONFIG_HOME, "gh-auth/config.json");
+    const config = path.join(ctx.env.HOME, ".config/gh-auth/config.json");
     const c = JSON.parse(fs.readFileSync(config, "utf8"));
     c.onePassword.orgOauthItem = "itemX";
     fs.writeFileSync(config, JSON.stringify(c));

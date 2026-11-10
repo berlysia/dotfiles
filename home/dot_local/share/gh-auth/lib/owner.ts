@@ -73,7 +73,7 @@ export type Remote = { host: string; owner: string };
 export type OwnerResult =
   | { kind: "other-host"; host: string }
   | { kind: "self"; owner: string }
-  | { kind: "company"; owner: string }
+  | { kind: "used-org"; owner: string }
   | { kind: "other"; owner: string }
   | {
       kind: "undetermined";
@@ -86,7 +86,7 @@ export type OwnerResult =
       // The cwd remote is the user's own repository on github.com. Used only
       // to pick the App token for no-target reads (spec K11).
       remoteIsSelf: boolean;
-      companyInvolved?: boolean;
+      usedOrgInvolved?: boolean;
     };
 
 type Target = { host: string; owner: string };
@@ -226,7 +226,7 @@ export type OwnerInput = {
   args: readonly string[];
   env: NodeJS.ProcessEnv;
   remote: Remote | null;
-  companyOrgs: readonly string[];
+  usedOrgs: readonly string[];
   selfOwners?: readonly string[];
 };
 
@@ -241,13 +241,13 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   const undetermined = (
     cause: "no-target" | "split" | "unreadable",
     reason: string,
-    companyInvolved?: boolean,
+    usedOrgInvolved?: boolean,
   ): OwnerResult => ({
     kind: "undetermined",
     cause,
     reason,
     remoteIsSelf,
-    ...(companyInvolved === undefined ? {} : { companyInvolved }),
+    ...(usedOrgInvolved === undefined ? {} : { usedOrgInvolved }),
   });
 
   // Hosts first, from every place gh reads one.
@@ -311,11 +311,11 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   }
 
   const owners = [...new Set(explicit.map((t) => t.owner))];
-  const companyInvolved = [...owners, ...(remote ? [remote.owner] : [])].some(
-    (owner) => input.companyOrgs.includes(owner),
+  const usedOrgInvolved = [...owners, ...(remote ? [remote.owner] : [])].some(
+    (owner) => input.usedOrgs.includes(owner),
   );
   if (owners.length > 1) {
-    return undetermined("split", "several owners", companyInvolved);
+    return undetermined("split", "several owners", usedOrgInvolved);
   }
   let owner: string | null = owners[0] ?? null;
   if (owner !== null) {
@@ -323,7 +323,7 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
       return undetermined(
         "split",
         "explicit target and remote differ",
-        companyInvolved,
+        usedOrgInvolved,
       );
     }
   } else if (repoScoped && remote) {
@@ -331,7 +331,7 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   }
   if (owner === null) return undetermined("no-target", "no target");
   if (selfOwners.includes(owner)) return { kind: "self", owner };
-  if (input.companyOrgs.includes(owner)) return { kind: "company", owner };
+  if (input.usedOrgs.includes(owner)) return { kind: "used-org", owner };
   return { kind: "other", owner };
 }
 

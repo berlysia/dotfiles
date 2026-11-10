@@ -26,9 +26,9 @@ const TOKEN_PAT = "ghp_test_only_pat_token";
 const TOKEN_GHTKN = "ghu_test_only_app_token";
 const TOKEN_EXPLICIT = "ghp_test_only_explicit_token";
 const FUTURE = "2099-01-01T00:00:00.000Z";
-const HAS_SCRIPT = ["/usr/bin/script", "/bin/script"].some((p) =>
-  existsSync(p),
-);
+const HAS_SCRIPT =
+  process.platform === "linux" &&
+  ["/usr/bin/script", "/bin/script"].some((p) => existsSync(p));
 const AI_ENV = [
   "CLAUDECODE",
   "CLAUDE_CODE_ENTRYPOINT",
@@ -68,7 +68,7 @@ async function setup() {
   const share = join(root, "share/gh-auth");
   const wrapperDir = join(share, "bin");
   const fakeBin = join(root, "fake-bin");
-  const configHome = join(root, "config");
+  const configHome = join(root, ".config");
   const runDir = join(root, "run");
   const stateHome = join(root, "state");
   const logs = join(root, "logs");
@@ -91,7 +91,6 @@ async function setup() {
     join(configHome, "gh-auth/config.json"),
     JSON.stringify({
       agentLifetimeMinutes: 420,
-      companyOrgs: ["dwango"],
       onePassword: {
         vault: "test-vault",
         orgOauthItem: "test-org-item",
@@ -138,10 +137,15 @@ esac
     { mode: 0o755 },
   );
 
+  writeFileSync(
+    join(configHome, "gh-auth/orgs.json"),
+    JSON.stringify({ orgs: ["dwango"] }),
+  );
+
   const env = cleanEnvironment();
   env.PATH = `${fakeBin}:${env.PATH ?? "/usr/bin:/bin"}`;
   env.HOME = root;
-  env.XDG_CONFIG_HOME = configHome;
+  env.XDG_CONFIG_HOME = join(root, "other-config");
   env.XDG_RUNTIME_DIR = runDir;
   env.XDG_STATE_HOME = stateHome;
   env.FAKE_GH_LOG = logs;
@@ -200,7 +204,7 @@ esac
   const patAgent = await fakeAgent("pat");
 
   const selfRepo = createRepo(root, "git@github.com:berlysia/dotfiles.git");
-  const companyRepo = createRepo(root, "https://github.com/dwango/private.git");
+  const usedOrgRepo = createRepo(root, "https://github.com/dwango/private.git");
   const foreignRepo = createRepo(root, "git@example.com:o/r.git");
   return {
     root,
@@ -208,6 +212,7 @@ esac
     route,
     fakeBin,
     configFile: join(configHome, "gh-auth/config.json"),
+    orgsFile: join(configHome, "gh-auth/orgs.json"),
     runDir,
     stateHome,
     socketPath: orgAgent.socketPath,
@@ -216,7 +221,7 @@ esac
     env,
     requests,
     selfRepo,
-    companyRepo,
+    usedOrgRepo,
     foreignRepo,
     get agentMode() {
       return orgAgent.mode;
@@ -366,17 +371,49 @@ after(async () => {
 });
 
 describe("gh-auth wrapper process", () => {
+  it("uses the local org list and fails closed when it is absent or unset", async () => {
+    try {
+      writeFileSync(ctx.orgsFile, JSON.stringify({ orgs: [] }));
+      const noOrg = await invoke(["pr", "checks", "1"], {
+        cwd: ctx.usedOrgRepo,
+      });
+      assertGhRan(noOrg, "ghtkn");
+      writeFileSync(ctx.orgsFile, JSON.stringify({ orgs: null }));
+      const unset = await invoke(["pr", "checks", "1"], {
+        cwd: ctx.usedOrgRepo,
+      });
+      assert.equal(unset.status, 113);
+      assert.match(unset.stderr, /orgs.json.*"orgs"/);
+      assert.equal(unset.ghCalls.length, 0);
+      rmSync(ctx.orgsFile);
+      for (const env of [{}, { GH_TOKEN: "" }]) {
+        const missing = await invoke(["pr", "checks", "1"], { env });
+        assert.equal(missing.status, 113);
+        assert.equal(missing.ghCalls.length, 0);
+      }
+      for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"]) {
+        const explicit = await invoke(["api", "user"], {
+          env: { [key]: TOKEN_EXPLICIT },
+        });
+        assert.equal(explicit.status, 0);
+        assert.equal(explicit.ghCalls.length, 1);
+      }
+    } finally {
+      writeFileSync(ctx.orgsFile, JSON.stringify({ orgs: ["dwango"] }));
+    }
+  });
+
   it("returns 112 for unapproved AI writes and fails closed with 113", async () => {
-    const unapprovedCompany = await invoke(["pr", "create"], {
-      cwd: ctx.companyRepo,
+    const unapprovedUsedOrg = await invoke(["pr", "create"], {
+      cwd: ctx.usedOrgRepo,
       env: { GH_AUTH_CALLER: "delivery-policy-merge" },
     });
-    assert.equal(unapprovedCompany.status, 112);
-    assert.match(unapprovedCompany.stderr, /gh-auth: approval-required/);
-    assert.equal(unapprovedCompany.ghCalls.length, 0);
+    assert.equal(unapprovedUsedOrg.status, 112);
+    assert.match(unapprovedUsedOrg.stderr, /gh-auth: approval-required/);
+    assert.equal(unapprovedUsedOrg.ghCalls.length, 0);
 
     const invalidValue = await invoke(["pr", "create"], {
-      cwd: ctx.companyRepo,
+      cwd: ctx.usedOrgRepo,
       env: { GH_APPROVED: "1" },
     });
     assert.equal(invalidValue.status, 112);
@@ -409,7 +446,6 @@ describe("gh-auth wrapper process", () => {
       ctx.configFile,
       JSON.stringify({
         agentLifetimeMinutes: 420,
-        companyOrgs: ["dwango"],
         onePassword: {
           vault: "test-vault",
           orgOauthItem: "test-org-item",
@@ -493,7 +529,7 @@ describe("gh-auth wrapper process", () => {
 
   it("uses the one-time value, the narrowest owner token, and the PAT", async () => {
     const org = await invoke(["pr", "merge", "1", "-R", "dwango/private"], {
-      cwd: ctx.companyRepo,
+      cwd: ctx.usedOrgRepo,
       env: { GH_AUTH_CALLER: "delivery-policy-merge" },
     });
     assertGhRan(org, "org");
@@ -516,17 +552,17 @@ describe("gh-auth wrapper process", () => {
     assert.deepEqual(selfGraphqlRead.ghtknCalls, ["get"]);
     assert.equal(selfGraphqlRead.agentRequests.length, 0);
 
-    const companyRead = await invoke(["pr", "checks", "1"], {
-      cwd: ctx.companyRepo,
+    const usedOrgRead = await invoke(["pr", "checks", "1"], {
+      cwd: ctx.usedOrgRepo,
     });
-    assertGhRan(companyRead, "org");
-    assert.deepEqual(companyRead.agentRequests, [{ op: "get", kind: "org" }]);
+    assertGhRan(usedOrgRead, "org");
+    assert.deepEqual(usedOrgRead.agentRequests, [{ op: "get", kind: "org" }]);
 
-    const companyApiUser = await invoke(["api", "user"], {
-      cwd: ctx.companyRepo,
+    const usedOrgApiUser = await invoke(["api", "user"], {
+      cwd: ctx.usedOrgRepo,
     });
-    assertGhRan(companyApiUser, "ghtkn");
-    assert.deepEqual(companyApiUser.ghtknCalls, ["get"]);
+    assertGhRan(usedOrgApiUser, "ghtkn");
+    assert.deepEqual(usedOrgApiUser.ghtknCalls, ["get"]);
 
     const splitSelfTarget = await invoke(["pr", "list", "-R", "dwango/x"], {
       cwd: ctx.selfRepo,
@@ -550,12 +586,12 @@ describe("gh-auth wrapper process", () => {
 
     const orgValue = issueApproval({ XDG_RUNTIME_DIR: ctx.runDir }, new Date());
     assert.ok(orgValue);
-    const approvedCompanyWrite = await invoke(["pr", "create"], {
-      cwd: ctx.companyRepo,
+    const approvedUsedOrgWrite = await invoke(["pr", "create"], {
+      cwd: ctx.usedOrgRepo,
       env: { GH_APPROVED: orgValue },
     });
-    assertGhRan(approvedCompanyWrite, "org");
-    assert.deepEqual(approvedCompanyWrite.agentRequests, [
+    assertGhRan(approvedUsedOrgWrite, "org");
+    assert.deepEqual(approvedUsedOrgWrite.agentRequests, [
       { op: "get", kind: "org" },
     ]);
 
@@ -620,9 +656,9 @@ describe("gh-auth wrapper process", () => {
     assertGhRan(enterpriseToken, "enterprise-explicit");
   });
 
-  it("ignores other company merge callers and keeps self merges on App", async () => {
+  it("ignores other used org merge callers and keeps self merges on App", async () => {
     const otherCaller = await invoke(["pr", "merge", "1"], {
-      cwd: ctx.companyRepo,
+      cwd: ctx.usedOrgRepo,
       env: { GH_AUTH_CALLER: "other" },
     });
     assert.equal(otherCaller.status, 112);
@@ -661,9 +697,9 @@ describe("gh-auth wrapper process", () => {
     assert.equal(stoppedGhtkn.ghCalls.length, 0);
 
     ctx.agentMode = "closed";
-    // A read: an AI's company write is refused for approval (112) first.
+    // A read: an AI's used org write is refused for approval (112) first.
     const closed = await invoke(["pr", "list"], {
-      cwd: ctx.companyRepo,
+      cwd: ctx.usedOrgRepo,
     });
     assert.equal(closed.status, 111);
     assert.match(
@@ -677,7 +713,7 @@ describe("gh-auth wrapper process", () => {
     await ctx.close();
     rmSync(ctx.socketPath, { force: true });
     const stopped = await invoke(["pr", "list"], {
-      cwd: ctx.companyRepo,
+      cwd: ctx.usedOrgRepo,
     });
     assert.equal(stopped.status, 111);
     assert.match(stopped.stderr, /gh-org-agent/);
@@ -753,43 +789,43 @@ describe("gh-auth wrapper process", () => {
 
     ctx.agentMode = "closed";
     try {
-      const api = await invoke(["api", "user"], { cwd: ctx.companyRepo });
+      const api = await invoke(["api", "user"], { cwd: ctx.usedOrgRepo });
       assertGhRan(api, "ghtkn");
       const split = await invoke(["repo", "view", "cli/cli"], {
         cwd: ctx.selfRepo,
       });
       assertGhRan(split, "ghtkn");
-      const company = await invoke(["pr", "view", "1"], {
-        cwd: ctx.companyRepo,
+      const usedOrg = await invoke(["pr", "view", "1"], {
+        cwd: ctx.usedOrgRepo,
       });
-      assert.equal(company.status, 111);
-      assert.match(company.stderr, /ghk unlock org/);
-      assert.equal(company.ghCalls.length, 0);
-      assert.equal(company.ghtknCalls.length, 0);
+      assert.equal(usedOrg.status, 111);
+      assert.match(usedOrg.stderr, /ghk unlock org/);
+      assert.equal(usedOrg.ghCalls.length, 0);
+      assert.equal(usedOrg.ghtknCalls.length, 0);
     } finally {
       ctx.agentMode = "token";
     }
   });
 
-  it("human company and self paths that need no y/N work through a terminal", async (t) => {
+  it("human used org and self paths that need no y/N work through a terminal", async (t) => {
     if (!HAS_SCRIPT) {
-      t.skip("no script utility to provide the /dev/tty required by isHuman");
+      t.skip("requires Linux script -c to provide /dev/tty");
       return;
     }
-    const company = await invoke(["pr", "create"], {
-      cwd: ctx.companyRepo,
+    const usedOrg = await invoke(["pr", "create"], {
+      cwd: ctx.usedOrgRepo,
       ai: false,
       tty: true,
     });
-    assertGhRan(company, "org");
+    assertGhRan(usedOrg, "org");
 
-    const companyApproved = await invoke(["pr", "create"], {
-      cwd: ctx.companyRepo,
+    const usedOrgApproved = await invoke(["pr", "create"], {
+      cwd: ctx.usedOrgRepo,
       ai: false,
       tty: true,
       env: { GH_APPROVED: "1" },
     });
-    assertGhRan(companyApproved, "org");
+    assertGhRan(usedOrgApproved, "org");
 
     const selfApproved = await invoke(["pr", "list"], {
       cwd: ctx.selfRepo,
@@ -823,9 +859,7 @@ describe("gh-auth wrapper process", () => {
   it(
     "asks for y/N before using OAuth for a human other-owner call",
     {
-      skip:
-        !HAS_SCRIPT &&
-        "no script utility to provide the /dev/tty required by isHuman",
+      skip: !HAS_SCRIPT && "requires Linux script -c to provide /dev/tty",
     },
     async () => {
       const result = await invoke(

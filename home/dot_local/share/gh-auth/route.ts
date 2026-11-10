@@ -14,6 +14,7 @@ import { approvalRetryLine, consumeApproval } from "./lib/approval.ts";
 import { classify } from "./lib/classify.ts";
 import { CMD } from "./lib/commands.ts";
 import { readConfig } from "./lib/config.ts";
+import { readOrgs } from "./lib/orgs.ts";
 import { isHuman } from "./lib/human.ts";
 import { resolveOwner, readRemote } from "./lib/owner.ts";
 import { markerLine, readMarker } from "./lib/pending-marker.ts";
@@ -212,11 +213,19 @@ async function main(): Promise<never> {
     );
   }
 
+  const orgs = readOrgs();
+  if (!orgs.ok) {
+    stop(
+      113,
+      `gh-auth: ${orgs.reason}; the real gh was not run. To bypass the wrapper, run the real gh by its absolute path (mise which gh).`,
+    );
+  }
+
   const owner = resolveOwner({
     args,
     env,
     remote: readRemote(),
-    companyOrgs: config.config.companyOrgs,
+    usedOrgs: orgs.orgs,
   });
   if (owner.kind === "other-host") {
     step("exec", realGh);

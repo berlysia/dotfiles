@@ -263,9 +263,9 @@ async function setup(t: After, o: SetupOptions = {}) {
     orgOauthItem: "oauthItem",
     defaultPatItem: "patItem",
   };
-  fs.mkdirSync(path.join(root, "config/gh-auth"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".config/gh-auth"), { recursive: true });
   fs.writeFileSync(
-    path.join(root, "config/gh-auth/config.json"),
+    path.join(home, ".config/gh-auth/config.json"),
     JSON.stringify(config),
   );
   const gh = await startGithub(t, o.gh ?? "ok", o.expiresIn);
@@ -498,10 +498,7 @@ describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
 
   it("does not require a configured PAT item or read a PAT", async (t) => {
     const ctx = await setup(t);
-    const configFile = path.join(
-      ctx.env.XDG_CONFIG_HOME,
-      "gh-auth/config.json",
-    );
+    const configFile = path.join(ctx.env.HOME, ".config/gh-auth/config.json");
     const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
     config.onePassword.defaultPatItem = "";
     fs.writeFileSync(configFile, JSON.stringify(config));
