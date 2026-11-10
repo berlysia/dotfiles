@@ -96,6 +96,7 @@ import {
   readLearnings,
   rotateLogs,
   storePaths,
+  appendToArchive,
   writeLearnings,
 } from "../hooks/lib/agent-learnings/core/store.ts";
 import { loadRedactList } from "../hooks/lib/redact-secrets.ts";
@@ -451,6 +452,20 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       )
         writes.push(promo.repoFile);
       let wroteFiles = false;
+      // 追い出した学びの archive を、active より先にすべて書く。archive が失敗したら
+      // active はどれも書かない（落ちる側は重複が残る側。同じ id は次の追い出しで足されない）
+      for (const [key, evicted] of [
+        [job.repoKey, next.evictedEntries],
+        [COMMON_KEY, promo.evictedEntries],
+      ] as const) {
+        if (evicted.length === 0) continue;
+        const archived = appendToArchive(store, key, evicted);
+        if (!archived.ok) {
+          commit([], wroteFiles);
+          return { kind: "unreadable" };
+        }
+        wroteFiles = true;
+      }
       for (const file of writes) {
         if (!writeLearnings(store, file).ok) {
           commit([], wroteFiles);

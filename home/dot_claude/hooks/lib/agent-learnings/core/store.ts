@@ -21,6 +21,7 @@ import {
   RETIRED_KEY,
   parseLearningsFile,
   serializeLearningsFile,
+  type LearningEntry,
   type LearningsFile,
   type Parsed,
 } from "./learnings-file.ts";
@@ -223,20 +224,29 @@ export function initStore(
 
 // repos/ が symlink、または store の外を指していれば拒否する（store の外への読み書きを防ぐ）
 function checkReposDir(store: string): string | null {
-  const repos = join(store, "repos");
+  return checkStoreSubdir(store, "repos");
+}
+
+// archive/ も repos/ と同じ検査をかける
+function checkArchiveDir(store: string): string | null {
+  return checkStoreSubdir(store, "archive");
+}
+
+function checkStoreSubdir(store: string, name: string): string | null {
+  const repos = join(store, name);
   let stat;
   try {
     stat = lstatSync(repos);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    return "repos unreadable";
+    return `${name} unreadable`;
   }
-  if (stat.isSymbolicLink()) return "repos is a symlink";
+  if (stat.isSymbolicLink()) return `${name} is a symlink`;
   try {
-    if (realpathSync(repos) !== `${realpathSync(store)}/repos`)
-      return "repos escapes the store";
+    if (realpathSync(repos) !== `${realpathSync(store)}/${name}`)
+      return `${name} escapes the store`;
   } catch {
-    return "repos unreadable";
+    return `${name} unreadable`;
   }
   return null;
 }
@@ -252,7 +262,10 @@ export function readLearnings(store: string, key: string): Parsed {
     const problem = checkReposDir(store);
     if (problem !== null) return { ok: false, reason: problem };
   }
-  const path = filePathFor(store, key);
+  return readLearningsAt(filePathFor(store, key), key);
+}
+
+function readLearningsAt(path: string, key: string): Parsed {
   let text: string;
   try {
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -306,6 +319,80 @@ export function writeLearnings(
       reason: `write failed: ${(error as NodeJS.ErrnoException).code ?? "unknown"}`,
     };
   }
+}
+
+// 上限を超えて追い出した学びの置き場。repo のファイルの分は archive/<repo のファイル名>、
+// common の分は archive/common.md。通常の learnings ファイルと同じ形式で、件数の上限は無い
+export function archiveFilePath(store: string, key: string): string {
+  return join(
+    store,
+    "archive",
+    key === COMMON_KEY ? "common.md" : keyToFileName(key),
+  );
+}
+
+// archive を読む。無ければ空。repos と同じ検査（symlink でない、実パスが store の中）を通す
+export function readArchive(store: string, key: string): Parsed {
+  const problem = checkArchiveDir(store);
+  if (problem !== null) return { ok: false, reason: problem };
+  return readLearningsAt(archiveFilePath(store, key), key);
+}
+
+// 追い出した entry を archive の末尾に足す。同じ id がすでにあれば足さない（先に載った版を残す）。
+// 足すものが無ければ何も書かず、archive も作らない
+export function appendToArchive(
+  store: string,
+  key: string,
+  evicted: readonly LearningEntry[],
+): { ok: true } | { ok: false; reason: string } {
+  if (evicted.length === 0) return { ok: true };
+  const problem = checkArchiveDir(store);
+  if (problem !== null) return { ok: false, reason: problem };
+  const current = readLearningsAt(archiveFilePath(store, key), key);
+  if (!current.ok) return { ok: false, reason: `archive: ${current.reason}` };
+  if (current.value.readOnly)
+    return { ok: false, reason: "archive: read-only file" };
+  const taken = new Set(current.value.entries.map((e) => e.id));
+  const added = evicted.filter((e) => {
+    if (taken.has(e.id)) return false;
+    taken.add(e.id);
+    return true;
+  });
+  if (added.length === 0) return { ok: true };
+  try {
+    mkdirSync(join(store, "archive"), { recursive: true, mode: 0o700 });
+    // mkdir の後に差し替えられても、書く前にもう一度確かめる
+    const again = checkArchiveDir(store);
+    if (again !== null) return { ok: false, reason: again };
+    writeFileSyncAtomic(
+      archiveFilePath(store, key),
+      serializeLearningsFile({
+        ...current.value,
+        entries: [...current.value.entries, ...added],
+      }),
+      0o600,
+    );
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `archive write failed: ${(error as NodeJS.ErrnoException).code ?? "unknown"}`,
+    };
+  }
+}
+
+// 追い出しが起きうる書き込みの口。archive を先に書き、成功したときだけ active を書く。
+// archive が失敗したら active は変えない。active が落ちても archive には先に載っていて、
+// 次の追い出しで同じ id は足されない（重複が残る側に倒れる）。追い出しが 0 件なら writeLearnings と同じ
+export function writeLearningsWithArchive(
+  store: string,
+  file: LearningsFile,
+  evicted: readonly LearningEntry[],
+): { ok: true } | { ok: false; reason: string } {
+  if (file.readOnly) return { ok: false, reason: "read-only file" };
+  const archived = appendToArchive(store, file.key, evicted);
+  if (!archived.ok) return archived;
+  return writeLearnings(store, file);
 }
 
 export const LOG_MAX_BYTES = 1024 * 1024;

@@ -43,7 +43,9 @@ import {
   ensureStateDirs,
   LOG_HARD_MAX_BYTES,
   LOG_MAX_BYTES,
+  readArchive,
   readLearnings,
+  repoFilePath,
   storePaths,
   writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
@@ -238,6 +240,72 @@ function entries(store: string, key: string) {
   ok(file.ok);
   return file.value.entries;
 }
+
+describe("agent-learnings add past the entry cap", () => {
+  const full40 = () => {
+    const list = Array.from({ length: 40 }, (_, i) => ({
+      ...commonEntry(`L-${(0x500 + i).toString(16).padStart(12, "0")}`),
+      title: `synthetic ${i}`,
+      repos: [REPO],
+      seen: 5,
+    }));
+    const oldest = { ...list[0]!, seen: 1, updated: "2026-01-01" };
+    list[0] = oldest;
+    return { list, oldest };
+  };
+  const seedRepo = (store: string, list: ReturnType<typeof full40>["list"]) =>
+    ok(
+      writeLearnings(store, {
+        format: 1,
+        key: REPO,
+        readOnly: false,
+        entries: list,
+      }).ok,
+    );
+  it("keeps 40 active entries and archives the evicted one", async () => {
+    const { deps, store } = setup();
+    const { list, oldest } = full40();
+    seedRepo(store, list);
+    const r = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+    strictEqual(r.exitCode, 0, r.stderr);
+    strictEqual(entries(store, REPO).length, 40);
+    ok(!entries(store, REPO).some((e) => e.id === oldest.id));
+    const archived = readArchive(store, REPO);
+    ok(archived.ok);
+    deepStrictEqual(archived.value.entries, [oldest]);
+  });
+  it("creates no archive when nothing is evicted", async () => {
+    const { deps, store } = setup();
+    const r = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+    strictEqual(r.exitCode, 0, r.stderr);
+    strictEqual(existsSync(join(store, "archive")), false);
+  });
+  it("exits 1 and leaves the active file and the commit log alone when archive escapes the store", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({ runGit: recordingGit(messages) });
+    const { list } = full40();
+    seedRepo(store, list);
+    const before = readFileSync(repoFilePath(store, REPO), "utf8");
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "al-outside-")));
+    roots.push(outside);
+    symlinkSync(outside, join(store, "archive"));
+    const r = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+    strictEqual(r.exitCode, 1);
+    ok(r.stderr.includes("archive"));
+    strictEqual(readFileSync(repoFilePath(store, REPO), "utf8"), before);
+    strictEqual(messages.length, 0);
+    strictEqual(readdirSync(outside).length, 0);
+  });
+});
 
 describe("agent-learnings show --on=session", () => {
   it("tells how many scene-only learnings were left out", async () => {

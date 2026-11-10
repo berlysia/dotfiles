@@ -22,6 +22,7 @@ import {
 import {
   initStore,
   defaultStoreDir,
+  readArchive,
   readLearnings,
   storePaths,
   writeLearnings,
@@ -256,6 +257,56 @@ describe("inbox", () => {
       const file = readLearnings(store, KEY);
       ok(file.ok && file.value.entries[0]?.body === "codex で知った");
       strictEqual(readdirSync(storePaths(store).inbox).length, 0);
+    }));
+  it("archives the entry evicted by an inbox add, in the same commit as the active file", () =>
+    withStore(async (store) => {
+      const full = Array.from({ length: 40 }, (_, i) => ({
+        id: `L-${(0x100 + i).toString(16).padStart(12, "0")}`,
+        title: `title ${i}`,
+        body: `body ${i}`,
+        seen: 5,
+        repos: [KEY],
+        updated: "2026-10-10",
+        extra: [] as Array<[string, string]>,
+      }));
+      const oldest = { ...full[0]!, seen: 1, updated: "2026-01-01" };
+      full[0] = oldest;
+      ok(
+        writeLearnings(store, {
+          format: 1,
+          key: KEY,
+          readOnly: false,
+          entries: full,
+        }).ok,
+      );
+      writeInboxRequest(
+        store,
+        { op: "add", repoKey: KEY, title: "t", body: "b", reader: "codex" },
+        new Date("2026-10-15T00:00:00Z"),
+      );
+      const r = await drainInbox(store, {
+        today: "2026-10-15",
+        runGit,
+        waitMs: 0,
+        extraRedact: [],
+      });
+      strictEqual(r.applied, 1);
+      const archived = readArchive(store, KEY);
+      ok(archived.ok);
+      deepStrictEqual(archived.value.entries, [oldest]);
+      const files = execFileSync("git", [
+        "-C",
+        store,
+        "show",
+        "--name-only",
+        "--format=",
+        "HEAD",
+      ])
+        .toString()
+        .split("\n")
+        .filter((l) => l !== "");
+      ok(files.some((f) => f.startsWith("archive/")));
+      ok(files.some((f) => f.startsWith("repos/")));
     }));
   it("moves invalid requests to rejected and never allows URLs", () =>
     withStore(async (store) => {

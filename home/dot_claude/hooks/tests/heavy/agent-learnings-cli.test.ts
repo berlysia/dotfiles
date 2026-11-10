@@ -28,6 +28,10 @@ import {
   enqueueJob,
 } from "../../lib/agent-learnings/core/queue.ts";
 
+import {
+  readArchive,
+  writeLearnings,
+} from "../../lib/agent-learnings/core/store.ts";
 import { store, withEnv } from "../support/agent-learnings-cli-fixture.ts";
 
 describe("runLearningsCli", () => {
@@ -391,6 +395,90 @@ describe("runLearningsCli", () => {
       ok(r.stdout.includes("rejected 1"), r.stdout);
     }));
 
+  describe("archive of evicted learnings", () => {
+    const REPO_KEY = "github.com/foo/bar";
+    const full40 = (base: number) => {
+      const entries = Array.from({ length: 40 }, (_, i) => ({
+        id: `L-${(base + i).toString(16).padStart(12, "0")}` as const,
+        title: `synthetic ${base + i}`,
+        body: `synthetic body ${i}`,
+        seen: 5,
+        repos: [REPO_KEY],
+        updated: "2026-10-10",
+        extra: [] as Array<[string, string]>,
+      }));
+      const oldest = { ...entries[0]!, seen: 1, updated: "2026-01-01" };
+      entries[0] = oldest;
+      return { entries, oldest };
+    };
+    const lastFiles = (deps: RunLearningsCliDeps): string[] =>
+      execFileSync("git", [
+        "-C",
+        store(deps),
+        "show",
+        "--name-only",
+        "--format=",
+        "HEAD",
+      ])
+        .toString()
+        .split("\n")
+        .filter((l) => l !== "");
+
+    it("add past the cap moves the evicted entry to archive in the same commit", () =>
+      withEnv(async (deps) => {
+        await runLearningsCli(["init"], deps);
+        const { entries, oldest } = full40(0x300);
+        ok(
+          writeLearnings(store(deps), {
+            format: 1,
+            key: REPO_KEY,
+            readOnly: false,
+            entries,
+          }).ok,
+        );
+        const r = await runLearningsCli(
+          ["add", "--title", "new one", "--body", "new body"],
+          deps,
+        );
+        strictEqual(r.exitCode, 0, r.stderr);
+        const archived = readArchive(store(deps), REPO_KEY);
+        ok(archived.ok);
+        deepStrictEqual(archived.value.entries, [oldest]);
+        const files = lastFiles(deps);
+        ok(files.some((f) => f.startsWith("archive/")));
+        ok(files.some((f) => f.startsWith("repos/")));
+      }));
+    it("a manual promote into a full common archives the evicted common entry in the same commit", () =>
+      withEnv(async (deps) => {
+        await runLearningsCli(["init"], deps);
+        const { entries, oldest } = full40(0x400);
+        ok(
+          writeLearnings(store(deps), {
+            format: 1,
+            key: "common",
+            readOnly: false,
+            entries,
+          }).ok,
+        );
+        const id = (
+          await runLearningsCli(
+            ["add", "--title", "cp flag", "--body", "update=none keeps files"],
+            deps,
+          )
+        ).stdout.trim();
+        const r = await runLearningsCli(["promote", id], {
+          ...deps,
+          confirm: async () => true,
+        });
+        strictEqual(r.exitCode, 0, r.stderr);
+        const archived = readArchive(store(deps), "common");
+        ok(archived.ok);
+        deepStrictEqual(archived.value.entries, [oldest]);
+        const files = lastFiles(deps);
+        ok(files.includes("archive/common.md"));
+        ok(files.includes("common.md"));
+      }));
+  });
   describe("promote", () => {
     const addOne = async (
       deps: RunLearningsCliDeps,

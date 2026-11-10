@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
+  readdirSync,
   readFileSync,
   statSync,
   symlinkSync,
@@ -32,6 +34,8 @@ import {
   readProcessed,
 } from "../../lib/agent-learnings/core/queue.ts";
 import {
+  archiveFilePath,
+  readArchive,
   readLearnings,
   repoFilePath,
   storePaths,
@@ -1395,6 +1399,79 @@ describe("runWorker promotion", () => {
       strictEqual(entriesOf(w).length, 40);
       strictEqual(entriesOf(w, OTHER).length, 1);
       strictEqual(entriesOf(w, COMMON_KEY).length, 0);
+    }));
+  const filesOfLastCommit = (w: World): string[] =>
+    execFileSync("git", [
+      "-C",
+      w.store,
+      "show",
+      "--name-only",
+      "--format=",
+      "HEAD",
+    ])
+      .toString()
+      .split("\n")
+      .filter((l) => l !== "");
+  const full40 = (base: number) => {
+    const full = Array.from({ length: 40 }, (_, i) => ({
+      ...entry(base + i),
+      seen: 5,
+    }));
+    const oldest = { ...entry(base), seen: 1, updated: "2026-01-01" };
+    full[0] = oldest;
+    return { full, oldest };
+  };
+  it("moves the entry evicted by an add to archive in the same commit", async () =>
+    withWorld(async (w) => {
+      const { full, oldest } = full40(0x100);
+      putFile(w, KEY, full);
+      const before = w.commits();
+      await run(w, () => fenced([addOp()]));
+      strictEqual(entriesOf(w).length, 40);
+      const archived = readArchive(w.store, KEY);
+      ok(archived.ok);
+      deepStrictEqual(archived.value.entries, [oldest]);
+      strictEqual(w.commits(), before + 1);
+      const files = filesOfLastCommit(w);
+      ok(
+        files.includes(
+          "archive/" + archiveFilePath(w.store, KEY).split("/").at(-1),
+        ),
+      );
+      ok(files.some((f) => f.startsWith("repos/")));
+    }));
+  it("moves the common entry evicted by an auto promotion to archive/common.md in the same commit", async () =>
+    withWorld(async (w) => {
+      const { full, oldest } = full40(0x200);
+      putFile(w, COMMON_KEY, full);
+      putFile(w, OTHER, [X]);
+      const before = w.commits();
+      await run(w, () => fenced([promoteOp()]));
+      strictEqual(entriesOf(w, COMMON_KEY).length, 40);
+      const archived = readArchive(w.store, COMMON_KEY);
+      ok(archived.ok);
+      deepStrictEqual(archived.value.entries, [oldest]);
+      strictEqual(w.commits(), before + 1);
+      const files = filesOfLastCommit(w);
+      ok(files.includes("archive/common.md"));
+      ok(files.includes("common.md"));
+    }));
+  it("writes no active file when the archive cannot be written", async () =>
+    withWorld(async (w) => {
+      const { full } = full40(0x100);
+      putFile(w, KEY, full);
+      const outside = join(w.root, "outside-archive");
+      mkdirSync(outside);
+      symlinkSync(outside, join(w.store, "archive"));
+      const before = w.commits();
+      const activeBefore = readFileSync(repoFilePath(w.store, KEY), "utf8");
+      await run(w, () => fenced([addOp()]));
+      strictEqual(
+        readFileSync(repoFilePath(w.store, KEY), "utf8"),
+        activeBefore,
+      );
+      strictEqual(w.commits(), before);
+      strictEqual(readdirSync(outside).length, 0);
     }));
   it("ignores other-repo files in a newer format or whose key does not match the file name", async () =>
     withWorld(async (w) => {

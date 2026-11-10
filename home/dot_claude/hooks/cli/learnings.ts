@@ -133,6 +133,7 @@ import {
   storePaths,
   writeFileSyncAtomic,
   writeLearnings,
+  writeLearningsWithArchive,
 } from "../lib/agent-learnings/core/store.ts";
 import { loadRedactList } from "../lib/redact-secrets.ts";
 import { getHomeDir } from "../lib/path-utils.ts";
@@ -1034,7 +1035,11 @@ async function runAdd(
         extraRedact,
       });
       if (!applied.ok) return fail(applied.reason);
-      const written = writeLearnings(store, applied.value.file);
+      const written = writeLearningsWithArchive(
+        store,
+        applied.value.file,
+        applied.value.evictedEntries,
+      );
       if (!written.ok) return fail(written.reason);
       const id = applied.value.addedIds[0] ?? "";
       const committed = commit(
@@ -1489,7 +1494,11 @@ async function runRemove(
           },
         );
         if (!removed.ok) return fail(removed.reason);
-        const written = writeLearnings(store, removed.value.file);
+        const written = writeLearningsWithArchive(
+          store,
+          removed.value.file,
+          removed.value.evictedEntries,
+        );
         if (!written.ok) return fail(written.reason);
         const committed = commit(
           commitMessage(
@@ -1912,7 +1921,11 @@ async function runPromote(
             : moved.reason,
         );
       // 書く順は common → 現在の repo。途中で落ちると重複が残る側に倒れる
-      const wroteCommon = writeLearnings(store, moved.value.common);
+      const wroteCommon = writeLearningsWithArchive(
+        store,
+        moved.value.common,
+        moved.value.evictedEntries,
+      );
       if (!wroteCommon.ok) return fail(wroteCommon.reason);
       const wroteRepo = writeLearnings(store, moved.value.repoFile);
       if (!wroteRepo.ok) return fail(wroteRepo.reason);
