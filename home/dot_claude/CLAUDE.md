@@ -47,6 +47,10 @@ Session 開始時、現在のプロジェクトルートに `.tmp/docs/CONTEXT.m
 
 canonical を Read 対象として直接読むことはしない (他プロジェクト team / OSS / client での非侵入性維持のため、Read 権限は `.tmp/docs/CONTEXT.md` 経由のみ)。
 
+## 過去のセッションの学び
+
+hook が `[agent-learnings]` で始まる学びを文脈に流し、その末尾に評価の案内が付いていたら、案内に従って評価を返す。場違いなら `agent-learnings feedback <id> mistimed --at=<pre|path|fail>`、役立てば `helpful` を返す。開始時に出た学びは評価の対象外である。
+
 ## 「新しい発見」の扱い
 
 あなたやサブエージェントが「新しい発見」をしたとき、その多くは次のいずれかであることを肝に銘じる。

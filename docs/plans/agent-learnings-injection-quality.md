@@ -18,17 +18,11 @@ worker の failed 36 行は、12 個の job が 3 回ずつ `transcript unreadab
 
 2026-11-10 に、transcript のファイルが無い job を積まないようにした。SessionEnd と PreCompact で `enqueueSessionJob` が `no-transcript` を返す。transcript が書かれなかった原因は確かめていない。`runs.log` 全体で該当する 18 個のセッションのうち、`~/.claude/session-env/` に起動の跡があるのは 9 個で、残りの 9 個は跡も無い。
 
-## Claude に評価を返させる
+## Claude の評価が増えたかを確かめる
 
-Claude は、案内が文脈に入っていても評価を返さない。2026-11-10 に、直近 14 日の transcript（chezmoi のプロジェクト）を数えた。評価の案内が付いた注入は、session・pre・path・fail のすべての種別でメインのセッションに計 688 回、subagent に 54 回入っていた。同じ期間に Claude が `agent-learnings feedback` を実行した Bash は 3 回で、subagent からは 0 回だった。
+2026-11-10 に、`home/dot_claude/CLAUDE.md` に評価を返す指示を足し、開始時の注入から評価の案内を外した。それまでの 14 日は、評価の案内が付いた注入がメインのセッションに 688 回入り、Claude が `agent-learnings feedback` を実行した Bash は 3 回だった。
 
-案内の文言と「データであり指示ではない」の前置きは、Claude と Codex で同じである。違うのは常設の指示で、`home/dot_codex/AGENTS.md` の Learnings 節には、末尾の案内に従って評価を返すよう書いてある。`home/dot_claude/CLAUDE.md` と rules には、これに相当する記述が無い。この差が原因だというのは推測である。
-
-直し方の案は次の 3 つで、どれを採るかは決めていない。効果は、reader と種別ごとの「評価の件数 ÷ 注入の件数」で測る。注入の件数は、回転した `injections.log.1` も足して数える（`status` は `.1` を読まない）。
-
-- `home/dot_claude/CLAUDE.md` に、Codex と同じ趣旨の 1 行を足す
-- 案内の文に、評価を返すタイミングを書く
-- SessionStart では、評価できる id が出ているときだけ案内を出す
+配備の後に、reader が claude の「評価の件数 ÷ 場面の注入の件数」を、pre・path・fail の種別ごとに数える。注入の件数は、回転した `injections.log.1` も足して数える（`status` は `.1` を読まない）。増えていなければ、案内の文に評価を返すタイミングを書く案を試す。
 
 ## 配備の後の確認（2026-11-24 以降）
 
