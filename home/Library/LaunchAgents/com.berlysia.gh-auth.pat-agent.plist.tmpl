@@ -1,0 +1,43 @@
+{{- if eq .chezmoi.os "darwin" -}}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.berlysia.gh-auth.pat-agent</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{{ .chezmoi.homeDir | html }}/.local/share/mise/shims/bun</string>
+        <string>{{ .chezmoi.homeDir | html }}/.local/share/gh-auth/lifetime.ts</string>
+        <string>pat</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>{{ .chezmoi.homeDir | html }}/.local/share/mise/shims:{{ .chezmoi.homeDir | html }}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>{{ .chezmoi.homeDir | html }}</string>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>Core</key>
+        <integer>0</integer>
+    </dict>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>Core</key>
+        <integer>0</integer>
+    </dict>
+    <key>ExitTimeOut</key>
+    <integer>30</integer>
+    <key>KeepAlive</key>
+    <true/>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>{{ .chezmoi.homeDir | html }}/Library/Logs/gh-auth-pat.log</string>
+    <key>StandardErrorPath</key>
+    <string>{{ .chezmoi.homeDir | html }}/Library/Logs/gh-auth-pat.log</string>
+</dict>
+</plist>
+{{- end -}}

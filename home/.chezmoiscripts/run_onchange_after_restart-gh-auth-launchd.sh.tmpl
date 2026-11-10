@@ -1,0 +1,38 @@
+{{ if eq .chezmoi.os "darwin" -}}
+#!/bin/bash
+# Re-bootstrap loaded jobs so changes to the supervisor or its plist close all agents.
+# gh-auth.toml: {{ include "dot_config/mise/conf.d/gh-auth.toml" | sha256sum }}
+# config.json: {{ include "dot_config/gh-auth/config.json" | sha256sum }}
+# ghtkn-agent.plist.tmpl: {{ include "Library/LaunchAgents/com.berlysia.gh-auth.ghtkn-agent.plist.tmpl" | sha256sum }}
+# org-agent.plist.tmpl: {{ include "Library/LaunchAgents/com.berlysia.gh-auth.org-agent.plist.tmpl" | sha256sum }}
+# pat-agent.plist.tmpl: {{ include "Library/LaunchAgents/com.berlysia.gh-auth.pat-agent.plist.tmpl" | sha256sum }}
+# lifetime.ts: {{ include "dot_local/share/gh-auth/lifetime.ts" | sha256sum }}
+# agent.ts: {{ include "dot_local/share/gh-auth/agent.ts" | sha256sum }}
+# agent-client.ts: {{ include "dot_local/share/gh-auth/lib/agent-client.ts" | sha256sum }}
+set -uo pipefail
+domain="gui/$(id -u)"
+mkdir -p "$HOME/Library/Logs"
+for kind in ghtkn org pat; do
+    label="com.berlysia.gh-auth.$kind-agent"
+    plist="$HOME/Library/LaunchAgents/$label.plist"
+    [ -f "$plist" ] || continue
+    if launchctl print "$domain/$label" >/dev/null 2>&1; then
+        if ! launchctl bootout "$domain/$label"; then
+            echo "[gh-auth] WARNING: could not bootout $label; run chezmoi apply again" >&2
+            continue
+        fi
+        # bootout returns before the job has exited (the supervisor may take
+        # its 10 s grace); bootstrapping a label that is still unloading fails.
+        # 35 s covers the plist's ExitTimeOut of 30 s.
+        waited=0
+        while launchctl print "$domain/$label" >/dev/null 2>&1 && [ "$waited" -lt 35 ]; do
+            sleep 1
+            waited=$((waited + 1))
+        done
+        if ! launchctl bootstrap "$domain" "$plist"; then
+            echo "[gh-auth] WARNING: could not bootstrap $label; run chezmoi apply again" >&2
+        fi
+    fi
+done
+exit 0
+{{ end -}}

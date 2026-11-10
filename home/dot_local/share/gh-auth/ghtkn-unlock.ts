@@ -19,9 +19,13 @@ import {
   PTY_STOP_EXIT,
   type AgentResetResult,
 } from "./lib/pty-unlock.ts";
-import { hostPlatform, scriptMissingHint } from "./lib/platform.ts";
+import {
+  hostPlatform,
+  restartAgent,
+  scriptMissingHint,
+} from "./lib/platform.ts";
 import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
-import { checkRuntimeCap } from "./lib/runtime-cap.ts";
+import { readRuntimeCap, runtimeCapHint } from "./lib/runtime-cap.ts";
 
 // Exit codes:
 //   0 unlocked (or already was)   2 config unreadable
@@ -60,22 +64,7 @@ export function restartAgentUnit(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = hostPlatform,
 ): AgentResetResult {
-  if (platform !== "linux")
-    return {
-      ok: false,
-      reason:
-        platform === "darwin"
-          ? "agent restart is not available on this OS yet (darwin)"
-          : `unsupported OS: ${platform}`,
-    };
-  const restart = spawnSync("systemctl", ["--user", "restart", UNIT], {
-    env,
-    stdio: "inherit",
-    timeout: 5_000,
-  });
-  return restart.status === 0
-    ? { ok: true }
-    : { ok: false, reason: `could not restart ${UNIT}` };
+  return restartAgent("ghtkn", { env, platform });
 }
 
 export async function waitForLockedAgent(
@@ -152,7 +141,7 @@ export async function main(
   // The agent locks again when its unit's RuntimeMaxSec ends; say when.
   async function unlocked(): Promise<never> {
     note(
-      `the ghtkn agent stays unlocked until it stops ${lifetimeNote(config.agentLifetimeMinutes, readStopTime(UNIT))}`,
+      `the ghtkn agent stays unlocked until it stops ${lifetimeNote(config.agentLifetimeMinutes, readStopTime("ghtkn", { platform }))}`,
     );
     const pat = await loadPat(
       {
@@ -172,6 +161,8 @@ export async function main(
         },
       },
       config,
+      undefined,
+      platform,
     );
     if (!pat.ok)
       note(`the pat agent was not loaded (${pat.reason}); ${pat.next}`);
@@ -193,16 +184,13 @@ export async function main(
   // 5. Restart, then read the cap the running unit really has.
   const restart = restartAgentUnit(process.env, platform);
   if (!restart.ok) fail(4, restart.reason);
-  const show = spawnSync(
-    "systemctl",
-    ["--user", "show", "-p", "RuntimeMaxUSec", "-p", "NeedDaemonReload", UNIT],
-    { encoding: "utf8" },
-  );
-  const cap = checkRuntimeCap(show.stdout ?? "", config.agentLifetimeMinutes);
+  const cap = readRuntimeCap("ghtkn", config.agentLifetimeMinutes, {
+    platform,
+  });
   if (!cap.ok) {
     fail(
       3,
-      `${cap.reason}; not unlocking. Recovery: remove drop-ins under ~/.config/systemd/user/${UNIT}.d/ and run 'systemctl --user revert ${UNIT}' then 'chezmoi apply'`,
+      `${cap.reason}; not unlocking${platform === "darwin" ? "" : `. Recovery: ${runtimeCapHint("ghtkn", { platform })}`}`,
     );
   }
 

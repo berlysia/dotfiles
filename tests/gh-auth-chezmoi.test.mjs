@@ -5,7 +5,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after, before, describe } from "node:test";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 
 const repoIgnore = path.join(import.meta.dirname, "../home/.chezmoiignore");
 
@@ -22,12 +23,16 @@ const TARGETS = [
   ".config/systemd/user/gh-pat-agent.service",
   ".config/systemd/user/gh-pat-agent.service.d/override.conf",
   ".local/share/gh-auth/agent.ts",
+  ".local/share/gh-auth/lifetime.ts",
   ".local/share/gh-auth/lib/config.ts",
   ".local/share/gh-auth/bin/gh",
   ".local/share/gh-auth/route.ts",
   ".local/bin/ghk",
   ".shell_common/gh_auth_unlock.sh",
   ".shell_common/keyring_health.sh",
+  ...["ghtkn", "org", "pat"].map(
+    (kind) => `Library/LaunchAgents/com.berlysia.gh-auth.${kind}-agent.plist`,
+  ),
 ];
 // The agent-vm allowlist keeps .shell_common/** and chezmoi lets an exclude
 // win over an ignore, so these reach the VM; they stay inert there because
@@ -39,6 +44,12 @@ const VM_SHELL_FILES = new Set([
 
 const hasChezmoi =
   spawnSync("chezmoi", ["--version"], { stdio: "ignore" }).status === 0;
+const processChecks = {
+  skip:
+    !hasChezmoi ||
+    (process.env.GH_AUTH_LAUNCHD_PROCESS_TESTS !== "1" &&
+      "test:heavy runs apply checks outside the unit time budget"),
+};
 
 function sourceName(target) {
   return target
@@ -101,14 +112,33 @@ test(
   { skip: !hasChezmoi },
   () => {
     const got = managed({ chezmoi: { os: "linux" } });
-    for (const target of TARGETS) assert.ok(got.has(target), target);
+    for (const target of TARGETS)
+      assert.equal(got.has(target), !target.startsWith("Library/"), target);
   },
 );
 
-test("a macOS host deploys none of them", { skip: !hasChezmoi }, () => {
-  const got = managed({ chezmoi: { os: "darwin" } });
-  for (const target of TARGETS) assert.ok(!got.has(target), target);
-});
+test(
+  "a macOS host deploys gh-auth and plists without systemd units",
+  { skip: !hasChezmoi },
+  () => {
+    const got = managed({ chezmoi: { os: "darwin" } });
+    for (const target of TARGETS)
+      assert.equal(
+        got.has(target),
+        !target.startsWith(".config/systemd/"),
+        target,
+      );
+  },
+);
+
+test(
+  "Windows deploys none of the gh-auth targets",
+  { skip: !hasChezmoi },
+  () => {
+    const got = managed({ chezmoi: { os: "windows" } });
+    for (const target of TARGETS) assert.equal(got.has(target), false, target);
+  },
+);
 
 test(
   "an agent-vm deploys only the two inert shell files",
@@ -138,7 +168,7 @@ test("home/.chezmoiremove lists the three deleted wrappers", () => {
 
 // Renders a template from a copy of the needed sources, with config.json's
 // lifetime replaced, so N's single home is what the units and the restart hash read.
-function render(template, minutes = 450) {
+function render(template, minutes = 450, platform = "linux", changedFile) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-render-")),
   );
@@ -152,10 +182,17 @@ function render(template, minutes = 450) {
       "dot_config/systemd/user/gh-pat-agent.service.tmpl",
       "dot_local/share/gh-auth/agent.ts",
       "dot_local/share/gh-auth/lib/agent-client.ts",
+      "dot_local/share/gh-auth/lifetime.ts",
+      ...["ghtkn", "org", "pat"].map(
+        (kind) =>
+          `Library/LaunchAgents/com.berlysia.gh-auth.${kind}-agent.plist.tmpl`,
+      ),
     ]) {
       fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true });
       fs.copyFileSync(path.join(homeSrc, rel), path.join(src, rel));
     }
+    if (changedFile)
+      fs.appendFileSync(path.join(src, changedFile), "\n# hash fixture\n");
     const config = JSON.parse(
       fs.readFileSync(
         path.join(homeSrc, "dot_config/gh-auth/config.json"),
@@ -179,7 +216,7 @@ function render(template, minutes = 450) {
         "--config",
         chezmoiConfig,
         "--override-data",
-        JSON.stringify({ chezmoi: { os: "linux" } }),
+        JSON.stringify({ chezmoi: { os: platform, homeDir: "/home/test" } }),
       ],
       {
         input: fs.readFileSync(path.join(src, template), "utf8"),
@@ -192,6 +229,356 @@ function render(template, minutes = 450) {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+test("deny covers the supervisor and every deployed launchd plist", () => {
+  const permissions = JSON.parse(
+    fs.readFileSync(
+      path.join(homeSrc, "dot_claude/.settings.permissions.json"),
+      "utf8",
+    ),
+  );
+  for (const file of [
+    "~/.local/share/gh-auth/lifetime.ts",
+    ...["ghtkn", "org", "pat"].map(
+      (kind) =>
+        `~/Library/LaunchAgents/com.berlysia.gh-auth.${kind}-agent.plist`,
+    ),
+  ])
+    assert.ok(permissions.deny.includes(`Edit(${file})`), file);
+});
+
+const darwinRestart =
+  ".chezmoiscripts/run_onchange_after_restart-gh-auth-launchd.sh.tmpl";
+for (const rel of [
+  "dot_config/mise/conf.d/gh-auth.toml",
+  "dot_local/share/gh-auth/lifetime.ts",
+  "dot_local/share/gh-auth/agent.ts",
+  "dot_local/share/gh-auth/lib/agent-client.ts",
+  ...["ghtkn", "org", "pat"].map(
+    (kind) =>
+      `Library/LaunchAgents/com.berlysia.gh-auth.${kind}-agent.plist.tmpl`,
+  ),
+]) {
+  test(`darwin restart hash tracks ${rel}`, { skip: !hasChezmoi }, () => {
+    assert.notEqual(
+      render(darwinRestart, 450, "darwin"),
+      render(darwinRestart, 450, "darwin", rel),
+    );
+  });
+}
+test(
+  "darwin restart hash tracks config and is stable",
+  { skip: !hasChezmoi },
+  () => {
+    const a = render(darwinRestart, 450, "darwin");
+    assert.equal(render(darwinRestart, 450, "darwin"), a);
+    assert.notEqual(render(darwinRestart, 2, "darwin"), a);
+  },
+);
+
+function isolatedApply(t, platform, agentVm = false, restart = false) {
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "gh-launchd-apply-")),
+  );
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const src = path.join(root, "src");
+  const dst = path.join(root, "home");
+  const bin = path.join(root, "bin");
+  fs.mkdirSync(bin);
+  fs.mkdirSync(dst);
+  for (const target of TARGETS) {
+    const source = sourceName(target);
+    const template = `${source}.tmpl`;
+    const actual = fs.existsSync(path.join(homeSrc, template))
+      ? template
+      : source;
+    const output = path.join(src, actual);
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    if (fs.existsSync(path.join(homeSrc, actual)))
+      fs.copyFileSync(path.join(homeSrc, actual), output);
+    else fs.writeFileSync(output, "fixture\n");
+  }
+  fs.copyFileSync(repoIgnore, path.join(src, ".chezmoiignore"));
+  for (const script of restart
+    ? ["run_onchange_after_restart-gh-auth-launchd.sh.tmpl"]
+    : []) {
+    fs.mkdirSync(path.join(src, ".chezmoiscripts"), { recursive: true });
+    fs.copyFileSync(
+      path.join(homeSrc, ".chezmoiscripts", script),
+      path.join(src, ".chezmoiscripts", script),
+    );
+  }
+  fs.mkdirSync(path.join(src, "dot_local/share/gh-auth/lib"), {
+    recursive: true,
+  });
+  fs.copyFileSync(
+    path.join(homeSrc, "dot_local/share/gh-auth/lib/agent-client.ts"),
+    path.join(src, "dot_local/share/gh-auth/lib/agent-client.ts"),
+  );
+  writeFakeBin(
+    path.join(bin, "launchctl"),
+    // Every job starts loaded; bootout unloads it and bootstrap loads it
+    // again, so the restart script's wait for the unload ends at once.
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$HOME/launchctl.log"
+case "$1" in
+print) [ -e "$HOME/unloaded-\${2##*/}" ] && exit 113; exit 0 ;;
+bootout) : > "$HOME/unloaded-\${2##*/}" ;;
+bootstrap) label=\${3##*/}; rm -f "$HOME/unloaded-\${label%.plist}" ;;
+esac
+exit 0
+`,
+  );
+  // Even an accidental Linux service call stays inside the fixture.
+  writeFakeBin(path.join(bin, "systemctl"), "#!/bin/sh\nexit 99\n");
+  const config = path.join(root, "chezmoi.json");
+  fs.writeFileSync(config, "{}");
+  const env = {
+    PATH: `${bin}:${process.env.PATH}`,
+    HOME: dst,
+    XDG_CONFIG_HOME: path.join(root, "config"),
+    XDG_STATE_HOME: path.join(root, "state"),
+    XDG_CACHE_HOME: path.join(root, "cache"),
+    XDG_DATA_HOME: path.join(root, "data"),
+  };
+  const apply = () => {
+    const result = spawnSync(
+      "chezmoi",
+      [
+        "apply",
+        "--source",
+        src,
+        "--destination",
+        dst,
+        "--config",
+        config,
+        "--override-data",
+        JSON.stringify({
+          chezmoi: { os: platform, homeDir: dst },
+          agent_vm: agentVm,
+        }),
+      ],
+      { env, encoding: "utf8", timeout: 1000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  };
+  return { src, dst, apply };
+}
+
+for (const [platform, agentVm] of [
+  ["darwin", false],
+  ["linux", false],
+  ["linux", true],
+  ["windows", false],
+]) {
+  describe(
+    `isolated apply: ${platform}, agent-vm=${agentVm}`,
+    processChecks,
+    () => {
+      let f;
+      const cleanups = [];
+      before(() => {
+        f = isolatedApply(
+          { after: (fn) => cleanups.push(fn) },
+          platform,
+          agentVm,
+        );
+      });
+      after(() => {
+        for (const cleanup of cleanups) cleanup();
+      });
+      test("deploys exactly the platform targets", () => {
+        f.apply();
+        for (const target of TARGETS) {
+          const expected = agentVm
+            ? VM_SHELL_FILES.has(target)
+            : platform === "windows"
+              ? false
+              : platform === "darwin"
+                ? !target.startsWith(".config/systemd/")
+                : !target.startsWith("Library/");
+          assert.equal(
+            fs.existsSync(path.join(f.dst, target)),
+            expected,
+            target,
+          );
+        }
+      });
+    },
+  );
+}
+
+describe("onchange apply", processChecks, () => {
+  let f;
+  let first;
+  const cleanups = [];
+  before(() => {
+    f = isolatedApply(
+      { after: (fn) => cleanups.push(fn) },
+      "darwin",
+      false,
+      true,
+    );
+  });
+  after(() => {
+    for (const cleanup of cleanups) cleanup();
+  });
+  const calls = () =>
+    fs
+      .readFileSync(path.join(f.dst, "launchctl.log"), "utf8")
+      .trim()
+      .split("\n")
+      .filter((line) => !line.startsWith("print "));
+  test("initial apply re-bootstraps all three loaded jobs", () => {
+    f.apply();
+    first = calls();
+    assert.equal(first.length, 6);
+    for (const [i, kind] of ["ghtkn", "org", "pat"].entries()) {
+      assert.match(
+        first[i * 2],
+        new RegExp(
+          `^bootout gui/\\d+/com\\.berlysia\\.gh-auth\\.${kind}-agent$`,
+        ),
+      );
+      assert.match(
+        first[i * 2 + 1],
+        new RegExp(
+          `^bootstrap gui/\\d+ .*com\\.berlysia\\.gh-auth\\.${kind}-agent\\.plist$`,
+        ),
+      );
+    }
+  });
+  test("unchanged hashes do not re-bootstrap", () => {
+    f.apply();
+    assert.deepEqual(calls(), first);
+  });
+  test("changed config re-bootstraps all three again", () => {
+    const config = path.join(f.src, "dot_config/gh-auth/config.json");
+    const value = JSON.parse(fs.readFileSync(config, "utf8"));
+    value.agentLifetimeMinutes = 2;
+    fs.writeFileSync(config, JSON.stringify(value));
+    f.apply();
+    assert.deepEqual(calls(), [...first, ...first]);
+  });
+});
+
+test("darwin reload only bootstraps missing jobs", processChecks, (t) => {
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "gh-launchd-reload-")),
+  );
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bin = path.join(root, "bin");
+  fs.mkdirSync(bin);
+  fs.mkdirSync(path.join(root, "Library/LaunchAgents"), { recursive: true });
+  for (const kind of ["ghtkn", "org", "pat"])
+    fs.writeFileSync(
+      path.join(
+        root,
+        `Library/LaunchAgents/com.berlysia.gh-auth.${kind}-agent.plist`,
+      ),
+      "fixture",
+    );
+  fs.writeFileSync(
+    path.join(bin, "launchctl"),
+    `#!/bin/sh
+echo "$*" >> "$HOME/log"
+if [ "$1" = print ]; then
+  case "$2" in */com.berlysia.gh-auth.org-agent) exit 1 ;; *) exit 0 ;; esac
+fi
+[ "$1" = bootstrap ]
+`,
+    { mode: 0o755 },
+  );
+  const script = render(
+    ".chezmoiscripts/run_after_reload-gh-auth-launchd.sh.tmpl",
+    450,
+    "darwin",
+  );
+  const result = spawnSync("bash", ["-c", script], {
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`,
+      HOME: root,
+      XDG_CONFIG_HOME: root,
+      XDG_STATE_HOME: root,
+      XDG_DATA_HOME: root,
+      XDG_CACHE_HOME: root,
+    },
+    encoding: "utf8",
+    timeout: 1000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const calls = fs
+    .readFileSync(path.join(root, "log"), "utf8")
+    .trim()
+    .split("\n");
+  assert.equal(calls.filter((line) => line.startsWith("bootstrap ")).length, 1);
+  assert.match(
+    calls.find((line) => line.startsWith("bootstrap ")),
+    /com\.berlysia\.gh-auth\.org-agent\.plist$/,
+  );
+  assert.equal(
+    calls.some((line) => line.startsWith("bootout ")),
+    false,
+  );
+});
+
+for (const kind of ["ghtkn", "org", "pat"]) {
+  test(
+    `darwin ${kind} plist enforces core limits and launches only the supervisor`,
+    { skip: !hasChezmoi },
+    () => {
+      const template = `Library/LaunchAgents/com.berlysia.gh-auth.${kind}-agent.plist.tmpl`;
+      const xml = render(template, 450, "darwin");
+      const parsed = spawnSync(
+        "python3",
+        [
+          "-c",
+          "import json,plistlib,sys; print(json.dumps(plistlib.loads(sys.stdin.buffer.read())))",
+        ],
+        { input: xml, encoding: "utf8", timeout: 1000 },
+      );
+      assert.equal(parsed.status, 0, parsed.stderr);
+      const plist = JSON.parse(parsed.stdout);
+      assert.equal(plist.Label, `com.berlysia.gh-auth.${kind}-agent`);
+      assert.deepEqual(plist.ProgramArguments, [
+        "/home/test/.local/share/mise/shims/bun",
+        "/home/test/.local/share/gh-auth/lifetime.ts",
+        kind,
+      ]);
+      assert.deepEqual(plist.HardResourceLimits, { Core: 0 });
+      assert.deepEqual(plist.SoftResourceLimits, { Core: 0 });
+      assert.equal(plist.KeepAlive, true);
+      assert.equal(plist.RunAtLoad, true);
+      assert.equal("AbandonProcessGroup" in plist, false);
+      // launchd's default wait on bootout is shorter than the supervisor's
+      // 10 s grace, so without this a child that ignores SIGTERM outlives the
+      // job (seen on macOS 26.6.2, 2026-11-10).
+      assert.equal(plist.ExitTimeOut, 30);
+      assert.deepEqual(Object.keys(plist.EnvironmentVariables).sort(), [
+        "HOME",
+        "PATH",
+      ]);
+      assert.equal(plist.EnvironmentVariables.HOME, "/home/test");
+      assert.equal(
+        plist.StandardOutPath,
+        `/home/test/Library/Logs/gh-auth-${kind}.log`,
+      );
+      assert.equal(plist.StandardErrorPath, plist.StandardOutPath);
+      if (
+        spawnSync("plutil", ["-help"], { stdio: "ignore", timeout: 1000 })
+          .status === 0
+      ) {
+        const lint = spawnSync("plutil", ["-lint", "-"], {
+          input: xml,
+          encoding: "utf8",
+          timeout: 1000,
+        });
+        assert.equal(lint.status, 0, lint.stderr + lint.stdout);
+      }
+      assert.equal(render(template, 450, "linux"), "");
+    },
+  );
 }
 
 test("the org unit takes N from config.json", { skip: !hasChezmoi }, () => {

@@ -2,7 +2,7 @@
 // against a fake `op`, a fake `systemctl` that starts the real agent.ts, and
 // a local fake GitHub. The access token's remaining life is set per test so
 // the 460-minute refresh line (agentLifetimeMinutes 450 + 10) is exercised.
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -16,6 +16,7 @@ import {
 } from "../home/dot_local/share/gh-auth/lib/agent-client.ts";
 import { GH_OAUTH_CLIENT_SECRET } from "../home/dot_local/share/gh-auth/lib/oauth.ts";
 import { writeMarker } from "../home/dot_local/share/gh-auth/lib/pending-marker.ts";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 
 const repo = path.join(import.meta.dirname, "..");
 const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
@@ -196,6 +197,8 @@ async function startGithub(
 }
 
 type SetupOptions = {
+  servicePlatform?: "linux" | "darwin";
+  launchdFailure?: string;
   accessMs?: number;
   patMs?: number;
   cap?: string;
@@ -253,6 +256,47 @@ async function setup(t: After, o: SetupOptions = {}) {
   fs.writeFileSync(path.join(bin, "systemctl"), FAKE_SYSTEMCTL, {
     mode: 0o755,
   });
+  fs.writeFileSync(
+    path.join(root, "org-entry.ts"),
+    `import { main } from ${JSON.stringify(path.join(shareSrc, "unlock-org.ts"))}; await main(${JSON.stringify(o.servicePlatform ?? "linux")});\n`,
+  );
+  fs.writeFileSync(
+    path.join(bin, "bun"),
+    `#!/bin/bash
+for arg in "$@"; do
+  if [[ "$arg" == */unlock-org.ts ]]; then
+    exec "${bunPath}" --config=/dev/null --no-env-file --no-install run "${root}/org-entry.ts"
+  fi
+done
+exec "${bunPath}" "$@"
+`,
+    { mode: 0o755 },
+  );
+  const failure = o.launchdFailure ?? "none";
+  fs.writeFileSync(
+    path.join(bin, "launchctl"),
+    `#!/bin/sh
+echo "$*" >> "$FAKE_STATE/launchctl.log"
+if [ "$1" = kickstart ]; then
+  ${failure === "restart" ? "exit 1" : failure === "none" ? "exec systemctl --user restart gh-org-agent.service" : "exit 0"}
+fi
+[ "$1" = print ] || exit 64
+${failure === "print" ? "exit 1" : ""}
+echo 'job = {'
+echo " program = ${failure === "bun" ? "/wrong/bun" : "$HOME/.local/share/mise/shims/bun"}"
+${
+  failure === "missing"
+    ? ""
+    : `echo ' arguments = {'
+echo "$HOME/.local/share/mise/shims/bun"
+echo "${failure === "supervisor" ? "/wrong/lifetime.ts" : "$HOME/.local/share/gh-auth/lifetime.ts"}"
+${failure === "short" ? "" : `echo '${failure === "kind" ? "pat" : "org"}'`}
+echo ' }'`
+}
+${failure === "truncated" ? "" : "echo '}'"}
+`,
+    { mode: 0o755 },
+  );
   fs.writeFileSync(
     path.join(state, "active-enter"),
     String(Date.parse("2026-11-06T13:30:30.000Z") / 1000),
@@ -315,6 +359,70 @@ async function setup(t: After, o: SetupOptions = {}) {
   return { root, state, env, marker, sock, gh, items };
 }
 type Ctx = Awaited<ReturnType<typeof setup>>;
+
+for (const failure of [
+  "none",
+  "restart",
+  "print",
+  "kind",
+  "bun",
+  "supervisor",
+  "short",
+  "missing",
+  "truncated",
+]) {
+  describe(
+    `darwin org ${failure}: verifies the loaded job`,
+    { skip: !hasTools },
+    () => {
+      let ctx: Ctx;
+      const cleanups: (() => void)[] = [];
+      before(async () => {
+        ctx = await setup(
+          { after: (fn) => cleanups.push(fn) },
+          {
+            servicePlatform: "darwin",
+            launchdFailure: failure,
+          },
+        );
+        writeFakeBin(
+          path.join(ctx.root, "bin/op"),
+          `#!/bin/sh
+case "$1" in
+  --version|whoami) exit 0 ;;
+  item) [ "$2" = get ] && cat "$FAKE_STATE/items/$3.json" ;;
+  *) exit 64 ;;
+esac
+`,
+        );
+      });
+      after(() => {
+        for (const cleanup of cleanups.reverse()) cleanup();
+      });
+      it("hands over tokens only after a successful cap check", async () => {
+        const result = await unlock(ctx);
+        assert.equal(
+          result.status,
+          failure === "none" ? 0 : failure === "restart" ? 13 : 3,
+          result.out,
+        );
+        assert.equal(
+          fs.existsSync(path.join(ctx.state, "agent.pid")),
+          failure === "none",
+        );
+        if (failure === "none") {
+          const held = await getToken("org", ctx.sock);
+          assert.equal(held.kind === "token" && held.token, ACCESS_OLD);
+        } else if (failure !== "restart")
+          assert.match(result.out, /launchctl print/);
+        assert.match(
+          fs.readFileSync(path.join(ctx.state, "launchctl.log"), "utf8"),
+          /kickstart -k gui\/\d+\/com\.berlysia\.gh-auth\.org-agent/,
+        );
+      });
+    },
+  );
+}
 
 type Result = { status: number | null; out: string };
 

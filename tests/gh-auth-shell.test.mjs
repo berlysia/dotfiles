@@ -212,6 +212,30 @@ function source(ctx, { ghtkn = "unlocked", extraEnv = {} } = {}) {
 
 const opts = { skip: !hasScript };
 
+test(
+  "Darwin stopped agents show launchctl kickstart hints for all three labels",
+  opts,
+  async () => {
+    const ctx = setup({ pat: "stopped" });
+    fs.writeFileSync(
+      path.join(ctx.env.PATH.split(":")[0], "uname"),
+      "#!/bin/sh\necho Darwin\n",
+    );
+    const r = await source(ctx, { ghtkn: "stopped" });
+    assert.equal(r.status, 0);
+    for (const kind of ["ghtkn", "org", "pat"]) {
+      assert.match(
+        r.stderr,
+        new RegExp(
+          `launchctl kickstart -k gui/${process.getuid()}/com\\.berlysia\\.gh-auth\\.${kind}-agent`,
+        ),
+      );
+    }
+    assert.doesNotMatch(r.stderr, /systemctl/);
+    assert.deepEqual(ctx.calls(), []);
+  },
+);
+
 test("promptOnShellStart false reports nothing", opts, async () => {
   const ctx = setup({ prompt: false });
   const r = await source(ctx, { ghtkn: "locked" });
@@ -373,7 +397,7 @@ test("Darwin stopped agents give an OS-specific hint", opts, async () => {
   assert.equal(result.status, 0);
   assert.match(
     result.stderr,
-    /mine=stopped \(agent service control is not available on this OS yet\)/,
+    /mine=stopped \(launchctl kickstart -k gui\/\d+\/com\.berlysia\.gh-auth\.ghtkn-agent\)/,
   );
   assert.doesNotMatch(result.stderr, /systemctl/);
   assert.deepEqual(ctx.calls(), []);

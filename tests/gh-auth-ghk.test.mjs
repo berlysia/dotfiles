@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
+import fs from "node:fs";
+import path from "node:path";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import {
   opts,
   setup,
@@ -8,6 +11,55 @@ import {
   entries,
   lastLine,
 } from "./gh-auth-ghk-fixture.mjs";
+
+for (const state of ["running", "waiting", "absent"]) {
+  for (const target of ["org", "mine"]) {
+    describe(
+      `Darwin lock ${target} uses launchctl and treats ${state} jobs correctly`,
+      opts,
+      () => {
+        let ctx;
+        const cleanups = [];
+        before(() => {
+          ctx = setup({ after: (fn) => cleanups.push(fn) });
+          const bin = path.join(ctx.root, "bin");
+          writeFakeBin(path.join(bin, "uname"), "#!/bin/sh\necho Darwin\n");
+          writeFakeBin(
+            path.join(bin, "launchctl"),
+            `#!/bin/sh
+echo "launchctl $*" >> "$FAKE_STATE/log"
+if [ "$1" = print ]; then
+  echo 'state = ${state}'
+  exit ${state === "absent" ? 1 : 0}
+fi
+[ "$1" = kickstart ] && [ "$2" = -k ]
+`,
+          );
+        });
+        after(() => {
+          for (const cleanup of cleanups.reverse()) cleanup();
+        });
+        test("checks state and restarts only a running job", async () => {
+          const result = await runGhk(ctx, ["lock", target], { tty: false });
+          assert.equal(result.status, 0, result.out);
+          const kickstarts = ctx
+            .log()
+            .filter((line) => line.startsWith("launchctl kickstart"));
+          assert.equal(kickstarts.length, state === "running" ? 1 : 0);
+          if (state === "running") {
+            assert.match(
+              kickstarts[0],
+              new RegExp(
+                `kickstart -k gui/\\d+/com\\.berlysia\\.gh-auth\\.${target === "org" ? "org" : "pat"}-agent$`,
+              ),
+            );
+          } else if (target === "mine")
+            assert.match(result.out, /pat already closed/);
+        });
+      },
+    );
+  }
+}
 describe(
   "ghk unlock",
   { concurrency: process.platform === "darwin" ? 1 : true },

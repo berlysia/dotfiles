@@ -1,4 +1,13 @@
-import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  hostPlatform,
+  runCommand,
+  runtimeDir,
+  serviceCommand,
+  type AgentKind,
+  type ServiceOptions,
+} from "./platform.ts";
 import { parseTimespanUsec } from "./runtime-cap.ts";
 
 // Times shown to the user, in the system time zone (TZ, else /etc/localtime,
@@ -56,22 +65,33 @@ export function parseStopTime(showOutput: string): Date | null {
   return new Date(Number(started[1]) * 1000 + Math.floor(cap / 1000));
 }
 
-export function readStopTime(unit: string): Date | null {
-  const show = spawnSync(
-    "systemctl",
-    [
-      "--user",
-      "show",
-      "--timestamp=unix",
-      "-p",
-      "ActiveEnterTimestamp",
-      "-p",
-      "RuntimeMaxUSec",
-      unit,
-    ],
-    { encoding: "utf8", timeout: 2_000 },
-  );
-  return show.status === 0 ? parseStopTime(show.stdout ?? "") : null;
+export function readStopTime(
+  kind: AgentKind,
+  options: ServiceOptions = {},
+): Date | null {
+  try {
+    const platform = options.platform ?? hostPlatform;
+    const env = options.env ?? process.env;
+    if (platform === "darwin") {
+      const text = readFileSync(
+        path.join(runtimeDir(env, platform), `${kind}.stop-at`),
+        "utf8",
+      ).trim();
+      if (!/^\d+$/.test(text)) return null;
+      const date = new Date(Number(text) * 1000);
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+    const command = serviceCommand(kind, "stop-time", options);
+    const show = (options.run ?? runCommand)(
+      command.file,
+      command.args,
+      2_000,
+      env,
+    );
+    return show.status === 0 ? parseStopTime(show.stdout) : null;
+  } catch {
+    return null;
+  }
 }
 
 // "(450 min, until 2026-11-06 22:30 JST)", or "(450 min)" without a time.

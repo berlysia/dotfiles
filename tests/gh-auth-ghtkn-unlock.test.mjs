@@ -27,6 +27,14 @@ printf '%s\\n' "$*" >> "$HOME/log"
         { mode: 0o755 },
       );
       fs.writeFileSync(
+        path.join(root, "launchctl"),
+        `#!/bin/sh
+printf '%s\\n' "$*" >> "$HOME/log"
+[ ! -f "$HOME/restart-fails" ]
+`,
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(
         path.join(root, "ghtkn"),
         `#!/bin/sh
 printf '%s\\n' "$*" >> "$HOME/log"
@@ -59,17 +67,78 @@ fi
         ok: false,
         reason: "ghtkn-agent.service did not answer locked after the restart",
       });
-      const before = fs.readFileSync(path.join(root, "log"), "utf8");
-      assert.deepEqual(await resetGhtknAgent(env, "darwin"), {
-        ok: false,
-        reason: "agent restart is not available on this OS yet (darwin)",
-      });
-      assert.equal(fs.readFileSync(path.join(root, "log"), "utf8"), before);
+      assert.equal(restartAgentUnit(env, "darwin").ok, false);
+      fs.rmSync(path.join(root, "restart-fails"));
+      fs.rmSync(path.join(root, "unlocked"));
+      assert.deepEqual(await resetGhtknAgent(env, "darwin"), { ok: true });
+      assert.match(
+        fs.readFileSync(path.join(root, "log"), "utf8"),
+        /kickstart -k gui\/\d+\/com\.berlysia\.gh-auth\.ghtkn-agent\ninfo\n$/,
+      );
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });
+
+for (const failure of [
+  "none",
+  "restart",
+  "print",
+  "kind",
+  "bun",
+  "supervisor",
+  "short",
+  "missing",
+  "truncated",
+]) {
+  test(`darwin ghtkn ${failure}: checks the job before unlocking`, opts, () => {
+    const ctx = setup();
+    const bin = path.join(ctx.root, "bin");
+    const shim = path.join(bin, "bun");
+    fs.writeFileSync(
+      shim,
+      fs.readFileSync(shim, "utf8").replace("main('linux')", "main('darwin')"),
+    );
+    fs.writeFileSync(
+      path.join(bin, "launchctl"),
+      `#!/bin/sh
+if [ "$1" = kickstart ]; then
+  echo "kickstart $3" >> "$FAKE_STATE/log"
+  exit ${failure === "restart" ? 1 : 0}
+fi
+[ "$1" = print ] || exit 64
+${failure === "print" ? "exit 1" : ""}
+echo 'job = {'
+echo " program = ${failure === "bun" ? "/wrong/bun" : "$HOME/.local/share/mise/shims/bun"}"
+${
+  failure === "missing"
+    ? ""
+    : `echo ' arguments = {'
+echo "$HOME/.local/share/mise/shims/bun"
+echo "${failure === "supervisor" ? "/wrong/lifetime.ts" : "$HOME/.local/share/gh-auth/lifetime.ts"}"
+${failure === "short" ? "" : `echo '${failure === "kind" ? "org" : "ghtkn"}'`}
+echo ' }'`
+}
+${failure === "truncated" ? "" : "echo '}'"}
+`,
+      { mode: 0o755 },
+    );
+    const result = run(ctx);
+    assert.equal(
+      result.status,
+      failure === "none" ? 0 : failure === "restart" ? 4 : 3,
+      result.out,
+    );
+    assert.equal(
+      ctx.log().some((line) => line.startsWith("unlock")),
+      failure === "none",
+      result.out,
+    );
+    if (failure !== "none" && failure !== "restart")
+      assert.match(result.out, /launchctl print/);
+  });
+}
 
 // FAKE_UNLOCK_MODE (the pseudo-terminal flow): accept / reject read one line
 // from the terminal after the prompt; accept-hang unlocks and then never exits;

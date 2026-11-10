@@ -2,6 +2,16 @@
 // config.json. A drop-in or `systemctl --user set-property RuntimeMaxSec=`
 // can lift it; reading it after the restart and right before unlocking
 // catches both.
+import {
+  agentTarget,
+  agentUnit,
+  hostPlatform,
+  runCommand,
+  serviceCommand,
+  type AgentKind,
+  type ServiceOptions,
+} from "./platform.ts";
+import path from "node:path";
 
 const UNIT_USEC = {
   us: 1,
@@ -33,6 +43,117 @@ export function parseTimespanUsec(text: string): number | "infinity" | null {
 }
 
 export type RuntimeCapResult = { ok: true } | { ok: false; reason: string };
+
+export function checkLaunchdCap(
+  text: string,
+  kind: AgentKind,
+  env: NodeJS.ProcessEnv = process.env,
+): RuntimeCapResult {
+  if (!env.HOME) return { ok: false, reason: "HOME is not set" };
+  const bun = path.join(env.HOME, ".local/share/mise/shims/bun");
+  const expected = [
+    bun,
+    path.join(env.HOME, ".local/share/gh-auth/lifetime.ts"),
+    kind,
+  ];
+  const lines = text
+    .trim()
+    .split("\n")
+    .map((line) => line.trim());
+  let depth = 0;
+  let program: string | undefined;
+  let args: string[] | undefined;
+  let inArgs = false;
+  let closed = false;
+  for (const line of lines) {
+    if (closed && line !== "")
+      return { ok: false, reason: "unexpected text after launchctl job" };
+    if (line.endsWith(" = {")) {
+      if (depth === 1 && line === "arguments = {") {
+        if (args)
+          return {
+            ok: false,
+            reason: "duplicate arguments in launchctl print",
+          };
+        args = [];
+        inArgs = true;
+      } else if (inArgs)
+        return { ok: false, reason: "nested launchctl arguments" };
+      depth++;
+    } else if (line === "}") {
+      if (depth === 2 && inArgs) inArgs = false;
+      depth--;
+      if (depth === 0) closed = true;
+      if (depth < 0) return { ok: false, reason: "unbalanced launchctl print" };
+    } else if (inArgs) args?.push(line);
+    else if (depth === 1 && line.startsWith("program = ")) {
+      if (program !== undefined)
+        return { ok: false, reason: "duplicate program in launchctl print" };
+      program = line.slice("program = ".length);
+    }
+  }
+  if (depth !== 0 || !closed || !args || !program)
+    return {
+      ok: false,
+      reason: "incomplete launchctl print: expected program and arguments",
+    };
+  if (
+    program !== bun ||
+    args.length !== expected.length ||
+    args.some((arg, i) => arg !== expected[i])
+  )
+    return {
+      ok: false,
+      reason: "loaded program or arguments do not match the gh-auth supervisor",
+    };
+  return { ok: true };
+}
+
+export function runtimeCapHint(
+  kind: AgentKind,
+  options: ServiceOptions = {},
+): string {
+  if ((options.platform ?? hostPlatform) === "darwin")
+    return `inspect 'launchctl print ${agentTarget(kind, options.uid)}' and reload the expected plist with chezmoi apply`;
+  const unit = agentUnit(kind);
+  return `remove drop-ins under ~/.config/systemd/user/${unit}.d/ and run 'systemctl --user revert ${unit}' then 'chezmoi apply'`;
+}
+
+export function readRuntimeCap(
+  kind: AgentKind,
+  minutes: number,
+  options: ServiceOptions = {},
+  timeoutMs = 5_000,
+): RuntimeCapResult {
+  const darwin = (options.platform ?? hostPlatform) === "darwin";
+  let result: RuntimeCapResult;
+  try {
+    const command = serviceCommand(kind, "cap", options);
+    const show = (options.run ?? runCommand)(
+      command.file,
+      command.args,
+      timeoutMs,
+      options.env ?? process.env,
+    );
+    result =
+      show.status !== 0 || show.timedOut
+        ? {
+            ok: false,
+            reason: `could not ${darwin ? "print" : "show"} ${agentUnit(kind)}${show.timedOut ? " (timed out)" : ""}`,
+          }
+        : darwin
+          ? checkLaunchdCap(show.stdout, kind, options.env)
+          : checkRuntimeCap(show.stdout, minutes);
+  } catch (error) {
+    result = { ok: false, reason: (error as Error).message };
+  }
+  return !result.ok && darwin
+    ? {
+        ok: false,
+        reason: `${result.reason}; ${runtimeCapHint(kind, options)}`,
+      }
+    : result;
+}
 
 export function checkRuntimeCap(
   showOutput: string,

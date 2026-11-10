@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { getToken, loadToken } from "./lib/agent-client.ts";
 import { CMD } from "./lib/commands.ts";
 import { readConfig } from "./lib/config.ts";
@@ -19,7 +18,8 @@ import {
   writeMarker,
 } from "./lib/pending-marker.ts";
 import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
-import { checkRuntimeCap } from "./lib/runtime-cap.ts";
+import { readRuntimeCap, runtimeCapHint } from "./lib/runtime-cap.ts";
+import { hostPlatform, restartAgent } from "./lib/platform.ts";
 
 // Exit codes:
 //   0 the org agent holds the tokens (or already did)
@@ -31,7 +31,6 @@ import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 //   11 the new pair could not be stored (marker left)
 //   12 GitHub could not be reached for the refresh
 //   13 the org agent could not be restarted or did not take the tokens
-const UNIT = "gh-org-agent.service";
 const RETRY_LOGIN = CMD.loginOrg;
 const MINUTE = 60_000;
 
@@ -46,128 +45,130 @@ function opGuidance(command: string): string {
     : `approve the 1Password prompt on Windows (op.exe) and run ${CMD.unlockOrg} again`;
 }
 
-if (!isHuman())
-  fail(5, "refusing: only a human at a terminal unlocks the org token");
-if (!coreLimitIsZero())
-  fail(8, `core dumps are not disabled; run it through ${CMD.unlockOrg}`);
+export async function main(
+  platform: NodeJS.Platform = hostPlatform,
+): Promise<void> {
+  if (!isHuman())
+    fail(5, "refusing: only a human at a terminal unlocks the org token");
+  if (!coreLimitIsZero())
+    fail(8, `core dumps are not disabled; run it through ${CMD.unlockOrg}`);
 
-const config = readConfig();
-if (!config.ok) fail(2, config.reason);
-const { agentLifetimeMinutes } = config.config;
-const { vault, orgOauthItem } = config.config.onePassword;
-if (vault === "" || orgOauthItem === "") {
-  fail(
-    2,
-    "set onePassword.vault and orgOauthItem in ~/.config/gh-auth/config.json",
-  );
-}
-
-const pending = readMarker();
-const current = await getToken("org");
-if (current.kind === "token") {
-  if (pending) process.stderr.write(`${markerLine(pending)}\n`);
-  process.exit(0);
-}
-if (pending) fail(6, markerLine(pending));
-
-const opChoice = resolveOpCommand(process.env, opExeRuns);
-if (!opChoice.ok) fail(10, opChoice.reason);
-process.stderr.write(`${opNotice(opChoice.value)}\n`);
-const op = new OnePassword(opChoice.value);
-const signedIn = op.ensureSignedIn();
-if (!signedIn.ok) fail(10, `${signedIn.reason}; ${opGuidance(op.command)}`);
-const stored = op.readOAuth(vault, orgOauthItem);
-if (!stored.ok) fail(10, `${stored.reason}; ${opGuidance(op.command)}`);
-
-let tokens = stored.value;
-const remaining = (iso: string) => Date.parse(iso) - Date.now();
-
-if (remaining(tokens.accessExpiresAt) < (agentLifetimeMinutes + 10) * MINUTE) {
-  // The marker comes first: if this process dies anywhere after the refresh
-  // request, the next run sees it and does not spend the refresh token again.
-  try {
-    writeMarker(`${CMD.unlockOrg} refreshed the org token`, RETRY_LOGIN);
-  } catch (error) {
+  const config = readConfig();
+  if (!config.ok) fail(2, config.reason);
+  const { agentLifetimeMinutes } = config.config;
+  const { vault, orgOauthItem } = config.config.onePassword;
+  if (vault === "" || orgOauthItem === "") {
     fail(
-      11,
-      `cannot write the refresh-pending marker (${(error as NodeJS.ErrnoException).code ?? "error"}); not refreshing`,
+      2,
+      "set onePassword.vault and orgOauthItem in ~/.config/gh-auth/config.json",
     );
   }
-  const refreshed = await refreshTokens(tokens.refreshToken);
-  if (!refreshed.ok) {
-    if (refreshed.error === "not_sent") {
-      clearMarker();
+
+  const pending = readMarker();
+  const current = await getToken("org");
+  if (current.kind === "token") {
+    if (pending) process.stderr.write(`${markerLine(pending)}\n`);
+    process.exit(0);
+  }
+  if (pending) fail(6, markerLine(pending));
+
+  const opChoice = resolveOpCommand(process.env, opExeRuns);
+  if (!opChoice.ok) fail(10, opChoice.reason);
+  process.stderr.write(`${opNotice(opChoice.value)}\n`);
+  const op = new OnePassword(opChoice.value);
+  const signedIn = op.ensureSignedIn();
+  if (!signedIn.ok) fail(10, `${signedIn.reason}; ${opGuidance(op.command)}`);
+  const stored = op.readOAuth(vault, orgOauthItem);
+  if (!stored.ok) fail(10, `${stored.reason}; ${opGuidance(op.command)}`);
+
+  let tokens = stored.value;
+  const remaining = (iso: string) => Date.parse(iso) - Date.now();
+
+  if (
+    remaining(tokens.accessExpiresAt) <
+    (agentLifetimeMinutes + 10) * MINUTE
+  ) {
+    // The marker comes first: if this process dies anywhere after the refresh
+    // request, the next run sees it and does not spend the refresh token again.
+    try {
+      writeMarker(`${CMD.unlockOrg} refreshed the org token`, RETRY_LOGIN);
+    } catch (error) {
+      fail(
+        11,
+        `cannot write the refresh-pending marker (${(error as NodeJS.ErrnoException).code ?? "error"}); not refreshing`,
+      );
+    }
+    const refreshed = await refreshTokens(tokens.refreshToken);
+    if (!refreshed.ok) {
+      if (refreshed.error === "not_sent") {
+        clearMarker();
+        fail(
+          12,
+          `GitHub could not be reached; nothing changed, run ${CMD.unlockOrg} again later`,
+        );
+      }
+      // A definite rejection: the refresh token was not rotated. GitHub answers
+      // bad_refresh_token; invalid_grant is the OAuth 2.0 name for the same case.
+      if (
+        refreshed.error === "bad_refresh_token" ||
+        refreshed.error === "invalid_grant"
+      ) {
+        clearMarker();
+        fail(
+          4,
+          `the refresh token was rejected; sign in again with ${RETRY_LOGIN}`,
+        );
+      }
       fail(
         12,
-        `GitHub could not be reached; nothing changed, run ${CMD.unlockOrg} again later`,
+        `the refresh may have happened at GitHub (${refreshed.error}); run ${RETRY_LOGIN}`,
       );
     }
-    // A definite rejection: the refresh token was not rotated. GitHub answers
-    // bad_refresh_token; invalid_grant is the OAuth 2.0 name for the same case.
-    if (
-      refreshed.error === "bad_refresh_token" ||
-      refreshed.error === "invalid_grant"
-    ) {
-      clearMarker();
+    const updated = op.updateOAuth(vault, orgOauthItem, refreshed.tokens);
+    if (!updated.ok)
       fail(
-        4,
-        `the refresh token was rejected; sign in again with ${RETRY_LOGIN}`,
+        11,
+        `could not store the new pair: ${updated.reason}; run ${RETRY_LOGIN}`,
       );
+    const readBack = op.readOAuth(vault, orgOauthItem);
+    if (!readBack.ok || !sameTokens(readBack.value, refreshed.tokens)) {
+      fail(11, `1Password does not hold the new pair; run ${RETRY_LOGIN}`);
     }
-    fail(
-      12,
-      `the refresh may have happened at GitHub (${refreshed.error}); run ${RETRY_LOGIN}`,
-    );
+    clearMarker();
+    tokens = refreshed.tokens;
   }
-  const updated = op.updateOAuth(vault, orgOauthItem, refreshed.tokens);
-  if (!updated.ok)
-    fail(
-      11,
-      `could not store the new pair: ${updated.reason}; run ${RETRY_LOGIN}`,
-    );
-  const readBack = op.readOAuth(vault, orgOauthItem);
-  if (!readBack.ok || !sameTokens(readBack.value, refreshed.tokens)) {
-    fail(11, `1Password does not hold the new pair; run ${RETRY_LOGIN}`);
-  }
-  clearMarker();
-  tokens = refreshed.tokens;
-}
 
-if (remaining(tokens.accessExpiresAt) < agentLifetimeMinutes * MINUTE) {
-  fail(
-    7,
-    `the access token expires at ${tokens.accessExpiresAt}, before the agent would stop; run ${RETRY_LOGIN}`,
+  if (remaining(tokens.accessExpiresAt) < agentLifetimeMinutes * MINUTE) {
+    fail(
+      7,
+      `the access token expires at ${tokens.accessExpiresAt}, before the agent would stop; run ${RETRY_LOGIN}`,
+    );
+  }
+
+  const restart = restartAgent("org", { platform });
+  if (!restart.ok) fail(13, restart.reason);
+  const cap = readRuntimeCap("org", agentLifetimeMinutes, { platform });
+  if (!cap.ok) {
+    fail(
+      3,
+      `${cap.reason}; not handing over the tokens${platform === "darwin" ? "" : `. Recovery: ${runtimeCapHint("org", { platform })}`}`,
+    );
+  }
+
+  // The restarted agent needs a moment before its socket answers.
+  const deadline = Date.now() + 5_000;
+  while ((await getToken("org")).kind !== "closed" && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const loaded = await loadToken("org", {
+    token: tokens.accessToken,
+    expiresAt: tokens.accessExpiresAt,
+  });
+  if (!loaded.ok) fail(13, loaded.reason);
+
+  process.stderr.write(
+    `${CMD.unlockOrg}: the org agent holds the tokens until it stops ${lifetimeNote(agentLifetimeMinutes, readStopTime("org", { platform }))}\n`,
   );
 }
 
-const restart = spawnSync("systemctl", ["--user", "restart", UNIT], {
-  stdio: "inherit",
-});
-if (restart.status !== 0) fail(13, `could not restart ${UNIT}`);
-const show = spawnSync(
-  "systemctl",
-  ["--user", "show", "-p", "RuntimeMaxUSec", "-p", "NeedDaemonReload", UNIT],
-  { encoding: "utf8" },
-);
-const cap = checkRuntimeCap(show.stdout ?? "", agentLifetimeMinutes);
-if (!cap.ok) {
-  fail(
-    3,
-    `${cap.reason}; not handing over the tokens. Recovery: remove drop-ins under ~/.config/systemd/user/${UNIT}.d/ and run 'systemctl --user revert ${UNIT}' then 'chezmoi apply'`,
-  );
-}
-
-// The restarted agent needs a moment before its socket answers.
-const deadline = Date.now() + 5_000;
-while ((await getToken("org")).kind !== "closed" && Date.now() < deadline) {
-  await new Promise((r) => setTimeout(r, 100));
-}
-const loaded = await loadToken("org", {
-  token: tokens.accessToken,
-  expiresAt: tokens.accessExpiresAt,
-});
-if (!loaded.ok) fail(13, loaded.reason);
-
-process.stderr.write(
-  `${CMD.unlockOrg}: the org agent holds the tokens until it stops ${lifetimeNote(agentLifetimeMinutes, readStopTime(UNIT))}\n`,
-);
+if (import.meta.main) await main();

@@ -19,6 +19,7 @@ import { isHuman } from "./lib/human.ts";
 import { resolveOwner, readRemote } from "./lib/owner.ts";
 import { markerLine, readMarker } from "./lib/pending-marker.ts";
 import { selectSource, type Source } from "./lib/source.ts";
+import { agentServiceHint } from "./lib/platform.ts";
 
 // The decision half of the gh wrapper (bin/executable_gh). It never runs gh:
 // it writes steps for the wrapper on fd 3, one per line, tab separated:
@@ -124,7 +125,7 @@ function ghtknToken(env: NodeJS.ProcessEnv): string {
   if (/agent is not running/.test(err)) {
     stop(
       EXIT_AGENT,
-      `gh-auth: the ghtkn agent is not running; run systemctl --user start ghtkn-agent, then ${CMD.unlockMine} ${OUTSIDE}`,
+      `gh-auth: the ghtkn agent is not running; run ${agentServiceHint("ghtkn", "start")}, then ${CMD.unlockMine} ${OUTSIDE}`,
     );
   }
   if (/no valid GitHub App User access token/.test(err)) {
@@ -142,7 +143,6 @@ function ghtknToken(env: NodeJS.ProcessEnv): string {
 async function agentToken(kind: "org" | "pat"): Promise<string> {
   const reply = await getToken(kind, undefined, AGENT_TIMEOUT_MS);
   const unlock = kind === "org" ? CMD.unlockOrg : CMD.unlockMine;
-  const unit = kind === "org" ? "gh-org-agent" : "gh-pat-agent.service";
   switch (reply.kind) {
     case "token":
       return reply.token;
@@ -154,12 +154,12 @@ async function agentToken(kind: "org" | "pat"): Promise<string> {
     case "stopped":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the ${kind} agent is not running; run systemctl --user start ${unit}, then ${unlock} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent is not running; run ${agentServiceHint(kind, "start")}, then ${unlock} ${OUTSIDE}`,
       );
     default:
       return stop(
         EXIT_AGENT,
-        `gh-auth: the ${kind} agent did not answer; run systemctl --user restart ${unit}, then ${unlock} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent did not answer; run ${agentServiceHint(kind, "restart")}, then ${unlock} ${OUTSIDE}`,
       );
   }
 }
