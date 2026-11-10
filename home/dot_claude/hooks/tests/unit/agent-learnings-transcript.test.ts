@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   checkTranscript,
+  locateTranscript,
   reduceTranscript,
   type TranscriptRejection,
 } from "../../lib/agent-learnings/claude/transcript.ts";
@@ -64,6 +65,7 @@ const reduce = (
   fromOffset = 0,
   extraRedact: RegExp[] = [],
   readMaxBytes?: number,
+  toOffset?: number,
 ) =>
   reduceTranscript({
     transcriptPath: file,
@@ -71,6 +73,7 @@ const reduce = (
     fromOffset,
     extraRedact,
     ...(readMaxBytes === undefined ? {} : { readMaxBytes }),
+    ...(toOffset === undefined ? {} : { toOffset }),
   });
 const bytes = (s: string): number => Buffer.byteLength(s);
 
@@ -409,6 +412,168 @@ describe("transcript permission", () => {
   it("reports a missing file as unreadable", () => {
     withProjects(({ projects, file }) => {
       strictEqual(reasonOf(reduce(file, projects)), "unreadable");
+    });
+  });
+});
+
+describe("reduceTranscript range (startOffset and toOffset)", () => {
+  const lines = (n: number, tag = "m"): string =>
+    Array.from({ length: n }, (_, i) => `${user(`${tag} ${i}`)}\n`).join("");
+
+  it("returns startOffset 0 on a plain full read and the same text/endOffset as before", () => {
+    withProjects(({ projects, file }) => {
+      const body = lines(3);
+      writeFileSync(file, body);
+      const r = reduce(file, projects);
+      ok(r.ok);
+      strictEqual(r.value.startOffset, 0);
+      strictEqual(r.value.endOffset, bytes(body));
+      strictEqual(r.value.restarted, false);
+    });
+  });
+  it("re-reads a recorded range to the same text after lines are appended", () => {
+    withProjects(({ projects, file }) => {
+      const first = lines(2, "a");
+      const second = lines(3, "b");
+      writeFileSync(file, first + second);
+      const before = reduce(file, projects, bytes(first));
+      ok(before.ok);
+      const { startOffset, endOffset, text } = before.value;
+      writeFileSync(file, first + second + lines(4, "c"));
+      const after = reduce(
+        file,
+        projects,
+        startOffset,
+        [],
+        undefined,
+        endOffset,
+      );
+      ok(after.ok);
+      strictEqual(after.value.text, text);
+      strictEqual(after.value.startOffset, startOffset);
+      strictEqual(after.value.endOffset, endOffset);
+    });
+  });
+  it("reports the line start of a trimmed window and re-reads it to the same text", () => {
+    withProjects(({ projects, file }) => {
+      const body = lines(20);
+      writeFileSync(file, body);
+      const small = 400;
+      const first = reduce(file, projects, 0, [], small);
+      ok(first.ok);
+      ok(first.value.startOffset > 0);
+      strictEqual(first.value.restarted, false);
+      const again = reduce(
+        file,
+        projects,
+        first.value.startOffset,
+        [],
+        small,
+        first.value.endOffset,
+      );
+      ok(again.ok);
+      strictEqual(again.value.text, first.value.text);
+    });
+  });
+  it("decides the window by the end offset, not by the file size", () => {
+    withProjects(({ projects, file }) => {
+      const body = lines(6);
+      writeFileSync(file, body);
+      const small = 400;
+      const first = reduce(file, projects, 0, [], small);
+      ok(first.ok);
+      writeFileSync(file, body + lines(200, "z"));
+      const again = reduce(
+        file,
+        projects,
+        first.value.startOffset,
+        [],
+        small,
+        first.value.endOffset,
+      );
+      ok(again.ok);
+      strictEqual(again.value.text, first.value.text);
+    });
+  });
+  it("reports startOffset as the window line start when an unusable previous offset restarts a read", () => {
+    withProjects(({ projects, file }) => {
+      writeFileSync(file, lines(3));
+      const r = reduce(file, projects, 5);
+      ok(r.ok);
+      strictEqual(r.value.restarted, true);
+      strictEqual(r.value.startOffset, 0);
+    });
+  });
+  it("fails when the end is beyond the file or the start is after the end", () => {
+    withProjects(({ projects, file }) => {
+      const body = lines(3);
+      writeFileSync(file, body);
+      const beyond = reduce(file, projects, 0, [], undefined, bytes(body) + 1);
+      strictEqual(beyond.ok, false);
+      const reversed = reduce(file, projects, bytes(body), [], undefined, 10);
+      strictEqual(reversed.ok, false);
+    });
+  });
+  it("keeps the given start for a range with no newline", () => {
+    withProjects(({ projects, file }) => {
+      const first = lines(2);
+      writeFileSync(file, `${first}{"type":"user"`);
+      const r = reduce(file, projects, bytes(first));
+      ok(r.ok);
+      strictEqual(r.value.text, "");
+      strictEqual(r.value.startOffset, bytes(first));
+    });
+  });
+});
+
+describe("locateTranscript", () => {
+  const SESSION = "1a2b3c4d";
+  const name = (suffix = "0000-0000-0000-000000000000") =>
+    `${SESSION}-${suffix}.jsonl`;
+  it("finds the one transcript whose file name starts with the 8 digits", () => {
+    withProjects(({ projects }) => {
+      writeFileSync(join(projects, "p", name()), "abcd\n");
+      writeFileSync(
+        join(projects, "p", "ffffffff-0000-0000-0000-000000000000.jsonl"),
+        "x\n",
+      );
+      const r = locateTranscript(projects, SESSION);
+      ok(r.ok);
+      strictEqual(r.size, 5);
+      strictEqual(r.path, join(projects, "p", name()));
+    });
+  });
+  it("reports none for no match and multiple for two matches", () => {
+    withProjects(({ projects }) => {
+      deepStrictEqual(locateTranscript(projects, SESSION), {
+        ok: false,
+        reason: "none",
+      });
+      mkdirSync(join(projects, "q"));
+      writeFileSync(join(projects, "p", name()), "a\n");
+      writeFileSync(
+        join(projects, "q", name("1111-0000-0000-000000000000")),
+        "b\n",
+      );
+      deepStrictEqual(locateTranscript(projects, SESSION), {
+        ok: false,
+        reason: "multiple",
+      });
+    });
+  });
+  it("rejects a symlinked transcript as unreadable", () => {
+    withProjects(({ root, projects }) => {
+      writeFileSync(join(root, "real.jsonl"), "a\n");
+      symlinkSync(join(root, "real.jsonl"), join(projects, "p", name()));
+      deepStrictEqual(locateTranscript(projects, SESSION), {
+        ok: false,
+        reason: "unreadable",
+      });
+    });
+  });
+  it("does not match a malformed session prefix", () => {
+    withProjects(({ projects }) => {
+      strictEqual(locateTranscript(projects, "../..").ok, false);
     });
   });
 });

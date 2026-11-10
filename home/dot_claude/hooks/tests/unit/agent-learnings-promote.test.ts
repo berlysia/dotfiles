@@ -28,7 +28,7 @@ const entry = (
   body: `body ${n}`,
   seen: 1,
   repos: [],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: [],
   ...over,
 });
@@ -36,7 +36,7 @@ const file = (
   key: string,
   entries: LearningEntry[],
   readOnly = false,
-): LearningsFile => ({ format: 1, key, readOnly, entries });
+): LearningsFile => ({ format: 2, key, readOnly, entries });
 const open_: NoPromoteResult = { ok: true, patterns: ["local/*"] };
 
 // 元の項目 X（A）と Y（B）。昇格後の文面は X・Y と十分に重なる
@@ -69,7 +69,7 @@ function input(over: Partial<PromoteInput> = {}): PromoteInput {
   let counter = 0x500;
   return {
     repoKey: B,
-    today: "2026-10-15",
+    today: "2026-10-15T09:08:07Z",
     repoFile: file(B, [Y]),
     others: new Map([[A, file(A, [X])]]),
     common: file("common", []),
@@ -99,7 +99,7 @@ describe("applyPromotes", () => {
     const created = v.common.entries[0];
     deepStrictEqual(created?.repos.sort(), [A, B].sort());
     strictEqual(created?.seen, 3);
-    strictEqual(created?.updated, "2026-10-15");
+    strictEqual(created?.updated, "2026-10-15T09:08:07Z");
     strictEqual(v.changedOthers.get(A)?.entries.length, 0);
     strictEqual(v.repoFile.entries.length, 0);
     strictEqual(
@@ -125,13 +125,50 @@ describe("applyPromotes", () => {
       before,
     );
   });
+  it("carries the repo entry's src and why into the new common entry", () => {
+    const own = {
+      ...Y,
+      extra: [
+        ["src", "1a2b3c4d@5-9"],
+        ["why", "seen twice"],
+        ["checked", "2026-10-02T00:00:00Z"],
+      ] as Array<[string, string]>,
+    };
+    const v = applied({ repoFile: file(B, [own]) });
+    deepStrictEqual(v.common.entries[0]?.extra, [
+      ["src", "1a2b3c4d@5-9"],
+      ["why", "seen twice"],
+    ]);
+  });
+  it("leaves src and why of an existing common entry alone when merging", () => {
+    const existing = entry(9, {
+      title: "AVOID  overwriting files with cp",
+      body: "kept body",
+      extra: [
+        ["src", "aaaaaaaa"],
+        ["why", "kept"],
+      ],
+    });
+    const own = {
+      ...Y,
+      extra: [
+        ["src", "1a2b3c4d@5-9"],
+        ["why", "other"],
+      ] as Array<[string, string]>,
+    };
+    const v = applied({
+      common: file("common", [existing]),
+      repoFile: file(B, [own]),
+    });
+    deepStrictEqual(v.common.entries[0]?.extra, existing.extra);
+  });
   it("merges into a common entry with the same normalized heading", () => {
     const existing = entry(9, {
       title: "AVOID  overwriting files with cp",
       body: "kept body",
       seen: 5,
       repos: ["github.com/z/z"],
-      updated: "2026-09-01",
+      updated: "2026-09-01T00:00:00Z",
     });
     const v = applied({ common: file("common", [existing]) });
     strictEqual(v.common.entries.length, 1);
@@ -139,7 +176,7 @@ describe("applyPromotes", () => {
     strictEqual(merged?.seen, 8);
     strictEqual(merged?.title, existing.title);
     strictEqual(merged?.body, "kept body");
-    strictEqual(merged?.updated, "2026-10-15");
+    strictEqual(merged?.updated, "2026-10-15T09:08:07Z");
     deepStrictEqual(merged?.repos.sort(), [A, B, "github.com/z/z"].sort());
     ok(v.commitLines[0]?.startsWith(`promote merge ${existing.id} <- `));
   });
@@ -282,13 +319,16 @@ describe("applyPromotes", () => {
   });
   it("evicts from a full common but keeps what it just added", () => {
     const full = Array.from({ length: 40 }, (_, i) =>
-      entry(100 + i, { seen: 5, updated: "2026-10-10" }),
+      entry(100 + i, { seen: 5, updated: "2026-10-10T00:00:00Z" }),
     );
-    full[0] = entry(100, { seen: 1, updated: "2026-01-01" });
+    full[0] = entry(100, { seen: 1, updated: "2026-01-01T00:00:00Z" });
     const v = applied({ common: file("common", full) });
     strictEqual(v.common.entries.length, 40);
     ok(!v.common.entries.some((e) => e.id === idOf(100)));
     ok(v.commitLines.some((l) => l === `evicted ${idOf(100)}`));
+    deepStrictEqual(v.evictedEntries, [
+      entry(100, { seen: 1, updated: "2026-01-01T00:00:00Z" }),
+    ]);
     ok(v.commitLines[0]?.startsWith("promote "));
   });
   it("applies in order so a later promote with the same heading merges", () => {
@@ -354,7 +394,7 @@ describe("promoteManually", () => {
     let counter = 0x600;
     return promoteManually({
       repoKey: B,
-      today: "2026-10-15",
+      today: "2026-10-15T09:08:07Z",
       repoFile: file(B, [
         entry(2, { title: "t", body: "b", seen: 3, repos: [B] }),
       ]),
@@ -431,6 +471,8 @@ describe("promoteManually", () => {
     ok(r.ok);
     strictEqual(r.value.common.entries.length, 40);
     ok(r.value.commitLines.some((l) => l.startsWith("evicted ")));
+    strictEqual(r.value.evictedEntries.length, 1);
+    ok(full.some((e) => e.id === r.value.evictedEntries[0]?.id));
   });
   it("reports a read-only common", () => {
     const r = manual({ common: file("common", [], true) });
@@ -443,7 +485,7 @@ describe("buildCandidates", () => {
   const long = entry(3, {
     title: "long",
     body: "あ".repeat(300),
-    updated: "2026-10-10",
+    updated: "2026-10-10T00:00:00Z",
   });
   it("cuts bodies at 120 characters, skips no-promote repos and never prints repo keys", () => {
     const secret = "github.com/org-c/secret-repo";
@@ -577,7 +619,7 @@ describe("promotion and on", () => {
     });
     const r = promoteManually({
       repoKey: B,
-      today: "2026-10-15",
+      today: "2026-10-15T09:08:07Z",
       repoFile: file(B, [src]),
       common: file("common", []),
       noPromote: open_,
@@ -594,7 +636,7 @@ describe("promotion and on", () => {
       const src = onEntry(2, on, { title: "t", body: "b", repos: [B] });
       const r = promoteManually({
         repoKey: B,
-        today: "2026-10-15",
+        today: "2026-10-15T09:08:07Z",
         repoFile: file(B, [src]),
         common: file("common", []),
         noPromote: open_,
@@ -768,7 +810,7 @@ describe("retired and replaced promotion headings", () => {
     const blocked = new Set(["t"]);
     const rejected = promoteManually({
       repoKey: B,
-      today: "2026-10-15",
+      today: "2026-10-15T09:08:07Z",
       repoFile: file(B, [entry(2, { title: "T", body: "b", repos: [B] })]),
       common: file("common", []),
       noPromote: open_,
@@ -783,7 +825,7 @@ describe("retired and replaced promotion headings", () => {
     });
     const merged = promoteManually({
       repoKey: B,
-      today: "2026-10-15",
+      today: "2026-10-15T09:08:07Z",
       repoFile: file(B, [entry(2, { title: "T", body: "b", repos: [B] })]),
       common: file("common", [entry(9, { title: "t", seen: 5 })]),
       noPromote: open_,

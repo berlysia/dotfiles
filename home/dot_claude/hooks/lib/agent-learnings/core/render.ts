@@ -1,5 +1,9 @@
 import { validateBody, validateTitle } from "./entry-text.ts";
-import type { LearningEntry, LearningsFile } from "./learnings-file.ts";
+import {
+  getExtra,
+  type LearningEntry,
+  type LearningsFile,
+} from "./learnings-file.ts";
 import {
   INJECTION_MAX_BYTES,
   type Candidate,
@@ -15,6 +19,8 @@ const REMOVE_HINT =
   "誤っている repo の学びは `agent-learnings remove <id>` で消せる。common の学びは `agent-learnings vote <id> --fact=…` で票を出す。";
 // 固定の文字列にとどめる。項目の文字を案内に混ぜると、再検査の外に注入の経路ができる
 const DEFAULT_OMITTED_HINT = "`agent-learnings show --grep=<語>` で探せる";
+// 索引では本文を出さない。本文を読む入口を固定の文で案内する（<id> は文字どおりの目印）
+const INDEX_HINT = "本文は `agent-learnings show --id <id>` で読む";
 
 export type ShownItem = { id: string; fileKey: string; trigger: string };
 
@@ -26,11 +32,30 @@ function sessionTriggerOf(entry: LearningEntry, fileKey: string): string {
     : "untagged";
 }
 
+const ID_PATTERN = /^L-[0-9a-f]{12}$/;
+
+// 見直し（K4）の印。固定の文と、同じファイルにある id（形を検査した値）だけを出す。
+// 相手が今のファイルに無い・形が違う dup は印を出さない（値の文字を文脈に通さない）
+function reviewMarks(entry: LearningEntry, ids: ReadonlySet<string>): string {
+  const marks: string[] = [];
+  if (getExtra(entry, "doubt") !== undefined) marks.push("要確認");
+  const dup = getExtra(entry, "dup");
+  if (
+    dup !== undefined &&
+    ID_PATTERN.test(dup) &&
+    dup !== entry.id &&
+    ids.has(dup)
+  )
+    marks.push(`重複の疑い: ${dup}`);
+  return marks.length === 0 ? "" : `（${marks.join("、")}）`;
+}
+
 function renderSection(
   heading: string,
   file: LearningsFile | null,
   omittedHint: string,
   proposalCounts: ReadonlyMap<string, number> = new Map(),
+  indexOnly = false,
 ): { text: string; shown: ShownItem[] } | null {
   if (file === null) return null;
   // git pull や手での編集で入った項目を文脈へ通さないよう、表示前に検査し直す。
@@ -48,13 +73,17 @@ function renderSection(
   }
   if (valid.length === 0 && invalid === 0) return null;
 
+  const fileIds = new Set(file.entries.map((entry) => entry.id));
   valid.sort((a, b) => b.seen - a.seen || b.updated.localeCompare(a.updated));
   const shown: ShownItem[] = [];
   const lines = [heading];
   let bytes = 0;
   let omitted = 0;
   for (const [position, entry] of valid.entries()) {
-    const line = `- [${entry.id}] ${entry.title}: ${entry.body}`;
+    const marks = reviewMarks(entry, fileIds);
+    const line = indexOnly
+      ? `- [${entry.id}] ${entry.title}${marks}`
+      : `- [${entry.id}] ${entry.title}${marks}: ${entry.body}`;
     const count = proposalCounts.get(entry.id) ?? 0;
     const proposalLine =
       count > 0
@@ -106,24 +135,34 @@ export function renderLearningsDetailed(input: {
   commonProposalCounts?: ReadonlyMap<string, number>;
   // feedback の案内の行。節の 8KB の外（注意書きや削除の案内と同じ）に置くので shown は変わらない
   hint?: string;
+  // SessionStart の注入では、1 項目を `- [id] 見出し` の 1 行にして本文を出さない。
+  // `show` は本文つきのまま（既定）。並びと検査と節の 8KB の上限は同じ
+  index?: boolean;
+  // `show --archived`。節の見出しに archive であることを示す
+  archived?: boolean;
 }): { text: string; shown: ShownItem[] } | null {
+  const indexOnly = input.index === true;
   const omittedHint = input.omittedHint ?? DEFAULT_OMITTED_HINT;
+  const prefix = input.archived === true ? "archive: " : "";
   const repoSection = renderSection(
-    `## このリポジトリ（${input.repo?.key ?? ""}） 全文: ${input.repoPath}`,
+    `## ${prefix}このリポジトリ（${input.repo?.key ?? ""}） 全文: ${input.repoPath}`,
     input.repo,
     omittedHint,
+    undefined,
+    indexOnly,
   );
   const commonSection = renderSection(
-    `## 共通 全文: ${input.commonPath}`,
+    `## ${prefix}共通 全文: ${input.commonPath}`,
     input.common,
     omittedHint,
     input.commonProposalCounts,
+    indexOnly,
   );
   const sceneOnlyCount = input.sceneOnlyCount ?? 0;
   if (repoSection === null && commonSection === null && sceneOnlyCount < 1)
     return null;
   // 項目の文字は混ぜない（再検査の外に注入の経路を作らない）。
-  // 並びは 節 → 各節の省略の行 → この行 → 削除の案内
+  // 並びは 節 → 各節の省略の行 → （索引のとき）本文の案内 → この行 → 削除の案内
   const sceneLine =
     sceneOnlyCount >= 1
       ? `他に ${sceneOnlyCount} 件は、コマンドやファイルの場面で出る（agent-learnings show --on=… で読める）`
@@ -132,6 +171,7 @@ export function renderLearningsDetailed(input: {
     NOTICE,
     repoSection?.text ?? null,
     commonSection?.text ?? null,
+    indexOnly ? INDEX_HINT : null,
     sceneLine,
     input.hint ?? null,
     REMOVE_HINT,

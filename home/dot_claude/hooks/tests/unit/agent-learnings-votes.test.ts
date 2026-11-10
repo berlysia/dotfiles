@@ -106,6 +106,36 @@ describe("votes ledger", () => {
     });
   });
 
+  it("accepts a snapshot whose updated is a time down to the second, next to a date-only one", () => {
+    withStore((store) => {
+      const timed = {
+        ...apply,
+        before: { ...entry, updated: "2026-11-08T01:02:03Z" },
+      };
+      const dated = { ...apply, id: "A-000000000002" as const };
+      for (const record of [timed, dated])
+        deepStrictEqual(appendLedgerRecord(store, record), { ok: true });
+      const result = readLedger(store);
+      ok(result.ok);
+      strictEqual(result.malformedCount, 0);
+      deepStrictEqual(result.records, [timed, dated]);
+    });
+  });
+
+  it("rejects a snapshot with an impossible time", () => {
+    withStore((store) => {
+      const bad = {
+        ...apply,
+        before: { ...entry, updated: "2026-11-08T25:00:00Z" },
+      };
+      writeFileSync(ledgerPath(store), `${JSON.stringify(bad)}\n`);
+      const result = readLedger(store);
+      ok(result.ok);
+      strictEqual(result.records.length, 0);
+      strictEqual(result.malformedCount, 1);
+    });
+  });
+
   it("reads a missing ledger as empty", () => {
     withStore((store) => {
       deepStrictEqual(readLedger(store), {

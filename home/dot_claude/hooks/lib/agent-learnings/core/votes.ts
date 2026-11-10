@@ -163,6 +163,15 @@ function isDay(value: JsonValue | undefined): value is string {
   );
 }
 
+function isSecondTimestamp(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)) return false;
+  const timestamp = Date.parse(value);
+  return (
+    Number.isFinite(timestamp) &&
+    new Date(timestamp).toISOString() === value.replace("Z", ".000Z")
+  );
+}
+
 function isReader(value: JsonValue | undefined): value is Reader {
   return value === "claude" || value === "codex" || value === "worker";
 }
@@ -196,7 +205,7 @@ function isSnapshot(value: JsonValue | undefined): value is EntrySnapshot {
     Array.isArray(value.repos) &&
     value.repos.every(isRepoKey) &&
     typeof value.updated === "string" &&
-    isDay(value.updated) &&
+    (isDay(value.updated) || isSecondTimestamp(value.updated)) &&
     Array.isArray(value.extra) &&
     value.extra.every(
       (pair) =>

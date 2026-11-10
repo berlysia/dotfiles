@@ -12,6 +12,7 @@ export type DistillMessage = {
   subtype?: string;
   result?: string;
   is_error?: boolean;
+  total_cost_usd?: number;
 };
 // テストでは偽の query 関数を注入する
 export type DistillQueryFn = (args: {
@@ -19,7 +20,8 @@ export type DistillQueryFn = (args: {
   options: Options;
 }) => AsyncIterable<DistillMessage>;
 export type DistillResult =
-  | { ok: true; raw: string }
+  // costUsd は SDK が報告した費用（見直しの記録用。無ければ省く）
+  | { ok: true; raw: string; costUsd?: number }
   | { ok: false; reason: "error" | "empty" | "timeout" };
 
 export const DISTILL_TIMEOUT_MS = 5 * 60_000;
@@ -148,6 +150,8 @@ export function buildWorkerOptions(input: {
   claudePath: string | undefined;
   env: Record<string, string>;
   abortController: AbortController;
+  // 省けば抽出用の prompt。見直しなど別の仕事が、設定はそのままに prompt だけを替える
+  systemPrompt?: string;
 }): Options {
   return {
     model: "sonnet",
@@ -159,7 +163,7 @@ export function buildWorkerOptions(input: {
     persistSession: false,
     maxTurns: 1,
     maxBudgetUsd: DISTILL_MAX_BUDGET_USD,
-    systemPrompt: SYSTEM_PROMPT,
+    systemPrompt: input.systemPrompt ?? SYSTEM_PROMPT,
     permissionMode: "default",
     canUseTool: async () => ({
       behavior: "deny",
@@ -182,6 +186,7 @@ export async function runDistill(opts: {
   claudePath: string | undefined;
   parentEnv: Readonly<Record<string, string | undefined>>;
   timeoutMs?: number;
+  systemPrompt?: string;
 }): Promise<DistillResult> {
   const abortController = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -193,6 +198,7 @@ export async function runDistill(opts: {
   });
   const consume = async (): Promise<DistillResult> => {
     let raw = "";
+    let costUsd: number | undefined;
     const conversation = opts.queryFn({
       prompt: opts.userPrompt,
       options: buildWorkerOptions({
@@ -200,6 +206,9 @@ export async function runDistill(opts: {
         claudePath: opts.claudePath,
         env: buildWorkerEnv(opts.parentEnv, { markWorker: true }),
         abortController,
+        ...(opts.systemPrompt === undefined
+          ? {}
+          : { systemPrompt: opts.systemPrompt }),
       }),
     });
     for await (const message of conversation) {
@@ -208,10 +217,15 @@ export async function runDistill(opts: {
         message.subtype === "success" &&
         typeof message.result === "string" &&
         message.is_error !== true
-      )
+      ) {
         raw = message.result;
+        if (typeof message.total_cost_usd === "number")
+          costUsd = message.total_cost_usd;
+      }
     }
-    return raw === "" ? { ok: false, reason: "empty" } : { ok: true, raw };
+    return raw === ""
+      ? { ok: false, reason: "empty" }
+      : { ok: true, raw, ...(costUsd === undefined ? {} : { costUsd }) };
   };
   try {
     const outcome = await Promise.race([

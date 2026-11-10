@@ -26,12 +26,12 @@ const entry = (
   body: `body ${n}`,
   seen: 1,
   repos: [KEY],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: [],
   ...over,
 });
 const file = (entries: LearningEntry[]): LearningsFile => ({
-  format: 1,
+  format: 2,
   key: KEY,
   readOnly: false,
   entries,
@@ -39,7 +39,7 @@ const file = (entries: LearningEntry[]): LearningsFile => ({
 function ctx(): OpsContext {
   let counter = 0x100;
   return {
-    today: "2026-10-15",
+    today: "2026-10-15T09:08:07Z",
     repoKey: KEY,
     newId: () => `L-${(counter++).toString(16).padStart(12, "0")}`,
     rules: { allowUrl: false },
@@ -56,7 +56,7 @@ describe("applyOps", () => {
     );
     ok(r.ok);
     strictEqual(r.value.file.entries.length, 1);
-    strictEqual(r.value.file.entries[0]?.updated, "2026-10-15");
+    strictEqual(r.value.file.entries[0]?.updated, "2026-10-15T09:08:07Z");
     deepStrictEqual(r.value.file.entries[0]?.repos, [KEY]);
     deepStrictEqual(r.value.evidence, [`add ${r.value.addedIds[0]}: e1`]);
   });
@@ -169,10 +169,10 @@ describe("applyOps", () => {
   });
   it("evicts lowest seen, then oldest updated, when over the cap", () => {
     const full = Array.from({ length: MAX_ENTRIES }, (_, i) =>
-      entry(i + 1, { seen: 2, updated: "2026-10-10" }),
+      entry(i + 1, { seen: 2, updated: "2026-10-10T00:00:00Z" }),
     );
-    full[5] = entry(6, { seen: 1, updated: "2026-10-12" });
-    full[7] = entry(8, { seen: 1, updated: "2026-10-11" });
+    full[5] = entry(6, { seen: 1, updated: "2026-10-12T00:00:00Z" });
+    full[7] = entry(8, { seen: 1, updated: "2026-10-11T00:00:00Z" });
     const r = applyOps(
       file(full),
       [{ op: "add", title: "new", body: "b", evidence: "e" }],
@@ -181,6 +181,38 @@ describe("applyOps", () => {
     ok(r.ok);
     strictEqual(r.value.file.entries.length, MAX_ENTRIES);
     deepStrictEqual(r.value.evictedIds, [entry(8).id]);
+  });
+  it("returns the evicted entry itself, with every field as it was in the file", () => {
+    const full = Array.from({ length: MAX_ENTRIES }, (_, i) =>
+      entry(i + 1, { seen: 2, updated: "2026-10-10T00:00:00Z" }),
+    );
+    const victim = entry(8, {
+      title: "victim title",
+      body: "victim body",
+      seen: 1,
+      updated: "2026-10-11T00:00:00Z",
+      repos: [KEY, "github.com/x/y"],
+      extra: [["on", "cmd:git commit"]],
+    });
+    full[7] = victim;
+    const expected = structuredClone(victim);
+    const r = applyOps(
+      file(full),
+      [{ op: "add", title: "new", body: "b", evidence: "e" }],
+      ctx(),
+    );
+    ok(r.ok);
+    deepStrictEqual(r.value.evictedEntries, [expected]);
+  });
+  it("returns no evicted entries when the file stays within the cap", () => {
+    const r = applyOps(
+      file(Array.from({ length: MAX_ENTRIES - 1 }, (_, i) => entry(i + 1))),
+      [{ op: "add", title: "new", body: "b", evidence: "e" }],
+      ctx(),
+    );
+    ok(r.ok);
+    deepStrictEqual(r.value.evictedIds, []);
+    deepStrictEqual(r.value.evictedEntries, []);
   });
   it("refuses read-only files", () => {
     strictEqual(
@@ -207,7 +239,7 @@ describe("applyOps update", () => {
     strictEqual(e?.body, "new body");
     strictEqual(e?.title, "title 1");
     strictEqual(e?.seen, 2);
-    strictEqual(e?.updated, "2026-10-15");
+    strictEqual(e?.updated, "2026-10-15T09:08:07Z");
     deepStrictEqual(r.value.evidence, [`update ${entry(1).id}: ev`]);
   });
   it("only bumps seen when title and body are omitted", () => {
@@ -295,9 +327,9 @@ describe("applyOps update", () => {
   });
   it("keeps an updated entry out of the eviction candidates", () => {
     const full = Array.from({ length: MAX_ENTRIES }, (_, i) =>
-      entry(i + 1, { seen: 5, updated: "2026-10-10" }),
+      entry(i + 1, { seen: 5, updated: "2026-10-10T00:00:00Z" }),
     );
-    full[0] = entry(1, { seen: 1, updated: "2026-01-01" }); // 追い出し候補の筆頭
+    full[0] = entry(1, { seen: 1, updated: "2026-01-01T00:00:00Z" }); // 追い出し候補の筆頭
     const r = applyOps(
       file(full),
       [
@@ -352,13 +384,17 @@ describe("evictEntries", () => {
   });
   it("evicts the lowest seen first, then the oldest updated, then the earliest position", () => {
     const entries = [
-      entry(1, { seen: 2, updated: "2026-10-01" }),
-      entry(2, { seen: 1, updated: "2026-10-05" }),
-      entry(3, { seen: 1, updated: "2026-10-02" }),
-      entry(4, { seen: 1, updated: "2026-10-02" }),
+      entry(1, { seen: 2, updated: "2026-10-01T00:00:00Z" }),
+      entry(2, { seen: 1, updated: "2026-10-05T00:00:00Z" }),
+      entry(3, { seen: 1, updated: "2026-10-02T00:00:00Z" }),
+      entry(4, { seen: 1, updated: "2026-10-02T00:00:00Z" }),
     ];
     const r = evictEntries(entries, new Set(), 1);
     deepStrictEqual(r.evictedIds, [entry(3).id, entry(4).id, entry(2).id]);
+    deepStrictEqual(
+      r.evictedEntries.map((e) => e.id),
+      r.evictedIds,
+    );
     deepStrictEqual(
       r.entries.map((e) => e.id),
       [entry(1).id],
@@ -488,7 +524,7 @@ describe("applyOps with on", () => {
     const e = r.value.file.entries[0];
     strictEqual(extraOn(e), "cmd:git push");
     strictEqual(e?.seen, 3);
-    strictEqual(e?.updated, "2026-10-01");
+    strictEqual(e?.updated, "2026-10-01T00:00:00Z");
     deepStrictEqual(r.value.evidence, [
       `retag ${entry(1).id}: cmd:git commit -> cmd:git push (ev)`,
     ]);
@@ -578,5 +614,372 @@ describe("applyOps with on", () => {
     );
     ok(r.ok);
     deepStrictEqual(r.value.evidence, [`update ${entry(1).id}: ev`]);
+  });
+});
+
+describe("applyOps provenance (src and why)", () => {
+  const SRC = "1a2b3c4d@100-2000";
+  const worker = (): OpsContext => ({
+    ...ctx(),
+    source: { src: SRC, whyFromEvidence: true },
+  });
+  const trigs = (...values: string[]): ValidatedTriggers => {
+    const r = parseTriggers(values);
+    ok(r.ok);
+    return r.value;
+  };
+  const extraOf = (e: LearningEntry | undefined, key: string) =>
+    e?.extra.find(([k]) => k === key)?.[1];
+
+  it("stamps src and why on a worker add", () => {
+    const r = applyOps(
+      file([]),
+      [{ op: "add", title: "t", body: "b", evidence: "saw it fail" }],
+      worker(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), SRC);
+    strictEqual(extraOf(e, "why"), "saw it fail");
+    strictEqual(e?.updated, "2026-10-15T09:08:07Z");
+  });
+  it("uses a fixed why and a bare session id for a manual add", () => {
+    const r = applyOps(
+      file([]),
+      [{ op: "add", title: "t", body: "b", evidence: "manual add" }],
+      { ...ctx(), source: { src: "1a2b3c4d", why: "from review; a" } },
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), "1a2b3c4d");
+    strictEqual(extraOf(e, "why"), "from review、a");
+  });
+  it("leaves no source when the context has none (inbox) or neither id nor why", () => {
+    for (const c of [ctx(), { ...ctx(), source: {} }]) {
+      const r = applyOps(
+        file([]),
+        [{ op: "add", title: "t", body: "b", evidence: "manual add" }],
+        c,
+      );
+      ok(r.ok);
+      const e = r.value.file.entries[0];
+      strictEqual(extraOf(e, "src"), undefined);
+      strictEqual(extraOf(e, "why"), undefined);
+    }
+  });
+  it("keeps src and why when an add only raises seen on an existing heading", () => {
+    const existing = entry(1, {
+      extra: [
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "old"],
+        ["checked", "2026-10-02T00:00:00Z"],
+      ],
+    });
+    const r = applyOps(
+      file([existing]),
+      [{ op: "add", title: "title 1", body: "x", evidence: "new ev" }],
+      worker(),
+    );
+    ok(r.ok);
+    deepStrictEqual(r.value.file.entries[0]?.extra, existing.extra);
+  });
+  it("keeps all marks when only on changes", () => {
+    const existing = entry(1, {
+      extra: [
+        ["on", "cmd:git commit"],
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "old"],
+        ["checked", "2026-10-02T00:00:00Z"],
+        ["doubt", "2026-10-03T00:00:00Z"],
+        ["dup", "L-000000000002"],
+      ],
+    });
+    const r = applyOps(
+      file([existing]),
+      [
+        {
+          op: "update",
+          id: existing.id,
+          evidence: "ev",
+          on: trigs("cmd:git push"),
+        },
+      ],
+      worker(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), "aaaaaaaa@1-2");
+    strictEqual(extraOf(e, "why"), "old");
+    strictEqual(extraOf(e, "checked"), "2026-10-02T00:00:00Z");
+    strictEqual(extraOf(e, "doubt"), "2026-10-03T00:00:00Z");
+    strictEqual(extraOf(e, "dup"), "L-000000000002");
+  });
+  it("re-stamps src and why and clears checked, doubt and dup when the text changes", () => {
+    const existing = entry(1, {
+      extra: [
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "old"],
+        ["checked", "2026-10-02T00:00:00Z"],
+        ["doubt", "2026-10-03T00:00:00Z"],
+        ["dup", "L-000000000002"],
+      ],
+    });
+    const r = applyOps(
+      file([existing]),
+      [
+        {
+          op: "update",
+          id: existing.id,
+          body: "new body",
+          evidence: "now known",
+        },
+      ],
+      worker(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), SRC);
+    strictEqual(extraOf(e, "why"), "now known");
+    for (const k of ["checked", "doubt", "dup"])
+      strictEqual(extraOf(e, k), undefined);
+  });
+  it("keeps src and why when an update repeats the same text", () => {
+    const existing = entry(1, {
+      extra: [
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "old"],
+      ],
+    });
+    const r = applyOps(
+      file([existing]),
+      [{ op: "update", id: existing.id, body: existing.body, evidence: "ev" }],
+      worker(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), "aaaaaaaa@1-2");
+    strictEqual(extraOf(e, "why"), "old");
+    strictEqual(e?.seen, 2);
+  });
+});
+
+describe("applyOps review and review-fix", () => {
+  const NOW = "2026-10-15T09:08:07Z";
+  const extraOf = (e: LearningEntry | undefined, key: string) =>
+    e?.extra.find(([k]) => k === key)?.[1];
+  const marked = (n: number, extra: Array<[string, string]> = []) =>
+    entry(n, {
+      seen: 3,
+      extra: [
+        ["on", "path:home/"],
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "w"],
+        ["checked", "2026-10-01T00:00:00Z"],
+        ["doubt", "2026-10-01T00:00:00Z"],
+        ["dup", entry(2).id],
+        ...extra,
+      ],
+    });
+
+  it("review ok sets checked and clears doubt and dup, nothing else", () => {
+    const before = marked(1);
+    const r = applyOps(
+      file([before, entry(2)]),
+      [
+        {
+          op: "review",
+          id: before.id,
+          checked: NOW,
+          doubt: null,
+          dup: null,
+        },
+      ],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "checked"), NOW);
+    strictEqual(extraOf(e, "doubt"), undefined);
+    strictEqual(extraOf(e, "dup"), undefined);
+    strictEqual(extraOf(e, "on"), "path:home/");
+    strictEqual(extraOf(e, "src"), "aaaaaaaa@1-2");
+    strictEqual(e?.body, before.body);
+    strictEqual(e?.updated, before.updated);
+    strictEqual(e?.seen, 3);
+  });
+  it("review doubt sets checked and doubt and keeps body, updated and seen", () => {
+    const before = entry(1);
+    const r = applyOps(
+      file([before]),
+      [{ op: "review", id: before.id, checked: NOW, doubt: NOW }],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "checked"), NOW);
+    strictEqual(extraOf(e, "doubt"), NOW);
+    strictEqual(e?.body, before.body);
+    strictEqual(e?.updated, before.updated);
+    strictEqual(e?.seen, before.seen);
+  });
+  it("review dup sets checked and dup and leaves doubt as it was", () => {
+    const before = marked(1);
+    const r = applyOps(
+      file([before, entry(2), entry(3)]),
+      [
+        {
+          op: "review",
+          id: before.id,
+          checked: NOW,
+          dup: entry(3).id,
+        },
+      ],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "dup"), entry(3).id);
+    strictEqual(extraOf(e, "doubt"), "2026-10-01T00:00:00Z");
+    strictEqual(extraOf(e, "checked"), NOW);
+  });
+  it("rejects a dup whose partner is missing or is the entry itself", () => {
+    const f = file([entry(1)]);
+    for (const dup of [entry(9).id, entry(1).id]) {
+      const r = applyOps(
+        f,
+        [{ op: "review", id: entry(1).id, checked: NOW, dup }],
+        ctx(),
+      );
+      strictEqual(r.ok, false);
+    }
+  });
+  it("rejects a review of an unknown id and a malformed time", () => {
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [{ op: "review", id: entry(9).id, checked: NOW }],
+        ctx(),
+      ).ok,
+      false,
+    );
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [{ op: "review", id: entry(1).id, checked: "yesterday" }],
+        ctx(),
+      ).ok,
+      false,
+    );
+  });
+  it("review-fix changes the body, keeps on and seen, advances updated and clears marks", () => {
+    const before = marked(1);
+    const r = applyOps(
+      file([before, entry(2)]),
+      [
+        {
+          op: "review-fix",
+          id: before.id,
+          body: "fixed body",
+          evidence: "the transcript shows the opposite",
+          src: "bbbbbbbb@5-90",
+        },
+      ],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(e?.body, "fixed body");
+    strictEqual(e?.title, before.title);
+    strictEqual(extraOf(e, "on"), "path:home/");
+    strictEqual(e?.seen, 3);
+    strictEqual(e?.updated, NOW);
+    strictEqual(extraOf(e, "checked"), NOW);
+    strictEqual(extraOf(e, "doubt"), undefined);
+    strictEqual(extraOf(e, "dup"), undefined);
+    strictEqual(extraOf(e, "src"), "bbbbbbbb@5-90");
+    strictEqual(extraOf(e, "why"), "the transcript shows the opposite");
+    deepStrictEqual(r.value.updatedIds, [before.id]);
+  });
+  it("review-fix with the same body behaves like ok", () => {
+    const before = marked(1);
+    const r = applyOps(
+      file([before, entry(2)]),
+      [
+        {
+          op: "review-fix",
+          id: before.id,
+          body: before.body,
+          evidence: "same",
+          src: "bbbbbbbb@5-90",
+        },
+      ],
+      ctx(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(e?.updated, before.updated);
+    strictEqual(extraOf(e, "src"), "aaaaaaaa@1-2");
+    strictEqual(extraOf(e, "checked"), NOW);
+    strictEqual(extraOf(e, "doubt"), undefined);
+    strictEqual(extraOf(e, "dup"), undefined);
+    deepStrictEqual(r.value.updatedIds, []);
+  });
+  it("review-fix applies the same body checks as update", () => {
+    for (const body of ["has <tag>", "x".repeat(500), ""]) {
+      strictEqual(
+        applyOps(
+          file([entry(1)]),
+          [
+            {
+              op: "review-fix",
+              id: entry(1).id,
+              body,
+              evidence: "e",
+              src: "bbbbbbbb@5-90",
+            },
+          ],
+          ctx(),
+        ).ok,
+        false,
+      );
+    }
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [
+          {
+            op: "review-fix",
+            id: entry(1).id,
+            body: "ok",
+            evidence: "",
+            src: "bbbbbbbb@5-90",
+          },
+        ],
+        ctx(),
+      ).ok,
+      false,
+    );
+  });
+  it("rejects two ops on the same id", () => {
+    const r = applyOps(
+      file([entry(1)]),
+      [
+        { op: "review", id: entry(1).id, checked: NOW },
+        { op: "update", id: entry(1).id, body: "x", evidence: "e" },
+      ],
+      ctx(),
+    );
+    strictEqual(r.ok, false);
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [
+          { op: "review", id: entry(1).id, checked: NOW },
+          { op: "review", id: entry(1).id, checked: NOW },
+        ],
+        ctx(),
+      ).ok,
+      false,
+    );
   });
 });

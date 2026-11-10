@@ -372,3 +372,56 @@ describe("runDistill", () => {
     strictEqual(r.ok, false);
   });
 });
+
+describe("system prompt override", () => {
+  const base = {
+    cwd: "/w",
+    claudePath: undefined,
+    env: { PATH: "/bin" },
+    abortController: new AbortController(),
+  };
+  it("keeps every other setting when only the system prompt is replaced", () => {
+    const plain = buildWorkerOptions(base);
+    const custom = buildWorkerOptions({ ...base, systemPrompt: "review" });
+    strictEqual(custom.systemPrompt, "review");
+    strictEqual(plain.systemPrompt, buildSystemPrompt());
+    const { systemPrompt: _a, ...plainRest } = plain;
+    const { systemPrompt: _b, ...customRest } = custom;
+    // canUseTool は関数なので同一性は見ず、残りの設定が同じことを確かめる
+    const { canUseTool: _c, ...p } = plainRest;
+    const { canUseTool: _d, ...c } = customRest;
+    deepStrictEqual(c, p);
+  });
+  it("runDistill passes the replaced prompt through and defaults to extraction", async () => {
+    let seen: Record<string, unknown> | undefined;
+    const spy: DistillQueryFn = (args) => {
+      seen = args.options as Record<string, unknown>;
+      return messages({ type: "result", subtype: "success", result: "x" });
+    };
+    await runDistill({
+      queryFn: spy,
+      userPrompt: "u",
+      cwd: "/w",
+      claudePath: undefined,
+      parentEnv: { PATH: "/bin" },
+      systemPrompt: "review prompt",
+    });
+    strictEqual(seen?.["systemPrompt"], "review prompt");
+    await run(spy);
+    strictEqual(seen?.["systemPrompt"], buildSystemPrompt());
+    strictEqual(seen?.["maxBudgetUsd"], 0.5);
+    deepStrictEqual(seen?.["tools"], []);
+  });
+});
+
+it("runDistill reports the cost the SDK gave", async () => {
+  const r = await run(() =>
+    messages({
+      type: "result",
+      subtype: "success",
+      result: "x",
+      total_cost_usd: 0.07,
+    }),
+  );
+  deepStrictEqual(r, { ok: true, raw: "x", costUsd: 0.07 });
+});

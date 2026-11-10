@@ -32,7 +32,7 @@ agent-learnings show --reader claude       # 今の repo の学びと共通の�
 agent-learnings show --reader claude --grep=<語>   # 語を含む学びだけを表示する（複数で AND、大文字小文字を区別しない。見出し・本文・id が対象）
 agent-learnings show --reader claude --id <id>     # id（L-…）の学びだけを表示する（複数で OR）
 agent-learnings show --reader claude --on=<trigger>  # on がその trigger に等しい学びだけを表示する（session は on の無い学びも含む）
-agent-learnings add --title=<見出し> --body=<本文> [--on=<trigger>]...   # on は最大 4 個
+agent-learnings add --title=<見出し> --body=<本文> [--on=<trigger>]... [--why=<根拠>]   # on は最大 4 個。why は根拠の一文（200 字まで）
 agent-learnings tag <id> --on=<trigger>...  # 学びの on を付け替える（--on= で外す）。--from-file <path> で 1 行 `<id>` `<TAB>` `<on を , でつないだ値>` を最大 200 行まとめて付け替える
 agent-learnings remove <id>                # repo の学びを消す。common はエージェントから消せない
 agent-learnings vote <L-id|P-id> --fact=<この作業で見た出来事>  # common の引退票、または修正案への票
@@ -42,6 +42,7 @@ agent-learnings adopt <P-id>                # 人だけ。修正案を採用す�
 agent-learnings restore <L-id>              # 人だけ。直前の引退・置き換えを戻す
 agent-learnings abandon                    # 人だけ。整合しない未完了の適用を打ち切る
 agent-learnings show --retired              # 引退済みの学びを表示する
+agent-learnings show --archived             # 上限を超えて追い出された学びを本文つきで表示する（--grep・--id と併用できる。--retired とは併用できない）
 agent-learnings feedback <id> <helpful|mistimed|wrong> --at=<session|pre|fail|path>   # 注入された学びの評価を返す
 agent-learnings status                     # 未取り込みの依頼、未 commit、queue と worker の状態、読み込み回数などを見る
 agent-learnings path                       # 今の repo の学びファイルのパス
@@ -49,7 +50,11 @@ agent-learnings path                       # 今の repo の学びファイル�
 
 値が `-` で始まると引数の解析が別の引数と読むため、`--title=…` `--body=…` `--grep=…` のように `=` でつなぐ。
 
+開始時の表示は、学びごとの `- [id] 見出し` の 1 行だけの索引で、本文は出ない。本文は `show --id <id>` で読む。上限（1 ファイル 40 件）を超えた学びは archive に移り、開始時には出ない。探すときは `show --archived --grep=<語>`（`status` に archive の件数が出る）。
+
 開始時の表示は件数が多いと途中で省略される（`…（N 件省略）`）。省略された学びや特定の話題の学びは `show --grep=<語>` で探す。絞り込みの `show` は読み込み回数（`status` の `reads:`）に数えない。一致が無いときは stdout が空で、stderr に `一致する学びが無い` と出る。`--grep` と `--id` を合わせると両方を満たす項目だけが出る。`--grep` は 8 個まで、1 語 100 字まで。
+
+学びの meta には出典 `src`（session id の先頭 8 桁。worker が作った学びは読んだ transcript の区間も）と根拠 `why` が付く。`add` は、環境に Claude Code のセッション id があればその先頭 8 桁を `src` に、`--why` を渡せばそれを `why` に書く（どちらも無ければ出典なし）。本文を変える操作では付け直され、場面の付け替えでは変わらない。
 
 ## 場面の指定（on）
 
@@ -170,6 +175,15 @@ Claude のセッションが終わると、worker が会話を読み直して re
 - 32 字以上で英大文字・小文字・数字が混じる並びは鍵と見なして拒否される
 - 見出しが既存の項目と同じなら、新しい項目は作らず既存の項目の回数が増える
 - 1 つの repo に置けるのは 40 項目まで。超えると回数の少ない順、古い順に消える
+
+## 見出しの印と重複の統合
+
+定期の見直しが付ける印が、開始時の索引と `show` の見出しの後ろに出ることがある。印は固定の文で、中身は学びの本文ではない。
+
+- `（要確認）`: 見直しが、出典の区間に照らして本文を疑った。その場面に当たったら本文を確かめ、正しければそのまま使い、誤りなら `remove` または `update` で直す
+- `（重複の疑い: L-…）`: 同じ内容の項目が同じ repo にある。相手が今のファイルに無ければ印は出ない
+
+重複は自動で統合されない。人が決めて、残す側に必要な内容を `update` で移し、不要な側を `remove` で消す。`agent-learnings status` の `review:` 行に、前回の見直しの時刻、候補数、対象外の数、要確認の件数が出る。続けて 3 回以上失敗しているときは、その旨も出る。
 
 ## 人が端末から実行する操作
 

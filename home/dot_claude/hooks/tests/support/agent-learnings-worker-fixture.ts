@@ -57,7 +57,7 @@ export const entry = (n: number): LearningEntry => ({
   body: `existing body ${n}`,
   seen: 1,
   repos: [KEY],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: [],
 });
 

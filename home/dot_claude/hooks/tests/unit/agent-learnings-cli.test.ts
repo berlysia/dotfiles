@@ -43,7 +43,10 @@ import {
   ensureStateDirs,
   LOG_HARD_MAX_BYTES,
   LOG_MAX_BYTES,
+  appendToArchive,
+  readArchive,
   readLearnings,
+  repoFilePath,
   storePaths,
   writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
@@ -166,7 +169,7 @@ function commonEntry(
     body,
     seen: 1,
     repos: [REPO],
-    updated: "2026-10-01",
+    updated: "2026-10-01T00:00:00Z",
     extra: [] as Array<[string, string]>,
   };
 }
@@ -225,7 +228,7 @@ function appendProposal(
 function seedCommon(store: string, entries = [commonEntry(ID)]) {
   ok(
     writeLearnings(store, {
-      format: 1,
+      format: 2,
       key: COMMON_KEY,
       readOnly: false,
       entries,
@@ -239,12 +242,218 @@ function entries(store: string, key: string) {
   return file.value.entries;
 }
 
+describe("agent-learnings add past the entry cap", () => {
+  const full40 = () => {
+    const list = Array.from({ length: 40 }, (_, i) => ({
+      ...commonEntry(`L-${(0x500 + i).toString(16).padStart(12, "0")}`),
+      title: `synthetic ${i}`,
+      repos: [REPO],
+      seen: 5,
+    }));
+    const oldest = { ...list[0]!, seen: 1, updated: "2026-01-01T00:00:00Z" };
+    list[0] = oldest;
+    return { list, oldest };
+  };
+  const seedRepo = (store: string, list: ReturnType<typeof full40>["list"]) =>
+    ok(
+      writeLearnings(store, {
+        format: 2,
+        key: REPO,
+        readOnly: false,
+        entries: list,
+      }).ok,
+    );
+  it("keeps 40 active entries and archives the evicted one", async () => {
+    const { deps, store } = setup();
+    const { list, oldest } = full40();
+    seedRepo(store, list);
+    const r = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+    strictEqual(r.exitCode, 0, r.stderr);
+    strictEqual(entries(store, REPO).length, 40);
+    ok(!entries(store, REPO).some((e) => e.id === oldest.id));
+    const archived = readArchive(store, REPO);
+    ok(archived.ok);
+    deepStrictEqual(archived.value.entries, [oldest]);
+  });
+  it("creates no archive when nothing is evicted", async () => {
+    const { deps, store } = setup();
+    const r = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+    strictEqual(r.exitCode, 0, r.stderr);
+    strictEqual(existsSync(join(store, "archive")), false);
+  });
+  it("exits 1 and leaves the active file and the commit log alone when archive escapes the store", async () => {
+    const messages: string[] = [];
+    const { deps, store } = setup({ runGit: recordingGit(messages) });
+    const { list } = full40();
+    seedRepo(store, list);
+    const before = readFileSync(repoFilePath(store, REPO), "utf8");
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "al-outside-")));
+    roots.push(outside);
+    symlinkSync(outside, join(store, "archive"));
+    const r = await runLearningsCli(
+      ["add", "--title=new item", "--body=new body"],
+      deps,
+    );
+    strictEqual(r.exitCode, 1);
+    ok(r.stderr.includes("archive"));
+    strictEqual(readFileSync(repoFilePath(store, REPO), "utf8"), before);
+    strictEqual(messages.length, 0);
+    strictEqual(readdirSync(outside).length, 0);
+  });
+});
+
+describe("agent-learnings show --archived", () => {
+  const archivedEntry = (n: number, over: Record<string, unknown> = {}) => ({
+    ...commonEntry(`L-${(0x600 + n).toString(16).padStart(12, "0")}`),
+    title: `archived topic ${n}`,
+    body: `archived body ${n}`,
+    ...over,
+  });
+  const seedArchive = (store: string) => {
+    ok(appendToArchive(store, REPO, [archivedEntry(1)]).ok);
+    ok(
+      appendToArchive(store, COMMON_KEY, [
+        archivedEntry(2, { title: "common archived topic" }),
+      ]).ok,
+    );
+  };
+  it("prints the repo and common archive with bodies", async () => {
+    const { deps, store } = setup();
+    seedArchive(store);
+    const r = await runLearningsCli(["show", "--archived"], deps);
+    strictEqual(r.exitCode, 0, r.stderr);
+    ok(r.stdout.includes("archived body 1"));
+    ok(r.stdout.includes("archived body 2"));
+    ok(r.stdout.includes("archive:"));
+  });
+  it("combines with --grep (AND) and --id like show", async () => {
+    const { deps, store } = setup();
+    seedArchive(store);
+    const grep = await runLearningsCli(
+      ["show", "--archived", "--grep=topic 1"],
+      deps,
+    );
+    ok(grep.stdout.includes("archived body 1"));
+    ok(!grep.stdout.includes("archived body 2"));
+    const byId = await runLearningsCli(
+      ["show", "--archived", `--id=${archivedEntry(2).id}`],
+      deps,
+    );
+    ok(byId.stdout.includes("archived body 2"));
+    ok(!byId.stdout.includes("archived body 1"));
+    const none = await runLearningsCli(
+      ["show", "--archived", "--grep=nothing-matches"],
+      deps,
+    );
+    strictEqual(none.exitCode, 0);
+    strictEqual(none.stdout, "");
+    ok(none.stderr.includes("一致する学びが無い"));
+  });
+  it("exits 0 with empty stdout and a note on stderr when there is no archive", async () => {
+    const { deps } = setup();
+    const r = await runLearningsCli(["show", "--archived"], deps);
+    strictEqual(r.exitCode, 0);
+    strictEqual(r.stdout, "");
+    ok(r.stderr.includes("archive はまだ無い"));
+  });
+  it("rejects --archived together with --retired", async () => {
+    const { deps } = setup();
+    const r = await runLearningsCli(["show", "--archived", "--retired"], deps);
+    strictEqual(r.exitCode, 1);
+    ok(r.stderr.includes("--archived"));
+  });
+  it("does not count as a read, and keeps archive ids out of the plain show", async () => {
+    const { deps, store, paths } = setup();
+    seedArchive(store);
+    await runLearningsCli(["show", "--archived"], deps);
+    strictEqual(existsSync(paths.readsLog), false);
+    const plain = await runLearningsCli(["show"], deps);
+    ok(!plain.stdout.includes("archived"));
+  });
+  it("shows the archive counts in status", async () => {
+    const { deps, store } = setup();
+    seedArchive(store);
+    const r = await runLearningsCli(["status"], deps);
+    ok(r.stdout.includes("archive: repo 1 common 1"));
+  });
+  it("shows zero counts in status without an archive", async () => {
+    const { deps } = setup();
+    const r = await runLearningsCli(["status"], deps);
+    ok(r.stdout.includes("archive: repo 0 common 0"));
+  });
+  describe("review lines in status", () => {
+    const seedRepo = (
+      store: string,
+      extras: Array<Array<[string, string]>>,
+    ) => {
+      ok(
+        writeLearnings(store, {
+          format: 2,
+          key: REPO,
+          readOnly: false,
+          entries: extras.map((extra, n) => ({
+            ...archivedEntry(n + 10),
+            repos: [],
+            extra,
+          })),
+        }).ok,
+      );
+    };
+    const reviewLine = (stdout: string) =>
+      stdout.split("\n").filter((line) => line.startsWith("review:"));
+    it("shows no previous review, zero candidates and the doubt count", async () => {
+      const { deps, store } = setup();
+      seedRepo(store, [[["doubt", "2026-10-20T00:00:00Z"]], []]);
+      const r = await runLearningsCli(["status"], deps);
+      deepStrictEqual(reviewLine(r.stdout), [
+        "review: 前回 なし 候補 0 対象外 2 要確認 1",
+      ]);
+    });
+    it("shows the last finished time and a failure alert from review.json", async () => {
+      const { deps, store } = setup();
+      seedRepo(store, []);
+      writeFileSync(
+        join(store, ".state", "review.json"),
+        JSON.stringify({
+          v: 1,
+          repos: {
+            [REPO]: {
+              finishedAt: "2026-11-01T00:00:00Z",
+              triedAt: "2026-11-09T00:00:00Z",
+              failures: 3,
+            },
+          },
+        }),
+      );
+      const r = await runLearningsCli(["status"], deps);
+      const lines = reviewLine(r.stdout);
+      ok(lines[0]?.includes("前回 2026-11-01T00:00:00Z"), lines.join("|"));
+      ok(lines[1]?.includes("続けて 3 回失敗"), lines.join("|"));
+    });
+  });
+  it("refuses an archive directory that escapes the store", async () => {
+    const { deps, store } = setup();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "al-outside-")));
+    roots.push(outside);
+    symlinkSync(outside, join(store, "archive"));
+    const r = await runLearningsCli(["show", "--archived"], deps);
+    strictEqual(r.stdout, "");
+    ok(r.stderr.includes("archive を読めなかった"));
+  });
+});
+
 describe("agent-learnings show --on=session", () => {
   it("tells how many scene-only learnings were left out", async () => {
     const { deps, store } = setup();
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: [
@@ -254,7 +463,7 @@ describe("agent-learnings show --on=session", () => {
             body: "b",
             seen: 1,
             repos: [REPO],
-            updated: "2026-10-01",
+            updated: "2026-10-01T00:00:00Z",
             extra: [["on", "cmd:git commit"]],
           },
         ],
@@ -663,7 +872,7 @@ describe("inbox voting validation and recovery", () => {
         seedCommon(store, []);
         ok(
           writeLearnings(store, {
-            format: 1,
+            format: 2,
             key: "retired",
             readOnly: false,
             entries: [commonEntry(ID)],
@@ -887,7 +1096,7 @@ describe("agent-learnings vote and propose", () => {
       if (scenario === "retired")
         ok(
           writeLearnings(store, {
-            format: 1,
+            format: 2,
             key: "retired",
             readOnly: false,
             entries: [commonEntry(ID)],
@@ -896,7 +1105,7 @@ describe("agent-learnings vote and propose", () => {
       if (scenario === "repo")
         ok(
           writeLearnings(store, {
-            format: 1,
+            format: 2,
             key: REPO,
             readOnly: false,
             entries: [commonEntry(ID)],
@@ -1211,7 +1420,7 @@ describe("agent-learnings vote and propose", () => {
     const { deps, store } = setup({ sessionId: "s1", voteReader: "claude" });
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: [commonEntry("L-000000000099")],
@@ -1361,7 +1570,7 @@ describe("agent-learnings human changes", () => {
     const { deps, store } = setup({ ...human });
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: [commonEntry(ID)],
@@ -1402,7 +1611,7 @@ describe("agent-learnings human changes", () => {
     const { deps, store } = setup();
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: [commonEntry(ID)],
@@ -1518,7 +1727,7 @@ describe("agent-learnings human changes", () => {
     );
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: COMMON_KEY,
         readOnly: false,
         entries: full,
@@ -1739,7 +1948,7 @@ describe("agent-learnings human changes", () => {
     seedCommon(store, [commonEntry(ID), commonEntry("L-000000000002")]);
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: "retired",
         readOnly: false,
         entries: [retiredEntry],
@@ -1860,7 +2069,7 @@ describe("agent-learnings retired and open proposals", () => {
     const { deps, store, paths } = setup({ cwd: "/outside" });
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: "retired",
         readOnly: false,
         entries: [

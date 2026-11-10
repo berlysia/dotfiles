@@ -25,7 +25,7 @@ import {
   readLearnings,
   storePaths,
   writeFileSyncAtomic,
-  writeLearnings,
+  writeLearningsWithArchive,
 } from "./store.ts";
 
 export type InboxRequest =
@@ -468,7 +468,11 @@ export function applyInboxLocked(
       );
       continue;
     }
-    const written = writeLearnings(store, applied.value.file);
+    const written = writeLearningsWithArchive(
+      store,
+      applied.value.file,
+      applied.value.evictedEntries,
+    );
     if (!written.ok) {
       reject(
         `ops rejected: ${written.reason}`.slice(0, 200),

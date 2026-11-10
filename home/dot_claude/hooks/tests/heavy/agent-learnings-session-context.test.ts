@@ -23,6 +23,7 @@ import { runGit } from "../../lib/run-git.ts";
 import {
   initStore,
   defaultStoreDir,
+  readLearnings,
   storePaths,
   writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
@@ -87,7 +88,9 @@ describe("buildSessionLearningsContext", () => {
         runGit,
         now: new Date(),
       });
-      ok((out ?? "").includes("b を使う"));
+      // 起動時の注入は索引なので、取り込んだ項目は見出し（t）だけが出て本文は出ない
+      ok(/- \[L-[0-9a-f]+\] t\n/.test(out ?? ""));
+      ok(!(out ?? "").includes("b を使う"));
       ok(
         readFileSync(join(store, ".state/reads.log"), "utf8").includes(
           '"reader":"claude"',
@@ -121,12 +124,12 @@ describe("buildSessionLearningsContext", () => {
       body: "body",
       seen: 1,
       repos: ["github.com/foo/bar"],
-      updated: "2026-10-01",
+      updated: "2026-10-01T00:00:00Z",
       extra: [],
     };
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: COMMON_KEY,
         readOnly: false,
         entries: [entry],
@@ -152,6 +155,47 @@ describe("buildSessionLearningsContext", () => {
     ok(appendLedgerRecord(store, apply).ok);
     return { root, repo, home, store, entry };
   }
+
+  it("writes updated as a second-resolution UTC time for an imported inbox entry, without src or why", async () => {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-learnings-session-ts-")),
+    );
+    try {
+      const repo = join(root, "repo");
+      const home = join(root, "home");
+      execFileSync("git", ["init", "-q", repo]);
+      execFileSync("git", [
+        "-C",
+        repo,
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/foo/bar.git",
+      ]);
+      const store = defaultStoreDir(home);
+      initStore(store, runGit);
+      const now = new Date("2026-11-08T01:02:03.456Z");
+      writeInboxRequest(
+        store,
+        {
+          op: "add",
+          repoKey: "github.com/foo/bar",
+          title: "t",
+          body: "b を使う",
+          reader: "codex",
+        },
+        now,
+      );
+      await buildSessionLearningsContext({ cwd: repo, home, runGit, now });
+      const file = readLearnings(store, "github.com/foo/bar");
+      ok(file.ok);
+      const imported = file.value.entries[0];
+      strictEqual(imported?.updated, "2026-11-08T01:02:03Z");
+      deepStrictEqual(imported?.extra, []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it("reconciles a pending apply under lock and commits it before rendering", async () => {
     const { root, repo, home, store, entry } = setupPendingRetirement();
@@ -191,6 +235,13 @@ describe("buildSessionLearningsContext", () => {
       );
       ok(message.includes("fact (s1): fact one"));
       ok(message.includes("fact (s2): fact two"));
+      // retired は日付のまま
+      const retired = readLearnings(store, "retired");
+      ok(retired.ok);
+      deepStrictEqual(
+        retired.value.entries[0]?.extra.find(([k]) => k === "retired"),
+        ["retired", "2026-11-08"],
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -227,7 +278,7 @@ describe("buildSessionLearningsContext start-time filter", () => {
     body: `body ${n}`,
     seen: 1,
     repos: ["github.com/foo/bar"],
-    updated: "2026-10-01",
+    updated: "2026-10-01T00:00:00Z",
     extra,
   });
   async function startContext(
@@ -256,7 +307,7 @@ describe("buildSessionLearningsContext start-time filter", () => {
         ["common", commonEntries],
       ] as const)
         ok(
-          writeLearnings(store, { format: 1, key, readOnly: false, entries })
+          writeLearnings(store, { format: 2, key, readOnly: false, entries })
             .ok,
         );
       return await buildSessionLearningsContext({

@@ -38,7 +38,7 @@ const entry = (n: number, on: string, body = `body ${n}`): LearningEntry => ({
   body,
   seen: 1,
   repos: [KEY],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: [["on", on]],
 });
 
@@ -50,11 +50,11 @@ function setup(entries: LearningEntry[], common: LearningEntry[] = []) {
   mkdirSync(join(store, "repos"), { mode: 0o700 });
   ensureStateDirs(store);
   ok(
-    writeLearnings(store, { format: 1, key: KEY, readOnly: false, entries }).ok,
+    writeLearnings(store, { format: 2, key: KEY, readOnly: false, entries }).ok,
   );
   ok(
     writeLearnings(store, {
-      format: 1,
+      format: 2,
       key: COMMON_KEY,
       readOnly: false,
       entries: common,

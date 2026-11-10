@@ -39,9 +39,18 @@ import {
 } from "../lib/agent-learnings/core/inbox.ts";
 import { runGit, type RunGit } from "../lib/run-git.ts";
 import {
+  REVIEW_FAILURE_ALERT,
+  readReviewState,
+  reportFor,
+} from "../lib/agent-learnings/core/review.ts";
+import { locateTranscript } from "../lib/agent-learnings/claude/transcript.ts";
+import {
   COMMON_KEY,
+  getExtra,
   parseLearningsFile,
+  makeSrc,
   serializeLearningsFile,
+  timestampOf,
   type LearningEntry,
   type LearningsFile,
 } from "../lib/agent-learnings/core/learnings-file.ts";
@@ -58,7 +67,11 @@ import {
   type ReconcileResult,
 } from "../lib/agent-learnings/core/apply.ts";
 import { readNoPromote } from "../lib/agent-learnings/core/no-promote.ts";
-import { applyOps, type LearningOp } from "../lib/agent-learnings/core/ops.ts";
+import {
+  applyOps,
+  type LearningOp,
+  type OpsSource,
+} from "../lib/agent-learnings/core/ops.ts";
 import { promoteManually } from "../lib/agent-learnings/core/promote.ts";
 import {
   blockedHeadings,
@@ -132,7 +145,10 @@ import {
   storeGitArgs,
   storePaths,
   writeFileSyncAtomic,
+  archiveFilePath,
+  readArchive,
   writeLearnings,
+  writeLearningsWithArchive,
 } from "../lib/agent-learnings/core/store.ts";
 import { loadRedactList } from "../lib/redact-secrets.ts";
 import { getHomeDir } from "../lib/path-utils.ts";
@@ -196,11 +212,12 @@ export function detectVotingIdentity(
 
 const USAGE = [
   "usage: agent-learnings <command>",
-  "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]...",
+  "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]... [--archived]",
+  "                   --archived は上限を超えて追い出した学び（archive）を本文つきで出す（--retired とは同時に使えない）",
   "                   --on=TRIGGER は on がその trigger に等しい項目だけ（session は on の無い項目も含む）",
   "                   --grep は見出し・本文・id の部分一致（大文字小文字を区別しない、複数で AND）。--id は複数で OR",
   "  path [--common]",
-  "  add --title=T --body=B [--common] [--on=TRIGGER]...",
+  "  add --title=T --body=B [--common] [--on=TRIGGER]... [--why=EVIDENCE]",
   "                   --on は最大 4 個。session / cmd:<語> <語> / path:<部分>/<部分>/ / path:*.<a>.<b>",
   "  remove <id>    (common の学びはエージェントから消せない。vote を使う)",
   "  vote <L-id|P-id> --fact=FACT",
@@ -260,6 +277,7 @@ interface ShowArgs {
   ids: readonly string[];
   on: Trigger | undefined;
   retired: boolean;
+  archived: boolean;
 }
 
 // 不正な値はエージェントの入力そのもの。parseArgs の例外文にも値が入りうるので、
@@ -278,6 +296,7 @@ function parseShowArgs(
         id: { type: "string", multiple: true },
         on: { type: "string", multiple: true },
         retired: { type: "boolean" },
+        archived: { type: "boolean" },
       },
       strict: true,
     }));
@@ -298,6 +317,9 @@ function parseShowArgs(
   const greps = values.grep ?? [];
   const ids = values.id ?? [];
   const retired = values.retired ?? false;
+  const archived = values.archived ?? false;
+  if (retired && archived)
+    return { ok: false, message: "--archived と --retired は同時に使えない" };
   if (
     greps.length > MAX_FILTER_FLAGS ||
     greps.some((word) => word.length === 0 || word.length > MAX_GREP_LENGTH)
@@ -325,6 +347,7 @@ function parseShowArgs(
       ids,
       on,
       retired,
+      archived,
     },
   };
 }
@@ -386,6 +409,55 @@ function renderRetired(file: LearningsFile, path: string): string {
   return lines.length === 1 ? "" : lines.join("\n");
 }
 
+// 上限を超えて追い出した学び。読み込みの口（store の readArchive）を通し、本文つきで出す。
+// 場面の絞り込み以外の注入の仕組み（開始時の件数・修正案の行）には載らず、reads にも数えない
+function runShowArchived(
+  store: string,
+  repoKey: string,
+  show: ShowArgs,
+): RunLearningsCliResult {
+  const repoRead = readArchive(store, repoKey);
+  const commonRead = readArchive(store, COMMON_KEY);
+  const repoPath = archiveFilePath(store, repoKey);
+  const commonPath = archiveFilePath(store, COMMON_KEY);
+  const unreadable = [
+    ...(repoRead.ok ? [] : [repoPath]),
+    ...(commonRead.ok ? [] : [commonPath]),
+  ];
+  if (unreadable.length > 0)
+    return done(0, "", `archive を読めなかった（${unreadable.join(" / ")}）\n`);
+  const total =
+    (repoRead.ok ? repoRead.value.entries.length : 0) +
+    (commonRead.ok ? commonRead.value.entries.length : 0);
+  if (total === 0) return done(0, "", "archive はまだ無い\n");
+  const repo = filterShow(
+    repoRead.ok ? repoRead.value : emptyFile(repoKey),
+    show,
+  );
+  const common = filterShow(
+    commonRead.ok ? commonRead.value : emptyFile(COMMON_KEY),
+    show,
+  );
+  const rendered = renderLearningsDetailed({
+    repo,
+    common,
+    repoPath,
+    commonPath,
+    archived: true,
+    omittedHint: FILTERED_OMITTED_HINT,
+  });
+  if (rendered === null || rendered.shown.length === 0)
+    return done(0, "", "一致する学びが無い（show --archived）\n");
+  return done(0, `${rendered.text}\n`);
+}
+
+const emptyFile = (key: string): LearningsFile => ({
+  format: 1,
+  key,
+  readOnly: false,
+  entries: [],
+});
+
 function runShow(
   args: readonly string[],
   deps: RunLearningsCliDeps,
@@ -400,6 +472,7 @@ function runShow(
   // reads は「開始時に show したか」の指標。開始時と同じ全件（または session の絞り込み）だけ数える
   const countsAsRead =
     !show.retired &&
+    !show.archived &&
     show.greps.length === 0 &&
     show.ids.length === 0 &&
     (show.on === undefined || show.on.kind === "session");
@@ -428,6 +501,8 @@ function runShow(
     }
     const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, deps.runGit);
     if (repoKey === null) return done(0);
+
+    if (show.archived) return runShowArchived(store, repoKey, show);
 
     const repoRead = readLearnings(store, repoKey);
     const commonRead = readLearnings(store, COMMON_KEY);
@@ -838,7 +913,8 @@ function commitMessage(
   return lines.length === 0 ? subject : `${subject}\n\n${lines.join("\n")}`;
 }
 
-const todayOf = (now: Date): string => now.toISOString().slice(0, 10);
+// updated に書く秒までの UTC 時刻（引数名は today のまま。日付だけを意味しない）
+const todayOf = (now: Date): string => timestampOf(now);
 
 type ReconciledStoreContext = {
   reconciliation: ReconcileResult;
@@ -965,6 +1041,23 @@ function inboxReader(deps: RunLearningsCliDeps): string {
     : "codex";
 }
 
+// 手動 add の出典。Claude Code のセッション id があればその先頭 8 桁（区間は持たない）、--why があればその文。
+// どちらも無ければ出典なし。Codex の thread id は使わない
+function manualSource(
+  deps: RunLearningsCliDeps,
+  why: string | undefined,
+): OpsSource | undefined {
+  const src =
+    deps.voteReader === "claude" && typeof deps.sessionId === "string"
+      ? makeSrc(deps.sessionId, null)
+      : undefined;
+  if (src === undefined && why === undefined) return undefined;
+  return {
+    ...(src === undefined ? {} : { src }),
+    ...(why === undefined ? {} : { why }),
+  };
+}
+
 async function runAdd(
   args: readonly string[],
   deps: RunLearningsCliDeps,
@@ -976,6 +1069,7 @@ async function runAdd(
       body: { type: "string" },
       common: { type: "boolean" },
       on: { type: "string", multiple: true },
+      why: { type: "string" },
     },
     strict: true,
   });
@@ -1028,13 +1122,18 @@ async function runAdd(
       ];
       const applied = applyOps(file.value, ops, {
         today: todayOf(deps.now),
+        source: manualSource(deps, values.why),
         repoKey,
         newId: () => `L-${randomBytes(6).toString("hex")}`,
         rules: { allowUrl: humanOnly },
         extraRedact,
       });
       if (!applied.ok) return fail(applied.reason);
-      const written = writeLearnings(store, applied.value.file);
+      const written = writeLearningsWithArchive(
+        store,
+        applied.value.file,
+        applied.value.evictedEntries,
+      );
       if (!written.ok) return fail(written.reason);
       const id = applied.value.addedIds[0] ?? "";
       const committed = commit(
@@ -1489,7 +1588,11 @@ async function runRemove(
           },
         );
         if (!removed.ok) return fail(removed.reason);
-        const written = writeLearnings(store, removed.value.file);
+        const written = writeLearningsWithArchive(
+          store,
+          removed.value.file,
+          removed.value.evictedEntries,
+        );
         if (!written.ok) return fail(written.reason);
         const committed = commit(
           commitMessage(
@@ -1912,7 +2015,11 @@ async function runPromote(
             : moved.reason,
         );
       // 書く順は common → 現在の repo。途中で落ちると重複が残る側に倒れる
-      const wroteCommon = writeLearnings(store, moved.value.common);
+      const wroteCommon = writeLearningsWithArchive(
+        store,
+        moved.value.common,
+        moved.value.evictedEntries,
+      );
       if (!wroteCommon.ok) return fail(wroteCommon.reason);
       const wroteRepo = writeLearnings(store, moved.value.repoFile);
       if (!wroteRepo.ok) return fail(wroteRepo.reason);
@@ -2308,6 +2415,41 @@ function metricsStatusLines(
   return lines;
 }
 
+// 今の repo と common の archive の件数。読めなければ読めないと出す
+function archiveStatusLine(store: string, deps: RunLearningsCliDeps): string {
+  const count = (key: string): string => {
+    const read = readArchive(store, key);
+    return read.ok ? String(read.value.entries.length) : "読めない";
+  };
+  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  return `archive: repo ${repoKey === null ? "-" : count(repoKey)} common ${count(COMMON_KEY)}`;
+}
+
+// 定期の見直しの状況。前回の時刻、候補と対象外の数、要確認の件数、続けた失敗
+function reviewStatusLines(store: string, deps: RunLearningsCliDeps): string[] {
+  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  if (repoKey === null) return ["review: -（repo を判定できない）"];
+  const state = readReviewState(store).repos[repoKey];
+  const read = readLearnings(store, repoKey);
+  if (!read.ok) return ["review: 読めない"];
+  const projects = join(deps.home, ".claude", "projects");
+  const report = reportFor(read.value, (session) =>
+    locateTranscript(projects, session),
+  );
+  const doubt = read.value.entries.filter(
+    (entry) => getExtra(entry, "doubt") !== undefined,
+  ).length;
+  const last = state?.finishedAt === undefined ? "なし" : state.finishedAt;
+  const lines = [
+    `review: 前回 ${controlFree(last)} 候補 ${report.candidates.length} 対象外 ${report.excludedTotal} 要確認 ${doubt}`,
+  ];
+  if ((state?.failures ?? 0) >= REVIEW_FAILURE_ALERT)
+    lines.push(
+      `review: 続けて ${state?.failures} 回失敗（.state/review-runs.log を見る）`,
+    );
+  return lines;
+}
+
 function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   const store = defaultStoreDir(deps.home);
   if (!storeExists(store))
@@ -2376,6 +2518,8 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
     }
   }
 
+  lines.push(archiveStatusLine(store, deps));
+  lines.push(...reviewStatusLines(store, deps));
   const jobs = countJobs(store);
   lines.push(
     `queue: ${jobs.queue} processing: ${jobs.processing} failed: ${jobs.failed}`,

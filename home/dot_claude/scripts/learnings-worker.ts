@@ -32,8 +32,34 @@ import {
 } from "../hooks/lib/agent-learnings/claude/distill.ts";
 import {
   checkTranscript,
+  locateTranscript,
   reduceTranscript,
 } from "../hooks/lib/agent-learnings/claude/transcript.ts";
+import {
+  buildReviewSystemPrompt,
+  buildReviewUserPrompt,
+  reduceForReview,
+} from "../hooks/lib/agent-learnings/claude/review-prompt.ts";
+import {
+  appendReviewRun,
+  markReviewFailed,
+  markReviewFinished,
+  parseVerdicts,
+  planReviewOps,
+  readReviewState,
+  reportFor,
+  rotateReviewRunsLog,
+  selectGroup,
+  shouldRunReview,
+  snapshotOf,
+  triggerOfJob,
+  writeReviewState,
+  type JobOutcome,
+  type ReviewRunLine,
+  type ReviewState,
+  type ShownEntry,
+  type VerdictCounts,
+} from "../hooks/lib/agent-learnings/core/review.ts";
 import { isWorkerSession } from "../hooks/lib/agent-learnings/claude/worker-guard.ts";
 import type { RunGit } from "../hooks/lib/run-git.ts";
 import { runGit as realRunGit } from "../hooks/lib/run-git.ts";
@@ -47,7 +73,9 @@ import {
 import {
   COMMON_KEY,
   parseLearningsFile,
+  makeSrc,
   serializeLearningsFile,
+  timestampOf,
   type LearningsFile,
 } from "../hooks/lib/agent-learnings/core/learnings-file.ts";
 import {
@@ -96,6 +124,7 @@ import {
   readLearnings,
   rotateLogs,
   storePaths,
+  appendToArchive,
   writeLearnings,
 } from "../hooks/lib/agent-learnings/core/store.ts";
 import { loadRedactList } from "../hooks/lib/redact-secrets.ts";
@@ -106,6 +135,8 @@ export type WorkerDeps = {
   store: string;
   now: () => Date;
   queryFn: DistillQueryFn;
+  // 定期の見直しが呼ぶ query 関数。省けば見直しは走らない（テストが偽の応答を注入する）
+  reviewQueryFn?: DistillQueryFn;
   runGit: RunGit;
   claudePath: string | undefined;
   extraRedact: readonly RegExp[];
@@ -221,13 +252,17 @@ function rereadOtherRepoFiles(
   return others;
 }
 
+const optionalSrc = (src: string | undefined): { src?: string } =>
+  src === undefined ? {} : { src };
+
 // ジョブの検査・縮約・LLM・適用。ジョブの終わり方（complete / fail / release）はここで決める
-async function processJob(run: Run, job: QueueJob): Promise<void> {
+async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
   const { deps } = run;
   const { store } = deps;
-  const retry = (result: "failed" | "rejected", reason: string): void => {
+  const retry = (result: "failed" | "rejected", reason: string): JobOutcome => {
     failJob(store, job);
     logRun(run, job, result, reason);
+    return "retry";
   };
   const projectsDir = join(deps.home, ".claude/projects");
 
@@ -272,7 +307,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
     // 位置は記録しない。次に同じ session が終わったとき、この発言も合わせて数え直す
     completeJob(store, job.sessionId);
     logRun(run, job, "skipped", "fewer than 3 user turns");
-    return;
+    return "skipped";
   }
 
   const repoFile = readLearnings(store, job.repoKey);
@@ -285,11 +320,13 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
   ) {
     failJobNow(store, job);
     logRun(run, job, "failed", "learnings file unreadable");
-    return;
+    return "failed";
   }
   // LLM に見せた repo の id
   const shownIds = new Set(repoFile.value.entries.map((e) => e.id));
   const today = deps.now().toISOString().slice(0, 10);
+  // updated に書く秒までの UTC 時刻。1 回の処理で 1 つだけ作る
+  const stamp = timestampOf(deps.now());
   // 昇格の候補（lock の外で読む。見せた候補の id を覚えておき、lock の中で照合する）
   const noPromote = readNoPromote(store);
   const otherFiles = readOtherRepoFiles(store, job.repoKey);
@@ -344,7 +381,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
     (): Outcome => {
       applyInboxLocked(store, {
         now: deps.now(),
-        today,
+        today: stamp,
         runGit: deps.runGit,
         extraRedact: deps.extraRedact,
       });
@@ -353,7 +390,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       const reconcile = () => {
         const result = reconcileLedger({
           store,
-          today,
+          today: stamp,
           now: deps.now().toISOString(),
           newApplyId: () => `A-${randomBytes(6).toString("hex")}`,
         });
@@ -412,7 +449,17 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       );
       if (!groups.ok) return early({ kind: "ops-rejected" });
       const result = applyOps(current.value, parsed.ops, {
-        today,
+        today: stamp,
+        // その呼び出しが縮約に渡した区間（実際の始まりと終わり）を出典にする
+        source: {
+          ...optionalSrc(
+            makeSrc(job.sessionId, {
+              start: transcript.startOffset,
+              end: transcript.endOffset,
+            }),
+          ),
+          whyFromEvidence: true,
+        },
         repoKey: job.repoKey,
         newId,
         rules: { allowUrl: false },
@@ -423,7 +470,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       const next = result.value;
       const promoted = applyPromotes({
         repoKey: job.repoKey,
-        today,
+        today: stamp,
         repoFile: next.file,
         others,
         common: common.value,
@@ -451,6 +498,20 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       )
         writes.push(promo.repoFile);
       let wroteFiles = false;
+      // 追い出した学びの archive を、active より先にすべて書く。archive が失敗したら
+      // active はどれも書かない（落ちる側は重複が残る側。同じ id は次の追い出しで足されない）
+      for (const [key, evicted] of [
+        [job.repoKey, next.evictedEntries],
+        [COMMON_KEY, promo.evictedEntries],
+      ] as const) {
+        if (evicted.length === 0) continue;
+        const archived = appendToArchive(store, key, evicted);
+        if (!archived.ok) {
+          commit([], wroteFiles);
+          return { kind: "unreadable" };
+        }
+        wroteFiles = true;
+      }
       for (const file of writes) {
         if (!writeLearnings(store, file).ok) {
           commit([], wroteFiles);
@@ -554,13 +615,13 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
     // store lock が取れない・作れない: ジョブ自体に問題は無いので attempts を使わずに戻す
     releaseJob(store, job);
     logRun(run, job, "skipped", "lock busy");
-    return;
+    return "skipped";
   }
   const outcome = locked.value;
   if (outcome.kind === "unreadable") {
     failJobNow(store, job);
     logRun(run, job, "failed", "learnings file unreadable");
-    return;
+    return "failed";
   }
   if (outcome.kind === "ops-rejected")
     return retry("rejected", outcome.reason ?? "ops rejected");
@@ -586,6 +647,180 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       },
       deps.now(),
     );
+  }
+  return "applied";
+}
+
+const ZERO_COUNTS: VerdictCounts = { ok: 0, fix: 0, doubt: 0, dup: 0 };
+
+// 定期の見直し（K4）。通常の job の完了・再試行には影響しない（failJob も積み直しも呼ばない）。
+// 失敗は review.json の試した時刻と失敗の回数に残すだけで、例外は外へ出さない
+async function runReview(run: Run, job: QueueJob): Promise<void> {
+  const { deps } = run;
+  const { store } = deps;
+  const reviewQuery = deps.reviewQueryFn;
+  if (reviewQuery === undefined) return;
+  const projectsDir = join(deps.home, ".claude/projects");
+  const repoKey = job.repoKey;
+  const lockWaitMs = deps.lockWaitMs ?? STORE_LOCK_WAIT_MS;
+  const stat = {
+    candidates: 0,
+    excluded: 0,
+    groupsSkipped: 0,
+    verdicts: { ...ZERO_COUNTS },
+    dropped: 0,
+    costUsd: undefined as number | undefined,
+  };
+  const log = (result: ReviewRunLine["result"], reason?: string): void => {
+    appendReviewRun(store, {
+      schemaVersion: 1,
+      at: deps.now().toISOString(),
+      repo: repoKey,
+      result,
+      candidates: stat.candidates,
+      excluded: stat.excluded,
+      groupsSkipped: stat.groupsSkipped,
+      verdicts: stat.verdicts,
+      dropped: stat.dropped,
+      ...(reason === undefined ? {} : { reason }),
+      ...(stat.costUsd === undefined ? {} : { costUsd: stat.costUsd }),
+    });
+  };
+  // review.json の更新は lock の中で読み直して行う（他の repo の記録を巻き戻さない）
+  const updateState = async (
+    change: (state: ReviewState) => ReviewState,
+  ): Promise<void> => {
+    await withStoreLock(storePaths(store).state, { waitMs: lockWaitMs }, () =>
+      writeReviewState(store, change(readReviewState(store))),
+    );
+  };
+  const fail = async (reason: string): Promise<void> => {
+    log("failed", reason);
+    await updateState((state) => markReviewFailed(state, repoKey, deps.now()));
+  };
+
+  try {
+    touchLock(storePaths(store).state, WORKER_LOCK);
+    const file = readLearnings(store, repoKey);
+    if (!file.ok || file.value.readOnly)
+      return fail("learnings file unreadable");
+    const report = reportFor(file.value, (session) =>
+      locateTranscript(projectsDir, session),
+    );
+    stat.candidates = report.candidates.length;
+    stat.excluded = report.excludedTotal;
+
+    // 区間を再現できないまとまりは飛ばして、次のまとまりを選ぶ（モデルは呼ばないので費用はかからない）
+    const skip = new Set<string>();
+    let group = selectGroup(report.candidates, undefined, skip);
+    let reduced: ReturnType<typeof reduceForReview> | undefined;
+    while (group.length > 0) {
+      const head = group[0]!;
+      reduced = reduceForReview({
+        transcriptPath: head.transcriptPath,
+        projectsDir,
+        start: head.start,
+        end: head.end,
+        extraRedact: deps.extraRedact,
+      });
+      if (reduced.ok) break;
+      skip.add(head.groupKey);
+      stat.groupsSkipped += 1;
+      group = selectGroup(report.candidates, undefined, skip);
+    }
+    if (group.length === 0 || reduced === undefined || !reduced.ok) {
+      log("no-candidates");
+      await updateState((state) =>
+        markReviewFinished(state, repoKey, deps.now()),
+      );
+      return;
+    }
+
+    const head = group[0]!;
+    const candidateIds = group.map((c) => c.entry.id);
+    const candidateSet = new Set(candidateIds);
+    const fileIds = new Set(file.value.entries.map((e) => e.id));
+    // 判定の根拠として渡した姿。候補と、同じファイルのほかの entry（dup の相手）
+    const shown = new Map<string, ShownEntry>(
+      file.value.entries.map((e) => [e.id, snapshotOf(e)]),
+    );
+    const answer = await runDistill({
+      queryFn: reviewQuery,
+      userPrompt: buildReviewUserPrompt({
+        today: deps.now().toISOString().slice(0, 10),
+        transcript: reduced.text,
+        candidates: group.map((c) => c.entry),
+        others: file.value.entries.filter((e) => !candidateSet.has(e.id)),
+      }),
+      systemPrompt: buildReviewSystemPrompt(),
+      cwd: storePaths(store).workerCwd,
+      claudePath: deps.claudePath,
+      parentEnv: run.env,
+      ...(deps.llmTimeoutMs === undefined
+        ? {}
+        : { timeoutMs: deps.llmTimeoutMs }),
+    });
+    touchLock(storePaths(store).state, WORKER_LOCK);
+    if (answer.ok) stat.costUsd = answer.costUsd;
+    if (!answer.ok) return fail("llm failed");
+    const verdicts = parseVerdicts(answer.raw, candidateIds, fileIds);
+    if (!verdicts.ok) return fail("response rejected");
+
+    type Written = { kind: "written" } | { kind: "failed"; reason: string };
+    const stamp = timestampOf(deps.now());
+    const locked = await withStoreLock(
+      storePaths(store).state,
+      { waitMs: lockWaitMs },
+      (): Written => {
+        const current = readLearnings(store, repoKey);
+        if (!current.ok || current.value.readOnly)
+          return { kind: "failed", reason: "learnings file unreadable" };
+        const plan = planReviewOps({
+          verdicts: verdicts.verdicts,
+          shown,
+          current: current.value,
+          now: stamp,
+          src:
+            makeSrc(head.session, { start: head.start, end: head.end }) ?? "",
+        });
+        stat.verdicts = plan.counts;
+        stat.dropped = plan.dropped;
+        if (plan.ops.length > 0) {
+          const applied = applyOps(current.value, plan.ops, {
+            today: stamp,
+            repoKey,
+            newId: () => `L-${randomBytes(6).toString("hex")}`,
+            rules: { allowUrl: false },
+            extraRedact: deps.extraRedact,
+          });
+          if (!applied.ok) return { kind: "failed", reason: "ops rejected" };
+          if (!writeLearnings(store, applied.value.file).ok)
+            return { kind: "failed", reason: "learnings file unreadable" };
+          commitStore(
+            store,
+            `learnings: review ${repoKey}\n\n${applied.value.evidence.join("\n")}`,
+            deps.runGit,
+          );
+        }
+        writeReviewState(
+          store,
+          markReviewFinished(readReviewState(store), repoKey, deps.now()),
+        );
+        return { kind: "written" };
+      },
+    );
+    if (!locked.ok) return fail("lock busy");
+    if (locked.value.kind === "failed") return fail(locked.value.reason);
+    log("reviewed");
+  } catch {
+    // 見直しの例外は通常の処理に持ち込まない
+    await fail("unexpected error").catch(() => undefined);
+  } finally {
+    try {
+      touchLock(storePaths(store).state, WORKER_LOCK);
+    } catch {
+      // lock の更新に失敗しても見直しの結果は変わらない
+    }
   }
 }
 
@@ -618,12 +853,25 @@ export async function runWorker(deps: WorkerDeps): Promise<WorkerResult> {
         run.tried.add(job.sessionId);
         touchLock(state, WORKER_LOCK);
         processed += 1;
-        await processJob(run, job);
+        const outcome = await processJob(run, job);
+        if (
+          shouldRunReview({
+            trigger: triggerOfJob(job.reason),
+            repoKey: isValidRepoKey(job.repoKey) ? job.repoKey : null,
+            outcome,
+            state: readReviewState(deps.store),
+            now: deps.now(),
+          })
+        )
+          await runReview(run, job);
       }
       await withStoreLock(
         state,
         { waitMs: deps.lockWaitMs ?? STORE_LOCK_WAIT_MS },
-        () => rotateLogs(deps.store),
+        () => {
+          rotateLogs(deps.store);
+          rotateReviewRunsLog(deps.store);
+        },
       );
       return { status: "done", processed };
     },
@@ -651,6 +899,7 @@ async function main(): Promise<void> {
     store: defaultStoreDir(home),
     now: () => new Date(),
     queryFn: query as unknown as DistillQueryFn,
+    reviewQueryFn: query as unknown as DistillQueryFn,
     runGit: realRunGit,
     claudePath: whichClaude(),
     extraRedact: loadRedactList(

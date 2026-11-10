@@ -7,6 +7,9 @@ import {
 } from "./entry-text.ts";
 import {
   COMMON_KEY,
+  PROVENANCE_KEYS,
+  sanitizeWhy,
+  setExtra,
   type LearningEntry,
   type LearningsFile,
 } from "./learnings-file.ts";
@@ -21,6 +24,7 @@ import {
 export const MAX_ENTRIES = 40;
 const EVIDENCE_MAX = 200;
 const ID_PATTERN = /^L-[0-9a-f]{12}$/;
+const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 export type LearningOp =
   | {
@@ -40,9 +44,35 @@ export type LearningOp =
       // （文と場面の食い違いを防ぐため。付け直すなら文と一緒に渡す）
       on?: ValidatedTriggers;
     }
-  | { op: "remove"; id: string; reason: string };
+  | { op: "remove"; id: string; reason: string }
+  // 見直しの手順のコードだけが作る。モデルの応答からは作れない（llm-ops は受け付けない）。
+  // 本文・on・updated・seen を変えず、checked と、渡された印だけを書く。
+  // doubt / dup は undefined なら今のまま、null なら消す
+  | {
+      op: "review";
+      id: string;
+      checked: string;
+      doubt?: string | null;
+      dup?: string | null;
+    }
+  // 見直しの修正。本文だけを変え、on は今のまま、seen は増やさず、updated と checked を
+  // 今の時刻にし、doubt と dup を消す。src は見直した区間（呼び出し側が作る）
+  | {
+      op: "review-fix";
+      id: string;
+      body: string;
+      evidence: string;
+      src: string;
+    };
+// 見出しか本文を作る・変える op に付ける出典。無ければ（Codex の inbox など）出典なしにする
+export type OpsSource = {
+  src?: string; // formatSrc の形。区間を持たない呼び出しは session id だけ
+  why?: string; // 固定の why（CLI の --why）
+  whyFromEvidence?: boolean; // true なら op の evidence を why にする（worker）
+};
 export type OpsContext = {
-  today: string;
+  today: string; // updated に書く秒までの UTC 時刻（名前は today のまま）
+  source?: OpsSource | undefined;
   repoKey: string | null; // null は repo の外での `add --common`。足す項目の repos は []
   newId: () => string;
   rules: TextRules;
@@ -51,6 +81,19 @@ export type OpsContext = {
   // ここに無い存在しない id への update / remove は応答全体を拒否する
   droppableIds?: ReadonlySet<string>;
 };
+// 根拠と見直しの印を消して、出典を付け直す
+function stampProvenance(
+  entry: LearningEntry,
+  source: OpsSource | undefined,
+  evidence: string,
+): void {
+  for (const key of PROVENANCE_KEYS) setExtra(entry, key, null);
+  if (source === undefined) return;
+  setExtra(entry, "src", source.src ?? null);
+  const why = source.whyFromEvidence === true ? evidence : source.why;
+  setExtra(entry, "why", why === undefined ? null : sanitizeWhy(why));
+}
+
 export type OpsResult =
   | {
       ok: true;
@@ -60,6 +103,8 @@ export type OpsResult =
         updatedIds: string[];
         removedIds: string[];
         evictedIds: string[];
+        // 追い出した entry の本体。archive に移すために呼び出し側へ返す
+        evictedEntries: LearningEntry[];
         evidence: string[];
         droppedCount: number;
       };
@@ -72,9 +117,14 @@ export function evictEntries(
   entries: readonly LearningEntry[],
   protectedIds: ReadonlySet<string>,
   limit: number,
-): { entries: LearningEntry[]; evictedIds: string[] } {
+): {
+  entries: LearningEntry[];
+  evictedIds: string[];
+  evictedEntries: LearningEntry[];
+} {
   const excess = entries.length - limit;
-  if (excess <= 0) return { entries: [...entries], evictedIds: [] };
+  if (excess <= 0)
+    return { entries: [...entries], evictedIds: [], evictedEntries: [] };
   const candidates = entries
     .map((entry, position) => ({ entry, position }))
     .filter(({ entry }) => !protectedIds.has(entry.id))
@@ -89,6 +139,7 @@ export function evictEntries(
   return {
     entries: entries.filter((e) => !drop.has(e.id)),
     evictedIds: candidates.map((c) => c.entry.id),
+    evictedEntries: candidates.map((c) => c.entry),
   };
 }
 
@@ -107,7 +158,12 @@ export function applyOps(
   const targetIds = new Set<string>();
   const addHeadings = new Set<string>();
   for (const op of ops) {
-    if (op.op === "remove" || op.op === "update") {
+    if (
+      op.op === "remove" ||
+      op.op === "update" ||
+      op.op === "review" ||
+      op.op === "review-fix"
+    ) {
       if (targetIds.has(op.id)) return fail("duplicate op on the same id");
       targetIds.add(op.id);
       if (op.op === "remove") removeIds.add(op.id);
@@ -175,6 +231,7 @@ export function applyOps(
               ? [["on", formatTriggers(op.on)]]
               : [],
         };
+        stampProvenance(created, ctx.source, ev);
         next.entries.push(created);
         touched.add(id);
         addedIds.push(id);
@@ -184,6 +241,61 @@ export function applyOps(
         if (op.on !== undefined && op.on.length > 0)
           evidence.push(`on: ${formatTriggers(op.on)}`);
       }
+    } else if (op.op === "review" || op.op === "review-fix") {
+      if (!ID_PATTERN.test(op.id)) return fail("invalid id");
+      const target = next.entries.find((e) => e.id === op.id);
+      if (!target) {
+        if (ctx.droppableIds?.has(op.id)) {
+          droppedCount += 1;
+          continue;
+        }
+        return fail(`unknown id ${op.id}`);
+      }
+      if (op.op === "review") {
+        if (!TIMESTAMP_PATTERN.test(op.checked))
+          return fail("invalid checked time");
+        if (typeof op.doubt === "string" && !TIMESTAMP_PATTERN.test(op.doubt))
+          return fail("invalid doubt time");
+        if (typeof op.dup === "string") {
+          if (
+            op.dup === op.id ||
+            !ID_PATTERN.test(op.dup) ||
+            !next.entries.some((e) => e.id === op.dup)
+          )
+            return fail("invalid dup partner");
+        }
+        setExtra(target, "checked", op.checked);
+        if (op.doubt !== undefined) setExtra(target, "doubt", op.doubt);
+        if (op.dup !== undefined) setExtra(target, "dup", op.dup);
+        evidence.push(
+          `review ${target.id}: ${op.doubt != null ? "doubt" : op.dup != null ? `dup ${op.dup}` : "checked"}`,
+        );
+        continue;
+      }
+      const ev = preprocessText(op.evidence, ctx.extraRedact);
+      if (ev.length < 1 || ev.length > EVIDENCE_MAX)
+        return fail("evidence length");
+      const body = preprocessText(op.body, ctx.extraRedact);
+      const bodyCheck = validateBody(body, ctx.rules);
+      if (!bodyCheck.ok) return fail(`body: ${bodyCheck.reason}`);
+      if (body === target.body) {
+        // 本文が同じなら ok と同じ（根拠も出典も動かさない）
+        setExtra(target, "checked", ctx.today);
+        setExtra(target, "doubt", null);
+        setExtra(target, "dup", null);
+        evidence.push(`review ${target.id}: checked`);
+        continue;
+      }
+      target.body = body;
+      target.updated = ctx.today;
+      touched.add(target.id);
+      updatedIds.push(target.id);
+      // 根拠と見直しの印を消して付け直す。on は触らない
+      for (const key of PROVENANCE_KEYS) setExtra(target, key, null);
+      setExtra(target, "src", op.src);
+      setExtra(target, "why", sanitizeWhy(ev));
+      setExtra(target, "checked", ctx.today);
+      evidence.push(`fix ${target.id}: ${ev}`);
     } else if (op.op === "update") {
       if (!ID_PATTERN.test(op.id)) return fail("invalid id");
       const target = next.entries.find((e) => e.id === op.id);
@@ -250,6 +362,7 @@ export function applyOps(
             : retagEntry(target, NO_TRIGGERS, "updated by worker");
         next.entries[at] = retagged.entry;
         if (retagged.line !== null) evidence.push(retagged.line);
+        stampProvenance(retagged.entry, ctx.source, ev);
       }
     } else {
       if (!ID_PATTERN.test(op.id)) return fail("invalid id");
@@ -282,6 +395,7 @@ export function applyOps(
       updatedIds,
       removedIds,
       evictedIds,
+      evictedEntries: evicted.evictedEntries,
       evidence,
       droppedCount,
     },

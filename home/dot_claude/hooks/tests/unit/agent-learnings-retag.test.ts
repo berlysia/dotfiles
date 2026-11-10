@@ -26,11 +26,11 @@ const entry = (n: number, on?: string): LearningEntry => ({
   body: `body ${n}`,
   seen: 3,
   repos: [KEY],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: on === undefined ? [] : [["on", on]],
 });
 const file = (key: string, entries: LearningEntry[]): LearningsFile => ({
-  format: 1,
+  format: 2,
   key,
   readOnly: false,
   entries,
@@ -57,7 +57,7 @@ describe("retagEntry", () => {
       "ev",
     );
     strictEqual(a.entry.seen, 3);
-    strictEqual(a.entry.updated, "2026-10-01");
+    strictEqual(a.entry.updated, "2026-10-01T00:00:00Z");
     strictEqual(a.line, `retag ${id(1)}: cmd:git commit -> cmd:git push (ev)`);
     const b = retagEntry(entry(1, "cmd:git commit"), trigs());
     strictEqual(b.line, `untag ${id(1)}: cmd:git commit`);
@@ -176,7 +176,7 @@ describe("applyRetag", () => {
     ok(r.ok);
     const e = r.file.entries[0];
     strictEqual(e?.seen, 3);
-    strictEqual(e?.updated, "2026-10-01");
+    strictEqual(e?.updated, "2026-10-01T00:00:00Z");
     deepStrictEqual(e?.extra, [["on", "cmd:git push"]]);
     strictEqual(r.lines.length, 1);
   });

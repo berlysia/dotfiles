@@ -139,6 +139,12 @@ const union = (...lists: Array<readonly string[]>): string[] => [
   ...new Set(lists.flat()),
 ];
 
+function carriedProvenance(entry: LearningEntry): Array<[string, string]> {
+  return entry.extra
+    .filter(([k]) => k === "src" || k === "why")
+    .map(([k, v]): [string, string] => [k, v]);
+}
+
 type CommonWrite = { id: string; merged: boolean };
 
 // 見出しが正規化して同じ項目があれば統合し、無ければ新しい項目を足す
@@ -168,10 +174,13 @@ function writeToCommon(
 function evictFromCommon(
   common: LearningsFile,
   protectedIds: ReadonlySet<string>,
-): string[] {
+): { evictedIds: string[]; evictedEntries: LearningEntry[] } {
   const evicted = evictEntries(common.entries, protectedIds, MAX_ENTRIES);
   common.entries = evicted.entries;
-  return evicted.evictedIds;
+  return {
+    evictedIds: evicted.evictedIds,
+    evictedEntries: evicted.evictedEntries,
+  };
 }
 
 // --- worker の昇格 -------------------------------------------------------
@@ -204,6 +213,8 @@ export type PromoteResult =
         appliedCount: number;
         droppedCount: number;
         promoteBlocked: number;
+        // common から追い出した entry の本体（archive/common.md に移す）
+        evictedEntries: LearningEntry[];
         // `on` を持つ項目を指していたので書き込みから外した promote の、その項目の id
         skippedIds: string[];
       };
@@ -238,6 +249,7 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
       droppedCount: 0,
       skippedIds: [],
       promoteBlocked: 0,
+      evictedEntries: [],
     },
   };
   if (input.ops.length === 0) return unchanged;
@@ -372,7 +384,8 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
           own?.repos ?? [],
         ),
         updated: input.today,
-        extra: [],
+        // 元の repo の entry の出典を引き継ぐ（無ければ出典なし）
+        extra: own === null ? [] : carriedProvenance(own),
       },
       input.today,
       input.newId,
@@ -389,7 +402,7 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
     if (own) repoFile.entries = repoFile.entries.filter((e) => e.id !== own.id);
   }
 
-  const evictedIds = evictFromCommon(common, protectedIds);
+  const { evictedIds, evictedEntries } = evictFromCommon(common, protectedIds);
   if (evictedIds.length > 0)
     commitLines.push(`evicted ${evictedIds.join(",")}`);
 
@@ -404,6 +417,7 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
       droppedCount,
       skippedIds,
       promoteBlocked,
+      evictedEntries,
     },
   };
 }
@@ -427,6 +441,7 @@ export type ManualPromoteResult =
         repoFile: LearningsFile;
         common: LearningsFile;
         commonId: string;
+        evictedEntries: LearningEntry[];
         commitLines: string[];
         // repo 名の部分が本文に含まれている。拒否はしない（人の判断）
         warnings: string[];
@@ -489,7 +504,10 @@ export function promoteManually(
   const commitLines = [
     `promote ${write.merged ? "merge " : ""}${write.id} <- ${input.id} (${input.repoKey})`,
   ];
-  const evictedIds = evictFromCommon(common, new Set([write.id]));
+  const { evictedIds, evictedEntries } = evictFromCommon(
+    common,
+    new Set([write.id]),
+  );
   if (evictedIds.length > 0)
     commitLines.push(`evicted ${evictedIds.join(",")}`);
 
@@ -503,6 +521,7 @@ export function promoteManually(
       repoFile,
       common,
       commonId: write.id,
+      evictedEntries,
       commitLines,
       warnings:
         leaked.length > 0

@@ -6,7 +6,7 @@ export type LearningEntry = {
   body: string;
   seen: number;
   repos: string[]; // 各要素が isValidRepoKey
-  updated: string; // /^\d{4}-\d{2}-\d{2}$/
+  updated: string; // UTC 秒までの時刻 /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/（日付だけの値は読み込みで T00:00:00Z に直す）
   extra: Array<[string, string]>;
 };
 export type LearningsFile = {
@@ -25,6 +25,92 @@ export const RETIRED_KEY = "retired";
 const HEADER = /^<!-- agent-learnings format: (\d+); key: (\S+) -->$/;
 const ID_PATTERN = /^L-[0-9a-f]{12}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const SRC_WITH_RANGE = /^[0-9a-f]{8}@(\d+)-(\d+)$/;
+const SRC_PLAIN = /^[0-9a-f]{8}$/;
+const WHY_MAX = 200;
+
+// 現在書き出す形式の版。1 も読み書きできるが、書き出しは常にこの版
+export const CURRENT_FORMAT = 2;
+
+// Date を秒までの UTC 時刻にする（updated に書く値）
+export function timestampOf(now: Date): string {
+  return now.toISOString().replace(/\.\d+Z$/, "Z");
+}
+
+// 日付だけなら、その日の T00:00:00Z に直す。秒までの時刻はそのまま。どちらでもなければ null
+export function normalizeUpdated(value: string): string | null {
+  if (DATE_PATTERN.test(value)) return `${value}T00:00:00Z`;
+  if (TIMESTAMP_PATTERN.test(value)) return value;
+  return null;
+}
+
+// meta 行の区切り "; " と HTML コメントの終わりを壊さない 1 行にする
+export function sanitizeWhy(raw: string): string {
+  return raw
+    .replace(/\s*[\r\n]+\s*/g, " ")
+    .replaceAll("; ", "、")
+    .replaceAll("<!--", "")
+    .replaceAll("-->", "")
+    .slice(0, WHY_MAX);
+}
+
+export type SrcRef = {
+  session: string;
+  range: { start: number; end: number } | null;
+};
+
+// 2 つの形以外は null（出典なし）
+export function parseSrc(value: string): SrcRef | null {
+  if (SRC_PLAIN.test(value)) return { session: value, range: null };
+  const m = SRC_WITH_RANGE.exec(value);
+  if (!m) return null;
+  return {
+    session: value.slice(0, 8),
+    range: { start: Number(m[1]), end: Number(m[2]) },
+  };
+}
+
+// session id の先頭 8 桁が 16 進でなければ（書いても読めない）undefined
+export function makeSrc(
+  sessionId: string,
+  range: { start: number; end: number } | null,
+): string | undefined {
+  const session = sessionId.slice(0, 8);
+  if (!SRC_PLAIN.test(session)) return undefined;
+  return formatSrc({ session, range });
+}
+
+export function formatSrc(ref: SrcRef): string {
+  return ref.range === null
+    ? ref.session
+    : `${ref.session}@${ref.range.start}-${ref.range.end}`;
+}
+
+// 見出しか本文を変えたときに消す、根拠と見直しの印
+export const PROVENANCE_KEYS = [
+  "src",
+  "why",
+  "checked",
+  "doubt",
+  "dup",
+] as const;
+
+export function setExtra(
+  entry: LearningEntry,
+  key: string,
+  value: string | null,
+): void {
+  entry.extra = entry.extra.filter(([k]) => k !== key);
+  if (value !== null && value !== "") entry.extra.push([key, value]);
+}
+
+export function getExtra(
+  entry: LearningEntry,
+  key: string,
+): string | undefined {
+  return entry.extra.find(([k]) => k === key)?.[1];
+}
 const EXTRA_KEY = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 type EntriesResult =
@@ -64,15 +150,21 @@ function parseMeta(
     return { ok: false, reason: "meta id" };
   if (seen === undefined || !/^\d+$/.test(seen))
     return { ok: false, reason: "meta seen" };
-  if (updated === undefined || !DATE_PATTERN.test(updated))
-    return { ok: false, reason: "meta updated" };
+  const normalized = updated === undefined ? null : normalizeUpdated(updated);
+  if (normalized === null) return { ok: false, reason: "meta updated" };
   if (repos === undefined) return { ok: false, reason: "meta repos" };
   const repoList = repos === "" ? [] : repos.split(",");
   if (!repoList.every(isValidRepoKey))
     return { ok: false, reason: "meta repos key" };
   return {
     ok: true,
-    entry: { id, seen: Number(seen), repos: repoList, updated, extra },
+    entry: {
+      id,
+      seen: Number(seen),
+      repos: repoList,
+      updated: normalized,
+      extra,
+    },
   };
 }
 
@@ -128,7 +220,7 @@ export function parseLearningsFile(text: string): Parsed {
       else problem = parsed.reason;
     }
   }
-  if (format !== 1)
+  if (format !== 1 && format !== CURRENT_FORMAT)
     return { ok: true, value: { format, key, readOnly: true, entries } };
   if (problem !== null) return { ok: false, reason: problem };
   return { ok: true, value: { format, key, readOnly: false, entries } };
@@ -136,7 +228,7 @@ export function parseLearningsFile(text: string): Parsed {
 
 export function serializeLearningsFile(file: LearningsFile): string {
   const lines = [
-    `<!-- agent-learnings format: 1; key: ${file.key} -->`,
+    `<!-- agent-learnings format: ${CURRENT_FORMAT}; key: ${file.key} -->`,
     "",
     `# Learnings: ${file.key}`,
   ];
@@ -146,7 +238,9 @@ export function serializeLearningsFile(file: LearningsFile): string {
       `seen: ${entry.seen}`,
       `repos: ${entry.repos.join(",")}`,
       `updated: ${entry.updated}`,
-      ...entry.extra.map(([k, v]) => `${k}: ${v}`),
+      ...entry.extra.map(
+        ([k, v]) => `${k}: ${k === "why" ? sanitizeWhy(v) : v}`,
+      ),
     ].join("; ");
     lines.push("", `## ${entry.title}`, `<!-- ${meta} -->`, entry.body);
   }
