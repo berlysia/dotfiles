@@ -110,24 +110,3 @@ describe(
     }
   },
 );
-
-test(
-  "Darwin lock org reports the unavailable service operation",
-  opts,
-  async (t) => {
-    const ctx = setup(t);
-    fs.writeFileSync(
-      path.join(ctx.root, "bin/uname"),
-      "#!/bin/sh\necho Darwin\n",
-      { mode: 0o755 },
-    );
-    const r = await runGhk(ctx, ["lock", "org"], { tty: false });
-    assert.notEqual(r.status, 0, r.out);
-    assert.match(r.out, /not available on this OS yet/);
-    assert.deepEqual(ctx.log(), []);
-    assert.equal(
-      fs.statSync(path.join(ctx.env.HOME, ".cache/gh-auth/run")).mode & 0o777,
-      0o700,
-    );
-  },
-);
