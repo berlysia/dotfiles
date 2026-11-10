@@ -47,12 +47,16 @@ if [[ -n ${CODEX_THREAD_ID+x} ]]; then
 fi
 
 # The gh wrapper (gh-auth) goes first so gh gets the token picked for the PR's
-# repo; it finds the agents' sockets under XDG_RUNTIME_DIR, fixed to the uid's
-# runtime dir rather than taken from the caller.
+# repo. Linux uses the uid's runtime dir; Darwin leaves XDG_RUNTIME_DIR unset
+# so ghtkn uses its native default. Never accept a caller-selected socket dir.
+runtime_env=()
+if [[ $(uname -s) == Linux ]]; then
+	runtime_env=("XDG_RUNTIME_DIR=/run/user/$(id -u)")
+fi
 exec env -i \
 	HOME="$policy_home" \
 	PATH="$policy_home/.local/share/gh-auth/bin:$policy_home/.local/share/mise/shims:/usr/bin:/bin" \
-	XDG_RUNTIME_DIR="/run/user/$(id -u)" \
+	${runtime_env[@]+"${runtime_env[@]}"} \
 	LANG="C.UTF-8" \
 	${codex_env[@]+"${codex_env[@]}"} \
 	bun --config=/dev/null --no-env-file --no-install run --silent "$policy_home/.claude/hooks/cli/delivery-policy.ts" --cwd "$original_cwd" "$@"
