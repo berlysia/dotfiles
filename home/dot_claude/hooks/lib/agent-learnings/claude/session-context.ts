@@ -229,7 +229,8 @@ export type SessionJobInput = {
   reason: string;
 };
 
-// PreCompact の入力には reason が無い。ジョブの reason は記録するだけで絞り込みには使わないので固定の文言にする
+// PreCompact の入力には reason が無いので固定の文言にする。見直しは reason が compact かどうかで
+// 契機を読み分ける（core/review.ts の PRECOMPACT_REASON と同じ値。PreCompact の job だけがこれを付ける）
 export const COMPACT_REASON = "compact";
 
 // hook の入力（SessionEnd か PreCompact）からジョブの入力を作る。
