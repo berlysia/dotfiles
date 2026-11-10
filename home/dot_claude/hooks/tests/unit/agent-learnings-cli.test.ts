@@ -43,6 +43,7 @@ import {
   ensureStateDirs,
   LOG_HARD_MAX_BYTES,
   LOG_MAX_BYTES,
+  appendToArchive,
   readArchive,
   readLearnings,
   repoFilePath,
@@ -304,6 +305,96 @@ describe("agent-learnings add past the entry cap", () => {
     strictEqual(readFileSync(repoFilePath(store, REPO), "utf8"), before);
     strictEqual(messages.length, 0);
     strictEqual(readdirSync(outside).length, 0);
+  });
+});
+
+describe("agent-learnings show --archived", () => {
+  const archivedEntry = (n: number, over: Record<string, unknown> = {}) => ({
+    ...commonEntry(`L-${(0x600 + n).toString(16).padStart(12, "0")}`),
+    title: `archived topic ${n}`,
+    body: `archived body ${n}`,
+    ...over,
+  });
+  const seedArchive = (store: string) => {
+    ok(appendToArchive(store, REPO, [archivedEntry(1)]).ok);
+    ok(
+      appendToArchive(store, COMMON_KEY, [
+        archivedEntry(2, { title: "common archived topic" }),
+      ]).ok,
+    );
+  };
+  it("prints the repo and common archive with bodies", async () => {
+    const { deps, store } = setup();
+    seedArchive(store);
+    const r = await runLearningsCli(["show", "--archived"], deps);
+    strictEqual(r.exitCode, 0, r.stderr);
+    ok(r.stdout.includes("archived body 1"));
+    ok(r.stdout.includes("archived body 2"));
+    ok(r.stdout.includes("archive:"));
+  });
+  it("combines with --grep (AND) and --id like show", async () => {
+    const { deps, store } = setup();
+    seedArchive(store);
+    const grep = await runLearningsCli(
+      ["show", "--archived", "--grep=topic 1"],
+      deps,
+    );
+    ok(grep.stdout.includes("archived body 1"));
+    ok(!grep.stdout.includes("archived body 2"));
+    const byId = await runLearningsCli(
+      ["show", "--archived", `--id=${archivedEntry(2).id}`],
+      deps,
+    );
+    ok(byId.stdout.includes("archived body 2"));
+    ok(!byId.stdout.includes("archived body 1"));
+    const none = await runLearningsCli(
+      ["show", "--archived", "--grep=nothing-matches"],
+      deps,
+    );
+    strictEqual(none.exitCode, 0);
+    strictEqual(none.stdout, "");
+    ok(none.stderr.includes("一致する学びが無い"));
+  });
+  it("exits 0 with empty stdout and a note on stderr when there is no archive", async () => {
+    const { deps } = setup();
+    const r = await runLearningsCli(["show", "--archived"], deps);
+    strictEqual(r.exitCode, 0);
+    strictEqual(r.stdout, "");
+    ok(r.stderr.includes("archive はまだ無い"));
+  });
+  it("rejects --archived together with --retired", async () => {
+    const { deps } = setup();
+    const r = await runLearningsCli(["show", "--archived", "--retired"], deps);
+    strictEqual(r.exitCode, 1);
+    ok(r.stderr.includes("--archived"));
+  });
+  it("does not count as a read, and keeps archive ids out of the plain show", async () => {
+    const { deps, store, paths } = setup();
+    seedArchive(store);
+    await runLearningsCli(["show", "--archived"], deps);
+    strictEqual(existsSync(paths.readsLog), false);
+    const plain = await runLearningsCli(["show"], deps);
+    ok(!plain.stdout.includes("archived"));
+  });
+  it("shows the archive counts in status", async () => {
+    const { deps, store } = setup();
+    seedArchive(store);
+    const r = await runLearningsCli(["status"], deps);
+    ok(r.stdout.includes("archive: repo 1 common 1"));
+  });
+  it("shows zero counts in status without an archive", async () => {
+    const { deps } = setup();
+    const r = await runLearningsCli(["status"], deps);
+    ok(r.stdout.includes("archive: repo 0 common 0"));
+  });
+  it("refuses an archive directory that escapes the store", async () => {
+    const { deps, store } = setup();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "al-outside-")));
+    roots.push(outside);
+    symlinkSync(outside, join(store, "archive"));
+    const r = await runLearningsCli(["show", "--archived"], deps);
+    strictEqual(r.stdout, "");
+    ok(r.stderr.includes("archive を読めなかった"));
   });
 });
 

@@ -42,12 +42,15 @@ agent-learnings adopt <P-id>                # 人だけ。修正案を採用す�
 agent-learnings restore <L-id>              # 人だけ。直前の引退・置き換えを戻す
 agent-learnings abandon                    # 人だけ。整合しない未完了の適用を打ち切る
 agent-learnings show --retired              # 引退済みの学びを表示する
+agent-learnings show --archived             # 上限を超えて追い出された学びを本文つきで表示する（--grep・--id と併用できる。--retired とは併用できない）
 agent-learnings feedback <id> <helpful|mistimed|wrong> --at=<session|pre|fail|path>   # 注入された学びの評価を返す
 agent-learnings status                     # 未取り込みの依頼、未 commit、queue と worker の状態、読み込み回数などを見る
 agent-learnings path                       # 今の repo の学びファイルのパス
 ```
 
 値が `-` で始まると引数の解析が別の引数と読むため、`--title=…` `--body=…` `--grep=…` のように `=` でつなぐ。
+
+開始時の表示は、学びごとの `- [id] 見出し` の 1 行だけの索引で、本文は出ない。本文は `show --id <id>` で読む。上限（1 ファイル 40 件）を超えた学びは archive に移り、開始時には出ない。探すときは `show --archived --grep=<語>`（`status` に archive の件数が出る）。
 
 開始時の表示は件数が多いと途中で省略される（`…（N 件省略）`）。省略された学びや特定の話題の学びは `show --grep=<語>` で探す。絞り込みの `show` は読み込み回数（`status` の `reads:`）に数えない。一致が無いときは stdout が空で、stderr に `一致する学びが無い` と出る。`--grep` と `--id` を合わせると両方を満たす項目だけが出る。`--grep` は 8 個まで、1 語 100 字まで。
 

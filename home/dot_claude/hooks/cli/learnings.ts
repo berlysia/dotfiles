@@ -132,6 +132,8 @@ import {
   storeGitArgs,
   storePaths,
   writeFileSyncAtomic,
+  archiveFilePath,
+  readArchive,
   writeLearnings,
   writeLearningsWithArchive,
 } from "../lib/agent-learnings/core/store.ts";
@@ -197,7 +199,8 @@ export function detectVotingIdentity(
 
 const USAGE = [
   "usage: agent-learnings <command>",
-  "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]...",
+  "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]... [--archived]",
+  "                   --archived は上限を超えて追い出した学び（archive）を本文つきで出す（--retired とは同時に使えない）",
   "                   --on=TRIGGER は on がその trigger に等しい項目だけ（session は on の無い項目も含む）",
   "                   --grep は見出し・本文・id の部分一致（大文字小文字を区別しない、複数で AND）。--id は複数で OR",
   "  path [--common]",
@@ -261,6 +264,7 @@ interface ShowArgs {
   ids: readonly string[];
   on: Trigger | undefined;
   retired: boolean;
+  archived: boolean;
 }
 
 // 不正な値はエージェントの入力そのもの。parseArgs の例外文にも値が入りうるので、
@@ -279,6 +283,7 @@ function parseShowArgs(
         id: { type: "string", multiple: true },
         on: { type: "string", multiple: true },
         retired: { type: "boolean" },
+        archived: { type: "boolean" },
       },
       strict: true,
     }));
@@ -299,6 +304,9 @@ function parseShowArgs(
   const greps = values.grep ?? [];
   const ids = values.id ?? [];
   const retired = values.retired ?? false;
+  const archived = values.archived ?? false;
+  if (retired && archived)
+    return { ok: false, message: "--archived と --retired は同時に使えない" };
   if (
     greps.length > MAX_FILTER_FLAGS ||
     greps.some((word) => word.length === 0 || word.length > MAX_GREP_LENGTH)
@@ -326,6 +334,7 @@ function parseShowArgs(
       ids,
       on,
       retired,
+      archived,
     },
   };
 }
@@ -387,6 +396,55 @@ function renderRetired(file: LearningsFile, path: string): string {
   return lines.length === 1 ? "" : lines.join("\n");
 }
 
+// 上限を超えて追い出した学び。読み込みの口（store の readArchive）を通し、本文つきで出す。
+// 場面の絞り込み以外の注入の仕組み（開始時の件数・修正案の行）には載らず、reads にも数えない
+function runShowArchived(
+  store: string,
+  repoKey: string,
+  show: ShowArgs,
+): RunLearningsCliResult {
+  const repoRead = readArchive(store, repoKey);
+  const commonRead = readArchive(store, COMMON_KEY);
+  const repoPath = archiveFilePath(store, repoKey);
+  const commonPath = archiveFilePath(store, COMMON_KEY);
+  const unreadable = [
+    ...(repoRead.ok ? [] : [repoPath]),
+    ...(commonRead.ok ? [] : [commonPath]),
+  ];
+  if (unreadable.length > 0)
+    return done(0, "", `archive を読めなかった（${unreadable.join(" / ")}）\n`);
+  const total =
+    (repoRead.ok ? repoRead.value.entries.length : 0) +
+    (commonRead.ok ? commonRead.value.entries.length : 0);
+  if (total === 0) return done(0, "", "archive はまだ無い\n");
+  const repo = filterShow(
+    repoRead.ok ? repoRead.value : emptyFile(repoKey),
+    show,
+  );
+  const common = filterShow(
+    commonRead.ok ? commonRead.value : emptyFile(COMMON_KEY),
+    show,
+  );
+  const rendered = renderLearningsDetailed({
+    repo,
+    common,
+    repoPath,
+    commonPath,
+    archived: true,
+    omittedHint: FILTERED_OMITTED_HINT,
+  });
+  if (rendered === null || rendered.shown.length === 0)
+    return done(0, "", "一致する学びが無い（show --archived）\n");
+  return done(0, `${rendered.text}\n`);
+}
+
+const emptyFile = (key: string): LearningsFile => ({
+  format: 1,
+  key,
+  readOnly: false,
+  entries: [],
+});
+
 function runShow(
   args: readonly string[],
   deps: RunLearningsCliDeps,
@@ -401,6 +459,7 @@ function runShow(
   // reads は「開始時に show したか」の指標。開始時と同じ全件（または session の絞り込み）だけ数える
   const countsAsRead =
     !show.retired &&
+    !show.archived &&
     show.greps.length === 0 &&
     show.ids.length === 0 &&
     (show.on === undefined || show.on.kind === "session");
@@ -429,6 +488,8 @@ function runShow(
     }
     const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, deps.runGit);
     if (repoKey === null) return done(0);
+
+    if (show.archived) return runShowArchived(store, repoKey, show);
 
     const repoRead = readLearnings(store, repoKey);
     const commonRead = readLearnings(store, COMMON_KEY);
@@ -2321,6 +2382,16 @@ function metricsStatusLines(
   return lines;
 }
 
+// 今の repo と common の archive の件数。読めなければ読めないと出す
+function archiveStatusLine(store: string, deps: RunLearningsCliDeps): string {
+  const count = (key: string): string => {
+    const read = readArchive(store, key);
+    return read.ok ? String(read.value.entries.length) : "読めない";
+  };
+  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  return `archive: repo ${repoKey === null ? "-" : count(repoKey)} common ${count(COMMON_KEY)}`;
+}
+
 function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   const store = defaultStoreDir(deps.home);
   if (!storeExists(store))
@@ -2389,6 +2460,7 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
     }
   }
 
+  lines.push(archiveStatusLine(store, deps));
   const jobs = countJobs(store);
   lines.push(
     `queue: ${jobs.queue} processing: ${jobs.processing} failed: ${jobs.failed}`,

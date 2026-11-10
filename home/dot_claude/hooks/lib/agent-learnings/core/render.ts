@@ -114,18 +114,21 @@ export function renderLearningsDetailed(input: {
   // SessionStart の注入では、1 項目を `- [id] 見出し` の 1 行にして本文を出さない。
   // `show` は本文つきのまま（既定）。並びと検査と節の 8KB の上限は同じ
   index?: boolean;
+  // `show --archived`。節の見出しに archive であることを示す
+  archived?: boolean;
 }): { text: string; shown: ShownItem[] } | null {
   const indexOnly = input.index === true;
   const omittedHint = input.omittedHint ?? DEFAULT_OMITTED_HINT;
+  const prefix = input.archived === true ? "archive: " : "";
   const repoSection = renderSection(
-    `## このリポジトリ（${input.repo?.key ?? ""}） 全文: ${input.repoPath}`,
+    `## ${prefix}このリポジトリ（${input.repo?.key ?? ""}） 全文: ${input.repoPath}`,
     input.repo,
     omittedHint,
     undefined,
     indexOnly,
   );
   const commonSection = renderSection(
-    `## 共通 全文: ${input.commonPath}`,
+    `## ${prefix}共通 全文: ${input.commonPath}`,
     input.common,
     omittedHint,
     input.commonProposalCounts,
