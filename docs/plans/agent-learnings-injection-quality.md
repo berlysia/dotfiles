@@ -6,8 +6,9 @@
 
 mistimed 48 件の内訳は path 30 / pre 18 だった。trigger では `cmd:node` 16、`path:*.ts` 9、`path:home/dot_claude/hooks/` 6、`path:*.test.ts` 5 だった。学びでは `L-cdef11f0f813`（opencode の containment の手順）が 12 件で最多だった。
 
-- `L-cdef11f0f813` の `cmd:node` を、containment の起動に近い trigger に付け替える
-- `path:*.ts` や `path:*.test.ts` のような広い trigger を持つ学びを読み、狭い trigger に付け替えるか外す
+2026-11-10 に 2 件の trigger を付け替えた。`L-cdef11f0f813` は containment のスクリプトと opencode の設定のパスへ移した。`L-7e7b4b8d5235` は `tests/gh-auth-unlock-org.test.ts` だけにした。`cmd:` の語は `/` を含められないので、スクリプト名では絞れない。`path:*.ts` で数が多かった学びは、すでに store に無い。
+
+残りは 2 件で、どちらも `path:*.test.ts` のままにした。時刻の表示テストの学び（`L-7474ce650ae9`）と、`mkdtempSync` の学び（`L-83d77bf5aa29`）である。どちらもテストを書くとき全般に当てはまるので、狭いパスが無い。付け替えの効果は、14 日後に mistimed の数で確かめる。
 
 mistimed は日が偏る（18 件が 2026-10-30、15 件が 2026-11-07 と 08）。少数の Codex の作業がまとめて返した可能性があり、注入の質が全体に低いとは言い切れない。
 
