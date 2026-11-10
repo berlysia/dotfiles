@@ -23,7 +23,25 @@ const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
 const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
-const hasTools = ["script", "setsid", "flock"].every(
+function terminal(command: string): [string, string[]] {
+  return process.platform === "darwin"
+    ? [
+        "perl",
+        [
+          "-e",
+          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
+          "--",
+          "/usr/bin/script",
+          "-q",
+          "/dev/null",
+          "bash",
+          "-c",
+          command,
+        ],
+      ]
+    : ["script", ["-qec", command, "/dev/null"]];
+}
+const hasTools = ["script", "perl"].every(
   (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0,
 );
 
@@ -97,11 +115,16 @@ case "$1" in
       kill "$old" 2>/dev/null
       for _ in $(seq 100); do kill -0 "$old" 2>/dev/null || break; sleep 0.05; done
     fi
-    for fd in $(ls /proc/$$/fd); do
+    for fd in $(seq 3 199); do
       if [ "$fd" -gt 2 ] && [ "$fd" -lt 200 ]; then eval "exec $fd>&-"; fi
     done 2>/dev/null
-    setsid bun run "$HOME/.local/share/gh-auth/agent.ts" </dev/null >>"$s/agent.log" 2>&1 &
+    perl -MPOSIX -e 'POSIX::setsid() >= 0 or die $!; exec @ARGV or die $!' -- bun run "$HOME/.local/share/gh-auth/agent.ts" </dev/null >>"$s/agent.log" 2>&1 &
     echo $! > "$s/agent.pid"
+    case "$(uname -s)" in
+      Darwin) socket="$HOME/.cache/gh-auth/run/agent.sock" ;;
+      *) socket="$XDG_RUNTIME_DIR/gh-auth/agent.sock" ;;
+    esac
+    for _ in $(seq 100); do [ -S "$socket" ] && break; sleep 0.02; done
     exit 0 ;;
   show)
     if [[ " $* " == *" --timestamp=unix "* ]]; then
@@ -189,7 +212,12 @@ function field(label: string, value: string, concealed = false) {
 
 async function setup(t: After, o: SetupOptions = {}) {
   const root = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-unlock-org-")),
+    fs.mkdtempSync(
+      path.join(
+        process.platform === "darwin" ? "/tmp" : os.tmpdir(),
+        "gh-auth-unlock-org-",
+      ),
+    ),
   );
   const home = path.join(root, "home");
   const bin = path.join(root, "bin");
@@ -197,7 +225,12 @@ async function setup(t: After, o: SetupOptions = {}) {
   const run = path.join(root, "run");
   const items = path.join(state, "items");
   const marker = path.join(root, "xdg-state/gh-auth/refresh-pending");
-  const sock = path.join(run, "gh-auth/agent.sock");
+  const sock = path.join(
+    process.platform === "darwin"
+      ? path.join(home, ".cache/gh-auth/run")
+      : path.join(run, "gh-auth"),
+    "agent.sock",
+  );
   t.after(() => {
     // Every agent this test started, by the fake systemctl or directly.
     try {
@@ -290,14 +323,10 @@ function startUnlock(
   ctx: Ctx,
   extraEnv: Record<string, string> = {},
 ): { child: ChildProcess; done: Promise<Result> } {
-  const child = spawn(
-    "script",
-    ["-qec", `exec bash ${wrapper} unlock org`, "/dev/null"],
-    {
-      env: { ...ctx.env, ...extraEnv },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
+  const child = spawn(...terminal(`exec bash ${wrapper} unlock org`), {
+    env: { ...ctx.env, ...extraEnv },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   const killer = setTimeout(() => child.kill("SIGKILL"), 20_000);
   let out = "";
   child.stdout?.on("data", (c) => (out += c));
@@ -383,8 +412,14 @@ async function startAgentDirectly(ctx: Ctx): Promise<number> {
 }
 
 // process.getpgrp does not exist in Node; field 5 of /proc/self/stat is it.
-function ownPgid(): number {
-  const stat = fs.readFileSync("/proc/self/stat", "utf8");
+function processGroup(pid: number): number {
+  if (process.platform === "darwin")
+    return Number(
+      spawnSync("ps", ["-p", String(pid), "-o", "pgid="], {
+        encoding: "utf8",
+      }).stdout.trim(),
+    );
+  const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
   return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
 }
 
@@ -414,397 +449,411 @@ const handedOver = async (ctx: Ctx) => ({
   ),
 });
 
-describe("ghk unlock org", { concurrency: 8, skip: !hasTools }, () => {
-  // 460 min = agentLifetimeMinutes 450 + the 10-minute margin.
-  it("access with 7h41m left is not refreshed and is handed over", async (t) => {
-    const ctx = await setup(t, { accessMs: 461 * MIN });
-    const r = await unlock(ctx);
-    assert.equal(r.status, 0, r.out);
-    assert.equal(ctx.gh.hits(), 0);
-    assert.equal(itemCalls(ctx, "edit", "oauthItem").length, 0);
-    assert.equal(storedOAuth(ctx).access_token, ACCESS_OLD);
-    assert.ok(!fs.existsSync(ctx.marker));
-    assert.match(r.out, /the org agent holds the tokens/);
-    const { org, pat } = await handedOver(ctx);
-    assert.equal(org.kind === "token" && org.token, ACCESS_OLD);
-    assert.equal(pat.kind, "stopped");
-    assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
-    assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
-  });
-
-  // The check runs after bun, op and the fake systemctl have started, so the
-  // remaining time is a little less than what was set. 20 s over the line
-  // absorbs that on a loaded machine and keeps the case on the no-refresh
-  // side; the case below, 1 min under the line, can only move further under.
-  it("reports the unit start time plus its 450-minute lifetime in local time", async (t) => {
-    const ctx = await setup(t, { accessMs: 461 * MIN });
-    const r = await unlock(ctx, { TZ: "Asia/Tokyo" });
-    assert.equal(r.status, 0, r.out);
-    assert.match(
-      r.out,
-      /the org agent holds the tokens until it stops \(450 min, until 2026-11-07 06:00 JST\)/,
-    );
-  });
-
-  it("omits the stop time when systemctl cannot read it and still exits 0", async (t) => {
-    const ctx = await setup(t, {
-      accessMs: 461 * MIN,
-      stopTimeFailure: true,
-    });
-    const r = await unlock(ctx, { TZ: "Asia/Tokyo" });
-    assert.equal(r.status, 0, r.out);
-    assert.match(
-      r.out,
-      /the org agent holds the tokens until it stops \(450 min\)/,
-    );
-    assert.doesNotMatch(
-      r.out,
-      /the org agent holds the tokens until it stops \(450 min, until /,
-    );
-  });
-
-  it("access at the 7h40m line (plus 20 s of slack) is not refreshed", async (t) => {
-    const ctx = await setup(t, { accessMs: 460 * MIN + 20_000 });
-    const r = await unlock(ctx);
-    assert.equal(r.status, 0, r.out);
-    assert.equal(ctx.gh.hits(), 0);
-    assert.equal(itemCalls(ctx, "edit", "oauthItem").length, 0);
-    assert.equal((await handedOver(ctx)).org.kind, "token");
-  });
-
-  it("access with 7h39m left is refreshed, stored, read back and handed over", async (t) => {
-    const ctx = await setup(t, { accessMs: 459 * MIN });
-    const r = await unlock(ctx);
-    assert.equal(r.status, 0, r.out);
-    assert.equal(ctx.gh.hits(), 1);
-    const sent = new URLSearchParams(ctx.gh.bodies[0]);
-    assert.equal(sent.get("grant_type"), "refresh_token");
-    assert.equal(sent.get("refresh_token"), REFRESH_OLD);
-    // get (read), get (update's own read), edit, get (read-back), in this order.
-    const oauth = opCalls(ctx)
-      .filter((a) => a[2] === "oauthItem")
-      .map((a) => a[1]);
-    assert.deepEqual(oauth, ["get", "get", "edit", "get"]);
-    const stored = storedOAuth(ctx);
-    assert.equal(stored.access_token, ACCESS_NEW);
-    assert.equal(stored.refresh_token, REFRESH_NEW);
-    assert.ok(
-      !fs.existsSync(ctx.marker),
-      "the marker is removed after the read-back",
-    );
-    const { org } = await handedOver(ctx);
-    assert.equal(org.kind === "token" && org.token, ACCESS_NEW);
-  });
-
-  it("does not require a configured PAT item or read a PAT", async (t) => {
-    const ctx = await setup(t);
-    const configFile = path.join(ctx.env.HOME, ".config/gh-auth/config.json");
-    const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
-    config.onePassword.defaultPatItem = "";
-    fs.writeFileSync(configFile, JSON.stringify(config));
-    const r = await unlock(ctx);
-    assert.equal(r.status, 0, r.out);
-    assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
-    const { org, pat } = await handedOver(ctx);
-    assert.equal(org.kind, "token");
-    assert.equal(pat.kind, "stopped");
-    assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
-  });
-
-  describe("the lifetime cap check", () => {
-    for (const [label, init] of [
-      ["NeedDaemonReload=yes", { reload: "yes" }],
-      ["RuntimeMaxUSec=infinity", { cap: "infinity" }],
-      ["a different finite cap", { cap: "2h" }],
-    ] as const) {
-      it(`${label} exits 3 and hands nothing over`, async (t) => {
-        const ctx = await setup(t, init);
-        const r = await unlock(ctx);
-        assert.equal(r.status, 3, r.out);
-        assert.match(r.out, /not handing over the tokens/);
-        // The cap check fails right after the restart, possibly before the new
-        // agent listens; once it does, it is up and empty.
-        await waitForAgent(ctx);
-        const { org, pat } = await handedOver(ctx);
-        assert.deepEqual([org.kind, pat.kind], ["closed", "stopped"]);
-      });
-    }
-  });
-
-  it("restarts the agent before loading it", async (t) => {
-    // The stale agent has taken its one load (with an expired org token), so
-    // loading it instead of a restarted one would be refused.
-    const ctx = await setup(t, { accessMs: 461 * MIN });
-    const stalePid = await startAgentDirectly(ctx);
-    const past = "2000-01-01T00:00:00.000Z";
-    const loaded = await loadToken(
-      "org",
-      { token: "stale", expiresAt: past },
-      ctx.sock,
-    );
-    assert.deepEqual(loaded, { ok: true });
-    const r = await unlock(ctx);
-    assert.equal(r.status, 0, r.out);
-    assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
-    assert.throws(() => process.kill(stalePid, 0), "the stale agent is gone");
-    const { org } = await handedOver(ctx);
-    assert.equal(org.kind === "token" && org.token, ACCESS_OLD);
-  });
-
-  describe("a refresh-pending marker", () => {
-    it("with an agent already holding the token prints the marker line and exits 0", async (t) => {
-      const ctx = await setup(t, { accessMs: 459 * MIN });
-      await startAgentDirectly(ctx);
-      assert.deepEqual(await loadToken("org", held(ACCESS_OLD), ctx.sock), {
-        ok: true,
-      });
-      writeMarker(MARKER_EVENT, "gh-auth-login-org", ctx.marker);
+describe(
+  "ghk unlock org",
+  {
+    concurrency: process.platform === "darwin" ? 1 : 8,
+    skip: !hasTools && "needs script and perl",
+  },
+  () => {
+    // 460 min = agentLifetimeMinutes 450 + the 10-minute margin.
+    it("access with 7h41m left is not refreshed and is handed over", async (t) => {
+      const ctx = await setup(t, { accessMs: 461 * MIN });
       const r = await unlock(ctx);
       assert.equal(r.status, 0, r.out);
-      assert.match(r.out, /the org token in 1Password may be stale/);
-      // The marker was written under the old command name; it is shown renamed.
-      assert.match(r.out, /run: ghk login-org$/m);
-      assert.equal(ctx.gh.hits(), 0);
-      assert.deepEqual(opCalls(ctx), []);
-      assert.deepEqual(events(ctx), []);
-      assert.ok(fs.existsSync(ctx.marker));
-    });
-
-    for (const agent of ["stopped", "empty"] as const) {
-      it(`with the agent ${agent} exits 6 and never refreshes`, async (t) => {
-        const ctx = await setup(t, { accessMs: 459 * MIN });
-        if (agent === "empty") await startAgentDirectly(ctx);
-        writeMarker(MARKER_EVENT, "ghk login-org", ctx.marker);
-        const r = await unlock(ctx);
-        assert.equal(r.status, 6, r.out);
-        assert.match(r.out, /may be stale/);
-        assert.equal(ctx.gh.hits(), 0);
-        assert.deepEqual(opCalls(ctx), []);
-        assert.ok(fs.existsSync(ctx.marker), "the marker stays");
-      });
-    }
-
-    it("that cannot be written (a file in its place) stops before refreshing", async (t) => {
-      const ctx = await setup(t, { accessMs: 459 * MIN });
-      fs.mkdirSync(path.dirname(path.dirname(ctx.marker)), { recursive: true });
-      fs.writeFileSync(path.dirname(ctx.marker), "not a directory");
-      const r = await unlock(ctx);
-      assert.equal(r.status, 11, r.out);
-      assert.match(r.out, /cannot write the refresh-pending marker/);
       assert.equal(ctx.gh.hits(), 0);
       assert.equal(itemCalls(ctx, "edit", "oauthItem").length, 0);
-      assert.deepEqual(events(ctx), []);
+      assert.equal(storedOAuth(ctx).access_token, ACCESS_OLD);
+      assert.ok(!fs.existsSync(ctx.marker));
+      assert.match(r.out, /the org agent holds the tokens/);
+      const { org, pat } = await handedOver(ctx);
+      assert.equal(org.kind === "token" && org.token, ACCESS_OLD);
+      assert.equal(pat.kind, "stopped");
+      assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
+      assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
     });
 
-    it("that cannot be written (read-only state home) stops before refreshing", async (t) => {
-      if (process.getuid?.() === 0)
-        return t.skip("root ignores directory modes");
-      const ctx = await setup(t, { accessMs: 459 * MIN });
-      const stateHome = path.dirname(path.dirname(ctx.marker));
-      fs.mkdirSync(stateHome, { mode: 0o500 });
-      fs.chmodSync(stateHome, 0o500);
-      t.after(() => {
-        // May already be gone with the temp root; the point is rm can enter it.
-        if (fs.existsSync(stateHome)) fs.chmodSync(stateHome, 0o700);
+    // The check runs after bun, op and the fake systemctl have started, so the
+    // remaining time is a little less than what was set. 20 s over the line
+    // absorbs that on a loaded machine and keeps the case on the no-refresh
+    // side; the case below, 1 min under the line, can only move further under.
+    it("reports the unit start time plus its 450-minute lifetime in local time", async (t) => {
+      const ctx = await setup(t, { accessMs: 461 * MIN });
+      const r = await unlock(ctx, { TZ: "Asia/Tokyo" });
+      assert.equal(r.status, 0, r.out);
+      assert.match(
+        r.out,
+        /the org agent holds the tokens until it stops \(450 min, until 2026-11-07 06:00 JST\)/,
+      );
+    });
+
+    it("omits the stop time when systemctl cannot read it and still exits 0", async (t) => {
+      const ctx = await setup(t, {
+        accessMs: 461 * MIN,
+        stopTimeFailure: true,
       });
-      const r = await unlock(ctx);
-      assert.equal(r.status, 11, r.out);
-      assert.equal(ctx.gh.hits(), 0);
-      assert.deepEqual(events(ctx), []);
+      const r = await unlock(ctx, { TZ: "Asia/Tokyo" });
+      assert.equal(r.status, 0, r.out);
+      assert.match(
+        r.out,
+        /the org agent holds the tokens until it stops \(450 min\)/,
+      );
+      assert.doesNotMatch(
+        r.out,
+        /the org agent holds the tokens until it stops \(450 min, until /,
+      );
     });
 
-    it("whose directory is read-only is made writable again and the run goes on", async (t) => {
-      if (process.getuid?.() === 0)
-        return t.skip("root ignores directory modes");
-      const ctx = await setup(t, { accessMs: 459 * MIN });
-      fs.mkdirSync(path.dirname(ctx.marker), { recursive: true, mode: 0o700 });
-      fs.chmodSync(path.dirname(ctx.marker), 0o500);
+    it("access at the 7h40m line (plus 20 s of slack) is not refreshed", async (t) => {
+      const ctx = await setup(t, { accessMs: 460 * MIN + 20_000 });
       const r = await unlock(ctx);
       assert.equal(r.status, 0, r.out);
-      assert.equal(fs.statSync(path.dirname(ctx.marker)).mode & 0o777, 0o700);
+      assert.equal(ctx.gh.hits(), 0);
+      assert.equal(itemCalls(ctx, "edit", "oauthItem").length, 0);
+      assert.equal((await handedOver(ctx)).org.kind, "token");
     });
-  });
 
-  describe("when the refresh fails", () => {
-    it("a refused connection (nothing was sent) removes the marker and exits 12", async (t) => {
-      const ctx = await setup(t, { accessMs: 459 * MIN, gh: "refused" });
+    it("access with 7h39m left is refreshed, stored, read back and handed over", async (t) => {
+      const ctx = await setup(t, { accessMs: 459 * MIN });
       const r = await unlock(ctx);
-      assert.equal(r.status, 12, r.out);
-      assert.match(r.out, /could not be reached/);
-      assert.ok(!fs.existsSync(ctx.marker));
-      assert.equal(storedOAuth(ctx).refresh_token, REFRESH_OLD);
-      assert.deepEqual(events(ctx), []);
+      assert.equal(r.status, 0, r.out);
+      assert.equal(ctx.gh.hits(), 1);
+      const sent = new URLSearchParams(ctx.gh.bodies[0]);
+      assert.equal(sent.get("grant_type"), "refresh_token");
+      assert.equal(sent.get("refresh_token"), REFRESH_OLD);
+      // get (read), get (update's own read), edit, get (read-back), in this order.
+      const oauth = opCalls(ctx)
+        .filter((a) => a[2] === "oauthItem")
+        .map((a) => a[1]);
+      assert.deepEqual(oauth, ["get", "get", "edit", "get"]);
+      const stored = storedOAuth(ctx);
+      assert.equal(stored.access_token, ACCESS_NEW);
+      assert.equal(stored.refresh_token, REFRESH_NEW);
+      assert.ok(
+        !fs.existsSync(ctx.marker),
+        "the marker is removed after the read-back",
+      );
+      const { org } = await handedOver(ctx);
+      assert.equal(org.kind === "token" && org.token, ACCESS_NEW);
     });
 
-    for (const mode of ["5xx", "drop"] as const) {
-      it(`${mode} (it may have reached GitHub) keeps the marker and exits 12`, async (t) => {
-        const ctx = await setup(t, { accessMs: 459 * MIN, gh: mode });
+    it("does not require a configured PAT item or read a PAT", async (t) => {
+      const ctx = await setup(t);
+      const configFile = path.join(ctx.env.HOME, ".config/gh-auth/config.json");
+      const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+      config.onePassword.defaultPatItem = "";
+      fs.writeFileSync(configFile, JSON.stringify(config));
+      const r = await unlock(ctx);
+      assert.equal(r.status, 0, r.out);
+      assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
+      const { org, pat } = await handedOver(ctx);
+      assert.equal(org.kind, "token");
+      assert.equal(pat.kind, "stopped");
+      assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
+    });
+
+    describe("the lifetime cap check", () => {
+      for (const [label, init] of [
+        ["NeedDaemonReload=yes", { reload: "yes" }],
+        ["RuntimeMaxUSec=infinity", { cap: "infinity" }],
+        ["a different finite cap", { cap: "2h" }],
+      ] as const) {
+        it(`${label} exits 3 and hands nothing over`, async (t) => {
+          const ctx = await setup(t, init);
+          const r = await unlock(ctx);
+          assert.equal(r.status, 3, r.out);
+          assert.match(r.out, /not handing over the tokens/);
+          // The cap check fails right after the restart, possibly before the new
+          // agent listens; once it does, it is up and empty.
+          await waitForAgent(ctx);
+          const { org, pat } = await handedOver(ctx);
+          assert.deepEqual([org.kind, pat.kind], ["closed", "stopped"]);
+        });
+      }
+    });
+
+    it("restarts the agent before loading it", async (t) => {
+      // The stale agent has taken its one load (with an expired org token), so
+      // loading it instead of a restarted one would be refused.
+      const ctx = await setup(t, { accessMs: 461 * MIN });
+      const stalePid = await startAgentDirectly(ctx);
+      const past = "2000-01-01T00:00:00.000Z";
+      const loaded = await loadToken(
+        "org",
+        { token: "stale", expiresAt: past },
+        ctx.sock,
+      );
+      assert.deepEqual(loaded, { ok: true });
+      const r = await unlock(ctx);
+      assert.equal(r.status, 0, r.out);
+      assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
+      assert.throws(() => process.kill(stalePid, 0), "the stale agent is gone");
+      const { org } = await handedOver(ctx);
+      assert.equal(org.kind === "token" && org.token, ACCESS_OLD);
+    });
+
+    describe("a refresh-pending marker", () => {
+      it("with an agent already holding the token prints the marker line and exits 0", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN });
+        await startAgentDirectly(ctx);
+        assert.deepEqual(await loadToken("org", held(ACCESS_OLD), ctx.sock), {
+          ok: true,
+        });
+        writeMarker(MARKER_EVENT, "gh-auth-login-org", ctx.marker);
+        const r = await unlock(ctx);
+        assert.equal(r.status, 0, r.out);
+        assert.match(r.out, /the org token in 1Password may be stale/);
+        // The marker was written under the old command name; it is shown renamed.
+        assert.match(r.out, /run: ghk login-org$/m);
+        assert.equal(ctx.gh.hits(), 0);
+        assert.deepEqual(opCalls(ctx), []);
+        assert.deepEqual(events(ctx), []);
+        assert.ok(fs.existsSync(ctx.marker));
+      });
+
+      for (const agent of ["stopped", "empty"] as const) {
+        it(`with the agent ${agent} exits 6 and never refreshes`, async (t) => {
+          const ctx = await setup(t, { accessMs: 459 * MIN });
+          if (agent === "empty") await startAgentDirectly(ctx);
+          writeMarker(MARKER_EVENT, "ghk login-org", ctx.marker);
+          const r = await unlock(ctx);
+          assert.equal(r.status, 6, r.out);
+          assert.match(r.out, /may be stale/);
+          assert.equal(ctx.gh.hits(), 0);
+          assert.deepEqual(opCalls(ctx), []);
+          assert.ok(fs.existsSync(ctx.marker), "the marker stays");
+        });
+      }
+
+      it("that cannot be written (a file in its place) stops before refreshing", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN });
+        fs.mkdirSync(path.dirname(path.dirname(ctx.marker)), {
+          recursive: true,
+        });
+        fs.writeFileSync(path.dirname(ctx.marker), "not a directory");
+        const r = await unlock(ctx);
+        assert.equal(r.status, 11, r.out);
+        assert.match(r.out, /cannot write the refresh-pending marker/);
+        assert.equal(ctx.gh.hits(), 0);
+        assert.equal(itemCalls(ctx, "edit", "oauthItem").length, 0);
+        assert.deepEqual(events(ctx), []);
+      });
+
+      it("that cannot be written (read-only state home) stops before refreshing", async (t) => {
+        if (process.getuid?.() === 0)
+          return t.skip("root ignores directory modes");
+        const ctx = await setup(t, { accessMs: 459 * MIN });
+        const stateHome = path.dirname(path.dirname(ctx.marker));
+        fs.mkdirSync(stateHome, { mode: 0o500 });
+        fs.chmodSync(stateHome, 0o500);
+        t.after(() => {
+          // May already be gone with the temp root; the point is rm can enter it.
+          if (fs.existsSync(stateHome)) fs.chmodSync(stateHome, 0o700);
+        });
+        const r = await unlock(ctx);
+        assert.equal(r.status, 11, r.out);
+        assert.equal(ctx.gh.hits(), 0);
+        assert.deepEqual(events(ctx), []);
+      });
+
+      it("whose directory is read-only is made writable again and the run goes on", async (t) => {
+        if (process.getuid?.() === 0)
+          return t.skip("root ignores directory modes");
+        const ctx = await setup(t, { accessMs: 459 * MIN });
+        fs.mkdirSync(path.dirname(ctx.marker), {
+          recursive: true,
+          mode: 0o700,
+        });
+        fs.chmodSync(path.dirname(ctx.marker), 0o500);
+        const r = await unlock(ctx);
+        assert.equal(r.status, 0, r.out);
+        assert.equal(fs.statSync(path.dirname(ctx.marker)).mode & 0o777, 0o700);
+      });
+    });
+
+    describe("when the refresh fails", () => {
+      it("a refused connection (nothing was sent) removes the marker and exits 12", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN, gh: "refused" });
         const r = await unlock(ctx);
         assert.equal(r.status, 12, r.out);
-        assert.equal(ctx.gh.hits(), 1);
-        assert.match(r.out, /may have happened at GitHub/);
-        const marker = JSON.parse(fs.readFileSync(ctx.marker, "utf8"));
-        assert.equal(marker.retryCommand, "ghk login-org");
-        assert.deepEqual(events(ctx), []);
-        // The next run stops at the marker without spending the token again.
-        const again = await unlock(ctx);
-        assert.equal(again.status, 6, again.out);
-        assert.equal(ctx.gh.hits(), 1);
-      });
-    }
-
-    for (const gh of ["invalid_grant", "bad_refresh_token"] as const) {
-      it(`${gh} exits 4 and points at ghk login-org`, async (t) => {
-        const ctx = await setup(t, { accessMs: 459 * MIN, gh });
-        const r = await unlock(ctx);
-        assert.equal(r.status, 4, r.out);
-        assert.match(r.out, /ghk login-org/);
-        assert.match(r.out, /rejected/);
+        assert.match(r.out, /could not be reached/);
         assert.ok(!fs.existsSync(ctx.marker));
+        assert.equal(storedOAuth(ctx).refresh_token, REFRESH_OLD);
         assert.deepEqual(events(ctx), []);
       });
-    }
 
-    it("a new token that would expire before the agent stops exits 7", async (t) => {
-      const ctx = await setup(t, {
-        accessMs: 459 * MIN,
-        expiresIn: 7 * 3600 + 20 * 60,
-      });
-      const r = await unlock(ctx);
-      assert.equal(r.status, 7, r.out);
-      assert.equal(ctx.gh.hits(), 1);
-      // The new pair is safely stored, so the marker is gone, and the agent
-      // was never restarted or loaded.
-      assert.equal(storedOAuth(ctx).access_token, ACCESS_NEW);
-      assert.ok(!fs.existsSync(ctx.marker));
-      assert.equal((await handedOver(ctx)).org.kind, "stopped");
-      assert.deepEqual(events(ctx), []);
-    });
-
-    it("op failing on item edit keeps the marker, exits 11, hands nothing over", async (t) => {
-      const ctx = await setup(t, { accessMs: 459 * MIN });
-      const r = await unlock(ctx, { FAKE_OP_FAIL: "edit" });
-      assert.equal(r.status, 11, r.out);
-      assert.equal(ctx.gh.hits(), 1);
-      assert.match(r.out, /ghk login-org/);
-      assert.ok(fs.existsSync(ctx.marker));
-      assert.equal(storedOAuth(ctx).refresh_token, REFRESH_OLD);
-      assert.equal((await handedOver(ctx)).org.kind, "stopped");
-      assert.deepEqual(events(ctx), []);
-    });
-
-    it("SIGTERM after the refresh and before the read-back keeps the marker", async (t) => {
-      const ctx = await setup(t, { accessMs: 459 * MIN });
-      const { done } = startUnlock(ctx, { FAKE_OP_EDIT_SLEEP_MS: "30000" });
-      const flag = path.join(ctx.state, "edit-started");
-      for (const deadline = Date.now() + 10_000; !fs.existsSync(flag);) {
-        assert.ok(Date.now() < deadline, "op item edit never started");
-        await new Promise((r) => setTimeout(r, 20));
+      for (const mode of ["5xx", "drop"] as const) {
+        it(`${mode} (it may have reached GitHub) keeps the marker and exits 12`, async (t) => {
+          const ctx = await setup(t, { accessMs: 459 * MIN, gh: mode });
+          const r = await unlock(ctx);
+          assert.equal(r.status, 12, r.out);
+          assert.equal(ctx.gh.hits(), 1);
+          assert.match(r.out, /may have happened at GitHub/);
+          const marker = JSON.parse(fs.readFileSync(ctx.marker, "utf8"));
+          assert.equal(marker.retryCommand, "ghk login-org");
+          assert.deepEqual(events(ctx), []);
+          // The next run stops at the marker without spending the token again.
+          const again = await unlock(ctx);
+          assert.equal(again.status, 6, again.out);
+          assert.equal(ctx.gh.hits(), 1);
+        });
       }
-      // The stalled op's parent is the unlock process; signal its whole
-      // process group, as ^C or a closing terminal would.
-      const unlockPid = Number(fs.readFileSync(flag, "utf8"));
-      const stat = fs.readFileSync(`/proc/${unlockPid}/stat`, "utf8");
-      const pgid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
-      assert.ok(pgid > 1 && pgid !== ownPgid(), "not our own group");
-      process.kill(-pgid, "SIGTERM");
-      const r = await done;
-      assertNoSecrets(ctx, r.out);
-      assert.notEqual(r.status, 0, r.out);
-      assert.equal(ctx.gh.hits(), 1);
-      assert.ok(fs.existsSync(ctx.marker), "the marker must survive the kill");
-      assert.equal((await handedOver(ctx)).org.kind, "stopped");
+
+      for (const gh of ["invalid_grant", "bad_refresh_token"] as const) {
+        it(`${gh} exits 4 and points at ghk login-org`, async (t) => {
+          const ctx = await setup(t, { accessMs: 459 * MIN, gh });
+          const r = await unlock(ctx);
+          assert.equal(r.status, 4, r.out);
+          assert.match(r.out, /ghk login-org/);
+          assert.match(r.out, /rejected/);
+          assert.ok(!fs.existsSync(ctx.marker));
+          assert.deepEqual(events(ctx), []);
+        });
+      }
+
+      it("a new token that would expire before the agent stops exits 7", async (t) => {
+        const ctx = await setup(t, {
+          accessMs: 459 * MIN,
+          expiresIn: 7 * 3600 + 20 * 60,
+        });
+        const r = await unlock(ctx);
+        assert.equal(r.status, 7, r.out);
+        assert.equal(ctx.gh.hits(), 1);
+        // The new pair is safely stored, so the marker is gone, and the agent
+        // was never restarted or loaded.
+        assert.equal(storedOAuth(ctx).access_token, ACCESS_NEW);
+        assert.ok(!fs.existsSync(ctx.marker));
+        assert.equal((await handedOver(ctx)).org.kind, "stopped");
+        assert.deepEqual(events(ctx), []);
+      });
+
+      it("op failing on item edit keeps the marker, exits 11, hands nothing over", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN });
+        const r = await unlock(ctx, { FAKE_OP_FAIL: "edit" });
+        assert.equal(r.status, 11, r.out);
+        assert.equal(ctx.gh.hits(), 1);
+        assert.match(r.out, /ghk login-org/);
+        assert.ok(fs.existsSync(ctx.marker));
+        assert.equal(storedOAuth(ctx).refresh_token, REFRESH_OLD);
+        assert.equal((await handedOver(ctx)).org.kind, "stopped");
+        assert.deepEqual(events(ctx), []);
+      });
+
+      it("SIGTERM after the refresh and before the read-back keeps the marker", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN });
+        const { done } = startUnlock(ctx, { FAKE_OP_EDIT_SLEEP_MS: "30000" });
+        const flag = path.join(ctx.state, "edit-started");
+        for (const deadline = Date.now() + 10_000; !fs.existsSync(flag);) {
+          assert.ok(Date.now() < deadline, "op item edit never started");
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        // The stalled op's parent is the unlock process; signal its whole
+        // process group, as ^C or a closing terminal would.
+        const unlockPid = Number(fs.readFileSync(flag, "utf8"));
+        const pgid = processGroup(unlockPid);
+        assert.ok(
+          pgid > 1 && pgid !== processGroup(process.pid),
+          "not our own group",
+        );
+        process.kill(-pgid, "SIGTERM");
+        const r = await done;
+        assertNoSecrets(ctx, r.out);
+        assert.notEqual(r.status, 0, r.out);
+        assert.equal(ctx.gh.hits(), 1);
+        assert.ok(
+          fs.existsSync(ctx.marker),
+          "the marker must survive the kill",
+        );
+        assert.equal((await handedOver(ctx)).org.kind, "stopped");
+        assert.deepEqual(events(ctx), []);
+      });
+    });
+
+    describe("when 1Password cannot be opened", () => {
+      it("item get failing exits 10 with a message unlike the rejected-token one", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN });
+        const r = await unlock(ctx, { FAKE_OP_FAIL: "get" });
+        assert.equal(r.status, 10, r.out);
+        assert.match(r.out, /op item get failed/);
+        assert.match(r.out, /op signin/);
+        assert.doesNotMatch(r.out, /rejected|ghk login-org/);
+        assert.equal(ctx.gh.hits(), 0);
+        assert.ok(!fs.existsSync(ctx.marker));
+      });
+
+      it("without SSH and with op.exe the guidance is the Windows prompt", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN, opExe: true });
+        const r = await unlock(ctx, { FAKE_OP_FAIL: "get" });
+        assert.equal(r.status, 10, r.out);
+        assert.match(r.out, /op\.exe item get failed/);
+        assert.match(r.out, /approve the 1Password prompt on Windows/);
+        assert.doesNotMatch(r.out, /op signin/);
+      });
+
+      it("with SSH_CONNECTION set the guidance is op signin even if op.exe exists", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN, opExe: true });
+        const r = await unlock(ctx, {
+          FAKE_OP_FAIL: "get",
+          SSH_CONNECTION: "1 2 3 4",
+        });
+        assert.equal(r.status, 10, r.out);
+        assert.match(r.out, /op signin/);
+        assert.doesNotMatch(r.out, /Windows/);
+      });
+
+      it("an unreadable PAT item does not prevent an org refresh", async (t) => {
+        const ctx = await setup(t, { accessMs: 459 * MIN });
+        fs.rmSync(path.join(ctx.items, "patItem.json"));
+        const r = await unlock(ctx);
+        assert.equal(r.status, 0, r.out);
+        assert.equal(ctx.gh.hits(), 1);
+        assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
+        assert.ok(!fs.existsSync(ctx.marker));
+      });
+    });
+
+    it("two at once: the second waits for the lock and does not restart again", async (t) => {
+      const ctx = await setup(t, { accessMs: 461 * MIN });
+      const slow = { FAKE_OP_GET_SLEEP_MS: "600" };
+      const first = startUnlock(ctx, slow).done;
+      const second = startUnlock(ctx, slow).done;
+      const results = await Promise.all([first, second]);
+      for (const r of results) assertNoSecrets(ctx, r.out);
+      assert.deepEqual(
+        results.map((r) => r.status),
+        [0, 0],
+        results.map((r) => r.out).join("\n---\n"),
+      );
+      // Only the run that took the lock read 1Password and restarted the agent.
+      assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
+      assert.equal(itemCalls(ctx, "get", "oauthItem").length, 1);
+    });
+
+    it("an AI caller is refused with 5 before anything is touched", async (t) => {
+      const ctx = await setup(t, { accessMs: 459 * MIN });
+      const r = await unlock(ctx, { CLAUDECODE: "1" });
+      assert.equal(r.status, 5, r.out);
+      assert.deepEqual(opCalls(ctx), []);
+      assert.equal(ctx.gh.hits(), 0);
       assert.deepEqual(events(ctx), []);
     });
-  });
 
-  describe("when 1Password cannot be opened", () => {
-    it("item get failing exits 10 with a message unlike the rejected-token one", async (t) => {
+    it("started without the wrapper's ulimit it refuses with 8", async (t) => {
+      const hard = spawnSync("bash", ["-c", "ulimit -Hc"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      if (hard === "0") return t.skip("the hard core limit is already 0");
       const ctx = await setup(t, { accessMs: 459 * MIN });
-      const r = await unlock(ctx, { FAKE_OP_FAIL: "get" });
-      assert.equal(r.status, 10, r.out);
-      assert.match(r.out, /op item get failed/);
-      assert.match(r.out, /op signin/);
-      assert.doesNotMatch(r.out, /rejected|ghk login-org/);
+      const r = spawnSync(
+        ...terminal(
+          `ulimit -c unlimited 2>/dev/null || ulimit -c 1; exec ${bunPath} run ${path.join(shareSrc, "unlock-org.ts")}`,
+        ),
+        { env: ctx.env, encoding: "utf8", timeout: 20_000 },
+      );
+      assert.equal(r.status, 8, `${r.stdout}${r.stderr}`);
+      assert.match(r.stdout, /core dumps are not disabled/);
+      assert.deepEqual(opCalls(ctx), []);
       assert.equal(ctx.gh.hits(), 0);
-      assert.ok(!fs.existsSync(ctx.marker));
     });
-
-    it("without SSH and with op.exe the guidance is the Windows prompt", async (t) => {
-      const ctx = await setup(t, { accessMs: 459 * MIN, opExe: true });
-      const r = await unlock(ctx, { FAKE_OP_FAIL: "get" });
-      assert.equal(r.status, 10, r.out);
-      assert.match(r.out, /op\.exe item get failed/);
-      assert.match(r.out, /approve the 1Password prompt on Windows/);
-      assert.doesNotMatch(r.out, /op signin/);
-    });
-
-    it("with SSH_CONNECTION set the guidance is op signin even if op.exe exists", async (t) => {
-      const ctx = await setup(t, { accessMs: 459 * MIN, opExe: true });
-      const r = await unlock(ctx, {
-        FAKE_OP_FAIL: "get",
-        SSH_CONNECTION: "1 2 3 4",
-      });
-      assert.equal(r.status, 10, r.out);
-      assert.match(r.out, /op signin/);
-      assert.doesNotMatch(r.out, /Windows/);
-    });
-
-    it("an unreadable PAT item does not prevent an org refresh", async (t) => {
-      const ctx = await setup(t, { accessMs: 459 * MIN });
-      fs.rmSync(path.join(ctx.items, "patItem.json"));
-      const r = await unlock(ctx);
-      assert.equal(r.status, 0, r.out);
-      assert.equal(ctx.gh.hits(), 1);
-      assert.equal(itemCalls(ctx, "get", "patItem").length, 0);
-      assert.ok(!fs.existsSync(ctx.marker));
-    });
-  });
-
-  it("two at once: the second waits for the lock and does not restart again", async (t) => {
-    const ctx = await setup(t, { accessMs: 461 * MIN });
-    const slow = { FAKE_OP_GET_SLEEP_MS: "600" };
-    const first = startUnlock(ctx, slow).done;
-    const second = startUnlock(ctx, slow).done;
-    const results = await Promise.all([first, second]);
-    for (const r of results) assertNoSecrets(ctx, r.out);
-    assert.deepEqual(
-      results.map((r) => r.status),
-      [0, 0],
-      results.map((r) => r.out).join("\n---\n"),
-    );
-    // Only the run that took the lock read 1Password and restarted the agent.
-    assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
-    assert.equal(itemCalls(ctx, "get", "oauthItem").length, 1);
-  });
-
-  it("an AI caller is refused with 5 before anything is touched", async (t) => {
-    const ctx = await setup(t, { accessMs: 459 * MIN });
-    const r = await unlock(ctx, { CLAUDECODE: "1" });
-    assert.equal(r.status, 5, r.out);
-    assert.deepEqual(opCalls(ctx), []);
-    assert.equal(ctx.gh.hits(), 0);
-    assert.deepEqual(events(ctx), []);
-  });
-
-  it("started without the wrapper's ulimit it refuses with 8", async (t) => {
-    const hard = spawnSync("bash", ["-c", "ulimit -Hc"], {
-      encoding: "utf8",
-    }).stdout.trim();
-    if (hard === "0") return t.skip("the hard core limit is already 0");
-    const ctx = await setup(t, { accessMs: 459 * MIN });
-    const r = spawnSync(
-      "script",
-      [
-        "-qec",
-        `ulimit -c unlimited 2>/dev/null || ulimit -c 1; exec ${bunPath} run ${path.join(shareSrc, "unlock-org.ts")}`,
-        "/dev/null",
-      ],
-      { env: ctx.env, encoding: "utf8", timeout: 20_000 },
-    );
-    assert.equal(r.status, 8, `${r.stdout}${r.stderr}`);
-    assert.match(r.stdout, /core dumps are not disabled/);
-    assert.deepEqual(opCalls(ctx), []);
-    assert.equal(ctx.gh.hits(), 0);
-  });
-});
+  },
+);

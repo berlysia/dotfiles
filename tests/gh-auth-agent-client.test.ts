@@ -55,14 +55,14 @@ async function fakeAgent(
 
 test("the socket path is under XDG_RUNTIME_DIR/gh-auth", () => {
   assert.equal(
-    agentSocketPath("org", { XDG_RUNTIME_DIR: "/run/user/1000" }),
+    agentSocketPath("org", { XDG_RUNTIME_DIR: "/run/user/1000" }, "linux"),
     "/run/user/1000/gh-auth/agent.sock",
   );
   assert.equal(
-    agentSocketPath("pat", { XDG_RUNTIME_DIR: "/run/user/1000" }),
+    agentSocketPath("pat", { XDG_RUNTIME_DIR: "/run/user/1000" }, "linux"),
     "/run/user/1000/gh-auth/pat.sock",
   );
-  assert.throws(() => agentSocketPath("org", {}), /XDG_RUNTIME_DIR/);
+  assert.throws(() => agentSocketPath("org", {}, "linux"), /XDG_RUNTIME_DIR/);
 });
 
 test("token: an ok reply carries the token and its expiry", async (t) => {
@@ -87,10 +87,17 @@ test("token: the kind asked for goes on the wire", async (t) => {
 
 test("getToken and loadToken select each kind's socket by default", async (t) => {
   const run = tempDir(t);
-  fs.mkdirSync(path.join(run, "gh-auth"));
+  fs.mkdirSync(
+    path.dirname(agentSocketPath("org", { HOME: run, XDG_RUNTIME_DIR: run })),
+    { recursive: true },
+  );
   const previous = process.env.XDG_RUNTIME_DIR;
+  const previousHome = process.env.HOME;
   process.env.XDG_RUNTIME_DIR = run;
+  process.env.HOME = run;
   t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
     if (previous === undefined) delete process.env.XDG_RUNTIME_DIR;
     else process.env.XDG_RUNTIME_DIR = previous;
   });

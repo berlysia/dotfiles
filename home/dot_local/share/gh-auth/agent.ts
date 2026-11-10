@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { agentSocketPath, type HeldToken } from "./lib/agent-client.ts";
+import { ensureRuntimeDir, hostPlatform } from "./lib/platform.ts";
 
 // Holds one token in memory, handed over once after this process starts.
 // It never refreshes and
@@ -78,10 +79,15 @@ function serve(socket: net.Socket): void {
   socket.on("close", () => clearTimeout(timer));
 }
 
-function prepareSocket(socketPath: string): void {
+function prepareSocket(socketPath: string, platform: NodeJS.Platform): void {
   const dir = path.dirname(socketPath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  if (platform === "linux") {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(dir);
+    if (stat.isDirectory() && stat.uid === process.getuid?.())
+      chmodSync(dir, 0o700);
+  }
+  ensureRuntimeDir(dir);
   let stat;
   try {
     stat = lstatSync(socketPath);
@@ -100,16 +106,16 @@ function prepareSocket(socketPath: string): void {
   );
 }
 
-if (import.meta.main) {
+export function startAgent(platform: NodeJS.Platform = hostPlatform): void {
   if (kind !== "org" && kind !== "pat") {
     process.stderr.write(
       "gh-auth-agent: GH_AUTH_AGENT_KIND must be org or pat\n",
     );
     process.exit(1);
   }
-  const socketPath = agentSocketPath(kind);
+  const socketPath = agentSocketPath(kind, process.env, platform);
   try {
-    prepareSocket(socketPath);
+    prepareSocket(socketPath, platform);
   } catch (error) {
     process.stderr.write(`gh-${kind}-agent: ${(error as Error).message}\n`);
     process.exit(1);
@@ -128,3 +134,5 @@ if (import.meta.main) {
   process.on("SIGINT", stop);
   server.listen(socketPath, () => chmodSync(socketPath, 0o600));
 }
+
+if (import.meta.main) startAgent();

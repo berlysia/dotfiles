@@ -6,6 +6,7 @@ import {
   rmSync,
 } from "node:fs";
 import path from "node:path";
+import { runtimeDir } from "./platform.ts";
 
 // The one-time approval value (spec K6). The PreToolUse hook
 // `gh-approval-mark.ts` issues it and this module uses it up. Both sides keep
@@ -18,10 +19,11 @@ import path from "node:path";
 export const APPROVAL_VALUE_RE = /^[0-9a-f]{64}$/;
 export const APPROVAL_TTL_MS = 10 * 60 * 1000;
 
-export function approvalsDir(env: NodeJS.ProcessEnv = process.env): string {
-  const run = env.XDG_RUNTIME_DIR;
-  if (!run) throw new Error("XDG_RUNTIME_DIR is not set");
-  return path.join(run, "gh-auth", "approvals");
+export function approvalsDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform?: NodeJS.Platform,
+): string {
+  return path.join(runtimeDir(env, platform), "approvals");
 }
 
 export type ConsumeResult =
@@ -42,11 +44,12 @@ export function consumeApproval(
   value: string,
   env: NodeJS.ProcessEnv = process.env,
   now: Date = new Date(),
+  platform?: NodeJS.Platform,
 ): ConsumeResult {
   if (!APPROVAL_VALUE_RE.test(value)) return { ok: false, reason: "malformed" };
   let dir: string;
   try {
-    dir = approvalsDir(env);
+    dir = approvalsDir(env, platform);
   } catch {
     return { ok: false, reason: "no-runtime-dir" };
   }

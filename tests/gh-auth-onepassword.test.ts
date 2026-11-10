@@ -34,7 +34,25 @@ const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
 const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
-const hasTools = ["script", "flock"].every(
+function terminal(command: string): [string, string[]] {
+  return process.platform === "darwin"
+    ? [
+        "perl",
+        [
+          "-e",
+          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
+          "--",
+          "/usr/bin/script",
+          "-q",
+          "/dev/null",
+          "bash",
+          "-c",
+          command,
+        ],
+      ]
+    : ["script", ["-qec", command, "/dev/null"]];
+}
+const hasTools = ["script", "perl"].every(
   (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0,
 );
 
@@ -47,7 +65,11 @@ afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
 });
 function tempRoot(prefix: string): string {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  const root = fs.realpathSync(
+    fs.mkdtempSync(
+      path.join(process.platform === "darwin" ? "/tmp" : os.tmpdir(), prefix),
+    ),
+  );
   roots.push(root);
   return root;
 }
@@ -249,14 +271,10 @@ function runLogin(
   extraEnv: Record<string, string>,
 ): Promise<{ status: number | null; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn(
-      "script",
-      ["-qec", `exec bash ${wrapper} login-org`, "/dev/null"],
-      {
-        env: { ...ctx.env, ...extraEnv },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    const child = spawn(...terminal(`exec bash ${wrapper} login-org`), {
+      env: { ...ctx.env, ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let out = "";
     child.stdout.on("data", (c) => (out += c));
     child.stderr.on("data", (c) => (out += c));
@@ -278,7 +296,7 @@ function assertNoSecrets(ctx: ReturnType<typeof setup>, out: string) {
   }
 }
 
-const opts = { skip: !hasTools };
+const opts = { skip: !hasTools && "needs script and perl" };
 
 test(
   "login-org creates the item, reads it back and leaves no marker",
@@ -362,12 +380,9 @@ test(
   () => {
     const ctx = setup();
     const r = spawnSync(
-      "script",
-      [
-        "-qec",
+      ...terminal(
         `ulimit -c unlimited 2>/dev/null || ulimit -c 1; exec ${bunPath} run ${path.join(shareSrc, "login-org.ts")}`,
-        "/dev/null",
-      ],
+      ),
       { env: ctx.env, encoding: "utf8" },
     );
     assert.equal(r.status, 6, `${r.stdout}${r.stderr}`);

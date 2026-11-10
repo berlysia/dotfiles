@@ -13,7 +13,13 @@ import {
   opExeRuns,
 } from "./lib/onepassword.ts";
 import { loadPat } from "./lib/pat-load.ts";
-import { ptyUnlock } from "./lib/pty-unlock.ts";
+import {
+  ptyUnlock,
+  PTY_IDENTIFY_EXIT,
+  PTY_STOP_EXIT,
+  type AgentResetResult,
+} from "./lib/pty-unlock.ts";
+import { hostPlatform, scriptMissingHint } from "./lib/platform.ts";
 import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
 import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 
@@ -22,6 +28,7 @@ import { checkRuntimeCap } from "./lib/runtime-cap.ts";
 //   3 lifetime cap check failed   4 agent restart failed or not answering
 //   5 not a human                 6 ghtkn did not accept the 1Password value
 //   7 typing through the pty timed out   8 core dumps not disabled
+//   9 ghtkn not identified; passphrase not written   10 ghtkn did not stop
 // When the passphrase is typed by hand (the terminal flow), ghtkn's own exit
 // code is passed through, so a 6 or 7 there is ghtkn's and not ours. The only
 // caller today (gh_auth_unlock.sh) does not branch on the exit code.
@@ -29,10 +36,10 @@ const UNIT = "ghtkn-agent.service";
 
 type AgentState = "unlocked" | "locked" | "stopped" | "unknown";
 
-function readAgentState(): AgentState {
+function readAgentState(env: NodeJS.ProcessEnv = process.env): AgentState {
   const r = spawnSync("ghtkn", ["info"], {
     encoding: "utf8",
-    env: { ...process.env, GHTKN_BACKEND: "agent" },
+    env: { ...env, GHTKN_BACKEND: "agent" },
     timeout: 5_000,
   });
   if (r.status !== 0) return "unknown";
@@ -47,6 +54,52 @@ function readAgentState(): AgentState {
   } catch {
     return "unknown";
   }
+}
+
+export function restartAgentUnit(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = hostPlatform,
+): AgentResetResult {
+  if (platform !== "linux")
+    return {
+      ok: false,
+      reason:
+        platform === "darwin"
+          ? "agent restart is not available on this OS yet (darwin)"
+          : `unsupported OS: ${platform}`,
+    };
+  const restart = spawnSync("systemctl", ["--user", "restart", UNIT], {
+    env,
+    stdio: "inherit",
+    timeout: 5_000,
+  });
+  return restart.status === 0
+    ? { ok: true }
+    : { ok: false, reason: `could not restart ${UNIT}` };
+}
+
+export async function waitForLockedAgent(
+  env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = 5_000,
+): Promise<AgentResetResult> {
+  const deadline = Date.now() + timeoutMs;
+  while (readAgentState(env) !== "locked") {
+    if (Date.now() >= deadline)
+      return {
+        ok: false,
+        reason: `${UNIT} did not answer locked after the restart`,
+      };
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+  return { ok: true };
+}
+
+export async function resetGhtknAgent(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = hostPlatform,
+): Promise<AgentResetResult> {
+  const restart = restartAgentUnit(env, platform);
+  return restart.ok ? waitForLockedAgent(env) : restart;
 }
 
 function fail(code: number, message: string): never {
@@ -76,7 +129,9 @@ function commandPath(name: string): string | null {
   return r.status === 0 && found !== "" ? found : null;
 }
 
-async function main(): Promise<never> {
+export async function main(
+  platform: NodeJS.Platform = hostPlatform,
+): Promise<never> {
   const manual = process.argv.slice(2).includes("--manual");
 
   // 1. Only a human at a terminal. 2. No core dumps (the passphrase is in memory).
@@ -136,10 +191,8 @@ async function main(): Promise<never> {
   if (readAgentState() === "unlocked") return unlocked();
 
   // 5. Restart, then read the cap the running unit really has.
-  const restart = spawnSync("systemctl", ["--user", "restart", UNIT], {
-    stdio: "inherit",
-  });
-  if (restart.status !== 0) fail(4, `could not restart ${UNIT}`);
+  const restart = restartAgentUnit(process.env, platform);
+  if (!restart.ok) fail(4, restart.reason);
   const show = spawnSync(
     "systemctl",
     ["--user", "show", "-p", "RuntimeMaxUSec", "-p", "NeedDaemonReload", UNIT],
@@ -154,12 +207,8 @@ async function main(): Promise<never> {
   }
 
   // 6. The restarted agent must answer, locked, before 1Password is opened.
-  const deadline = Date.now() + 5_000;
-  while (readAgentState() !== "locked") {
-    if (Date.now() >= deadline)
-      fail(4, `${UNIT} did not answer after the restart`);
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-  }
+  const locked = await waitForLockedAgent();
+  if (!locked.ok) fail(4, locked.reason);
 
   // 7. Decide whether the passphrase comes from 1Password or from the keyboard.
   const { vault, ghtknPassphraseItem } = config.onePassword;
@@ -175,8 +224,7 @@ async function main(): Promise<never> {
     );
     return typeByHand("ghtkn has no key file yet");
   }
-  if (commandPath("script") === null)
-    return typeByHand("`script` (util-linux) is not installed");
+  if (commandPath("script") === null) return typeByHand(scriptMissingHint());
   const ghtknPath = commandPath("ghtkn");
   if (ghtknPath === null) return typeByHand("ghtkn is not on PATH");
 
@@ -201,13 +249,27 @@ async function main(): Promise<never> {
   }
 
   // 8. Type it through the pseudo-terminal, once.
-  const result = await ptyUnlock({ ghtknPath, passphrase: secret.value });
+  const result = await ptyUnlock({
+    ghtknPath,
+    passphrase: secret.value,
+    restartAgent: () => resetGhtknAgent(process.env, platform),
+  });
   if (result.kind === "unlocked") return unlocked();
+  if (result.kind === "not-identified")
+    fail(
+      PTY_IDENTIFY_EXIT,
+      `could not identify ghtkn; passphrase was not written; run '${CMD.unlockMineManual}'`,
+    );
+  if (result.kind === "not-stopped")
+    fail(
+      PTY_STOP_EXIT,
+      "ghtkn did not stop; check the agent with 'ghtkn info'",
+    );
   if (result.kind === "cannot-start")
     return typeByHand("could not type through a pseudo-terminal");
 
-  // A timeout right after writing can still have unlocked the agent.
-  if (readAgentState() === "unlocked") return unlocked();
+  if (result.kind === "rejected" && readAgentState() === "unlocked")
+    return unlocked();
   const guidance = [
     "fix the 1Password item to hold the current passphrase",
     `or run '${CMD.unlockMineManual}' to type it`,
@@ -218,4 +280,4 @@ async function main(): Promise<never> {
   fail(6, `ghtkn did not accept the passphrase from 1Password; ${guidance}`);
 }
 
-await main();
+if (import.meta.main) await main();
