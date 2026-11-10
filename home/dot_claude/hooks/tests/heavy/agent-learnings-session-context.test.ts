@@ -87,7 +87,9 @@ describe("buildSessionLearningsContext", () => {
         runGit,
         now: new Date(),
       });
-      ok((out ?? "").includes("b を使う"));
+      // 起動時の注入は索引なので、取り込んだ項目は見出し（t）だけが出て本文は出ない
+      ok(/- \[L-[0-9a-f]+\] t\n/.test(out ?? ""));
+      ok(!(out ?? "").includes("b を使う"));
       ok(
         readFileSync(join(store, ".state/reads.log"), "utf8").includes(
           '"reader":"claude"',

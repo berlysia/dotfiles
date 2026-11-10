@@ -85,7 +85,8 @@ for (const path of ["CLI add", "worker", "SessionStart"] as const) {
           now: NOW,
           env: {},
         });
-        ok(text?.includes("retain [REDACTED]"));
+        // The startup injection is an index (no body); redaction is checked on the stored body below
+        ok(text?.includes("] custom pattern\n"));
         ok(!text.includes(secret));
       } else {
         const sessionId = "0f0e0d0c-0000-4000-8000-000000000001";

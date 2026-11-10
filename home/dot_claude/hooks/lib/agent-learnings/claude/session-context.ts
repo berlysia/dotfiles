@@ -158,6 +158,7 @@ export async function buildSessionLearningsContext(input: {
     commonPath: commonFilePath(store),
     ...(commonProposalCounts.size > 0 ? { commonProposalCounts } : {}),
     hint: feedbackHint("session"),
+    index: true,
   });
   if (rendered === null) return null;
   appendReadLog(storePaths(store).readsLog, {

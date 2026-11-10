@@ -140,6 +140,32 @@ describe("buildSessionLearningsContext injection records", () => {
       ["L-000000000002", "session", "session"],
     ]);
   });
+  it("shows an index: headings and ids only, a show --id hint, and the scene-only count", async () => {
+    const { home } = setup([
+      entry(1, []),
+      entry(2, [["on", "session"]]),
+      entry(3, [["on", "cmd:git commit"]]),
+      entry(4, [["on", "cmd:git push"]]),
+    ]);
+    const text = (await run(home)) ?? "";
+    ok(text.includes("- [L-000000000001] title 1\n"));
+    ok(text.includes("- [L-000000000002] title 2\n"));
+    ok(!text.includes("L-000000000003"));
+    ok(!text.includes("body "));
+    ok(text.includes("他に 2 件"));
+    ok(text.includes("agent-learnings show --id <id>"));
+  });
+  it("does not list archived ids in the injection", async () => {
+    const { home, store } = setup([entry(1, [])]);
+    mkdirSync(join(store, "archive"), { mode: 0o700 });
+    writeFileSync(
+      join(store, "archive", "common.md"),
+      "---\nformat: 1\nkey: common\n---\n\n## [L-0000000000aa] archived title\n\narchived body\n",
+    );
+    const text = (await run(home)) ?? "";
+    ok(!text.includes("L-0000000000aa"));
+    ok(!text.includes("archived"));
+  });
   it("adds the open proposal count after its common learning", async () => {
     const target = entry(4, []);
     const { home, store } = setup([]);
@@ -178,7 +204,8 @@ describe("buildSessionLearningsContext injection records", () => {
 
     const text = await run(home);
 
-    ok(text?.includes("title 1: body 1"));
+    ok(text?.includes("] title 1\n"));
+    ok(!text?.includes("body 1"));
     ok(!text?.includes("修正案"));
   });
   it("does not lock or commit when only unreachable reconcile work exists", async () => {
