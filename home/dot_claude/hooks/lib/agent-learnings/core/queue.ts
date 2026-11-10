@@ -1,6 +1,7 @@
 import {
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   linkSync,
   lstatSync,
@@ -17,6 +18,42 @@ import {
 import { join } from "node:path";
 import { isValidRepoKey } from "../../repo-key.ts";
 import { ensureStateDirs, storePaths, writeFileSyncAtomic } from "./store.ts";
+
+export type RecallSource = "available" | "jsonl" | "recall";
+
+export function recallEnabled(store: string): boolean {
+  return existsSync(join(storePaths(store).state, "recall-enabled"));
+}
+
+function recallSourcePath(store: string, sessionId: string): string {
+  if (!SESSION_ID.test(sessionId)) throw new Error("invalid session ID");
+  return join(storePaths(store).state, `recall-source-${sessionId}`);
+}
+
+export function readRecallSource(
+  store: string,
+  sessionId: string,
+): RecallSource | undefined {
+  let value: string;
+  try {
+    value = readFileSync(recallSourcePath(store, sessionId), "utf8");
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+  if (value === "available" || value === "jsonl" || value === "recall")
+    return value;
+  throw new Error("invalid recall source state");
+}
+
+// Call only under the store lock.
+export function writeRecallSource(
+  store: string,
+  sessionId: string,
+  source: RecallSource,
+): void {
+  writeFileSyncAtomic(recallSourcePath(store, sessionId), source, 0o600);
+}
 
 // SessionEnd のジョブ。公開する形式（spec「契約 / queue ジョブ」）
 export type QueueJob = {

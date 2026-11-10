@@ -15,10 +15,16 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   checkTranscript,
+  isTerminalTranscriptRejection,
   locateTranscript,
   reduceTranscript,
   type TranscriptRejection,
 } from "../../lib/agent-learnings/claude/transcript.ts";
+
+it("classifies a non-JSONL precheck as terminal and a replacement as retryable", () => {
+  strictEqual(isTerminalTranscriptRejection("not a .jsonl file"), true);
+  strictEqual(isTerminalTranscriptRejection("replaced"), false);
+});
 
 const sha256 = (s: string): string =>
   createHash("sha256").update(s).digest("hex");
