@@ -32,7 +32,7 @@ const cases: Array<{
     expected: "write",
   },
   {
-    name: "api input is a write for the company target too",
+    name: "api input is a write for the used org target too",
     args: ["api", "repos/dwango/x/issues", "--input", "-"],
     expected: "write",
   },
@@ -136,7 +136,7 @@ const cases: Array<{
     expected: "write",
   },
   {
-    name: "company target comparisons are case insensitive in owner parsing",
+    name: "used org target comparisons are case insensitive in owner parsing",
     args: ["pr", "list", "-R", "DWANGO/x"],
     expected: "read",
   },

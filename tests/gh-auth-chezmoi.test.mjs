@@ -12,6 +12,7 @@ const repoIgnore = path.join(import.meta.dirname, "../home/.chezmoiignore");
 // Every target this work adds. When a later task adds a target, add it here.
 const TARGETS = [
   ".config/gh-auth/config.json",
+  ".config/gh-auth/orgs.json",
   ".config/ghtkn/ghtkn.yaml",
   ".config/mise/conf.d/gh-auth.toml",
   ".config/systemd/user/ghtkn-agent.service",
@@ -260,3 +261,53 @@ test("ghtkn is pinned to an exact version with its publish date", () => {
   assert.match(toml, /^# v\d+\.\d+\.\d+ published \d{4}-\d{2}-\d{2}$/m);
   assert.match(toml, /^"aqua:suzuki-shunsuke\/ghtkn" = "\d+\.\d+\.\d+"$/m);
 });
+
+test(
+  "the orgs skeleton is created once and never overwrites edits",
+  { skip: !hasChezmoi },
+  () => {
+    const root = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-create-")),
+    );
+    try {
+      const src = path.join(root, "src");
+      const dst = path.join(root, "dst");
+      const config = path.join(root, "chezmoi.json");
+      fs.mkdirSync(path.join(src, "dot_config/gh-auth"), { recursive: true });
+      fs.mkdirSync(dst);
+      fs.writeFileSync(config, "{}");
+      fs.copyFileSync(
+        path.join(homeSrc, "dot_config/gh-auth/create_orgs.json"),
+        path.join(src, "dot_config/gh-auth/create_orgs.json"),
+      );
+      const args = [
+        "apply",
+        "--source",
+        src,
+        "--destination",
+        dst,
+        "--config",
+        config,
+      ];
+      const env = {
+        PATH: process.env.PATH,
+        HOME: root,
+        XDG_CONFIG_HOME: path.join(root, "config"),
+        XDG_CACHE_HOME: path.join(root, "cache"),
+        XDG_DATA_HOME: path.join(root, "data"),
+        XDG_STATE_HOME: path.join(root, "state"),
+      };
+      const first = spawnSync("chezmoi", args, { encoding: "utf8", env });
+      assert.equal(first.status, 0, first.stderr);
+      const target = path.join(dst, ".config/gh-auth/orgs.json");
+      assert.equal(JSON.parse(fs.readFileSync(target, "utf8")).orgs, null);
+      const edited = JSON.stringify({ orgs: ["dwango"] });
+      fs.writeFileSync(target, edited);
+      const second = spawnSync("chezmoi", args, { encoding: "utf8", env });
+      assert.equal(second.status, 0, second.stderr);
+      assert.equal(fs.readFileSync(target, "utf8"), edited);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

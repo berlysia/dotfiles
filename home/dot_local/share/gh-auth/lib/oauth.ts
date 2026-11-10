@@ -1,5 +1,5 @@
 // OAuth with the GitHub CLI's own OAuth App, for the broad token used on
-// company orgs and other private repos. Token values never reach stdout,
+// used orgs and other private repos. Token values never reach stdout,
 // logs, error messages or argv: errors carry only GitHub's error code.
 
 // From cli/cli internal/authflow/flow.go, where the secret is marked "safe to

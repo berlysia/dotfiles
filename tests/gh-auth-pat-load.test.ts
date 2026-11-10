@@ -11,7 +11,6 @@ const NOW = Date.parse("2026-11-09T00:00:00Z");
 const DAY = 86_400_000;
 const config: GhAuthConfig = {
   agentLifetimeMinutes: 450,
-  companyOrgs: [],
   promptOnShellStart: true,
   onePassword: {
     vault: "vault",

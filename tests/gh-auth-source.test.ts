@@ -54,7 +54,7 @@ test("source selection follows the routing table", async (t) => {
       args: ["api", "repos/cli/cli"],
       remote: "berlysia",
       issued: true,
-      // split read with no company: the approval value only gates writes.
+      // split read with no used org: the approval value only gates writes.
       expected: "ghtkn",
     },
     {
@@ -123,7 +123,7 @@ test("source selection follows the routing table", async (t) => {
           args: row.args,
           env: {},
           remote: row.remote ? { host: "github.com", owner: row.remote } : null,
-          companyOrgs: ["dwango"],
+          usedOrgs: ["dwango"],
         });
         if (owner.kind === "other-host") throw new Error("unexpected host");
         const decision = selectSource({

@@ -5,7 +5,7 @@
 # Read from human.sh; defines no functions.
 # shellcheck disable=SC2154 # SHELL_COMMON is set by init.sh / the rc preamble
 
-_gh_auth_config="${XDG_CONFIG_HOME:-$HOME/.config}/gh-auth/config.json"
+_gh_auth_config="$HOME/.config/gh-auth/config.json"
 if [ -r "$_gh_auth_config" ] &&
   grep -Eq '"promptOnShellStart"[[:space:]]*:[[:space:]]*true' "$_gh_auth_config" &&
   [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ] &&

@@ -155,7 +155,7 @@ function setup({
   const run = path.join(root, "run");
   fs.mkdirSync(path.join(home, ".local/share"), { recursive: true });
   fs.symlinkSync(shareSrc, path.join(home, ".local/share/gh-auth"));
-  fs.mkdirSync(path.join(root, "config/gh-auth"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".config/gh-auth"), { recursive: true });
   const config = JSON.parse(
     fs.readFileSync(
       path.join(repo, "home/dot_config/gh-auth/config.json"),
@@ -169,7 +169,7 @@ function setup({
     ghtknPassphraseItem: "",
   };
   fs.writeFileSync(
-    path.join(root, "config/gh-auth/config.json"),
+    path.join(home, ".config/gh-auth/config.json"),
     JSON.stringify(config),
   );
   for (const dir of [bin, state, run]) fs.mkdirSync(dir, { mode: 0o700 });
@@ -372,7 +372,7 @@ async function flow(init, body) {
   } = init;
   const ctx = setup(rest);
   roots.splice(roots.indexOf(ctx.root), 1);
-  const configFile = path.join(ctx.root, "config/gh-auth/config.json");
+  const configFile = path.join(ctx.root, "home/.config/gh-auth/config.json");
   const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   config.onePassword = { ...config.onePassword, vault };
   if (pat) config.onePassword.defaultPatItem = "pat-item";

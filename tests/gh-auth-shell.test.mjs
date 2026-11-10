@@ -56,9 +56,9 @@ function setup({ prompt = true, pat = "token" } = {}) {
     ),
   );
   config.promptOnShellStart = prompt;
-  fs.mkdirSync(path.join(root, "config/gh-auth"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".config/gh-auth"), { recursive: true });
   fs.writeFileSync(
-    path.join(root, "config/gh-auth/config.json"),
+    path.join(home, ".config/gh-auth/config.json"),
     JSON.stringify(config, null, 2),
   );
   const log = path.join(root, "calls.log");

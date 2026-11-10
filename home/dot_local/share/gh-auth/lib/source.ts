@@ -22,7 +22,7 @@ export function selectSource({
   switch (owner.kind) {
     case "self":
       return { source: "ghtkn" };
-    case "company":
+    case "used-org":
       if (access === "write" && !human && !approved && !deliveryPolicyMerge)
         return { stop: "approval" };
       return { source: "org" };
@@ -36,7 +36,7 @@ export function selectSource({
       if (
         access === "read" &&
         (owner.cause === "no-target" ||
-          (owner.cause === "split" && !owner.companyInvolved))
+          (owner.cause === "split" && !owner.usedOrgInvolved))
       )
         return { source: "ghtkn" };
       if (access === "write" && !human && !approved)
