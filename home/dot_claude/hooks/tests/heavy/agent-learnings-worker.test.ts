@@ -1542,3 +1542,230 @@ describe("runWorker promotion", () => {
 function deepNames(actual: string[], expected: string[]): void {
   strictEqual(JSON.stringify(actual), JSON.stringify(expected));
 }
+
+describe("periodic review", () => {
+  const verdicts = (list: unknown[]): string =>
+    `\`\`\`json\n${JSON.stringify({ schemaVersion: 1, verdicts: list })}\n\`\`\``;
+  const checkedOf = (e: LearningEntry | undefined) =>
+    e?.extra.find(([k]) => k === "checked")?.[1];
+  const extraOf = (e: LearningEntry | undefined, key: string) =>
+    e?.extra.find(([k]) => k === key)?.[1];
+
+  // 3 発言の transcript を書き、その全体を出典の区間にした entry を repo のファイルに置く
+  function seed(w: World, count: number, mark?: (e: LearningEntry) => void) {
+    w.writeTranscript(utterances("event", 3));
+    const size = statSync(w.transcriptPath()).size;
+    const file = readLearnings(w.store, KEY);
+    ok(file.ok);
+    file.value.entries = Array.from({ length: count }, (_, i) => {
+      const e = entry(i + 1);
+      e.extra = [
+        ["src", `0f0e0d0c@0-${size}`],
+        ["why", "orig"],
+      ];
+      mark?.(e);
+      return e;
+    });
+    ok(writeLearnings(w.store, file.value).ok);
+  }
+  const reviewDeps = (
+    w: World,
+    review: (call: number, prompt: string) => string | Promise<string>,
+    over: Partial<Parameters<World["deps"]>[1] & object> = {},
+  ) => {
+    const reviewPrompts: string[] = [];
+    const reviewQueryFn = (args: { prompt: string; options: unknown }) => {
+      reviewPrompts.push(args.prompt);
+      const n = reviewPrompts.length - 1;
+      return (async function* () {
+        yield {
+          type: "result",
+          subtype: "success",
+          result: await review(n, args.prompt),
+          total_cost_usd: 0.01,
+        };
+      })();
+    };
+    return {
+      reviewPrompts,
+      deps: w.deps(
+        w.queryFor(() => fenced([])),
+        { reviewQueryFn: reviewQueryFn as never, ...over },
+      ),
+    };
+  };
+  const reviewRuns = (w: World) =>
+    readFileSync(join(storePaths(w.store).state, "review-runs.log"), "utf8")
+      .split("\n")
+      .filter((l) => l !== "")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  const reviewState = (w: World) =>
+    JSON.parse(
+      readFileSync(join(storePaths(w.store).state, "review.json"), "utf8"),
+    ) as { repos: Record<string, { finishedAt?: string; failures: number }> };
+
+  it("a failing review leaves the extraction result alone and only moves the retry clock", async () =>
+    withWorld(async (w) => {
+      seed(w, 2);
+      w.enqueue();
+      const { deps } = reviewDeps(w, () => {
+        throw new Error("boom");
+      });
+      await runWorker(deps);
+      strictEqual(w.runs().length, 1);
+      strictEqual(w.runs()[0]?.result, "applied");
+      strictEqual(names(storePaths(w.store).queue).length, 0);
+      strictEqual(names(storePaths(w.store).failed).length, 0);
+      strictEqual(checkedOf(entriesOf(w)[0]), undefined);
+      const record = reviewState(w).repos[KEY];
+      strictEqual(record?.failures, 1);
+      strictEqual(record?.finishedAt, undefined);
+      strictEqual(reviewRuns(w)[0]?.["result"], "failed");
+    }));
+
+  it("writes ok, doubt and dup verdicts in one commit without changing text, seen or updated", async () =>
+    withWorld(async (w) => {
+      seed(w, 3);
+      w.enqueue();
+      const before = entriesOf(w);
+      const commitsBefore = w.commits();
+      const { deps, reviewPrompts } = reviewDeps(w, () =>
+        verdicts([
+          { id: entry(1).id, verdict: "ok" },
+          { id: entry(2).id, verdict: "doubt" },
+          { id: entry(3).id, verdict: "dup", of: entry(1).id },
+        ]),
+      );
+      await runWorker(deps);
+      strictEqual(reviewPrompts.length, 1);
+      strictEqual(w.commits(), commitsBefore + 1);
+      const after = entriesOf(w);
+      for (const [i, e] of after.entries()) {
+        strictEqual(e.body, before[i]?.body);
+        strictEqual(e.updated, before[i]?.updated);
+        strictEqual(e.seen, before[i]?.seen);
+        ok(checkedOf(e) !== undefined);
+      }
+      ok(extraOf(after[1], "doubt") !== undefined);
+      strictEqual(extraOf(after[2], "dup"), entry(1).id);
+      strictEqual(extraOf(after[0], "doubt"), undefined);
+      // 通常の集計は見直しで変わらない（runs.log は通常の抽出の 1 行だけ）
+      strictEqual(w.runs().length, 1);
+      const line = reviewRuns(w)[0];
+      strictEqual(line?.["result"], "reviewed");
+      strictEqual(line?.["costUsd"], 0.01);
+      strictEqual(typeof reviewState(w).repos[KEY]?.finishedAt, "string");
+    }));
+
+  it("a fix puts the evidence in why and the commit body and points src at the reviewed range", async () =>
+    withWorld(async (w) => {
+      seed(w, 1);
+      w.enqueue();
+      const size = statSync(w.transcriptPath()).size;
+      const { deps } = reviewDeps(w, () =>
+        verdicts([
+          {
+            id: entry(1).id,
+            verdict: "fix",
+            body: "corrected body",
+            evidence: "turn 2 says the opposite",
+          },
+        ]),
+      );
+      await runWorker(deps);
+      const e = entriesOf(w)[0];
+      strictEqual(e?.body, "corrected body");
+      strictEqual(extraOf(e, "why"), "turn 2 says the opposite");
+      strictEqual(extraOf(e, "src"), `0f0e0d0c@0-${size}`);
+      strictEqual(e?.seen, 1);
+      const message = execFileSync("git", [
+        "-C",
+        w.store,
+        "log",
+        "-1",
+        "--format=%B",
+      ]).toString();
+      ok(message.includes("turn 2 says the opposite"));
+    }));
+
+  it("drops a verdict whose candidate was retagged during the call and still writes the others", async () =>
+    withWorld(async (w) => {
+      seed(w, 2);
+      w.enqueue();
+      const { deps } = reviewDeps(w, () => {
+        const file = readLearnings(w.store, KEY);
+        ok(file.ok);
+        file.value.entries[0]?.extra.push(["on", "path:home/"]);
+        ok(writeLearnings(w.store, file.value).ok);
+        return verdicts([
+          { id: entry(1).id, verdict: "ok" },
+          { id: entry(2).id, verdict: "ok" },
+        ]);
+      });
+      await runWorker(deps);
+      const after = entriesOf(w);
+      strictEqual(extraOf(after[0], "on"), "path:home/");
+      strictEqual(checkedOf(after[0]), undefined);
+      ok(checkedOf(after[1]) !== undefined);
+      strictEqual(reviewRuns(w)[0]?.["dropped"], 1);
+    }));
+
+  it("drops a dup whose partner changed and a verdict whose candidate vanished", async () =>
+    withWorld(async (w) => {
+      seed(w, 3);
+      w.enqueue();
+      const { deps } = reviewDeps(w, () => {
+        const file = readLearnings(w.store, KEY);
+        ok(file.ok);
+        const partner = file.value.entries[0];
+        ok(partner);
+        partner.body = "changed meanwhile";
+        file.value.entries = file.value.entries.filter(
+          (e) => e.id !== entry(3).id,
+        );
+        ok(writeLearnings(w.store, file.value).ok);
+        return verdicts([
+          { id: entry(1).id, verdict: "ok" },
+          { id: entry(2).id, verdict: "dup", of: entry(1).id },
+          { id: entry(3).id, verdict: "ok" },
+        ]);
+      });
+      await runWorker(deps);
+      const after = entriesOf(w);
+      strictEqual(extraOf(after[1], "dup"), undefined);
+      strictEqual(checkedOf(after[1]), undefined);
+      strictEqual(reviewRuns(w)[0]?.["dropped"], 3);
+    }));
+
+  it("does not review after a PreCompact job, and waits 7 days after a review", async () =>
+    withWorld(async (w) => {
+      // 先頭 8 桁が違う session id（同じだと transcript が 2 つに見えて候補から外れる）
+      const other = (n: number): string =>
+        `1a2b3c4d-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+      seed(w, 1);
+      w.enqueue(SID, "compact");
+      const first = reviewDeps(w, () =>
+        verdicts([{ id: entry(1).id, verdict: "ok" }]),
+      );
+      await runWorker(first.deps);
+      strictEqual(first.reviewPrompts.length, 0);
+      w.enqueue(other(2), "other");
+      w.writeTranscript(utterances("event", 3), other(2));
+      await runWorker(first.deps);
+      strictEqual(first.reviewPrompts.length, 1);
+      w.enqueue(other(3), "other");
+      w.writeTranscript(utterances("event", 3), other(3));
+      await runWorker(first.deps);
+      strictEqual(first.reviewPrompts.length, 1);
+    }));
+
+  it("rotates review-runs.log like runs.log", async () =>
+    withWorld(async (w) => {
+      seed(w, 0);
+      const path = join(storePaths(w.store).state, "review-runs.log");
+      writeFileSync(path, `${"x".repeat(1024 * 1024 + 10)}\n`);
+      w.enqueue();
+      await runWorker(reviewDeps(w, () => verdicts([])).deps);
+      ok(existsSync(`${path}.1`));
+    }));
+});

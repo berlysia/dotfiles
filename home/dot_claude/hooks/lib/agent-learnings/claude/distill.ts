@@ -12,6 +12,7 @@ export type DistillMessage = {
   subtype?: string;
   result?: string;
   is_error?: boolean;
+  total_cost_usd?: number;
 };
 // テストでは偽の query 関数を注入する
 export type DistillQueryFn = (args: {
@@ -19,7 +20,8 @@ export type DistillQueryFn = (args: {
   options: Options;
 }) => AsyncIterable<DistillMessage>;
 export type DistillResult =
-  | { ok: true; raw: string }
+  // costUsd は SDK が報告した費用（見直しの記録用。無ければ省く）
+  | { ok: true; raw: string; costUsd?: number }
   | { ok: false; reason: "error" | "empty" | "timeout" };
 
 export const DISTILL_TIMEOUT_MS = 5 * 60_000;
@@ -196,6 +198,7 @@ export async function runDistill(opts: {
   });
   const consume = async (): Promise<DistillResult> => {
     let raw = "";
+    let costUsd: number | undefined;
     const conversation = opts.queryFn({
       prompt: opts.userPrompt,
       options: buildWorkerOptions({
@@ -214,10 +217,15 @@ export async function runDistill(opts: {
         message.subtype === "success" &&
         typeof message.result === "string" &&
         message.is_error !== true
-      )
+      ) {
         raw = message.result;
+        if (typeof message.total_cost_usd === "number")
+          costUsd = message.total_cost_usd;
+      }
     }
-    return raw === "" ? { ok: false, reason: "empty" } : { ok: true, raw };
+    return raw === ""
+      ? { ok: false, reason: "empty" }
+      : { ok: true, raw, ...(costUsd === undefined ? {} : { costUsd }) };
   };
   try {
     const outcome = await Promise.race([

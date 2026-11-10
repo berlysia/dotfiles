@@ -413,3 +413,15 @@ describe("system prompt override", () => {
     deepStrictEqual(seen?.["tools"], []);
   });
 });
+
+it("runDistill reports the cost the SDK gave", async () => {
+  const r = await run(() =>
+    messages({
+      type: "result",
+      subtype: "success",
+      result: "x",
+      total_cost_usd: 0.07,
+    }),
+  );
+  deepStrictEqual(r, { ok: true, raw: "x", costUsd: 0.07 });
+});

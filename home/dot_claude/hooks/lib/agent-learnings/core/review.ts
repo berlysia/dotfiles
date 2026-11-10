@@ -1,5 +1,12 @@
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+} from "node:fs";
 import {
   COMMON_KEY,
   getExtra,
@@ -7,7 +14,13 @@ import {
   type LearningEntry,
   type LearningsFile,
 } from "./learnings-file.ts";
-import { storePaths, writeFileSyncAtomic } from "./store.ts";
+import type { LearningOp } from "./ops.ts";
+import {
+  appendLogLines,
+  LOG_MAX_BYTES,
+  storePaths,
+  writeFileSyncAtomic,
+} from "./store.ts";
 
 // 定期の見直し（dreaming）の、store にも claude CLI にも触れない部分。
 // 走らせる判断・まとまりの選び方・状態の更新・候補の数え方は純関数にして、
@@ -393,4 +406,141 @@ export function parseVerdicts(
     }
   }
   return { ok: true, verdicts };
+}
+
+// --- 書き込みの前の照合 ------------------------------------------------------
+
+// モデルに渡した時の entry の姿。応答の後に今の値と比べて、違えば判定を捨てる
+export type ShownEntry = { title: string; body: string; on: string };
+const onOf = (entry: LearningEntry): string =>
+  JSON.stringify(entry.extra.filter(([k]) => k === "on").map(([, v]) => v));
+export const snapshotOf = (entry: LearningEntry): ShownEntry => ({
+  title: entry.title,
+  body: entry.body,
+  on: onOf(entry),
+});
+const sameAsShown = (entry: LearningEntry, shown: ShownEntry): boolean =>
+  entry.title === shown.title &&
+  entry.body === shown.body &&
+  onOf(entry) === shown.on;
+
+export type VerdictCounts = {
+  ok: number;
+  fix: number;
+  doubt: number;
+  dup: number;
+};
+export type ReviewPlan = {
+  ops: LearningOp[];
+  counts: VerdictCounts; // 書く判定の内訳
+  dropped: number; // 呼び出しの間に変わった・消えたために捨てた判定の数
+};
+
+// 判定から op を作る（モデルの応答を op として受け付けない。作るのはここだけ）。
+// 候補と dup の相手のどちらかが、渡した時と違う・消えている判定は捨てる
+export function planReviewOps(input: {
+  verdicts: readonly Verdict[];
+  shown: ReadonlyMap<string, ShownEntry>; // 候補と dup の相手（渡した時の姿）
+  current: LearningsFile;
+  now: string; // 秒までの UTC 時刻
+  src: string; // 見直した区間（fix の出典）
+}): ReviewPlan {
+  const byId = new Map(input.current.entries.map((e) => [e.id, e]));
+  const intact = (id: string): boolean => {
+    const entry = byId.get(id);
+    const shown = input.shown.get(id);
+    return (
+      entry !== undefined && shown !== undefined && sameAsShown(entry, shown)
+    );
+  };
+  const ops: LearningOp[] = [];
+  const counts: VerdictCounts = { ok: 0, fix: 0, doubt: 0, dup: 0 };
+  let dropped = 0;
+  for (const v of input.verdicts) {
+    if (!intact(v.id) || (v.verdict === "dup" && !intact(v.of))) {
+      dropped += 1;
+      continue;
+    }
+    counts[v.verdict] += 1;
+    switch (v.verdict) {
+      case "ok":
+        ops.push({
+          op: "review",
+          id: v.id,
+          checked: input.now,
+          doubt: null,
+          dup: null,
+        });
+        break;
+      case "doubt":
+        ops.push({
+          op: "review",
+          id: v.id,
+          checked: input.now,
+          doubt: input.now,
+        });
+        break;
+      case "dup":
+        ops.push({ op: "review", id: v.id, checked: input.now, dup: v.of });
+        break;
+      case "fix":
+        ops.push({
+          op: "review-fix",
+          id: v.id,
+          body: v.body,
+          evidence: v.evidence,
+          src: input.src,
+        });
+        break;
+    }
+  }
+  return { ops, counts, dropped };
+}
+
+// --- 実行記録（.state/review-runs.log） --------------------------------------
+
+// 通常の runs.log（集計に使う公開の形式）とは別のファイル。理由は固定の文言で、
+// モデルや transcript の文字列を入れない
+export type ReviewRunLine = {
+  schemaVersion: 1;
+  at: string;
+  repo: string;
+  result: "reviewed" | "no-candidates" | "failed";
+  candidates: number;
+  excluded: number;
+  groupsSkipped: number;
+  verdicts: VerdictCounts;
+  dropped: number;
+  reason?: string;
+  costUsd?: number;
+};
+
+export const reviewRunsLogPath = (store: string): string =>
+  join(storePaths(store).state, "review-runs.log");
+
+// 失敗は握りつぶす（記録できなくても見直しの結果は変わらない）
+export function appendReviewRun(store: string, line: ReviewRunLine): void {
+  appendLogLines(reviewRunsLogPath(store), JSON.stringify(line));
+}
+
+// runs.log と同じ規則（1MB を超えたら .1 へ）。store lock の中から呼ぶ
+export function rotateReviewRunsLog(store: string): void {
+  const path = reviewRunsLogPath(store);
+  try {
+    const fd = openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    let size: number;
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) return;
+      size = stat.size;
+    } finally {
+      closeSync(fd);
+    }
+    if (size > LOG_MAX_BYTES) renameSync(path, `${path}.1`);
+  } catch {
+    // 無いログは回さない
+  }
 }

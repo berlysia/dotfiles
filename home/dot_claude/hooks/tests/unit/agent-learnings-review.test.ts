@@ -507,3 +507,52 @@ describe("selectGroup skip", () => {
     );
   });
 });
+
+import {
+  planReviewOps,
+  snapshotOf,
+  type ShownEntry,
+} from "../../lib/agent-learnings/core/review.ts";
+
+describe("planReviewOps", () => {
+  const a = entry(1);
+  const b = entry(2);
+  const file = (entries: LearningEntry[]) => ({
+    format: 2,
+    key: KEY,
+    readOnly: false,
+    entries,
+  });
+  const shown = new Map<string, ShownEntry>([
+    [a.id, snapshotOf(a)],
+    [b.id, snapshotOf(b)],
+  ]);
+  const plan = (current: LearningEntry[]) =>
+    planReviewOps({
+      verdicts: [
+        { id: a.id, verdict: "ok" },
+        { id: b.id, verdict: "dup", of: a.id },
+      ],
+      shown,
+      current: file(current),
+      now: "2026-10-20T00:00:00Z",
+      src: "aaaaaaaa@0-10",
+    });
+  it("builds a review op per verdict when nothing changed", () => {
+    const r = plan([a, b]);
+    strictEqual(r.ops.length, 2);
+    strictEqual(r.dropped, 0);
+    deepStrictEqual(r.counts, { ok: 1, fix: 0, doubt: 0, dup: 1 });
+  });
+  it("drops verdicts whose candidate or dup partner differs from what the model saw", () => {
+    const retagged = {
+      ...a,
+      extra: [["on", "path:x/"]] as Array<[string, string]>,
+    };
+    // a が変わると、a への ok と、a を相手にした b の dup の両方が捨てられる
+    const r = plan([retagged, b]);
+    strictEqual(r.ops.length, 0);
+    strictEqual(r.dropped, 2);
+    strictEqual(plan([a]).dropped, 1);
+  });
+});
