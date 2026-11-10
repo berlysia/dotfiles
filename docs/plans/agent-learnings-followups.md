@@ -51,13 +51,7 @@ merge と `chezmoi apply` の後、`agent-learnings show --grep=zzz-nomatch` が
 
 ## 場面の注入の上限の見直し
 
-1 回 3 件・2KB、1 セッション 12 件・16KB の上限（ADR-0042 K6）は暫定の値。`agent-learnings status` の `injections (14d)` と、セッションごとの場面の state（`~/.claude/state/agent-learnings/<session>.injected`）の行数で、上限に達した回数を数えて直す。
-
-## reader の無い注入の記録を受理から外す（2026-11-05 以降）
-
-<!-- due: 2026-11-05 -->
-
-注入の記録に reader を足したのは 2026-10-22 の配備から。それより前の記録は reader を持たず、評価の受理の根拠として、どの reader の評価でも受け付けている（ADR-0042 の受け入れたリスク）。14 日の窓から古い記録が出る 2026-11-05 以降に、評価の reader が `claude` か `codex` のときは reader の無い記録を受理の根拠から外す。
+1 回 3 件・2KB、1 セッション 12 件・16KB の上限（ADR-0042 K6）は暫定の値。`agent-learnings status` の `injections (14d)` と、セッションごとの場面の state（`~/.claude/state/agent-learnings/<session>.injected`）の行数で、上限に達した回数を数えて直す。`status` は回転した `injections.log.1` を読まないので、回転の後は `injections (14d)` が実数より少なく出る（2026-11-10 は `.1` に窓の中の注入が 4,313 行あった）。件数は `.1` も足して数える。
 
 ## `appendReadLog` の書き込みの硬さ
 

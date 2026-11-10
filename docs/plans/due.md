@@ -6,7 +6,6 @@
 - 2026-10-29 [2 週間後の点検（2026-10-29 以降）](agent-learnings-followups.md)
 - 2026-11-01 [週枠が何をどの比で数えるかを定期的に測る](delegation-ledger-followups.md)
 - 2026-11-03 [このファイルを消す条件](flaky-hook-tests.md)
-- 2026-11-05 [reader の無い注入の記録を受理から外す（2026-11-05 以降）](agent-learnings-followups.md)
 - 2026-11-13 [Codex の委譲先の順序と Terra の effort を見直す](delegation-ledger-followups.md)
 - 2026-11-24 [配備の後の確認（2026-11-24 以降）](agent-learnings-injection-quality.md)
 - 2026-12-06 [4 週間後の点検](agent-learnings-common-voting-followups.md)
