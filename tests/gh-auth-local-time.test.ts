@@ -5,9 +5,47 @@ import {
   formatLocalTime,
   lifetimeNote,
   parseStopTime,
+  readStopTime,
 } from "../home/dot_local/share/gh-auth/lib/local-time.ts";
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 const instant = new Date("2026-11-06T13:30:00.000Z");
+
+test("darwin reads only the kind's stop-at; missing, unreadable and malformed files have no stop time", (t) => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "gh-stop-time-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, ".cache/gh-auth/run");
+  mkdirSync(dir, { recursive: true });
+  const options = { platform: "darwin" as const, env: { HOME: home } };
+  assert.equal(readStopTime("org", options), null);
+  const seconds = instant.getTime() / 1000 + 3600;
+  writeFileSync(path.join(dir, "org.stop-at"), `${seconds}\n`);
+  assert.equal(readStopTime("org", options)?.getTime(), seconds * 1000);
+  assert.equal(readStopTime("pat", options), null);
+  for (const text of [
+    "abc",
+    "",
+    "NaN",
+    "Infinity",
+    "1e4",
+    "123\n456",
+    "99999999999999999",
+  ]) {
+    writeFileSync(path.join(dir, "org.stop-at"), text);
+    assert.equal(readStopTime("org", options), null, text);
+  }
+  rmSync(path.join(dir, "org.stop-at"));
+  mkdirSync(path.join(dir, "org.stop-at"));
+  assert.equal(readStopTime("org", options), null);
+});
 
 test("formats the same instant in the explicitly selected system time zones", () => {
   const previousTz = process.env.TZ;

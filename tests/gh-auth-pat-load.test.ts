@@ -33,6 +33,8 @@ function fixture(state: AgentReply["kind"] = "closed", days = 30) {
   };
   let gets = 0;
   const runner: PatLoadRunner = {
+    platform: "linux",
+    env: { HOME: "/home/test" },
     get: async () => {
       calls.push("get");
       return gets++ === 0 && state !== "closed"
@@ -47,7 +49,8 @@ function fixture(state: AgentReply["kind"] = "closed", days = 30) {
       calls.push("read");
       return { ok: true, value: held };
     },
-    systemctl: (args, timeoutMs) => {
+    command: (file, args, timeoutMs) => {
+      assert.equal(file, "systemctl");
       assert.equal(timeoutMs, 30_000);
       assert.equal(args[0], "--user");
       assert.equal(args.at(-1), "gh-pat-agent.service");
@@ -165,9 +168,9 @@ for (const failure of [
 ]) {
   test(`${failure} prevents the load`, async () => {
     const f = fixture();
-    const run = f.runner.systemctl;
-    f.runner.systemctl = (args, timeout) => {
-      const result = run(args, timeout);
+    const run = f.runner.command;
+    f.runner.command = (file, args, timeout, env) => {
+      const result = run(file, args, timeout, env);
       if (failure === "cap")
         return {
           ...result,
@@ -242,3 +245,44 @@ test("exceptions stay inside pat-load and do not expose their message", async ()
   assert.equal(result.ok, false);
   assert.doesNotMatch(JSON.stringify(result), /test-secret/);
 });
+
+for (const failure of [
+  "none",
+  "restart",
+  "print",
+  "kind",
+  "bun",
+  "supervisor",
+  "short",
+  "missing",
+  "truncated",
+]) {
+  test(`darwin ${failure}: only a verified job receives the PAT`, async () => {
+    const f = fixture();
+    f.runner.platform = "darwin";
+    const bun = "/home/test/.local/share/mise/shims/bun";
+    const lifetime = "/home/test/.local/share/gh-auth/lifetime.ts";
+    f.runner.command = (file, args) => {
+      assert.equal(file, "launchctl");
+      assert.match(
+        args.at(-1)!,
+        /^gui\/\d+\/com\.berlysia\.gh-auth\.pat-agent$/,
+      );
+      f.calls.push(args[0]!);
+      if (args[0] === "kickstart") {
+        assert.equal(args[1], "-k");
+        return { status: failure === "restart" ? 1 : 0, stdout: "" };
+      }
+      let text = `job = {\n program = ${failure === "bun" ? "/wrong/bun" : bun}\n arguments = {\n ${bun}\n ${failure === "supervisor" ? "/wrong/lifetime.ts" : lifetime}\n ${failure === "kind" ? "org" : "pat"}\n }\n}\n`;
+      if (failure === "missing") text = "job = {\n state = running\n}\n";
+      if (failure === "short") text = text.replace(" pat\n", "");
+      if (failure === "truncated") text = text.slice(0, -3);
+      return { status: failure === "print" ? 1 : 0, stdout: text };
+    };
+    const result = await loadPat(reader, config, f.runner);
+    assert.equal(result.ok, failure === "none");
+    assert.equal(f.calls.includes("load"), failure === "none");
+    if (!result.ok && failure !== "restart")
+      assert.match(result.reason, /launchctl print/);
+  });
+}

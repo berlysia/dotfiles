@@ -1,0 +1,17 @@
+{{ if eq .chezmoi.os "darwin" -}}
+#!/bin/bash
+set -uo pipefail
+domain="gui/$(id -u)"
+mkdir -p "$HOME/Library/Logs"
+for kind in ghtkn org pat; do
+    label="com.berlysia.gh-auth.$kind-agent"
+    plist="$HOME/Library/LaunchAgents/$label.plist"
+    [ -f "$plist" ] || continue
+    if ! launchctl print "$domain/$label" >/dev/null 2>&1; then
+        if ! launchctl bootstrap "$domain" "$plist"; then
+            echo "[gh-auth] WARNING: could not bootstrap $label; run chezmoi apply again" >&2
+        fi
+    fi
+done
+exit 0
+{{ end -}}

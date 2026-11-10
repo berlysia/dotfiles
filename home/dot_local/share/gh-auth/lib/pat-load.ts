@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
   getToken,
   loadToken,
@@ -8,7 +7,13 @@ import {
 import type { GhAuthConfig } from "./config.ts";
 import { formatIsoLocal } from "./local-time.ts";
 import type { OnePassword, OpResult } from "./onepassword.ts";
-import { checkRuntimeCap } from "./runtime-cap.ts";
+import { readRuntimeCap, runtimeCapHint } from "./runtime-cap.ts";
+import {
+  hostPlatform,
+  restartAgent,
+  runCommand,
+  type CommandRunner,
+} from "./platform.ts";
 
 type PatReader = Pick<OnePassword, "readPat">;
 export type PatLoadResult =
@@ -16,16 +21,11 @@ export type PatLoadResult =
   | { ok: false; reason: string; next: string };
 
 export type PatLoadRunner = {
+  platform: NodeJS.Platform;
+  env: NodeJS.ProcessEnv;
   get: () => Promise<AgentReply>;
   read: (op: PatReader, vault: string, item: string) => OpResult<HeldToken>;
-  systemctl: (
-    args: string[],
-    timeoutMs: number,
-  ) => {
-    status: number | null;
-    stdout: string;
-    timedOut?: boolean;
-  };
+  command: CommandRunner;
   load: (
     held: HeldToken,
   ) => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -38,19 +38,11 @@ const REPLACE_PAT =
   "create a new public_repo PAT on GitHub and update its 1Password item";
 const RETRY = "run ghk unlock mine again in a terminal";
 const runner: PatLoadRunner = {
+  platform: hostPlatform,
+  env: process.env,
   get: () => getToken("pat"),
   read: (op, vault, item) => op.readPat(vault, item),
-  systemctl: (args, timeout) => {
-    const result = spawnSync("systemctl", args, { encoding: "utf8", timeout });
-    return {
-      status: result.status,
-      stdout: result.stdout ?? "",
-      timedOut:
-        result.error !== undefined &&
-        "code" in result.error &&
-        result.error.code === "ETIMEDOUT",
-    };
-  },
+  command: runCommand,
   load: (held) => loadToken("pat", held),
   now: Date.now,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -60,6 +52,7 @@ export async function loadPat(
   op: PatReader,
   config: GhAuthConfig,
   run: PatLoadRunner = runner,
+  platform: NodeJS.Platform = run.platform,
 ): Promise<PatLoadResult> {
   let stage = "the pat agent could not be queried";
   const skipped = (reason: string, next = RETRY): PatLoadResult => ({
@@ -98,29 +91,20 @@ export async function loadPat(
       );
     }
     stage = `could not restart ${UNIT}`;
-    const restart = run.systemctl(["--user", "restart", UNIT], 30_000);
-    if (restart.timedOut) return skipped(`${stage} (timed out)`);
-    if (restart.status !== 0) return skipped(stage);
+    const options = { platform, env: run.env, run: run.command };
+    const restart = restartAgent("pat", options, 30_000);
+    if (!restart.ok) return skipped(restart.reason);
     stage = `could not show ${UNIT}`;
-    const show = run.systemctl(
-      [
-        "--user",
-        "show",
-        "-p",
-        "RuntimeMaxUSec",
-        "-p",
-        "NeedDaemonReload",
-        UNIT,
-      ],
+    const cap = readRuntimeCap(
+      "pat",
+      config.agentLifetimeMinutes,
+      options,
       30_000,
     );
-    if (show.timedOut) return skipped(`${stage} (timed out)`);
-    if (show.status !== 0) return skipped(stage);
-    const cap = checkRuntimeCap(show.stdout, config.agentLifetimeMinutes);
     if (!cap.ok) {
       return skipped(
         cap.reason,
-        `remove drop-ins under ~/.config/systemd/user/${UNIT}.d/ and run 'systemctl --user revert ${UNIT}' then 'chezmoi apply'`,
+        platform === "darwin" ? RETRY : runtimeCapHint("pat", options),
       );
     }
     stage = "the pat agent did not become ready (timed out)";

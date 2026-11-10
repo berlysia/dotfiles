@@ -90,9 +90,25 @@ mkdir -p "$lock_dir" && chmod 700 "$lock_dir" || exit 4
 flock_helper="$share/lib/flock.pl"
 
 agent_service() {
+    local action="$1" kind="$2" label output
+    shift 2
     case "$gh_auth_os" in
-    Linux) "$@" ;;
-    *) echo "ghk: agent service control is not available on this OS yet ($gh_auth_os)" >&2; return 4 ;;
+    Linux)
+        case "$action" in
+        active) systemctl --user is-active --quiet "gh-$kind-agent.service" ;;
+        restart) "$@" systemctl --user restart "gh-$kind-agent.service" ;;
+        esac
+        ;;
+    Darwin)
+        label="gui/$(id -u)/com.berlysia.gh-auth.$kind-agent"
+        case "$action" in
+        active)
+            output=$(launchctl print "$label" 2>/dev/null) || return 1
+            printf '%s\n' "$output" | grep -Eq '^[[:space:]]*state = running[[:space:]]*$'
+            ;;
+        restart) "$@" launchctl kickstart -k "$label" ;;
+        esac
+        ;;
     esac
 }
 BUSY=209 # flock's exit code when a lock cannot be taken in time
@@ -159,12 +175,11 @@ lock_ghtkn() {
 }
 
 lock_pat() {
-    agent_service true || return $?
-    if ! agent_service systemctl --user is-active --quiet gh-pat-agent.service 9>&-; then
+    if ! agent_service active pat 9>&-; then
         echo "ghk lock mine: pat already closed"
         return 0
     fi
-    agent_service systemctl --user restart gh-pat-agent.service 9>&-
+    agent_service restart pat 9>&-
     local rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "ghk lock mine: pat could not close the agent: exit $rc" >&2
@@ -189,12 +204,11 @@ lock_mine() (
 ) 9>"$lock_dir/ghtkn-unlock.lock"
 
 lock_org() {
-    agent_service true || return $?
-    if ! agent_service systemctl --user is-active --quiet gh-org-agent.service; then
+    if ! agent_service active org; then
         echo "ghk lock org: already closed"
         return 0
     fi
-    agent_service perl "$flock_helper" -w 5 -E "$BUSY" "$lock_dir/org.lock" systemctl --user restart gh-org-agent.service
+    agent_service restart org perl "$flock_helper" -w 5 -E "$BUSY" "$lock_dir/org.lock"
     local rc=$?
     [ "$rc" -eq "$BUSY" ] && { echo "ghk lock org: an unlock is in progress" >&2; return 9; }
     return "$rc"

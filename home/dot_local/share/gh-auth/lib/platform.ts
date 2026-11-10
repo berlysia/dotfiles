@@ -4,6 +4,111 @@ import { spawnSync } from "node:child_process";
 
 export const hostPlatform: NodeJS.Platform = process.platform;
 
+export type AgentKind = "ghtkn" | "org" | "pat";
+export type CommandResult = {
+  status: number | null;
+  stdout: string;
+  timedOut?: boolean;
+};
+export type CommandRunner = (
+  file: string,
+  args: string[],
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv,
+) => CommandResult;
+export type ServiceOptions = {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  uid?: number;
+  run?: CommandRunner;
+};
+
+export const runCommand: CommandRunner = (file, args, timeout, env) => {
+  const result = spawnSync(file, args, { encoding: "utf8", timeout, env });
+  return {
+    status: result.status,
+    stdout: result.stdout ?? "",
+    timedOut:
+      (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
+  };
+};
+
+export function agentUnit(kind: AgentKind): string {
+  return kind === "ghtkn" ? "ghtkn-agent.service" : `gh-${kind}-agent.service`;
+}
+
+export function agentTarget(kind: AgentKind, uid = process.getuid?.()): string {
+  if (uid === undefined) throw new Error("cannot determine uid for launchd");
+  return `gui/${uid}/com.berlysia.gh-auth.${kind}-agent`;
+}
+
+export function serviceCommand(
+  kind: AgentKind,
+  action: "restart" | "cap" | "stop-time",
+  options: ServiceOptions = {},
+): { file: string; args: string[] } {
+  const platform = options.platform ?? hostPlatform;
+  if (platform === "darwin")
+    return {
+      file: "launchctl",
+      args:
+        action === "restart"
+          ? ["kickstart", "-k", agentTarget(kind, options.uid)]
+          : ["print", agentTarget(kind, options.uid)],
+    };
+  if (platform !== "linux") throw new Error(`unsupported OS: ${platform}`);
+  const args =
+    action === "restart"
+      ? ["restart"]
+      : action === "cap"
+        ? ["show", "-p", "RuntimeMaxUSec", "-p", "NeedDaemonReload"]
+        : [
+            "show",
+            "--timestamp=unix",
+            "-p",
+            "ActiveEnterTimestamp",
+            "-p",
+            "RuntimeMaxUSec",
+          ];
+  return { file: "systemctl", args: ["--user", ...args, agentUnit(kind)] };
+}
+
+export function restartAgent(
+  kind: AgentKind,
+  options: ServiceOptions = {},
+  timeoutMs = 5_000,
+): { ok: true } | { ok: false; reason: string } {
+  try {
+    const command = serviceCommand(kind, "restart", options);
+    const result = (options.run ?? runCommand)(
+      command.file,
+      command.args,
+      timeoutMs,
+      options.env ?? process.env,
+    );
+    return result.status === 0 && !result.timedOut
+      ? { ok: true }
+      : {
+          ok: false,
+          reason: `could not restart ${agentUnit(kind)}${result.timedOut ? " (timed out)" : ""}`,
+        };
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message };
+  }
+}
+
+export function agentServiceHint(
+  kind: AgentKind,
+  action: "start" | "restart",
+  platform: NodeJS.Platform = hostPlatform,
+): string {
+  if (platform === "darwin")
+    return `launchctl kickstart -k gui/$(id -u)/com.berlysia.gh-auth.${kind}-agent`;
+  if (platform === "linux")
+    return `systemctl --user ${action} ${kind === "pat" ? agentUnit(kind) : agentUnit(kind).replace(/\.service$/, "")}`;
+  return `unsupported OS: ${platform}`;
+}
+
 export function runtimeDir(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = hostPlatform,

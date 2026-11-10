@@ -56,6 +56,17 @@ accepted (2026-11-09)
 - 承認を求めることを保証するのは、呼び出し側がトークン（`GH_TOKEN`、`GITHUB_TOKEN`、`GH_ENTERPRISE_TOKEN`）を渡さない呼び出しである。トークンを渡した呼び出しは、設定を読む前に gh へそのまま渡す。
 - org の OAuth の 1Password 項目は、全マシンで共通にする。トークンはアカウントの入る org のどれにも使え、項目を分けても org を絞れない。
 
+### K8: macOS での agent の寿命と後始末
+
+- macOS では、launchd が 3 つの agent ごとに監督（`lifetime.ts`）を起動し、監督が agent を子として起動する。寿命の上限は監督が config.json の分数から守る。Linux は systemd の `RuntimeMaxSec` のままにする。
+- 監督は、上限が来るか launchd から SIGTERM を受けたら、自分の process group 全体に SIGTERM を送り、10 秒後も残っていれば SIGKILL を送る。子を別の group に移さないので、監督が先に止まっても launchd が group の残りを止める。
+- plist は core dump を無効にし（`Core = 0`）、`AbandonProcessGroup` を書かず、`ExitTimeOut` を監督の猶予より長くする。`ExitTimeOut` が短いと、`bootout` で監督だけが止まり、SIGTERM を無視する子が残る。
+- 寿命の上限の確認は、起こし直した job の引数（bun、`lifetime.ts`、kind）を `launchctl print` で読んで行う。読めない、違う、のどちらでもトークンを渡さない。
+- 実行時 dir は、Linux が `$XDG_RUNTIME_DIR/gh-auth`、macOS が `~/.cache/gh-auth/run` である。
+- 実行時 dir は、mode 0700 で自分が持つ dir のときだけ使う。
+- ghtkn の unlock で passphrase を書く前に ghtkn の pid を 1 つに特定し、特定できなければ書かない。
+- 書いた後に止めるときは、その pid を SIGKILL し、agent を再起動して locked を確かめる。LOCK を送るだけにしないのは、ghtkn の agent が接続ごとに要求を並行に処理し、処理途中の UNLOCK が後から適用されうるからである。
+
 ### 決定しないこと
 
 - 使う org の private データを名指しなしの GraphQL や search で読む手段は決めない。要望が出たら別の ADR で決める。
@@ -79,6 +90,10 @@ accepted (2026-11-09)
 - 新しいマシンや apply の直後は、orgs.json の `orgs` を書くまで gh が 113 で止まる。書けば次の呼び出しから振り分けに使われ、agent の再起動は要らない。
 
 ## Amendments
+
+### 2026-11-10: macOS にも配置した
+
+会社の Mac でも gh-auth を使うため、macOS に配置し、寿命と後始末の決定を K8 に足した。
 
 ### 2026-11-10: 使う org の一覧をマシンごとのファイルへ移した
 

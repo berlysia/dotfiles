@@ -14,7 +14,14 @@ if [ -r "$_gh_auth_config" ] &&
     _gh_auth_start_hint() {
       case "$(uname -s)" in
         Linux) printf 'systemctl --user start %s' "$1" ;;
-        Darwin) printf '%s' 'agent service control is not available on this OS yet' ;;
+        Darwin)
+          case "$1" in
+            ghtkn-agent.service) _kind=ghtkn ;;
+            gh-org-agent.service) _kind=org ;;
+            gh-pat-agent.service) _kind=pat ;;
+          esac
+          printf 'launchctl kickstart -k gui/%s/com.berlysia.gh-auth.%s-agent' "$(id -u)" "$_kind"
+          ;;
         *) printf '%s' 'agent service control is not supported on this OS' ;;
       esac
     }
