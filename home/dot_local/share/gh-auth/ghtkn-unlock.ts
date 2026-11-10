@@ -8,6 +8,7 @@ import { coreLimitIsZero } from "./lib/core-limit.ts";
 import { isHuman } from "./lib/human.ts";
 import {
   opNotice,
+  opSignInHint,
   resolveOpCommand,
   OnePassword,
   opExeRuns,
@@ -218,12 +219,9 @@ export async function main(
 
   const opChoice = resolveOpCommand(process.env, opExeRuns);
   if (!opChoice.ok) fail(2, opChoice.reason);
-  process.stderr.write(`${opNotice(opChoice.value)}\n`);
+  process.stderr.write(`${opNotice(opChoice.value, platform)}\n`);
   op = new OnePassword(opChoice.value);
-  const opHint =
-    op.command === "op"
-      ? "sign in to the Linux op in this terminal (op signin)"
-      : "approve the 1Password prompt on Windows (op.exe)";
+  const opHint = opSignInHint(op.command, platform);
   signInAttempted = true;
   signedIn = op.ensureSignedIn().ok;
   // op's own reasons are not shown: its stderr is outside our control and this

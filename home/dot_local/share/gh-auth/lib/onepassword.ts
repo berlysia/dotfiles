@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import type { OAuthTokens } from "./oauth.ts";
+import { hostPlatform } from "./platform.ts";
 
 // Opens 1Password with the Windows op.exe (approved by Windows Hello through
 // the desktop app) or, over SSH or without op.exe, the Linux op signed in in
@@ -45,10 +46,28 @@ export function resolveOpCommand(
 
 // Said before 1Password is opened, so a silent wait for Windows Hello (or a
 // password prompt) is not mistaken for a hang.
-export function opNotice(command: OpCommand): string {
+// op.exe exists only under WSL, so only plain op needs the OS in its name.
+function opName(platform: NodeJS.Platform): string {
+  return platform === "linux" ? "the Linux op" : "op";
+}
+
+export function opNotice(
+  command: OpCommand,
+  platform: NodeJS.Platform = hostPlatform,
+): string {
   return command === "op.exe"
     ? "gh-auth: waiting for 1Password approval on Windows (Windows Hello); set GH_AUTH_OP=op to use the Linux op instead"
-    : "gh-auth: using the Linux op (1Password master password in this terminal)";
+    : `gh-auth: using ${opName(platform)} (1Password master password in this terminal)`;
+}
+
+/** What to do when 1Password could not be opened or read with this command. */
+export function opSignInHint(
+  command: OpCommand,
+  platform: NodeJS.Platform = hostPlatform,
+): string {
+  return command === "op.exe"
+    ? "approve the 1Password prompt on Windows (op.exe)"
+    : `sign in to ${opName(platform)} in this terminal (op signin)`;
 }
 
 export function linuxOpRuns(): boolean {

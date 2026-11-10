@@ -30,6 +30,14 @@ for label in $MCP_LABELS; do
     # Not healthy — (re)load
     echo "Loading $label on port $port..."
     launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
+    # bootout returns before the job has exited; bootstrapping a label that
+    # is still unloading fails, which left all three jobs unloaded after a
+    # full apply on 2026-11-10. Wait up to 20 s for the unload.
+    waited=0
+    while launchctl print "$DOMAIN/$label" >/dev/null 2>&1 && [ "$waited" -lt 20 ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
     if launchctl bootstrap "$DOMAIN" "$plist" 2>&1; then
         echo "  loaded: $label"
         changed=1

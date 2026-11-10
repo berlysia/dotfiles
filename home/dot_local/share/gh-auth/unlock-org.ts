@@ -6,10 +6,12 @@ import { isHuman } from "./lib/human.ts";
 import { refreshTokens } from "./lib/oauth.ts";
 import {
   opNotice,
+  opSignInHint,
   resolveOpCommand,
   OnePassword,
   opExeRuns,
   sameTokens,
+  type OpCommand,
 } from "./lib/onepassword.ts";
 import {
   clearMarker,
@@ -39,10 +41,8 @@ function fail(code: number, message: string): never {
   process.exit(code);
 }
 
-function opGuidance(command: string): string {
-  return command === "op"
-    ? `sign in to the Linux op in this terminal (op signin) and run ${CMD.unlockOrg} again`
-    : `approve the 1Password prompt on Windows (op.exe) and run ${CMD.unlockOrg} again`;
+function opGuidance(command: OpCommand, platform: NodeJS.Platform): string {
+  return `${opSignInHint(command, platform)} and run ${CMD.unlockOrg} again`;
 }
 
 export async function main(
@@ -74,12 +74,14 @@ export async function main(
 
   const opChoice = resolveOpCommand(process.env, opExeRuns);
   if (!opChoice.ok) fail(10, opChoice.reason);
-  process.stderr.write(`${opNotice(opChoice.value)}\n`);
+  process.stderr.write(`${opNotice(opChoice.value, platform)}\n`);
   const op = new OnePassword(opChoice.value);
   const signedIn = op.ensureSignedIn();
-  if (!signedIn.ok) fail(10, `${signedIn.reason}; ${opGuidance(op.command)}`);
+  if (!signedIn.ok)
+    fail(10, `${signedIn.reason}; ${opGuidance(op.command, platform)}`);
   const stored = op.readOAuth(vault, orgOauthItem);
-  if (!stored.ok) fail(10, `${stored.reason}; ${opGuidance(op.command)}`);
+  if (!stored.ok)
+    fail(10, `${stored.reason}; ${opGuidance(op.command, platform)}`);
 
   let tokens = stored.value;
   const remaining = (iso: string) => Date.parse(iso) - Date.now();
