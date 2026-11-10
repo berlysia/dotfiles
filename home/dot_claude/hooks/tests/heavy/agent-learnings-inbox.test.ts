@@ -60,7 +60,7 @@ describe("Codex inbox votes through CLI writes", () => {
     body: "common body",
     seen: 1,
     repos: [KEY],
-    updated: "2026-11-08",
+    updated: "2026-11-08T00:00:00Z",
     extra: [],
   };
   const withCli = (
@@ -83,7 +83,7 @@ describe("Codex inbox votes through CLI writes", () => {
         ]);
         ok(
           writeLearnings(store, {
-            format: 1,
+            format: 2,
             key: "common",
             readOnly: false,
             entries: [learning],
@@ -266,14 +266,14 @@ describe("inbox", () => {
         body: `body ${i}`,
         seen: 5,
         repos: [KEY],
-        updated: "2026-10-10",
+        updated: "2026-10-10T00:00:00Z",
         extra: [] as Array<[string, string]>,
       }));
-      const oldest = { ...full[0]!, seen: 1, updated: "2026-01-01" };
+      const oldest = { ...full[0]!, seen: 1, updated: "2026-01-01T00:00:00Z" };
       full[0] = oldest;
       ok(
         writeLearnings(store, {
-          format: 1,
+          format: 2,
           key: KEY,
           readOnly: false,
           entries: full,

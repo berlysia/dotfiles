@@ -20,7 +20,7 @@ const entry = (n: number, on?: string): LearningEntry => ({
   body: `body ${n}`,
   seen: 1,
   repos: [KEY],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: on === undefined ? [] : [["on", on]],
 });
 const parse = (values: unknown[]) => parseTriggers(values);

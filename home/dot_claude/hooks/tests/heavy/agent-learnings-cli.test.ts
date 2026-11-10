@@ -404,10 +404,14 @@ describe("runLearningsCli", () => {
         body: `synthetic body ${i}`,
         seen: 5,
         repos: [REPO_KEY],
-        updated: "2026-10-10",
+        updated: "2026-10-10T00:00:00Z",
         extra: [] as Array<[string, string]>,
       }));
-      const oldest = { ...entries[0]!, seen: 1, updated: "2026-01-01" };
+      const oldest = {
+        ...entries[0]!,
+        seen: 1,
+        updated: "2026-01-01T00:00:00Z",
+      };
       entries[0] = oldest;
       return { entries, oldest };
     };
@@ -430,7 +434,7 @@ describe("runLearningsCli", () => {
         const { entries, oldest } = full40(0x300);
         ok(
           writeLearnings(store(deps), {
-            format: 1,
+            format: 2,
             key: REPO_KEY,
             readOnly: false,
             entries,
@@ -454,7 +458,7 @@ describe("runLearningsCli", () => {
         const { entries, oldest } = full40(0x400);
         ok(
           writeLearnings(store(deps), {
-            format: 1,
+            format: 2,
             key: "common",
             readOnly: false,
             entries,
@@ -540,7 +544,7 @@ describe("runLearningsCli", () => {
         writeFileSync(
           join(store(deps), "retired.md"),
           serializeLearningsFile({
-            format: 1,
+            format: 2,
             key: "retired",
             readOnly: false,
             entries: [
@@ -550,7 +554,7 @@ describe("runLearningsCli", () => {
                 body: "an earlier retired rule",
                 seen: 1,
                 repos: [],
-                updated: "2026-11-08",
+                updated: "2026-11-08T00:00:00Z",
                 extra: [
                   ["retired", "2026-11-08"],
                   ["by", "human"],
@@ -878,7 +882,7 @@ describe("runLearningsCli show filters", () => {
         body: `共通語 ${"あ".repeat(120)}`,
         seen: 1,
         repos: ["github.com/foo/bar"],
-        updated: "2026-10-15",
+        updated: "2026-10-15T00:00:00Z",
         extra: [] as Array<[string, string]>,
       }));
       writeFileSync(path, serializeLearningsFile({ ...parsed.value, entries }));

@@ -696,7 +696,7 @@ describe("runWorker happy path", () => {
       );
       const after = entriesOf(w);
       strictEqual(after[0]?.seen, 1);
-      strictEqual(after[0]?.updated, "2026-10-01");
+      strictEqual(after[0]?.updated, "2026-10-01T00:00:00Z");
       deepStrictEqual(after[1]?.extra, []);
     }));
   it("skips with fewer than 3 user turns without calling the LLM or recording a position", async () =>
@@ -982,7 +982,7 @@ describe("runWorker job validation", () => {
     withWorld(async (w) => {
       writeFileSync(
         repoFilePath(w.store, KEY),
-        `<!-- agent-learnings format: 2; key: ${KEY} -->\n\n# Learnings: ${KEY}\n`,
+        `<!-- agent-learnings format: 3; key: ${KEY} -->\n\n# Learnings: ${KEY}\n`,
       );
       w.writeTranscript(utterances("x", 3));
       w.enqueue();
@@ -1206,7 +1206,7 @@ describe("runWorker promotion", () => {
   });
   const putFile = (w: World, key: string, entries: LearningEntry[]): void => {
     ok(
-      writeLearnings(w.store, { format: 1, key, readOnly: false, entries }).ok,
+      writeLearnings(w.store, { format: 2, key, readOnly: false, entries }).ok,
     );
   };
   const run = async (
@@ -1386,7 +1386,11 @@ describe("runWorker promotion", () => {
         ...entry(0x100 + i),
         seen: 5,
       }));
-      const oldest = { ...entry(0x100), seen: 1, updated: "2026-01-01" };
+      const oldest = {
+        ...entry(0x100),
+        seen: 1,
+        updated: "2026-01-01T00:00:00Z",
+      };
       full[0] = oldest;
       putFile(w, KEY, full);
       putFile(w, OTHER, [X]);
@@ -1417,7 +1421,7 @@ describe("runWorker promotion", () => {
       ...entry(base + i),
       seen: 5,
     }));
-    const oldest = { ...entry(base), seen: 1, updated: "2026-01-01" };
+    const oldest = { ...entry(base), seen: 1, updated: "2026-01-01T00:00:00Z" };
     full[0] = oldest;
     return { full, oldest };
   };
@@ -1483,7 +1487,7 @@ describe("runWorker promotion", () => {
       writeFileSync(
         join(repos, "wrong-name.md"),
         serializeLearningsFile({
-          format: 1,
+          format: 2,
           key: OTHER,
           readOnly: false,
           entries: [X],

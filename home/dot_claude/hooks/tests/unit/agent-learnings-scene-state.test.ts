@@ -113,7 +113,7 @@ describe("readInjected / appendInjected", () => {
               body: "b",
               seen: 1,
               repos: [],
-              updated: "2026-10-01",
+              updated: "2026-10-01T00:00:00Z",
               extra: [],
             },
             fileKey: "k",

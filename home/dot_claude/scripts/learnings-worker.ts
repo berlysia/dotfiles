@@ -48,6 +48,7 @@ import {
   COMMON_KEY,
   parseLearningsFile,
   serializeLearningsFile,
+  timestampOf,
   type LearningsFile,
 } from "../hooks/lib/agent-learnings/core/learnings-file.ts";
 import {
@@ -291,6 +292,8 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
   // LLM に見せた repo の id
   const shownIds = new Set(repoFile.value.entries.map((e) => e.id));
   const today = deps.now().toISOString().slice(0, 10);
+  // updated に書く秒までの UTC 時刻。1 回の処理で 1 つだけ作る
+  const stamp = timestampOf(deps.now());
   // 昇格の候補（lock の外で読む。見せた候補の id を覚えておき、lock の中で照合する）
   const noPromote = readNoPromote(store);
   const otherFiles = readOtherRepoFiles(store, job.repoKey);
@@ -345,7 +348,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
     (): Outcome => {
       applyInboxLocked(store, {
         now: deps.now(),
-        today,
+        today: stamp,
         runGit: deps.runGit,
         extraRedact: deps.extraRedact,
       });
@@ -354,7 +357,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       const reconcile = () => {
         const result = reconcileLedger({
           store,
-          today,
+          today: stamp,
           now: deps.now().toISOString(),
           newApplyId: () => `A-${randomBytes(6).toString("hex")}`,
         });
@@ -413,7 +416,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       );
       if (!groups.ok) return early({ kind: "ops-rejected" });
       const result = applyOps(current.value, parsed.ops, {
-        today,
+        today: stamp,
         repoKey: job.repoKey,
         newId,
         rules: { allowUrl: false },
@@ -424,7 +427,7 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       const next = result.value;
       const promoted = applyPromotes({
         repoKey: job.repoKey,
-        today,
+        today: stamp,
         repoFile: next.file,
         others,
         common: common.value,

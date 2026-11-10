@@ -85,7 +85,7 @@ describe("buildSessionLearningsContext injection records", () => {
     body: `body ${n}`,
     seen: 1,
     repos: [KEY],
-    updated: "2026-10-01",
+    updated: "2026-10-01T00:00:00Z",
     extra,
   });
   const git: RunGit = (args) => {
@@ -102,12 +102,12 @@ describe("buildSessionLearningsContext injection records", () => {
     mkdirSync(join(store, "repos"), { mode: 0o700 });
     ensureStateDirs(store);
     ok(
-      writeLearnings(store, { format: 1, key: KEY, readOnly: false, entries })
+      writeLearnings(store, { format: 2, key: KEY, readOnly: false, entries })
         .ok,
     );
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: COMMON_KEY,
         readOnly: false,
         entries: [],
@@ -171,7 +171,7 @@ describe("buildSessionLearningsContext injection records", () => {
     const { home, store } = setup([]);
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: COMMON_KEY,
         readOnly: false,
         entries: [target],

@@ -25,7 +25,7 @@ const entry = (n: number, on: string): LearningEntry => ({
   body: `body ${n}`,
   seen: 1,
   repos: [KEY],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: [["on", on]],
 });
 
@@ -40,7 +40,7 @@ function setup(entries: LearningEntry[]) {
     [COMMON_KEY, []],
   ] as const)
     ok(
-      writeLearnings(store, { format: 1, key, readOnly: false, entries: list })
+      writeLearnings(store, { format: 2, key, readOnly: false, entries: list })
         .ok,
     );
   return home;

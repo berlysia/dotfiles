@@ -1,4 +1,8 @@
-import type { LearningEntry, LearningsFile } from "./learnings-file.ts";
+import {
+  normalizeUpdated,
+  type LearningEntry,
+  type LearningsFile,
+} from "./learnings-file.ts";
 import { readLearnings, writeLearnings } from "./store.ts";
 import {
   appendLedgerRecord,
@@ -202,7 +206,7 @@ function addRetiredMeta(
     ...cloneEntry(entry),
     extra: [
       ...entry.extra.filter(([key]) => key !== "retired" && key !== "by"),
-      ["retired", today],
+      ["retired", today.slice(0, 10)],
       ["by", by],
     ],
   };
@@ -796,7 +800,7 @@ function recoverPending(
         ...cloneEntry(commonEntry),
         title: apply.after.title,
         body: apply.after.body,
-        updated: apply.after.updated,
+        updated: normalizeUpdated(apply.after.updated) ?? apply.after.updated,
       };
       const entries = state.common.entries.map((entry) =>
         entry.id === apply.target ? updated : entry,
@@ -885,7 +889,7 @@ function recoverPending(
         ...cloneEntry(current),
         title: apply.after.title,
         body: apply.after.body,
-        updated: apply.after.updated,
+        updated: normalizeUpdated(apply.after.updated) ?? apply.after.updated,
       };
       const written = persist(
         store,

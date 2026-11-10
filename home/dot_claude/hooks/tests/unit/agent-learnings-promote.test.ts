@@ -28,7 +28,7 @@ const entry = (
   body: `body ${n}`,
   seen: 1,
   repos: [],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: [],
   ...over,
 });
@@ -36,7 +36,7 @@ const file = (
   key: string,
   entries: LearningEntry[],
   readOnly = false,
-): LearningsFile => ({ format: 1, key, readOnly, entries });
+): LearningsFile => ({ format: 2, key, readOnly, entries });
 const open_: NoPromoteResult = { ok: true, patterns: ["local/*"] };
 
 // 元の項目 X（A）と Y（B）。昇格後の文面は X・Y と十分に重なる
@@ -131,7 +131,7 @@ describe("applyPromotes", () => {
       body: "kept body",
       seen: 5,
       repos: ["github.com/z/z"],
-      updated: "2026-09-01",
+      updated: "2026-09-01T00:00:00Z",
     });
     const v = applied({ common: file("common", [existing]) });
     strictEqual(v.common.entries.length, 1);
@@ -282,15 +282,15 @@ describe("applyPromotes", () => {
   });
   it("evicts from a full common but keeps what it just added", () => {
     const full = Array.from({ length: 40 }, (_, i) =>
-      entry(100 + i, { seen: 5, updated: "2026-10-10" }),
+      entry(100 + i, { seen: 5, updated: "2026-10-10T00:00:00Z" }),
     );
-    full[0] = entry(100, { seen: 1, updated: "2026-01-01" });
+    full[0] = entry(100, { seen: 1, updated: "2026-01-01T00:00:00Z" });
     const v = applied({ common: file("common", full) });
     strictEqual(v.common.entries.length, 40);
     ok(!v.common.entries.some((e) => e.id === idOf(100)));
     ok(v.commitLines.some((l) => l === `evicted ${idOf(100)}`));
     deepStrictEqual(v.evictedEntries, [
-      entry(100, { seen: 1, updated: "2026-01-01" }),
+      entry(100, { seen: 1, updated: "2026-01-01T00:00:00Z" }),
     ]);
     ok(v.commitLines[0]?.startsWith("promote "));
   });
@@ -448,7 +448,7 @@ describe("buildCandidates", () => {
   const long = entry(3, {
     title: "long",
     body: "あ".repeat(300),
-    updated: "2026-10-10",
+    updated: "2026-10-10T00:00:00Z",
   });
   it("cuts bodies at 120 characters, skips no-promote repos and never prints repo keys", () => {
     const secret = "github.com/org-c/secret-repo";

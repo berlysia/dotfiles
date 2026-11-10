@@ -123,12 +123,12 @@ describe("buildSessionLearningsContext", () => {
       body: "body",
       seen: 1,
       repos: ["github.com/foo/bar"],
-      updated: "2026-10-01",
+      updated: "2026-10-01T00:00:00Z",
       extra: [],
     };
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: COMMON_KEY,
         readOnly: false,
         entries: [entry],
@@ -229,7 +229,7 @@ describe("buildSessionLearningsContext start-time filter", () => {
     body: `body ${n}`,
     seen: 1,
     repos: ["github.com/foo/bar"],
-    updated: "2026-10-01",
+    updated: "2026-10-01T00:00:00Z",
     extra,
   });
   async function startContext(
@@ -258,7 +258,7 @@ describe("buildSessionLearningsContext start-time filter", () => {
         ["common", commonEntries],
       ] as const)
         ok(
-          writeLearnings(store, { format: 1, key, readOnly: false, entries })
+          writeLearnings(store, { format: 2, key, readOnly: false, entries })
             .ok,
         );
       return await buildSessionLearningsContext({

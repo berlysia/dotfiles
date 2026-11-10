@@ -169,7 +169,7 @@ function commonEntry(
     body,
     seen: 1,
     repos: [REPO],
-    updated: "2026-10-01",
+    updated: "2026-10-01T00:00:00Z",
     extra: [] as Array<[string, string]>,
   };
 }
@@ -228,7 +228,7 @@ function appendProposal(
 function seedCommon(store: string, entries = [commonEntry(ID)]) {
   ok(
     writeLearnings(store, {
-      format: 1,
+      format: 2,
       key: COMMON_KEY,
       readOnly: false,
       entries,
@@ -250,14 +250,14 @@ describe("agent-learnings add past the entry cap", () => {
       repos: [REPO],
       seen: 5,
     }));
-    const oldest = { ...list[0]!, seen: 1, updated: "2026-01-01" };
+    const oldest = { ...list[0]!, seen: 1, updated: "2026-01-01T00:00:00Z" };
     list[0] = oldest;
     return { list, oldest };
   };
   const seedRepo = (store: string, list: ReturnType<typeof full40>["list"]) =>
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: list,
@@ -403,7 +403,7 @@ describe("agent-learnings show --on=session", () => {
     const { deps, store } = setup();
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: [
@@ -413,7 +413,7 @@ describe("agent-learnings show --on=session", () => {
             body: "b",
             seen: 1,
             repos: [REPO],
-            updated: "2026-10-01",
+            updated: "2026-10-01T00:00:00Z",
             extra: [["on", "cmd:git commit"]],
           },
         ],
@@ -822,7 +822,7 @@ describe("inbox voting validation and recovery", () => {
         seedCommon(store, []);
         ok(
           writeLearnings(store, {
-            format: 1,
+            format: 2,
             key: "retired",
             readOnly: false,
             entries: [commonEntry(ID)],
@@ -1046,7 +1046,7 @@ describe("agent-learnings vote and propose", () => {
       if (scenario === "retired")
         ok(
           writeLearnings(store, {
-            format: 1,
+            format: 2,
             key: "retired",
             readOnly: false,
             entries: [commonEntry(ID)],
@@ -1055,7 +1055,7 @@ describe("agent-learnings vote and propose", () => {
       if (scenario === "repo")
         ok(
           writeLearnings(store, {
-            format: 1,
+            format: 2,
             key: REPO,
             readOnly: false,
             entries: [commonEntry(ID)],
@@ -1370,7 +1370,7 @@ describe("agent-learnings vote and propose", () => {
     const { deps, store } = setup({ sessionId: "s1", voteReader: "claude" });
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: [commonEntry("L-000000000099")],
@@ -1520,7 +1520,7 @@ describe("agent-learnings human changes", () => {
     const { deps, store } = setup({ ...human });
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: [commonEntry(ID)],
@@ -1561,7 +1561,7 @@ describe("agent-learnings human changes", () => {
     const { deps, store } = setup();
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: REPO,
         readOnly: false,
         entries: [commonEntry(ID)],
@@ -1677,7 +1677,7 @@ describe("agent-learnings human changes", () => {
     );
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: COMMON_KEY,
         readOnly: false,
         entries: full,
@@ -1898,7 +1898,7 @@ describe("agent-learnings human changes", () => {
     seedCommon(store, [commonEntry(ID), commonEntry("L-000000000002")]);
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: "retired",
         readOnly: false,
         entries: [retiredEntry],
@@ -2019,7 +2019,7 @@ describe("agent-learnings retired and open proposals", () => {
     const { deps, store, paths } = setup({ cwd: "/outside" });
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: "retired",
         readOnly: false,
         entries: [

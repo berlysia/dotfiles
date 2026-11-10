@@ -31,7 +31,7 @@ const entry = (
   extra: opts.on === undefined ? [] : [["on", opts.on]],
 });
 const file = (key: string, entries: LearningEntry[]): LearningsFile => ({
-  format: 1,
+  format: 2,
   key,
   readOnly: false,
   entries,
@@ -98,8 +98,8 @@ describe("selectInjectable", () => {
   it("breaks ties by updated desc", () => {
     const { selected } = selectInjectable({
       candidates: [
-        cand(entry(1, { updated: "2026-10-01" })),
-        cand(entry(2, { updated: "2026-10-05" })),
+        cand(entry(1, { updated: "2026-10-01T00:00:00Z" })),
+        cand(entry(2, { updated: "2026-10-05T00:00:00Z" })),
       ],
       injected: none,
       kind: "pre",

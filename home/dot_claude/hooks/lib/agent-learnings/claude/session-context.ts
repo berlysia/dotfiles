@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { loadRedactList } from "../../redact-secrets.ts";
 import { drainInbox } from "../core/inbox.ts";
 import type { RunGit } from "../../run-git.ts";
-import { COMMON_KEY, type LearningsFile } from "../core/learnings-file.ts";
+import {
+  COMMON_KEY,
+  timestampOf,
+  type LearningsFile,
+} from "../core/learnings-file.ts";
 import { countJobs, enqueueJob } from "../core/queue.ts";
 import { reconcileLedger, type AppliedChange } from "../core/apply.ts";
 import { withStoreLock } from "../core/lock.ts";
@@ -61,7 +65,7 @@ export function reconcileAtSessionStart(
   return withLock(storePaths(store).state, { waitMs: 0 }, () => {
     const result = reconcileLedger({
       store,
-      today: now.toISOString().slice(0, 10),
+      today: timestampOf(now),
       now: now.toISOString(),
       newApplyId: () => `A-${randomBytes(6).toString("hex")}`,
     });
@@ -106,7 +110,7 @@ export async function buildSessionLearningsContext(input: {
 
   await drainInbox(store, {
     waitMs: 0,
-    today: input.now.toISOString().slice(0, 10),
+    today: timestampOf(input.now),
     runGit: input.runGit,
     extraRedact: loadRedactList(
       join(input.home, ".claude/insight-distill-redact.txt"),

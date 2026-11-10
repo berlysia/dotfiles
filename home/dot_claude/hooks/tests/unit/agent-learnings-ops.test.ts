@@ -26,12 +26,12 @@ const entry = (
   body: `body ${n}`,
   seen: 1,
   repos: [KEY],
-  updated: "2026-10-01",
+  updated: "2026-10-01T00:00:00Z",
   extra: [],
   ...over,
 });
 const file = (entries: LearningEntry[]): LearningsFile => ({
-  format: 1,
+  format: 2,
   key: KEY,
   readOnly: false,
   entries,
@@ -169,10 +169,10 @@ describe("applyOps", () => {
   });
   it("evicts lowest seen, then oldest updated, when over the cap", () => {
     const full = Array.from({ length: MAX_ENTRIES }, (_, i) =>
-      entry(i + 1, { seen: 2, updated: "2026-10-10" }),
+      entry(i + 1, { seen: 2, updated: "2026-10-10T00:00:00Z" }),
     );
-    full[5] = entry(6, { seen: 1, updated: "2026-10-12" });
-    full[7] = entry(8, { seen: 1, updated: "2026-10-11" });
+    full[5] = entry(6, { seen: 1, updated: "2026-10-12T00:00:00Z" });
+    full[7] = entry(8, { seen: 1, updated: "2026-10-11T00:00:00Z" });
     const r = applyOps(
       file(full),
       [{ op: "add", title: "new", body: "b", evidence: "e" }],
@@ -184,13 +184,13 @@ describe("applyOps", () => {
   });
   it("returns the evicted entry itself, with every field as it was in the file", () => {
     const full = Array.from({ length: MAX_ENTRIES }, (_, i) =>
-      entry(i + 1, { seen: 2, updated: "2026-10-10" }),
+      entry(i + 1, { seen: 2, updated: "2026-10-10T00:00:00Z" }),
     );
     const victim = entry(8, {
       title: "victim title",
       body: "victim body",
       seen: 1,
-      updated: "2026-10-11",
+      updated: "2026-10-11T00:00:00Z",
       repos: [KEY, "github.com/x/y"],
       extra: [["on", "cmd:git commit"]],
     });
@@ -327,9 +327,9 @@ describe("applyOps update", () => {
   });
   it("keeps an updated entry out of the eviction candidates", () => {
     const full = Array.from({ length: MAX_ENTRIES }, (_, i) =>
-      entry(i + 1, { seen: 5, updated: "2026-10-10" }),
+      entry(i + 1, { seen: 5, updated: "2026-10-10T00:00:00Z" }),
     );
-    full[0] = entry(1, { seen: 1, updated: "2026-01-01" }); // 追い出し候補の筆頭
+    full[0] = entry(1, { seen: 1, updated: "2026-01-01T00:00:00Z" }); // 追い出し候補の筆頭
     const r = applyOps(
       file(full),
       [
@@ -384,10 +384,10 @@ describe("evictEntries", () => {
   });
   it("evicts the lowest seen first, then the oldest updated, then the earliest position", () => {
     const entries = [
-      entry(1, { seen: 2, updated: "2026-10-01" }),
-      entry(2, { seen: 1, updated: "2026-10-05" }),
-      entry(3, { seen: 1, updated: "2026-10-02" }),
-      entry(4, { seen: 1, updated: "2026-10-02" }),
+      entry(1, { seen: 2, updated: "2026-10-01T00:00:00Z" }),
+      entry(2, { seen: 1, updated: "2026-10-05T00:00:00Z" }),
+      entry(3, { seen: 1, updated: "2026-10-02T00:00:00Z" }),
+      entry(4, { seen: 1, updated: "2026-10-02T00:00:00Z" }),
     ];
     const r = evictEntries(entries, new Set(), 1);
     deepStrictEqual(r.evictedIds, [entry(3).id, entry(4).id, entry(2).id]);
@@ -524,7 +524,7 @@ describe("applyOps with on", () => {
     const e = r.value.file.entries[0];
     strictEqual(extraOn(e), "cmd:git push");
     strictEqual(e?.seen, 3);
-    strictEqual(e?.updated, "2026-10-01");
+    strictEqual(e?.updated, "2026-10-01T00:00:00Z");
     deepStrictEqual(r.value.evidence, [
       `retag ${entry(1).id}: cmd:git commit -> cmd:git push (ev)`,
     ]);

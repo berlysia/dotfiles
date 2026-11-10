@@ -281,7 +281,7 @@ function readLearningsAt(path: string, key: string): Parsed {
     if (code === "ENOENT")
       return {
         ok: true,
-        value: { format: 1, key, readOnly: false, entries: [] },
+        value: { format: 2, key, readOnly: false, entries: [] },
       };
     if (code === "ELOOP")
       return { ok: false, reason: "symlinked learnings file" };

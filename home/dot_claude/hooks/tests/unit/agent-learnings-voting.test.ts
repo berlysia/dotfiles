@@ -50,7 +50,7 @@ const entry = (
   body,
   seen: 1,
   repos: [],
-  updated: "2026-11-08",
+  updated: "2026-11-08T00:00:00Z",
   extra: [],
 });
 const common = [entry(A), entry(B)];

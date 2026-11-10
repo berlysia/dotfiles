@@ -69,7 +69,7 @@ describe("retired learnings", () => {
       const target = join(store, "target");
       writeFileSync(target, "untouched");
       symlinkSync(target, join(store, "retired.md"));
-      const file = { format: 1, key: "retired", readOnly: false, entries: [] };
+      const file = { format: 2, key: "retired", readOnly: false, entries: [] };
       deepStrictEqual(writeLearnings(store, file), { ok: true });
       strictEqual(readFileSync(target, "utf8"), "untouched");
       deepStrictEqual(readLearnings(store, "retired"), {
@@ -99,7 +99,7 @@ describe("retired learnings", () => {
     withStore((store) => {
       writeFileSync(
         join(store, "common.md"),
-        "<!-- agent-learnings format: 1; key: retired -->\n\n# Learnings: retired\n",
+        "<!-- agent-learnings format: 2; key: retired -->\n\n# Learnings: retired\n",
       );
       deepStrictEqual(readLearnings(store, "common"), {
         ok: false,
@@ -259,12 +259,12 @@ describe("archive of evicted learnings", () => {
     body: `body ${n}`,
     seen: 1,
     repos: [KEY],
-    updated: "2026-10-01",
+    updated: "2026-10-01T00:00:00Z",
     extra: [] as Array<[string, string]>,
     ...over,
   });
   const active = (entries: ReturnType<typeof item>[]) => ({
-    format: 1 as const,
+    format: 2 as const,
     key: KEY,
     readOnly: false,
     entries,
@@ -293,11 +293,26 @@ describe("archive of evicted learnings", () => {
       const read = readArchive(store, KEY);
       ok(read.ok);
       strictEqual(read.value.key, KEY);
-      strictEqual(read.value.format, 1);
+      strictEqual(read.value.format, 2);
       deepStrictEqual(
         read.value.entries.map((e) => e.id),
         [item(1).id, item(2).id, item(3).id],
       );
+    }));
+  it("rewrites a format 1 archive as format 2 when appending", () =>
+    withRepos((store) => {
+      mkdirSync(join(store, "archive"), { mode: 0o700 });
+      writeFileSync(
+        archiveFilePath(store, KEY),
+        `<!-- agent-learnings format: 1; key: ${KEY} -->\n\n# Learnings: ${KEY}\n\n## old\n<!-- id: L-0000000000f1; seen: 1; repos: ${KEY}; updated: 2026-09-01 -->\nbody\n`,
+      );
+      ok(appendToArchive(store, KEY, [item(2)]).ok);
+      const text = readFileSync(archiveFilePath(store, KEY), "utf8");
+      ok(text.startsWith("<!-- agent-learnings format: 2;"));
+      ok(text.includes("updated: 2026-09-01T00:00:00Z"));
+      const read = readArchive(store, KEY);
+      ok(read.ok);
+      strictEqual(read.value.entries.length, 2);
     }));
   it("keeps the earlier version when the same id is appended again", () =>
     withRepos((store) => {

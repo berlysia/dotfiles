@@ -42,6 +42,7 @@ import {
   COMMON_KEY,
   parseLearningsFile,
   serializeLearningsFile,
+  timestampOf,
   type LearningEntry,
   type LearningsFile,
 } from "../lib/agent-learnings/core/learnings-file.ts";
@@ -900,7 +901,8 @@ function commitMessage(
   return lines.length === 0 ? subject : `${subject}\n\n${lines.join("\n")}`;
 }
 
-const todayOf = (now: Date): string => now.toISOString().slice(0, 10);
+// updated に書く秒までの UTC 時刻（引数名は today のまま。日付だけを意味しない）
+const todayOf = (now: Date): string => timestampOf(now);
 
 type ReconciledStoreContext = {
   reconciliation: ReconcileResult;

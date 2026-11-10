@@ -32,6 +32,7 @@ import type { LearningEntry } from "../../lib/agent-learnings/core/learnings-fil
 import { MAX_ENTRIES } from "../../lib/agent-learnings/core/ops.ts";
 
 const TODAY = "2026-11-08";
+const STAMP = `${TODAY}T00:00:00Z`;
 const NOW = `${TODAY}T00:00:00.000Z`;
 const LATER = `${TODAY}T12:34:56.789Z`;
 const A = "L-000000000001" as const;
@@ -88,7 +89,7 @@ const entry = (
   body,
   seen: 3,
   repos: ["github.com/example/repo"],
-  updated: TODAY,
+  updated: STAMP,
   extra: [["custom", "kept"]],
   ...over,
 });
@@ -163,7 +164,7 @@ const withStore = (fn: (store: string) => void): void => {
   try {
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: "common",
         readOnly: false,
         entries: [],
@@ -171,7 +172,7 @@ const withStore = (fn: (store: string) => void): void => {
     );
     ok(
       writeLearnings(store, {
-        format: 1,
+        format: 2,
         key: "retired",
         readOnly: false,
         entries: [],
@@ -190,7 +191,7 @@ const writeFiles = (
 ): void => {
   ok(
     writeLearnings(store, {
-      format: 1,
+      format: 2,
       key: "common",
       readOnly: false,
       entries: common,
@@ -198,7 +199,7 @@ const writeFiles = (
   );
   ok(
     writeLearnings(store, {
-      format: 1,
+      format: 2,
       key: "retired",
       readOnly: false,
       entries: retired,
@@ -235,7 +236,7 @@ const nextApplyId = (() => {
 })();
 
 const reconcileAt = (store: string, now = NOW) =>
-  reconcileLedger({ store, today: TODAY, now, newApplyId: nextApplyId });
+  reconcileLedger({ store, today: STAMP, now, newApplyId: nextApplyId });
 
 const reconcile = (store: string) => reconcileAt(store);
 
@@ -256,7 +257,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "retire",
         by: "human",
-        today: TODAY,
+        today: STAMP,
         now: NOW,
       });
 
@@ -382,7 +383,7 @@ describe("agent-learnings apply and reconciliation", () => {
       strictEqual(updated?.seen, original.seen);
       deepStrictEqual(updated?.repos, original.repos);
       deepStrictEqual(updated?.extra, original.extra);
-      strictEqual(updated?.updated, TODAY);
+      strictEqual(updated?.updated, STAMP);
       const ledger = readLedger(store);
       ok(ledger.ok);
       const applied = ledger.records.find((row) => row.kind === "apply");
@@ -467,7 +468,7 @@ describe("agent-learnings apply and reconciliation", () => {
 
       const interrupted = reconcileLedger({
         store,
-        today: TODAY,
+        today: STAMP,
         now: NOW,
         newApplyId: nextApplyId,
         writeLearnings: failWriteAt(2, writes),
@@ -503,7 +504,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "retire",
         by: "human",
-        today: TODAY,
+        today: STAMP,
         now: NOW,
         writeLearnings: failWriteAt(2, retireWrites),
       });
@@ -523,7 +524,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "restore",
         by: "human",
-        today: TODAY,
+        today: STAMP,
         now: NOW,
         writeLearnings: failWriteAt(2, restoreWrites),
       });
@@ -738,7 +739,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "restore",
         by: "human",
-        today: TODAY,
+        today: STAMP,
       });
       deepStrictEqual(result, { ok: false, reason: "heading-conflict" });
       strictEqual(readFileSync(ledgerPath(store), "utf8"), beforeLedger);
@@ -755,7 +756,7 @@ describe("agent-learnings apply and reconciliation", () => {
           target: A,
           action: "restore",
           by: "human",
-          today: TODAY,
+          today: STAMP,
         }),
         {
           ok: false,
@@ -793,7 +794,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "restore",
         by: "human",
-        today: TODAY,
+        today: STAMP,
       });
       ok(result.ok);
       const common = readLearnings(store, "common");
@@ -851,7 +852,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "replace",
         by: "votes",
-        today: TODAY,
+        today: STAMP,
         proposal: P1,
       });
       ok(replaced.ok);
@@ -871,7 +872,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "restore",
         by: "human",
-        today: TODAY,
+        today: STAMP,
       });
       ok(restored.ok);
       const after = readLearnings(store, "common");
@@ -899,7 +900,7 @@ describe("agent-learnings apply and reconciliation", () => {
           target: A,
           action: "replace",
           by: "votes",
-          today: TODAY,
+          today: STAMP,
           proposal: P1,
         }).ok,
       );
@@ -914,7 +915,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "restore",
         by: "human",
-        today: TODAY,
+        today: STAMP,
       });
       ok(result.ok);
       strictEqual(result.value.message, "人の編集を上書きした");
@@ -935,7 +936,7 @@ describe("agent-learnings apply and reconciliation", () => {
           target: A,
           action: "retire",
           by: "human",
-          today: TODAY,
+          today: STAMP,
         }).ok,
       );
       ok(
@@ -945,7 +946,7 @@ describe("agent-learnings apply and reconciliation", () => {
           target: A,
           action: "restore",
           by: "human",
-          today: TODAY,
+          today: STAMP,
         }).ok,
       );
       deepStrictEqual(
@@ -955,7 +956,7 @@ describe("agent-learnings apply and reconciliation", () => {
           target: A,
           action: "restore",
           by: "human",
-          today: TODAY,
+          today: STAMP,
         }),
         {
           ok: false,
@@ -981,7 +982,7 @@ describe("agent-learnings apply and reconciliation", () => {
         target: A,
         action: "restore",
         by: "human",
-        today: TODAY,
+        today: STAMP,
       });
       deepStrictEqual(result, { ok: false, reason: "common-full" });
       strictEqual(readFileSync(ledgerPath(store), "utf8"), before);
@@ -1097,7 +1098,7 @@ describe("agent-learnings apply and reconciliation", () => {
           target: B,
           action: "retire",
           by: "human",
-          today: TODAY,
+          today: STAMP,
         }),
         {
           ok: false,

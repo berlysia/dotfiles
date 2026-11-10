@@ -27,7 +27,7 @@ const e = (
   extra: [],
 });
 const f = (key: string, entries: LearningEntry[]): LearningsFile => ({
-  format: 1,
+  format: 2,
   key,
   readOnly: false,
   entries,
