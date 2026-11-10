@@ -41,7 +41,17 @@ import { buildFeedbackNotice } from "../lib/dotfiles-feedback/notice.ts";
 import { refreshArgv, spawnDetached } from "../lib/dotfiles-feedback/spawn.ts";
 import { resolveRepoKey } from "../lib/repo-key.ts";
 import { runGit } from "../lib/run-git.ts";
-import { defaultStoreDir } from "../lib/agent-learnings/core/store.ts";
+import {
+  defaultStoreDir,
+  storePaths,
+} from "../lib/agent-learnings/core/store.ts";
+import { withStoreLock } from "../lib/agent-learnings/core/lock.ts";
+import {
+  readProcessed,
+  readRecallSource,
+  recallEnabled,
+  writeRecallSource,
+} from "../lib/agent-learnings/core/queue.ts";
 import { encodeSessionDirName, getProjectRoot } from "../lib/project-root.ts";
 import { shellSingleQuote } from "../lib/shell-quote.ts";
 import { resolveWorkflowPaths } from "../lib/workflow-paths.ts";
@@ -510,6 +520,27 @@ const hook = defineHook({
       // 取りこぼしたジョブの worker を起こし、異常があれば 1 行知らせる。
       // どれも失敗は stderr に 1 行出して続ける。worker のセッションでは何もしない
       if (!isWorkerSession(process.env)) {
+        const store = defaultStoreDir(getHomeDir());
+        if (context.input.source === "startup" && recallEnabled(store)) {
+          try {
+            await withStoreLock(
+              storePaths(store).state,
+              { waitMs: 100 },
+              () => {
+                const processed = readProcessed(store);
+                if (
+                  recallEnabled(store) &&
+                  !processed.corrupt &&
+                  !Object.hasOwn(processed.records, sessionId) &&
+                  readRecallSource(store, sessionId) === undefined
+                )
+                  writeRecallSource(store, sessionId, "available");
+              },
+            );
+          } catch {
+            console.error("agent-learnings recall registration failed");
+          }
+        }
         try {
           kickWorkerIfQueued(getHomeDir(), { spawn: spawnWorker });
         } catch (error) {

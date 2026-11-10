@@ -32,9 +32,14 @@ import {
 } from "../hooks/lib/agent-learnings/claude/distill.ts";
 import {
   checkTranscript,
+  isTerminalTranscriptRejection,
   locateTranscript,
   reduceTranscript,
 } from "../hooks/lib/agent-learnings/claude/transcript.ts";
+import {
+  isRecallPath,
+  readRecall,
+} from "../hooks/lib/agent-learnings/claude/recall.ts";
 import {
   buildReviewSystemPrompt,
   buildReviewUserPrompt,
@@ -106,9 +111,12 @@ import {
   failJob,
   failJobNow,
   readProcessed,
+  readRecallSource,
+  recallEnabled,
   recoverOrphans,
   releaseJob,
   writeProcessed,
+  writeRecallSource,
   type QueueJob,
   type RunLogLine,
 } from "../hooks/lib/agent-learnings/core/queue.ts";
@@ -264,14 +272,29 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
     logRun(run, job, result, reason);
     return "retry";
   };
+  const stop = (reason: string): JobOutcome => {
+    failJobNow(store, job);
+    logRun(run, job, "failed", reason);
+    return "failed";
+  };
+  const skipRecall = (): JobOutcome => {
+    completeJob(store, job.sessionId);
+    logRun(run, job, "skipped", "recall already selected");
+    return "skipped";
+  };
   const projectsDir = join(deps.home, ".claude/projects");
 
   if (basename(job.transcriptPath) !== `${job.sessionId}.jsonl`)
     return retry("failed", "session mismatch");
   const allowed = checkTranscript(job.transcriptPath, projectsDir);
-  if (!allowed.ok) return retry("failed", `transcript ${allowed.reason}`);
+  if (!allowed.ok && allowed.reason !== "unreadable") {
+    const reason = `transcript ${allowed.reason}`;
+    return isTerminalTranscriptRejection(allowed.reason)
+      ? stop(reason)
+      : retry("failed", reason);
+  }
   // 縮約の前に取ったサイズ。処理中に伸びたかの比較に使う（伸びを見逃さない側に倒れる）
-  const sizeBefore = allowed.value.size;
+  const sizeBefore = allowed.ok ? allowed.value.size : undefined;
   if (!isValidRepoKey(job.repoKey)) return retry("failed", "repo mismatch");
   if (
     existsSync(job.cwd) &&
@@ -292,16 +315,36 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
       fromOffset,
       extraRedact: deps.extraRedact,
     });
-  let reduced = reduce(record?.byteOffset ?? 0);
+  let source: ReturnType<typeof readRecallSource>;
+  try {
+    source = readRecallSource(store, job.sessionId);
+  } catch {
+    return stop("recall state unreadable");
+  }
+  if (source === "recall") return skipRecall();
+  const fromRecall = !allowed.ok;
+  const archived =
+    fromRecall &&
+    recallEnabled(store) &&
+    source === "available" &&
+    record === undefined &&
+    !processed.corrupt &&
+    isRecallPath(job.transcriptPath, projectsDir)
+      ? readRecall(job.sessionId, job.repoKey, deps.runGit, deps.extraRedact)
+      : null;
+  if (fromRecall && archived === null) return stop("transcript unreadable");
+  let reduced = fromRecall ? null : reduce(record?.byteOffset ?? 0);
   if (
-    reduced.ok &&
+    reduced?.ok &&
     record !== undefined &&
     !reduced.value.restarted &&
     reduced.value.firstLineHash !== record.firstLineHash
   )
     reduced = reduce(0);
-  if (!reduced.ok) return retry("failed", "reduce failed");
-  const transcript = reduced.value;
+  if (reduced !== null && !reduced.ok) return retry("failed", "reduce failed");
+  const jsonl = reduced?.ok ? reduced.value : undefined;
+  const transcript = jsonl ?? archived;
+  if (transcript === null) return retry("failed", "reduce failed");
 
   if (transcript.userTurns < MIN_USER_TURNS) {
     // 位置は記録しない。次に同じ session が終わったとき、この発言も合わせて数え直す
@@ -344,6 +387,43 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
     deps.now().toISOString(),
   );
 
+  if (source !== undefined || recallEnabled(store)) {
+    try {
+      const selection = await withStoreLock(
+        storePaths(store).state,
+        { waitMs: deps.lockWaitMs ?? STORE_LOCK_WAIT_MS },
+        () => {
+          const current = readRecallSource(store, job.sessionId);
+          if (current === "recall") return "skip";
+          if (fromRecall) {
+            const processed = readProcessed(store);
+            if (
+              !recallEnabled(store) ||
+              current !== "available" ||
+              processed.corrupt ||
+              Object.hasOwn(processed.records, job.sessionId)
+            )
+              return "unavailable";
+            writeRecallSource(store, job.sessionId, "recall");
+          } else if (current === "available") {
+            writeRecallSource(store, job.sessionId, "jsonl");
+          }
+          return "selected";
+        },
+      );
+      if (!selection.ok) {
+        releaseJob(store, job);
+        logRun(run, job, "skipped", "lock busy");
+        return "skipped";
+      }
+      if (selection.value === "skip") return skipRecall();
+      if (selection.value === "unavailable")
+        return stop("transcript unreadable");
+    } catch {
+      return stop("recall state unwritable");
+    }
+  }
+
   const answer = await runDistill({
     queryFn: deps.queryFn,
     userPrompt: buildUserPrompt({
@@ -361,9 +441,13 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
       ? {}
       : { timeoutMs: deps.llmTimeoutMs }),
   });
-  if (!answer.ok) return retry("failed", "llm failed");
+  if (!answer.ok)
+    return fromRecall ? stop("llm failed") : retry("failed", "llm failed");
   const parsed = parseLlmOps(answer.raw);
-  if (!parsed.ok) return retry("rejected", "response rejected");
+  if (!parsed.ok)
+    return fromRecall
+      ? stop("response rejected")
+      : retry("rejected", "response rejected");
 
   type Outcome =
     | {
@@ -453,10 +537,12 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
         // その呼び出しが縮約に渡した区間（実際の始まりと終わり）を出典にする
         source: {
           ...optionalSrc(
-            makeSrc(job.sessionId, {
-              start: transcript.startOffset,
-              end: transcript.endOffset,
-            }),
+            jsonl === undefined
+              ? undefined
+              : makeSrc(job.sessionId, {
+                  start: jsonl.startOffset,
+                  end: jsonl.endOffset,
+                }),
           ),
           whyFromEvidence: true,
         },
@@ -587,15 +673,16 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
         ],
         writes.length > 0,
       );
-      writeProcessed(
-        store,
-        job.sessionId,
-        {
-          byteOffset: transcript.endOffset,
-          firstLineHash: transcript.firstLineHash,
-        },
-        deps.now(),
-      );
+      if (jsonl !== undefined)
+        writeProcessed(
+          store,
+          job.sessionId,
+          {
+            byteOffset: jsonl.endOffset,
+            firstLineHash: jsonl.firstLineHash,
+          },
+          deps.now(),
+        );
       completeJob(store, job.sessionId);
       return {
         kind: "applied",
@@ -612,6 +699,7 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
   );
 
   if (!locked.ok) {
+    if (fromRecall) return stop("recall apply lock busy");
     // store lock が取れない・作れない: ジョブ自体に問題は無いので attempts を使わずに戻す
     releaseJob(store, job);
     logRun(run, job, "skipped", "lock busy");
@@ -624,7 +712,9 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
     return "failed";
   }
   if (outcome.kind === "ops-rejected")
-    return retry("rejected", outcome.reason ?? "ops rejected");
+    return fromRecall
+      ? stop(outcome.reason ?? "ops rejected")
+      : retry("rejected", outcome.reason ?? "ops rejected");
 
   logRun(run, job, "applied", undefined, {
     applied: outcome.applied,
@@ -635,7 +725,7 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
   // 処理中に session が続いた分は、改めて enqueue して次の起動で拾う。
   // endOffset とは比べない（書きかけの行が末尾にあると常に大きくなるため）
   const now = checkTranscript(job.transcriptPath, projectsDir);
-  if (now.ok && now.value.size > sizeBefore) {
+  if (sizeBefore !== undefined && now.ok && now.value.size > sizeBefore) {
     enqueueJob(
       store,
       {

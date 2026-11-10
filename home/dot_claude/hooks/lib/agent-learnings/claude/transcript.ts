@@ -34,6 +34,12 @@ export type TranscriptResult<T> =
   | { ok: true; value: T }
   | { ok: false; reason: TranscriptRejection };
 
+export function isTerminalTranscriptRejection(
+  reason: TranscriptRejection,
+): boolean {
+  return reason !== "replaced" && reason !== "bad range";
+}
+
 // 1 回に読む範囲の上限。ファイル全体の大きさでは断らず、超えたら末尾のこの範囲だけを読む
 export const TRANSCRIPT_READ_MAX_BYTES = 20 * 1024 * 1024;
 // 1 行目のハッシュを取るために読む上限
@@ -301,11 +307,26 @@ export function reduceTranscript(opts: {
     closeSync(opened.value.fd);
   }
   const { region, startOffset, endOffset, firstLineHash, restarted } = read;
+  return {
+    ok: true,
+    value: {
+      ...reduceTranscriptEntries(region, opts.extraRedact),
+      startOffset,
+      endOffset,
+      firstLineHash,
+      restarted,
+    },
+  };
+}
 
+export function reduceTranscriptEntries(
+  region: string,
+  extraRedact: readonly RegExp[],
+) {
   const fragments: string[] = [];
   let userTurns = 0;
   const push = (label: string, raw: string, max: number): boolean => {
-    const cleaned = truncateChars(preprocessText(raw, opts.extraRedact), max);
+    const cleaned = truncateChars(preprocessText(raw, extraRedact), max);
     if (cleaned === "") return false;
     fragments.push(`[${label}] ${cleaned}`);
     return true;
@@ -340,17 +361,7 @@ export function reduceTranscript(opts: {
     const boundary = text.indexOf("\n");
     text = boundary < 0 ? "" : text.slice(boundary + 1);
   }
-  return {
-    ok: true,
-    value: {
-      text,
-      userTurns,
-      startOffset,
-      endOffset,
-      firstLineHash,
-      restarted,
-    },
-  };
+  return { text, userTurns };
 }
 
 const SESSION_PREFIX = /^[0-9a-f]{8}$/;

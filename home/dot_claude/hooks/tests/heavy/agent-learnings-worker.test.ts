@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   symlinkSync,
   truncateSync,
@@ -32,6 +33,8 @@ import {
 import {
   enqueueJob,
   readProcessed,
+  readRecallSource,
+  writeRecallSource,
 } from "../../lib/agent-learnings/core/queue.ts";
 import {
   archiveFilePath,
@@ -983,6 +986,77 @@ describe("runWorker job validation", () => {
       strictEqual(w.prompts.length, 0);
       strictEqual(w.runs()[0]?.reason, "transcript unreadable");
       strictEqual(w.runs()[0]?.result, "failed");
+      deepStrictEqual(names(storePaths(w.store).failed), [`${SID}.json`]);
+      await runWorker(w.deps(w.queryFor(() => fenced([]))));
+      strictEqual(w.runs().length, 1);
+    }));
+  it("does not recover after JSONL has been selected, even without a processed offset", async () =>
+    withWorld(async (w) => {
+      const paths = storePaths(w.store);
+      mkdirSync(paths.state, { recursive: true });
+      writeFileSync(join(paths.state, "recall-enabled"), "");
+      writeRecallSource(w.store, SID, "available");
+      w.writeTranscript(utterances("live", 3));
+      w.enqueue();
+      const deps = w.deps(
+        w.queryFor(() => {
+          strictEqual(readRecallSource(w.store, SID), "jsonl");
+          return "invalid response";
+        }),
+      );
+      await runWorker(deps);
+      strictEqual(w.prompts.length, 1);
+      strictEqual(readProcessed(w.store).records[SID], undefined);
+      renameSync(w.transcriptPath(), join(w.root, "saved.jsonl"));
+      await runWorker(deps);
+      strictEqual(w.prompts.length, 1);
+      strictEqual(w.runs().at(-1)?.reason, "transcript unreadable");
+      deepStrictEqual(names(paths.failed), [`${SID}.json`]);
+    }));
+  it("recovers an enrolled session once and skips a restored JSONL", async () =>
+    withWorld(async (w) => {
+      const paths = storePaths(w.store);
+      mkdirSync(paths.state, { recursive: true });
+      writeFileSync(join(paths.state, "recall-enabled"), "");
+      writeRecallSource(w.store, SID, "available");
+      const executable = join(w.root, "recall");
+      const exported = {
+        session: { sessionId: SID, projectPath: w.repo },
+        messages: [0, 1, 2].map((turnIndex) => ({
+          turnIndex,
+          role: "user",
+          blockType: "text",
+          content: "archive private text",
+        })),
+      };
+      writeFileSync(
+        executable,
+        `#!/bin/sh\ncat <<'RECALL_JSON'\n${JSON.stringify(exported)}\nRECALL_JSON\n`,
+        { mode: 0o700 },
+      );
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${w.root}:${originalPath ?? ""}`;
+      try {
+        w.enqueue();
+        const deps = {
+          ...w.deps(w.queryFor(() => fenced([]))),
+          extraRedact: [/private/g],
+        };
+        await runWorker(deps);
+        strictEqual(w.prompts.length, 1);
+        ok(w.prompts[0]?.includes("archive"));
+        ok(!w.prompts[0]?.includes("private"));
+        strictEqual(readRecallSource(w.store, SID), "recall");
+        strictEqual(readProcessed(w.store).records[SID], undefined);
+        w.writeTranscript(utterances("restored", 3));
+        w.enqueue();
+        await runWorker(deps);
+        strictEqual(w.prompts.length, 1);
+        strictEqual(w.runs().at(-1)?.reason, "recall already selected");
+      } finally {
+        if (originalPath === undefined) delete process.env.PATH;
+        else process.env.PATH = originalPath;
+      }
     }));
   it("rejects a job whose cwd resolves to another repo key", async () =>
     withWorld(async (w) => {
