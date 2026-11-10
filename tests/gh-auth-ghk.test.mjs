@@ -42,6 +42,22 @@ fi
         test("checks state and restarts only a running job", async () => {
           const result = await runGhk(ctx, ["lock", target], { tty: false });
           assert.equal(result.status, 0, result.out);
+          if (target === "org") {
+            const label = `gui/${process.getuid()}/com.berlysia.gh-auth.org-agent`;
+            const calls = [`launchctl print ${label}`];
+            if (state === "running") {
+              calls.push(`launchctl kickstart -k ${label}`);
+            } else {
+              assert.match(result.out, /ghk lock org: already closed/);
+            }
+            assert.deepEqual(ctx.log(), calls);
+            assert.equal(
+              fs.statSync(path.join(ctx.env.HOME, ".cache/gh-auth/run")).mode &
+                0o777,
+              0o700,
+            );
+            return;
+          }
           const kickstarts = ctx
             .log()
             .filter((line) => line.startsWith("launchctl kickstart"));
@@ -50,11 +66,10 @@ fi
             assert.match(
               kickstarts[0],
               new RegExp(
-                `kickstart -k gui/\\d+/com\\.berlysia\\.gh-auth\\.${target === "org" ? "org" : "pat"}-agent$`,
+                `kickstart -k gui/\\d+/com\\.berlysia\\.gh-auth\\.pat-agent$`,
               ),
             );
-          } else if (target === "mine")
-            assert.match(result.out, /pat already closed/);
+          } else assert.match(result.out, /pat already closed/);
         });
       },
     );

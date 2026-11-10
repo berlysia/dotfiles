@@ -20,6 +20,8 @@ worker の failed 36 行は、12 個の job が 3 回ずつ `transcript unreadab
 
 ## Claude の評価が増えたかを確かめる
 
+<!-- due: 2026-11-24 -->
+
 2026-11-10 に、`home/dot_claude/CLAUDE.md` に評価を返す指示を足し、開始時の注入から評価の案内を外した。それまでの 14 日は、評価の案内が付いた注入がメインのセッションに 688 回入り、Claude が `agent-learnings feedback` を実行した Bash は 3 回だった。
 
 配備の後に、reader が claude の「評価の件数 ÷ 場面の注入の件数」を、pre・path・fail の種別ごとに数える。注入の件数は、回転した `injections.log.1` も足して数える（`status` は `.1` を読まない）。増えていなければ、案内の文に評価を返すタイミングを書く案を試す。
