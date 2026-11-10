@@ -13,6 +13,7 @@ import {
   fieldValue,
   parseExpiry,
   opNotice,
+  opSignInHint,
   resolveOpCommand,
   MAX_PASSPHRASE_BYTES,
   normalizePassphrase,
@@ -584,7 +585,22 @@ test("GH_AUTH_OP picks the tool and never falls back silently", () => {
 test("the notice says where the approval happens", () => {
   assert.match(opNotice("op.exe"), /Windows Hello/);
   assert.match(opNotice("op.exe"), /GH_AUTH_OP=op/);
-  assert.match(opNotice("op"), /Linux op/);
+  assert.match(opNotice("op", "linux"), /Linux op/);
+});
+
+test("macOS hints do not call op the Linux op", () => {
+  assert.doesNotMatch(opNotice("op", "darwin"), /Linux/);
+  assert.match(opNotice("op", "darwin"), /\bop\b/);
+  assert.doesNotMatch(opSignInHint("op", "darwin"), /Linux/);
+  assert.match(opSignInHint("op", "darwin"), /op signin/);
+  assert.match(
+    opSignInHint("op", "linux"),
+    /sign in to the Linux op in this terminal \(op signin\)/,
+  );
+  assert.match(
+    opSignInHint("op.exe", "linux"),
+    /approve the 1Password prompt on Windows \(op\.exe\)/,
+  );
 });
 
 // The shape of a hand-made API Credential item in the Japanese app (values fake).

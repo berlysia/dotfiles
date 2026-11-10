@@ -46,6 +46,9 @@ accepted (2026-11-09)
 
 - 選んだ agent が閉じていれば止めて案内を出し、別の種類のトークンに切り替えない。
 - `ghk lock mine` は ghtkn と pat agent を、`ghk unlock mine` と同じロックの中で両方閉じる。
+- 閉じた agent が開くのを待つときは `ghk wait` を使う。止めたときの案内には、閉じていた agent に合わせた `ghk wait mine`、`ghk wait pat`、`ghk wait org` を書く。待つだけなので人の操作は要らず、AI も background で起動できる。
+- 待つ処理と `ghk status` は、agent に `peek` を送って開いているかと期限だけを受け取り、トークンの値を受け取らない。状態を見るだけの処理がトークンを持つ理由が無いからである。
+- `ghk wait all` は mine と org を待ち、PAT を含めない。PAT が入らなくても `ghk unlock mine` は成功する（K4）ので、含めると PAT の入らない機械で待ちが終わらない。
 
 ### K7: 使う org の一覧
 
@@ -90,6 +93,10 @@ accepted (2026-11-09)
 - 新しいマシンや apply の直後は、orgs.json の `orgs` を書くまで gh が 113 で止まる。書けば次の呼び出しから振り分けに使われ、agent の再起動は要らない。
 
 ## Amendments
+
+### 2026-11-10: agent が開くのを待つ手段を足した
+
+閉じた agent で止まった後、利用者の unlock を会話で待つしかなかったため、K6 に `ghk wait` と `peek` を足した。
 
 ### 2026-11-10: macOS にも配置した
 

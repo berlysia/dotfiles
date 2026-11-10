@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { getToken, type AgentReply } from "./lib/agent-client.ts";
+import { peekToken, type PeekReply } from "./lib/agent-client.ts";
 import { formatIsoLocal } from "./lib/local-time.ts";
 import { markerLine, readMarker } from "./lib/pending-marker.ts";
 
@@ -8,9 +8,11 @@ import { markerLine, readMarker } from "./lib/pending-marker.ts";
 // are asked at once and each answer is capped at 0.5 s, so a shell start
 // never waits on a stuck agent.
 //   ghtkn: unlocked | locked | stopped | unknown
-//   org/pat: token | closed | stopped | no-answer
+//   org/pat: token (open) | closed | stopped | no-answer
 
-function ghtknState(): Promise<string> {
+export type GhtknState = "unlocked" | "locked" | "stopped" | "unknown";
+
+export function ghtknState(): Promise<GhtknState> {
   return new Promise((resolve) => {
     let out = "";
     let child;
@@ -48,28 +50,36 @@ function ghtknState(): Promise<string> {
   });
 }
 
-const [ghtkn, org, pat] = await Promise.all([
-  ghtknState(),
-  getToken("org"),
-  getToken("pat"),
-]);
+async function main(): Promise<void> {
+  const [ghtkn, org, pat] = await Promise.all([
+    ghtknState(),
+    peekToken("org"),
+    peekToken("pat"),
+  ]);
 
-if (process.argv.includes("--human")) {
-  // `ghk status`: four lines, never a token value. Always exits 0; the state
-  // is in the text.
-  const agentLabel = (reply: AgentReply) =>
-    reply.kind === "token"
-      ? `open (token valid until ${formatIsoLocal(reply.expiresAt)})`
-      : reply.kind;
-  const marker = readMarker();
-  process.stdout.write(`mine (ghtkn): ${ghtkn}\n`);
-  process.stdout.write(`org: ${agentLabel(org)}\n`);
-  process.stdout.write(`pat: ${agentLabel(pat)}\n`);
-  process.stdout.write(
-    marker
-      ? `refresh-pending: ${markerLine(marker)}\n`
-      : "refresh-pending: none\n",
-  );
-} else {
-  process.stdout.write(`ghtkn=${ghtkn} org=${org.kind} pat=${pat.kind}\n`);
+  if (process.argv.includes("--human")) {
+    // `ghk status`: four lines, never a token value. Always exits 0; the state
+    // is in the text.
+    const agentLabel = (reply: PeekReply) =>
+      reply.kind === "open"
+        ? `open (token valid until ${formatIsoLocal(reply.expiresAt)})`
+        : reply.kind;
+    const marker = readMarker();
+    process.stdout.write(`mine (ghtkn): ${ghtkn}\n`);
+    process.stdout.write(`org: ${agentLabel(org)}\n`);
+    process.stdout.write(`pat: ${agentLabel(pat)}\n`);
+    process.stdout.write(
+      marker
+        ? `refresh-pending: ${markerLine(marker)}\n`
+        : "refresh-pending: none\n",
+    );
+  } else {
+    const shellKind = (reply: PeekReply) =>
+      reply.kind === "open" ? "token" : reply.kind;
+    process.stdout.write(
+      `ghtkn=${ghtkn} org=${shellKind(org)} pat=${shellKind(pat)}\n`,
+    );
+  }
 }
+
+if (import.meta.main) await main();

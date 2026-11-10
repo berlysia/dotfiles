@@ -19,6 +19,8 @@ import { after, before, describe, it } from "node:test";
 import { issueApproval } from "../home/dot_claude/hooks/implementations/gh-approval-mark.ts";
 import { runtimeDir } from "../home/dot_local/share/gh-auth/lib/platform.ts";
 import { approvalsDir } from "../home/dot_local/share/gh-auth/lib/approval.ts";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
+import { agentServiceHint } from "../home/dot_local/share/gh-auth/lib/platform.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const SOURCE_DIR = join(ROOT, "home/dot_local/share/gh-auth");
@@ -129,7 +131,7 @@ async function setup() {
     }),
   );
   writeFileSync(logs, "");
-  writeFileSync(
+  writeFakeBin(
     join(fakeBin, "gh"),
     `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_GH_LOG"
@@ -149,20 +151,19 @@ printf 'ARGV:'
 for arg in "$@"; do printf ' <%s>' "$arg"; done
 printf '\\n'
 `,
-    { mode: 0o755 },
   );
-  writeFileSync(
+  writeFakeBin(
     join(fakeBin, "ghtkn"),
     `#!/bin/sh
 printf '%s\\n' "$*" >> "$GHTKN_LOG"
 case "\${FAKE_GHTKN_MODE-ok}" in
   locked) printf '%s\\n' 'the ghtkn agent is locked' >&2; exit 1 ;;
   stopped) printf '%s\\n' 'the ghtkn agent is not running' >&2; exit 1 ;;
+  no-app) printf '%s\\n' 'no valid GitHub App User access token' >&2; exit 1 ;;
   fail) printf '%s\\n' 'fake ghtkn failure' >&2; exit 1 ;;
   *) printf '%s\\n' '${TOKEN_GHTKN}' ;;
 esac
 `,
-    { mode: 0o755 },
   );
 
   writeFileSync(
@@ -176,6 +177,7 @@ esac
   env.XDG_CONFIG_HOME = join(root, "other-config");
   env.XDG_RUNTIME_DIR = runDir;
   env.XDG_STATE_HOME = stateHome;
+  env.XDG_CACHE_HOME = join(root, "cache");
   env.FAKE_GH_LOG = logs;
   env.GHTKN_LOG = join(root, "ghtkn.log");
   writeFileSync(env.GHTKN_LOG, "");
@@ -269,8 +271,17 @@ esac
 
 function createRepo(root, remoteUrl) {
   const repo = realpathSync(mkdtempSync(join(root, "repo-")));
-  execFileSync("git", ["init", "--quiet", repo]);
-  execFileSync("git", ["-C", repo, "remote", "add", "origin", remoteUrl]);
+  const env = {
+    ...cleanEnvironment(),
+    HOME: root,
+    XDG_CONFIG_HOME: join(root, "git-config"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+  };
+  execFileSync("git", ["init", "--quiet", repo], { env });
+  execFileSync("git", ["-C", repo, "remote", "add", "origin", remoteUrl], {
+    env,
+  });
   return repo;
 }
 
@@ -697,7 +708,7 @@ describe("gh-auth wrapper process", () => {
     assert.equal(locked.status, 111);
     assert.match(
       locked.stderr,
-      /^gh-auth: .*ghk unlock mine in a terminal outside Claude Code \(a \x60!\x60 command is refused\)$/m,
+      /^gh-auth: the ghtkn agent is locked; run ghk unlock mine in a terminal outside Claude Code \(a \x60!\x60 command is refused\); .*ghk wait mine.*background$/m,
     );
     assert.ok(Date.now() - started < 1_000);
     assert.equal(locked.ghCalls.length, 0);
@@ -708,6 +719,7 @@ describe("gh-auth wrapper process", () => {
     });
     assert.equal(stoppedGhtkn.status, 111);
     assert.match(stoppedGhtkn.stderr, /ghtkn-agent/);
+    assert.match(stoppedGhtkn.stderr, /ghk wait mine.*background/);
     assert.ok(stoppedGhtkn.ms < 1_000, `took ${stoppedGhtkn.ms} ms`);
     assert.equal(stoppedGhtkn.ghCalls.length, 0);
 
@@ -719,7 +731,7 @@ describe("gh-auth wrapper process", () => {
     assert.equal(closed.status, 111);
     assert.match(
       closed.stderr,
-      /^gh-auth: .*ghk unlock org in a terminal outside Claude Code \(a \x60!\x60 command is refused\)$/m,
+      /^gh-auth: the org agent is locked; run ghk unlock org in a terminal outside Claude Code \(a \x60!\x60 command is refused\); .*ghk wait org.*background$/m,
     );
     assert.ok(closed.ms < 1_000, `took ${closed.ms} ms`);
     assert.equal(closed.ghCalls.length, 0);
@@ -731,7 +743,8 @@ describe("gh-auth wrapper process", () => {
       cwd: ctx.usedOrgRepo,
     });
     assert.equal(stopped.status, 111);
-    assert.match(stopped.stderr, /gh-org-agent/);
+    assert.ok(stopped.stderr.includes(agentServiceHint("org", "start")));
+    assert.match(stopped.stderr, /ghk wait org.*background/);
     assert.ok(stopped.ms < 1_000, `took ${stopped.ms} ms`);
     assert.equal(stopped.ghCalls.length, 0);
 
@@ -766,6 +779,8 @@ describe("gh-auth wrapper process", () => {
         /^gh-auth: the pat agent is locked; run ghk unlock mine /m,
       );
       assert.equal(closed.ghCalls.length, 0);
+      assert.match(closed.stderr, /ghk wait pat.*background/);
+      assert.doesNotMatch(closed.stderr, /ghk wait mine/);
       assert.deepEqual(closed.agentRequests, [{ op: "get", kind: "pat" }]);
       ctx.patAgent.mode = "token";
       assertGhRan(await invoke(args), "pat");
@@ -773,20 +788,24 @@ describe("gh-auth wrapper process", () => {
       rmSync(ctx.patAgent.socketPath, { force: true });
       const stopped = await invoke(args);
       assert.equal(stopped.status, 111);
-      assert.match(
-        stopped.stderr,
-        /systemctl --user start gh-pat-agent\.service, then ghk unlock mine/,
+      assert.ok(
+        stopped.stderr.includes(
+          `${agentServiceHint("pat", "start")}, then ghk unlock mine`,
+        ),
       );
       assert.equal(stopped.ghCalls.length, 0);
+      assert.match(stopped.stderr, /ghk wait pat.*background/);
       await ctx.patAgent.restart();
       ctx.patAgent.mode = "silent";
       const silent = await invoke(args);
       assert.equal(silent.status, 111);
-      assert.match(
-        silent.stderr,
-        /systemctl --user restart gh-pat-agent\.service, then ghk unlock mine/,
+      assert.ok(
+        silent.stderr.includes(
+          `${agentServiceHint("pat", "restart")}, then ghk unlock mine`,
+        ),
       );
       assert.equal(silent.ghCalls.length, 0);
+      assert.match(silent.stderr, /ghk wait pat.*background/);
     } finally {
       ctx.patAgent.mode = "token";
       await ctx.patAgent.restart();
@@ -820,6 +839,17 @@ describe("gh-auth wrapper process", () => {
     } finally {
       ctx.agentMode = "token";
     }
+  });
+
+  it("does not suggest waiting when ghtkn has no App token", async () => {
+    const result = await invoke(["api", "user"], {
+      cwd: ctx.selfRepo,
+      env: { FAKE_GHTKN_MODE: "no-app" },
+    });
+    assert.equal(result.status, 111);
+    assert.match(result.stderr, /ghtkn holds no GitHub App token yet/);
+    assert.doesNotMatch(result.stderr, /ghk wait/);
+    assert.equal(result.ghCalls.length, 0);
   });
 
   it("human used org and self paths that need no y/N work through a terminal", async (t) => {

@@ -36,6 +36,8 @@ const AGENT_TIMEOUT_MS = 500;
 // ghk refuses to unlock from Claude Code, its `!` prefix included (it reads as
 // an AI there), so the guidance says where to run it.
 const OUTSIDE = "in a terminal outside Claude Code (a `!` command is refused)";
+const waitHint = (target: "mine" | "pat" | "org") =>
+  `; to wait, run ghk wait ${target} in the background`;
 const GHTKN_TIMEOUT_MS = 800;
 
 const steps: string[] = [];
@@ -119,13 +121,13 @@ function ghtknToken(env: NodeJS.ProcessEnv): string {
   if (/agent is locked/.test(err)) {
     stop(
       EXIT_AGENT,
-      `gh-auth: the ghtkn agent is locked; run ${CMD.unlockMine} ${OUTSIDE}`,
+      `gh-auth: the ghtkn agent is locked; run ${CMD.unlockMine} ${OUTSIDE}${waitHint("mine")}`,
     );
   }
   if (/agent is not running/.test(err)) {
     stop(
       EXIT_AGENT,
-      `gh-auth: the ghtkn agent is not running; run ${agentServiceHint("ghtkn", "start")}, then ${CMD.unlockMine} ${OUTSIDE}`,
+      `gh-auth: the ghtkn agent is not running; run ${agentServiceHint("ghtkn", "start")}, then ${CMD.unlockMine} ${OUTSIDE}${waitHint("mine")}`,
     );
   }
   if (/no valid GitHub App User access token/.test(err)) {
@@ -136,7 +138,7 @@ function ghtknToken(env: NodeJS.ProcessEnv): string {
   }
   stop(
     EXIT_AGENT,
-    `gh-auth: ghtkn did not give a token (${r.error ? "timed out" : `exit ${r.status}`}); run ${CMD.unlockMine} ${OUTSIDE}`,
+    `gh-auth: ghtkn did not give a token (${r.error ? "timed out" : `exit ${r.status}`}); run ${CMD.unlockMine} ${OUTSIDE}${waitHint("mine")}`,
   );
 }
 
@@ -149,17 +151,17 @@ async function agentToken(kind: "org" | "pat"): Promise<string> {
     case "closed":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the ${kind} agent is locked; run ${unlock} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent is locked; run ${unlock} ${OUTSIDE}${waitHint(kind)}`,
       );
     case "stopped":
       return stop(
         EXIT_AGENT,
-        `gh-auth: the ${kind} agent is not running; run ${agentServiceHint(kind, "start")}, then ${unlock} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent is not running; run ${agentServiceHint(kind, "start")}, then ${unlock} ${OUTSIDE}${waitHint(kind)}`,
       );
     default:
       return stop(
         EXIT_AGENT,
-        `gh-auth: the ${kind} agent did not answer; run ${agentServiceHint(kind, "restart")}, then ${unlock} ${OUTSIDE}`,
+        `gh-auth: the ${kind} agent did not answer; run ${agentServiceHint(kind, "restart")}, then ${unlock} ${OUTSIDE}${waitHint(kind)}`,
       );
   }
 }

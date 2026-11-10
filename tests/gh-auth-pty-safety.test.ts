@@ -341,7 +341,10 @@ else echo '{"agent":{"running":true,"locked":false}}'; fi
           if (listing === "failed") return { ok: false, reason: "ps failed" };
           if (!result.ok) return result;
           if (listing === "none") return { ok: true, records: [] };
-          const ghtkn = result.records.find((r) => r.comm === "ghtkn");
+          const fixturePid = Number(recorded(fx, "pid"));
+          const ghtkn = result.records.find(
+            (r) => r.pid === fixturePid && r.comm === "ghtkn",
+          );
           return {
             ok: true,
             records: ghtkn

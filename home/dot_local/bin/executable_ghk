@@ -18,12 +18,16 @@ Usage: ghk <subcommand> [args]
   lock [mine|org]               Close mine (ghtkn and PAT), org, or all three agents.
                                 Does not need a human.
   status                        Show all three agents and any refresh-pending notice.
+  wait [mine|pat|org|all] [--timeout <minutes>]
+                                Wait for open agents (default: all, 60 minutes; range 1-480).
+                                all means mine and org, excluding PAT. Does not need a human.
   login-org                     Sign in for the org OAuth token and store it in 1Password.
   revoke-old                    Not available yet (plan-3).
 GH_AUTH_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
 Exit codes: 0 ok, 2 config, 3 lifetime cap, 4 agent, 5 not a human, 6-8 see the
 unlock message, 9 another ghk holds the lock, 10 cannot check the App token,
-11 device flow failed, 64 usage. unlock without a target tries both and exits
+11 device flow failed, 64 usage; wait: 10 timeout, 130 SIGINT, 143 SIGTERM.
+unlock without a target tries both and exits
 with the first failure; its last line says which stage failed.
 USAGE
 }
@@ -46,6 +50,7 @@ shift
 target=""
 manual=""
 case "$sub" in
+wait) ;;
 unlock)
     for arg in "$@"; do
         case "$arg" in
@@ -79,6 +84,10 @@ share="${HOME:?HOME is not set}/.local/share/gh-auth"
 
 # 3. Core dumps off for this process and every child (secrets are in memory).
 ulimit -c 0 || { echo "ghk: could not disable core dumps" >&2; exit 8; }
+
+if [ "$sub" = wait ]; then
+    exec bun --config=/dev/null --no-env-file --no-install run --silent "$share/wait.ts" "$@"
+fi
 
 gh_auth_os=$(uname -s)
 case "$gh_auth_os" in

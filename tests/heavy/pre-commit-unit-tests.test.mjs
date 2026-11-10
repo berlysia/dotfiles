@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after } from "node:test";
+import { OS_ONLY } from "../../scripts/os-only-tests.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pre-commit-unit-")));
@@ -88,7 +89,12 @@ function newRepo(files, listed) {
   );
   chmodSync(join(dir, "scripts", "lint-shell.sh"), 0o755);
   // The runner refuses to start when its OS table names a missing file.
-  writeFileSync(join(dir, "tests", "gh-auth-pty-unlock.test.ts"), "");
+  for (const file of Object.keys(OS_ONLY)) {
+    const path = join(dir, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "");
+  }
+  // The OS-exclusion case replaces the copied table and stages this file.
   writeFileSync(join(dir, "tests", "gh-auth-shell.test.mjs"), "");
   writeFileSync(
     join(dir, "package.json"),

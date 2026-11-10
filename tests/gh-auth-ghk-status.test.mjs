@@ -8,10 +8,36 @@ import {
   shareSrc,
   realBun,
   opts,
-  setup,
+  setup as fixtureSetup,
   LOCKED_INFO,
-  runGhk,
+  repo,
 } from "./gh-auth-ghk-fixture.mjs";
+
+function setup(t) {
+  const ctx = fixtureSetup(t);
+  const bun = path.join(ctx.root, "bin/bun");
+  fs.unlinkSync(bun);
+  fs.symlinkSync(realBun, bun);
+  return ctx;
+}
+
+async function runGhk(ctx, args, { extraEnv = {} } = {}) {
+  const child = spawn(
+    "/bin/bash",
+    [path.join(repo, "home/dot_local/bin/executable_ghk"), ...args],
+    {
+      env: { ...ctx.env, ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let out = "";
+  child.stdout.on("data", (chunk) => (out += chunk));
+  child.stderr.on("data", (chunk) => (out += chunk));
+  return {
+    status: await new Promise((resolve) => child.on("close", resolve)),
+    out,
+  };
+}
 describe(
   "ghk status",
   { concurrency: process.platform === "darwin" ? 1 : true },
@@ -78,6 +104,53 @@ describe(
       assert.ok(!r.out.includes("MARKER-SECRET"), "marker value on screen");
       return lines;
     }
+
+    test(
+      "status uses only peek and preserves the shell token state",
+      opts,
+      async (t) => {
+        const ctx = setup(t);
+        ctx.set("info", infoWith({ running: true, locked: false }));
+        const dir =
+          process.platform === "darwin"
+            ? path.join(ctx.env.HOME, ".cache/gh-auth/run")
+            : ctx.lockDir;
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const requests = [];
+        for (const kind of ["org", "pat"]) {
+          const server = net.createServer((s) =>
+            s.on("data", (chunk) => {
+              requests.push(JSON.parse(chunk.toString()));
+              s.end(
+                `${JSON.stringify({ ok: true, expiresAt: "2099-01-01T00:00:00Z" })}\n`,
+              );
+            }),
+          );
+          await new Promise((resolve) =>
+            server.listen(
+              path.join(dir, kind === "org" ? "agent.sock" : "pat.sock"),
+              resolve,
+            ),
+          );
+          ctx.onCleanup(() => server.close());
+        }
+        const lines = await status(ctx);
+        assert.match(lines[1], /^org: open \(token valid until /);
+        const child = spawn(realBun, [path.join(shareSrc, "shell-status.ts")], {
+          env: ctx.env,
+        });
+        let out = "";
+        child.stdout.on("data", (chunk) => (out += chunk));
+        assert.equal(
+          await new Promise((resolve) => child.on("close", resolve)),
+          0,
+        );
+        assert.equal(out, "ghtkn=unlocked org=token pat=token\n");
+        assert.equal(requests.length, 4);
+        for (const request of requests)
+          assert.deepEqual(request, { op: "peek", kind: request.kind });
+      },
+    );
 
     test(
       "both open, no marker: status labels the time zone",

@@ -38,11 +38,12 @@ export function handleRequest(line: string, now: Date = new Date()): unknown {
   } catch {
     return { error: "bad_json" };
   }
-  if (req.op === "get") {
+  if (req.op === "get" || req.op === "peek") {
     if (req.kind !== kind) return { error: "bad_kind" };
     const token = held;
     if (!token || Date.parse(token.expiresAt) <= now.getTime())
       return { closed: true };
+    if (req.op === "peek") return { ok: true, expiresAt: token.expiresAt };
     return { ok: true, token: token.token, expiresAt: token.expiresAt };
   }
   if (req.op === "load") {

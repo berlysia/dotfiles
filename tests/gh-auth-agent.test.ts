@@ -50,8 +50,15 @@ async function startAgent(
   ctx: Ctx,
   t: { after: (fn: () => void) => void },
   kind = "org",
+  fastReadTimeout = false,
 ): Promise<ChildProcess> {
-  const child = spawn(bunPath, agentArgs, {
+  const args = fastReadTimeout
+    ? [
+        "-e",
+        `${agentArgs[1]}; const original = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...args) => { if (ms !== 1000) throw new Error('unexpected read timeout'); return original(fn, 20, ...args); };`,
+      ]
+    : agentArgs;
+  const child = spawn(bunPath, args, {
     env: { ...agentEnv(ctx), GH_AUTH_AGENT_KIND: kind },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -116,6 +123,30 @@ async function ask(sock: string, request: unknown): Promise<unknown> {
 
 const load = (sock: string, token: object, kind = "org") =>
   ask(sock, { op: "load", kind, ...token });
+
+test("peek reports expiry without returning the held token", async (t) => {
+  const ctx = setup(t);
+  await startAgent(ctx, t);
+  assert.deepEqual(await ask(ctx.sock, { op: "peek", kind: "org" }), {
+    closed: true,
+  });
+  assert.deepEqual(await load(ctx.sock, ORG), { ok: true });
+  const reply = await raw(ctx.sock, '{"op":"peek","kind":"org"}\n');
+  assert.deepEqual(JSON.parse(reply.data), { ok: true, expiresAt: FUTURE });
+  assert.equal(reply.data.includes(ORG.token), false);
+  assert.deepEqual(await ask(ctx.sock, { op: "peek", kind: "pat" }), {
+    error: "bad_kind",
+  });
+});
+
+test("peek treats an expired token as closed", async (t) => {
+  const ctx = setup(t);
+  await startAgent(ctx, t);
+  await load(ctx.sock, { ...ORG, expiresAt: "2000-01-01T00:00:00.000Z" });
+  assert.deepEqual(await ask(ctx.sock, { op: "peek", kind: "org" }), {
+    closed: true,
+  });
+});
 
 test("get on an empty agent answers closed only for its kind", async (t) => {
   const ctx = setup(t);
@@ -271,9 +302,9 @@ test("a request over 16 KiB is refused and the agent keeps serving", async (t) =
   assert.equal(JSON.parse(ok.data).ok, true);
 });
 
-test("idle clients (nothing sent, or a line that never ends) are dropped after about a second", async (t) => {
+test("idle clients (nothing sent, or a line that never ends) are dropped at the read deadline", async (t) => {
   const ctx = setup(t);
-  await startAgent(ctx, t);
+  await startAgent(ctx, t, "org", true);
   // Both wait at once so the test costs one timeout, not two.
   const silent = raw(ctx.sock, null, 4_000);
   const partial = raw(ctx.sock, '{"op":"get","kind":"o', 4_000);
@@ -285,7 +316,7 @@ test("idle clients (nothing sent, or a line that never ends) are dropped after a
     assert.ok(r.closedByPeer, "the agent should close the idle connection");
     assert.equal(r.data, "");
     assert.ok(
-      r.elapsedMs >= 800 && r.elapsedMs < 2_500,
+      r.elapsedMs >= 15 && r.elapsedMs < 500,
       `dropped after ${r.elapsedMs} ms`,
     );
   }
