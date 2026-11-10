@@ -17,10 +17,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   APPROVAL_VALUE_RE,
-  consumeApproval,
+  consumeApproval as consumeApprovalOnPlatform,
 } from "../home/dot_local/share/gh-auth/lib/approval.ts";
 import { issueApproval } from "../home/dot_claude/hooks/implementations/gh-approval-mark.ts";
 
+const consumeApproval = (value: string, env: NodeJS.ProcessEnv, now: Date) =>
+  consumeApprovalOnPlatform(value, env, now, "linux");
 const NOW = new Date("2026-11-06T03:04:05.000Z");
 
 function freshRuntime(t: { after(fn: () => void): void }): string {
@@ -80,6 +82,7 @@ test("two concurrent consumes produce exactly one success", (t) => {
                 workerData.value,
                 workerData.env,
                 new Date(workerData.now),
+                "linux",
               ));
             });
           })();
@@ -175,7 +178,7 @@ test("a mode 644 approval file is refused", (t) => {
 test("a value from the real hook is accepted by consumeApproval", (t) => {
   const run = freshRuntime(t);
   const env = { XDG_RUNTIME_DIR: run };
-  const value = issueApproval(env, NOW);
+  const value = issueApproval(env, NOW, "linux");
   assert.notEqual(value, null);
   assert.match(value ?? "", APPROVAL_VALUE_RE);
   assert.deepEqual(consumeApproval(value ?? "", env, NOW), { ok: true });

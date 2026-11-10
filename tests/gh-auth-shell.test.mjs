@@ -1,6 +1,7 @@
 // Sources gh_auth_unlock.sh under a terminal (script), with a fake ghtkn,
 // fake unlock commands that only log, and a real or stand-in org agent.
 import assert from "node:assert/strict";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -37,17 +38,29 @@ afterEach(() => {
 
 function setup({ prompt = true, pat = "token" } = {}) {
   const root = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-shell-")),
+    fs.mkdtempSync(
+      path.join(
+        process.platform === "darwin" ? "/tmp" : os.tmpdir(),
+        "gh-auth-shell-",
+      ),
+    ),
   );
   cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, "home");
   const bin = path.join(root, "bin");
   const run = path.join(root, "run");
+  const runtime =
+    process.platform === "darwin"
+      ? path.join(home, ".cache/gh-auth/run")
+      : path.join(run, "gh-auth");
   fs.mkdirSync(path.join(home, ".local/share"), { recursive: true });
   fs.symlinkSync(shareSrc, path.join(home, ".local/share/gh-auth"));
   fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "uname"), "#!/bin/sh\necho Linux\n", {
+    mode: 0o755,
+  });
   fs.mkdirSync(run, { mode: 0o700 });
-  fs.writeFileSync(path.join(bin, "ghtkn"), FAKE_GHTKN, { mode: 0o755 });
+  writeFakeBin(path.join(bin, "ghtkn"), FAKE_GHTKN);
   fs.writeFileSync(path.join(bin, "ghk"), FAKE_GHK, { mode: 0o755 });
   const config = JSON.parse(
     fs.readFileSync(
@@ -70,7 +83,7 @@ function setup({ prompt = true, pat = "token" } = {}) {
     XDG_RUNTIME_DIR: run,
     FAKE_LOG: log,
   };
-  const socketPath = path.join(run, "gh-auth/agent.sock");
+  const socketPath = path.join(runtime, "agent.sock");
   fs.mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
   if (pat !== "stopped") {
     const sockets = new Set();
@@ -93,7 +106,7 @@ function setup({ prompt = true, pat = "token" } = {}) {
           );
         });
       })
-      .listen(path.join(run, "gh-auth/pat.sock"));
+      .listen(path.join(runtime, "pat.sock"));
     cleanups.push(() => {
       for (const socket of sockets) socket.destroy();
       server.close();
@@ -149,17 +162,33 @@ function startSilentAgent(ctx) {
   return new Promise((r) => server.on("listening", r));
 }
 
+function terminal(command) {
+  return process.platform === "darwin"
+    ? [
+        "perl",
+        [
+          "-e",
+          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
+          "--",
+          "/usr/bin/script",
+          "-q",
+          "/dev/null",
+          "bash",
+          "-c",
+          command,
+        ],
+      ]
+    : ["script", ["-qec", command, "/dev/null"]];
+}
+
 function source(ctx, { ghtkn = "unlocked", extraEnv = {} } = {}) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = spawn(
-      "script",
-      ["-qec", `. "${script}" 2>"${ctx.stderr}"`, "/dev/null"],
-      {
-        env: { ...ctx.env, FAKE_GHTKN: ghtkn, ...extraEnv },
-        stdio: ["pipe", "pipe", "pipe"],
-      },
-    );
+    const child = spawn(...terminal(`. "${script}" 2>"${ctx.stderr}"`), {
+      env: { ...ctx.env, FAKE_GHTKN: ghtkn, ...extraEnv },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.stdin.end();
     let out = "";
     child.stdout.on("data", (c) => (out += c));
     child.stderr.on("data", (c) => (out += c));
@@ -331,4 +360,21 @@ test("all three timeouts run in parallel", opts, async () => {
   const result = await source(ctx, { extraEnv: { FAKE_GHTKN_STALL: "1" } });
   assert.match(result.stderr, /org=no-answer pat=no-answer/);
   assert.ok(result.ms < 950, `two 500 ms probes took ${result.ms} ms`);
+});
+
+test("Darwin stopped agents give an OS-specific hint", opts, async () => {
+  const ctx = setup({ pat: "stopped" });
+  fs.writeFileSync(
+    path.join(path.dirname(ctx.env.FAKE_LOG), "bin/uname"),
+    "#!/bin/sh\necho Darwin\n",
+    { mode: 0o755 },
+  );
+  const result = await source(ctx, { ghtkn: "stopped" });
+  assert.equal(result.status, 0);
+  assert.match(
+    result.stderr,
+    /mine=stopped \(agent service control is not available on this OS yet\)/,
+  );
+  assert.doesNotMatch(result.stderr, /systemctl/);
+  assert.deepEqual(ctx.calls(), []);
 });

@@ -12,6 +12,10 @@ import path from "node:path";
 
 const repo = path.join(import.meta.dirname, "..");
 const agentTs = path.join(repo, "home/dot_local/share/gh-auth/agent.ts");
+const agentArgs = [
+  "-e",
+  `import { startAgent } from ${JSON.stringify(agentTs)}; startAgent("linux");`,
+];
 const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
@@ -36,6 +40,7 @@ function setup(t: { after: (fn: () => void) => void }): Ctx {
 function agentEnv(ctx: Ctx): Record<string, string> {
   return {
     PATH: `${path.dirname(bunPath)}:/usr/bin:/bin`,
+    HOME: ctx.run,
     XDG_RUNTIME_DIR: ctx.run,
     GH_AUTH_AGENT_KIND: "org",
   };
@@ -46,7 +51,7 @@ async function startAgent(
   t: { after: (fn: () => void) => void },
   kind = "org",
 ): Promise<ChildProcess> {
-  const child = spawn(bunPath, ["run", agentTs], {
+  const child = spawn(bunPath, agentArgs, {
     env: { ...agentEnv(ctx), GH_AUTH_AGENT_KIND: kind },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -171,7 +176,7 @@ test("a token past its expiry is answered as closed", async (t) => {
 for (const kind of [undefined, "default"]) {
   test(`startup rejects kind=${kind} before creating a socket`, (t) => {
     const ctx = setup(t);
-    const r = spawnSync(bunPath, ["run", agentTs], {
+    const r = spawnSync(bunPath, agentArgs, {
       env: { ...agentEnv(ctx), GH_AUTH_AGENT_KIND: kind },
       encoding: "utf8",
       timeout: 5_000,
@@ -329,7 +334,7 @@ test("a symlink at the socket path stops the agent without listening", (t) => {
   fs.mkdirSync(ctx.dir, { mode: 0o700 });
   const target = path.join(ctx.run, "elsewhere.sock");
   fs.symlinkSync(target, ctx.sock);
-  const r = spawnSync(bunPath, ["run", agentTs], {
+  const r = spawnSync(bunPath, agentArgs, {
     env: agentEnv(ctx),
     encoding: "utf8",
     timeout: 5_000,
@@ -345,7 +350,7 @@ test("a regular file at the socket path stops the agent too", (t) => {
   const ctx = setup(t);
   fs.mkdirSync(ctx.dir, { mode: 0o700 });
   fs.writeFileSync(ctx.sock, "precious");
-  const r = spawnSync(bunPath, ["run", agentTs], {
+  const r = spawnSync(bunPath, agentArgs, {
     env: agentEnv(ctx),
     encoding: "utf8",
     timeout: 5_000,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -19,7 +20,6 @@ import {
 } from "../scripts/select-related-tests.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
-const RUNNER = join(REPO, "scripts", "run-unit-tests.mjs");
 const PRELOAD = "home/dot_claude/hooks/tests/preload-test-env.mjs";
 const OS_TABLE = {
   "tests/linux-only.test.mjs": { os: ["linux"], reason: "uses /proc" },
@@ -126,7 +126,7 @@ describe("selectRelatedTests", () => {
     assert.equal(result.excluded[0].reason, "uses /proc");
   });
 
-  test("the real OS table excludes the gh-auth tests on darwin", () => {
+  test("the real OS table runs the gh-auth tests on darwin", () => {
     const file = "tests/gh-auth-shell.test.mjs";
     const result = selectRelatedTests({
       nameStatusZ: staged(file),
@@ -135,7 +135,8 @@ describe("selectRelatedTests", () => {
       platform: "darwin",
       osOnly: OS_ONLY,
     });
-    assert.equal(result.kind, "os-excluded");
+    assert.equal(result.kind, "run");
+    assert.deepEqual(result.files, [file]);
   });
 
   test("runs exactly at the limit and gives up one above it", () => {
@@ -249,12 +250,20 @@ describe("selectRelatedTests", () => {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "run-unit-tests-")));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-function makeFixture(name, files) {
+function makeFixture(name, files, osOnly = OS_ONLY) {
   const dir = join(scratch, name);
   mkdirSync(join(dir, "tests"), { recursive: true });
   symlinkSync(join(REPO, "home"), join(dir, "home"));
+  mkdirSync(join(dir, "scripts"));
+  for (const file of ["run-unit-tests.mjs", "select-related-tests.mjs"]) {
+    copyFileSync(join(REPO, "scripts", file), join(dir, "scripts", file));
+  }
+  writeFileSync(
+    join(dir, "scripts/os-only-tests.mjs"),
+    `export const OS_ONLY = ${JSON.stringify(osOnly)};\n`,
+  );
   // The runner refuses to start when its OS table names a missing file.
-  for (const file of Object.keys(OS_ONLY)) writeFileSync(join(dir, file), "");
+  for (const file of Object.keys(osOnly)) writeFileSync(join(dir, file), "");
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -265,19 +274,23 @@ function makeFixture(name, files) {
 function runRunner(dir, args, extraEnv = {}) {
   const home = join(dir, "home-isolated");
   mkdirSync(home, { recursive: true });
-  const result = spawnSync(process.execPath, [RUNNER, ...args], {
-    cwd: dir,
-    encoding: "utf8",
-    timeout: 20_000,
-    env: {
-      PATH: "/usr/bin:/bin",
-      HOME: home,
-      XDG_CONFIG_HOME: join(home, ".config"),
-      XDG_DATA_HOME: join(home, ".local", "share"),
-      TMPDIR: "/tmp",
-      ...extraEnv,
+  const result = spawnSync(
+    process.execPath,
+    [join(dir, "scripts/run-unit-tests.mjs"), ...args],
+    {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: {
+        PATH: "/usr/bin:/bin",
+        HOME: home,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        XDG_DATA_HOME: join(home, ".local", "share"),
+        TMPDIR: "/tmp",
+        ...extraEnv,
+      },
     },
-  });
+  );
   return { status: result.status, out: result.stdout, err: result.stderr };
 }
 
@@ -365,24 +378,24 @@ describe("run-unit-tests --related-staged", () => {
   });
 
   test("when every related test is OS-excluded it names them and starts no node", () => {
-    const dir = makeFixture("os", {});
+    const dir = makeFixture("os", {}, OS_TABLE);
     const r = runRunner(
       dir,
       [
-        stagedFile(dir, "tests/gh-auth-shell.test.mjs"),
-        "tests/gh-auth-shell.test.mjs",
+        stagedFile(dir, "tests/linux-only.test.mjs"),
+        "tests/linux-only.test.mjs",
       ],
       { RUN_UNIT_TESTS_PLATFORM: "darwin" },
     );
     assert.equal(r.status, 0);
-    assert.match(r.err, /skipping tests\/gh-auth-shell\.test\.mjs on darwin/);
+    assert.match(r.err, /skipping tests\/linux-only\.test\.mjs on darwin/);
     assert.match(r.err, /NOT RUN/);
     assert.doesNotMatch(r.out, /TAP|# tests|ok 1/);
   });
 
   test("without the related option an all-excluded list starts no node", () => {
-    const dir = makeFixture("os-plain", {});
-    const r = runRunner(dir, ["tests/gh-auth-shell.test.mjs"], {
+    const dir = makeFixture("os-plain", {}, OS_TABLE);
+    const r = runRunner(dir, ["tests/linux-only.test.mjs"], {
       RUN_UNIT_TESTS_PLATFORM: "darwin",
     });
     assert.equal(r.status, 0);

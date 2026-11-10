@@ -1,5 +1,6 @@
 import net from "node:net";
 import path from "node:path";
+import { runtimeDir } from "./platform.ts";
 
 // Each agent's wire format: one request
 // and one reply per connection, each a single line of JSON.
@@ -19,10 +20,12 @@ export type AgentReply =
 export function agentSocketPath(
   kind: TokenKind,
   env: NodeJS.ProcessEnv = process.env,
+  platform?: NodeJS.Platform,
 ): string {
-  const run = env.XDG_RUNTIME_DIR;
-  if (!run) throw new Error("XDG_RUNTIME_DIR is not set");
-  return path.join(run, "gh-auth", kind === "org" ? "agent.sock" : "pat.sock");
+  return path.join(
+    runtimeDir(env, platform),
+    kind === "org" ? "agent.sock" : "pat.sock",
+  );
 }
 
 // Sends one line and resolves with the reply line, null on no answer within

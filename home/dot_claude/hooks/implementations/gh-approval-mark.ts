@@ -23,6 +23,21 @@ export const APPROVAL_VALUE_RE = /^[0-9a-f]{64}$/;
 
 const ASSIGN_RE = /GH_APPROVED=("[^"]*"|'[^']*'|[^\s;&|()<>`'"]*)/g;
 const GH_WORD_RE = /(^|[\s;&|()`'"=/])gh(?=$|[\s;&|()`'"])/;
+const HOST_PLATFORM = process.platform;
+
+// Kept independent of gh-auth: this hook is deployed to a different tree.
+function runtimeDir(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string | null {
+  if (platform === "linux")
+    return env.XDG_RUNTIME_DIR
+      ? path.join(env.XDG_RUNTIME_DIR, "gh-auth")
+      : null;
+  if (platform === "darwin")
+    return env.HOME ? path.join(env.HOME, ".cache", "gh-auth", "run") : null;
+  return null;
+}
 
 export function needsApproval(command: string): boolean {
   return /GH_APPROVED=/.test(command) && GH_WORD_RE.test(command);
@@ -37,14 +52,23 @@ export function rewriteCommand(command: string, value: string): string {
 export function issueApproval(
   env: NodeJS.ProcessEnv = process.env,
   now: Date = new Date(),
+  platform: NodeJS.Platform = HOST_PLATFORM,
 ): string | null {
-  const run = env.XDG_RUNTIME_DIR;
+  const run = runtimeDir(env, platform);
   if (!run) return null;
-  const dir = path.join(run, "gh-auth", "approvals");
+  const dir = path.join(run, "approvals");
   try {
+    mkdirSync(run, { recursive: true, mode: 0o700 });
+    const runtime = lstatSync(run);
+    const uid = process.getuid?.();
+    if (
+      !runtime.isDirectory() ||
+      (runtime.mode & 0o777) !== 0o700 ||
+      (uid !== undefined && runtime.uid !== uid)
+    )
+      return null;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const st = lstatSync(dir);
-    const uid = process.getuid?.();
     if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) return null;
     chmodSync(dir, 0o700);
     const value = randomBytes(32).toString("hex");
@@ -74,6 +98,7 @@ export function decide(
   input: unknown,
   env: NodeJS.ProcessEnv = process.env,
   now: Date = new Date(),
+  platform: NodeJS.Platform = HOST_PLATFORM,
 ): HookOutput | null {
   if (typeof input !== "object" || input === null) return null;
   const record = input as Record<string, unknown>;
@@ -82,14 +107,20 @@ export function decide(
   if (typeof toolInput !== "object" || toolInput === null) return null;
   const command = (toolInput as Record<string, unknown>).command;
   if (typeof command !== "string" || !needsApproval(command)) return null;
-  const value = issueApproval(env, now);
+  const value = issueApproval(env, now, platform);
+  const location =
+    platform === "linux"
+      ? "XDG_RUNTIME_DIR/gh-auth"
+      : platform === "darwin"
+        ? "HOME/.cache/gh-auth/run"
+        : `unsupported OS: ${platform}`;
   const out: HookOutput = {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "ask",
       permissionDecisionReason: value
         ? REASON
-        : `${REASON}; no value could be issued (XDG_RUNTIME_DIR), so the wrapper will refuse it`,
+        : `${REASON}; no value could be issued (${location}), so the wrapper will refuse it`,
     },
   };
   if (value) {

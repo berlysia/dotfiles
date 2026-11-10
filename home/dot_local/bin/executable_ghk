@@ -80,17 +80,30 @@ share="${HOME:?HOME is not set}/.local/share/gh-auth"
 # 3. Core dumps off for this process and every child (secrets are in memory).
 ulimit -c 0 || { echo "ghk: could not disable core dumps" >&2; exit 8; }
 
-lock_dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/gh-auth"
-mkdir -p "$lock_dir" && chmod 700 "$lock_dir"
+gh_auth_os=$(uname -s)
+case "$gh_auth_os" in
+Linux) lock_dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/gh-auth" ;;
+Darwin) lock_dir="$HOME/.cache/gh-auth/run" ;;
+*) echo "ghk: unsupported OS: $gh_auth_os" >&2; exit 4 ;;
+esac
+mkdir -p "$lock_dir" && chmod 700 "$lock_dir" || exit 4
+flock_helper="$share/lib/flock.pl"
+
+agent_service() {
+    case "$gh_auth_os" in
+    Linux) "$@" ;;
+    *) echo "ghk: agent service control is not available on this OS yet ($gh_auth_os)" >&2; return 4 ;;
+    esac
+}
 BUSY=209 # flock's exit code when a lock cannot be taken in time
 
 unlock_mine() {
-    flock "$lock_dir/ghtkn-unlock.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
+    perl "$flock_helper" "$lock_dir/ghtkn-unlock.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
     local rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
     # The App token check and the device flow, once at a time across terminals.
     (
-        flock -n 9 || { echo "ghk unlock mine: another ghk is checking the App token; try again" >&2; exit 9; }
+        perl "$flock_helper" -n 9 || { echo "ghk unlock mine: another ghk is checking the App token; try again" >&2; exit 9; }
         # exec, not get, so the token never reaches stdout; ghtkn tells the
         # causes apart only in its message (research §5.11).
         if err=$(ghtkn exec -e GH_TOKEN -- true 2>&1 >/dev/null); then
@@ -119,7 +132,7 @@ unlock_mine() {
 }
 
 unlock_org() {
-    flock "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/unlock-org.ts"
+    perl "$flock_helper" "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/unlock-org.ts"
 }
 
 ghtkn_running() {
@@ -146,11 +159,12 @@ lock_ghtkn() {
 }
 
 lock_pat() {
-    if ! systemctl --user is-active --quiet gh-pat-agent.service 9>&-; then
+    agent_service true || return $?
+    if ! agent_service systemctl --user is-active --quiet gh-pat-agent.service 9>&-; then
         echo "ghk lock mine: pat already closed"
         return 0
     fi
-    systemctl --user restart gh-pat-agent.service 9>&-
+    agent_service systemctl --user restart gh-pat-agent.service 9>&-
     local rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "ghk lock mine: pat could not close the agent: exit $rc" >&2
@@ -162,7 +176,7 @@ lock_pat() {
 
 lock_mine() (
     local rc mine_rc pat_rc
-    flock -w "${GH_AUTH_LOCK_WAIT_SECONDS:-5}" -E "$BUSY" 9
+    perl "$flock_helper" -w "${GH_AUTH_LOCK_WAIT_SECONDS:-5}" -E "$BUSY" 9
     rc=$?
     [ "$rc" -eq "$BUSY" ] && { echo "ghk lock mine: an unlock is in progress" >&2; return 9; }
     [ "$rc" -eq 0 ] || return "$rc"
@@ -175,11 +189,12 @@ lock_mine() (
 ) 9>"$lock_dir/ghtkn-unlock.lock"
 
 lock_org() {
-    if ! systemctl --user is-active --quiet gh-org-agent.service; then
+    agent_service true || return $?
+    if ! agent_service systemctl --user is-active --quiet gh-org-agent.service; then
         echo "ghk lock org: already closed"
         return 0
     fi
-    flock -w 5 -E "$BUSY" "$lock_dir/org.lock" systemctl --user restart gh-org-agent.service
+    agent_service perl "$flock_helper" -w 5 -E "$BUSY" "$lock_dir/org.lock" systemctl --user restart gh-org-agent.service
     local rc=$?
     [ "$rc" -eq "$BUSY" ] && { echo "ghk lock org: an unlock is in progress" >&2; return 9; }
     return "$rc"
@@ -230,6 +245,6 @@ status)
     exit 0
     ;;
 login-org)
-    exec flock "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/login-org.ts"
+    exec perl "$flock_helper" "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/login-org.ts"
     ;;
 esac

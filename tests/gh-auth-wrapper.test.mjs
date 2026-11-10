@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { issueApproval } from "../home/dot_claude/hooks/implementations/gh-approval-mark.ts";
+import { runtimeDir } from "../home/dot_local/share/gh-auth/lib/platform.ts";
+import { approvalsDir } from "../home/dot_local/share/gh-auth/lib/approval.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const SOURCE_DIR = join(ROOT, "home/dot_local/share/gh-auth");
@@ -26,9 +28,27 @@ const TOKEN_PAT = "ghp_test_only_pat_token";
 const TOKEN_GHTKN = "ghu_test_only_app_token";
 const TOKEN_EXPLICIT = "ghp_test_only_explicit_token";
 const FUTURE = "2099-01-01T00:00:00.000Z";
-const HAS_SCRIPT =
-  process.platform === "linux" &&
-  ["/usr/bin/script", "/bin/script"].some((p) => existsSync(p));
+function terminal(command) {
+  return process.platform === "darwin"
+    ? [
+        "perl",
+        [
+          "-e",
+          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
+          "--",
+          "/usr/bin/script",
+          "-q",
+          "/dev/null",
+          "bash",
+          "-c",
+          command,
+        ],
+      ]
+    : ["script", ["-qec", command, "/dev/null"]];
+}
+const HAS_SCRIPT = ["/usr/bin/script", "/bin/script"].some((p) =>
+  existsSync(p),
+);
 const AI_ENV = [
   "CLAUDECODE",
   "CLAUDE_CODE_ENTRYPOINT",
@@ -64,7 +84,14 @@ function cleanEnvironment() {
 }
 
 async function setup() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "gh-auth-wrapper-")));
+  const root = realpathSync(
+    mkdtempSync(
+      join(
+        process.platform === "darwin" ? "/tmp" : tmpdir(),
+        "gh-auth-wrapper-",
+      ),
+    ),
+  );
   const share = join(root, "share/gh-auth");
   const wrapperDir = join(share, "bin");
   const fakeBin = join(root, "fake-bin");
@@ -74,12 +101,13 @@ async function setup() {
   const logs = join(root, "logs");
   const route = join(share, "route.ts");
   const wrapper = join(wrapperDir, "executable_gh");
-  const socketDir = join(runDir, "gh-auth");
+  const socketDir = runtimeDir({ HOME: root, XDG_RUNTIME_DIR: runDir });
   mkdirSync(wrapperDir, { recursive: true });
   mkdirSync(fakeBin, { recursive: true });
   mkdirSync(join(configHome, "gh-auth"), { recursive: true });
   mkdirSync(socketDir, { recursive: true, mode: 0o700 });
   mkdirSync(join(stateHome, "gh-auth"), { recursive: true });
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
   chmodSync(runDir, 0o700);
   chmodSync(socketDir, 0o700);
   symlinkSync(join(SOURCE_DIR, "lib"), join(share, "lib"), "dir");
@@ -268,8 +296,7 @@ async function invoke(args, options = {}) {
       .map(shellQuote)
       .join(" ");
     return await runChild(
-      "script",
-      ["-qec", `exec ${command}`, "/dev/null"],
+      ...terminal(`exec ${command}`),
       env,
       options.cwd ?? ctx.root,
       options.answer,
@@ -584,7 +611,7 @@ describe("gh-auth wrapper process", () => {
     assertGhRan(otherRead, "ghtkn");
     assert.deepEqual(otherRead.ghtknCalls, ["get"]);
 
-    const orgValue = issueApproval({ XDG_RUNTIME_DIR: ctx.runDir }, new Date());
+    const orgValue = issueApproval(ctx.env, new Date());
     assert.ok(orgValue);
     const approvedUsedOrgWrite = await invoke(["pr", "create"], {
       cwd: ctx.usedOrgRepo,
@@ -595,10 +622,7 @@ describe("gh-auth wrapper process", () => {
       { op: "get", kind: "org" },
     ]);
 
-    const otherValue = issueApproval(
-      { XDG_RUNTIME_DIR: ctx.runDir },
-      new Date(),
-    );
+    const otherValue = issueApproval(ctx.env, new Date());
     assert.ok(otherValue);
     const otherApproved = await invoke(
       ["pr", "view", "https://github.com/w3c/y/pull/1"],
@@ -606,15 +630,9 @@ describe("gh-auth wrapper process", () => {
     );
     assertGhRan(otherApproved, "org");
     assert.deepEqual(otherApproved.agentRequests, [{ op: "get", kind: "org" }]);
-    assert.equal(
-      existsSync(join(ctx.runDir, "gh-auth/approvals", otherValue)),
-      false,
-    );
+    assert.equal(existsSync(join(approvalsDir(ctx.env), otherValue)), false);
 
-    const undeterminedValue = issueApproval(
-      { XDG_RUNTIME_DIR: ctx.runDir },
-      new Date(),
-    );
+    const undeterminedValue = issueApproval(ctx.env, new Date());
     assert.ok(undeterminedValue);
     const undeterminedWrite = await invoke(
       ["api", "graphql", "-F", "query=@mutation.graphql"],
@@ -632,10 +650,7 @@ describe("gh-auth wrapper process", () => {
     assert.equal(explicit.agentRequests.length, 0);
     assert.equal(explicit.ghtknCalls.length, 0);
 
-    const approvedExplicitValue = issueApproval(
-      { XDG_RUNTIME_DIR: ctx.runDir },
-      new Date(),
-    );
+    const approvedExplicitValue = issueApproval(ctx.env, new Date());
     assert.ok(approvedExplicitValue);
     const approvedExplicit = await invoke(["api", "user"], {
       env: {
@@ -809,7 +824,7 @@ describe("gh-auth wrapper process", () => {
 
   it("human used org and self paths that need no y/N work through a terminal", async (t) => {
     if (!HAS_SCRIPT) {
-      t.skip("requires Linux script -c to provide /dev/tty");
+      t.skip("needs script to provide /dev/tty");
       return;
     }
     const usedOrg = await invoke(["pr", "create"], {
@@ -859,7 +874,7 @@ describe("gh-auth wrapper process", () => {
   it(
     "asks for y/N before using OAuth for a human other-owner call",
     {
-      skip: !HAS_SCRIPT && "requires Linux script -c to provide /dev/tty",
+      skip: !HAS_SCRIPT && "needs script to provide /dev/tty",
     },
     async () => {
       const result = await invoke(

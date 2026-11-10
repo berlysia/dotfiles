@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -12,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { approvalsDir } from "../../../../dot_local/share/gh-auth/lib/approval.ts";
 import {
   APPROVAL_VALUE_RE,
   decide,
@@ -28,7 +30,9 @@ const HOOK = join(
 const HOOKS_DIR = join(import.meta.dirname, "..", "..");
 
 function runtime(t: { after(fn: () => void): void }): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "gh-approval-hook-")));
+  const base = join(import.meta.dirname, "../../../../../tests/.gh-auth-tmp");
+  mkdirSync(base, { recursive: true });
+  const dir = realpathSync(mkdtempSync(join(base, "gh-approval-hook-")));
   chmodSync(dir, 0o700);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
@@ -53,6 +57,7 @@ describe("gh-approval-mark", () => {
       hookInput("GH_APPROVED=1 gh pr merge 1"),
       { XDG_RUNTIME_DIR: run },
       NOW,
+      "linux",
     );
     const rewritten = outputCommand(output);
     const match = /GH_APPROVED=([0-9a-f]{64})/.exec(rewritten);
@@ -74,7 +79,12 @@ describe("gh-approval-mark", () => {
       "bash -c 'GH_APPROVED=1 gh pr merge 1'",
       "export GH_APPROVED=1; gh pr merge 1",
     ]) {
-      const output = decide(hookInput(command), { XDG_RUNTIME_DIR: run }, NOW);
+      const output = decide(
+        hookInput(command),
+        { XDG_RUNTIME_DIR: run },
+        NOW,
+        "linux",
+      );
       assert.match(outputCommand(output), /GH_APPROVED=[0-9a-f]{64}/, command);
     }
     assert.equal(readdirSync(join(run, "gh-auth", "approvals")).length, 3);
@@ -86,6 +96,7 @@ describe("gh-approval-mark", () => {
       hookInput("GH_APPROVED=1 gh pr merge 1 && GH_APPROVED=2 gh pr merge 2"),
       { XDG_RUNTIME_DIR: run },
       NOW,
+      "linux",
     );
     const rewritten = outputCommand(output);
     const values = [...rewritten.matchAll(/GH_APPROVED=([0-9a-f]{64})/g)].map(
@@ -106,7 +117,12 @@ describe("gh-approval-mark", () => {
 
   it("asks without updatedInput and creates no file when XDG_RUNTIME_DIR is absent", (t) => {
     const scratch = runtime(t);
-    const output = decide(hookInput("GH_APPROVED=1 gh pr merge 1"), {}, NOW);
+    const output = decide(
+      hookInput("GH_APPROVED=1 gh pr merge 1"),
+      {},
+      NOW,
+      "linux",
+    );
     assert.ok(output);
     assert.equal(output.hookSpecificOutput.permissionDecision, "ask");
     assert.equal(output.hookSpecificOutput.updatedInput, undefined);
@@ -123,7 +139,13 @@ describe("gh-approval-mark", () => {
     try {
       const child = spawnSync("bun", [HOOK], {
         cwd: HOOKS_DIR,
-        env: { ...process.env, XDG_RUNTIME_DIR: run },
+        env: {
+          ...process.env,
+          HOME: run,
+          XDG_CONFIG_HOME: run,
+          XDG_DATA_HOME: run,
+          XDG_RUNTIME_DIR: run,
+        },
         input: JSON.stringify(hookInput("GH_APPROVED=1 gh pr merge 1")),
         encoding: "utf8",
         timeout: 1_000,
@@ -144,12 +166,75 @@ describe("gh-approval-mark", () => {
         parsed.hookSpecificOutput.updatedInput?.command ?? "",
         /GH_APPROVED=[0-9a-f]{64}/,
       );
-      const approvals = join(run, "gh-auth", "approvals");
+      const approvals = approvalsDir({ HOME: run, XDG_RUNTIME_DIR: run });
       const [value] = readdirSync(approvals);
       assert.ok(value);
       assert.match(value, APPROVAL_VALUE_RE);
     } finally {
       rmSync(run, { recursive: true, force: true });
     }
+  });
+
+  for (const platform of ["darwin", "linux"] as const) {
+    it(`${platform}: independently issued values use gh-auth's approval path`, (t) => {
+      const home = runtime(t);
+      const env = { HOME: home, XDG_RUNTIME_DIR: home };
+      const output = decide(
+        hookInput("GH_APPROVED=1 gh pr merge 1"),
+        env,
+        NOW,
+        platform,
+      );
+      const value = /GH_APPROVED=([0-9a-f]{64})/.exec(
+        outputCommand(output),
+      )?.[1];
+      assert.ok(value);
+      assert.equal(
+        readFileSync(join(approvalsDir(env, platform), value), "utf8"),
+        `${NOW.toISOString()}\n`,
+      );
+    });
+
+    it(`${platform}: an existing runtime directory with mode 755 issues no value`, (t) => {
+      const home = runtime(t);
+      const env = { HOME: home, XDG_RUNTIME_DIR: home };
+      const dir = join(approvalsDir(env, platform), "..");
+      mkdirSync(dir, { recursive: true, mode: 0o755 });
+      chmodSync(dir, 0o755);
+      const output = decide(
+        hookInput("GH_APPROVED=1 gh pr merge 1"),
+        env,
+        NOW,
+        platform,
+      );
+      assert.equal(output?.hookSpecificOutput.updatedInput, undefined);
+      assert.deepEqual(readdirSync(dir), []);
+    });
+  }
+
+  it("darwin: missing HOME issues no value and explains the runtime path", () => {
+    const output = decide(
+      hookInput("GH_APPROVED=1 gh pr merge 1"),
+      {},
+      NOW,
+      "darwin",
+    );
+    assert.equal(output?.hookSpecificOutput.updatedInput, undefined);
+    assert.match(
+      output?.hookSpecificOutput.permissionDecisionReason ?? "",
+      /HOME.*\.cache\/gh-auth\/run/,
+    );
+  });
+
+  it("an unsupported OS issues no value", (t) => {
+    const home = runtime(t);
+    const output = decide(
+      hookInput("GH_APPROVED=1 gh pr merge 1"),
+      { HOME: home },
+      NOW,
+      "win32",
+    );
+    assert.equal(output?.hookSpecificOutput.updatedInput, undefined);
+    assert.deepEqual(readdirSync(home), []);
   });
 });

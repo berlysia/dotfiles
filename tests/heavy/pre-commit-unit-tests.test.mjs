@@ -191,6 +191,10 @@ test("an OS-excluded selection runs no test", () => {
     "tests/p.test.mjs",
     "tests/gh-auth-shell.test.mjs",
   ]);
+  writeFileSync(
+    join(repo.dir, "scripts/os-only-tests.mjs"),
+    `export const OS_ONLY = { "tests/gh-auth-shell.test.mjs": { os: ["linux"], reason: "fixture" } };\n`,
+  );
   edit(repo, "tests/gh-auth-shell.test.mjs", "// changed\n");
   const r = runHook(repo, { RUN_UNIT_TESTS_PLATFORM: "darwin" });
   assert.equal(r.status, 0, r.out);

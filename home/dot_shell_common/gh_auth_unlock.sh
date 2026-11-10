@@ -2,7 +2,7 @@
 # Report the gh credential agents' status when a human shell starts.
 # Runs only when ~/.config/gh-auth/config.json has "promptOnShellStart": true
 # (absent on agent-vm and on hosts without gh-auth, where this does nothing).
-# Read from human.sh; defines no functions.
+# Read from human.sh; helper functions stay inside its subshell.
 # shellcheck disable=SC2154 # SHELL_COMMON is set by init.sh / the rc preamble
 
 _gh_auth_config="$HOME/.config/gh-auth/config.json"
@@ -11,6 +11,13 @@ if [ -r "$_gh_auth_config" ] &&
   [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ] &&
   [ -t 0 ] && command -v bun >/dev/null 2>&1; then
   (
+    _gh_auth_start_hint() {
+      case "$(uname -s)" in
+        Linux) printf 'systemctl --user start %s' "$1" ;;
+        Darwin) printf '%s' 'agent service control is not available on this OS yet' ;;
+        *) printf '%s' 'agent service control is not supported on this OS' ;;
+      esac
+    }
     _status=$(bun --config=/dev/null --no-env-file --no-install run --silent "$HOME/.local/share/gh-auth/shell-status.ts" 2>/dev/null)
     _notice=
     _mine_unlock=
@@ -21,7 +28,7 @@ if [ -r "$_gh_auth_config" ] &&
         _mine_unlock=1
         ;;
       *ghtkn=stopped*)
-        _notice='mine=stopped (systemctl --user start ghtkn-agent.service)'
+        _notice="mine=stopped ($(_gh_auth_start_hint ghtkn-agent.service))"
         _mine_unlock=1
         ;;
     esac
@@ -31,7 +38,7 @@ if [ -r "$_gh_auth_config" ] &&
         _org_unlock=1
         ;;
       *org=stopped*)
-        _notice="${_notice}${_notice:+ }org=stopped (systemctl --user start gh-org-agent.service)"
+        _notice="${_notice}${_notice:+ }org=stopped ($(_gh_auth_start_hint gh-org-agent.service))"
         _org_unlock=1
         ;;
       *org=no-answer*)
@@ -45,7 +52,7 @@ if [ -r "$_gh_auth_config" ] &&
         _mine_unlock=1
         ;;
       *pat=stopped*)
-        _notice="${_notice}${_notice:+ }pat=stopped (systemctl --user start gh-pat-agent.service)"
+        _notice="${_notice}${_notice:+ }pat=stopped ($(_gh_auth_start_hint gh-pat-agent.service))"
         _mine_unlock=1
         ;;
       *pat=no-answer*)
