@@ -412,7 +412,12 @@ describe("session.ts SessionStart state GC", () => {
 describe("enqueueSessionJob", () => {
   const SID = "0f0e0d0c-0000-4000-8000-000000000001";
   function withRepo(
-    fn: (ctx: { repo: string; home: string; root: string }) => void,
+    fn: (ctx: {
+      repo: string;
+      home: string;
+      root: string;
+      transcript: string;
+    }) => void,
   ): void {
     const root = realpathSync(
       mkdtempSync(join(tmpdir(), "agent-learnings-sessionend-")),
@@ -429,22 +434,24 @@ describe("enqueueSessionJob", () => {
         "origin",
         "https://github.com/foo/bar.git",
       ]);
-      fn({ repo, home, root });
+      const transcript = join(root, `${SID}.jsonl`);
+      writeFileSync(transcript, "");
+      fn({ repo, home, root, transcript });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   }
-  const input = (cwd: string) => ({
+  const input = (cwd: string, transcript: string) => ({
     session_id: SID,
-    transcript_path: "/home/x/.claude/projects/p/s.jsonl",
+    transcript_path: transcript,
     cwd,
     reason: "other",
   });
 
   it("does nothing without a store", () =>
-    withRepo(({ repo, home }) => {
+    withRepo(({ repo, home, transcript }) => {
       let spawned = 0;
-      enqueueSessionJob(input(repo), {
+      enqueueSessionJob(input(repo, transcript), {
         home,
         runGit,
         env: {},
@@ -453,11 +460,11 @@ describe("enqueueSessionJob", () => {
       strictEqual(spawned, 0);
     }));
   it("does nothing in a worker session", () =>
-    withRepo(({ repo, home }) => {
+    withRepo(({ repo, home, transcript }) => {
       const store = defaultStoreDir(home);
       initStore(store, runGit);
       let spawned = 0;
-      enqueueSessionJob(input(repo), {
+      enqueueSessionJob(input(repo, transcript), {
         home,
         runGit,
         env: { AGENT_LEARNINGS_WORKER: "1" },
@@ -467,10 +474,10 @@ describe("enqueueSessionJob", () => {
       strictEqual(countJobs(store).queue, 0);
     }));
   it("does nothing outside a git repo", () =>
-    withRepo(({ root, home }) => {
+    withRepo(({ root, home, transcript }) => {
       initStore(defaultStoreDir(home), runGit);
       let spawned = 0;
-      enqueueSessionJob(input(root), {
+      enqueueSessionJob(input(root, transcript), {
         home,
         runGit,
         env: {},
@@ -479,11 +486,11 @@ describe("enqueueSessionJob", () => {
       strictEqual(spawned, 0);
     }));
   it("records the compact reason on the queued job", () =>
-    withRepo(({ repo, home }) => {
+    withRepo(({ repo, home, transcript }) => {
       const store = defaultStoreDir(home);
       initStore(store, runGit);
       enqueueSessionJob(
-        { ...input(repo), reason: "compact" },
+        { ...input(repo, transcript), reason: "compact" },
         { home, runGit, env: {}, spawn: () => {} },
       );
       const job = JSON.parse(
@@ -491,12 +498,27 @@ describe("enqueueSessionJob", () => {
       );
       strictEqual(job.reason, "compact");
     }));
+  it("does not enqueue a session whose transcript was never written", () =>
+    withRepo(({ repo, home, root }) => {
+      const store = defaultStoreDir(home);
+      initStore(store, runGit);
+      let spawned = 0;
+      const status = enqueueSessionJob(input(repo, join(root, "none.jsonl")), {
+        home,
+        runGit,
+        env: {},
+        spawn: () => void spawned++,
+      });
+      strictEqual(status, "no-transcript");
+      strictEqual(spawned, 0);
+      strictEqual(countJobs(store).queue, 0);
+    }));
   it("enqueues and starts the worker once for a repo with an origin", () =>
-    withRepo(({ repo, home }) => {
+    withRepo(({ repo, home, transcript }) => {
       const store = defaultStoreDir(home);
       initStore(store, runGit);
       const spawned: string[] = [];
-      enqueueSessionJob(input(repo), {
+      enqueueSessionJob(input(repo, transcript), {
         home,
         runGit,
         env: {},

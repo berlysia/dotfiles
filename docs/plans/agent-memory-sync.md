@@ -10,6 +10,14 @@ ADR-0080 で、索引・archive・出典・定期の見直しまでを決めた�
 
 「リポジトリ外作業の行き場所はないな」
 
+2026-11-10 に、利用者が次のことを決めた。
+
+- 学びを生む 2 台目のマシンがあり、同期には実際の需要がある
+- 同期は private リポジトリで進める。Notion については、送り先を後から差し替えられることだけを決める
+- 先に注入の質と worker の失敗を調べる（`agent-learnings-injection-quality.md`）。spec-sync の Document Workflow はその後にする
+
+2 台目は未配備で、配備前の基準値は `reads: claude 387 / codex 1767` である。下書きの本体（K1〜K14、受け入れ例 I1〜I40）と impl-notes は写してある。写した先は、本体の checkout の `.tmp/docs/agent-memory-sync-draft/` である。gitignore された場所なので、別のマシンや clone には無い。
+
 ## 次の spec（spec-sync）に残すこと
 
 ADR-0080 の K3 で入れた時刻つきの `updated` を、重ね読みの前後の決着に使う。
