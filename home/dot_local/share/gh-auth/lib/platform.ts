@@ -222,16 +222,20 @@ function procRecord(pid: number): ProcessRecord {
   };
 }
 
+// ps answers in milliseconds; the limit only stops a hung ps from blocking an unlock.
+const PS_TIMEOUT_MS = 2_000;
+
 export function listProcesses(
   platform: NodeJS.Platform = hostPlatform,
   env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = PS_TIMEOUT_MS,
 ): ProcessList {
   try {
     if (platform === "darwin") {
       const result = spawnSync("ps", ["-A", "-o", "pid=,ppid=,lstart=,comm="], {
         encoding: "utf8",
         env: { ...env, LC_ALL: "C" },
-        timeout: 2_000,
+        timeout: timeoutMs,
       });
       if (result.status !== 0) return { ok: false, reason: "ps failed" };
       return { ok: true, records: parsePs(result.stdout) };
@@ -257,6 +261,7 @@ export function processStartTime(
   pid: number,
   platform: NodeJS.Platform = hostPlatform,
   env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = PS_TIMEOUT_MS,
 ): string | null {
   try {
     if (platform === "linux") return procRecord(pid).start;
@@ -267,7 +272,7 @@ export function processStartTime(
       {
         encoding: "utf8",
         env: { ...env, LC_ALL: "C" },
-        timeout: 2_000,
+        timeout: timeoutMs,
       },
     );
     return result.status === 0

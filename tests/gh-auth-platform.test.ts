@@ -44,6 +44,11 @@ test("process listing distinguishes failure and reads a single pid's start time"
   assert.equal(listProcesses("win32").ok, false);
 });
 
+// The fake ps answers in milliseconds, but a fully loaded test run once took
+// over the 2 s production limit to start it (2026-11-10); this test checks
+// the arguments and locale, not the limit.
+const LOADED_MACHINE_MS = 30_000;
+
 test("macOS ps uses the C locale and distinguishes an empty listing from failure", (t) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ps-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -65,23 +70,29 @@ echo '42 10 Tue Nov 10 16:05:27 2026 /usr/bin/ghtkn'
 `,
     { mode: 0o755 },
   );
-  assert.equal(listProcesses("darwin", env).ok, true);
+  assert.equal(listProcesses("darwin", env, LOADED_MACHINE_MS).ok, true);
   assert.equal(
     fs.readFileSync(path.join(root, "args"), "utf8"),
     "-A -o pid=,ppid=,lstart=,comm=\n",
   );
-  assert.equal(processStartTime(42, "darwin", env), "Tue Nov 10 16:05:27 2026");
+  assert.equal(
+    processStartTime(42, "darwin", env, LOADED_MACHINE_MS),
+    "Tue Nov 10 16:05:27 2026",
+  );
   assert.equal(
     fs.readFileSync(path.join(root, "args"), "utf8"),
     "-p 42 -o pid=,ppid=,lstart=,comm=\n",
   );
   fs.writeFileSync(ps, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  assert.deepEqual(listProcesses("darwin", env), {
+  assert.deepEqual(listProcesses("darwin", env, LOADED_MACHINE_MS), {
     ok: false,
     reason: "ps failed",
   });
   fs.writeFileSync(ps, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  assert.deepEqual(listProcesses("darwin", env), { ok: true, records: [] });
+  assert.deepEqual(listProcesses("darwin", env, LOADED_MACHINE_MS), {
+    ok: true,
+    records: [],
+  });
 });
 
 test("runtime directory follows the OS and rejects unsafe permissions", (t) => {
