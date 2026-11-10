@@ -277,12 +277,17 @@ export function enqueueSessionJob(
   | "no-repo"
   | "already-queued"
   | "processing"
-  | "invalid" {
+  | "invalid"
+  | "no-transcript" {
   if (isWorkerSession(deps.env)) return "worker-session";
   const store = defaultStoreDir(deps.home);
   if (!existsSync(join(store, ".git"))) return "no-store";
   const repoKey = resolveRepoKey(input.cwd, deps.runGit);
   if (repoKey === null) return "no-repo";
+  // SessionEnd の時点で transcript が無いセッションがある（原因は未確認）。積むと worker が
+  // 3 回「transcript unreadable」で失敗し、status の failed が実害と区別できなくなる。
+  // 読めるかどうか（配下か・通常ファイルか）の判定は worker の checkTranscript に任せる
+  if (!existsSync(input.transcript_path)) return "no-transcript";
   const result = enqueueJob(
     store,
     {
