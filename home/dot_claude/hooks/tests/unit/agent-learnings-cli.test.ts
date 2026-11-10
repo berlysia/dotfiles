@@ -387,6 +387,56 @@ describe("agent-learnings show --archived", () => {
     const r = await runLearningsCli(["status"], deps);
     ok(r.stdout.includes("archive: repo 0 common 0"));
   });
+  describe("review lines in status", () => {
+    const seedRepo = (
+      store: string,
+      extras: Array<Array<[string, string]>>,
+    ) => {
+      ok(
+        writeLearnings(store, {
+          format: 2,
+          key: REPO,
+          readOnly: false,
+          entries: extras.map((extra, n) => ({
+            ...archivedEntry(n + 10),
+            repos: [],
+            extra,
+          })),
+        }).ok,
+      );
+    };
+    const reviewLine = (stdout: string) =>
+      stdout.split("\n").filter((line) => line.startsWith("review:"));
+    it("shows no previous review, zero candidates and the doubt count", async () => {
+      const { deps, store } = setup();
+      seedRepo(store, [[["doubt", "2026-10-20T00:00:00Z"]], []]);
+      const r = await runLearningsCli(["status"], deps);
+      deepStrictEqual(reviewLine(r.stdout), [
+        "review: 前回 なし 候補 0 対象外 2 要確認 1",
+      ]);
+    });
+    it("shows the last finished time and a failure alert from review.json", async () => {
+      const { deps, store } = setup();
+      seedRepo(store, []);
+      writeFileSync(
+        join(store, ".state", "review.json"),
+        JSON.stringify({
+          v: 1,
+          repos: {
+            [REPO]: {
+              finishedAt: "2026-11-01T00:00:00Z",
+              triedAt: "2026-11-09T00:00:00Z",
+              failures: 3,
+            },
+          },
+        }),
+      );
+      const r = await runLearningsCli(["status"], deps);
+      const lines = reviewLine(r.stdout);
+      ok(lines[0]?.includes("前回 2026-11-01T00:00:00Z"), lines.join("|"));
+      ok(lines[1]?.includes("続けて 3 回失敗"), lines.join("|"));
+    });
+  });
   it("refuses an archive directory that escapes the store", async () => {
     const { deps, store } = setup();
     const outside = realpathSync(mkdtempSync(join(tmpdir(), "al-outside-")));

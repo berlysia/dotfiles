@@ -1,5 +1,9 @@
 import { validateBody, validateTitle } from "./entry-text.ts";
-import type { LearningEntry, LearningsFile } from "./learnings-file.ts";
+import {
+  getExtra,
+  type LearningEntry,
+  type LearningsFile,
+} from "./learnings-file.ts";
 import {
   INJECTION_MAX_BYTES,
   type Candidate,
@@ -28,6 +32,24 @@ function sessionTriggerOf(entry: LearningEntry, fileKey: string): string {
     : "untagged";
 }
 
+const ID_PATTERN = /^L-[0-9a-f]{12}$/;
+
+// 見直し（K4）の印。固定の文と、同じファイルにある id（形を検査した値）だけを出す。
+// 相手が今のファイルに無い・形が違う dup は印を出さない（値の文字を文脈に通さない）
+function reviewMarks(entry: LearningEntry, ids: ReadonlySet<string>): string {
+  const marks: string[] = [];
+  if (getExtra(entry, "doubt") !== undefined) marks.push("要確認");
+  const dup = getExtra(entry, "dup");
+  if (
+    dup !== undefined &&
+    ID_PATTERN.test(dup) &&
+    dup !== entry.id &&
+    ids.has(dup)
+  )
+    marks.push(`重複の疑い: ${dup}`);
+  return marks.length === 0 ? "" : `（${marks.join("、")}）`;
+}
+
 function renderSection(
   heading: string,
   file: LearningsFile | null,
@@ -51,15 +73,17 @@ function renderSection(
   }
   if (valid.length === 0 && invalid === 0) return null;
 
+  const fileIds = new Set(file.entries.map((entry) => entry.id));
   valid.sort((a, b) => b.seen - a.seen || b.updated.localeCompare(a.updated));
   const shown: ShownItem[] = [];
   const lines = [heading];
   let bytes = 0;
   let omitted = 0;
   for (const [position, entry] of valid.entries()) {
+    const marks = reviewMarks(entry, fileIds);
     const line = indexOnly
-      ? `- [${entry.id}] ${entry.title}`
-      : `- [${entry.id}] ${entry.title}: ${entry.body}`;
+      ? `- [${entry.id}] ${entry.title}${marks}`
+      : `- [${entry.id}] ${entry.title}${marks}: ${entry.body}`;
     const count = proposalCounts.get(entry.id) ?? 0;
     const proposalLine =
       count > 0

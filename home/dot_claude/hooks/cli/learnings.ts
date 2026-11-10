@@ -39,7 +39,14 @@ import {
 } from "../lib/agent-learnings/core/inbox.ts";
 import { runGit, type RunGit } from "../lib/run-git.ts";
 import {
+  REVIEW_FAILURE_ALERT,
+  readReviewState,
+  reportFor,
+} from "../lib/agent-learnings/core/review.ts";
+import { locateTranscript } from "../lib/agent-learnings/claude/transcript.ts";
+import {
   COMMON_KEY,
+  getExtra,
   parseLearningsFile,
   makeSrc,
   serializeLearningsFile,
@@ -2418,6 +2425,31 @@ function archiveStatusLine(store: string, deps: RunLearningsCliDeps): string {
   return `archive: repo ${repoKey === null ? "-" : count(repoKey)} common ${count(COMMON_KEY)}`;
 }
 
+// 定期の見直しの状況。前回の時刻、候補と対象外の数、要確認の件数、続けた失敗
+function reviewStatusLines(store: string, deps: RunLearningsCliDeps): string[] {
+  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  if (repoKey === null) return ["review: -（repo を判定できない）"];
+  const state = readReviewState(store).repos[repoKey];
+  const read = readLearnings(store, repoKey);
+  if (!read.ok) return ["review: 読めない"];
+  const projects = join(deps.home, ".claude", "projects");
+  const report = reportFor(read.value, (session) =>
+    locateTranscript(projects, session),
+  );
+  const doubt = read.value.entries.filter(
+    (entry) => getExtra(entry, "doubt") !== undefined,
+  ).length;
+  const last = state?.finishedAt === undefined ? "なし" : state.finishedAt;
+  const lines = [
+    `review: 前回 ${controlFree(last)} 候補 ${report.candidates.length} 対象外 ${report.excludedTotal} 要確認 ${doubt}`,
+  ];
+  if ((state?.failures ?? 0) >= REVIEW_FAILURE_ALERT)
+    lines.push(
+      `review: 続けて ${state?.failures} 回失敗（.state/review-runs.log を見る）`,
+    );
+  return lines;
+}
+
 function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   const store = defaultStoreDir(deps.home);
   if (!storeExists(store))
@@ -2487,6 +2519,7 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   }
 
   lines.push(archiveStatusLine(store, deps));
+  lines.push(...reviewStatusLines(store, deps));
   const jobs = countJobs(store);
   lines.push(
     `queue: ${jobs.queue} processing: ${jobs.processing} failed: ${jobs.failed}`,
