@@ -47,6 +47,7 @@ import {
 import {
   COMMON_KEY,
   parseLearningsFile,
+  makeSrc,
   serializeLearningsFile,
   timestampOf,
   type LearningsFile,
@@ -222,6 +223,9 @@ function rereadOtherRepoFiles(
   }
   return others;
 }
+
+const optionalSrc = (src: string | undefined): { src?: string } =>
+  src === undefined ? {} : { src };
 
 // ジョブの検査・縮約・LLM・適用。ジョブの終わり方（complete / fail / release）はここで決める
 async function processJob(run: Run, job: QueueJob): Promise<void> {
@@ -417,6 +421,16 @@ async function processJob(run: Run, job: QueueJob): Promise<void> {
       if (!groups.ok) return early({ kind: "ops-rejected" });
       const result = applyOps(current.value, parsed.ops, {
         today: stamp,
+        // その呼び出しが縮約に渡した区間（実際の始まりと終わり）を出典にする
+        source: {
+          ...optionalSrc(
+            makeSrc(job.sessionId, {
+              start: transcript.startOffset,
+              end: transcript.endOffset,
+            }),
+          ),
+          whyFromEvidence: true,
+        },
         repoKey: job.repoKey,
         newId,
         rules: { allowUrl: false },

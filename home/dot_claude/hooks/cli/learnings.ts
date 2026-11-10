@@ -41,6 +41,7 @@ import { runGit, type RunGit } from "../lib/run-git.ts";
 import {
   COMMON_KEY,
   parseLearningsFile,
+  makeSrc,
   serializeLearningsFile,
   timestampOf,
   type LearningEntry,
@@ -59,7 +60,11 @@ import {
   type ReconcileResult,
 } from "../lib/agent-learnings/core/apply.ts";
 import { readNoPromote } from "../lib/agent-learnings/core/no-promote.ts";
-import { applyOps, type LearningOp } from "../lib/agent-learnings/core/ops.ts";
+import {
+  applyOps,
+  type LearningOp,
+  type OpsSource,
+} from "../lib/agent-learnings/core/ops.ts";
 import { promoteManually } from "../lib/agent-learnings/core/promote.ts";
 import {
   blockedHeadings,
@@ -205,7 +210,7 @@ const USAGE = [
   "                   --on=TRIGGER は on がその trigger に等しい項目だけ（session は on の無い項目も含む）",
   "                   --grep は見出し・本文・id の部分一致（大文字小文字を区別しない、複数で AND）。--id は複数で OR",
   "  path [--common]",
-  "  add --title=T --body=B [--common] [--on=TRIGGER]...",
+  "  add --title=T --body=B [--common] [--on=TRIGGER]... [--why=EVIDENCE]",
   "                   --on は最大 4 個。session / cmd:<語> <語> / path:<部分>/<部分>/ / path:*.<a>.<b>",
   "  remove <id>    (common の学びはエージェントから消せない。vote を使う)",
   "  vote <L-id|P-id> --fact=FACT",
@@ -1029,6 +1034,23 @@ function inboxReader(deps: RunLearningsCliDeps): string {
     : "codex";
 }
 
+// 手動 add の出典。Claude Code のセッション id があればその先頭 8 桁（区間は持たない）、--why があればその文。
+// どちらも無ければ出典なし。Codex の thread id は使わない
+function manualSource(
+  deps: RunLearningsCliDeps,
+  why: string | undefined,
+): OpsSource | undefined {
+  const src =
+    deps.voteReader === "claude" && typeof deps.sessionId === "string"
+      ? makeSrc(deps.sessionId, null)
+      : undefined;
+  if (src === undefined && why === undefined) return undefined;
+  return {
+    ...(src === undefined ? {} : { src }),
+    ...(why === undefined ? {} : { why }),
+  };
+}
+
 async function runAdd(
   args: readonly string[],
   deps: RunLearningsCliDeps,
@@ -1040,6 +1062,7 @@ async function runAdd(
       body: { type: "string" },
       common: { type: "boolean" },
       on: { type: "string", multiple: true },
+      why: { type: "string" },
     },
     strict: true,
   });
@@ -1092,6 +1115,7 @@ async function runAdd(
       ];
       const applied = applyOps(file.value, ops, {
         today: todayOf(deps.now),
+        source: manualSource(deps, values.why),
         repoKey,
         newId: () => `L-${randomBytes(6).toString("hex")}`,
         rules: { allowUrl: humanOnly },

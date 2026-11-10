@@ -139,6 +139,12 @@ const union = (...lists: Array<readonly string[]>): string[] => [
   ...new Set(lists.flat()),
 ];
 
+function carriedProvenance(entry: LearningEntry): Array<[string, string]> {
+  return entry.extra
+    .filter(([k]) => k === "src" || k === "why")
+    .map(([k, v]): [string, string] => [k, v]);
+}
+
 type CommonWrite = { id: string; merged: boolean };
 
 // 見出しが正規化して同じ項目があれば統合し、無ければ新しい項目を足す
@@ -378,7 +384,8 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
           own?.repos ?? [],
         ),
         updated: input.today,
-        extra: [],
+        // 元の repo の entry の出典を引き継ぐ（無ければ出典なし）
+        extra: own === null ? [] : carriedProvenance(own),
       },
       input.today,
       input.newId,

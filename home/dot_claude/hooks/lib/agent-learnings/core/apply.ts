@@ -1,5 +1,8 @@
 import {
+  getExtra,
   normalizeUpdated,
+  PROVENANCE_KEYS,
+  setExtra,
   type LearningEntry,
   type LearningsFile,
 } from "./learnings-file.ts";
@@ -197,6 +200,16 @@ function loadState(store: string): State | null {
   };
 }
 
+// 根拠と見直しの印（src・why・checked・doubt・dup）を from のものにそろえる。null なら全部外す
+function copyProvenance(
+  target: LearningEntry,
+  from: LearningEntry | null,
+): LearningEntry {
+  for (const key of PROVENANCE_KEYS)
+    setExtra(target, key, from === null ? null : (getExtra(from, key) ?? null));
+  return target;
+}
+
 function addRetiredMeta(
   entry: LearningEntry,
   today: string,
@@ -361,12 +374,16 @@ function buildSnapshot(
         item.target === request.target && item.proposal === request.proposal,
     );
     if (request.by === "votes" && !reached) return "proposal-not-open";
-    const after: LearningEntry = {
-      ...cloneEntry(commonEntry),
-      title: proposal.title,
-      body: proposal.body,
-      updated: request.today,
-    };
+    // 本文が変わるので、古い本文への根拠と見直しの印は残さない（取り消しは before から戻す）
+    const after: LearningEntry = copyProvenance(
+      {
+        ...cloneEntry(commonEntry),
+        title: proposal.title,
+        body: proposal.body,
+        updated: request.today,
+      },
+      null,
+    );
     return {
       snapshot: {
         id: request.target,
@@ -428,12 +445,15 @@ function buildSnapshot(
   }
 
   if (!commonEntry || !previous.before) return "target-missing";
-  const restored: LearningEntry = {
-    ...cloneEntry(commonEntry),
-    title: previous.before.title,
-    body: previous.before.body,
-    updated: request.today,
-  };
+  const restored: LearningEntry = copyProvenance(
+    {
+      ...cloneEntry(commonEntry),
+      title: previous.before.title,
+      body: previous.before.body,
+      updated: request.today,
+    },
+    previous.before,
+  );
   if (
     isHeadingConflict(restored.title, request.target, state.common.entries, [])
   )
@@ -516,12 +536,15 @@ function writeSnapshot(
     (!sameText(current, before) && !sameText(current, after))
   )
     return "target-missing";
-  common[commonIndex] = {
-    ...cloneEntry(current),
-    title: after.title,
-    body: after.body,
-    updated: after.updated,
-  };
+  common[commonIndex] = copyProvenance(
+    {
+      ...cloneEntry(current),
+      title: after.title,
+      body: after.body,
+      updated: normalizeUpdated(after.updated) ?? after.updated,
+    },
+    after,
+  );
   return persist(
     store,
     fileWith(state.common, common),
@@ -796,12 +819,15 @@ function recoverPending(
       const reason = append(store, doneRecord(apply.id, now));
       return { reason, abandoned: false };
     } else if (sameText(commonEntry, apply.before)) {
-      const updated = {
-        ...cloneEntry(commonEntry),
-        title: apply.after.title,
-        body: apply.after.body,
-        updated: normalizeUpdated(apply.after.updated) ?? apply.after.updated,
-      };
+      const updated = copyProvenance(
+        {
+          ...cloneEntry(commonEntry),
+          title: apply.after.title,
+          body: apply.after.body,
+          updated: normalizeUpdated(apply.after.updated) ?? apply.after.updated,
+        },
+        apply.after,
+      );
       const entries = state.common.entries.map((entry) =>
         entry.id === apply.target ? updated : entry,
       );
@@ -885,12 +911,15 @@ function recoverPending(
       const reason = append(store, doneRecord(apply.id, now));
       return { reason, abandoned: false };
     } else if (sameText(current, apply.before)) {
-      const updated = {
-        ...cloneEntry(current),
-        title: apply.after.title,
-        body: apply.after.body,
-        updated: normalizeUpdated(apply.after.updated) ?? apply.after.updated,
-      };
+      const updated = copyProvenance(
+        {
+          ...cloneEntry(current),
+          title: apply.after.title,
+          body: apply.after.body,
+          updated: normalizeUpdated(apply.after.updated) ?? apply.after.updated,
+        },
+        apply.after,
+      );
       const written = persist(
         store,
         fileWith(

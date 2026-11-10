@@ -7,6 +7,9 @@ import {
 } from "./entry-text.ts";
 import {
   COMMON_KEY,
+  PROVENANCE_KEYS,
+  sanitizeWhy,
+  setExtra,
   type LearningEntry,
   type LearningsFile,
 } from "./learnings-file.ts";
@@ -41,8 +44,15 @@ export type LearningOp =
       on?: ValidatedTriggers;
     }
   | { op: "remove"; id: string; reason: string };
+// 見出しか本文を作る・変える op に付ける出典。無ければ（Codex の inbox など）出典なしにする
+export type OpsSource = {
+  src?: string; // formatSrc の形。区間を持たない呼び出しは session id だけ
+  why?: string; // 固定の why（CLI の --why）
+  whyFromEvidence?: boolean; // true なら op の evidence を why にする（worker）
+};
 export type OpsContext = {
-  today: string;
+  today: string; // updated に書く秒までの UTC 時刻（名前は today のまま）
+  source?: OpsSource | undefined;
   repoKey: string | null; // null は repo の外での `add --common`。足す項目の repos は []
   newId: () => string;
   rules: TextRules;
@@ -51,6 +61,19 @@ export type OpsContext = {
   // ここに無い存在しない id への update / remove は応答全体を拒否する
   droppableIds?: ReadonlySet<string>;
 };
+// 根拠と見直しの印を消して、出典を付け直す
+function stampProvenance(
+  entry: LearningEntry,
+  source: OpsSource | undefined,
+  evidence: string,
+): void {
+  for (const key of PROVENANCE_KEYS) setExtra(entry, key, null);
+  if (source === undefined) return;
+  setExtra(entry, "src", source.src ?? null);
+  const why = source.whyFromEvidence === true ? evidence : source.why;
+  setExtra(entry, "why", why === undefined ? null : sanitizeWhy(why));
+}
+
 export type OpsResult =
   | {
       ok: true;
@@ -183,6 +206,7 @@ export function applyOps(
               ? [["on", formatTriggers(op.on)]]
               : [],
         };
+        stampProvenance(created, ctx.source, ev);
         next.entries.push(created);
         touched.add(id);
         addedIds.push(id);
@@ -258,6 +282,7 @@ export function applyOps(
             : retagEntry(target, NO_TRIGGERS, "updated by worker");
         next.entries[at] = retagged.entry;
         if (retagged.line !== null) evidence.push(retagged.line);
+        stampProvenance(retagged.entry, ctx.source, ev);
       }
     } else {
       if (!ID_PATTERN.test(op.id)) return fail("invalid id");

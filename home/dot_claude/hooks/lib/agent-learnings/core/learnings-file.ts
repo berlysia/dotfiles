@@ -71,6 +71,16 @@ export function parseSrc(value: string): SrcRef | null {
   };
 }
 
+// session id の先頭 8 桁が 16 進でなければ（書いても読めない）undefined
+export function makeSrc(
+  sessionId: string,
+  range: { start: number; end: number } | null,
+): string | undefined {
+  const session = sessionId.slice(0, 8);
+  if (!SRC_PLAIN.test(session)) return undefined;
+  return formatSrc({ session, range });
+}
+
 export function formatSrc(ref: SrcRef): string {
   return ref.range === null
     ? ref.session

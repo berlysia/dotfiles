@@ -886,6 +886,57 @@ describe("agent-learnings apply and reconciliation", () => {
     });
   });
 
+  it("clears src, why and the review marks on replacement and brings them back on restore", () => {
+    withStore((store) => {
+      const marks: Array<[string, string]> = [
+        ["custom", "kept"],
+        ["src", "1a2b3c4d@10-20"],
+        ["why", "observed"],
+        ["checked", "2026-11-01T00:00:00Z"],
+        ["doubt", "2026-11-02T00:00:00Z"],
+        ["dup", B],
+      ];
+      const before = entry(A, "Original title", "Original body", {
+        extra: marks,
+      });
+      writeFiles(store, [before]);
+      const p = proposal(before);
+      append(store, p);
+      append(store, vote(P1, "s2", p.rev));
+      ok(
+        applyChange({
+          store,
+          id: H1,
+          target: A,
+          action: "replace",
+          by: "votes",
+          today: STAMP,
+          proposal: P1,
+        }).ok,
+      );
+      const replaced = readLearnings(store, "common");
+      ok(replaced.ok);
+      deepStrictEqual(replaced.value.entries[0]?.extra, [["custom", "kept"]]);
+      ok(
+        applyChange({
+          store,
+          id: H2,
+          target: A,
+          action: "restore",
+          by: "human",
+          today: STAMP,
+        }).ok,
+      );
+      const restored = readLearnings(store, "common");
+      ok(restored.ok);
+      deepStrictEqual(
+        [...(restored.value.entries[0]?.extra ?? [])].sort(),
+        [...marks].sort(),
+      );
+      strictEqual(restored.value.entries[0]?.updated, STAMP);
+    });
+  });
+
   it("restores the earlier text and reports when a human edit is overwritten", () => {
     withStore((store) => {
       const before = entry(A, "Original title", "Original body");

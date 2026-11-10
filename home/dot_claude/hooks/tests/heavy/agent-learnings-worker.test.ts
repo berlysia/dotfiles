@@ -625,6 +625,40 @@ it("continues repo operations when multiple pending applies make the ledger inco
     strictEqual(entriesOf(w).length, 1);
   }));
 
+describe("runWorker provenance", () => {
+  const srcOf = (w: World, title: string): string | undefined =>
+    entriesOf(w)
+      .find((e) => e.title === title)
+      ?.extra.find(([k]) => k === "src")?.[1];
+  it("writes src with the range the call read, from 0 then from the recorded position, and from 0 again after a replaced transcript", async () =>
+    withWorld(async (w) => {
+      const rows = utterances("one ", 3);
+      w.writeTranscript(rows);
+      const size1 = statSync(w.transcriptPath()).size;
+      w.enqueue();
+      await runWorker(w.deps(w.queryFor(() => fenced([addOp("First")]))));
+      strictEqual(srcOf(w, "First"), `0f0e0d0c@0-${size1}`);
+      const first = entriesOf(w).find((e) => e.title === "First");
+      strictEqual(
+        first?.extra.find(([k]) => k === "why")?.[1],
+        "the user corrected the preload location",
+      );
+      ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(first?.updated ?? ""));
+
+      w.writeTranscript([...rows, ...utterances("two ", 3)]);
+      const size2 = statSync(w.transcriptPath()).size;
+      w.enqueue();
+      await runWorker(w.deps(w.queryFor(() => fenced([addOp("Second")]))));
+      strictEqual(srcOf(w, "Second"), `0f0e0d0c@${size1}-${size2}`);
+
+      w.writeTranscript(utterances("other ", 4));
+      const size3 = statSync(w.transcriptPath()).size;
+      w.enqueue();
+      await runWorker(w.deps(w.queryFor(() => fenced([addOp("Third")]))));
+      strictEqual(srcOf(w, "Third"), `0f0e0d0c@0-${size3}`);
+    }));
+});
+
 describe("runWorker happy path", () => {
   it("applies an add, commits with evidence, records the position", async () =>
     withWorld(async (w) => {
@@ -697,7 +731,12 @@ describe("runWorker happy path", () => {
       const after = entriesOf(w);
       strictEqual(after[0]?.seen, 1);
       strictEqual(after[0]?.updated, "2026-10-01T00:00:00Z");
-      deepStrictEqual(after[1]?.extra, []);
+      // 文を変えた update は on を外し、src と why を付け直す
+      deepStrictEqual(
+        after[1]?.extra.map(([k]) => k),
+        ["src", "why"],
+      );
+      strictEqual(after[1]?.extra[1]?.[1], "ev2");
     }));
   it("skips with fewer than 3 user turns without calling the LLM or recording a position", async () =>
     withWorld(async (w) => {

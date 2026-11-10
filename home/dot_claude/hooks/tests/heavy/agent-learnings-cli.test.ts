@@ -30,6 +30,7 @@ import {
 
 import {
   readArchive,
+  readLearnings,
   writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
 import { store, withEnv } from "../support/agent-learnings-cli-fixture.ts";
@@ -41,6 +42,57 @@ describe("runLearningsCli", () => {
       strictEqual(r.exitCode, 0);
       strictEqual(r.stdout, "");
     }));
+  describe("add provenance", () => {
+    const addedExtra = async (
+      deps: Parameters<typeof runLearningsCli>[1],
+      extra: string[],
+    ) => {
+      const r = await runLearningsCli(
+        ["add", "--title=t", "--body=b を使う", ...extra],
+        deps,
+      );
+      strictEqual(r.exitCode, 0, r.stderr);
+      const file = readLearnings(store(deps), "github.com/foo/bar");
+      ok(file.ok);
+      return file.value.entries[0];
+    };
+    it("writes updated as a UTC time to the second, src from the Claude session id and why from --why", () =>
+      withEnv(async (deps) => {
+        await runLearningsCli(["init"], deps);
+        const e = await addedExtra(
+          {
+            ...deps,
+            voteReader: "claude",
+            sessionId: "1a2b3c4d-0000-4000-8000-000000000000",
+          },
+          ["--why=saw it; twice"],
+        );
+        strictEqual(e?.updated, "2026-10-15T00:00:00Z");
+        deepStrictEqual(e?.extra, [
+          ["src", "1a2b3c4d"],
+          ["why", "saw it、twice"],
+        ]);
+      }));
+    it("leaves no source without a Claude session id and no --why", () =>
+      withEnv(async (deps) => {
+        await runLearningsCli(["init"], deps);
+        const e = await addedExtra(deps, []);
+        deepStrictEqual(e?.extra, []);
+      }));
+    it("ignores a Codex thread id", () =>
+      withEnv(async (deps) => {
+        await runLearningsCli(["init"], deps);
+        const e = await addedExtra(
+          {
+            ...deps,
+            voteReader: "codex",
+            sessionId: "1a2b3c4d-0000-4000-8000-000000000000",
+          },
+          [],
+        );
+        deepStrictEqual(e?.extra, []);
+      }));
+  });
   it("add prints an id, show renders it, reads.log records the reader", () =>
     withEnv(async (deps) => {
       strictEqual((await runLearningsCli(["init"], deps)).exitCode, 0);

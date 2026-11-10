@@ -39,7 +39,7 @@ const file = (entries: LearningEntry[]): LearningsFile => ({
 function ctx(): OpsContext {
   let counter = 0x100;
   return {
-    today: "2026-10-15",
+    today: "2026-10-15T09:08:07Z",
     repoKey: KEY,
     newId: () => `L-${(counter++).toString(16).padStart(12, "0")}`,
     rules: { allowUrl: false },
@@ -56,7 +56,7 @@ describe("applyOps", () => {
     );
     ok(r.ok);
     strictEqual(r.value.file.entries.length, 1);
-    strictEqual(r.value.file.entries[0]?.updated, "2026-10-15");
+    strictEqual(r.value.file.entries[0]?.updated, "2026-10-15T09:08:07Z");
     deepStrictEqual(r.value.file.entries[0]?.repos, [KEY]);
     deepStrictEqual(r.value.evidence, [`add ${r.value.addedIds[0]}: e1`]);
   });
@@ -239,7 +239,7 @@ describe("applyOps update", () => {
     strictEqual(e?.body, "new body");
     strictEqual(e?.title, "title 1");
     strictEqual(e?.seen, 2);
-    strictEqual(e?.updated, "2026-10-15");
+    strictEqual(e?.updated, "2026-10-15T09:08:07Z");
     deepStrictEqual(r.value.evidence, [`update ${entry(1).id}: ev`]);
   });
   it("only bumps seen when title and body are omitted", () => {
@@ -614,5 +614,151 @@ describe("applyOps with on", () => {
     );
     ok(r.ok);
     deepStrictEqual(r.value.evidence, [`update ${entry(1).id}: ev`]);
+  });
+});
+
+describe("applyOps provenance (src and why)", () => {
+  const SRC = "1a2b3c4d@100-2000";
+  const worker = (): OpsContext => ({
+    ...ctx(),
+    source: { src: SRC, whyFromEvidence: true },
+  });
+  const trigs = (...values: string[]): ValidatedTriggers => {
+    const r = parseTriggers(values);
+    ok(r.ok);
+    return r.value;
+  };
+  const extraOf = (e: LearningEntry | undefined, key: string) =>
+    e?.extra.find(([k]) => k === key)?.[1];
+
+  it("stamps src and why on a worker add", () => {
+    const r = applyOps(
+      file([]),
+      [{ op: "add", title: "t", body: "b", evidence: "saw it fail" }],
+      worker(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), SRC);
+    strictEqual(extraOf(e, "why"), "saw it fail");
+    strictEqual(e?.updated, "2026-10-15T09:08:07Z");
+  });
+  it("uses a fixed why and a bare session id for a manual add", () => {
+    const r = applyOps(
+      file([]),
+      [{ op: "add", title: "t", body: "b", evidence: "manual add" }],
+      { ...ctx(), source: { src: "1a2b3c4d", why: "from review; a" } },
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), "1a2b3c4d");
+    strictEqual(extraOf(e, "why"), "from review、a");
+  });
+  it("leaves no source when the context has none (inbox) or neither id nor why", () => {
+    for (const c of [ctx(), { ...ctx(), source: {} }]) {
+      const r = applyOps(
+        file([]),
+        [{ op: "add", title: "t", body: "b", evidence: "manual add" }],
+        c,
+      );
+      ok(r.ok);
+      const e = r.value.file.entries[0];
+      strictEqual(extraOf(e, "src"), undefined);
+      strictEqual(extraOf(e, "why"), undefined);
+    }
+  });
+  it("keeps src and why when an add only raises seen on an existing heading", () => {
+    const existing = entry(1, {
+      extra: [
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "old"],
+        ["checked", "2026-10-02T00:00:00Z"],
+      ],
+    });
+    const r = applyOps(
+      file([existing]),
+      [{ op: "add", title: "title 1", body: "x", evidence: "new ev" }],
+      worker(),
+    );
+    ok(r.ok);
+    deepStrictEqual(r.value.file.entries[0]?.extra, existing.extra);
+  });
+  it("keeps all marks when only on changes", () => {
+    const existing = entry(1, {
+      extra: [
+        ["on", "cmd:git commit"],
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "old"],
+        ["checked", "2026-10-02T00:00:00Z"],
+        ["doubt", "2026-10-03T00:00:00Z"],
+        ["dup", "L-000000000002"],
+      ],
+    });
+    const r = applyOps(
+      file([existing]),
+      [
+        {
+          op: "update",
+          id: existing.id,
+          evidence: "ev",
+          on: trigs("cmd:git push"),
+        },
+      ],
+      worker(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), "aaaaaaaa@1-2");
+    strictEqual(extraOf(e, "why"), "old");
+    strictEqual(extraOf(e, "checked"), "2026-10-02T00:00:00Z");
+    strictEqual(extraOf(e, "doubt"), "2026-10-03T00:00:00Z");
+    strictEqual(extraOf(e, "dup"), "L-000000000002");
+  });
+  it("re-stamps src and why and clears checked, doubt and dup when the text changes", () => {
+    const existing = entry(1, {
+      extra: [
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "old"],
+        ["checked", "2026-10-02T00:00:00Z"],
+        ["doubt", "2026-10-03T00:00:00Z"],
+        ["dup", "L-000000000002"],
+      ],
+    });
+    const r = applyOps(
+      file([existing]),
+      [
+        {
+          op: "update",
+          id: existing.id,
+          body: "new body",
+          evidence: "now known",
+        },
+      ],
+      worker(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), SRC);
+    strictEqual(extraOf(e, "why"), "now known");
+    for (const k of ["checked", "doubt", "dup"])
+      strictEqual(extraOf(e, k), undefined);
+  });
+  it("keeps src and why when an update repeats the same text", () => {
+    const existing = entry(1, {
+      extra: [
+        ["src", "aaaaaaaa@1-2"],
+        ["why", "old"],
+      ],
+    });
+    const r = applyOps(
+      file([existing]),
+      [{ op: "update", id: existing.id, body: existing.body, evidence: "ev" }],
+      worker(),
+    );
+    ok(r.ok);
+    const e = r.value.file.entries[0];
+    strictEqual(extraOf(e, "src"), "aaaaaaaa@1-2");
+    strictEqual(extraOf(e, "why"), "old");
+    strictEqual(e?.seen, 2);
   });
 });

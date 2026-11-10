@@ -23,6 +23,7 @@ import { runGit } from "../../lib/run-git.ts";
 import {
   initStore,
   defaultStoreDir,
+  readLearnings,
   storePaths,
   writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
@@ -155,6 +156,47 @@ describe("buildSessionLearningsContext", () => {
     return { root, repo, home, store, entry };
   }
 
+  it("writes updated as a second-resolution UTC time for an imported inbox entry, without src or why", async () => {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-learnings-session-ts-")),
+    );
+    try {
+      const repo = join(root, "repo");
+      const home = join(root, "home");
+      execFileSync("git", ["init", "-q", repo]);
+      execFileSync("git", [
+        "-C",
+        repo,
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/foo/bar.git",
+      ]);
+      const store = defaultStoreDir(home);
+      initStore(store, runGit);
+      const now = new Date("2026-11-08T01:02:03.456Z");
+      writeInboxRequest(
+        store,
+        {
+          op: "add",
+          repoKey: "github.com/foo/bar",
+          title: "t",
+          body: "b を使う",
+          reader: "codex",
+        },
+        now,
+      );
+      await buildSessionLearningsContext({ cwd: repo, home, runGit, now });
+      const file = readLearnings(store, "github.com/foo/bar");
+      ok(file.ok);
+      const imported = file.value.entries[0];
+      strictEqual(imported?.updated, "2026-11-08T01:02:03Z");
+      deepStrictEqual(imported?.extra, []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("reconciles a pending apply under lock and commits it before rendering", async () => {
     const { root, repo, home, store, entry } = setupPendingRetirement();
     try {
@@ -193,6 +235,13 @@ describe("buildSessionLearningsContext", () => {
       );
       ok(message.includes("fact (s1): fact one"));
       ok(message.includes("fact (s2): fact two"));
+      // retired は日付のまま
+      const retired = readLearnings(store, "retired");
+      ok(retired.ok);
+      deepStrictEqual(
+        retired.value.entries[0]?.extra.find(([k]) => k === "retired"),
+        ["retired", "2026-11-08"],
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
