@@ -96,13 +96,14 @@ function setup({ prompt = true, pat = "token" } = {}) {
         socket.on("data", (chunk) => {
           buffer += chunk.toString();
           if (!buffer.includes("\n")) return;
+          // shell-status asks with peek, which never carries the token.
           assert.deepEqual(JSON.parse(buffer.split("\n")[0]), {
-            op: "get",
+            op: "peek",
             kind: "pat",
           });
           if (pat === "no-answer") return;
           socket.end(
-            `${JSON.stringify(pat === "token" ? { ok: true, token: "PAT-MUST-NOT-BE-PRINTED", expiresAt: "2099-01-01T00:00:00Z" } : { closed: true })}\n`,
+            `${JSON.stringify(pat === "token" ? { ok: true, expiresAt: "2099-01-01T00:00:00Z" } : { closed: true })}\n`,
           );
         });
       })

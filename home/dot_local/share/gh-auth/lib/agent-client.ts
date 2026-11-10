@@ -5,6 +5,7 @@ import { runtimeDir } from "./platform.ts";
 // Each agent's wire format: one request
 // and one reply per connection, each a single line of JSON.
 //   {"op":"get","kind":"org"|"pat"} -> {"ok":true,"token":..,"expiresAt":..} | {"closed":true}
+//   {"op":"peek","kind":"org"|"pat"} -> {"ok":true,"expiresAt":..} | {"closed":true}
 //   {"op":"load","kind":"org"|"pat","token":..,"expiresAt":..} -> {"ok":true} | {"error":..}
 // Anything else gets {"error":...} or a closed connection.
 
@@ -13,6 +14,12 @@ export type HeldToken = { token: string; expiresAt: string };
 
 export type AgentReply =
   | { kind: "token"; token: string; expiresAt: string }
+  | { kind: "closed" }
+  | { kind: "stopped" }
+  | { kind: "no-answer" };
+
+export type PeekReply =
+  | { kind: "open"; expiresAt: string }
   | { kind: "closed" }
   | { kind: "stopped" }
   | { kind: "no-answer" };
@@ -92,6 +99,35 @@ export async function getToken(
     if (reply.closed === true) return { kind: "closed" };
   } catch {
     // a malformed reply is treated like no answer
+  }
+  return { kind: "no-answer" };
+}
+
+export async function peekToken(
+  kind: TokenKind,
+  socketPath?: string,
+  timeoutMs = 500,
+): Promise<PeekReply> {
+  const line = await exchange(
+    { op: "peek", kind },
+    socketPath ?? agentSocketPath(kind),
+    timeoutMs,
+  );
+  if (line === "stopped") return { kind: "stopped" };
+  if (line === null) return { kind: "no-answer" };
+  try {
+    const reply: { ok?: boolean; expiresAt?: string; closed?: boolean } | null =
+      JSON.parse(line);
+    if (
+      reply?.ok === true &&
+      typeof reply.expiresAt === "string" &&
+      !Number.isNaN(Date.parse(reply.expiresAt))
+    ) {
+      return { kind: "open", expiresAt: reply.expiresAt };
+    }
+    if (reply?.closed === true) return { kind: "closed" };
+  } catch {
+    // A malformed reply is treated like no answer.
   }
   return { kind: "no-answer" };
 }
