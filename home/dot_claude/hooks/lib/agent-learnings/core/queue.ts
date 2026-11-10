@@ -295,6 +295,7 @@ export type JobCounts = {
   queue: number;
   processing: number;
   failed: number;
+  unreadable: number;
   oldestEnqueuedAt: string | null; // queue のジョブのうち最も古い enqueuedAt
 };
 
@@ -307,10 +308,14 @@ export function countJobs(store: string): JobCounts {
     if (job !== null && (oldest === null || job.enqueuedAt < oldest))
       oldest = job.enqueuedAt;
   }
+  const failed = listJobNames(paths.failed);
   return {
     queue: queued.length,
     processing: listJobNames(paths.processing).length,
-    failed: listJobNames(paths.failed).length,
+    failed: failed.length,
+    unreadable: failed.filter(
+      (name) => readJobFile(join(paths.failed, name)) === null,
+    ).length,
     oldestEnqueuedAt: oldest,
   };
 }
@@ -416,6 +421,7 @@ export function appendRunLog(store: string, line: RunLogLine): void {
 export type RunSummary = Record<RunLogLine["result"], number> & {
   promoteBlocked: number;
   votesDropped: number;
+  unreadable: number;
 };
 
 export function summarizeRuns(
@@ -430,11 +436,14 @@ export function summarizeRuns(
     failed: 0,
     promoteBlocked: 0,
     votesDropped: 0,
+    unreadable: 0,
   };
+  let truncated = false;
   const path = storePaths(store).runsLog;
   let text: string;
   try {
     const size = statSync(path).size;
+    truncated = size > RUNS_TAIL_BYTES;
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const length = Math.min(size, RUNS_TAIL_BYTES);
@@ -459,18 +468,31 @@ export function summarizeRuns(
     return summary;
   }
   const since = now.getTime() - days * 86_400_000;
-  for (const raw of text.split("\n")) {
+  const rows = text.split("\n");
+  for (const [index, raw] of rows.entries()) {
+    const countUnreadable = !truncated || index !== 0;
+    if (raw === "") continue;
     try {
-      const line = JSON.parse(raw) as Partial<RunLogLine>;
+      const line = JSON.parse(raw) as Partial<RunLogLine> | null;
+      if (line === null || typeof line !== "object" || Array.isArray(line)) {
+        summary.unreadable += Number(countUnreadable);
+        continue;
+      }
       const at = Date.parse(line.at ?? "");
-      if (Number.isNaN(at) || at < since) continue;
+      if (Number.isNaN(at)) {
+        summary.unreadable += Number(countUnreadable);
+        continue;
+      }
       if (
         line.result !== "applied" &&
         line.result !== "skipped" &&
         line.result !== "rejected" &&
         line.result !== "failed"
-      )
+      ) {
+        summary.unreadable += Number(countUnreadable);
         continue;
+      }
+      if (at < since) continue;
       summary[line.result] += 1;
       if (
         typeof line.promoteBlocked === "number" &&
@@ -485,7 +507,7 @@ export function summarizeRuns(
       )
         summary.votesDropped += line.votesDropped;
     } catch {
-      // 壊れた行と、読み始めが途中の行は飛ばす
+      summary.unreadable += Number(countUnreadable);
     }
   }
   return summary;

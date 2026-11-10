@@ -1606,7 +1606,11 @@ describe("agent-learnings feedback as a process", () => {
       env: childEnv(deps.home, extra),
       encoding: "utf8",
     });
-  const prepare = async (deps: RunLearningsCliDeps) => {
+  // claude・codex の評価は同じ reader の注入の記録でだけ受理されるので、記録に reader を入れる
+  const prepare = async (
+    deps: RunLearningsCliDeps,
+    reader: "claude" | "codex" | "unknown",
+  ) => {
     strictEqual((await runLearningsCli(["init"], deps)).exitCode, 0);
     const injections = join(store(deps), ".state/injections.log");
     writeFileSync(
@@ -1618,6 +1622,7 @@ describe("agent-learnings feedback as a process", () => {
         id: FB_ID,
         kind: "pre",
         trigger: "cmd:git commit",
+        ...(reader === "unknown" ? {} : { reader }),
       })}\n`,
     );
   };
@@ -1652,7 +1657,7 @@ describe("agent-learnings feedback as a process", () => {
   for (const c of cases) {
     it(`reader ${c.reader} for ${c.name}`, () =>
       withEnv(async (deps) => {
-        await prepare(deps);
+        await prepare(deps, c.reader);
         const r = runFeedback(deps, c.env);
         strictEqual(r.status, 0, r.stderr);
         const path = c.reader === "codex" ? codexLog(deps) : claudeLog(deps);

@@ -291,6 +291,7 @@ describe("countJobs and runs.log", () => {
         queue: 2,
         processing: 0,
         failed: 0,
+        unreadable: 0,
         oldestEnqueuedAt: "2026-10-14T00:00:00.000Z",
       });
     });
@@ -319,6 +320,7 @@ describe("countJobs and runs.log", () => {
         failed: 0,
         promoteBlocked: 0,
         votesDropped: 0,
+        unreadable: 1,
       });
     });
   });

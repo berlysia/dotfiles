@@ -141,6 +141,7 @@ import {
   injectionLogPaths,
   readLearnings,
   readLogTail,
+  readLogTailInfo,
   repoFilePath,
   storeGitArgs,
   storePaths,
@@ -2210,23 +2211,40 @@ function runGit_mv(
 function countReads(
   paths: readonly string[],
   now: Date,
-): Record<"claude" | "codex" | "unknown", number> {
-  const counts = { claude: 0, codex: 0, unknown: 0 };
+): Record<"claude" | "codex" | "unknown" | "unreadable", number> {
+  const counts = { claude: 0, codex: 0, unknown: 0, unreadable: 0 };
   for (const path of paths) {
-    const tail = readLogTail(path, READS_TAIL_BYTES);
+    const tail = readLogTailInfo(path, READS_TAIL_BYTES);
     if (tail === null) continue;
-    for (const line of tail.split("\n")) {
+    const rows = tail.text.split("\n");
+    for (const [index, line] of rows.entries()) {
+      const countUnreadable = !tail.truncated || index !== 0;
       if (line === "") continue;
       try {
-        const record = JSON.parse(line) as { at?: unknown; reader?: unknown };
+        const record = JSON.parse(line) as {
+          at?: unknown;
+          reader?: unknown;
+        } | null;
+        if (
+          record === null ||
+          typeof record !== "object" ||
+          Array.isArray(record)
+        ) {
+          counts.unreadable += Number(countUnreadable);
+          continue;
+        }
         const at =
           typeof record.at === "string" ? Date.parse(record.at) : Number.NaN;
-        if (Number.isNaN(at) || now.getTime() - at > READS_WINDOW_MS) continue;
+        if (Number.isNaN(at)) {
+          counts.unreadable += Number(countUnreadable);
+          continue;
+        }
+        if (now.getTime() - at > READS_WINDOW_MS) continue;
         if (record.reader === "claude") counts.claude += 1;
         else if (record.reader === "codex") counts.codex += 1;
         else counts.unknown += 1;
       } catch {
-        // 途中で切れた先頭行など
+        counts.unreadable += Number(countUnreadable);
       }
     }
   }
@@ -2381,9 +2399,9 @@ function retagStatusLine(store: string, deps: RunLearningsCliDeps): string {
 function metricsStatusLines(
   store: string,
   deps: RunLearningsCliDeps,
+  metrics: ReturnType<typeof loadMetrics>,
 ): string[] {
   const lines: string[] = [];
-  const metrics = loadMetrics(store, deps.now);
   const { injections, feedback } = metrics;
   let injectionLine = `injections (14d): session ${injections.session} pre ${injections.pre} fail ${injections.fail} path ${injections.path}`;
   if (metrics.injectionsUnknown > 0)
@@ -2522,7 +2540,7 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   lines.push(...reviewStatusLines(store, deps));
   const jobs = countJobs(store);
   lines.push(
-    `queue: ${jobs.queue} processing: ${jobs.processing} failed: ${jobs.failed}`,
+    `queue: ${jobs.queue} processing: ${jobs.processing} failed: ${jobs.failed}${jobs.unreadable > 0 ? ` (unreadable ${jobs.unreadable})` : ""}`,
   );
   const runs = summarizeRuns(store, deps.now, 14);
   lines.push(
@@ -2594,7 +2612,18 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   lines.push(
     `reads: claude: ${reads.claude} codex: ${reads.codex} unknown: ${reads.unknown}`,
   );
-  lines.push(...metricsStatusLines(store, deps));
+  const metrics = loadMetrics(store, deps.now);
+  lines.push(...metricsStatusLines(store, deps, metrics));
+  if (
+    runs.unreadable +
+      metrics.injectionsUnreadable +
+      metrics.feedbackUnreadable +
+      reads.unreadable >
+    0
+  )
+    lines.push(
+      `unreadable log rows (tail): runs ${runs.unreadable} injections ${metrics.injectionsUnreadable} feedback ${metrics.feedbackUnreadable} reads ${reads.unreadable}`,
+    );
 
   const readOnly: string[] = [];
   const candidates = [

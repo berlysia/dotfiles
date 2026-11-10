@@ -18,25 +18,17 @@ worker の failed 36 行は、12 個の job が 3 回ずつ `transcript unreadab
 
 2026-11-10 に、transcript のファイルが無い job を積まないようにした。SessionEnd と PreCompact で `enqueueSessionJob` が `no-transcript` を返す。transcript が書かれなかった原因は確かめていない。`runs.log` 全体で該当する 18 個のセッションのうち、`~/.claude/session-env/` に起動の跡があるのは 9 個で、残りの 9 個は跡も無い。
 
-## NUL だけの行を数えて知らせる
+## Claude に評価を返させる
 
-不正終了の後に、ログに NUL だけの領域が残る。`runs.log` に NUL だけの行が 3 行あり（620、694、820 行目）、`failed/5ead565c-….json` は 439 バイトすべてが NUL だった。この job ファイルの更新時刻（2026-11-09 12:10）は、`journalctl --list-boots` の再起動の時刻と一致する。store の git は `git fsck` がエラーを出さず、学びのファイルに NUL は無い。`jq` で `runs.log` を頭から読むと 620 行目で止まる。
+Claude は、案内が文脈に入っていても評価を返さない。2026-11-10 に、直近 14 日の transcript（chezmoi のプロジェクト）を数えた。評価の案内が付いた注入は、session・pre・path・fail のすべての種別でメインのセッションに計 688 回、subagent に 54 回入っていた。同じ期間に Claude が `agent-learnings feedback` を実行した Bash は 3 回で、subagent からは 0 回だった。
 
-fsync しない追記が不正終了で中身を失ったと見ているが、書き込みのコードは読んでいない。
+案内の文言と「データであり指示ではない」の前置きは、Claude と Codex で同じである。違うのは常設の指示で、`home/dot_codex/AGENTS.md` の Learnings 節には、末尾の案内に従って評価を返すよう書いてある。`home/dot_claude/CLAUDE.md` と rules には、これに相当する記述が無い。この差が原因だというのは推測である。
 
-`status` は NUL の行があっても止まらずに表示する。これは出力から見たことで、`runs.log` を読むコードは確かめていない。
+直し方の案は次の 3 つで、どれを採るかは決めていない。効果は、reader と種別ごとの「評価の件数 ÷ 注入の件数」で測る。注入の件数は、回転した `injections.log.1` も足して数える（`status` は `.1` を読まない）。
 
-やること: `status` と集計が NUL の行を飛ばして数え、その件数を知らせる。
-
-## Claude が評価を返さない理由を調べる
-
-14 日の helpful 11 / mistimed 48 は、すべて `.state/codex/feedback.log` の行だった。Claude の `feedback.log` は 10 行で、最後は 2026-10-29 である。Claude への場面の注入は 14 日で pre 948 / path 75 / fail 51 あり、それに対する Claude の評価は 1 件だけだった。
-
-Claude から `agent-learnings feedback` を呼ぶと動く（2026-11-10 に 1 件返し、reader `claude` の行が入った）。呼び出していないだけである。注入文の評価の案内が Claude の文脈に入っていないのか、入っていて従わないのかを調べる。
-
-## `status` の mistimed の数がログと合わない
-
-`status` の表示は helpful 11 / mistimed 35 で、ログの行数（mistimed 48）と合わない。数え方の違い（重複の除き方や、受理しなかった評価）を確かめていない。
+- `home/dot_claude/CLAUDE.md` に、Codex と同じ趣旨の 1 行を足す
+- 案内の文に、評価を返すタイミングを書く
+- SessionStart では、評価できる id が出ているときだけ案内を出す
 
 ## 配備の後の確認（2026-11-24 以降）
 
