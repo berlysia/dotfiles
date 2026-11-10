@@ -2735,9 +2735,14 @@ const FLAG_PATTERN = /--[a-z][a-z-]*/g;
 function runMjsFlags(text) {
   const flags = new Set();
   for (const line of text.split("\n")) {
-    const at = line.indexOf("run.mjs");
-    if (at < 0) continue;
-    const call = line.slice(at + "run.mjs".length).split(/&&|\||;/)[0];
+    // The skill documents the PATH wrapper `formal-check`, which forwards its
+    // arguments to run.mjs; a bare-word match would also catch the skill name
+    // in paths such as ~/.config/formal-check.
+    const invocation = /(?:run\.mjs|(?:^|\s)formal-check(?=\s))/.exec(line);
+    if (!invocation) continue;
+    const call = line
+      .slice(invocation.index + invocation[0].length)
+      .split(/&&|\||;/)[0];
     for (const flag of call.match(FLAG_PATTERN) ?? []) flags.add(flag);
   }
   return flags;
@@ -2819,6 +2824,17 @@ test("flag extraction ignores git flags after a command separator", () => {
     "node run.mjs x --json && git diff --no-ext-diff\n",
   );
   assert.deepEqual([...flags], ["--json"]);
+});
+
+test("flag extraction reads the formal-check wrapper but not paths named after it", () => {
+  const flags = runMjsFlags(
+    [
+      "formal-check x/formal.json --inspect",
+      "- `~/.config/formal-check` --not-a-flag",
+      "- 検査には `formal-check` を使う --also-not",
+    ].join("\n"),
+  );
+  assert.deepEqual([...flags], ["--inspect"]);
 });
 
 test("every flag run.mjs accepts appears on a run.mjs line in SKILL.md or references", () => {
