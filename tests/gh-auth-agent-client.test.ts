@@ -10,15 +10,59 @@ import {
   agentSocketPath,
   getToken,
   loadToken,
+  peekToken,
 } from "../home/dot_local/share/gh-auth/lib/agent-client.ts";
 
 type Cleanup = { after: (fn: () => void) => void };
 
 const EXPIRES = "2099-01-01T00:00:00.000Z";
 
+test("peekToken sends only peek and returns expiry without a token", async (t) => {
+  const agent = await fakeAgent(t, (s) =>
+    s.end(
+      `${JSON.stringify({ ok: true, expiresAt: EXPIRES, token: "canary" })}\n`,
+    ),
+  );
+  assert.deepEqual(await peekToken("pat", agent.sock), {
+    kind: "open",
+    expiresAt: EXPIRES,
+  });
+  assert.deepEqual(agent.lines, ['{"op":"peek","kind":"pat"}']);
+});
+
+test("peekToken distinguishes closed, stopped and invalid replies", async (t) => {
+  const closed = await fakeAgent(t, (s) => s.end('{"closed":true}\n'));
+  assert.deepEqual(await peekToken("org", closed.sock), { kind: "closed" });
+  assert.deepEqual(
+    await peekToken("org", path.join(tempDir(t), "missing.sock")),
+    {
+      kind: "stopped",
+    },
+  );
+  for (const line of [
+    "not json",
+    "null",
+    '{"ok":true}',
+    '{"error":"bad_kind"}',
+    '{"ok":true,"expiresAt":"bad date"}',
+  ]) {
+    const agent = await fakeAgent(t, (s) => s.end(`${line}\n`));
+    assert.deepEqual(await peekToken("org", agent.sock), { kind: "no-answer" });
+  }
+  const silent = await fakeAgent(t, () => {});
+  assert.deepEqual(await peekToken("org", silent.sock, 5), {
+    kind: "no-answer",
+  });
+});
+
 function tempDir(t: Cleanup): string {
   const dir = fs.realpathSync(
-    fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-client-")),
+    fs.mkdtempSync(
+      path.join(
+        process.platform === "darwin" ? "/tmp" : os.tmpdir(),
+        "gh-auth-client-",
+      ),
+    ),
   );
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
@@ -85,7 +129,7 @@ test("token: the kind asked for goes on the wire", async (t) => {
   assert.deepEqual(agent.lines, ['{"op":"get","kind":"pat"}']);
 });
 
-test("getToken and loadToken select each kind's socket by default", async (t) => {
+test("getToken, peekToken and loadToken select each kind's socket by default", async (t) => {
   const run = tempDir(t);
   fs.mkdirSync(
     path.dirname(agentSocketPath("org", { HOME: run, XDG_RUNTIME_DIR: run })),
@@ -109,18 +153,23 @@ test("getToken and loadToken select each kind's socket by default", async (t) =>
         const request = JSON.parse(line) as { op: string; kind: string };
         assert.equal(request.kind, kind);
         s.end(
-          `${JSON.stringify(request.op === "get" ? { ok: true, ...held } : { ok: true })}\n`,
+          `${JSON.stringify(request.op === "get" ? { ok: true, ...held } : request.op === "peek" ? { ok: true, expiresAt: EXPIRES } : { ok: true })}\n`,
         );
       },
       agentSocketPath(kind),
     );
     assert.deepEqual(await loadToken(kind, held), { ok: true });
     assert.deepEqual(await getToken(kind), { kind: "token", ...held });
+    assert.deepEqual(await peekToken(kind), {
+      kind: "open",
+      expiresAt: EXPIRES,
+    });
     assert.deepEqual(
       agent.lines.map((line) => JSON.parse(line)),
       [
         { op: "load", kind, ...held },
         { op: "get", kind },
+        { op: "peek", kind },
       ],
     );
   }
@@ -142,7 +191,8 @@ test("stopped: no socket file, and a path that is not a socket", async (t) => {
 });
 
 test("no-answer: a server that never replies returns within the 500 ms default", async (t) => {
-  const agent = await fakeAgent(t, () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const agent = await fakeAgent(t, () => t.mock.timers.tick(500));
   const started = Date.now();
   const reply = await getToken("org", agent.sock);
   const elapsed = Date.now() - started;
@@ -154,7 +204,8 @@ test("no-answer: a server that never replies returns within the 500 ms default",
 });
 
 test("no-answer: a shorter timeout is honoured", async (t) => {
-  const agent = await fakeAgent(t, () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const agent = await fakeAgent(t, () => t.mock.timers.tick(100));
   const started = Date.now();
   assert.deepEqual(await getToken("org", agent.sock, 100), {
     kind: "no-answer",
@@ -199,7 +250,7 @@ test("loadToken: ok, refused, stopped and no answer", async (t) => {
   assert.match(gone.ok ? "" : gone.reason, /not running/);
 
   const silent = await fakeAgent(t, () => {});
-  const unanswered = await loadToken("pat", pat, silent.sock, 100);
+  const unanswered = await loadToken("pat", pat, silent.sock, 5);
   assert.equal(unanswered.ok, false);
   assert.match(unanswered.ok ? "" : unanswered.reason, /did not answer/);
 });
