@@ -5,11 +5,12 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   readSync,
   realpathSync,
   statSync,
 } from "node:fs";
-import { sep } from "node:path";
+import { join, sep } from "node:path";
 import { preprocessText } from "../core/entry-text.ts";
 
 // worker と将来の Codex アダプタの境界
@@ -350,4 +351,42 @@ export function reduceTranscript(opts: {
       restarted,
     },
   };
+}
+
+const SESSION_PREFIX = /^[0-9a-f]{8}$/;
+const TRANSCRIPT_NAME = /^[0-9a-f]{8}-[0-9a-f-]{27}\.jsonl$/;
+
+// session id の先頭 8 桁から、projectsDir の下の project ごとのディレクトリを 1 段だけ探して
+// transcript を 1 つに決める。0 件・2 件以上・開いてよい範囲の検査に落ちたものは理由つきで返す。
+// 開いて読むのは大きさを知る検査だけ（中身は reduceTranscript が改めて検査して読む）
+export function locateTranscript(
+  projectsDir: string,
+  session: string,
+):
+  | { ok: true; path: string; size: number }
+  | { ok: false; reason: "none" | "multiple" | "unreadable" } {
+  if (!SESSION_PREFIX.test(session)) return { ok: false, reason: "none" };
+  const found: string[] = [];
+  try {
+    for (const project of readdirSync(projectsDir)) {
+      let names: string[];
+      try {
+        names = readdirSync(join(projectsDir, project));
+      } catch {
+        continue; // ディレクトリでないもの
+      }
+      for (const name of names)
+        if (name.startsWith(session) && TRANSCRIPT_NAME.test(name))
+          found.push(join(projectsDir, project, name));
+    }
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  }
+  if (found.length === 0) return { ok: false, reason: "none" };
+  if (found.length > 1) return { ok: false, reason: "multiple" };
+  const path = found[0] as string;
+  const checked = checkTranscript(path, projectsDir);
+  return checked.ok
+    ? { ok: true, path, size: checked.value.size }
+    : { ok: false, reason: "unreadable" };
 }

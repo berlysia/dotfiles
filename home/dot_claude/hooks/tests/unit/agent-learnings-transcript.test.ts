@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   checkTranscript,
+  locateTranscript,
   reduceTranscript,
   type TranscriptRejection,
 } from "../../lib/agent-learnings/claude/transcript.ts";
@@ -521,6 +522,58 @@ describe("reduceTranscript range (startOffset and toOffset)", () => {
       ok(r.ok);
       strictEqual(r.value.text, "");
       strictEqual(r.value.startOffset, bytes(first));
+    });
+  });
+});
+
+describe("locateTranscript", () => {
+  const SESSION = "1a2b3c4d";
+  const name = (suffix = "0000-0000-0000-000000000000") =>
+    `${SESSION}-${suffix}.jsonl`;
+  it("finds the one transcript whose file name starts with the 8 digits", () => {
+    withProjects(({ projects }) => {
+      writeFileSync(join(projects, "p", name()), "abcd\n");
+      writeFileSync(
+        join(projects, "p", "ffffffff-0000-0000-0000-000000000000.jsonl"),
+        "x\n",
+      );
+      const r = locateTranscript(projects, SESSION);
+      ok(r.ok);
+      strictEqual(r.size, 5);
+      strictEqual(r.path, join(projects, "p", name()));
+    });
+  });
+  it("reports none for no match and multiple for two matches", () => {
+    withProjects(({ projects }) => {
+      deepStrictEqual(locateTranscript(projects, SESSION), {
+        ok: false,
+        reason: "none",
+      });
+      mkdirSync(join(projects, "q"));
+      writeFileSync(join(projects, "p", name()), "a\n");
+      writeFileSync(
+        join(projects, "q", name("1111-0000-0000-000000000000")),
+        "b\n",
+      );
+      deepStrictEqual(locateTranscript(projects, SESSION), {
+        ok: false,
+        reason: "multiple",
+      });
+    });
+  });
+  it("rejects a symlinked transcript as unreadable", () => {
+    withProjects(({ root, projects }) => {
+      writeFileSync(join(root, "real.jsonl"), "a\n");
+      symlinkSync(join(root, "real.jsonl"), join(projects, "p", name()));
+      deepStrictEqual(locateTranscript(projects, SESSION), {
+        ok: false,
+        reason: "unreadable",
+      });
+    });
+  });
+  it("does not match a malformed session prefix", () => {
+    withProjects(({ projects }) => {
+      strictEqual(locateTranscript(projects, "../..").ok, false);
     });
   });
 });
