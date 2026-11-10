@@ -276,9 +276,12 @@ const byCheckedAscending = (a: Candidate, b: Candidate): number => {
 export function selectGroup(
   candidates: readonly Candidate[],
   limit: number = REVIEW_BATCH_SIZE,
+  // 区間を再現できなかったまとまり（groupKey）。選ばない
+  skip: ReadonlySet<string> = new Set(),
 ): Candidate[] {
   const groups = new Map<string, Candidate[]>();
   for (const candidate of candidates) {
+    if (skip.has(candidate.groupKey)) continue;
     const list = groups.get(candidate.groupKey);
     if (list === undefined) groups.set(candidate.groupKey, [candidate]);
     else list.push(candidate);
@@ -290,4 +293,104 @@ export function selectGroup(
       best = sorted;
   }
   return best === null ? [] : best.slice(0, limit);
+}
+
+// --- 応答の検査 -------------------------------------------------------------
+
+export const REVIEW_EVIDENCE_MAX = 200;
+const ID_PATTERN = /^L-[0-9a-f]{12}$/;
+const FENCE = /```json[^\S\n]*\n([\s\S]*?)```/;
+
+export type Verdict =
+  | { id: string; verdict: "ok" }
+  | { id: string; verdict: "fix"; body: string; evidence: string }
+  | { id: string; verdict: "doubt" }
+  | { id: string; verdict: "dup"; of: string };
+
+export type VerdictsResult =
+  | { ok: true; verdicts: Verdict[] }
+  | { ok: false; reason: string };
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const onlyKeys = (
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): boolean =>
+  Object.keys(record).length === keys.length &&
+  keys.every((key) => key in record);
+
+// 応答は候補の id ごとにちょうど 1 つの判定。形・個数・id・根拠の長さ・dup の相手の
+// どれか 1 つでも外れたら応答全体を捨てる（部分採用はしない）。理由は固定の文言
+export function parseVerdicts(
+  response: string,
+  candidateIds: readonly string[],
+  fileIds: ReadonlySet<string>,
+): VerdictsResult {
+  const fail = (reason: string): VerdictsResult => ({ ok: false, reason });
+  const text = FENCE.exec(response)?.[1] ?? response;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return fail("not json");
+  }
+  if (!isRecord(parsed) || !onlyKeys(parsed, ["schemaVersion", "verdicts"]))
+    return fail("top-level keys");
+  if (parsed["schemaVersion"] !== 1) return fail("schemaVersion");
+  const raw = parsed["verdicts"];
+  if (!Array.isArray(raw)) return fail("verdicts is not an array");
+  if (raw.length !== candidateIds.length) return fail("verdict count");
+  const wanted = new Set(candidateIds);
+  const seen = new Set<string>();
+  const verdicts: Verdict[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) return fail("verdict shape");
+    const id = item["id"];
+    if (typeof id !== "string" || !ID_PATTERN.test(id))
+      return fail("verdict id");
+    if (!wanted.has(id)) return fail("verdict for a non-candidate");
+    if (seen.has(id)) return fail("duplicate verdict");
+    seen.add(id);
+    switch (item["verdict"]) {
+      case "ok":
+      case "doubt":
+        if (!onlyKeys(item, ["id", "verdict"])) return fail("verdict keys");
+        verdicts.push({ id, verdict: item["verdict"] });
+        break;
+      case "fix": {
+        if (!onlyKeys(item, ["id", "verdict", "body", "evidence"]))
+          return fail("verdict keys");
+        const body = item["body"];
+        const evidence = item["evidence"];
+        if (typeof body !== "string" || body === "") return fail("fix body");
+        if (
+          typeof evidence !== "string" ||
+          evidence.length < 1 ||
+          evidence.length > REVIEW_EVIDENCE_MAX
+        )
+          return fail("fix evidence");
+        verdicts.push({ id, verdict: "fix", body, evidence });
+        break;
+      }
+      case "dup": {
+        if (!onlyKeys(item, ["id", "verdict", "of"]))
+          return fail("verdict keys");
+        const of = item["of"];
+        if (
+          typeof of !== "string" ||
+          of === id ||
+          !ID_PATTERN.test(of) ||
+          !fileIds.has(of)
+        )
+          return fail("dup partner");
+        verdicts.push({ id, verdict: "dup", of });
+        break;
+      }
+      default:
+        // add・remove など、判定以外
+        return fail("unknown verdict");
+    }
+  }
+  return { ok: true, verdicts };
 }

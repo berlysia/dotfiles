@@ -148,6 +148,8 @@ export function buildWorkerOptions(input: {
   claudePath: string | undefined;
   env: Record<string, string>;
   abortController: AbortController;
+  // 省けば抽出用の prompt。見直しなど別の仕事が、設定はそのままに prompt だけを替える
+  systemPrompt?: string;
 }): Options {
   return {
     model: "sonnet",
@@ -159,7 +161,7 @@ export function buildWorkerOptions(input: {
     persistSession: false,
     maxTurns: 1,
     maxBudgetUsd: DISTILL_MAX_BUDGET_USD,
-    systemPrompt: SYSTEM_PROMPT,
+    systemPrompt: input.systemPrompt ?? SYSTEM_PROMPT,
     permissionMode: "default",
     canUseTool: async () => ({
       behavior: "deny",
@@ -182,6 +184,7 @@ export async function runDistill(opts: {
   claudePath: string | undefined;
   parentEnv: Readonly<Record<string, string | undefined>>;
   timeoutMs?: number;
+  systemPrompt?: string;
 }): Promise<DistillResult> {
   const abortController = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -200,6 +203,9 @@ export async function runDistill(opts: {
         claudePath: opts.claudePath,
         env: buildWorkerEnv(opts.parentEnv, { markWorker: true }),
         abortController,
+        ...(opts.systemPrompt === undefined
+          ? {}
+          : { systemPrompt: opts.systemPrompt }),
       }),
     });
     for await (const message of conversation) {
