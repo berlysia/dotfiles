@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import type { OAuthTokens } from "./oauth.ts";
 import { hostPlatform } from "./platform.ts";
+import { defaultOrgsPath, readOnePasswordAccount } from "./orgs.ts";
 
 // Opens 1Password with the Windows op.exe (approved by Windows Hello through
 // the desktop app) or, over SSH or without op.exe, the Linux op signed in in
@@ -104,12 +105,66 @@ type ItemJson = { id?: string; fields?: ItemField[] } & Record<string, unknown>;
 export class OnePassword {
   readonly command: OpCommand;
   private readonly sessionEnv: Record<string, string> = {};
+  private account: OpResult<string[]> | undefined;
 
   constructor(command: OpCommand) {
     this.command = command;
   }
 
+  private accountArgs(): OpResult<string[]> {
+    if (this.command === "op.exe") return { ok: true, value: [] };
+    this.account ??= this.selectAccount();
+    return this.account;
+  }
+
+  private selectAccount(): OpResult<string[]> {
+    const file = defaultOrgsPath();
+    const failed = (detail: string): OpResult<string[]> => ({
+      ok: false,
+      reason: `1Password could not be opened: ${detail}; set "onePasswordAccount": "<URL>" in ${file}`,
+    });
+    const configured = readOnePasswordAccount(file);
+    if (!configured.ok) return failed(configured.reason);
+    if (configured.value !== undefined) {
+      return { ok: true, value: ["--account", configured.value] };
+    }
+    const result = spawnSync("op", ["account", "list", "--format", "json"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+      maxBuffer: 1 << 20,
+    });
+    if (result.status !== 0) return failed("op account list failed");
+    let accounts: { url?: string }[];
+    try {
+      accounts = JSON.parse(result.stdout);
+    } catch {
+      return failed("op account list returned malformed JSON");
+    }
+    if (
+      !Array.isArray(accounts) ||
+      !accounts.every(
+        (entry) =>
+          entry !== null &&
+          typeof entry === "object" &&
+          typeof entry.url === "string" &&
+          entry.url !== "",
+      )
+    ) {
+      return failed("op account list returned invalid accounts");
+    }
+    const selected =
+      accounts.find((entry) => entry.url === "my.1password.com") ??
+      (accounts.length === 1 ? accounts[0] : undefined);
+    return selected?.url
+      ? { ok: true, value: ["--account", selected.url] }
+      : failed("could not select a 1Password account");
+  }
+
   private run(args: string[], input?: string): OpResult<string> {
+    const account = this.accountArgs();
+    if (!account.ok) return account;
+    args = [...args, ...account.value];
     // op reads a piped template only when its stdin is a FIFO. spawnSync hands
     // the child a socket (Node) or a memfd (Bun), which op ignores: `item edit`
     // then saves the item unchanged and `item create` asks for --category. A
@@ -141,23 +196,29 @@ export class OnePassword {
   // in this process's environment for the later calls and nowhere else.
   ensureSignedIn(): OpResult<void> {
     if (this.command === "op.exe") return { ok: true, value: undefined };
-    if (
-      spawnSync("op", ["whoami"], {
+    const account = this.accountArgs();
+    if (!account.ok) return account;
+    const whoami = () =>
+      spawnSync("op", ["whoami", ...account.value], {
         stdio: "ignore",
         env: { ...process.env, ...this.sessionEnv },
-      }).status === 0
-    ) {
+      }).status === 0;
+    if (whoami()) {
       return { ok: true, value: undefined };
     }
-    const r = spawnSync("op", ["signin"], {
+    const r = spawnSync("op", ["signin", ...account.value], {
       encoding: "utf8",
       stdio: ["inherit", "pipe", "inherit"],
       timeout: 300_000,
+      env: { ...process.env, ...this.sessionEnv },
     });
     if (r.status !== 0) return { ok: false, reason: "op signin failed" };
     const m = /export (OP_SESSION_[A-Za-z0-9_]+)="([^"]+)"/.exec(r.stdout);
     const [, name, session] = m ?? [];
     if (!name || !session) {
+      if (whoami()) {
+        return { ok: true, value: undefined };
+      }
       return { ok: false, reason: "op signin printed no session" };
     }
     this.sessionEnv[name] = session;

@@ -72,7 +72,7 @@ export async function loadPat(
     stage = "the PAT could not be read";
     const pat = run.read(op, vault, defaultPatItem);
     if (!pat.ok) {
-      if (pat.reason === "1Password could not be opened")
+      if (pat.reason.startsWith("1Password could not be opened"))
         return skipped(pat.reason);
       // OnePassword's existing runner reports a killed read as "exit signal",
       // without retaining whether its timeout or another signal killed it.

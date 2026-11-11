@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { OpResult } from "./onepassword.ts";
 
 export type OrgsResult =
   | { ok: true; orgs: readonly string[] }
@@ -8,6 +9,36 @@ export type OrgsResult =
 
 export function defaultOrgsPath(): string {
   return path.join(homedir(), ".config", "gh-auth", "orgs.json");
+}
+
+export function readOnePasswordAccount(
+  file: string = defaultOrgsPath(),
+): OpResult<string | undefined> {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+    if (code === "ENOENT") return { ok: true, value: undefined };
+    return { ok: false, reason: `cannot read ${file}: ${code}` };
+  }
+  let raw: { onePasswordAccount?: string };
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: `${file} is not valid JSON` };
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, reason: `${file} must be an object` };
+  }
+  const account = raw.onePasswordAccount;
+  if (account !== undefined && typeof account !== "string") {
+    return {
+      ok: false,
+      reason: `${file}: "onePasswordAccount" must be a string`,
+    };
+  }
+  return { ok: true, value: account === "" ? undefined : account };
 }
 
 export function readOrgs(file: string = defaultOrgsPath()): OrgsResult {
