@@ -9,8 +9,10 @@ set -uo pipefail
 usage() {
     cat <<'USAGE'
 Usage: sshk <subcommand>
-  unlock   Load the SSH keys listed in ~/.config/ssh-route/keys from 1Password
-           into the agent, for agentLifetimeMinutes of ~/.config/gh-auth/config.json.
+  unlock [--lifetime <minutes>]
+           Load the SSH keys listed in ~/.config/ssh-route/keys from 1Password
+           into the agent, for agentLifetimeMinutes of ~/.config/gh-auth/config.json,
+           or for --lifetime minutes (whole minutes, 1-480) in this call only.
            Needs a human at a terminal. Never loads the git signing key.
   lock     Remove every key from the agent. Does not need a human.
   status   Show whether the agent runs and which keys it holds. Does not need a human.
@@ -40,8 +42,8 @@ done
 sub="$1"
 shift
 case "$sub" in
-wait) ;; # wait parses its own arguments (exit 64 from the TypeScript side)
-unlock | lock | status) [ $# -eq 0 ] || bad_usage "$sub takes no arguments" ;;
+wait | unlock) ;; # these parse their own arguments (exit 64 from the TypeScript side)
+lock | status) [ $# -eq 0 ] || bad_usage "$sub takes no arguments" ;;
 *) bad_usage "unknown subcommand: $sub" ;;
 esac
 
@@ -69,7 +71,7 @@ fi
 # Without XDG_RUNTIME_DIR there is no fixed socket and nothing to lock: the
 # TypeScript side reports it (after the terminal check for unlock).
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
-    exec bun --config=/dev/null --no-env-file --no-install run --silent "$share/sshk.ts" "$sub"
+    exec bun --config=/dev/null --no-env-file --no-install run --silent "$share/sshk.ts" "$sub" "$@"
 fi
 
 lock_dir="$XDG_RUNTIME_DIR/sshk"
@@ -89,7 +91,7 @@ else
     wait_args=(-w "${SSHK_LOCK_WAIT_SECONDS:-5}" -E "$BUSY")
 fi
 perl "$flock_helper" "${wait_args[@]}" "$lock_dir/sshk.lock" \
-    bun --config=/dev/null --no-env-file --no-install run --silent "$share/sshk.ts" "$sub"
+    bun --config=/dev/null --no-env-file --no-install run --silent "$share/sshk.ts" "$sub" "$@"
 rc=$?
 [ "$rc" -eq "$BUSY" ] && echo "sshk: another sshk is running; try again" >&2
 exit "$rc"

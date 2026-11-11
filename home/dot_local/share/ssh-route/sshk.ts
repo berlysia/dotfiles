@@ -177,7 +177,18 @@ export function sameKeySet(
   return left.size === right.size && [...left].every((k) => right.has(k));
 }
 
-function unlock(env: NodeJS.ProcessEnv): void {
+function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
+  // Argument errors come before every other check: nothing is read, loaded or
+  // started (no op) for a call that is malformed.
+  let lifetimeOverride: number | undefined;
+  try {
+    lifetimeOverride = parseUnlockArgs(args).lifetimeMinutes;
+  } catch (error) {
+    process.stderr.write(
+      `sshk unlock: ${(error as Error).message}\n${UNLOCK_USAGE}\n`,
+    );
+    process.exit(64);
+  }
   if (process.stdin.isTTY !== true || !isHuman(env)) {
     fail(EXIT.notHuman, "refusing: only a human at a terminal loads keys");
   }
@@ -204,7 +215,9 @@ function unlock(env: NodeJS.ProcessEnv): void {
       `${config.reason}; fix ${shown(defaultConfigPath())} (agentLifetimeMinutes)`,
     );
   }
-  const seconds = config.config.agentLifetimeMinutes * 60;
+  const lifetimeMinutes =
+    lifetimeOverride ?? config.config.agentLifetimeMinutes;
+  const seconds = lifetimeMinutes * 60;
 
   const signing = readSigningKeys(runGit, homedir(), readText);
   if (!signing.ok) {
@@ -305,7 +318,7 @@ function unlock(env: NodeJS.ProcessEnv): void {
   }
   const shownKeys = sshAdd(sock, ["-l"]);
   process.stdout.write(
-    `sshk: ${heldKeys.length} key(s) loaded for ${config.config.agentLifetimeMinutes} minutes:\n`,
+    `sshk: ${heldKeys.length} key(s) loaded for ${lifetimeMinutes} minutes:\n`,
   );
   for (const line of shownKeys.stdout.split("\n").filter((l) => l !== "")) {
     process.stdout.write(`  ${printable(line)}\n`);
@@ -331,6 +344,40 @@ function lock(env: NodeJS.ProcessEnv): void {
   fail(EXIT.agent, `ssh-add -D failed (exit ${r.status ?? "signal"})`);
 }
 
+// Keys loaded from stdin show "(stdin)" as their comment in `ssh-add -l`. The
+// list file knows the real name, so status shows that for a matching
+// fingerprint. A missing or unreadable list, or a listed key without a
+// comment, yields nothing: status never fails because of the list. The line is
+// rebuilt from ssh-add's own fields and the comment, not taken from ssh-keygen,
+// which would escape control characters itself and hide a missing sanitizer.
+function listedCommentsByFingerprint(
+  env: NodeJS.ProcessEnv,
+): Map<string, string> {
+  const comments = new Map<string, string>();
+  const list = readKeyList(keyListPath(env));
+  if (!list.ok) return comments;
+  for (const key of list.value) {
+    if (key.comment === "") continue;
+    const fingerprint = fingerprintLine(key, "")?.split(" ")[1];
+    if (fingerprint !== undefined) comments.set(fingerprint, key.comment);
+  }
+  return comments;
+}
+
+// "256 SHA256:... (stdin) (ED25519)" -> "256 SHA256:... <comment> (ED25519)".
+const AGENT_LINE = /^(\S+\s+\S+)\s+.*\s+(\([^()\s]*\))$/;
+
+function withListedComment(
+  line: string,
+  comments: Map<string, string>,
+): string {
+  const comment = comments.get(line.split(" ")[1] ?? "");
+  const m = AGENT_LINE.exec(line);
+  return comment === undefined || m === null
+    ? line
+    : `${m[1]} ${comment} ${m[2]}`;
+}
+
 function status(env: NodeJS.ProcessEnv): void {
   const sock = fixedSocket(env);
   if (sock === undefined) {
@@ -340,8 +387,12 @@ function status(env: NodeJS.ProcessEnv): void {
   const r = sshAdd(sock, ["-l"]);
   if (r.status === 0) {
     const lines = r.stdout.split("\n").filter((l) => l !== "");
+    const comments = listedCommentsByFingerprint(env);
     process.stdout.write(`sshk: agent running, ${lines.length} key(s):\n`);
-    for (const line of lines) process.stdout.write(`  ${printable(line)}\n`);
+    for (const line of lines) {
+      const shownLine = withListedComment(line, comments);
+      process.stdout.write(`  ${printable(shownLine)}\n`);
+    }
   } else if (r.status === 1) {
     process.stdout.write("sshk: agent running, no keys\n");
   } else if (r.status === 2) {
@@ -360,32 +411,44 @@ type WaitDependencies = {
   intervalMs: number;
 };
 
+const UNLOCK_USAGE = "Usage: sshk unlock [--lifetime <minutes>]";
 const WAIT_USAGE = "Usage: sshk wait [--timeout <minutes>]";
 const WAIT_PROBE_TIMEOUT_MS = 2000;
 const WAIT_INTERVAL_MS = 2000;
 
-export function parseWaitArgs(args: string[]): { timeoutMinutes: number } {
-  let timeoutMinutes = 60;
-  let hasTimeout = false;
+// One option that takes whole minutes from 1 to 480, given at most once.
+function parseMinutesOption(
+  option: string,
+  args: string[],
+): number | undefined {
+  let minutes: number | undefined;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] !== "--timeout")
-      throw new Error(`unknown argument: ${args[i]}`);
+    if (args[i] !== option) throw new Error(`unknown argument: ${args[i]}`);
     const value = args[++i];
     if (
-      hasTimeout ||
+      minutes !== undefined ||
       !value ||
       !/^\d+$/.test(value) ||
       Number(value) < 1 ||
       Number(value) > 480
     ) {
       throw new Error(
-        "--timeout must be specified once, in whole minutes from 1 to 480",
+        `${option} must be specified once, in whole minutes from 1 to 480`,
       );
     }
-    hasTimeout = true;
-    timeoutMinutes = Number(value);
+    minutes = Number(value);
   }
-  return { timeoutMinutes };
+  return minutes;
+}
+
+export function parseWaitArgs(args: string[]): { timeoutMinutes: number } {
+  return { timeoutMinutes: parseMinutesOption("--timeout", args) ?? 60 };
+}
+
+export function parseUnlockArgs(args: string[]): {
+  lifetimeMinutes: number | undefined;
+} {
+  return { lifetimeMinutes: parseMinutesOption("--lifetime", args) };
 }
 
 // Asks the fixed agent whether it holds a key, by the exit code of ssh-add -l
@@ -510,7 +573,7 @@ export async function waitMain(
 export function main(argv: string[], env: NodeJS.ProcessEnv): void {
   switch (argv[0]) {
     case "unlock":
-      return unlock(env);
+      return unlock(env, argv.slice(1));
     case "lock":
       return lock(env);
     case "status":
