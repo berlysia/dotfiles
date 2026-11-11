@@ -67,7 +67,7 @@ textlint-global --format json <本文の絶対パス>.md
 yomiyasu の check（run）:
 
 ```bash
-python3 ../yomiyasu/scripts/yomiyasu_check.py run --source <原文のコピー>.md --final <最終稿>.md --stance <勧め|決まり|説明> --fact-gaps
+python3 -I ../yomiyasu/scripts/yomiyasu_check.py run --source <原文のコピー>.md --final <最終稿>.md --stance <勧め|決まり|説明> --fact-gaps
 ```
 
 - `--source` は照合する原文。重ねるときは、最初の原文のコピー（`../ja-fact-preservation/SKILL.md` の「重ねて使うときの原文」で作ったもの）のパスを渡す。コピーを使えば、原文のファイルを最終稿で上書きしたときに、原文と最終稿が同じファイルになって止まることがない。
@@ -78,13 +78,14 @@ python3 ../yomiyasu/scripts/yomiyasu_check.py run --source <原文のコピー>.
 - `--doc-type` と `--reader` は、入口が種類と読み手の段階を決めたときだけ足す。
 - `--fact-gaps` は、最終稿にある曖昧な文を数える。原文とは比べない。事実が原文と一致しているかの照合ではない。
 - `--no-record` は記録を残さない指定。付ける条件は「記録」に書く。
-- `python3` が無ければ `python` か `py -3` で走らせる。
+- `-I` は、`PYTHONPATH` などの環境変数と、利用者ごとの site-packages を Python に読ませない指定である。スクリプトは隣のファイルをパスで読むので、`-I` を付けても動く。verify にも付ける。
+- `python3` が無ければ `python -I` か `py -3 -I` で走らせる。
 - check は Bash から CLI として直接呼ぶ。lint と diff を別々に呼んだり、関数を取り込んだりしない。
 
 yomiyasu の check（verify）:
 
 ```bash
-python3 ../yomiyasu/scripts/yomiyasu_check.py verify --final <提出する本文のファイル>
+python3 -I ../yomiyasu/scripts/yomiyasu_check.py verify --final <提出する本文のファイル>
 ```
 
 - ファイルを作らないときは、同じ本文を標準入力から `--final -` で渡す。
