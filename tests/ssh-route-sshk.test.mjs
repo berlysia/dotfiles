@@ -255,7 +255,11 @@ function setup(t) {
 
 // Runs `sshk <sub>` and resolves { status, out, err } (stdout and stderr kept
 // apart). With a terminal the output goes to files, since the pty merges both.
-function start(ctx, sub, { tty = true, env = {}, cwd = ctx.work } = {}) {
+function start(
+  ctx,
+  sub,
+  { tty = true, env = {}, cwd = ctx.work, extra = [] } = {},
+) {
   const merged = { ...ctx.env, ...env };
   for (const k of Object.keys(merged))
     if (merged[k] === undefined) delete merged[k];
@@ -266,9 +270,9 @@ function start(ctx, sub, { tty = true, env = {}, cwd = ctx.work } = {}) {
   const errFile = `${outFile}.err`;
   const [cmd, args] = tty
     ? terminal(
-        `cd ${q(cwd)} && exec bash ${q(entry)} ${sub} >${q(outFile)} 2>${q(errFile)}`,
+        `cd ${q(cwd)} && exec bash ${q(entry)} ${sub} ${extra.map(q).join(" ")} >${q(outFile)} 2>${q(errFile)}`,
       )
-    : noTerminal(["bash", entry, sub]);
+    : noTerminal(["bash", entry, sub, ...extra]);
   const child = spawn(cmd, args, {
     env: merged,
     cwd,
@@ -878,6 +882,159 @@ describe("sshk locking and status", concurrency, () => {
     assert.equal(r.status, 0, r.err);
     assert.match(r.out, /agent not running/);
   });
+});
+
+describe("sshk unlock --lifetime", concurrency, () => {
+  const lastTime = (ctx) => {
+    const m = [...ctx.read("ssh-add.log").matchAll(/-q -t (\d+) -/g)];
+    return m.at(-1)?.[1];
+  };
+
+  test(
+    "--lifetime 30 loads for 1800 s and says 30 minutes",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      const r = await run(ctx, "unlock", { extra: ["--lifetime", "30"] });
+      assert.equal(r.status, 0, r.err);
+      assert.equal(lastTime(ctx), "1800");
+      assert.match(r.out, /1 key\(s\) loaded for 30 minutes/);
+      assert.deepEqual(ctx.agentIds(), [key.id]);
+    },
+  );
+
+  test(
+    "without the option the configured lifetime is used",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 0, r.err);
+      assert.equal(lastTime(ctx), String(450 * 60));
+      assert.match(r.out, /loaded for 450 minutes/);
+    },
+  );
+
+  test("the bounds 1 and 480 are accepted", opts, async (t) => {
+    for (const [minutes, seconds] of [
+      ["1", "60"],
+      ["480", "28800"],
+    ]) {
+      const { ctx } = loaded(t, setup(t));
+      const r = await run(ctx, "unlock", { extra: ["--lifetime", minutes] });
+      assert.equal(r.status, 0, r.err);
+      assert.equal(lastTime(ctx), seconds);
+    }
+  });
+
+  test("invalid forms: 64, no op, nothing loaded", opts, async (t) => {
+    const { ctx } = loaded(t);
+    for (const args of [
+      ["--lifetime", "0"],
+      ["--lifetime", "481"],
+      ["--lifetime", "abc"],
+      ["--lifetime", "1.5"],
+      ["--lifetime", ""],
+      ["--lifetime", "5", "--lifetime", "6"],
+      ["--lifetime"],
+      ["extra"],
+    ]) {
+      const r = await run(ctx, "unlock", { extra: args });
+      assert.equal(r.status, 64, `${args.join(" ")}: ${r.err}`);
+      assert.match(r.err, /Usage: sshk unlock/);
+    }
+    assert.deepEqual(ctx.calls(), []);
+    assert.deepEqual(ctx.agentIds(), []);
+  });
+
+  test("--help mentions --lifetime", opts, async (t) => {
+    const ctx = setup(t);
+    const r = await run(ctx, "--help", { tty: false });
+    assert.match(r.out, /unlock \[--lifetime <minutes>\]/);
+  });
+});
+
+describe("sshk status shows the names from the key list", concurrency, () => {
+  // Like a key out of 1Password: no comment in the private key, so ssh-add
+  // shows "(stdin)".
+  const stdinLoad = (ctx, key) => {
+    const c = spawnSync(
+      "/usr/bin/ssh-keygen",
+      ["-q", "-c", "-C", "", "-f", key.file],
+      { encoding: "utf8" },
+    );
+    assert.equal(c.status, 0, c.stderr);
+    const r = spawnSync("/usr/bin/ssh-add", ["-q", "-"], {
+      env: { SSH_AUTH_SOCK: ctx.fixedSock },
+      input: fs.readFileSync(key.file),
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const short = (key) => key.pub.split(" ").slice(0, 2).join(" ");
+
+  test(
+    "a listed key with a comment: the comment, not (stdin)",
+    opts,
+    async (t) => {
+      const ctx = setup(t);
+      ctx.startAgent(ctx.fixedSock);
+      const key = ctx.genKey("k1");
+      stdinLoad(ctx, key);
+      ctx.writeList(`${short(key)} GitHub SSH Key`);
+      const r = await run(ctx, "status", { tty: false });
+      assert.equal(r.status, 0, r.err);
+      assert.match(r.out, /GitHub SSH Key \(ED25519\)/);
+      assert.ok(r.out.includes(key.fp));
+      assert.doesNotMatch(r.out, /\(stdin\)/);
+    },
+  );
+
+  test(
+    "no list, no comment, or a key not in the list: the agent's line",
+    opts,
+    async (t) => {
+      const ctx = setup(t);
+      ctx.startAgent(ctx.fixedSock);
+      const key = ctx.genKey("k1");
+      const other = ctx.genKey("k2");
+      stdinLoad(ctx, key);
+      const missing = await run(ctx, "status", { tty: false });
+      assert.equal(missing.status, 0, missing.err);
+      assert.match(missing.out, /\(stdin\) \(ED25519\)/);
+      ctx.writeList(short(key));
+      const bare = await run(ctx, "status", { tty: false });
+      assert.match(bare.out, /\(stdin\) \(ED25519\)/);
+      ctx.writeList(`${short(other)} Not Loaded`);
+      const unlisted = await run(ctx, "status", { tty: false });
+      assert.equal(unlisted.status, 0, unlisted.err);
+      assert.match(unlisted.out, /\(stdin\) \(ED25519\)/);
+      assert.doesNotMatch(unlisted.out, /Not Loaded/);
+      fs.writeFileSync(
+        path.join(ctx.home, ".config/ssh-route/keys"),
+        "garbage\n",
+      );
+      const broken = await run(ctx, "status", { tty: false });
+      assert.equal(broken.status, 0, broken.err);
+      assert.match(broken.out, /\(stdin\) \(ED25519\)/);
+    },
+  );
+
+  test(
+    "a control character in the comment is not emitted raw",
+    opts,
+    async (t) => {
+      const ctx = setup(t);
+      ctx.startAgent(ctx.fixedSock);
+      const key = ctx.genKey("k1");
+      stdinLoad(ctx, key);
+      ctx.writeList(`${short(key)} evil\u001b[2Jname`);
+      const r = await run(ctx, "status", { tty: false });
+      assert.equal(r.status, 0, r.err);
+      assert.doesNotMatch(r.out, /\u001b/);
+      assert.match(r.out, /evil\?\[2Jname/);
+    },
+  );
 });
 
 describe("the entry point", concurrency, () => {
