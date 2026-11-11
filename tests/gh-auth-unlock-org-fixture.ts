@@ -68,6 +68,9 @@ export const iso = (msFromNow: number) =>
 
 export type After = { after: (fn: () => void) => void };
 
+// What every fake op answers to "account list"; the tool picks my.1password.com.
+export const FAKE_ACCOUNTS =
+  '[{"url":"tskaigi.1password.com"},{"url":"my.1password.com"}]';
 // op keeps items as JSON files under $FAKE_STATE/items, logs argv, and can be
 // told to fail (FAKE_OP_FAIL=<item subcommand>) or to stall (…_SLEEP_MS).
 export const FAKE_OP = `#!/usr/bin/env bun
@@ -78,6 +81,10 @@ const args = process.argv.slice(2);
 fs.appendFileSync(path.join(state, "op-args.log"), JSON.stringify(args) + "\\n");
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 if (args[0] === "--version" || args[0] === "whoami") process.exit(0);
+if (args[0] === "account" && args[1] === "list") {
+  process.stdout.write('${FAKE_ACCOUNTS}');
+  process.exit(0);
+}
 if (args[0] === "item" && (process.env.FAKE_OP_FAIL ?? "") === args[1]) {
   process.stderr.write("[ERROR] fake failure\\n");
   process.exit(1);
@@ -577,6 +584,8 @@ export async function directUnlock(
         // Darwin cap tests deliberately install a smaller shell fake, with
         // identical read behavior and without an argument log.
         if (ctx.options.servicePlatform === "darwin") {
+          if (args[0] === "account")
+            return { status: 0, stdout: FAKE_ACCOUNTS };
           if (args[0] !== "item") return { status: 0 };
           return {
             status: 0,

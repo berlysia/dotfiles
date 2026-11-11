@@ -11,6 +11,7 @@ import {
   terminal,
   opts,
   PASSPHRASE,
+  ACCOUNT,
   slow,
   flow,
   runAsync,
@@ -34,8 +35,18 @@ describe("ghk unlock mine with a 1Password item", { concurrency: 1 }, () => {
         "unlock --enable-refresh",
       ]);
       assert.deepEqual(ctx.opCalls(), [
-        ["whoami"],
-        ["item", "get", "item-pp", "--vault", "vault1", "--format", "json"],
+        ["account", "list", "--format", "json"],
+        ["whoami", ...ACCOUNT],
+        [
+          "item",
+          "get",
+          "item-pp",
+          "--vault",
+          "vault1",
+          "--format",
+          "json",
+          ...ACCOUNT,
+        ],
       ]);
       assertNoPassphrase(ctx, r.out);
       assert.doesNotMatch(r.out, READ_FROM_OP);
