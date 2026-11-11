@@ -121,6 +121,7 @@ function commandPath(name: string): string | null {
 
 export async function main(
   platform: NodeJS.Platform = hostPlatform,
+  unlockThroughPty: typeof ptyUnlock = ptyUnlock,
 ): Promise<never> {
   const manual = process.argv.slice(2).includes("--manual");
 
@@ -235,7 +236,7 @@ export async function main(
   }
 
   // 8. Type it through the pseudo-terminal, once.
-  const result = await ptyUnlock({
+  const result = await unlockThroughPty({
     ghtknPath,
     passphrase: secret.value,
     restartAgent: () => resetGhtknAgent(process.env, platform),

@@ -123,7 +123,7 @@ describe(
         const ctx = noToken(t);
         const first = start(ctx, ["unlock", "mine"], {
           answer: "y\n",
-          extraEnv: { FAKE_AUTH_SLEEP: "1" },
+          extraEnv: { FAKE_AUTH_HOLD: "1" },
         });
         // The first holds the auth lock from its prompt until auth ends.
         for (let i = 0; i < 400 && !/\[y\/N\]/.test(first.out()); i++) {
@@ -131,7 +131,9 @@ describe(
         }
         assert.match(first.out(), /\[y\/N\]/);
         const second = start(ctx, ["unlock", "mine"]);
-        const [a, b] = await Promise.all([first.done, second.done]);
+        const b = await second.done;
+        ctx.set("auth-release");
+        const a = await first.done;
         assert.equal(a.status, 0, a.out);
         assert.equal(b.status, 9, b.out);
         assert.match(b.out, /another ghk is checking the App token/);

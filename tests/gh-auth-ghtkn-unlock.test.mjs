@@ -1,3 +1,4 @@
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -18,23 +19,21 @@ describe("portable agent restart", () => {
       fs.mkdtempSync(path.join(os.tmpdir(), "reset-")),
     );
     try {
-      fs.writeFileSync(
+      writeFakeBin(
         path.join(root, "systemctl"),
         `#!/bin/sh
 printf '%s\\n' "$*" >> "$HOME/log"
 [ ! -f "$HOME/restart-fails" ]
 `,
-        { mode: 0o755 },
       );
-      fs.writeFileSync(
+      writeFakeBin(
         path.join(root, "launchctl"),
         `#!/bin/sh
 printf '%s\\n' "$*" >> "$HOME/log"
 [ ! -f "$HOME/restart-fails" ]
 `,
-        { mode: 0o755 },
       );
-      fs.writeFileSync(
+      writeFakeBin(
         path.join(root, "ghtkn"),
         `#!/bin/sh
 printf '%s\\n' "$*" >> "$HOME/log"
@@ -44,7 +43,6 @@ else
   echo '{"agent":{"running":true,"locked":true}}'
 fi
 `,
-        { mode: 0o755 },
       );
       const env = {
         HOME: root,
@@ -92,52 +90,27 @@ for (const failure of [
   "missing",
   "truncated",
 ]) {
-  test(`darwin ghtkn ${failure}: checks the job before unlocking`, opts, () => {
-    const ctx = setup();
-    const bin = path.join(ctx.root, "bin");
-    const shim = path.join(bin, "bun");
-    fs.writeFileSync(
-      shim,
-      fs.readFileSync(shim, "utf8").replace("main('linux')", "main('darwin')"),
-    );
-    fs.writeFileSync(
-      path.join(bin, "launchctl"),
-      `#!/bin/sh
-if [ "$1" = kickstart ]; then
-  echo "kickstart $3" >> "$FAKE_STATE/log"
-  exit ${failure === "restart" ? 1 : 0}
-fi
-[ "$1" = print ] || exit 64
-${failure === "print" ? "exit 1" : ""}
-echo 'job = {'
-echo " program = ${failure === "bun" ? "/wrong/bun" : "$HOME/.local/share/mise/shims/bun"}"
-${
-  failure === "missing"
-    ? ""
-    : `echo ' arguments = {'
-echo "$HOME/.local/share/mise/shims/bun"
-echo "${failure === "supervisor" ? "/wrong/lifetime.ts" : "$HOME/.local/share/gh-auth/lifetime.ts"}"
-${failure === "short" ? "" : `echo '${failure === "kind" ? "org" : "ghtkn"}'`}
-echo ' }'`
-}
-${failure === "truncated" ? "" : "echo '}'"}
-`,
-      { mode: 0o755 },
-    );
-    const result = run(ctx);
-    assert.equal(
-      result.status,
-      failure === "none" ? 0 : failure === "restart" ? 4 : 3,
-      result.out,
-    );
-    assert.equal(
-      ctx.log().some((line) => line.startsWith("unlock")),
-      failure === "none",
-      result.out,
-    );
-    if (failure !== "none" && failure !== "restart")
-      assert.match(result.out, /launchctl print/);
-  });
+  test(
+    `darwin ghtkn ${failure}: checks the job before unlocking`,
+    opts,
+    async () => {
+      const ctx = setup();
+      ctx.launchdFailure = failure;
+      const result = await run(ctx, { platform: "darwin" });
+      assert.equal(
+        result.status,
+        failure === "none" ? 0 : failure === "restart" ? 4 : 3,
+        result.out,
+      );
+      assert.equal(
+        ctx.log().some((line) => line.startsWith("unlock")),
+        failure === "none",
+        result.out,
+      );
+      if (failure !== "none" && failure !== "restart")
+        assert.match(result.out, /launchctl print/);
+    },
+  );
 }
 
 // FAKE_UNLOCK_MODE (the pseudo-terminal flow): accept / reject read one line
@@ -182,24 +155,28 @@ test(
     }),
 );
 
-test("a matching cap restarts the agent and unlocks with refresh", opts, () => {
-  const ctx = setup();
-  const r = run(ctx);
-  assert.equal(r.status, 0, r.out);
-  assert.deepEqual(ctx.log(), [
-    "restart ghtkn-agent.service",
-    "unlock --enable-refresh",
-  ]);
-});
+test(
+  "a matching cap restarts the agent and unlocks with refresh",
+  opts,
+  async () => {
+    const ctx = setup();
+    const r = await run(ctx);
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(ctx.log(), [
+      "restart ghtkn-agent.service",
+      "unlock --enable-refresh",
+    ]);
+  },
+);
 
 for (const [name, init] of [
   ["an infinite cap", { cap: "infinity" }],
   ["a different finite cap", { cap: "2h" }],
   ["a pending daemon-reload", { reload: "yes" }],
 ]) {
-  test(`${name} exits 3 without unlocking`, opts, () => {
+  test(`${name} exits 3 without unlocking`, opts, async () => {
     const ctx = setup(init);
-    const r = run(ctx);
+    const r = await run(ctx);
     assert.equal(r.status, 3, r.out);
     assert.ok(!ctx.log().some((l) => l.startsWith("unlock")));
     assert.match(r.out, /not unlocking/);
@@ -209,51 +186,83 @@ for (const [name, init] of [
 test(
   "a cap lifted between restart and unlock is caught (read after)",
   opts,
-  () => {
+  async () => {
     const ctx = setup();
     fs.writeFileSync(path.join(ctx.state, "cap-after-restart"), "infinity\n");
-    const r = run(ctx);
+    const r = await run(ctx);
     assert.equal(r.status, 3, r.out);
     assert.deepEqual(ctx.log(), ["restart ghtkn-agent.service"]);
   },
 );
 
-test("an agent already unlocked is left alone", opts, () => {
+test("an agent already unlocked is left alone", opts, async () => {
   const ctx = setup({ agent: "unlocked" });
-  const r = run(ctx);
+  const r = await run(ctx);
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(ctx.log(), []);
 });
 
-test("no terminal is refused with 5", opts, () => {
+test("no terminal is refused with 5", opts, async () => {
   const ctx = setup();
-  const r = run(ctx, { withTty: false });
+  const r = await run(ctx, { withTty: false });
   assert.equal(r.status, 5, r.out);
   assert.deepEqual(ctx.log(), []);
 });
 
-test("an AI variable is refused with 5 even with a terminal", opts, () => {
-  const ctx = setup();
-  const r = run(ctx, { extraEnv: { CLAUDECODE: "1" } });
-  assert.equal(r.status, 5, r.out);
-  assert.deepEqual(ctx.log(), []);
-});
+test(
+  "an AI variable is refused with 5 even with a terminal",
+  opts,
+  async () => {
+    const ctx = setup();
+    const r = await run(ctx, { extraEnv: { CLAUDECODE: "1" } });
+    assert.equal(r.status, 5, r.out);
+    assert.deepEqual(ctx.log(), []);
+  },
+);
 
 test(
   "a second call waits for the first and then does nothing",
   opts,
   async () => {
     const ctx = setup();
+    ctx.prepareProcess();
     const [cmd, args] = argv(true);
     const start = () =>
       new Promise((resolve) => {
         const child = spawn(cmd, args, {
-          env: { ...ctx.env, FAKE_UNLOCK_SLEEP: "0.5" },
+          env: { ...ctx.env, FAKE_UNLOCK_HOLD: "1" },
           stdio: "ignore",
         });
         child.on("exit", (code) => resolve(code));
       });
-    const codes = await Promise.all([start(), start()]);
+    const first = start();
+    const waitFor = async (ready) => {
+      const deadline = Date.now() + 5000;
+      while (!ready()) {
+        assert.ok(Date.now() < deadline, "lock barrier was not reached");
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+    };
+    let second;
+    try {
+      await waitFor(() => ctx.log().includes("unlock --enable-refresh"));
+      second = start();
+      await waitFor(
+        () =>
+          fs
+            .readFileSync(path.join(ctx.state, "flock-enter"), "utf8")
+            .trim()
+            .split("\n").length === 2,
+      );
+      assert.equal(
+        fs.readFileSync(path.join(ctx.state, "agent"), "utf8").trim(),
+        "locked",
+      );
+    } finally {
+      fs.writeFileSync(path.join(ctx.state, "unlock-release"), "");
+    }
+    assert.ok(second, "the second unlock was started");
+    const codes = await Promise.all([first, second]);
     assert.deepEqual(codes, [0, 0]);
     assert.deepEqual(ctx.log(), [
       "restart ghtkn-agent.service",

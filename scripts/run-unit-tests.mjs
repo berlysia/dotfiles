@@ -7,8 +7,15 @@
 // This script never starts git: unit tests forbid it, and the pre-commit hook
 // is the one that reads the index.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { OS_ONLY } from "./os-only-tests.mjs";
 import { DEFAULT_LIMIT, selectRelatedTests } from "./select-related-tests.mjs";
 
@@ -149,11 +156,27 @@ const inheritedTmp = realpathSync(tmpdir());
 const tmpBase =
   inheritedTmp.length <= MAX_TMP_BASE ? inheritedTmp : realpathSync("/tmp");
 
-const result = spawnSync(
-  process.execPath,
-  ["--import", PRELOAD, "--test", ...flags, ...selected],
-  { stdio: "inherit", env: { ...process.env, TMPDIR: tmpBase } },
-);
+// Isolated workers repeatedly compile the same preload and shared modules.
+// Share Node's code cache within this run, including descendant Node commands;
+// keep it private and temporary so no cache state survives into another run.
+const compileCache = mkdtempSync(join(tmpBase, "unit-compile-cache-"));
+let result;
+try {
+  result = spawnSync(
+    process.execPath,
+    ["--import", PRELOAD, "--test", ...flags, ...selected],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        TMPDIR: tmpBase,
+        NODE_COMPILE_CACHE: compileCache,
+      },
+    },
+  );
+} finally {
+  rmSync(compileCache, { recursive: true, force: true });
+}
 if (result.error) {
   console.error(`run-unit-tests: could not start node: ${result.error}`);
   process.exit(1);
