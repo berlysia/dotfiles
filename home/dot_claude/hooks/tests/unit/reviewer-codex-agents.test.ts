@@ -1,22 +1,17 @@
-import { readFileSync } from "node:fs";
-import { strictEqual, ok, throws } from "node:assert";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deepStrictEqual, strictEqual, ok, throws } from "node:assert";
 import { describe, it } from "node:test";
 import { REVIEWER_SLUGS } from "../../lib/workflow-review-core.ts";
-import {
-  EFFORT_VALUES,
-  MODEL_PATTERN,
-  SAFE_PATH_PATTERN,
-} from "../../../scripts/reviewer-codex-run.ts";
-
-// logic-validator uses the shared Codex entrance; the other nine call the
-// Codex runner directly.
-const ENTRANCE_SLUG = "logic-validator";
-
-const instruction = (SLUG: string) =>
-  "依頼の先頭行が `executor: codex` なら、2 行目 `brief:`、3 行目 `root:`、4 行目 `model:`、5 行目 `effort:` の値を先に確かめる。brief と root は `^/[A-Za-z0-9._/-]+$`、model は `^gpt-[0-9a-z.-]{1,32}$`、effort は `^(low|medium|high|xhigh|max)$` にすべて一致しなければならない。すべて一致すれば `bun ~/.claude/scripts/reviewer-codex-run.ts -m <model の値> -c model_reasoning_effort=<effort の値> <slug> '<brief の値>' '<root の値>'` を、brief と root の値は単引用符で囲み、model と effort の値は引用符で囲まずに、Bash ツールの `run_in_background` で 1 回だけ実行する。終わりの通知を待ってから、その標準出力だけをそのまま返す。待っている間はほかのことをしない。一致しなければ実行せず、`reviewed-by: codex failed` と `reason: bad-arguments` の 2 行だけを返す。どちらの場合も自分ではレビューせず、ほかのことはしない。".replace(
-    "<slug>",
-    SLUG,
-  );
 export function checkEntranceDefinition(slug: string, text: string): void {
   const parts = text.split("---");
   const body = parts.slice(2).join("---").trim();
@@ -40,45 +35,124 @@ export function checkEntranceDefinition(slug: string, text: string): void {
   ok(paragraph.includes("通常のレビューには切り替えない"));
   ok(paragraph.includes("`bun ~/.claude/scripts/reviewer-run.ts codex "));
   ok(!text.includes("opencode-go/gpt-6-luna"));
-  const tools = /^tools:.*$/m.exec(parts[1] ?? "")?.[0];
-  ok(!tools || /\bBash\b/.test(tools), `${slug}.md: missing Bash`);
-  // Keep the prompt's Codex validators equal to the runner's validators.
-  const spans = [...paragraph.matchAll(/`(\^[^`]+)`/g)].map((m) => m[1]);
-  strictEqual(spans[0], SAFE_PATH_PATTERN.source.replaceAll("\\/", "/"));
-  strictEqual(spans[1], MODEL_PATTERN.source);
-  strictEqual(spans[2], `^(${EFFORT_VALUES.join("|")})$`);
+  checkTools(slug, text);
+  checkShellBoundary(slug, text);
 }
-export function checkDefinition(slug: string, text: string): void {
-  if (slug === ENTRANCE_SLUG) return checkEntranceDefinition(slug, text);
+
+function checkDefinition(slug: string, text: string): void {
+  if (slug === "logic-validator") return checkEntranceDefinition(slug, text);
+  checkTools(slug, text);
+  checkShellBoundary(slug, text);
+}
+
+function checkTools(slug: string, text: string): void {
+  const tools = /^tools:.*$/m.exec(text.split("---")[1] ?? "")?.[0];
+  ok(!tools || /\bBash\b/.test(tools), `${slug}.md: missing Bash`);
+}
+
+function checkShellBoundary(slug: string, text: string) {
   const parts = text.split("---");
-  const line = instruction(slug);
-  ok(
-    parts.slice(2).join("---").trimStart().startsWith(line),
-    `${slug}.md: missing instruction`,
-  );
-  const tools = /^tools:.*$/m.exec(parts[1] ?? "")?.[0];
-  ok(!tools || /\bBash\b/.test(tools), `${slug}.md: missing Bash`);
+  const body = parts.slice(2).join("---");
+  const paragraph = body
+    .split(/\n\s*\n/)
+    .find((part) => part.includes("executor:"));
+  const commands = [
+    ...(paragraph ?? "").matchAll(/`(bun ~\/\.claude\/scripts\/[^\x60]+)`/g),
+  ];
+  strictEqual(commands.length, 1);
+  const command = commands[0]?.[1] ?? "";
+  const entrance = slug === "logic-validator";
+  const runner = entrance ? "reviewer-run.ts" : "reviewer-codex-run.ts";
+  const executor = entrance ? " codex" : "";
   strictEqual(
-    line.match(/`(\^\/[^`]+)`/)?.[1],
-    SAFE_PATH_PATTERN.source.replaceAll("\\/", "/"),
+    command,
+    `bun ~/.claude/scripts/${runner}${executor} -m '<model の値>' -c 'model_reasoning_effort=<effort の値>' ${slug} '<brief の値>' '<root の値>'`,
   );
-  // The line carries its own copies of the validators; keep them equal to the
-  // script's so the haiku-side check and the script-side check cannot drift.
-  const spans = [...line.matchAll(/`(\^[^`]+)`/g)].map((m) => m[1]);
-  strictEqual(spans[1], MODEL_PATTERN.source);
-  strictEqual(spans[2], `^(${EFFORT_VALUES.join("|")})$`);
+  ok(!/`\^/.test(paragraph ?? ""));
+  for (const required of [
+    "単引用符",
+    "改行",
+    "bad-arguments: request",
+    "bad-arguments: quote",
+  ]) {
+    ok(paragraph?.includes(required), `${slug}: missing ${required}`);
+  }
+  const directory = realpathSync(
+    mkdtempSync(join(tmpdir(), "reviewer-shell-test-")),
+  );
+  try {
+    const record = join(directory, "argv");
+    const markers = Array.from({ length: 4 }, (_, i) =>
+      join(directory, `sentinel-${i}`),
+    );
+    writeFileSync(
+      join(directory, "bun"),
+      '#!/bin/sh\nprintf "%s\\n" "$@" > "$REVIEWER_ARGV"\n',
+      { mode: 0o700 },
+    );
+    for (const [model, effort, brief, root] of [
+      [
+        "gpt-6-luna",
+        "max",
+        `/tmp/x/a;touch ${markers[0]}`,
+        `/tmp/$(touch ${markers[1]})`,
+      ],
+      [
+        `gpt-x;touch ${markers[2]}`,
+        `max$(touch ${markers[3]})`,
+        "/tmp/brief",
+        "/tmp/root",
+      ],
+    ]) {
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          command
+            .replace("<model の値>", () => model)
+            .replace("<effort の値>", () => effort)
+            .replace("<brief の値>", () => brief)
+            .replace("<root の値>", () => root),
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            HOME: directory,
+            PATH: `${directory}:${process.env.PATH}`,
+            REVIEWER_ARGV: record,
+          },
+        },
+      );
+      strictEqual(result.status, 0, result.stderr);
+      deepStrictEqual(readFileSync(record, "utf8").trimEnd().split("\n"), [
+        join(directory, ".claude", "scripts", runner),
+        ...(entrance ? ["codex"] : []),
+        "-m",
+        model,
+        "-c",
+        `model_reasoning_effort=${effort}`,
+        slug,
+        brief,
+        root,
+      ]);
+      ok(markers.every((marker) => !existsSync(marker)));
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
+
+function definition(slug: string): string {
+  return readFileSync(
+    new URL(`../../../agents/${slug}.md`, import.meta.url),
+    "utf8",
+  );
+}
+
 describe("Codex reviewer definitions", () => {
   for (const slug of REVIEWER_SLUGS)
-    it(slug, () =>
-      checkDefinition(
-        slug,
-        readFileSync(
-          new URL(`../../../agents/${slug}.md`, import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
+    it(slug, () => checkDefinition(slug, definition(slug)));
   it("rejects missing instruction with filename", () =>
     throws(
       () => checkDefinition("logic-validator", "---\n---\n"),
@@ -88,14 +162,20 @@ describe("Codex reviewer definitions", () => {
     throws(() =>
       checkDefinition(
         "scope-justification-reviewer",
-        `---\n---\n${instruction("logic-validator")}`,
+        definition("scope-justification-reviewer").replaceAll(
+          "scope-justification-reviewer",
+          "logic-validator",
+        ),
       ),
     ));
   it("rejects tools without Bash", () =>
     throws(() =>
       checkDefinition(
         "scope-justification-reviewer",
-        `---\ntools: Read, Glob\n---\n${instruction("scope-justification-reviewer")}`,
+        definition("scope-justification-reviewer").replace(
+          /^(---\n)/,
+          "$1tools: Read, Glob\n",
+        ),
       ),
     ));
   it("logic-validator rejects non-Codex executors without falling through", () => {

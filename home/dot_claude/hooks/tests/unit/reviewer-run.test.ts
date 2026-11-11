@@ -70,15 +70,23 @@ after(async () => {
 describe("reviewer entrance", () => {
   it("codex: same output and exit code as calling the runner directly", async () => {
     const direct = await launch("reviewer-codex-run.ts", codexArgs);
+    const request = await mkdtemp(join(dir, "request-"));
+    const brief = join(request, "brief");
+    await writeFile(brief, "Review.");
     const viaEntrance = await launch("reviewer-run.ts", [
       "codex",
-      ...codexArgs,
+      ...codexArgs.slice(0, 5),
+      brief,
+      dir,
     ]);
     strictEqual(direct.code, 0);
-    deepStrictEqual(viaEntrance, direct);
+    deepStrictEqual(viaEntrance, {
+      ...direct,
+      stdout: direct.stdout.replace(`${dir}/answer.md`, `${request}/answer.md`),
+    });
     strictEqual(
       viaEntrance.stdout,
-      "reviewed-by: codex\nreviewer: logic-validator\nFindings\nverdict: pass",
+      `reviewed-by: codex\nreviewer: logic-validator\nanswer: ${request}/answer.md\nverdict: pass\n`,
     );
   });
   it("codex: a runner failure comes back unchanged with its exit code", async () => {

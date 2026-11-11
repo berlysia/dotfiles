@@ -2,12 +2,6 @@
 
 2026-11-08 に dotfiles-feedback の 34 件をトリアージした。そのうち、設計の判断が要るため直さなかった件をここに置く。番号は berlysia/dotfiles-feedback の Issue 番号で、`L` の付く件は GitHub にまだ届いていない手元の件（id を併記）である。
 
-## Codex reviewer を haiku が中継する作りを改める
-
-- 対象: L3（20261107T122734Z-4ae7f9831a16）、L5（20261107T193023Z-7ab5dac1c77a）
-- 現状: `executor: codex` の reviewer 定義は、引数を haiku に正規表現で照合させてから `reviewer-codex-run.ts` を起動する。正しい引数が `bad-arguments` で拒否される。返答の形式が手順と違うことも、起動の約半数で起きた。`^/[A-Za-z0-9._/-]+$` は `_` と大文字を受け付けるので、L5 の「`_` が原因」という見立ては当たらない。
-- 判断すること: 定義側の照合は引数の注入を防ぐために置いてある。スクリプト側の検査と単引用符の規則で足りるかを確かめてから外す。あわせて、CLI が報告をファイルに書き、haiku が返すのを 1 行だけにする案（L3 の案 A）を検討する。定義は 9 つあるので、Document Workflow で計画する。
-
 ## compaction-testament を worktree 隔離のセッションで使えるようにする
 
 - 対象: #29、#30

@@ -5,9 +5,19 @@
  * Exported functions accept dependencies for tests; imports have no side effects.
  */
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  link,
+  lstat,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { constants as osConstants, homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { realpathSync } from "node:fs";
 
@@ -19,7 +29,7 @@ export const SAFE_PATH_PATTERN = /^\/[A-Za-z0-9._/-]+$/;
 export const MODEL_PATTERN = /^gpt-[0-9a-z.-]{1,32}$/;
 export const EFFORT_VALUES = ["low", "medium", "high", "xhigh", "max"] as const;
 const EFFORT_PREFIX = "model_reasoning_effort=";
-const errorName = (error: unknown): string =>
+export const errorName = (error: unknown): string =>
   error instanceof Error
     ? String((error as NodeJS.ErrnoException).code ?? error.name)
     : "Error";
@@ -40,10 +50,39 @@ export function validateAnswer(answer: string): string | null {
     : "no-verdict";
 }
 
+export const REVIEWER_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+
+export function briefHash(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (errorName(error) === "ENOENT") return false;
+    throw error;
+  }
+}
+
+async function invalidateAnswer(
+  answer: string,
+  voidAnswer: string,
+): Promise<void> {
+  await writeFile(voidAnswer, "", { flag: "a", mode: 0o600 });
+  try {
+    await rename(answer, voidAnswer);
+  } catch (error) {
+    if (errorName(error) !== "ENOENT") throw error;
+  }
+}
+
 interface Dependencies {
   mkdtemp: typeof mkdtemp;
   readFile: typeof readFile;
   rm: typeof rm;
+  writeFile: typeof writeFile;
   stderr: (text: string) => void;
 }
 export async function runReviewer(
@@ -55,6 +94,7 @@ export async function runReviewer(
     mkdtemp,
     readFile,
     rm,
+    writeFile,
     stderr: (text: string) => {
       process.stderr.write(text);
     },
@@ -81,7 +121,7 @@ export async function runReviewer(
       return failure("bad-arguments: model");
     if (!(EFFORT_VALUES as readonly string[]).includes(effort))
       return failure("bad-arguments: effort");
-    if (!reviewer || !/^[a-z0-9][a-z0-9-]*$/.test(reviewer))
+    if (!reviewer || !REVIEWER_PATTERN.test(reviewer))
       return failure("bad-arguments: reviewer");
     const agents =
       env.REVIEWER_CODEX_AGENTS_DIR ?? join(homedir(), ".claude/agents");
@@ -121,6 +161,29 @@ export async function runReviewer(
       return failure("bad-arguments: timeout");
     if (!Number.isInteger(grace) || grace < 0 || grace > 60000)
       return failure("bad-arguments: grace");
+    if (!brief) return failure("bad-arguments: brief");
+    const requestDirectory = dirname(brief);
+    const answerPath = join(requestDirectory, "answer.md");
+    const voidAnswer = join(requestDirectory, "answer.void.md");
+    const alreadyUsed =
+      (await exists(answerPath)) ||
+      (await exists(join(requestDirectory, "answer.read.md"))) ||
+      (await exists(voidAnswer));
+    try {
+      await writeFile(join(requestDirectory, "launch.lock"), "", {
+        flag: "wx",
+        mode: 0o600,
+      });
+    } catch (error) {
+      if (errorName(error) !== "EEXIST") throw error;
+      await invalidateAnswer(answerPath, voidAnswer);
+      return failure("bad-arguments: brief-dir-used");
+    }
+    if (alreadyUsed) {
+      await invalidateAnswer(answerPath, voidAnswer);
+      return failure("bad-arguments: brief-dir-used");
+    }
+    const hash = briefHash(await deps.readFile(brief));
     directory = await deps.mkdtemp(
       join(env.TMPDIR ?? tmpdir(), "reviewer-codex-"),
     );
@@ -190,12 +253,32 @@ export async function runReviewer(
       return failure(`internal-error: ${errorName(error)}`);
     }
     const invalid = validateAnswer(answer);
-    return invalid
-      ? failure(invalid)
-      : {
-          stdout: `reviewed-by: codex\nreviewer: ${reviewer}\n${answer.replace(/\r/g, "")}`,
-          code: 0,
-        };
+    if (invalid) return failure(invalid);
+    answer = answer.replace(/\r/g, "");
+    const verdict = answer.trimEnd().split("\n").at(-1)?.trimEnd();
+    const pendingAnswer = join(requestDirectory, "answer.pending");
+    try {
+      await deps.writeFile(
+        pendingAnswer,
+        `reviewer: ${reviewer}\nbrief-sha256: ${hash}\n${answer}`,
+        { flag: "wx", mode: 0o600 },
+      );
+      await link(pendingAnswer, answerPath);
+    } finally {
+      try {
+        await rm(pendingAnswer, { force: true });
+      } catch (error) {
+        deps.stderr(`cleanup failed: ${errorName(error)}\n`);
+      }
+    }
+    if (await exists(voidAnswer)) {
+      await invalidateAnswer(answerPath, voidAnswer);
+      return failure("bad-arguments: brief-dir-used");
+    }
+    return {
+      stdout: `reviewed-by: codex\nreviewer: ${reviewer}\nanswer: ${answerPath}\n${verdict}\n`,
+      code: 0,
+    };
   } catch (error) {
     return failure(`internal-error: ${errorName(error)}`);
   } finally {

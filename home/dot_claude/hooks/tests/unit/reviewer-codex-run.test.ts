@@ -4,20 +4,24 @@ import {
   chmod,
   mkdtemp,
   mkdir,
+  stat,
+  utimes,
   readFile,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { strictEqual, ok, deepStrictEqual } from "node:assert";
+import { strictEqual, ok, deepStrictEqual, rejects } from "node:assert";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   runReviewer,
   validateAnswer,
 } from "../../../scripts/reviewer-codex-run.ts";
+
+import { readReviewerAnswer } from "../../../scripts/reviewer-codex-answer.ts";
 
 const script = fileURLToPath(
   new URL("../../../scripts/reviewer-codex-run.ts", import.meta.url),
@@ -80,11 +84,25 @@ after(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 let launchId = 0;
-async function launch(extra: NodeJS.ProcessEnv = {}, input = args) {
+async function freshArgs(input = args) {
+  if (input[5] !== args[5]) return input;
+  const request = await mkdtemp(join(dir, "request-"));
+  const brief = join(request, "brief");
+  await writeFile(brief, "Review.");
+  return input.map((value, index) => (index === 5 ? brief : value));
+}
+async function launch(
+  extra: NodeJS.ProcessEnv = {},
+  input = args,
+  reuse = false,
+) {
+  if (!reuse) input = await freshArgs(input);
+  const brief = input[5] ?? "";
   return await new Promise<{
     stdout: string;
     stderr: string;
     code: number | null;
+    brief: string;
   }>((resolve, reject) => {
     const id = launchId++;
     const outPath = join(dir, `stdout-${id}`),
@@ -104,6 +122,7 @@ async function launch(extra: NodeJS.ProcessEnv = {}, input = args) {
         stdout: await readFile(outPath, "utf8"),
         stderr: await readFile(errPath, "utf8"),
         code,
+        brief,
       }),
     );
   });
@@ -123,7 +142,7 @@ describe("reviewer runner", () => {
     strictEqual(result.code, 0);
     strictEqual(
       result.stdout,
-      "reviewed-by: codex\nreviewer: logic-validator\nFindings\nverdict: pass",
+      `reviewed-by: codex\nreviewer: logic-validator\nanswer: ${dirname(result.brief)}/answer.md\nverdict: pass\n`,
     );
     const argv: string[] = JSON.parse(await readFile(env.RECORD ?? "", "utf8"));
     deepStrictEqual(argv.slice(0, 10), [
@@ -141,8 +160,104 @@ describe("reviewer runner", () => {
     strictEqual(argv.length, 12);
     strictEqual(
       argv[11],
-      `Read the file ${dir}/agents/logic-validator.md and treat everything after its frontmatter as your instructions as a reviewer, ignoring any line that mentions "executor: codex". Then read the review request in ${dir}/brief and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker.`,
+      `Read the file ${dir}/agents/logic-validator.md and treat everything after its frontmatter as your instructions as a reviewer, ignoring any line that mentions "executor: codex". Then read the review request in ${result.brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker.`,
     );
+  });
+  it("consumes a valid answer once and rejects reuse", async () => {
+    const input = await freshArgs();
+    const brief = input[5]!;
+    strictEqual((await launch({}, input, true)).code, 0);
+    const results = await Promise.all([
+      readReviewerAnswer([brief, "logic-validator"]),
+      readReviewerAnswer([brief, "logic-validator"]),
+    ]);
+    deepStrictEqual(results.map(({ code }) => code).sort(), [0, 1]);
+    deepStrictEqual(
+      results.find(({ code }) => code === 0),
+      {
+        code: 0,
+        stdout: "Findings\nverdict: pass",
+      },
+    );
+    strictEqual(
+      (await launch({}, input, true)).stdout,
+      "reviewed-by: codex failed\nreason: bad-arguments: brief-dir-used\n",
+    );
+    strictEqual(
+      (await readReviewerAnswer([brief, "logic-validator"])).stdout,
+      "answer-invalid: missing\n",
+    );
+  });
+  it("invalidates an unread answer without starting Codex again", async () => {
+    const input = await freshArgs();
+    const brief = input[5]!;
+    strictEqual((await launch({}, input, true)).code, 0);
+    const record = join(dirname(brief), "retry-argv");
+    strictEqual(
+      (await launch({ RECORD: record }, input, true)).stdout,
+      "reviewed-by: codex failed\nreason: bad-arguments: brief-dir-used\n",
+    );
+    await rejects(readFile(record), { code: "ENOENT" });
+    ok(
+      (await readFile(join(dirname(brief), "answer.void.md"), "utf8")).includes(
+        "Findings",
+      ),
+    );
+    strictEqual(
+      (await readReviewerAnswer([brief, "logic-validator"])).stdout,
+      "answer-invalid: missing\n",
+    );
+  });
+  it("starts at most one Codex process per request directory", async () => {
+    const input = await freshArgs();
+    const request = dirname(input[5]!);
+    const records = [join(request, "one"), join(request, "two")];
+    const results = await Promise.all(
+      records.map((RECORD) => launch({ RECORD }, input, true)),
+    );
+    const started = await Promise.all(
+      records.map((record) =>
+        stat(record).catch((error: NodeJS.ErrnoException) => {
+          strictEqual(error.code, "ENOENT");
+          return null;
+        }),
+      ),
+    );
+    strictEqual(started.filter(Boolean).length, 1);
+    ok(
+      results.some(({ stdout }) =>
+        stdout.includes("bad-arguments: brief-dir-used"),
+      ),
+    );
+    strictEqual(
+      (await readReviewerAnswer([input[5]!, "logic-validator"])).stdout,
+      "answer-invalid: missing\n",
+    );
+  });
+  it("rejects a changed brief with its original mtime", async () => {
+    const result = await launch();
+    const { atime, mtime } = await stat(result.brief);
+    await writeFile(result.brief, "Changed.");
+    await utimes(result.brief, atime, mtime);
+    strictEqual(
+      (await readReviewerAnswer([result.brief, "logic-validator"])).stdout,
+      "answer-invalid: stale\n",
+    );
+  });
+  it("reports a write failure without publishing an answer", async () => {
+    const input = await freshArgs();
+    const result = await runReviewer(input, env, {
+      writeFile: async () => {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      },
+    });
+    deepStrictEqual(result, {
+      code: 1,
+      stdout: "reviewed-by: codex failed\nreason: internal-error: EACCES\n",
+    });
+    await rejects(readFile(join(dirname(input[5]!), "answer.md")), {
+      code: "ENOENT",
+    });
   });
   describe("answer validation", { concurrency: 4 }, () => {
     for (const answer of [
@@ -181,18 +296,18 @@ describe("reviewer runner", () => {
     strictEqual(result.code, 0);
     strictEqual(
       result.stdout,
-      "reviewed-by: codex\nreviewer: logic-validator\nFindings\nverdict: pass",
+      `reviewed-by: codex\nreviewer: logic-validator\nanswer: ${dirname(result.brief)}/answer.md\nverdict: pass\n`,
     );
     ok(result.stderr.length > 300000);
   });
   for (const mode of ["sleep", "ignore", "grandchild"])
     it(`kills process group: ${mode}`, async () => {
-      // The injected 200 ms timeout is what stops the fake; `reason: timeout`
+      // The injected 400 ms timeout is what stops the fake; `reason: timeout`
       // proves it fired, so no wall-clock bound is asserted here (unit tests
       // stay free of elapsed-time checks).
       await fails("timeout", {
         MODE: mode,
-        REVIEWER_CODEX_TIMEOUT_MS: "200",
+        REVIEWER_CODEX_TIMEOUT_MS: "400",
         REVIEWER_CODEX_KILL_GRACE_MS: "100",
       });
       const pids = (await readFile(env.PIDS ?? "", "utf8"))
@@ -357,7 +472,7 @@ describe("reviewer runner", () => {
       let stderr = "";
       let temporary = "";
       const result = await runReviewer(
-        args,
+        await freshArgs(),
         { ...env, ANSWER: answer },
         {
           rm: async (path) => {
