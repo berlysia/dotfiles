@@ -102,33 +102,35 @@ describe("delivery-policy wrapper's clean environment", () => {
 });
 
 describe("delivery-policy launcher gh-auth environment", () => {
-  it("puts gh-auth first on the child PATH and fixes XDG_RUNTIME_DIR", () => {
-    const home = freshDir("dp-gh-auth-launcher-home-");
-    const repo = freshDir("dp-gh-auth-launcher-repo-");
-    mkdirSync(join(home, ".claude", "hooks"), { recursive: true });
-    mkdirSync(join(home, ".local/share/gh-auth/bin"), { recursive: true });
-    const shims = join(home, ".local", "share", "mise", "shims");
-    mkdirSync(shims, { recursive: true });
-    writeFileSync(
-      join(shims, "bun"),
-      '#!/bin/bash\nprintf "path=%s\\nruntime=%s\\n" "$PATH" "$(printenv XDG_RUNTIME_DIR || printf unset)"\n',
-      { mode: 0o755 },
-    );
-    const source = readFileSync(WRAPPER, "utf8");
-    const start = source.indexOf('original_cwd="$PWD"');
-    assert.ok(start > 0);
-    const script = `set -euo pipefail\nPATH=/usr/bin:/bin\npolicy_home='${home}'\n${source.slice(start)}`;
-    const r = spawnSync("/bin/bash", ["-c", script, "wrapper", "show"], {
-      cwd: repo,
-      env: { HOME: "/untrusted-home" },
-      encoding: "utf8",
+  for (const platform of ["Darwin", "Linux"]) {
+    it(`sanitizes the gh-auth runtime environment on ${platform}`, () => {
+      const home = freshDir("dp-gh-auth-launcher-home-");
+      const repo = freshDir("dp-gh-auth-launcher-repo-");
+      mkdirSync(join(home, ".claude", "hooks"), { recursive: true });
+      mkdirSync(join(home, ".local/share/gh-auth/bin"), { recursive: true });
+      const shims = join(home, ".local", "share", "mise", "shims");
+      mkdirSync(shims, { recursive: true });
+      writeFileSync(
+        join(shims, "bun"),
+        '#!/bin/bash\nprintf "path=%s\\nruntime=%s\\n" "$PATH" "$(printenv XDG_RUNTIME_DIR || printf unset)"\n',
+        { mode: 0o755 },
+      );
+      const source = readFileSync(WRAPPER, "utf8");
+      const start = source.indexOf('original_cwd="$PWD"');
+      assert.ok(start > 0);
+      const script = `set -euo pipefail\nPATH=/usr/bin:/bin\npolicy_home='${home}'\nuname() { printf '%s\\n' '${platform}'; }\n${source.slice(start)}`;
+      const r = spawnSync("/bin/bash", ["-c", script, "wrapper", "show"], {
+        cwd: repo,
+        env: { HOME: "/untrusted-home", XDG_RUNTIME_DIR: "/untrusted-runtime" },
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(
+        r.stdout,
+        `path=${join(home, ".local/share/gh-auth/bin")}:${shims}:/usr/bin:/bin\nruntime=${platform === "Linux" ? `/run/user/${userInfo().uid}` : "unset"}\n`,
+      );
     });
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(
-      r.stdout,
-      `path=${join(home, ".local/share/gh-auth/bin")}:${shims}:/usr/bin:/bin\nruntime=/run/user/${userInfo().uid}\n`,
-    );
-  });
+  }
 });
 
 const CODEX_ENTRY = `

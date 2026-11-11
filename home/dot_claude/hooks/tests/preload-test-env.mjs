@@ -15,6 +15,7 @@
 // before that module is first imported by anything in the test file.
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { flushCompileCache } from "node:module";
 import { join } from "node:path";
 import { enableGitShim } from "./support/git-shim.mjs";
 
@@ -131,3 +132,8 @@ if (ownedTmpDir) {
 // neither tree-sitter nor logging.
 const { setParseBudgetMs } = await import("../lib/bash-parser.ts");
 setParseBudgetMs(10_000);
+
+// The test runner also preloads this in the parent. Publish its compiled
+// modules before workers start; Node's default exit-time write is too late
+// for the first workers. Without an enabled code cache this is a no-op.
+flushCompileCache();

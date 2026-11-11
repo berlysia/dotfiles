@@ -23,14 +23,15 @@ for (const state of ["running", "waiting", "absent"]) {
         before(() => {
           ctx = setup({ after: (fn) => cleanups.push(fn) });
           const bin = path.join(ctx.root, "bin");
+          ctx.env.FAKE_LAUNCHD_STATE = state;
           writeFakeBin(path.join(bin, "uname"), "#!/bin/sh\necho Darwin\n");
           writeFakeBin(
             path.join(bin, "launchctl"),
             `#!/bin/sh
 echo "launchctl $*" >> "$FAKE_STATE/log"
 if [ "$1" = print ]; then
-  echo 'state = ${state}'
-  exit ${state === "absent" ? 1 : 0}
+  echo "state = $FAKE_LAUNCHD_STATE"
+  [ "$FAKE_LAUNCHD_STATE" != absent ]; exit $?
 fi
 [ "$1" = kickstart ] && [ "$2" = -k ]
 `,
@@ -143,6 +144,7 @@ describe(
         const ctx = setup(t, { token: false });
         ctx.set("exec-stderr", NO_TOKEN_ERR);
         const r = await runGhk(ctx, ["unlock"], {
+          tty: true,
           extraEnv: { FAKE_BUN_STUB: "0", CLAUDECODE: "1" },
         });
         assert.equal(r.status, 5, r.out);

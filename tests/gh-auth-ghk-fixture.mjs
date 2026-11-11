@@ -42,13 +42,19 @@ case "$1" in
   auth)
     echo "ghtkn auth" >> "$s/log"
     ulimit -c > "$s/auth-core"
-    sleep "\${FAKE_AUTH_SLEEP:-0}"
+    if [ "\${FAKE_AUTH_HOLD:-0}" = 1 ]; then
+      while [ ! -f "$s/auth-release" ]; do sleep 0.005; done
+    fi
+    [ "\${FAKE_AUTH_SLEEP:-0}" = 0 ] || sleep "\${FAKE_AUTH_SLEEP}"
     rc="\${FAKE_AUTH_EXIT:-0}"
     [ "$rc" -eq 0 ] && : > "$s/token"
     exit "$rc" ;;
   agent)
     echo "ghtkn agent $2" >> "$s/log"
-    sleep "\${FAKE_LOCK_SLEEP:-0}"
+    if [ "\${FAKE_LOCK_HOLD:-0}" = 1 ]; then
+      while [ ! -f "$s/lock-release" ]; do sleep 0.005; done
+    fi
+    [ "\${FAKE_LOCK_SLEEP:-0}" = 0 ] || sleep "\${FAKE_LOCK_SLEEP}"
     # Like ghtkn 0.4.3, which logs a hint to run its own unlock command.
     echo 'INF ghtkn agent locked; run \`ghtkn agent unlock\` to use it again' >&2
     exit "\${FAKE_LOCK_EXIT:-0}" ;;
@@ -91,7 +97,7 @@ if [ "$FAKE_BUN_STUB" = 1 ]; then
       sleep 0.3
       echo 'pat load' >> "$FAKE_STATE/log"
     fi
-    sleep "\${STUB_SLEEP:-0}"
+    [ "\${STUB_SLEEP:-0}" = 0 ] || sleep "\${STUB_SLEEP}"
     exit "$code"
   fi
 fi
@@ -153,11 +159,22 @@ function setup(t, { token = true } = {}) {
     path.join(home, ".config/gh-auth/config.json"),
   );
   for (const dir of [bin, state, run]) fs.mkdirSync(dir, { mode: 0o700 });
-  for (const [name, text] of [
+  const tools = [
     ["ghtkn", FAKE_GHTKN],
     ["systemctl", FAKE_SYSTEMCTL],
     ["bun", FAKE_BUN],
     ["uname", "#!/bin/sh\necho Linux\n"],
+    [
+      "launchctl",
+      `#!/bin/sh
+if [ "$1" = print ]; then echo 'state = running'; exit 0; fi
+echo 'not available on this OS yet' >&2
+exit 1
+`,
+    ],
+    ["op", "#!/bin/sh\nexit 64\n"],
+    ["op.exe", "#!/bin/sh\nexit 64\n"],
+    ["gh", "#!/bin/sh\nexit 64\n"],
     [
       "perl",
       `#!/bin/bash
@@ -169,10 +186,9 @@ fi
 exec "${realPerl}" "$@"
 `,
     ],
-  ]) {
-    if (name === "ghtkn") writeFakeBin(path.join(bin, name), text);
-    else fs.writeFileSync(path.join(bin, name), text, { mode: 0o755 });
-  }
+  ];
+  const dispatch = `#!/bin/bash\ncase "\${0##*/}" in\n${tools.map(([name, text]) => `${name})\n${text.replace(/^#!.*\n/, "")}\n;;`).join("\n")}\n*) exit 64 ;;\nesac\n`;
+  for (const [name] of tools) writeFakeBin(path.join(bin, name), dispatch);
   fs.writeFileSync(path.join(state, "log"), "");
   if (token) fs.writeFileSync(path.join(state, "token"), "");
   // No AI variables and nothing inherited: a human's `env -i` with the basics.
@@ -215,9 +231,14 @@ const LOCKED_INFO = JSON.stringify(
 );
 const STOPPED_INFO = JSON.stringify({ agent: { running: false } }, null, 2);
 
-// Starts ghk with a terminal (default) or without one. `answer` is typed once
+// Only prompt tests need a terminal; `answer` opts into one unless tty is set.
+// `answer` is typed once
 // the [y/N] prompt has been printed. Resolves {status, out} on close.
-function start(ctx, args, { tty = true, extraEnv = {}, answer } = {}) {
+function start(
+  ctx,
+  args,
+  { answer, tty = answer !== undefined, extraEnv = {} } = {},
+) {
   const [cmd, cmdArgs] = tty
     ? terminal(`exec bash ${ghk} ${args.join(" ")}`)
     : noTerminal(["bash", ghk, ...args]);

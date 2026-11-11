@@ -8,7 +8,7 @@ import {
 } from "./gh-auth-ghtkn-fixture.mjs";
 describe(
   "PAT loading on every successful mine exit",
-  { concurrency: process.platform === "darwin" ? 1 : true },
+  { concurrency: 1 },
   () => {
     const rows = [
       { name: "already unlocked", init: { agent: "unlocked" } },

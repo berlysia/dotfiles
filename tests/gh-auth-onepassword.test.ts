@@ -15,6 +15,7 @@ import {
   opNotice,
   opSignInHint,
   resolveOpCommand,
+  linuxOpRuns,
   MAX_PASSPHRASE_BYTES,
   normalizePassphrase,
   OnePassword,
@@ -56,6 +57,7 @@ function terminal(command: string): [string, string[]] {
 const hasTools = ["script", "perl"].every(
   (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0,
 );
+const opts = { skip: !hasTools && "needs script and perl" };
 
 const ACCESS = "gho_fake_access_value_123";
 const REFRESH = "ghr_fake_refresh_value_456";
@@ -168,7 +170,22 @@ const items = path.join(state, "items");
 fs.mkdirSync(items, { recursive: true });
 const failOn = process.env.FAKE_OP_FAIL ?? "";
 const out = (s) => process.stdout.write(s);
-if (args[0] === "whoami") process.exit(0);
+if (args[0] === "--version") process.exit(0);
+if (args[0] === "account" && args[1] === "list") {
+  const file = path.join(state, "accounts.json");
+  out(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : '[{"url":"tskaigi.1password.com"},{"url":"my.1password.com"}]');
+  process.exit(process.env.FAKE_ACCOUNT_FAIL ? 1 : 0);
+}
+if (args[0] === "whoami") {
+  if (!process.env.FAKE_SIGNIN) process.exit(0);
+  process.exit(process.env.FAKE_SIGNIN !== "failed" && fs.existsSync(path.join(state, "signed-in")) ? 0 : 1);
+}
+if (args[0] === "signin") {
+  fs.writeFileSync(path.join(state, "signed-in"), "");
+  if (process.env.FAKE_SIGNIN === "session") out('export OP_SESSION_x="y"');
+  process.exit(0);
+}
+if (process.env.OP_SESSION_x) fs.writeFileSync(path.join(state, "session-env"), process.env.OP_SESSION_x);
 if (args[0] === "item" && failOn === args[1]) {
   process.stderr.write("[ERROR] fake failure\\n");
   process.exit(1);
@@ -283,6 +300,289 @@ function runLogin(
   });
 }
 
+function withOpEnv<T>(
+  ctx: ReturnType<typeof setup>,
+  extra: Record<string, string>,
+  run: (op: OnePassword) => T,
+): T {
+  const saved = { ...process.env };
+  try {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, ctx.env, extra);
+    return run(new OnePassword("op"));
+  } finally {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+}
+
+test("signin without a session succeeds when the second whoami succeeds", () => {
+  const ctx = setup();
+  withOpEnv(ctx, { FAKE_SIGNIN: "app" }, (op) => {
+    assert.deepEqual(op.ensureSignedIn(), { ok: true, value: undefined });
+  });
+  const args = fs.readFileSync(path.join(ctx.state, "op-args.log"), "utf8");
+  assert.deepEqual(
+    args
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+    [
+      ["account", "list", "--format", "json"],
+      ["whoami", "--account", "my.1password.com"],
+      ["signin", "--account", "my.1password.com"],
+      ["whoami", "--account", "my.1password.com"],
+    ],
+  );
+});
+
+test("signin without a session fails when the second whoami fails", () => {
+  withOpEnv(setup(), { FAKE_SIGNIN: "failed" }, (op) => {
+    assert.deepEqual(op.ensureSignedIn(), {
+      ok: false,
+      reason: "op signin printed no session",
+    });
+  });
+});
+
+test("Linux signin exports stay in the environment of later op calls", () => {
+  const ctx = setup();
+  withOpEnv(ctx, { FAKE_SIGNIN: "session" }, (op) => {
+    assert.equal(op.ensureSignedIn().ok, true);
+    op.getItem("vault1", "missing");
+  });
+  assert.equal(
+    fs.readFileSync(path.join(ctx.state, "session-env"), "utf8"),
+    "y",
+  );
+  assert.equal(opCalls(ctx).filter((args) => args[0] === "whoami").length, 1);
+});
+
+test("op availability is checked without an account flag", () => {
+  const ctx = setup();
+  withOpEnv(ctx, {}, () => assert.equal(linuxOpRuns(), true));
+  assert.deepEqual(opCalls(ctx), [["--version"]]);
+});
+
+function opCalls(ctx: { state: string }): string[][] {
+  return fs
+    .readFileSync(path.join(ctx.state, "op-args.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+for (const [name, settings, accounts, selected] of [
+  ["prefers the personal URL", undefined, undefined, "my.1password.com"],
+  [
+    "honors an explicit URL",
+    { onePasswordAccount: "tskaigi.1password.com" },
+    undefined,
+    "tskaigi.1password.com",
+  ],
+  [
+    "uses the single account",
+    undefined,
+    [{ url: "example.1password.com" }],
+    "example.1password.com",
+  ],
+  [
+    "treats an empty setting as unspecified",
+    { onePasswordAccount: "" },
+    undefined,
+    "my.1password.com",
+  ],
+  ["ignores unconfigured orgs", { orgs: null }, undefined, "my.1password.com"],
+] as const) {
+  test(`account selection ${name}`, () => {
+    const ctx = setup();
+    if (settings)
+      fs.writeFileSync(
+        path.join(ctx.env.HOME, ".config/gh-auth/orgs.json"),
+        JSON.stringify(settings),
+      );
+    if (accounts)
+      fs.writeFileSync(
+        path.join(ctx.state, "accounts.json"),
+        JSON.stringify(accounts),
+      );
+    withOpEnv(ctx, {}, (op) => {
+      assert.equal(op.ensureSignedIn().ok, true);
+      op.getItem("vault1", "missing");
+    });
+    const calls = opCalls(ctx);
+    assert.deepEqual(
+      calls
+        .filter((args) => args[0] !== "account")
+        .map((args) => args.slice(-2)),
+      [
+        ["--account", selected],
+        ["--account", selected],
+      ],
+    );
+    assert.equal(
+      calls.filter((args) => args[0] === "account").length,
+      settings &&
+        "onePasswordAccount" in settings &&
+        settings.onePasswordAccount
+        ? 0
+        : 1,
+    );
+  });
+}
+
+for (const [name, raw, extra] of [
+  ["ambiguous", '[{"url":"a.1password.com"},{"url":"b.1password.com"}]', {}],
+  ["empty", "[]", {}],
+  ["malformed JSON", "private-account-data-not-json", {}],
+  ["wrong shape", '{"private-account-data":"x"}', {}],
+  ["invalid entry", '[{"private-account-data":"x"}]', {}],
+  ["failed command", "private-account-data", { FAKE_ACCOUNT_FAIL: "1" }],
+] as const) {
+  test(`account selection stops on ${name} without echoing the list`, () => {
+    const ctx = setup();
+    fs.writeFileSync(path.join(ctx.state, "accounts.json"), raw);
+    const reason = withOpEnv(ctx, extra, (op) =>
+      failReason(op.ensureSignedIn()),
+    );
+    assert.ok(
+      reason.includes(path.join(ctx.env.HOME, ".config/gh-auth/orgs.json")),
+    );
+    assert.ok(reason.includes('"onePasswordAccount": "<URL>"'));
+    assert.ok(!reason.includes("private-account-data"));
+    assert.deepEqual(opCalls(ctx), [["account", "list", "--format", "json"]]);
+  });
+}
+
+for (const raw of ['{"onePasswordAccount":3}', "not json"]) {
+  test(`bad account configuration stops before querying op: ${raw}`, () => {
+    const ctx = setup();
+    const file = path.join(ctx.env.HOME, ".config/gh-auth/orgs.json");
+    fs.writeFileSync(file, raw);
+    const reason = withOpEnv(ctx, {}, (op) => failReason(op.ensureSignedIn()));
+    assert.ok(reason.includes(file));
+    assert.equal(fs.existsSync(path.join(ctx.state, "op-args.log")), false);
+  });
+}
+
+test("an unreadable account file never falls back to a default", () => {
+  const ctx = setup();
+  const file = path.join(ctx.env.HOME, ".config/gh-auth/orgs.json");
+  fs.writeFileSync(file, '{"onePasswordAccount":"tskaigi.1password.com"}');
+  fs.chmodSync(file, 0);
+  try {
+    const reason = withOpEnv(ctx, {}, (op) => failReason(op.ensureSignedIn()));
+    assert.ok(reason.includes(file));
+    assert.match(reason, /EACCES/);
+    assert.equal(fs.existsSync(path.join(ctx.state, "op-args.log")), false);
+  } finally {
+    fs.chmodSync(file, 0o600);
+  }
+});
+
+test("op.exe skips account configuration and never adds --account", () => {
+  const ctx = setup();
+  writeFakeBin(path.join(ctx.root, "bin/op.exe"), FAKE_OP, {
+    warmupPath: path.dirname(bunPath),
+  });
+  fs.writeFileSync(
+    path.join(ctx.env.HOME, ".config/gh-auth/orgs.json"),
+    "invalid json",
+  );
+  withOpEnv(ctx, {}, () => {
+    const op = new OnePassword("op.exe");
+    assert.equal(op.ensureSignedIn().ok, true);
+    op.getItem("vault1", "missing");
+  });
+  assert.deepEqual(opCalls(ctx), [
+    ["item", "get", "missing", "--vault", "vault1", "--format", "json"],
+  ]);
+});
+
+for (const [command, exit] of [
+  ["unlock org", 10],
+  ["login-org", 7],
+] as const) {
+  test(
+    `${command} stops with account guidance before reading or creating items`,
+    opts,
+    () => {
+      const ctx = setup("oauth-item");
+      fs.writeFileSync(
+        path.join(ctx.state, "accounts.json"),
+        '[{"url":"a.1password.com"},{"url":"b.1password.com"}]',
+      );
+      const r = spawnSync(...terminal(`exec bash ${wrapper} ${command}`), {
+        env: ctx.env,
+        encoding: "utf8",
+        timeout: 1000,
+      });
+      const out = `${r.stdout}${r.stderr}`;
+      assert.equal(r.status, exit, out);
+      assert.ok(
+        out.includes(path.join(ctx.env.HOME, ".config/gh-auth/orgs.json")),
+      );
+      assert.ok(out.includes('"onePasswordAccount": "<URL>"'));
+      assert.deepEqual(opCalls(ctx), [["account", "list", "--format", "json"]]);
+      assert.equal(fs.existsSync(ctx.marker), false);
+    },
+  );
+}
+
+test(
+  "ghk unlock mine keeps the account guidance for manual unlock and the PAT",
+  opts,
+  () => {
+    const ctx = setup();
+    const bin = path.join(ctx.root, "bin");
+    const configFile = path.join(ctx.env.HOME, ".config/gh-auth/config.json");
+    const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+    config.onePassword.ghtknPassphraseItem = "passphrase";
+    config.onePassword.defaultPatItem = "pat";
+    fs.writeFileSync(configFile, JSON.stringify(config));
+    fs.writeFileSync(
+      path.join(ctx.state, "accounts.json"),
+      '[{"url":"a.1password.com"},{"url":"b.1password.com"}]',
+    );
+    ctx.env.GHTKN_AGENT_KEY = path.join(ctx.root, "key");
+    fs.writeFileSync(ctx.env.GHTKN_AGENT_KEY, "fake-key");
+    const fakeServices = `#!/bin/sh
+case "\${0##*/}:$1:$2" in
+  ghtkn:info:) echo '{"agent":{"running":true,"locked":true}}' ;;
+  ghtkn:agent:unlock) echo manual > "$FAKE_STATE/manual" ;;
+  ghtkn:exec:-e|systemctl:--user:restart|launchctl:kickstart:*) exit 0 ;;
+  systemctl:--user:show) printf 'RuntimeMaxUSec=7h 30min\nNeedDaemonReload=no\n' ;;
+  launchctl:print:*) printf 'job = {\nprogram = %s/.local/share/mise/shims/bun\narguments = {\n%s/.local/share/mise/shims/bun\n%s/.local/share/gh-auth/lifetime.ts\nghtkn\n}\n}\n' "$HOME" "$HOME" "$HOME" ;;
+  *) exit 64 ;;
+esac
+`;
+    for (const name of ["ghtkn", "systemctl", "launchctl"])
+      writeFakeBin(path.join(bin, name), fakeServices);
+    const r = spawnSync(...terminal(`exec bash ${wrapper} unlock mine`), {
+      env: ctx.env,
+      encoding: "utf8",
+      timeout: 1000,
+    });
+    const out = `${r.stdout}${r.stderr}`;
+    assert.equal(r.status, 0, out);
+    assert.equal(
+      fs.readFileSync(path.join(ctx.state, "manual"), "utf8").trim(),
+      "manual",
+    );
+    const guidance = out
+      .split(/\r?\n/)
+      .filter((line) => line.includes('"onePasswordAccount": "<URL>"'));
+    assert.equal(guidance.length, 2, out);
+    for (const line of guidance)
+      assert.ok(
+        line.includes(path.join(ctx.env.HOME, ".config/gh-auth/orgs.json")),
+      );
+    assert.match(guidance[0], /type the passphrase/);
+    assert.match(guidance[1], /pat agent was not loaded/);
+    assert.deepEqual(opCalls(ctx), [["account", "list", "--format", "json"]]);
+  },
+);
+
 // Every place but the fakes' own argv/stdin records must be free of values.
 function assertNoSecrets(ctx: ReturnType<typeof setup>, out: string) {
   const places = [out];
@@ -296,8 +596,6 @@ function assertNoSecrets(ctx: ReturnType<typeof setup>, out: string) {
     }
   }
 }
-
-const opts = { skip: !hasTools && "needs script and perl" };
 
 test(
   "login-org creates the item, reads it back and leaves no marker",
@@ -315,6 +613,10 @@ test(
         "utf8",
       );
       assert.ok(stdinLog.includes(REFRESH), "values go to op on stdin");
+      const calls = opCalls(ctx);
+      assert.deepEqual(calls[0], ["account", "list", "--format", "json"]);
+      for (const args of calls.slice(1))
+        assert.deepEqual(args.slice(-2), ["--account", "my.1password.com"]);
       assertNoSecrets(ctx, r.out);
     } finally {
       gh.close();
@@ -362,6 +664,12 @@ test("a read-back that differs fails and keeps the marker", opts, async () => {
     });
     assert.equal(r.status, 7, r.out);
     assert.match(r.out, /does not hold the new token pair/);
+    assert.ok(
+      opCalls(ctx).some((args) => args[0] === "item" && args[1] === "edit"),
+    );
+    for (const args of opCalls(ctx).filter((args) => args[0] === "item")) {
+      assert.deepEqual(args.slice(-2), ["--account", "my.1password.com"]);
+    }
     assert.ok(fs.existsSync(ctx.marker));
     assertNoSecrets(ctx, r.out);
   } finally {
@@ -452,38 +760,24 @@ test("normalizePassphrase caps at 1024 UTF-8 bytes, not characters", () => {
 });
 
 function passphraseFixture(fields: unknown) {
-  const root = tempRoot("gh-auth-passphrase-");
-  const bin = path.join(root, "bin");
-  const state = path.join(root, "state");
-  fs.mkdirSync(bin);
+  const ctx = setup();
+  const { state } = ctx;
   fs.mkdirSync(path.join(state, "items"), { recursive: true });
-  writeFakeBin(path.join(bin, "op"), FAKE_OP, {
-    warmupPath: path.dirname(bunPath),
-  });
   fs.writeFileSync(
     path.join(state, "items/pp1.json"),
     JSON.stringify({ id: "pp1", fields }),
   );
-  return { bin, state };
+  return ctx;
 }
 
 // OnePassword spawns `op` from process.env, so point PATH at the fake for the
 // duration of one call.
 function readWithFake(
-  fixture: { bin: string; state: string },
+  fixture: ReturnType<typeof setup>,
   vault = "vault1",
   item = "pp1",
 ) {
-  const saved = { PATH: process.env.PATH, FAKE_STATE: process.env.FAKE_STATE };
-  process.env.PATH = `${fixture.bin}:${path.dirname(bunPath)}:/usr/bin:/bin`;
-  process.env.FAKE_STATE = fixture.state;
-  try {
-    return new OnePassword("op").readPassphrase(vault, item);
-  } finally {
-    process.env.PATH = saved.PATH;
-    if (saved.FAKE_STATE === undefined) delete process.env.FAKE_STATE;
-    else process.env.FAKE_STATE = saved.FAKE_STATE;
-  }
+  return withOpEnv(fixture, {}, (op) => op.readPassphrase(vault, item));
 }
 
 test("readPassphrase reads the password field by id or by label", () => {
@@ -512,6 +806,12 @@ test("readPassphrase asks op with item get --format json and no value in argv", 
     "utf8",
   );
   assert.deepEqual(JSON.parse(argsLog.trim().split("\n")[0]), [
+    "account",
+    "list",
+    "--format",
+    "json",
+  ]);
+  assert.deepEqual(JSON.parse(argsLog.trim().split("\n")[1]), [
     "item",
     "get",
     "pp1",
@@ -519,6 +819,8 @@ test("readPassphrase asks op with item get --format json and no value in argv", 
     "vault1",
     "--format",
     "json",
+    "--account",
+    "my.1password.com",
   ]);
   assert.ok(!argsLog.includes(secret));
 });

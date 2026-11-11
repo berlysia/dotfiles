@@ -7,10 +7,11 @@
 // to be written somewhere.
 // Why a module of its own: scripts/run-unit-tests.mjs starts node when it is
 // imported, so the selector cannot take the table from it.
-// The gh-auth process suites pass on macOS but launch many processes each; on
-// macOS they pushed the unit run from about 46 s to 88 s (cap 60 s, measured
-// 2026-11-10 after splitting the files). They stay in the Linux (CI) unit run;
-// on macOS run one by hand with `node scripts/run-unit-tests.mjs <file>`.
+// The gh-auth process suites pass on macOS. Each file now runs alone in about
+// 1-1.5 s, but adding them back to the macOS unit run took it from about 56 s
+// to 61-64 s (cap 60 s, measured 2026-11-11 with nothing else running). They
+// stay in the Linux (CI) unit run; on macOS run one by hand with
+// `node scripts/run-unit-tests.mjs <file>`.
 const GH_AUTH_PROCESS_SUITE = {
   os: ["linux"],
   reason:
@@ -26,4 +27,5 @@ export const OS_ONLY = {
   "tests/gh-auth-ghtkn-pat.test.mjs": GH_AUTH_PROCESS_SUITE,
   "tests/gh-auth-ghtkn-unlock.test.mjs": GH_AUTH_PROCESS_SUITE,
   "tests/gh-auth-unlock-org.test.ts": GH_AUTH_PROCESS_SUITE,
+  "tests/gh-auth-unlock-org-process.test.ts": GH_AUTH_PROCESS_SUITE,
 };

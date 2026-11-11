@@ -6,7 +6,54 @@ import path from "node:path";
 import {
   defaultOrgsPath,
   readOrgs,
+  readOnePasswordAccount,
 } from "../home/dot_local/share/gh-auth/lib/orgs.ts";
+
+test("the account setting is independent of orgs and absent only on ENOENT", () => {
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "gh-account-")),
+  );
+  const file = path.join(root, "orgs.json");
+  try {
+    assert.deepEqual(readOnePasswordAccount(file), {
+      ok: true,
+      value: undefined,
+    });
+    for (const onePasswordAccount of [undefined, "", "tskaigi.1password.com"]) {
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ orgs: null, onePasswordAccount }),
+      );
+      assert.deepEqual(readOnePasswordAccount(file), {
+        ok: true,
+        value: onePasswordAccount || undefined,
+      });
+    }
+    for (const raw of ['{"onePasswordAccount":3}', "not json", "null", "[]"]) {
+      fs.writeFileSync(file, raw);
+      const result = readOnePasswordAccount(file);
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.ok(result.reason.includes(file));
+    }
+    fs.writeFileSync(file, '{"onePasswordAccount":"tskaigi.1password.com"}');
+    fs.chmodSync(file, 0);
+    try {
+      const result = readOnePasswordAccount(file);
+      assert.equal(result.ok, false);
+      if (!result.ok) {
+        assert.ok(result.reason.includes(file));
+        assert.match(result.reason, /EACCES/);
+      }
+    } finally {
+      fs.chmodSync(file, 0o600);
+    }
+    const directory = readOnePasswordAccount(root);
+    assert.equal(directory.ok, false);
+    if (!directory.ok) assert.ok(directory.reason.includes(root));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("reads and validates the locally used orgs", () => {
   const root = fs.realpathSync(
