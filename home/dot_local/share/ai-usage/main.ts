@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Unified usage CLI for Claude / Codex / Cursor / OpenCode Go / Sarashina / Antigravity.
+ * Unified usage CLI for Claude / Codex / Cursor / OpenCode Go / Sarashina / Antigravity / Muse.
  *
  *   ai-usage                 fetch every provider as readable text (partial failures OK)
- *   ai-usage claude|codex|cursor|opencode-go|sarashina|antigravity
+ *   ai-usage claude|codex|cursor|opencode-go|sarashina|antigravity|muse
  *   claude-usage|codex-usage|…  thin wrappers that pin the provider
  */
 
@@ -13,6 +13,7 @@ import { fetchClaudeUsage } from "./providers/claude.ts";
 import { fetchAntigravityUsage } from "./providers/antigravity.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
 import { fetchCursorUsage } from "./providers/cursor.ts";
+import { fetchMuseUsage } from "./providers/muse.ts";
 import { fetchOpencodeGoUsage } from "./providers/opencode-go.ts";
 import {
   fetchSarashinaUsage,
@@ -24,6 +25,7 @@ import {
   summarizeAntigravity,
   summarizeCodex,
   summarizeCursor,
+  summarizeMuse,
   summarizeOpencodeGo,
   summarizeSarashina,
 } from "./summary.ts";
@@ -36,6 +38,7 @@ export const PROVIDERS = [
   "opencode-go",
   "sarashina",
   "antigravity",
+  "muse",
 ] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
@@ -56,6 +59,7 @@ const FETCHERS: Record<
   "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
   antigravity: fetchAntigravityUsage,
+  muse: (opts) => fetchMuseUsage(opts),
 };
 
 const SUMMARIZERS: Record<
@@ -68,6 +72,7 @@ const SUMMARIZERS: Record<
   "opencode-go": summarizeOpencodeGo,
   sarashina: summarizeSarashina,
   antigravity: summarizeAntigravity,
+  muse: summarizeMuse,
 };
 
 function localTime(timestamp: number): string | null {
@@ -118,7 +123,7 @@ function lastAntigravityUsage(
 function printHelp(): void {
   process.stdout.write(`Usage: ai-usage [provider...] [options]
 
-Fetch account usage for Claude, Codex, Cursor, OpenCode Go, Sarashina, and Antigravity.
+Fetch account usage for Claude, Codex, Cursor, OpenCode Go, Sarashina, Antigravity, and Muse.
 By default, prints one readable line per provider.
 
 Providers (default: all):
@@ -130,6 +135,10 @@ Providers (default: all):
   sarashina  Reachability of api.sarashina.ai (key stored by opencode auth login); no
              usage API exists, and the chat RPM is not observed
   antigravity  Shared 5h and weekly quotas; Gemini models appear only in text and --json
+  muse       Weekly usage of the Muse agent, asked over torifune (muse-usage/v1). The
+             reply arrives up to ~30 minutes later, so a run shows the latest reply
+             received; "awaiting reply" before the first one. Needs the torifune
+             client (AI_USAGE_TORIFUNE_CLIENT) and profile, else "not configured"
 
 Options:
   current [provider...]  Normalized current values (shared 5 minute cache)

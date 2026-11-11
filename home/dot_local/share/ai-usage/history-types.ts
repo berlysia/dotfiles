@@ -5,6 +5,7 @@ export const PROVIDERS = [
   "opencode-go",
   "sarashina",
   "antigravity",
+  "muse",
 ] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 export type WindowId =
@@ -44,6 +45,17 @@ export type UsageResponse = {
 };
 export const RETENTION_MS = 7 * 86_400_000;
 export const MAX_CURRENT_AGE_MS = 30 * 60_000;
+/**
+ * How old a window's sample may be and still count as current. Muse answers a
+ * query up to ~30 minutes late and is asked every few hours, so its samples
+ * live longer than the 30 minutes every other provider gets.
+ */
+const WINDOW_AGE_MS: Partial<Record<ProviderId, number>> = {
+  muse: 4 * 3_600_000,
+};
+export function maxWindowAgeMs(provider: ProviderId): number {
+  return WINDOW_AGE_MS[provider] ?? MAX_CURRENT_AGE_MS;
+}
 export const DURATIONS = {
   five_hour: 5 * 3_600_000,
   seven_day: RETENTION_MS,
