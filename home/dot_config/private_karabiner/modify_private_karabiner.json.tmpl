@@ -1,0 +1,44 @@
+{{/* Emit a modify-template; its stdin is available only in the second pass. */}}
+{{`{{/* chezmoi:modify-template */}}
+{{- $config := dict -}}
+{{- if ne (trim .chezmoi.stdin) "" -}}
+{{-   $config = mustFromJson .chezmoi.stdin -}}
+{{- end -}}
+{{- if not (kindIs "map" $config) -}}
+{{-   fail "karabiner.json must contain an object" -}}
+{{- end -}}
+{{- $asset := include "dot_config/private_karabiner/assets/private_complex_modifications/iterm2_ime_switch.json" | mustFromJson -}}
+{{- $managed := $asset.rules -}}
+{{- $byDescription := dict -}}
+{{- range $managed -}}
+{{-   $_ := set $byDescription .description . -}}
+{{- end -}}
+{{- if not (hasKey $config "profiles") -}}
+{{-   $_ := set $config "profiles" (list (dict "name" "Default profile" "selected" true "virtual_hid_keyboard" (dict "keyboard_type_v2" "ansi"))) -}}
+{{- end -}}
+{{- range $config.profiles -}}
+{{-   if (get . "selected") -}}
+{{-     $mods := get . "complex_modifications" | default dict -}}
+{{-     $rules := list -}}
+{{-     $seen := dict -}}
+{{-     range (get $mods "rules" | default list) -}}
+{{-       if hasKey $byDescription .description -}}
+{{-         if not (hasKey $seen .description) -}}
+{{-           $rules = append $rules (get $byDescription .description) -}}
+{{-           $_ := set $seen .description true -}}
+{{-         end -}}
+{{-       else -}}
+{{-         $rules = append $rules . -}}
+{{-       end -}}
+{{-     end -}}
+{{-     range $managed -}}
+{{-       if not (hasKey $seen .description) -}}
+{{-         $rules = append $rules . -}}
+{{-       end -}}
+{{-     end -}}
+{{-     $_ := set $mods "rules" $rules -}}
+{{-     $_ := set . "complex_modifications" $mods -}}
+{{-   end -}}
+{{- end -}}
+{{- toPrettyJson $config -}}
+`}}

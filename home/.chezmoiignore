@@ -137,3 +137,8 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 !.chezmoiscripts/sync-skills.sh
 !.chezmoiscripts/install-safe-chain.sh
 {{- end }}
+
+# Karabiner-Elements is macOS-only.
+{{ if ne .chezmoi.os "darwin" }}
+.config/karabiner
+{{ end }}
