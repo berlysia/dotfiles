@@ -322,26 +322,39 @@ function renderSnapshot(
   settings: Settings,
   platform: string,
 ): Snapshot {
-  const configLines = settings.hosts.flatMap((host) => [
-    `Host ${host.name}`,
-    `    HostName ${host.hostname}`,
-    `    User ${host.user}`,
-    settings.identityMode === "legacy-agent"
-      ? "    IdentityFile ~/.ssh/tailnet-login.pub"
-      : `    IdentityFile ~/.ssh/tailnet-keys/${keyId(settings.clientPublicKey)}`,
-    ...(settings.identityMode === "local" ? ["    IdentityAgent none"] : []),
-    "    IdentitiesOnly yes",
+  const configLines = settings.hosts.flatMap((host) => {
     // Only a macOS client holds the 1Password agent, and only Linux/WSL hosts
     // are meant to use it (git auth and signing there). Anything else, or an
     // unknown destination platform, keeps forwarding off.
-    platform === "darwin" && host.platform === "linux"
-      ? `    ForwardAgent "${ONE_PASSWORD_AGENT_SOCKET}"`
-      : "    ForwardAgent no",
-    ...(settings.identityMode === "legacy-agent" && platform === "darwin"
-      ? [`    IdentityAgent "${ONE_PASSWORD_AGENT_SOCKET}"`]
-      : []),
-    "",
-  ]);
+    const forwards = platform === "darwin" && host.platform === "linux";
+    // Why a forwarding block cannot say "IdentityAgent none": ssh then unsets
+    // SSH_AUTH_SOCK, finds no agent when it checks before the session starts,
+    // and drops the forwarding request without a message, even though
+    // ForwardAgent names a socket. Naming the agent keeps the request; login
+    // still uses only the local key file (IdentitiesOnly + IdentityFile).
+    const namesAgent =
+      forwards ||
+      (settings.identityMode === "legacy-agent" && platform === "darwin");
+    return [
+      `Host ${host.name}`,
+      `    HostName ${host.hostname}`,
+      `    User ${host.user}`,
+      settings.identityMode === "legacy-agent"
+        ? "    IdentityFile ~/.ssh/tailnet-login.pub"
+        : `    IdentityFile ~/.ssh/tailnet-keys/${keyId(settings.clientPublicKey)}`,
+      ...(settings.identityMode === "local" && !namesAgent
+        ? ["    IdentityAgent none"]
+        : []),
+      "    IdentitiesOnly yes",
+      forwards
+        ? `    ForwardAgent "${ONE_PASSWORD_AGENT_SOCKET}"`
+        : "    ForwardAgent no",
+      ...(namesAgent
+        ? [`    IdentityAgent "${ONE_PASSWORD_AGENT_SOCKET}"`]
+        : []),
+      "",
+    ];
+  });
   return {
     // Tailnet-specific values must precede broad user defaults. Reset Host scope
     // so the preserved Includes and defaults keep their original global scope.

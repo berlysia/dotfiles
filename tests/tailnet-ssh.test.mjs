@@ -841,7 +841,19 @@ test("forwarding is independent of the identity mode", (t) => {
     identityMode: "local",
   });
   assert.ok(local.includes(`    ForwardAgent "${ONE_PASSWORD_SOCKET}"\n`));
-  assert.ok(local.includes("    IdentityAgent none\n"));
+  // ssh drops the forwarding request when IdentityAgent is none, so a
+  // forwarding block names the agent; the login key stays the local file.
+  assert.ok(local.includes(`    IdentityAgent "${ONE_PASSWORD_SOCKET}"\n`));
+  assert.ok(!local.includes("IdentityAgent none"));
+  assert.ok(local.includes("    IdentitiesOnly yes\n"));
+  assert.match(local, /    IdentityFile ~\/\.ssh\/tailnet-keys\//);
+  assert.equal(local.match(/IdentityAgent/g).length, 1);
+  const localNoForward = forwardingConfig(t, {
+    client: "darwin",
+    platform: "darwin",
+    identityMode: "local",
+  });
+  assert.ok(localNoForward.includes("    IdentityAgent none\n"));
   const legacy = forwardingConfig(t, {
     client: "darwin",
     platform: "linux",
@@ -850,6 +862,7 @@ test("forwarding is independent of the identity mode", (t) => {
   assert.ok(legacy.includes(`    ForwardAgent "${ONE_PASSWORD_SOCKET}"\n`));
   assert.ok(legacy.includes(`    IdentityAgent "${ONE_PASSWORD_SOCKET}"\n`));
   assert.ok(!legacy.includes("IdentityAgent none"));
+  assert.equal(legacy.match(/IdentityAgent/g).length, 1);
 });
 
 test("settings written before host platforms existed parse and do not forward", (t) => {

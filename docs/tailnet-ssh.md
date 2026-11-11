@@ -3,6 +3,10 @@
 秘密鍵は各端末でOpenSSHのEd25519鍵として生成し、その端末の`~/.ssh/tailnet-keys/`だけに保持する。
 1Passwordには公開鍵・指紋・端末一覧だけを保存し、秘密鍵を保存・取得・配布しない。
 Tailscale用のSSHは`IdentityAgent none`で共有Agentを使わず、その端末の秘密鍵ファイルを明示して接続する。
+例外は、macOSの端末からLinuxの端末への接続である。
+この組み合わせでは、接続先のgitが認証と署名に使えるよう、1PasswordのAgentを`ForwardAgent`で転送する。
+OpenSSHは`IdentityAgent none`があると転送の要求を取り下げるので、この接続では`IdentityAgent`にも1PasswordのAgentを書く。
+ログインに使う鍵は、`IdentitiesOnly yes`と`IdentityFile`の指定により、その端末の秘密鍵ファイルのままである。
 
 現在の自動生成はパスフレーズなしで、秘密鍵ファイルは600、鍵ディレクトリは700とする。
 同じOSユーザーや管理者による読み取りまでは防がないため、端末のアクセス制御とディスク暗号化を前提に運用する。
