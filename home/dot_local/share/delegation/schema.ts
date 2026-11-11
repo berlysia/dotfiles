@@ -36,6 +36,8 @@ export const KINDS = [
 export const SIZES = ["S", "M", "L"] as const;
 export const VERDICTS = ["adopted", "patched", "redone", "discarded"] as const;
 export const END_REASONS = ["answer", "aborted", "refusal", "error"] as const;
+export const ATTRIBUTIONS = ["delegate", "main", "unknown"] as const;
+export type Attribution = (typeof ATTRIBUTIONS)[number];
 export const FOUND_BYS = ["main", "user", "reviewer", "ci", "other"] as const;
 export const CLAUDE_MODELS = [
   "sonnet",
@@ -81,7 +83,8 @@ export type AmendRow = {
   type: "amend";
   id: string;
   at: string;
-  laterDefect?: { foundBy: Loose<FoundBy> };
+  laterDefect?: { foundBy: Loose<FoundBy>; attribution?: Attribution };
+  verdictCorrection?: { verdict: Verdict; reason: string };
   reworks?: number;
   excluded?: { reason: string };
   unexcluded?: true;
@@ -235,7 +238,34 @@ export function parseRow(line: string): ParseResult {
       if (isObject(raw.laterDefect)) {
         row.laterDefect = {
           foundBy: looseEnum(FOUND_BYS, raw.laterDefect.foundBy),
+          attribution: isOneOf(ATTRIBUTIONS, raw.laterDefect.attribution)
+            ? raw.laterDefect.attribution
+            : "unknown",
         };
+      }
+      if (Object.prototype.hasOwnProperty.call(raw, "verdictCorrection")) {
+        const correction = raw.verdictCorrection;
+        const conflict = [
+          "laterDefect",
+          "reworks",
+          "excluded",
+          "unexcluded",
+        ].some((k) => Object.prototype.hasOwnProperty.call(raw, k));
+        if (
+          !conflict &&
+          at !== "" &&
+          isObject(correction) &&
+          isOneOf(VERDICTS, correction.verdict) &&
+          typeof correction.reason === "string" &&
+          correction.reason.trim() !== "" &&
+          [...correction.reason].length <= NOTE_MAX_CHARS &&
+          Buffer.byteLength(correction.reason, "utf8") <= NOTE_MAX_BYTES
+        ) {
+          row.verdictCorrection = {
+            verdict: correction.verdict,
+            reason: correction.reason,
+          };
+        } else row.malformed = true;
       }
       const n = countOrNull(raw.reworks);
       if (n !== null) row.reworks = n;

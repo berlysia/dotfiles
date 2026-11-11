@@ -942,3 +942,153 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
     }
   });
 });
+
+describe("verdict correction and defect attribution", () => {
+  it("serializes concurrent same-value corrections and retains original bytes", async () => {
+    const sb = sandbox();
+    try {
+      const id = "d-aaaaaaaaaaaa";
+      appendLedger(sb.store(), recordedRow(id, "adopted"));
+      const original = readFileSync(sb.store().ledgerPath, "utf8");
+      const args = ["amend", id, "--verdict", "patched", "--reason", "fixed"];
+      const results = await Promise.all(
+        Array.from({ length: 4 }, () => sb.processRun(args)),
+      );
+      assert.ok(
+        results.every((r) => r.status === 0),
+        JSON.stringify(results),
+      );
+      const text = readFileSync(sb.store().ledgerPath, "utf8");
+      assert.ok(text.startsWith(original));
+      assert.equal(text.trim().split("\n").length, 2);
+      for (const verdict of ["redone", "adopted"])
+        assert.equal(
+          (
+            await sb.run([
+              "amend",
+              id,
+              "--verdict",
+              verdict,
+              "--reason",
+              "reconsidered",
+            ])
+          ).status,
+          0,
+        );
+      const rows = readLedger(sb.store()).rows;
+      assert.equal(foldLedger(rows).delegations[0].verdict, "adopted");
+      assert.equal(rows.length, 4);
+      for (const flags of [
+        ["--verdict", "patched", "--reason", " "],
+        ["--verdict", "patched", "--reason", "x".repeat(1001)],
+        ["--verdict", "patched", "--reason", "界".repeat(334)],
+        ["--verdict", "patched", "--reason", "x".repeat(501)],
+        ["--verdict", "wrong", "--reason", "x"],
+        ["--verdict", "patched", "--reason"],
+        ["--verdict", "patched", "--verdict", "redone", "--reason", "x"],
+        ["--reason", "x"],
+        ["--verdict", "--reason", "x"],
+        ["--verdict", "patched", "--reason", "x", "--reason", "y"],
+        ["--later-defect", "main", "--attribution", "invalid"],
+        ["--later-defect", "main", "--attribution"],
+        [
+          "--later-defect",
+          "main",
+          "--attribution",
+          "main",
+          "--attribution",
+          "delegate",
+        ],
+        ["--attribution", "main"],
+        ["--verdict", "patched", "--reason", "x", "--rework"],
+      ]) {
+        assert.equal(
+          (await sb.run(["amend", id, ...flags])).status,
+          1,
+          flags.join(" "),
+        );
+        assert.equal(readLedger(sb.store()).rows.length, 4);
+      }
+      for (const [found, attribution] of [
+        ["main", "delegate"],
+        ["reviewer", "main"],
+        ["ci", "unknown"],
+      ]) {
+        assert.equal(
+          (
+            await sb.run([
+              "amend",
+              id,
+              "--later-defect",
+              found,
+              "--attribution",
+              attribution,
+            ])
+          ).status,
+          0,
+        );
+      }
+      assert.deepEqual(
+        foldLedger(readLedger(sb.store()).rows).delegations[0]
+          .defectAttributions,
+        ["delegate", "main", "unknown"],
+      );
+    } finally {
+      sb.done();
+    }
+  });
+  it("preserves competing corrections in ledger order and rejects non-delegation IDs", async () => {
+    const sb = sandbox();
+    try {
+      const id = "d-aaaaaaaaaaaa";
+      appendLedger(sb.store(), recordedRow(id, "adopted"));
+      const original = readFileSync(sb.store().ledgerPath, "utf8");
+      const results = await Promise.all(
+        ["patched", "redone"].map((verdict) =>
+          sb.processRun([
+            "amend",
+            id,
+            "--verdict",
+            verdict,
+            "--reason",
+            "checked",
+          ]),
+        ),
+      );
+      assert.ok(
+        results.every((r) => r.status === 0),
+        JSON.stringify(results),
+      );
+      const rows = readLedger(sb.store()).rows;
+      assert.equal(rows.length, 3);
+      assert.equal(
+        foldLedger(rows).delegations[0].verdict,
+        rows.at(-1).verdictCorrection.verdict,
+      );
+      assert.ok(
+        readFileSync(sb.store().ledgerPath, "utf8").startsWith(original),
+      );
+      const lapseId = "d-bbbbbbbbbbbb";
+      appendLedger(sb.store(), {
+        ...recordedRow(lapseId, "adopted"),
+        type: "lapse",
+        openedAt: null,
+      });
+      const before = readFileSync(sb.store().ledgerPath, "utf8");
+      for (const target of [lapseId, "d-cccccccccccc"]) {
+        const result = await sb.run([
+          "amend",
+          target,
+          "--verdict",
+          "patched",
+          "--reason",
+          "checked",
+        ]);
+        assert.equal(result.status, 1);
+        assert.equal(readFileSync(sb.store().ledgerPath, "utf8"), before);
+      }
+    } finally {
+      sb.done();
+    }
+  });
+});

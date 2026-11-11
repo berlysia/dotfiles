@@ -20,13 +20,14 @@ export const PROVIDERS: readonly ProviderName[] = [
 export type Window = { usedPercent: number; resetsAt: string | null };
 export type ProviderUsage = {
   fiveHour: Window | null;
+  fiveHourStatus?: "absent" | "unknown";
   weekly: Window | null;
   exhausted: boolean;
   /** ai-usage reports reachability only: no window exists to be ahead of. */
   unmetered?: boolean;
 };
 export type ProviderPace = {
-  fiveHour: PaceState;
+  fiveHour: PaceState | "absent";
   weekly: PaceState;
   weeklyLag: number | null;
   unmetered: boolean;
@@ -119,6 +120,13 @@ export function paceProvider(
   if (usage === null) {
     return { fiveHour: "unknown", weekly: "unknown", ...metadata };
   }
+  const fiveHourPace = (): PaceState | "absent" =>
+    usage.fiveHour !== null
+      ? paceFiveHour(usage.fiveHour, false, now)
+      : usage.fiveHourStatus === "absent" ||
+          (usage.fiveHourStatus === undefined && usage.weekly !== null)
+        ? "absent"
+        : "unknown";
   if (usage.exhausted) {
     const fiveHourFull =
       usage.fiveHour !== null && usage.fiveHour.usedPercent >= 100;
@@ -127,9 +135,7 @@ export function paceProvider(
       return { fiveHour: "exhausted", weekly: "exhausted", ...metadata };
     }
     return {
-      fiveHour: fiveHourFull
-        ? "exhausted"
-        : paceFiveHour(usage.fiveHour, false, now),
+      fiveHour: fiveHourFull ? "exhausted" : fiveHourPace(),
       weekly: weeklyFull
         ? "exhausted"
         : mins === null
@@ -145,13 +151,7 @@ export function paceProvider(
     return { fiveHour: "unknown", weekly: "unknown", ...metadata };
   }
   return {
-    // A plan that reports only a weekly window (Codex's weekly-only plans)
-    // has no 5h limit to pace; treating it as unknown would keep the provider
-    // out of every recommendation.
-    fiveHour:
-      usage.fiveHour === null && usage.weekly !== null
-        ? "under"
-        : paceFiveHour(usage.fiveHour, false, now),
+    fiveHour: fiveHourPace(),
     weekly: paceWeekly(usage.weekly, false, now, mins.weekMins),
     ...metadata,
   };
@@ -308,9 +308,26 @@ export function parseUsageSummary(
     if (entry === null || typeof entry !== "object") continue;
     const e = entry as Record<string, unknown>;
     if (e.ok !== true) continue;
+    const fiveHour = validWindow(e.fiveHour);
+    const weekly = validWindow(e.weekly);
+    const fiveHourStatus =
+      fiveHour !== null
+        ? undefined
+        : e.fiveHour != null
+          ? "unknown"
+          : e.fiveHourStatus === "unknown"
+            ? "unknown"
+            : e.fiveHourStatus === "absent"
+              ? "absent"
+              : e.fiveHourStatus !== undefined
+                ? "unknown"
+                : weekly !== null
+                  ? "absent"
+                  : "unknown";
     out[name] = {
-      fiveHour: validWindow(e.fiveHour),
-      weekly: validWindow(e.weekly),
+      fiveHour,
+      ...(fiveHourStatus === undefined ? {} : { fiveHourStatus }),
+      weekly,
       exhausted: e.exhausted === true,
       unmetered: e.unmetered === true,
     };

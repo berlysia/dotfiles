@@ -12,6 +12,8 @@ import {
   type Captured,
 } from "./capture.ts";
 import {
+  NOTE_MAX_BYTES,
+  NOTE_MAX_CHARS,
   DEFAULT_SINCE_DAYS,
   EXPOSURES,
   isExposure,
@@ -20,6 +22,7 @@ import {
   type Exposure,
 } from "./constants.ts";
 import {
+  ATTRIBUTIONS,
   buildDelegationRow,
   countOrNull,
   displayModel,
@@ -80,6 +83,7 @@ import { buildRoute, type OffloadVerdict } from "./route.ts";
 import { DESTINATIONS, FREE_DESTINATIONS } from "./destinations.ts";
 import { repoIsPublic } from "./repo-visibility.ts";
 import { buildReview } from "./review.ts";
+import { foldedAsOf } from "./aggregate.ts";
 
 export type CliIo = {
   env: Record<string, string | undefined>;
@@ -104,6 +108,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     "model",
     "effort",
     "later-defect",
+    "attribution",
     "exclude",
     "session",
     "since",
@@ -177,13 +182,26 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       } else if (VALUE_FLAGS.has(name)) {
         const strict =
           STRICT_FLAGS.has(name) ||
-          (rejectDuplicateExcludes && name === "exclude");
+          (rejectDuplicateExcludes &&
+            [
+              "exclude",
+              "verdict",
+              "reason",
+              "attribution",
+              "later-defect",
+            ].includes(name));
         if (strict && flags.has(name)) {
           return { ok: false, flag: name, reason: "duplicate" };
         }
         let value: string | undefined;
         if (eq !== -1) value = a.slice(eq + 1);
-        else if (i + 1 < argv.length) value = argv[++i] ?? "";
+        else if (
+          i + 1 < argv.length &&
+          (!rejectDuplicateExcludes ||
+            !strict ||
+            !argv[i + 1]?.startsWith("--"))
+        )
+          value = argv[++i] ?? "";
         if (value === undefined || (strict && value === "")) {
           if (strict) return { ok: false, flag: name, reason: "missing" };
           continue;
@@ -624,14 +642,34 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     return 0;
   }
 
-  function cmdAmend(args: Args, now: Date): number {
+  function cmdAmend(args: Args): number {
     const id = args.positionals[0];
     if (!isDelegationId(id)) return 1;
     const defect = flagString(args, "later-defect");
+    const verdict = flagString(args, "verdict");
+    const reason = flagString(args, "reason");
+    const attribution = flagString(args, "attribution");
+    if (
+      (reason !== undefined) !== (verdict !== undefined) ||
+      (attribution !== undefined && defect === undefined)
+    )
+      return 1;
+    if (
+      verdict !== undefined &&
+      (!isOneOf(VERDICTS, verdict) ||
+        reason === undefined ||
+        reason.trim() === "" ||
+        [...reason].length > NOTE_MAX_CHARS ||
+        Buffer.byteLength(reason, "utf8") > NOTE_MAX_BYTES)
+    )
+      return 1;
+    if (attribution !== undefined && !isOneOf(ATTRIBUTIONS, attribution))
+      return 1;
     const rework = args.flags.has("rework");
     const exclude = flagString(args, "exclude");
     const unexclude = args.flags.has("unexclude");
     const actionCount =
+      Number(verdict !== undefined) +
       Number(defect !== undefined) +
       Number(rework) +
       Number(exclude !== undefined) +
@@ -645,62 +683,105 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return 1;
     }
     const store = openStore(io.env);
-    const rows = readLedger(store).rows;
-    const folded = foldLedger(rows);
-    const hasDelegation = rows.some(
-      (row) => row.type === "delegation" && row.id === id,
-    );
-    const hasLapse = rows.some((row) => row.type === "lapse" && row.id === id);
-    const isExcluded = folded.exclusions.some(
-      (exclusion) => exclusion.id === id,
-    );
+    return withPendingLock(store, id, () => {
+      const now = nowFromEnv(io.env);
+      const rows = readLedger(store).rows;
+      const folded = foldedAsOf(foldLedger(rows), now.getTime());
+      const hasDelegation = rows.some(
+        (row) => row.type === "delegation" && row.id === id,
+      );
+      const hasLapse = rows.some(
+        (row) => row.type === "lapse" && row.id === id,
+      );
+      const isExcluded = folded.exclusions.some(
+        (exclusion) => exclusion.id === id,
+      );
 
-    if (unexclude) {
-      if (!isExcluded) {
-        io.stdout.write(`not-excluded ${id}\n`);
-        return 0;
-      }
-      appendLedger(store, {
-        v: 1,
-        type: "amend",
-        id,
-        at: now.toISOString(),
-        unexcluded: true,
-      });
-      io.stdout.write(`amended ${id}\n`);
-      return 0;
-    }
-    if (exclude !== undefined) {
-      if (!hasDelegation && !hasLapse) return 1;
-      if (isExcluded) {
-        io.stdout.write(`already-excluded ${id}\n`);
-        return 0;
-      }
-      appendLedger(store, {
-        v: 1,
-        type: "amend",
-        id,
-        at: now.toISOString(),
-        excluded: { reason: exclude },
-      });
-      io.stdout.write(`amended ${id}\n`);
-      return 0;
-    }
-    if (!hasDelegation) return 1;
-    appendLedger(
-      store,
-      defect !== undefined
-        ? {
+      if (
+        verdict !== undefined &&
+        isOneOf(VERDICTS, verdict) &&
+        reason !== undefined
+      ) {
+        const current = folded.delegations.find((d) => d.id === id);
+        if (!hasDelegation) return 1;
+        // Excluded records are absent from the normal fold; inspect without exclusion.
+        const effective =
+          current ??
+          foldedAsOf(
+            foldLedger(
+              rows.filter(
+                (r) =>
+                  !(
+                    r.type === "amend" &&
+                    (r.excluded !== undefined || r.unexcluded === true)
+                  ),
+              ),
+            ),
+            now.getTime(),
+          ).delegations.find((d) => d.id === id);
+        if (effective?.verdict !== verdict)
+          appendLedger(store, {
             v: 1,
             type: "amend",
             id,
             at: now.toISOString(),
-            laterDefect: { foundBy: defect as "main" },
-          }
-        : { v: 1, type: "amend", id, at: now.toISOString(), reworks: 1 },
-    );
-    io.stdout.write(`amended ${id}\n`);
-    return 0;
+            verdictCorrection: { verdict, reason },
+          });
+        io.stdout.write(`amended ${id}\n`);
+        return 0;
+      }
+      if (unexclude) {
+        if (!isExcluded) {
+          io.stdout.write(`not-excluded ${id}\n`);
+          return 0;
+        }
+        appendLedger(store, {
+          v: 1,
+          type: "amend",
+          id,
+          at: now.toISOString(),
+          unexcluded: true,
+        });
+        io.stdout.write(`amended ${id}\n`);
+        return 0;
+      }
+      if (exclude !== undefined) {
+        if (!hasDelegation && !hasLapse) return 1;
+        if (isExcluded) {
+          io.stdout.write(`already-excluded ${id}\n`);
+          return 0;
+        }
+        appendLedger(store, {
+          v: 1,
+          type: "amend",
+          id,
+          at: now.toISOString(),
+          excluded: { reason: exclude },
+        });
+        io.stdout.write(`amended ${id}\n`);
+        return 0;
+      }
+      if (!hasDelegation) return 1;
+      appendLedger(
+        store,
+        defect !== undefined
+          ? {
+              v: 1,
+              type: "amend",
+              id,
+              at: now.toISOString(),
+              laterDefect: {
+                foundBy: defect as "main",
+                attribution: isOneOf(ATTRIBUTIONS, attribution)
+                  ? attribution
+                  : "unknown",
+              },
+            }
+          : { v: 1, type: "amend", id, at: now.toISOString(), reworks: 1 },
+      );
+      io.stdout.write(`amended ${id}\n`);
+      return 0;
+    });
   }
 
   function cmdLapse(args: Args, now: Date): number {
@@ -880,7 +961,7 @@ Commands:
   record <id> --kind --size --verdict [--shape-errors N] [--reworks N]
          [--triage-excluded N] [--note T]
   record --manual --harness <h> [--model m] [--effort e] --kind --size --verdict
-  amend <id> (--later-defect <foundBy> | --rework | --exclude <reason> | --unexclude)
+  amend <id> (--verdict <verdict> --reason <text> | --later-defect <foundBy> [--attribution <delegate|main|unknown>] | --rework | --exclude <reason> | --unexclude)
   lapse <id>
   offload --exposure <private-ok|external-ok> --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write] [--harness <claude|codex>] [--session <id>]
          start opencode for an outside destination after the checks
@@ -939,8 +1020,14 @@ size: S M L   verdict: adopted patched redone discarded
         return cmdClose(args, now);
       case "record":
         return cmdRecord(args, now);
-      case "amend":
-        return cmdAmend(args, now);
+      case "amend": {
+        const result = cmdAmend(args);
+        if (result !== 0)
+          io.stderr.write(
+            "delegation: amend requires exactly one action; use --verdict <adopted|patched|redone|discarded> --reason <text> or --later-defect <foundBy> [--attribution <delegate|main|unknown>] (see --help)\n",
+          );
+        return result;
+      }
       case "offload":
         return runOffloadWithIo(rest, {
           env: io.env,

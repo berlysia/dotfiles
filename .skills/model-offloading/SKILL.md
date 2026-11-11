@@ -36,8 +36,10 @@ Claude 内で迷ったら sonnet。sonnet の結果が明らかに力不足だ�
 
 表は Claude 内の選択にだけ使う。外部の Codex と OpenCode、Codex 内の委譲は、`delegation route` の推奨か試す候補に従う。
 
-1. 委譲の前に `delegation route` を 1 回実行し、仕事の種類と規模を渡す（引数は `delegation --help`）。route は、その種類と規模での組ごとの採用率と件数を示し、推奨の委譲先を理由つきで返す。推奨に従う。route 自体が 0 以外で終わったら、Claude Code は sonnet、Codex はメインループで継続する
-   - 無料モデル（規則 0）と、記録で明らかに勝つ委譲先（規則 1）で推奨が決まらないとき、route は規則 2 で選ぶ。規則 2 は、記録で劣る委譲先と、5 時間枠が under でない provider を外す。週枠が exhausted・unknown・unmetered の provider も外す。残りから、週枠の遅れが最も大きい委譲先を勧める
+1. 委譲の前に `delegation route` を 1 回実行し、仕事の種類と規模を渡す（引数は `delegation --help`）。route は、その種類と規模での組ごとの利用率・無修正採用率と件数を示し、推奨の委譲先を理由つきで返す。推奨に従う。route 自体が 0 以外で終わったら、Claude Code は sonnet、Codex はメインループで継続する
+   - 無料モデル（規則 0）と、比較条件を満たす記録で利用率が高い委譲先（規則 1）で推奨が決まらないとき、route は規則 2 で選ぶ。規則 2 は、比較条件を満たす記録で利用率が低い委譲先と、5 時間枠が under・absent のどちらでもない provider を外す。週枠が exhausted・unknown・unmetered の provider も外す。残りから、週枠の遅れが最も大きい委譲先を勧める
+   - 利用率は adopted と patched の合計の割合で、品質の点数ではない。無修正採用率、欠陥の帰属、手直し、時間の欠測を分けて読む。実績比較には、候補と比較基準の両方で 5 件以上・記録漏れ 30% 以下・採否が既知という条件がある。条件を満たさない場合は表示された理由を読み、能力不足と決めつけない。記録漏れの割合は種類と規模をまたいだ組全体の値である
+   - 5 時間枠の absent は、取得できた情報からその枠が無いと判断した状態である。取得失敗を示す unknown と区別し、absent のリセットは待たない。週枠の上限や provider の拒否は別に判定する
    - 遅れは、週の経過の割合から使った割合を引いた値（pt）である。遅れの差が 5pt 以内の順位も route の出力に従う
    - 実績のない委譲先を勧めるときは、`失敗時:` の行に実績のある次点を示す
 2. 推奨が `待機` なら委譲しない。使用枠が `unknown` または取得失敗の注意が出ているときは、先に取得の問題を調べる。
@@ -59,10 +61,13 @@ Claude 内で迷ったら sonnet。sonnet の結果が明らかに力不足だ�
    - 依頼の `model:` は `推奨:` の行から、`effort:` は `試す effort:` の行から取る。残りの reviewer は `推奨:` の行の effort で起動する
 5. 結果を確かめて採否を決めたら `delegation record` で記録する。Claude Code は `delegation-budget` Mod の通知、Codex の Go 委譲は `delegation offload` が返す ID を使う。Codex の native subagent に pending が無ければ、実際に使った model/effort を `record --manual --harness codex-cli` に渡す。Workflow の reviewer 実行台帳と、採否の delegation 台帳は別物なので、`workflow-cli sync` だけでは採否を記録したことにならない。メインループ自身の判断の誤りは委譲先の欠陥にせず、note に書く
 6. 後から委譲の結果に欠陥が見つかったら、`delegation amend` で記録する
+   - 発見者は `delegation amend <id> --later-defect <main|user|reviewer|ci|other>` に書く。原因の帰属は `--attribution <delegate|main|unknown>` で別に指定する。メインループが見つけた委譲先の欠陥なら、発見者は main、帰属は delegate である。帰属を判断できなければ unknown とし、省略した値と旧記録も unknown として扱う
+   - 採否を訂正するときは、別の呼び出しで `delegation amend <id> --verdict <adopted|patched|redone|discarded> --reason <理由>` を実行する。欠陥の報告だけでは採否は変わらない。元の採否は残り、訂正を追記する。同じ実効採否への再指定は追記しない
    - 作業に使わない比較・試験の委譲は、record か lapse の後に `delegation amend <id> --exclude comparison` で集計から外す。誤って外したら `--unexclude` で戻す
+   - exclude は委譲全体を集計から外す。個別の欠陥報告を訂正・取り消す機能ではない。個別訂正は未対応なので、誤報を消すために採否や所要時間まで除外しない
 7. route か record が振り返りを促したら `delegation review` を読み、閾値と既知のモデル ID の一覧を変えるべきかを利用者に提案する
    - `effort の見直しの条件に当たる` の行は、今の effort と試した effort の記録がどちらも 5 件以上そろったことだけを示す。良し悪しは示さない。比べ方は cell の kind で分ける
-   - kind が review の cell: review の記録は reviewer の役割を分けない。試す effort を使うのは `scope-justification-reviewer` だけなので、cell の数値は同じ reviewer どうしの比較にならない。そこで、試した effort の reviewer の出力を、同じ round に同じ文書を見た他の reviewer の出力と比べる。他の reviewer だけが挙げた指摘を検証し、実際の見落としが確認できた場合に、その委譲の記録を `delegation amend` で patched にする
+   - kind が review の cell: review の記録は reviewer の役割を分けない。試す effort を使うのは `scope-justification-reviewer` だけなので、cell の数値は同じ reviewer どうしの比較にならない。そこで、試した effort の reviewer の出力を、同じ round に同じ文書を見た他の reviewer の出力と比べる。他の reviewer だけが挙げた指摘を検証し、実際の見落としが確認できた場合は、手順 6 で欠陥を記録し、`delegation amend <id> --verdict patched --reason <見落としの説明>` で採否も訂正する
    - それ以外の kind の cell（impl×S など）: 比べる reviewer がいない。`delegation review` は同じ cell に、今の effort と試した effort の組の行を出す。その行の数値（adopted 率、委譲先の欠陥、所要時間）を比べる
    - 比べた結果、effort を下げてよいと判断したら、`destinations.ts` の effort を書き換える変更を利用者に提案する。route は effort を自動で選ばない
 
