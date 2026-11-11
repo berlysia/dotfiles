@@ -1,0 +1,937 @@
+// Runs ~/.local/bin/sshk (`bash <source>`; the source has no exec bit) as a
+// process, against a fake op and op.exe (shell scripts that log what they were
+// called with), a logging ssh-add wrapper around the real one, and a real
+// ssh-agent on a short socket path. HOME, XDG and PATH are isolated. `script`
+// gives the child a terminal; `setsid` takes it away.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, test } from "node:test";
+
+const repo = path.join(import.meta.dirname, "..");
+const entry = path.join(repo, "home/dot_local/bin/executable_sshk");
+const gitSshRoute = path.join(
+  repo,
+  "home/dot_local/bin/executable_git-ssh-route",
+);
+const routeLib = path.join(repo, "home/dot_local/share/ssh-route/lib/route.sh");
+const shareSrc = path.join(repo, "home/dot_local/share");
+const which = (cmd) =>
+  spawnSync("sh", ["-c", `command -v ${cmd}`], {
+    encoding: "utf8",
+  }).stdout.trim();
+const realBun = which("bun");
+const hasTools = Boolean(
+  realBun &&
+  which("script") &&
+  which("perl") &&
+  fs.existsSync("/usr/bin/ssh-agent") &&
+  fs.existsSync("/usr/bin/ssh-add") &&
+  fs.existsSync("/usr/bin/ssh-keygen"),
+);
+const opts = { skip: !hasTools && "needs bun, script, perl and OpenSSH" };
+
+const FAKE_OP = `#!/bin/bash
+name=\${0##*/}
+s=$FAKE_STATE
+printf '%s %s\\n' "$name" "$*" >> "$s/calls"
+case "$1" in
+  --version)
+    if [ "$name" = op.exe ]; then exit "\${FAKE_OPEXE_VERSION_EXIT:-0}"; fi
+    exit "\${FAKE_OP_VERSION_EXIT:-0}" ;;
+  whoami) exit 0 ;;
+  account) echo '[{"url":"my.1password.com"}]'; exit 0 ;;
+  item) env > "$s/env-list"; cat "$s/items.json"; exit 0 ;;
+  read)
+    ref=\${2#op://}
+    rest=\${ref#*/}
+    id=\${rest%%/*}
+    field=\${rest#*/}
+    case "$field" in
+      public_key) cat "$s/pub-$id"; exit 0 ;;
+      private_key*)
+        env > "$s/env-private"
+        if [ -n "\${FAKE_OP_HOLD:-}" ]; then
+          : > "$s/held"
+          while [ ! -f "$s/release" ]; do sleep 0.02; done
+        fi
+        [ -f "$s/priv-$id" ] || exit 1
+        cat "$s/priv-$id"
+        exit 0 ;;
+    esac ;;
+esac
+exit 64
+`;
+const FAKE_SSH_ADD = `#!/bin/bash
+s=$FAKE_STATE
+printf '%s\\n' "$*" >> "$s/ssh-add.log"
+{ echo "== $*"; env; } >> "$s/ssh-add.env"
+if [ "$1" = -D ] && [ -n "\${FAKE_SSH_ADD_D_EXIT:-}" ]; then exit "$FAKE_SSH_ADD_D_EXIT"; fi
+exec /usr/bin/ssh-add "$@"
+`;
+const FAKE_SSH = `#!/bin/bash
+printf '%s' "\${SSH_AUTH_SOCK-<unset>}" > "$FAKE_STATE/ssh.sock"
+exit "\${FAKE_SSH_EXIT:-0}"
+`;
+
+const q = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
+
+function terminal(command) {
+  return ["script", ["-qec", command, "/dev/null"]];
+}
+const noTerminal = (args) => [
+  "perl",
+  [
+    "-MPOSIX",
+    "-e",
+    "POSIX::setsid() >= 0 or die $!; exec @ARGV or die $!",
+    "--",
+    ...args,
+  ],
+];
+
+// A short root under /tmp: unix socket paths are limited to about 100 bytes.
+// Each test owns its directory and removes it in t.after, so tests can run
+// concurrently.
+function setup(t) {
+  const root = fs.realpathSync(fs.mkdtempSync("/tmp/sk-"));
+  const agents = [];
+  t.after(() => {
+    for (const pid of agents) {
+      try {
+        process.kill(pid);
+      } catch {
+        // already gone
+      }
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const ctx = {
+    root,
+    home: path.join(root, "h"),
+    xdg: path.join(root, "x"),
+    bin: path.join(root, "b"),
+    state: path.join(root, "s"),
+    work: path.join(root, "w"),
+  };
+  ctx.fixedSock = path.join(ctx.xdg, "ssh-route", "agent.sock");
+  for (const dir of [ctx.home, ctx.bin, ctx.state, ctx.work]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  fs.mkdirSync(path.join(ctx.xdg, "ssh-route"), {
+    recursive: true,
+    mode: 0o700,
+  });
+  fs.mkdirSync(path.join(ctx.home, ".local/share"), { recursive: true });
+  fs.symlinkSync(
+    path.join(shareSrc, "ssh-route"),
+    path.join(ctx.home, ".local/share/ssh-route"),
+  );
+  fs.symlinkSync(
+    path.join(shareSrc, "gh-auth"),
+    path.join(ctx.home, ".local/share/gh-auth"),
+  );
+  fs.mkdirSync(path.join(ctx.home, ".config/gh-auth"), { recursive: true });
+  fs.mkdirSync(path.join(ctx.home, ".config/ssh-route"), { recursive: true });
+  ctx.setLifetime = (minutes) =>
+    fs.writeFileSync(
+      path.join(ctx.home, ".config/gh-auth/config.json"),
+      JSON.stringify({
+        agentLifetimeMinutes: minutes,
+        onePassword: { vault: "v", orgOauthItem: "o", defaultPatItem: "p" },
+        promptOnShellStart: false,
+      }),
+    );
+  ctx.setLifetime(450);
+  for (const [name, text] of [
+    ["op", FAKE_OP],
+    ["op.exe", FAKE_OP],
+    ["ssh-add", FAKE_SSH_ADD],
+    ["ssh", FAKE_SSH],
+  ]) {
+    fs.writeFileSync(path.join(ctx.bin, name), text, { mode: 0o755 });
+  }
+  fs.writeFileSync(path.join(ctx.state, "calls"), "");
+  fs.writeFileSync(path.join(ctx.state, "items.json"), "[]");
+
+  ctx.env = {
+    PATH: `${ctx.bin}:${path.dirname(realBun)}:/usr/bin:/bin`,
+    HOME: ctx.home,
+    XDG_RUNTIME_DIR: ctx.xdg,
+    FAKE_STATE: ctx.state,
+    GIT_CONFIG_NOSYSTEM: "1",
+    SSH_CONNECTION: "1.2.3.4 1 5.6.7.8 22",
+  };
+  ctx.startAgent = (sock) => {
+    const r = spawnSync("/usr/bin/ssh-agent", ["-a", sock], {
+      encoding: "utf8",
+    });
+    const pid = Number(/SSH_AGENT_PID=(\d+)/.exec(r.stdout)?.[1]);
+    assert.ok(pid, `ssh-agent failed: ${r.stderr}`);
+    agents.push(pid);
+    return sock;
+  };
+  ctx.genKey = (name) => {
+    const file = path.join(root, name);
+    const r = spawnSync(
+      "/usr/bin/ssh-keygen",
+      ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", file],
+      { encoding: "utf8" },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const pub = fs.readFileSync(`${file}.pub`, "utf8").trim();
+    const [type, body] = pub.split(" ");
+    const fp = spawnSync("/usr/bin/ssh-keygen", ["-lf", `${file}.pub`], {
+      encoding: "utf8",
+    }).stdout.split(" ")[1];
+    return { file, pub, type, body, id: `${type} ${body}`, fp };
+  };
+  ctx.writeList = (...lines) =>
+    fs.writeFileSync(
+      path.join(ctx.home, ".config/ssh-route/keys"),
+      `${lines.join("\n")}\n`,
+    );
+  let items = [];
+  // The fake 1Password: an item with its public half, and the private key it
+  // hands to `op read`. privateOf overrides which private key comes out.
+  ctx.addItem = (
+    id,
+    key,
+    { title = `Item ${id}`, privateOf = key, noPrivate = false } = {},
+  ) => {
+    items = [...items, { id, title, vault: { id: "vault1" } }];
+    fs.writeFileSync(path.join(ctx.state, "items.json"), JSON.stringify(items));
+    fs.writeFileSync(
+      path.join(ctx.state, `pub-${id}`),
+      `${key.type} ${key.body} op-comment\n`,
+    );
+    if (!noPrivate) {
+      fs.copyFileSync(privateOf.file, path.join(ctx.state, `priv-${id}`));
+    }
+  };
+  ctx.agentIds = (sock = ctx.fixedSock) => {
+    const r = spawnSync("/usr/bin/ssh-add", ["-L"], {
+      env: { SSH_AUTH_SOCK: sock },
+      encoding: "utf8",
+    });
+    if (r.status === 1) return [];
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => l.split(" ").slice(0, 2).join(" "));
+  };
+  ctx.addToAgent = (sock, key) => {
+    const r = spawnSync("/usr/bin/ssh-add", ["-q", key.file], {
+      env: { SSH_AUTH_SOCK: sock },
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  ctx.read = (rel) => {
+    const file = path.join(ctx.state, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  };
+  ctx.calls = () => ctx.read("calls").split("\n").filter(Boolean);
+  ctx.git = (text) => fs.writeFileSync(path.join(ctx.home, ".gitconfig"), text);
+  // The smallest directory git takes for a repository, so no test starts git.
+  ctx.repo = (config) => {
+    fs.mkdirSync(path.join(ctx.work, ".git/objects"), { recursive: true });
+    fs.mkdirSync(path.join(ctx.work, ".git/refs"), { recursive: true });
+    fs.writeFileSync(
+      path.join(ctx.work, ".git/HEAD"),
+      "ref: refs/heads/main\n",
+    );
+    fs.writeFileSync(path.join(ctx.work, ".git/config"), config);
+  };
+  return ctx;
+}
+
+// Runs `sshk <sub>` and resolves { status, out, err } (stdout and stderr kept
+// apart). With a terminal the output goes to files, since the pty merges both.
+function start(ctx, sub, { tty = true, env = {}, cwd = ctx.work } = {}) {
+  const merged = { ...ctx.env, ...env };
+  for (const k of Object.keys(merged))
+    if (merged[k] === undefined) delete merged[k];
+  const outFile = path.join(
+    ctx.root,
+    `out-${sub}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+  const errFile = `${outFile}.err`;
+  const [cmd, args] = tty
+    ? terminal(
+        `cd ${q(cwd)} && exec bash ${q(entry)} ${sub} >${q(outFile)} 2>${q(errFile)}`,
+      )
+    : noTerminal(["bash", entry, sub]);
+  const child = spawn(cmd, args, {
+    env: merged,
+    cwd,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  child.stdin.end();
+  let pipeOut = "";
+  let pipeErr = "";
+  child.stdout.on("data", (c) => (pipeOut += c));
+  child.stderr.on("data", (c) => (pipeErr += c));
+  const killer = setTimeout(() => child.kill("SIGKILL"), 20_000);
+  const done = new Promise((resolve) => {
+    child.on("close", (status) => {
+      clearTimeout(killer);
+      const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
+      resolve({
+        status,
+        out: tty ? read(outFile) : pipeOut,
+        err: tty ? read(errFile) : pipeErr,
+      });
+    });
+  });
+  return { done };
+}
+const run = (ctx, sub, o) => start(ctx, sub, o).done;
+
+async function untilExists(file) {
+  for (let i = 0; i < 500; i++) {
+    if (fs.existsSync(file)) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`${file} did not appear`);
+}
+
+// One listed key held by one fake 1Password item and an empty fixed agent.
+function loaded(t, ctx = setup(t)) {
+  ctx.startAgent(ctx.fixedSock);
+  const key = ctx.genKey("k1");
+  ctx.writeList(`${key.pub.split(" ").slice(0, 2).join(" ")} listed`);
+  ctx.addItem("item1", key, { title: "Git key" });
+  return { ctx, key };
+}
+
+const concurrency = { concurrency: true };
+
+describe("sshk unlock refusals", concurrency, () => {
+  test(
+    "without a terminal: exit 5 and 1Password is not opened",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      const r = await run(ctx, "unlock", { tty: false });
+      assert.equal(r.status, 5, r.err);
+      assert.match(r.err, /only a human/);
+      assert.deepEqual(ctx.calls(), []);
+      assert.deepEqual(ctx.agentIds(), []);
+    },
+  );
+
+  test("an AI environment variable is not a human", opts, async (t) => {
+    const { ctx } = loaded(t);
+    const r = await run(ctx, "unlock", { env: { CLAUDECODE: "1" } });
+    assert.equal(r.status, 5, r.err);
+    assert.deepEqual(ctx.calls(), []);
+  });
+
+  test("XDG_RUNTIME_DIR unset: exit 2", opts, async (t) => {
+    const { ctx } = loaded(t);
+    const r = await run(ctx, "unlock", { env: { XDG_RUNTIME_DIR: undefined } });
+    assert.equal(r.status, 2, r.err);
+    assert.match(r.err, /XDG_RUNTIME_DIR/);
+  });
+
+  test("no key list: exit 2 naming the file", opts, async (t) => {
+    const ctx = setup(t);
+    ctx.startAgent(ctx.fixedSock);
+    const r = await run(ctx, "unlock");
+    assert.equal(r.status, 2, r.err);
+    assert.match(r.err, /~\/\.config\/ssh-route\/keys/);
+    assert.deepEqual(ctx.calls(), []);
+  });
+
+  test("a list line with an option in front: exit 2", opts, async (t) => {
+    const { ctx, key } = loaded(t);
+    ctx.writeList(`command="x" ${key.id}`);
+    const r = await run(ctx, "unlock");
+    assert.equal(r.status, 2, r.err);
+    assert.match(r.err, /line 1/);
+    assert.deepEqual(ctx.calls(), []);
+  });
+
+  test(
+    "a listed key that is not a real public key: exit 2",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      ctx.writeList("ssh-ed25519 AAAAnotakey");
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 2, r.err);
+      assert.deepEqual(ctx.calls(), []);
+    },
+  );
+
+  test("an unreadable gh-auth config: exit 2", opts, async (t) => {
+    const { ctx } = loaded(t);
+    fs.rmSync(path.join(ctx.home, ".config/gh-auth/config.json"));
+    const r = await run(ctx, "unlock");
+    assert.equal(r.status, 2, r.err);
+    assert.match(r.err, /config\.json/);
+    assert.deepEqual(ctx.calls(), []);
+  });
+
+  test(
+    "the fixed agent is not running: exit 4 before 1Password is asked",
+    opts,
+    async (t) => {
+      const ctx = setup(t);
+      const key = ctx.genKey("k1");
+      ctx.writeList(key.id);
+      ctx.addItem("item1", key);
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 4, r.err);
+      assert.match(r.err, /not running/);
+      assert.deepEqual(
+        ctx.calls().filter((c) => !c.endsWith("--version")),
+        [],
+      );
+    },
+  );
+});
+
+describe("the signing key is never loaded", concurrency, () => {
+  const refused = async (t, setConfig, pattern, setupKeys) => {
+    const { ctx, key } = loaded(t);
+    setConfig(ctx, key);
+    const r = await run(ctx, "unlock");
+    assert.equal(r.status, 2, r.err);
+    assert.match(r.err, pattern);
+    assert.deepEqual(ctx.calls(), [], "1Password must not be called");
+    assert.deepEqual(ctx.agentIds(), []);
+  };
+
+  test("the same key with another comment", opts, (t) =>
+    refused(
+      t,
+      (ctx, key) =>
+        ctx.git(`[user]\n\tsigningkey = "${key.id} other-comment"\n`),
+      /must not be loaded/,
+    ),
+  );
+
+  test("key:: plus the key", opts, (t) =>
+    refused(
+      t,
+      (ctx, key) => ctx.git(`[user]\n\tsigningkey = "key::${key.id}"\n`),
+      /must not be loaded/,
+    ),
+  );
+
+  test("a path to the public key file (~/k.pub)", opts, (t) =>
+    refused(
+      t,
+      (ctx, key) => {
+        fs.writeFileSync(path.join(ctx.home, "k.pub"), `${key.pub}\n`);
+        ctx.git(`[user]\n\tsigningkey = ~/k.pub\n`);
+      },
+      /must not be loaded/,
+    ),
+  );
+
+  test("a path that does not exist", opts, (t) =>
+    refused(
+      t,
+      (ctx) => ctx.git(`[user]\n\tsigningkey = ~/missing.pub\n`),
+      /cannot read user\.signingkey/,
+    ),
+  );
+
+  test("a value that is not a public key", opts, (t) =>
+    refused(
+      t,
+      (ctx) => ctx.git(`[user]\n\tsigningkey = abc\n`),
+      /cannot read user\.signingkey/,
+    ),
+  );
+
+  test("gpg.ssh.defaultKeyCommand is set", opts, (t) =>
+    refused(
+      t,
+      (ctx) => ctx.git(`[gpg "ssh"]\n\tdefaultKeyCommand = ssh-add -L\n`),
+      /gpg\.ssh\.defaultKeyCommand is set; refusing to load keys/,
+    ),
+  );
+
+  test(
+    "the global key differs, the repository's key is the listed one",
+    opts,
+    (t) =>
+      refused(
+        t,
+        (ctx, key) => {
+          const other = ctx.genKey("global-key");
+          ctx.git(`[user]\n\tsigningkey = "${other.id}"\n`);
+          ctx.repo(`[user]\n\tsigningkey = "${key.id}"\n`);
+        },
+        /must not be loaded/,
+      ),
+  );
+
+  test(
+    "the listed key hidden behind the repository's key is found in the global config",
+    opts,
+    (t) =>
+      refused(
+        t,
+        (ctx, key) => {
+          const other = ctx.genKey("local-key");
+          ctx.git(`[user]\n\tsigningkey = "${key.id}"\n`);
+          ctx.repo(`[user]\n\tsigningkey = "${other.id}"\n`);
+        },
+        /must not be loaded/,
+      ),
+  );
+
+  test("a key set through includeIf", opts, (t) =>
+    refused(
+      t,
+      (ctx, key) => {
+        const included = path.join(ctx.root, "inc.gitconfig");
+        fs.writeFileSync(included, `[user]\n\tsigningkey = "${key.id}"\n`);
+        ctx.git(`[includeIf "gitdir:${ctx.work}/"]\n\tpath = ${included}\n`);
+        ctx.repo("");
+      },
+      /must not be loaded/,
+    ),
+  );
+});
+
+describe("sshk unlock loads the listed keys", concurrency, () => {
+  test(
+    "one key over SSH: loaded, shown before and after, the Linux op, no op.exe",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 0, r.err);
+      assert.deepEqual(ctx.agentIds(), [key.id]);
+      assert.equal(r.out.split(key.fp).length - 1, 2, r.out);
+      assert.match(r.out, /"Git key"/);
+      assert.match(r.err, /sshk: using the Linux op/);
+      assert.equal(ctx.calls().filter((c) => c.startsWith("op.exe")).length, 0);
+    },
+  );
+
+  test(
+    "an unset signing key does not stop it; a signing key that is not listed does not either",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      const other = ctx.genKey("signing");
+      ctx.git(`[user]\n\tsigningkey = "${other.id}"\n`);
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 0, r.err);
+      assert.deepEqual(ctx.agentIds(), [key.id]);
+    },
+  );
+
+  test(
+    "OP_ variables of the caller reach neither op nor ssh-add",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      const r = await run(ctx, "unlock", {
+        env: {
+          OP_SESSION_x: "session-marker-line",
+          OP_SERVICE_ACCOUNT_TOKEN: "token-marker-line",
+        },
+      });
+      assert.equal(r.status, 0, r.err);
+      for (const file of ["env-list", "env-private", "ssh-add.env"]) {
+        assert.ok(ctx.read(file).length > 0, `${file} was written`);
+        assert.doesNotMatch(
+          ctx.read(file),
+          /OP_SESSION_x|OP_SERVICE_ACCOUNT_TOKEN/,
+          file,
+        );
+      }
+    },
+  );
+
+  test(
+    "without SSH_CONNECTION the Windows op.exe is used and the wait is announced",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      const r = await run(ctx, "unlock", {
+        env: { SSH_CONNECTION: undefined },
+      });
+      assert.equal(r.status, 0, r.err);
+      assert.deepEqual(ctx.agentIds(), [key.id]);
+      assert.match(r.err, /waiting for 1Password approval on Windows/);
+      assert.match(r.err, /SSHK_OP=op/);
+      assert.equal(
+        ctx.calls().filter((c) => /^op /.test(c)).length,
+        0,
+        ctx.calls().join("\n"),
+      );
+      assert.ok(ctx.calls().some((c) => c.startsWith("op.exe read")));
+    },
+  );
+
+  test(
+    "SSHK_OP=op.exe with an op.exe that cannot run: exit 2, the Linux op is not used",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      const r = await run(ctx, "unlock", {
+        env: { SSHK_OP: "op.exe", FAKE_OPEXE_VERSION_EXIT: "1" },
+      });
+      assert.equal(r.status, 2, r.err);
+      assert.match(r.err, /SSHK_OP=op\.exe/);
+      assert.equal(ctx.calls().filter((c) => /^op /.test(c)).length, 0);
+      assert.deepEqual(ctx.agentIds(), []);
+    },
+  );
+
+  test("GH_AUTH_OP is not read", opts, async (t) => {
+    const { ctx } = loaded(t);
+    const r = await run(ctx, "unlock", { env: { GH_AUTH_OP: "op.exe" } });
+    assert.equal(r.status, 0, r.err);
+    assert.equal(ctx.calls().filter((c) => c.startsWith("op.exe")).length, 0);
+  });
+
+  test("SSHK_OP=OP: exit 2", opts, async (t) => {
+    const { ctx } = loaded(t);
+    const r = await run(ctx, "unlock", { env: { SSHK_OP: "OP" } });
+    assert.equal(r.status, 2, r.err);
+    assert.match(r.err, /SSHK_OP/);
+  });
+
+  test(
+    "no item matches the listed key: exit 4, agent empty",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      const stranger = ctx.genKey("stranger");
+      ctx.writeList(stranger.id);
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 4, r.err);
+      assert.match(r.err, /no 1Password SSH key item matches/);
+      assert.deepEqual(ctx.agentIds(), []);
+    },
+  );
+
+  test(
+    "two items match one listed key: exit 4, nothing loaded",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      ctx.addItem("item2", key);
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 4, r.err);
+      assert.match(r.err, /2 1Password SSH key items match/);
+      assert.deepEqual(ctx.agentIds(), []);
+    },
+  );
+
+  test(
+    "the second private key fails: exit 4 and the first is removed again",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      const second = ctx.genKey("k2");
+      ctx.writeList(key.id, second.id);
+      ctx.addItem("item2", second, { noPrivate: true });
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 4, r.err);
+      assert.deepEqual(ctx.agentIds(), []);
+    },
+  );
+
+  test(
+    "an op that hands over another key than the listed one: exit 4, agent emptied",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      const imposter = ctx.genKey("imposter");
+      ctx.addItem("item1b", key, { privateOf: imposter });
+      // item1 is replaced: only the item that answers with the wrong key stays.
+      fs.writeFileSync(
+        path.join(ctx.state, "items.json"),
+        JSON.stringify([
+          { id: "item1b", title: "Mismatch", vault: { id: "vault1" } },
+        ]),
+      );
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 4, r.err);
+      assert.match(r.err, /exactly the listed keys/);
+      assert.deepEqual(ctx.agentIds(), []);
+    },
+  );
+
+  test(
+    "the caller's agent is neither loaded into nor emptied",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      const other = ctx.startAgent(path.join(ctx.root, "o.sock"));
+      const kept = ctx.genKey("kept");
+      ctx.addToAgent(other, kept);
+      const r = await run(ctx, "unlock", { env: { SSH_AUTH_SOCK: other } });
+      assert.equal(r.status, 0, r.err);
+      assert.deepEqual(ctx.agentIds(other), [kept.id]);
+      assert.deepEqual(ctx.agentIds(), [key.id]);
+    },
+  );
+
+  test("keys loaded earlier are replaced, not added to", opts, async (t) => {
+    const { ctx, key } = loaded(t);
+    const old = ctx.genKey("old");
+    ctx.addToAgent(ctx.fixedSock, old);
+    const r = await run(ctx, "unlock");
+    assert.equal(r.status, 0, r.err);
+    assert.deepEqual(ctx.agentIds(), [key.id]);
+  });
+
+  test(
+    "SSH_ASKPASS, SSH_ASKPASS_REQUIRE and DISPLAY reach no ssh-add",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      const r = await run(ctx, "unlock", {
+        env: {
+          SSH_ASKPASS: "/bin/false",
+          SSH_ASKPASS_REQUIRE: "force",
+          DISPLAY: ":9",
+        },
+      });
+      assert.equal(r.status, 0, r.err);
+      const sections = ctx.read("ssh-add.env").split("== ").filter(Boolean);
+      assert.ok(
+        sections.length >= 3,
+        "ssh-add ran for -l, -D, the load, -L and -l",
+      );
+      for (const section of sections) {
+        assert.doesNotMatch(
+          section,
+          /^(SSH_ASKPASS|SSH_ASKPASS_REQUIRE|DISPLAY)=/m,
+        );
+      }
+    },
+  );
+
+  test("every ssh-add talks to the fixed socket", opts, async (t) => {
+    const { ctx } = loaded(t);
+    const other = ctx.startAgent(path.join(ctx.root, "o.sock"));
+    const r = await run(ctx, "unlock", { env: { SSH_AUTH_SOCK: other } });
+    assert.equal(r.status, 0, r.err);
+    const socks = [
+      ...ctx.read("ssh-add.env").matchAll(/^SSH_AUTH_SOCK=(.*)$/gm),
+    ].map((m) => m[1]);
+    assert.ok(socks.length >= 3);
+    assert.deepEqual([...new Set(socks)], [ctx.fixedSock]);
+  });
+
+  test("no private key text reaches stdout or stderr", opts, async (t) => {
+    const { ctx, key } = loaded(t);
+    const r = await run(ctx, "unlock");
+    assert.equal(r.status, 0, r.err);
+    const lines = fs
+      .readFileSync(key.file, "utf8")
+      .split("\n")
+      .filter((l) => l.length > 20 && !l.startsWith("-----"));
+    assert.ok(lines.length > 0);
+    for (const line of lines) {
+      assert.ok(
+        !r.out.includes(line) && !r.err.includes(line),
+        "a private key line leaked",
+      );
+    }
+  });
+
+  test(
+    "the lifetime comes from agentLifetimeMinutes (1 minute -> 60 seconds)",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      ctx.setLifetime(1);
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 0, r.err);
+      assert.match(ctx.read("ssh-add.log"), /^-q -t 60 -$/m);
+    },
+  );
+
+  test(
+    "a control character in a comment or an item title cannot reach the screen",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      ctx.writeList(`${key.id} bad\u001b[2Jcomment`);
+      fs.writeFileSync(
+        path.join(ctx.state, "items.json"),
+        JSON.stringify([
+          { id: "item1", title: "bad\u001b[2Jtitle", vault: { id: "vault1" } },
+        ]),
+      );
+      const r = await run(ctx, "unlock");
+      assert.equal(r.status, 0, r.err);
+      assert.match(r.out, /bad\?\[2Jtitle/);
+      assert.doesNotMatch(r.out, /\u001b/);
+    },
+  );
+});
+
+describe("sshk locking and status", concurrency, () => {
+  test(
+    "a second unlock while the first waits for 1Password: exit 9",
+    opts,
+    async (t) => {
+      const { ctx, key } = loaded(t);
+      const first = start(ctx, "unlock", { env: { FAKE_OP_HOLD: "1" } });
+      await untilExists(path.join(ctx.state, "held"));
+      const second = await run(ctx, "unlock", { tty: false });
+      assert.equal(second.status, 9, second.err);
+      assert.match(second.err, /another sshk/);
+      fs.writeFileSync(path.join(ctx.state, "release"), "");
+      const done = await first.done;
+      assert.equal(done.status, 0, done.err);
+      assert.deepEqual(ctx.agentIds(), [key.id]);
+    },
+  );
+
+  test(
+    "lock empties the fixed agent and leaves the caller's agent",
+    opts,
+    async (t) => {
+      const ctx = setup(t);
+      ctx.startAgent(ctx.fixedSock);
+      const other = ctx.startAgent(path.join(ctx.root, "o.sock"));
+      const a = ctx.genKey("key-a");
+      const b = ctx.genKey("key-b");
+      ctx.addToAgent(ctx.fixedSock, a);
+      ctx.addToAgent(other, b);
+      const r = await run(ctx, "lock", {
+        tty: false,
+        env: { SSH_AUTH_SOCK: other },
+      });
+      assert.equal(r.status, 0, r.err);
+      assert.deepEqual(ctx.agentIds(), []);
+      assert.deepEqual(ctx.agentIds(other), [b.id]);
+    },
+  );
+
+  test("lock with no agent running: exit 0", opts, async (t) => {
+    const ctx = setup(t);
+    const r = await run(ctx, "lock", { tty: false });
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /not running/);
+  });
+
+  test("lock when ssh-add -D fails with 1: exit 4", opts, async (t) => {
+    const ctx = setup(t);
+    ctx.startAgent(ctx.fixedSock);
+    const r = await run(ctx, "lock", {
+      tty: false,
+      env: { FAKE_SSH_ADD_D_EXIT: "1" },
+    });
+    assert.equal(r.status, 4, r.err);
+  });
+
+  test("lock without XDG_RUNTIME_DIR: exit 2", opts, async (t) => {
+    const ctx = setup(t);
+    const r = await run(ctx, "lock", {
+      tty: false,
+      env: { XDG_RUNTIME_DIR: undefined },
+    });
+    assert.equal(r.status, 2, r.err);
+  });
+
+  test(
+    "status without a terminal: exit 0 with the state and the key count",
+    opts,
+    async (t) => {
+      const ctx = setup(t);
+      ctx.startAgent(ctx.fixedSock);
+      const a = ctx.genKey("key-a");
+      ctx.addToAgent(ctx.fixedSock, a);
+      const r = await run(ctx, "status", { tty: false });
+      assert.equal(r.status, 0, r.err);
+      assert.match(r.out, /agent running, 1 key\(s\)/);
+      assert.ok(r.out.includes(a.fp));
+      assert.doesNotMatch(r.out, new RegExp(a.body));
+    },
+  );
+
+  test("status when the agent is not running: exit 0", opts, async (t) => {
+    const ctx = setup(t);
+    const r = await run(ctx, "status", { tty: false });
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /agent not running/);
+  });
+});
+
+describe("the entry point", concurrency, () => {
+  test("--help prints usage and exits 0", opts, async (t) => {
+    const ctx = setup(t);
+    const r = await run(ctx, "--help", { tty: false });
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /Usage: sshk <subcommand>/);
+  });
+
+  test("an unknown subcommand: exit 64", opts, async (t) => {
+    const ctx = setup(t);
+    const r = await run(ctx, "frobnicate", { tty: false });
+    assert.equal(r.status, 64, r.err);
+  });
+
+  test(
+    "core dumps are off in the process that runs the TypeScript",
+    opts,
+    async (t) => {
+      const ctx = setup(t);
+      ctx.startAgent(ctx.fixedSock);
+      // The fake ssh-add runs under the entry's ulimit; `ssh-add -l` is what
+      // status starts.
+      fs.writeFileSync(
+        path.join(ctx.bin, "ssh-add"),
+        `#!/bin/bash\nulimit -c > "$FAKE_STATE/core"\nexec /usr/bin/ssh-add "$@"\n`,
+        { mode: 0o755 },
+      );
+      const r = await run(ctx, "status", { tty: false });
+      assert.equal(r.status, 0, r.err);
+      assert.equal(ctx.read("core").trim(), "0");
+    },
+  );
+});
+
+describe("with git-ssh-route", concurrency, () => {
+  const ssh = (ctx, exit) => {
+    const r = spawnSync("bash", [gitSshRoute, "host"], {
+      env: {
+        ...ctx.env,
+        SSH_ROUTE_LIB: routeLib,
+        SSH_CONNECTION: undefined,
+        FAKE_SSH_EXIT: String(exit),
+      },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    return r;
+  };
+
+  test(
+    "after unlock git-ssh-route uses the fixed socket and adds no hint; after lock it does",
+    opts,
+    async (t) => {
+      const { ctx } = loaded(t);
+      const unlocked = await run(ctx, "unlock");
+      assert.equal(unlocked.status, 0, unlocked.err);
+      let r = ssh(ctx, 255);
+      assert.equal(r.status, 255);
+      assert.equal(ctx.read("ssh.sock"), ctx.fixedSock);
+      assert.doesNotMatch(r.stderr, /sshk unlock/);
+      const locked = await run(ctx, "lock", { tty: false });
+      assert.equal(locked.status, 0, locked.err);
+      r = ssh(ctx, 255);
+      assert.equal(r.status, 255);
+      assert.match(r.stderr, /run: sshk unlock/);
+    },
+  );
+});
