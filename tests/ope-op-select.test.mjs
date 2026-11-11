@@ -63,6 +63,21 @@ case "$1" in
     # Like the real inject, which resolves every reference in its input, a
     # reference-looking word fails even inside a comment.
     case "$in" in *broken-reference*) echo "invalid secret reference" >&2; exit 1 ;; esac
+    if [ -n "\${FAKE_EXE_RECORD_MARKER:-}" ]; then
+      first=\${in%%'
+'*}
+      printf '%s\\n' "\${first%A=fixture-reference}" >> "$MARK"
+    fi
+    if [ "\${FAKE_EXE_REPLACE+x}" = x ]; then
+      # Preserve the input framing, replacing just the synthetic reference.
+      remaining=$in
+      in=
+      while [ "\${remaining#*fixture-reference}" != "$remaining" ]; do
+        in=$in\${remaining%%fixture-reference*}$FAKE_EXE_REPLACE
+        remaining=\${remaining#*fixture-reference}
+      done
+      in=$in$remaining
+    fi
     if [ -n "\${FAKE_EXE_CRLF:-}" ]; then
       printf '%s\\n' "$in" | awk '{printf "%s\\r\\n", $0}'
     else
@@ -463,14 +478,14 @@ describe(
       );
     });
 
-    test("a multi-line value aborts with a pointer to OPE_OP=op only when the choice was automatic", async () => {
+    test("unsupported input points to OPE_OP=op with either selection", async () => {
       const script = 'opr sh -c \'echo ran >> "$RAN"\'; echo "rc=$?"';
       const files = { ".env": "A=line1\nline2-secret\n" };
       await inEveryShell(files, {}, script, ({ s, shell, stdout, stderr }) => {
         assert.match(stdout, /rc=2\n$/, shell);
         assert.equal(s.exists("ran"), false, shell);
         assert.match(stderr, /invalid line/, shell);
-        assert.equal(countLines(stderr, "chosen automatically"), 2, shell);
+        assert.equal(countLines(stderr, "chosen automatically"), 1, shell);
         assert.ok(
           stderr.split("\n").some((l) => /^ope: .*OPE_OP=op\b/.test(l)),
           shell,
@@ -484,7 +499,7 @@ describe(
         ({ shell, stdout, stderr }) => {
           assert.match(stdout, /rc=2\n$/, shell);
           assert.match(stderr, /invalid line/, shell);
-          assert.ok(!stderr.includes("OPE_OP=op\n"), shell);
+          assert.match(stderr, /set OPE_OP=op for this syntax/, shell);
           assert.equal(countLines(stderr, "chosen automatically"), 0, shell);
         },
       );
@@ -560,8 +575,8 @@ describe("OPE_OP=op.exe", { concurrency: true }, () => {
 
   test("the value is not evaluated by the shell", async () => {
     await inEveryShell(
-      { ".env": "A=a b$HOME;echo x\n" },
-      exe,
+      { ".env": "A=fixture-reference\n" },
+      { ...exe, FAKE_EXE_REPLACE: "a b$HOME;echo x" },
       "opr printenv A",
       ({ shell, stdout }) => {
         assert.equal(stdout, "a b$HOME;echo x\n", shell);
@@ -611,16 +626,77 @@ describe("OPE_OP=op.exe", { concurrency: true }, () => {
     );
   });
 
-  test("a multi-line value is rejected without echoing its content", async () => {
+  for (const crlf of ["", "1"]) {
+    test(`expanded values keep continuation lines and trailing newlines (CRLF=${Boolean(crlf)})`, async () => {
+      const multiline = "first\n\n# second\nFOO=bar\nbGluZQ==\n\n";
+      await inEveryShell(
+        { ".env": "A=fixture-reference\nB=after\nC=fixture-reference" },
+        { ...exe, FAKE_EXE_REPLACE: multiline, FAKE_EXE_CRLF: crlf },
+        `opr sh -c 'printf "%s|%s|%s|%s." "$A" "$B" "\${FOO-unset}" "$C"'`,
+        ({ shell, status, stdout }) => {
+          assert.equal(status, 0, shell);
+          assert.equal(stdout, `${multiline}|after|unset|${multiline}.`, shell);
+        },
+      );
+    });
+  }
+
+  test("quotes and outer whitespace are normalized", async () => {
     await inEveryShell(
-      { ".env": "A=line1\nline2-secret\n" },
+      { ".env": ` A = " padded " \nB = '$HOME # literal'\n C = \nD = plain` },
       exe,
-      'opr sh -c \'echo ran >> "$RAN"\'; echo "rc=$?"',
-      ({ s, shell, stdout, stderr }) => {
-        assert.match(stdout, /rc=2\n$/, shell);
-        assert.equal(s.exists("ran"), false, shell);
-        assert.ok(!stderr.includes("line2-secret"), shell);
-        assert.ok(!stderr.includes("line1"), shell);
+      `opr sh -c 'printf "%s|%s|%s|%s" "$A" "$B" "\${C-unset}" "$D"'`,
+      ({ shell, status, stdout }) => {
+        assert.equal(status, 0, shell);
+        assert.equal(stdout, " padded |$HOME # literal||plain", shell);
+      },
+    );
+  });
+
+  for (const [syntax, input] of [
+    ["variable expansion", "B=fixture $HOME"],
+    ["escape", "B=fixture\\#literal"],
+    ["multiline quotation", 'B="fixture\nline"'],
+    ["inline comment", "B=fixture # note"],
+    ["export prefix", "export B=fixture"],
+  ]) {
+    test(`unsupported ${syntax} is rejected before either file is injected`, async () => {
+      await inEveryShell(
+        { ".env": "A=1\n", ".env.local": `# note\n${input}\n` },
+        exe,
+        "opr true",
+        ({ s, shell, status, stderr }) => {
+          assert.equal(status, 2, shell);
+          assert.equal(s.log(), "op.exe --version\n", shell);
+          assert.match(
+            stderr,
+            /env file 2 has an invalid line at line 2/,
+            shell,
+          );
+          assert.match(stderr, /OPE_OP=op/, shell);
+          assert.doesNotMatch(stderr, /fixture/, shell);
+        },
+      );
+    });
+  }
+
+  test("each invocation frames assignments with a fresh marker", async () => {
+    await inEveryShell(
+      { ".env": "A=fixture-reference\n" },
+      { ...exe, FAKE_EXE_RECORD_MARKER: "1" },
+      "opr true && opr true",
+      ({ s, shell, status }) => {
+        assert.equal(status, 0, shell);
+        const markers = fs
+          .readFileSync(path.join(s.root, "mark"), "utf8")
+          .trimEnd()
+          .split("\n");
+        assert.equal(markers.length, 2, shell);
+        assert.ok(
+          markers.every((marker) => marker.length >= 32),
+          shell,
+        );
+        assert.notEqual(markers[0], markers[1], shell);
       },
     );
   });
