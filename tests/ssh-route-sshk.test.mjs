@@ -83,7 +83,22 @@ exit "\${FAKE_SSH_EXIT:-0}"
 const q = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
 
 function terminal(command) {
-  return ["script", ["-qec", command, "/dev/null"]];
+  return process.platform === "darwin"
+    ? [
+        "perl",
+        [
+          "-e",
+          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
+          "--",
+          "/usr/bin/script",
+          "-q",
+          "/dev/null",
+          "bash",
+          "-c",
+          command,
+        ],
+      ]
+    : ["script", ["-qec", command, "/dev/null"]];
 }
 const noTerminal = (args) => [
   "perl",
@@ -291,7 +306,7 @@ function start(
       resolve({
         status,
         out: tty ? read(outFile) : pipeOut,
-        err: tty ? read(errFile) : pipeErr,
+        err: tty ? read(errFile) || pipeErr : pipeErr,
       });
     });
   });
@@ -316,7 +331,7 @@ function loaded(t, ctx = setup(t)) {
   return { ctx, key };
 }
 
-const concurrency = { concurrency: true };
+const concurrency = { concurrency: 2 };
 
 async function until(check) {
   for (let i = 0; i < 500; i++) {
@@ -521,7 +536,7 @@ describe("the signing key is never loaded", concurrency, () => {
 
 describe("sshk unlock loads the listed keys", concurrency, () => {
   test(
-    "one key over SSH: loaded, shown before and after, the Linux op, no op.exe",
+    "one key over SSH: loaded, shown before and after, the native op, no op.exe",
     opts,
     async (t) => {
       const { ctx, key } = loaded(t);
@@ -530,7 +545,12 @@ describe("sshk unlock loads the listed keys", concurrency, () => {
       assert.deepEqual(ctx.agentIds(), [key.id]);
       assert.equal(r.out.split(key.fp).length - 1, 2, r.out);
       assert.match(r.out, /"Git key"/);
-      assert.match(r.err, /sshk: using the Linux op/);
+      assert.match(
+        r.err,
+        process.platform === "linux"
+          ? /sshk: using the Linux op/
+          : /sshk: using op/,
+      );
       assert.equal(ctx.calls().filter((c) => c.startsWith("op.exe")).length, 0);
     },
   );

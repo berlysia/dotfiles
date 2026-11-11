@@ -39,6 +39,15 @@ const passArgs = args.filter(
   (arg) => !arg.startsWith(RELATED_STAGED) && !arg.startsWith(RELATED_LIMIT),
 );
 const flags = passArgs.filter((arg) => arg.startsWith("-"));
+// A file can itself spawn many shells and PTYs. CPU count is not a safe
+// process budget on macOS: overlapping files starved short-lived fixtures.
+// Keep the host default serial; an explicit caller limit still takes precedence.
+if (
+  process.platform === "darwin" &&
+  !flags.some((arg) => arg.startsWith("--test-concurrency="))
+) {
+  flags.push("--test-concurrency=1");
+}
 const files = passArgs.filter((arg) => !arg.startsWith("-"));
 
 // A renamed or deleted file would leave a stale entry that silently stops
