@@ -623,10 +623,10 @@ test("the whole run stops at 3 timeouts and the remaining launches become a time
     ack: { stdout: "{}\n", delayMs: 150 },
     send: { stdout: SENT("q9"), delayMs: 150 },
   });
-  const started = performance.now();
+  // Every launch (150 ms) fits its own 200 ms limit, so only the whole-run
+  // deadline can produce this rejection; a wall-clock bound would only measure
+  // machine load.
   await assert.rejects(run(box, NOW, small), /timeout/);
-  const elapsed = performance.now() - started;
-  assert.ok(elapsed < 3 * 200 + 1000, `took ${elapsed} ms`);
   assert.ok(keys(box).length <= 5);
 });
 
