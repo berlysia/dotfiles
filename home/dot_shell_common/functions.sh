@@ -126,7 +126,11 @@ _ope_run_exe() {
 		for _ope_f in "$_ope_f1" "$_ope_f2"; do
 			[ -n "$_ope_f" ] || continue
 			_ope_n=$((_ope_n + 1))
-			_ope_out=$(op.exe inject < "$_ope_f") || exit $?
+			# Comment lines are blanked before inject: inject resolves every
+			# reference in its input, comments included, while `op run --env-file`
+			# ignores them, so a comment that mentions op:// would fail here only.
+			# Blanking (not deleting) keeps the line numbers in the error below.
+			_ope_out=$(sed 's/^[[:space:]]*#.*$//' "$_ope_f" | op.exe inject) || exit $?
 			_ope_rest=$_ope_out
 			_ope_ln=0
 			while [ -n "$_ope_rest" ]; do
