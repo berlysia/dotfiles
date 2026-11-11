@@ -1,0 +1,26 @@
+{{ if eq (includeTemplate "is-wsl" .) "true" -}}
+#!/bin/bash
+# Keep the ssh-agent that git authenticates with (ssh-route-agent.service)
+# enabled on WSL. daemon-reload and enable --now are idempotent. The agent
+# starts empty, so enabling it exposes no key. Failures exit 0 so the remaining
+# run_after_ scripts still run.
+set -uo pipefail
+unit=ssh-route-agent.service
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "[ssh-route] WARNING: no systemd user instance; the git ssh-agent cannot run" >&2
+    echo "[ssh-route] recovery: enable systemd (WSL2: add '[boot]' and 'systemd=true' to /etc/wsl.conf, then run 'wsl.exe --shutdown' from Windows), then run 'chezmoi apply'" >&2
+    exit 0
+fi
+if ! systemctl --user daemon-reload; then
+    echo "[ssh-route] WARNING: systemctl --user daemon-reload failed" >&2
+fi
+if ! systemctl --user enable --now "$unit"; then
+    echo "[ssh-route] WARNING: could not enable $unit" >&2
+fi
+# The gitconfig switches to git-ssh-route only once the dispatcher is deployed,
+# which a first apply could not see yet.
+if ! grep -Eq '^[[:space:]]*sshCommand = ".*/git-ssh-route"$' "$HOME/.gitconfig" 2>/dev/null; then
+    echo "[ssh-route] run chezmoi apply once more to switch git to the Linux ssh-agent"
+fi
+exit 0
+{{ end -}}

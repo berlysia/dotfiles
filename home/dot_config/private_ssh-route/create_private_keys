@@ -1,0 +1,17 @@
+# SSH keys that `sshk unlock` loads into the git ssh-agent (the Linux agent
+# behind git-ssh-route). Created once by chezmoi and never overwritten.
+#
+# One public key per line, in the form printed by `ssh-add -L`:
+#   ssh-ed25519 AAAA... comment
+# Lines starting with # and empty lines are ignored.
+#
+# List authentication keys only. Do not list a signing key: signing never goes
+# through this agent (git-sign-route sends it to the Windows 1Password agent
+# or to the agent forwarded over SSH).
+#
+# To see the keys the Windows-side agent offers now, run in WSL:
+#   ssh-add -L
+# Copy the lines of the keys git should authenticate with into this file.
+#
+# After editing this file, run:
+#   sshk unlock

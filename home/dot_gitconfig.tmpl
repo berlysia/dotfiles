@@ -1,3 +1,16 @@
+{{- /* core.sshCommand switches to git-ssh-route only on WSL and only once the dispatcher and its
+       library are deployed: the first apply deploys them, the second one switches git over, so a
+       half-deployed machine never has git pointing at a missing script. */ -}}
+{{- $sshRoute := false -}}
+{{- if eq (includeTemplate "is-wsl" .) "true" -}}
+{{-   $bin := stat (joinPath .chezmoi.homeDir ".local" "bin" "git-ssh-route") -}}
+{{-   $lib := stat (joinPath .chezmoi.homeDir ".local" "share" "ssh-route" "lib" "route.sh") -}}
+{{-   if and $bin $lib -}}
+{{-     if and (not $bin.isDir) (not $lib.isDir) (ge (mod (int64 $bin.mode) 128) 64) -}}
+{{-       $sshRoute = true -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
 [core]
   editor = code --wait
   ignorecase = false
@@ -5,6 +18,8 @@
   pager = "less -R -F -X"
 {{- if eq .chezmoi.os "windows" }}
   sshCommand = "C:/Windows/System32/OpenSSH/ssh.exe"
+{{- else if $sshRoute }}
+  sshCommand = "{{ joinPath .chezmoi.homeDir ".local" "bin" "git-ssh-route" }}"
 {{- else }}
   sshCommand = "ssh"
 {{- end }}

@@ -1,0 +1,20 @@
+# The SSH key agent git authenticates with (git-ssh-route). It starts empty;
+# `sshk unlock` loads the keys listed in ~/.config/ssh-route/keys with
+# `ssh-add -t`, so key lifetime is kept by the agent, not by this unit
+# (no RuntimeMaxSec: restarting would drop keys the user did not expect to lose).
+[Unit]
+Description=ssh-agent for git (fixed socket, keys loaded by sshk)
+
+[Service]
+Type=simple
+RuntimeDirectory=ssh-route
+RuntimeDirectoryMode=0700
+# A socket left by a crashed agent would make `ssh-agent -a` fail to bind.
+ExecStartPre=/bin/rm -f %t/ssh-route/agent.sock
+ExecStart=/usr/bin/ssh-agent -D -a %t/ssh-route/agent.sock
+Restart=on-failure
+RestartSec=5
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

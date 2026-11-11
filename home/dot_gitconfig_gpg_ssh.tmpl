@@ -1,7 +1,23 @@
+{{- /* On WSL gpg.ssh.program is git-sign-route once it and its library are deployed (second apply,
+       see dot_gitconfig.tmpl); until then it stays the Windows 1Password signer. */ -}}
+{{- $signRoute := false -}}
+{{- if eq (includeTemplate "is-wsl" .) "true" -}}
+{{-   $bin := stat (joinPath .chezmoi.homeDir ".local" "bin" "git-sign-route") -}}
+{{-   $lib := stat (joinPath .chezmoi.homeDir ".local" "share" "ssh-route" "lib" "route.sh") -}}
+{{-   if and $bin $lib -}}
+{{-     if and (not $bin.isDir) (not $lib.isDir) (ge (mod (int64 $bin.mode) 128) 64) -}}
+{{-       $signRoute = true -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
 [gpg "ssh"]
 {{- if eq .chezmoi.os "linux" }}
-  {{- if (.chezmoi.kernel.osrelease | lower | contains "microsoft") }}
+  {{- if eq (includeTemplate "is-wsl" .) "true" }}
+  {{- if $signRoute }}
+  program = "{{ joinPath .chezmoi.homeDir ".local" "bin" "git-sign-route" }}"
+  {{- else }}
   program = "/mnt/c/Users/{{ .user.name }}/AppData/Local/Microsoft/WindowsApps/op-ssh-sign-wsl.exe"
+  {{- end }}
   {{- end }}
 {{- else if eq .chezmoi.os "darwin" }}
   program = "/Applications/1Password.app/Contents/MacOS/op-ssh-sign"

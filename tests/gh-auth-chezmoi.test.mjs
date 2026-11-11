@@ -58,6 +58,16 @@ function sourceName(target) {
     .join("/");
 }
 
+// .chezmoiignore calls includeTemplate, so the temporary source needs the
+// templates it names.
+function copyIgnoreTemplates(src) {
+  fs.cpSync(
+    path.join(path.dirname(repoIgnore), ".chezmoitemplates"),
+    path.join(src, ".chezmoitemplates"),
+    { recursive: true },
+  );
+}
+
 function managed(overrideData) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-chezmoi-")),
@@ -72,6 +82,7 @@ function managed(overrideData) {
       fs.writeFileSync(file, "x\n");
     }
     fs.copyFileSync(repoIgnore, path.join(src, ".chezmoiignore"));
+    copyIgnoreTemplates(src);
     const config = path.join(root, "chezmoi.json");
     fs.writeFileSync(config, "{}");
     const result = spawnSync(
@@ -300,6 +311,7 @@ function isolatedApply(t, platform, agentVm = false, restart = false) {
     else fs.writeFileSync(output, "fixture\n");
   }
   fs.copyFileSync(repoIgnore, path.join(src, ".chezmoiignore"));
+  copyIgnoreTemplates(src);
   for (const script of restart
     ? ["run_onchange_after_restart-gh-auth-launchd.sh.tmpl"]
     : []) {
