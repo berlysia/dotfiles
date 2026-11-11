@@ -573,3 +573,55 @@ test("Antigravity exhausted, empty, unknown-window and malformed buckets stay di
     /invalid_data/,
   );
 });
+
+function deniedStoreCommand(command, code) {
+  const dir = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "usage-denied-")),
+  );
+  try {
+    const module = new URL(
+      "../home/dot_local/share/ai-usage/history-command.ts",
+      import.meta.url,
+    ).href;
+    return spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+    import { runHistoryCommand } from ${JSON.stringify(module)};
+    await runHistoryCommand(${JSON.stringify(command)}, ["codex", "--summary", "--db", ${JSON.stringify(path.join(dir, "usage.db"))}], {
+      createStore: () => { throw Object.assign(new Error("private path"), { code: ${JSON.stringify(code)} }); },
+      fetchers: { codex: async () => ({ rateLimits: { primary: { usedPercent: 12, resetsAt: Math.floor(Date.now()/1000)+3600, windowDurationMins: 10080 } } }) },
+    });
+  `,
+      ],
+      { encoding: "utf8" },
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("current summary fetches live usage when history storage permission is denied", () => {
+  for (const code of ["EPERM", "EACCES", "EROFS"]) {
+    const r = deniedStoreCommand("current", code);
+    assert.equal(r.status, 0, r.stderr);
+    const data = JSON.parse(r.stdout);
+    assert.equal(data.providers.codex.weekly.usedPercent, 12);
+    assert.match(r.stderr, /history_unavailable.*fetching without cache/);
+    assert.doesNotMatch(r.stderr, /private path/);
+  }
+});
+
+test("history and non-permission failures do not silently switch to live data", () => {
+  for (const [command, code] of [
+    ["history", "EPERM"],
+    ["current", "EIO"],
+  ]) {
+    const r = deniedStoreCommand(command, code);
+    assert.equal(r.status, 1);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /history_failed/);
+  }
+});

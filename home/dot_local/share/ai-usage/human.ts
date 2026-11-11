@@ -131,6 +131,26 @@ function describeRow(row: HumanRow): string {
     if (summary.exhausted) parts.push("exhausted");
     return parts.length ? parts.join("  ") : "no usage data";
   }
+  if (row.provider === "cursor" && summary.weekly === null) {
+    const period = isRecord(row.data.periodUsage) ? row.data.periodUsage : {};
+    const usage = isRecord(period.planUsage) ? period.planUsage : {};
+    const percent = usage.totalPercentUsed;
+    if (
+      typeof percent === "number" &&
+      Number.isFinite(percent) &&
+      percent >= 0
+    ) {
+      const end =
+        typeof period.billingCycleEnd === "string"
+          ? Number(period.billingCycleEnd)
+          : NaN;
+      const date = new Date(end);
+      return formatWindow("period", {
+        usedPercent: percent,
+        resetsAt: Number.isFinite(date.getTime()) ? date.toISOString() : null,
+      });
+    }
+  }
   const month = row.provider === "opencode-go" ? goMonth(row.data) : null;
   const parts = [
     ...(summary.fiveHour === null

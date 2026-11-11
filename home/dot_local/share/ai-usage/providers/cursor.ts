@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type FetchOpts, isRecord, readJsonFile } from "../lib.ts";
 
+import { readCursorDesktop, usesMacOSLoginHome } from "../macos-auth.ts";
+
 const API2 = "https://api2.cursor.sh";
 const DASHBOARD = `${API2}/aiserver.v1.DashboardService`;
 
@@ -52,6 +54,19 @@ async function resolveAccessToken(
 
   const authPath =
     opts.authFile ?? join(homedir(), ".config", "cursor", "auth.json");
+  if (!opts.authFile && usesMacOSLoginHome() && !existsSync(authPath)) {
+    const desktopPath = join(
+      homedir(),
+      "Library",
+      "Application Support",
+      "Cursor",
+      "User",
+      "globalStorage",
+      "state.vscdb",
+    );
+    const token = readCursorDesktop(desktopPath);
+    if (token) return { token, source: desktopPath };
+  }
   if (!existsSync(authPath)) {
     throw new Error(
       `No Cursor credentials. Set CURSOR_ACCESS_TOKEN / CURSOR_API_KEY, or log in with cursor-agent so ${authPath} exists.`,

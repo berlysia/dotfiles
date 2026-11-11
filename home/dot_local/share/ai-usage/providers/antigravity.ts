@@ -13,6 +13,8 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { type FetchOpts, isRecord, readJsonFile } from "../lib.ts";
 
+import { readAntigravityKeychain, usesMacOSLoginHome } from "../macos-auth.ts";
+
 const RPC_STATUSES = new Set([
   "CANCELLED",
   "UNKNOWN",
@@ -58,13 +60,16 @@ function authPath(opts: FetchOpts): string {
   );
 }
 
-function readCredential(path: string): {
+function readCredential(
+  path: string,
+  credential?: unknown,
+): {
   accessToken: string;
   expiryMs: number;
 } {
   let data: unknown;
   try {
-    data = readJsonFile(path);
+    data = credential ?? readJsonFile(path);
   } catch {
     throw new AntigravityError(`Invalid Antigravity credential at ${path}`);
   }
@@ -309,8 +314,12 @@ export async function fetchAntigravityUsage(
   now: () => number = Date.now,
   markerFile = defaultMarkerPath(),
 ): Promise<Record<string, unknown>> {
-  const path = authPath(opts);
-  const auth = readCredential(path);
+  const credential =
+    !opts.authFile && usesMacOSLoginHome()
+      ? readAntigravityKeychain()
+      : undefined;
+  const path = credential === undefined ? authPath(opts) : "macOS Keychain";
+  const auth = readCredential(path, credential);
   const nowMs = now();
   // An expired or already-rejected token is the normal state while agy sits
   // idle, not a failure: report it as stale so callers' exit codes stay 0.
