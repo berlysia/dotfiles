@@ -46,6 +46,13 @@ route_dev_inode() {
 # not one of the agents running on this machine for this user (the fixed
 # socket, the Windows bridge, the wsl2-ssh-agent socket). Those local agents
 # must never sign: signing goes through the Windows desk or a forwarded agent.
+# The one `ssh-add -L` it runs doubles as the liveness check and the key
+# listing: the output is kept in route_listing so that a caller asking about
+# keys right after does not query the agent a second time (each query can cost
+# the full time limit on a hung agent). A global, not a subshell result,
+# because callers use it in `&&` chains of the current shell.
+route_listing=
+route_listing_set=0
 route_is_forwarded_agent() {
     local sock=${SSH_AUTH_SOCK:-} mine other fixed
     [ -n "$sock" ] && [ -S "$sock" ] || return 1
@@ -56,8 +63,12 @@ route_is_forwarded_agent() {
         [ -n "$other" ] && [ -e "$other" ] || continue
         [ "$(route_dev_inode "$other")" = "$mine" ] && return 1
     done
-    route_limit 2 ssh-add -L >/dev/null 2>&1
-    case $? in 0 | 1) return 0 ;; *) return 1 ;; esac
+    route_listing_set=0
+    route_listing=$(route_limit "${SSH_ROUTE_AGENT_TIMEOUT:-2}" ssh-add -L 2>/dev/null)
+    case $? in
+        0 | 1) route_listing_set=1; return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 # route_pubkey_of FILE: "type body" of the public key FILE holds, or of
@@ -82,10 +93,40 @@ route_pubkey_of() {
 route_agent_holds_key() {
     local want listing line type body rest
     want=$(route_pubkey_of "$1") || return 1
-    listing=$(route_limit 2 ssh-add -L 2>/dev/null) || return 1
+    if [ "$route_listing_set" -eq 1 ]; then
+        listing=$route_listing
+    else
+        listing=$(route_limit 2 ssh-add -L 2>/dev/null) || return 1
+    fi
     while IFS= read -r line; do
         read -r type body rest <<<"$line"
         [ "$type $body" = "$want" ] && return 0
     done <<<"$listing"
+    return 1
+}
+
+# route_agent_holds_listed_key: true when the listing kept by
+# route_is_forwarded_agent contains at least one public key of the key list
+# (${SSH_ROUTE_KEYS:-~/.config/ssh-route/keys}). Same rules as keys.ts: blank
+# and '#' lines are skipped, a line is "type body [comment]", identity is type
+# and body. Malformed lines are skipped, not errors: this runs on the
+# authentication path, and a missing or unreadable list must mean "use the
+# fixed socket", never "stop". Strict validation is left to `sshk unlock`.
+# The list is data: its lines are only compared, never evaluated.
+route_agent_holds_listed_key() {
+    local list=${SSH_ROUTE_KEYS:-${HOME:-}/.config/ssh-route/keys}
+    local line type body rest have=$'\n'
+    [ "$route_listing_set" -eq 1 ] && [ -r "$list" ] || return 1
+    while IFS= read -r line; do
+        read -r type body rest <<<"$line"
+        [ -n "$body" ] && have+="$type $body"$'\n'
+    done <<<"$route_listing"
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in '' | '#'*) continue ;; esac
+        read -r type body rest <<<"$line"
+        case $type in ssh-* | ecdsa-* | sk-*) ;; *) continue ;; esac
+        [ -n "$body" ] || continue
+        case $have in *$'\n'"$type $body"$'\n'*) return 0 ;; esac
+    done <"$list"
     return 1
 }

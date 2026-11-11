@@ -11,7 +11,7 @@ import {
   chmodSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 const sshRoute = resolve("home/dot_local/bin/executable_git-ssh-route");
 const signRoute = resolve("home/dot_local/bin/executable_git-sign-route");
@@ -122,7 +122,7 @@ exit ${exitCode}
 
 // ---- git-ssh-route (authentication) ----
 
-test("auth: arguments reach ssh unchanged, agent is the fixed socket, exit code is ssh's", (t) => {
+test("auth: without SSH_CONNECTION, arguments reach ssh unchanged, agent is the fixed socket, exit code is ssh's", (t) => {
   const f = fixture(t);
   f.startAgent(f.fixedSock);
   f.addKey(f.fixedSock, f.genKey("k1"));
@@ -222,6 +222,146 @@ test("auth: a signal that ends ssh ends the wrapper with the same signal", (t) =
 // ---- git-sign-route (signing) ----
 
 const signArgs = (key) => ["-Y", "sign", "-n", "git", "-f", key, "buf"];
+
+// ---- git-ssh-route over SSH: a forwarded agent that holds a listed key ----
+
+const OVER_SSH = { SSH_CONNECTION: "1 2 3 4" };
+
+// Writes the key list at its default place under the isolated HOME.
+function writeKeyList(f, text) {
+  mkdirSync(join(f.home, ".config", "ssh-route"), { recursive: true });
+  writeFileSync(join(f.home, ".config", "ssh-route", "keys"), text);
+}
+function pubOf(path) {
+  return readFileSync(`${path}.pub`, "utf8");
+}
+
+test("auth over SSH: a forwarded agent holding a listed key is used as it is", (t) => {
+  const f = fixture(t);
+  const key = f.genKey("k1");
+  writeKeyList(f, `# keys\n\n${pubOf(key)}`);
+  const fwd = f.startAgent(join(f.root, "f.sock"));
+  f.addKey(fwd, key);
+  const r = f.run(sshRoute, ["host"], { ...OVER_SSH, SSH_AUTH_SOCK: fwd });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.logOf("ssh.sock"), fwd);
+});
+
+test("auth over SSH: 255 with the forwarded agent adds no hint", (t) => {
+  const f = fixture(t);
+  const key = f.genKey("k1");
+  writeKeyList(f, pubOf(key));
+  const fwd = f.startAgent(join(f.root, "f.sock"));
+  f.addKey(fwd, key);
+  const r = f.run(sshRoute, ["host"], {
+    ...OVER_SSH,
+    SSH_AUTH_SOCK: fwd,
+    FAKE_EXIT: "255",
+  });
+  assert.equal(r.status, 255);
+  assert.equal(r.stderr, "");
+  assert.equal(f.logOf("ssh.sock"), fwd);
+});
+
+test("auth over SSH: a forwarded agent with only unlisted keys falls back to the fixed socket", (t) => {
+  const f = fixture(t);
+  const listed = f.genKey("listed");
+  const other = f.genKey("other");
+  writeKeyList(f, pubOf(listed));
+  const fwd = f.startAgent(join(f.root, "f.sock"));
+  f.addKey(fwd, other);
+  const r = f.run(sshRoute, ["host"], { ...OVER_SSH, SSH_AUTH_SOCK: fwd });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.logOf("ssh.sock"), f.fixedSock);
+});
+
+test("auth over SSH: the Windows bridge never counts as a forwarded agent", (t) => {
+  const f = fixture(t);
+  const key = f.genKey("k1");
+  writeKeyList(f, pubOf(key));
+  const bridge = f.startAgent(join(f.root, "br.sock"));
+  f.addKey(bridge, key);
+  const r = f.run(sshRoute, ["host"], {
+    ...OVER_SSH,
+    SSH_AUTH_SOCK: bridge,
+    SHELL_SSH_AGENT_BRIDGE: bridge,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.logOf("ssh.sock"), f.fixedSock);
+});
+
+test("auth over SSH: a symlink to the fixed socket never counts as a forwarded agent", (t) => {
+  const f = fixture(t);
+  const key = f.genKey("k1");
+  writeKeyList(f, pubOf(key));
+  f.startAgent(f.fixedSock);
+  f.addKey(f.fixedSock, key);
+  const link = join(f.root, "link.sock");
+  symlinkSync(f.fixedSock, link);
+  const r = f.run(sshRoute, ["host"], { ...OVER_SSH, SSH_AUTH_SOCK: link });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.logOf("ssh.sock"), f.fixedSock);
+});
+
+test("auth over SSH: a missing, comment-only or malformed key list falls back to the fixed socket", (t) => {
+  const f = fixture(t);
+  const key = f.genKey("k1");
+  const fwd = f.startAgent(join(f.root, "f.sock"));
+  f.addKey(fwd, key);
+  for (const text of [null, "# only a comment\n\n", "garbage\nssh-ed25519\n"]) {
+    if (text !== null) writeKeyList(f, text);
+    const r = f.run(sshRoute, ["host"], { ...OVER_SSH, SSH_AUTH_SOCK: fwd });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, "");
+    assert.equal(f.logOf("ssh.sock"), f.fixedSock);
+  }
+});
+
+test("auth: without SSH_CONNECTION a caller's agent holding a listed key is not used and ssh-add -L is not run", (t) => {
+  const f = fixture(t);
+  const key = f.genKey("k1");
+  writeKeyList(f, pubOf(key));
+  const fwd = f.startAgent(join(f.root, "f.sock"));
+  f.addKey(fwd, key);
+  // ssh-add -l (fixed socket check on 255) is not reached with exit 0.
+  writeFileSync(
+    join(f.bin, "ssh-add"),
+    '#!/bin/bash\nprintf x >> "$FAKE_LOG/ssh-add.calls"\nexit 1\n',
+  );
+  chmodSync(join(f.bin, "ssh-add"), 0o755);
+  const r = f.run(sshRoute, ["host"], { SSH_AUTH_SOCK: fwd });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.logOf("ssh.sock"), f.fixedSock);
+  assert.equal(f.logOf("ssh-add.calls"), null);
+});
+
+test("auth over SSH: an unresponsive SSH_AUTH_SOCK falls back to the fixed socket in time", (t) => {
+  const f = fixture(t);
+  const key = f.genKey("k1");
+  writeKeyList(f, pubOf(key));
+  const hung = join(f.root, "hung.sock");
+  const srv = spawn(
+    "/usr/bin/python3",
+    [
+      "-c",
+      "import socket,sys,time;s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(5);time.sleep(30)",
+      hung,
+    ],
+    { stdio: "ignore" },
+  );
+  t.after(() => srv.kill());
+  for (let i = 0; i < 100 && !existsSync(hung); i++) {
+    spawnSync("sleep", ["0.02"]);
+  }
+  const r = f.run(sshRoute, ["host"], {
+    ...OVER_SSH,
+    SSH_AUTH_SOCK: hung,
+    SSH_ROUTE_AGENT_TIMEOUT: "1",
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.logOf("ssh.sock"), f.fixedSock);
+  assert.ok(r.ms < 3000, `took ${r.ms} ms`);
+});
 
 test("sign: no SSH_CONNECTION goes to op-ssh-sign-wsl.exe with the same arguments", (t) => {
   const f = fixture(t);

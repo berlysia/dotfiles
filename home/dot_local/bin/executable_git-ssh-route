@@ -14,7 +14,21 @@ fi
 . "$route_lib"
 
 fixed=$(route_fixed_sock)
-if [ -n "$fixed" ]; then
+
+# Over SSH, an agent forwarded from the machine the user sits at may hold the
+# key for the remote: then it is used as it is. Decided before SSH_AUTH_SOCK is
+# rewritten below. Both the forwarded-agent test (which excludes the fixed
+# socket, the bridge and their symlinks) and the key match are required, so an
+# unrelated local agent never receives authentication. Without SSH_CONNECTION
+# the test is skipped entirely: nothing asks any agent anything.
+use_forwarded=0
+if [ -n "${SSH_CONNECTION:-}" ] && route_is_forwarded_agent && route_agent_holds_listed_key; then
+    use_forwarded=1
+fi
+
+if [ "$use_forwarded" -eq 1 ]; then
+    : # keep the caller's SSH_AUTH_SOCK
+elif [ -n "$fixed" ]; then
     export SSH_AUTH_SOCK=$fixed
 else
     # Unset rather than keeping the caller's agent: with no fixed socket the
@@ -46,7 +60,8 @@ if [ "$status" -gt 128 ] && [ "$status" -le 192 ]; then
     exit "$status"
 fi
 
-if [ "$status" -eq 255 ]; then
+# The hint is about the fixed agent; with a forwarded agent it would mislead.
+if [ "$status" -eq 255 ] && [ "$use_forwarded" -eq 0 ]; then
     if [ -z "$fixed" ]; then
         agent_status=2
     else
