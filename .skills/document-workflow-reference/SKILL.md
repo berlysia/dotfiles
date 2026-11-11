@@ -251,10 +251,11 @@ Codex の親 session から `collaboration.spawn_agent` を使う。Claude の r
 
 Claude Code では、帳簿に載る reviewer を `executor: codex` の依頼で Codex CLI に実行させられる。帳簿は Agent の subagent_type で記録するので、stamp はふだんどおり受け付ける。Codex の親 session では上記の native reviewer を使う。
 
-- 依頼本文を Write で scratchpad のファイルに書く。依頼は `executor: codex` / `brief: <パス>` / `root: <パス>` / `model: <モデル>` / `effort: <effort>` の 5 行にし、Agent の `model: "haiku"` で起動する。haiku は定義の 1 行に従って `~/.claude/scripts/reviewer-codex-run.ts` を実行し、その出力を返すだけ。
-- `model:` と `effort:` は `delegation route --kind review` の推奨行（Terra か Luna max）の括弧内にある起動コマンドから、`-m` と `model_reasoning_effort=` の値だけを書く。括弧内のコマンドはそのまま起動しない。値は引用符で囲まない（囲むと記録が `unknown` になる）。`model:` は `^gpt-[0-9a-z.-]{1,32}$`、`effort:` は `low|medium|high|xhigh|max` に一致しなければならず、省略もできない。
+- 起動ごとに scratchpad に新しいディレクトリを作り、そこに brief を書く。やり直すときも別のディレクトリを使う。依頼は `executor: codex` / `brief: <パス>` / `root: <パス>` / `model: <モデル>` / `effort: <effort>` の 5 行にし、Agent の `model: "haiku"` で起動する。haiku は定義の 1 行に従って `~/.claude/scripts/reviewer-codex-run.ts` を実行し、その出力を返すだけ。
+- `model:` と `effort:` は `delegation route --kind review` の推奨行（Terra か Luna max）の括弧内にある起動コマンドから、`-m` と `model_reasoning_effort=` の値だけを書く。括弧内のコマンドはそのまま起動しない。依頼の 5 行では値に引用符を付けない。haiku は Bash の起動コマンドを組み立てるときに、4 つの値を単引用符で囲む。`model:` は `^gpt-[0-9a-z.-]{1,32}$`、`effort:` は `low|medium|high|xhigh|max` に一致しなければならず、省略もできない。
 - 古い 3 行の依頼は定義の検査で失敗するので、その reviewer を `executor: codex` 無しで実行し直す。
-- 成功とするのは、返答が `reviewed-by: codex` と `reviewer: <起動した名前>` で始まり、最後の行が verdict のときだけ。それ以外は失敗とし、その reviewer を `executor: codex` 無しで実行し直す。
+- haiku の返答を起動完了の合図として使う。`reviewed-by: codex failed` で始まるときは答えを読まず、返答の `reason` を記録する。`bad-arguments: request` は依頼の行の不足、`bad-arguments: quote` は値に単引用符か改行があったことを示す。スクリプトも検査に失敗すると `bad-arguments: <理由>` を返す。
+- それ以外の返答では、依頼に使った brief と reviewer 名で `bun ~/.claude/scripts/reviewer-codex-answer.ts '<brief>' <reviewer>` を実行する。終了コード 0 なら標準出力を Reviewer Outputs に写す。終了コード 1 なら `answer-invalid` の理由を記録する。どちらの経路でも失敗した reviewer は `executor: codex` 無しで実行し直す。
 - Reviewer Outputs の各 reviewer に `- executor: codex <model>/<effort> (via haiku)` か `- executor: claude (sonnet)` の行を書く。実行し直したら `- note: codex failed (<理由>)` も書いてから stamp する。
 - 見出しは reviewer 名だけにする。hook が見出しを reviewer 名として読むため。
 - 採用率の記録は、reviewer の結果を確かめた後にメインループが `delegation record` で付ける。reviewer の背景の Bash `codex exec` は、親のセッションと同じ sessionId で pending に open の行を作る。`[delegation]` の行は出ず、id も返答に載らないので、次の手順で行を選ぶ。

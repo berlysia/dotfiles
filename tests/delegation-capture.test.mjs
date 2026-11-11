@@ -329,6 +329,29 @@ describe("captureBashAll", () => {
     effort: "unknown",
   };
 
+  for (const slug of ["scope-justification-reviewer", "logic-validator"]) {
+    it(`captures quoted Codex model and effort from ${slug}`, () => {
+      const definition = readFileSync(
+        new URL(`../home/dot_claude/agents/${slug}.md`, import.meta.url),
+        "utf8",
+      );
+      const command = definition.match(
+        /`(bun ~\/\.claude\/scripts\/[^`]+)`/,
+      )?.[1];
+      assert.ok(command);
+      const entries = captureBashAll(
+        command
+          .replace("<model の値>", "gpt-6-luna")
+          .replace("<effort の値>", "max")
+          .replace("<brief の値>", "/tmp/request/brief.md")
+          .replace("<root の値>", "/tmp/root"),
+      );
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].model, "gpt-6-luna");
+      assert.equal(entries[0].effort, "max");
+    });
+  }
+
   it("ignores delegation words in quotes, comments, escaped separators and heredoc bodies", () => {
     assert.deepEqual(codex('git commit -m "note; codex exec is slow"'), []);
     assert.deepEqual(codex("echo 'a && opencode run x'"), []);
