@@ -29,6 +29,8 @@ import {
 import {
   isDelegationId,
   parseRow,
+  type Attribution,
+  type Verdict,
   type DelegationRow,
   type LapseRow,
   type LedgerRow,
@@ -330,6 +332,9 @@ export function readLedger(store: Store): LedgerRead {
 export type FoldedDelegation = DelegationRow & {
   /** foundBy of every amend, in record order. */
   laterDefects: string[];
+  defectAttributions: Attribution[];
+  originalVerdict: DelegationRow["verdict"];
+  verdictCorrections: { at: string; verdict: Verdict; reason: string }[];
 };
 export type ExcludedDelegation = { id: string; reason: string };
 export type Folded = {
@@ -346,7 +351,13 @@ export function foldLedger(rows: readonly LedgerRow[]): Folded {
   const delegations = new Map<string, FoldedDelegation>();
   for (const row of rows) {
     if (row.type === "delegation" && !delegations.has(row.id)) {
-      delegations.set(row.id, { ...row, laterDefects: [] });
+      delegations.set(row.id, {
+        ...row,
+        originalVerdict: row.verdict,
+        verdictCorrections: [],
+        laterDefects: [],
+        defectAttributions: [],
+      });
     }
   }
   const lapseById = new Map<string, LapseRow>();
@@ -384,11 +395,22 @@ export function foldLedger(rows: readonly LedgerRow[]): Folded {
         if (!lapseById.has(row.id) || !exclusionAmend) ignoredAmends++;
         continue;
       }
+      if (malformed) continue;
+      if (row.verdictCorrection !== undefined) {
+        target.verdictCorrections.push({
+          at: row.at,
+          ...row.verdictCorrection,
+        });
+        target.verdict = row.verdictCorrection.verdict;
+      }
       if (row.reworks !== undefined) {
         target.reworks = Math.min(999, (target.reworks ?? 0) + row.reworks);
       }
       if (row.laterDefect !== undefined) {
         target.laterDefects.push(row.laterDefect.foundBy);
+        target.defectAttributions.push(
+          row.laterDefect.attribution ?? "unknown",
+        );
       }
     } else if (row.type === "review") {
       reviews.push(row);

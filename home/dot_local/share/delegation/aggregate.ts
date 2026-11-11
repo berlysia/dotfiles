@@ -29,7 +29,11 @@ export function groupLabel(g: GroupId): string {
 
 export function withinDays(iso: string, now: Date, days: number): boolean {
   const t = Date.parse(iso);
-  return Number.isFinite(t) && t >= now.getTime() - days * DAY_MS;
+  return (
+    Number.isFinite(t) &&
+    t >= now.getTime() - days * DAY_MS &&
+    t <= now.getTime()
+  );
 }
 
 /**
@@ -44,7 +48,16 @@ export function foldedAsOf(folded: Folded, atMs: number): Folded {
   };
   return {
     ...folded,
-    delegations: folded.delegations.filter((d) => upTo(d.at)),
+    delegations: folded.delegations
+      .filter((d) => upTo(d.at))
+      .map((d) => {
+        const corrections = d.verdictCorrections.filter((c) => upTo(c.at));
+        return {
+          ...d,
+          verdict: corrections.at(-1)?.verdict ?? d.originalVerdict,
+          verdictCorrections: corrections,
+        };
+      }),
     lapses: folded.lapses.filter((l) => upTo(l.at)),
   };
 }
@@ -101,6 +114,7 @@ function build(
   days: number,
   pick: (d: FoldedDelegation) => boolean,
 ): GroupStats[] {
+  folded = foldedAsOf(folded, now.getTime());
   const totals = windowTotals(folded, now, days);
   const byKey = new Map<string, GroupStats>();
   for (const d of folded.delegations) {
@@ -157,6 +171,7 @@ export function lapseGroups(
   now: Date,
   days: number,
 ): GroupStats[] {
+  folded = foldedAsOf(folded, now.getTime());
   const totals = windowTotals(folded, now, days);
   const ids = new Map<string, GroupId>();
   for (const l of folded.lapses) {
@@ -214,6 +229,10 @@ export function mergeGroups(groups: readonly GroupStats[]): GroupStats | null {
 
 export const successes = (g: GroupStats) => g.adopted + g.patched;
 export const enoughRecords = (g: GroupStats) => g.n >= MIN_RECORDS;
+export const unknownVerdicts = (g: GroupStats) =>
+  g.n - g.adopted - g.patched - g.redone - g.discarded;
+export const comparable = (g: GroupStats) =>
+  enoughRecords(g) && !lapseTooHigh(g) && unknownVerdicts(g) === 0;
 
 /** Integer arithmetic: a boundary such as exactly 30% must not drift on floats. */
 export function lapseTooHigh(g: GroupStats): boolean {
@@ -245,12 +264,15 @@ export function median(values: readonly number[]): number | null {
 }
 
 export function formatRates(g: GroupStats): string {
+  const unknown = unknownVerdicts(g);
+  if (unknown > 0)
+    return `n=${g.n} (手 ${g.manual}) 利用率 未確定 無修正採用率 未確定 未知 ${unknown} 件`;
   if (!enoughRecords(g))
-    return `n=${g.n} (手 ${g.manual}) 採用率 n<${MIN_RECORDS} adopted n<${MIN_RECORDS}`;
-  return `n=${g.n} (手 ${g.manual}) 採用率 ${percent(successes(g), g.n)}% adopted ${percent(g.adopted, g.n)}%`;
+    return `n=${g.n} (手 ${g.manual}) 利用率 n<${MIN_RECORDS} 無修正採用率 n<${MIN_RECORDS}`;
+  return `n=${g.n} (手 ${g.manual}) 利用率 ${percent(successes(g), g.n)}% 無修正採用率 ${percent(g.adopted, g.n)}%`;
 }
 
 export function formatLapse(g: GroupStats): string {
   const pct = percent(g.lapses, g.groupTotal);
-  return `lapse ${pct}%${lapseTooHigh(g) ? " (記録漏れが多い)" : ""}`;
+  return `lapse ${pct}% (${g.lapses}/${g.groupTotal} 件、組全体)${lapseTooHigh(g) ? " (記録漏れが多い)" : ""}`;
 }

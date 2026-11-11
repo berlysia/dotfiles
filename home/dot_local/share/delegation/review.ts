@@ -84,17 +84,22 @@ function groupDetail(
       groupKey(d) === groupKey(g) &&
       withinDays(d.at, now, days),
   );
-  const defects = rows.reduce(
-    (sum, d) => sum + d.laterDefects.filter((f) => f !== "main").length,
-    0,
+  const defects = ["delegate", "main", "unknown"].map(
+    (a) =>
+      rows.filter((d) =>
+        d.defectAttributions.includes(a as "delegate" | "main" | "unknown"),
+      ).length,
   );
+  const corrected = rows.filter((d) => d.verdictCorrections.length > 0).length;
+  const knownReworks = rows.filter((d) => d.reworks !== undefined);
+  const reworks = knownReworks.reduce((sum, d) => sum + (d.reworks ?? 0), 0);
   const durations = rows
     .map((d) => d.durationMs)
     .filter((v): v is number => v !== null);
   const nulls = rows.length - durations.length;
   const mid = median(durations);
   const out = [
-    `  ${groupLabel(g)}: ${formatRates(g)} ${formatLapse(g)} 委譲先の欠陥 ${defects} 所要時間 中央値 ${mid === null ? "-" : `${mid}ms`} (null を除いた数 ${nulls})`,
+    `  ${groupLabel(g)}: ${formatRates(g)} ${formatLapse(g)} 訂正 ${corrected} 件 欠陥報告対象 delegate ${defects[0]} / main ${defects[1]} / unknown ${defects[2]} 手直し ${reworks} 回 (既知 ${knownReworks.length} / 欠測 ${rows.length - knownReworks.length}) 所要時間 中央値 ${mid === null ? "-" : `${mid}ms`} (有効 ${durations.length} / 欠測 ${nulls})`,
   ];
   const newest = [...rows]
     .filter((d) => d.note !== undefined && d.note !== "")
@@ -174,7 +179,8 @@ function effortReviewLines(groups: readonly GroupStats[]): string[] {
 }
 
 export function buildReview(input: ReviewInput): string[] {
-  const { folded, now, sinceDays } = input;
+  const { now, sinceDays } = input;
+  const folded = foldedAsOf(input.folded, now.getTime());
   const out: string[] = [];
   if (input.ledgerLarge) out.push("台帳が大きい。分割を検討");
   out.push(`${REVIEW_HEADER} (直近 ${sinceDays} 日)`);

@@ -1,3 +1,4 @@
+import { buildReview } from "../home/dot_local/share/delegation/review.ts";
 import { Readable } from "node:stream";
 import { runCli } from "../home/dot_local/share/delegation/cli.ts";
 import assert from "node:assert/strict";
@@ -119,14 +120,14 @@ test("5h pace: a window not started yet (0%, no reset) is under", () => {
   );
 });
 
-test("paceProvider treats a missing 5h window as under when the week is read", () => {
+test("paceProvider treats a missing 5h window as absent when the week is read", () => {
   // Codex's weekly-only plans report one 10080-minute window and no 5h one.
   const weeklyOnly = {
     fiveHour: null,
     weekly: { usedPercent: 0, resetsAt: iso(nowMs + 6 * DAY) },
     exhausted: false,
   };
-  assert.equal(paceProvider(weeklyOnly, NOWD, MINS).fiveHour, "under");
+  assert.equal(paceProvider(weeklyOnly, NOWD, MINS).fiveHour, "absent");
   // With neither window read, nothing is known.
   assert.equal(
     paceProvider({ ...weeklyOnly, weekly: null }, NOWD, MINS).fiveHour,
@@ -992,8 +993,8 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
       seed(sb.store, { kind: "draft", adopted: 4 });
       const r = await sb.run(["review"]);
       assert.equal(r.status, 0, r.stderr);
-      assert.match(r.stdout, /採用率 80%/);
-      assert.match(r.stdout, /adopted 60%/);
+      assert.match(r.stdout, /利用率 80%/);
+      assert.match(r.stdout, /無修正採用率 60%/);
       const noteLines = r.stdout
         .split("\n")
         .filter((l) => l.includes("note(data):"));
@@ -1058,9 +1059,9 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
         adopted: 21,
       });
       const out = (await sb.run(["review"])).stdout;
-      assert.match(out, /委譲先の欠陥 2/);
+      assert.match(out, /欠陥報告対象 delegate 0 \/ main 0 \/ unknown 3/);
       assert.match(out, /中央値 2000ms/);
-      assert.match(out, /null を除いた数 1/);
+      assert.match(out, /有効 2 \/ 欠測 1/);
       assert.match(out, /既知の一覧に足す候補/);
       // 21 records but no sonnet to compare with: the revisit condition is not met.
       assert.doesNotMatch(out, /自動書き換えの再検討の条件に当たる/);
@@ -3526,6 +3527,23 @@ describe("review auto-rewrite revisit", { concurrency: 4 }, () => {
   it("both sides over 20 and stable: exact line", async () => {
     assert.equal(await expectRevisit(baseLedger), REVISIT_LINE);
   });
+  it("recent corrections cannot establish 30 days of historical superiority", async () => {
+    await expectNone((st) => {
+      place(st, SONNET, 25, 15);
+      place(st, TERRA, 25, 10);
+      const rows = readLedger(st).rows.filter(
+        (r) => r.type === "delegation" && r.model === TERRA.model,
+      );
+      for (const row of rows)
+        appendLedger(st, {
+          v: 1,
+          type: "amend",
+          id: row.id,
+          at: iso(nowMs - DAY),
+          verdictCorrection: { verdict: "adopted", reason: "reassessed" },
+        });
+    });
+  });
   it("Terra thin at k=30 (4 records): no line", async () => {
     await expectNone((st) => {
       place(st, SONNET, 25, 15);
@@ -4532,7 +4550,7 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 1, discarded: 1 }),
       ]),
     });
-    assert.match(recommendation(out), /free glm .*採用率 83% \(6 件\)$/);
+    assert.match(recommendation(out), /free glm .*利用率 83% \(6 件\)$/);
   });
 
   it("does not consult provider pace for a free-model recommendation", () => {
@@ -4547,6 +4565,27 @@ describe("route rule 0: free models", () => {
     assert.match(recommendation(out), /free deepseek .*\[規則 0: 無料\]/);
   });
 
+  it("uses the absolute floor for an unreliable baseline but explores unreliable candidates", () => {
+    for (const [adopted, lapses, chosen] of [
+      [3, 0, false],
+      [4, 0, true],
+      [3, 80, true],
+    ]) {
+      const out = freeRoute("mechanical", {
+        offload: () => ({ ok: true, models: [FREE_DEEPSEEK.model] }),
+        folded: foldedOf([
+          freeSeed(FREE_DEEPSEEK, "mechanical", {
+            adopted,
+            discarded: 5 - adopted,
+            lapses,
+          }),
+          sonnetSeed("mechanical", { adopted: 5, lapses: 80 }),
+        ]),
+      });
+      assert.equal(/規則 0: 無料/.test(recommendation(out)), chosen, out);
+    }
+  });
+
   it("keeps a free model at exactly 70% when sonnet has four records", () => {
     const out = freeRoute("mechanical", {
       folded: foldedOf([
@@ -4555,7 +4594,7 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 3, discarded: 1 }),
       ]),
     });
-    assert.match(recommendation(out), /free deepseek .*採用率 70% \(10 件\)$/);
+    assert.match(recommendation(out), /free deepseek .*利用率 70% \(10 件\)$/);
   });
 
   it("drops a free model exactly 15 points below sonnet at five records", () => {
@@ -4578,7 +4617,7 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 50 }),
       ]),
     });
-    assert.match(recommendation(out), /free glm .*採用率 86% \(50 件\)$/);
+    assert.match(recommendation(out), /free glm .*利用率 86% \(50 件\)$/);
   });
 
   it("breaks an equal 6-of-7 rate in favor of DeepSeek", () => {
@@ -4593,7 +4632,10 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 1, discarded: 1 }),
       ]),
     });
-    assert.match(recommendation(out), /free deepseek .*採用率 86% \(7 件\)$/);
+    assert.match(
+      recommendation(out),
+      /free deepseek .*比較不可 \(記録漏れ過多 5\/12 件\)$/,
+    );
   });
 
   it("chooses GLM when both free models have enough records and GLM leads", () => {
@@ -4604,10 +4646,10 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 1, discarded: 1 }),
       ]),
     });
-    assert.match(recommendation(out), /free glm .*採用率 90% \(10 件\)$/);
+    assert.match(recommendation(out), /free glm .*利用率 90% \(10 件\)$/);
   });
 
-  it("ignores free-model lapse ratios", () => {
+  it("treats high-lapse free models as exploratory", () => {
     const out = freeRoute("mechanical", {
       folded: foldedOf([
         freeSeed(FREE_DEEPSEEK, "mechanical", {
@@ -4619,7 +4661,10 @@ describe("route rule 0: free models", () => {
         sonnetSeed("mechanical", { adopted: 1, discarded: 1 }),
       ]),
     });
-    assert.match(recommendation(out), /free deepseek .*採用率 86% \(7 件\)$/);
+    assert.match(
+      recommendation(out),
+      /free deepseek .*比較不可 \(記録漏れ過多 5\/12 件\)$/,
+    );
   });
 
   it("falls through to rule 1 and 2 when both free models fail quality", () => {
@@ -5599,9 +5644,9 @@ describe("Go implementation model policy", () => {
     const counted = run({ folded: highAndUnknown });
     assert.match(
       recommendation(counted),
-      /\[規則 1: 記録\].*採用率 100% \(5 件\)/,
+      /\[規則 1: 記録\].*利用率 100% \(5 件\)/,
     );
-    assert.doesNotMatch(recommendation(counted), /採用率 100% \(10 件\)/);
+    assert.doesNotMatch(recommendation(counted), /利用率 100% \(10 件\)/);
 
     const unknownOnly = run({
       folded: foldedOf([
@@ -5634,4 +5679,103 @@ test("Go window uses its provider name without provenance annotations", () => {
   const out = routeOut({ usage: { opencodeGo: {} } });
   assert.match(out, /opencode-go 5h=under week=under/);
   assert.doesNotMatch(out, /opencode-go\(/);
+});
+
+describe("evidence quality and absent windows", () => {
+  it("does not compare against a high-lapse baseline or exclude a candidate", () => {
+    const folded = foldedOf([
+      { adopted: 1, discarded: 4, lapses: 80 },
+      { ...LUNA, adopted: 5 },
+    ]);
+    const out = routeOut({ folded, harness: "claude" });
+    assert.doesNotMatch(recommendation(out), /規則 1/);
+    assert.doesNotMatch(out, /codex Luna max: 記録で劣る/);
+    assert.match(out, /記録漏れ過多/);
+    const reverse = routeOut({
+      folded: foldedOf([
+        { adopted: 5, lapses: 80 },
+        { ...LUNA, adopted: 1, discarded: 4 },
+      ]),
+      harness: "claude",
+    });
+    assert.doesNotMatch(reverse, /codex Luna max: 記録で劣る/);
+  });
+
+  it("counts defect reports per attribution and shows missing measurements", () => {
+    const folded = foldedOf([{ adopted: 195 }]);
+    const d = folded.delegations[0];
+    d.defectAttributions.push("delegate", "delegate", "main", "unknown");
+    const out = buildReview({
+      folded,
+      now: NOWD,
+      sinceDays: 60,
+      skipped: { version: 0, type: 0, broken: 0 },
+      ledgerLarge: false,
+    }).join("\n");
+    assert.match(out, /欠陥報告対象 delegate 1 \/ main 1 \/ unknown 1/);
+    assert.match(out, /手直し 0 回 \(既知 0 \/ 欠測 195\)/);
+    assert.match(out, /中央値 - \(有効 0 \/ 欠測 195\)/);
+  });
+
+  it("uses absent 5h with a weekly window but retains weekly and provider blocks", () => {
+    const week = { usedPercent: 30, resetsAt: iso(nowMs + 5 * DAY) };
+    const absent = paceProvider(
+      {
+        fiveHour: null,
+        weekly: week,
+        exhausted: false,
+        fiveHourStatus: "absent",
+      },
+      NOWD,
+      MINS,
+    );
+    const out = routeOut({
+      paceOverride: { codex: absent },
+      usage: { claude: { week: 90 } },
+    });
+    assert.match(out, /codex 5h=absent week=under/);
+    assert.match(recommendation(out), /codex Terra .*規則 2/);
+    const full = paceProvider(
+      {
+        fiveHour: null,
+        weekly: { ...week, usedPercent: 100 },
+        exhausted: false,
+        fiveHourStatus: "absent",
+      },
+      NOWD,
+      MINS,
+    );
+    assert.match(
+      routeOut({ paceOverride: { codex: full } }),
+      /codex 5h=absent week=exhausted/,
+    );
+    const refused = paceProvider(
+      {
+        fiveHour: null,
+        weekly: week,
+        exhausted: true,
+        fiveHourStatus: "absent",
+      },
+      NOWD,
+      MINS,
+    );
+    assert.match(
+      routeOut({ paceOverride: { codex: refused } }),
+      /codex 5h=exhausted week=exhausted/,
+    );
+    const unknown = paceProvider(
+      {
+        fiveHour: null,
+        weekly: week,
+        exhausted: false,
+        fiveHourStatus: "unknown",
+      },
+      NOWD,
+      MINS,
+    );
+    assert.match(
+      routeOut({ paceOverride: { codex: unknown } }),
+      /codex 5h=unknown/,
+    );
+  });
 });

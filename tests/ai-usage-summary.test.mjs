@@ -217,3 +217,119 @@ test("sarashina: each payload maps to its row (no windows ever)", () => {
   );
   assert.deepEqual(summarizeSarashina({}), { ...none, exhausted: false });
 });
+
+test("5h absence survives summary, parsing and pace without masking errors", async () => {
+  const { parseUsageSummary, paceProvider } =
+    await import("../home/dot_local/share/delegation/pace.ts");
+  const now = new Date("2026-11-10T00:00:00Z");
+  const mins = { fiveHourMins: 300, weekMins: 10080 };
+  const weekly = { utilization: 53, resets_at: "2026-11-11T00:00:00Z" };
+  const pace = (entry) =>
+    paceProvider(
+      parseUsageSummary({ providers: { claude: { ok: true, ...entry } } })
+        .claude,
+      now,
+      mins,
+    );
+  for (const raw of [
+    { seven_day: weekly },
+    { five_hour: null, seven_day: weekly },
+  ]) {
+    const summary = summarizeClaude(raw);
+    assert.equal(summary.fiveHourStatus, "absent");
+    assert.equal(pace(summary).fiveHour, "absent");
+  }
+  const full = summarizeClaude({
+    five_hour: null,
+    seven_day: { ...weekly, utilization: 100 },
+  });
+  assert.equal(pace(full).fiveHour, "absent");
+  assert.equal(pace(full).weekly, "exhausted");
+  for (const raw of [
+    { five_hour: {}, seven_day: weekly },
+    { five_hour: { utilization: "bad" }, seven_day: weekly },
+  ]) {
+    const summary = summarizeClaude(raw);
+    assert.equal(summary.fiveHourStatus, "unknown");
+    assert.equal(pace(summary).fiveHour, "unknown");
+  }
+  assert.equal(
+    pace({
+      fiveHour: null,
+      weekly: { usedPercent: 53, resetsAt: weekly.resets_at },
+    }).fiveHour,
+    "absent",
+  );
+  assert.equal(
+    pace({
+      fiveHour: {},
+      weekly: { usedPercent: 53, resetsAt: weekly.resets_at },
+    }).fiveHour,
+    "unknown",
+  );
+  assert.equal(
+    pace({
+      fiveHour: null,
+      fiveHourStatus: "unknown",
+      weekly: { usedPercent: 53, resetsAt: weekly.resets_at },
+    }).fiveHour,
+    "unknown",
+  );
+  assert.equal(
+    pace({
+      fiveHour: { usedPercent: 20, resetsAt: "2026-11-10T02:00:00Z" },
+      fiveHourStatus: "absent",
+      weekly: null,
+    }).fiveHour,
+    "under",
+  );
+  assert.equal(
+    pace({
+      fiveHour: null,
+      fiveHourStatus: "absent",
+      weekly: { usedPercent: 53, resetsAt: weekly.resets_at },
+      exhausted: true,
+    }).fiveHour,
+    "exhausted",
+  );
+  assert.equal(pace({ fiveHour: null, weekly: null }).fiveHour, "unknown");
+  assert.equal(
+    paceProvider(
+      parseUsageSummary({
+        providers: { claude: { ok: false, fiveHourStatus: "absent" } },
+      }).claude,
+      now,
+      mins,
+    ).fiveHour,
+    "unknown",
+  );
+});
+
+test("codex: weekly-only slots distinguish absent and malformed 5h", () => {
+  const week = {
+    windowDurationMins: 10080,
+    usedPercent: 53,
+    resetsAt: 1794355200,
+  };
+  for (const limits of [
+    { primary: week, secondary: null },
+    { primary: null, secondary: week },
+    { primary: week },
+  ]) {
+    assert.equal(
+      summarizeCodex({ rateLimits: limits }).fiveHourStatus,
+      "absent",
+    );
+  }
+  for (const slot of [
+    { windowDurationMins: 300, usedPercent: "bad" },
+    {},
+    "bad",
+  ]) {
+    assert.equal(
+      summarizeCodex({ rateLimits: { primary: week, secondary: slot } })
+        .fiveHourStatus,
+      "unknown",
+    );
+  }
+});

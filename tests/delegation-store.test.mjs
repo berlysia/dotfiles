@@ -601,3 +601,116 @@ test("ledger over 5 MB is flagged", () => {
     sb.done();
   }
 });
+
+test("verdict corrections retain original and apply by ledger order at cutoff", async () => {
+  const { foldedAsOf } =
+    await import("../home/dot_local/share/delegation/aggregate.ts");
+  const rows = [
+    delegationOf(A),
+    parsedAmend(A, {
+      at: "2026-10-29T11:00:00Z",
+      verdictCorrection: { verdict: "patched", reason: "repair" },
+    }),
+    parsedAmend(A, {
+      at: "2026-10-29T10:00:00Z",
+      verdictCorrection: { verdict: "redone", reason: "retry" },
+    }),
+  ];
+  const folded = foldLedger(rows);
+  assert.equal(folded.delegations[0].verdict, "redone");
+  assert.equal(folded.delegations[0].originalVerdict, "adopted");
+  assert.equal(
+    foldedAsOf(folded, Date.parse("2026-10-29T09:00:00Z")).delegations[0]
+      .verdict,
+    "adopted",
+  );
+  assert.equal(
+    foldedAsOf(folded, Date.parse("2026-10-29T10:00:00Z")).delegations[0]
+      .verdict,
+    "redone",
+  );
+});
+
+test("invalid corrections are diagnosed and later valid correction still applies", () => {
+  const folded = foldLedger([
+    delegationOf(A),
+    parsedAmend(A, { verdictCorrection: { verdict: "patched", reason: " " } }),
+    parsedAmend(A, {
+      verdictCorrection: { verdict: "patched", reason: "ok" },
+      reworks: 1,
+    }),
+    parsedAmend(A, {
+      at: "not a time",
+      verdictCorrection: { verdict: "patched", reason: "ok" },
+    }),
+    parsedAmend(A, { verdictCorrection: { verdict: "redone", reason: "ok" } }),
+  ]);
+  assert.equal(folded.badAmends, 3);
+  assert.equal(folded.delegations[0].verdict, "redone");
+  assert.equal(folded.delegations[0].reworks, undefined);
+});
+
+test("rates use effective verdicts and unknown verdicts prevent comparison", async () => {
+  const { groupsForCell, formatRates, comparable } =
+    await import("../home/dot_local/share/delegation/aggregate.ts");
+  const ids = [A, B, C, "d-dddddddddddd", "d-eeeeeeeeeeee"];
+  const rows = ids.map((id, index) =>
+    delegationOf(id, {
+      verdict: ["adopted", "adopted", "patched", "patched", "redone"][index],
+    }),
+  );
+  const now = new Date("2026-10-30T00:00:00Z");
+  let group = groupsForCell(foldLedger(rows), "impl", "M", now, 60)[0];
+  assert.match(formatRates(group), /利用率 80% 無修正採用率 40%/);
+  assert.equal(comparable(group), true);
+  rows[0].verdict = "?";
+  group = groupsForCell(foldLedger(rows), "impl", "M", now, 60)[0];
+  assert.match(formatRates(group), /利用率 未確定.*未知 1 件/);
+  assert.equal(comparable(group), false);
+});
+
+test("future corrections are excluded from time-based groups", async () => {
+  const { groupsForCell } =
+    await import("../home/dot_local/share/delegation/aggregate.ts");
+  const rows = [
+    delegationOf(A),
+    parsedAmend(A, {
+      at: "2026-10-31T00:00:00Z",
+      verdictCorrection: { verdict: "patched", reason: "later" },
+    }),
+  ];
+  const group = groupsForCell(
+    foldLedger(rows),
+    "impl",
+    "M",
+    new Date("2026-10-30T00:00:00Z"),
+    60,
+  )[0];
+  assert.equal(group.adopted, 1);
+  assert.equal(group.patched, 0);
+});
+
+test("corrections do not renew old records and apply at the exact cutoff", async () => {
+  const { groupsForCell, foldedAsOf } =
+    await import("../home/dot_local/share/delegation/aggregate.ts");
+  const at = "2026-10-29T11:00:00Z";
+  const folded = foldLedger([
+    delegationOf(A),
+    delegationOf(B, { at: "2026-01-01T00:00:00Z" }),
+    ...[A, B].map((id) =>
+      parsedAmend(id, {
+        at,
+        verdictCorrection: { verdict: "patched", reason: "repair" },
+      }),
+    ),
+  ]);
+  const cutoff = Date.parse(at);
+  assert.equal(
+    foldedAsOf(folded, cutoff - 1).delegations[0].verdict,
+    "adopted",
+  );
+  assert.equal(foldedAsOf(folded, cutoff).delegations[0].verdict, "patched");
+  const groups = groupsForCell(folded, "impl", "M", new Date(cutoff), 60);
+  assert.equal(groups[0].n, 1);
+  assert.equal(groups[0].patched, 1);
+});

@@ -10,6 +10,8 @@ import {
 } from "./constants.ts";
 import {
   enoughRecords,
+  comparable,
+  unknownVerdicts,
   formatLapse,
   formatRates,
   groupLabel,
@@ -155,8 +157,8 @@ type Usable = (d: Row) => boolean;
 const anyUsable: Usable = () => true;
 
 const bothUnder = (p: ProviderPace) =>
-  p.fiveHour === "under" && p.weekly === "under";
-const label = (s: PaceState) => s;
+  (p.fiveHour === "under" || p.fiveHour === "absent") && p.weekly === "under";
+const label = (s: PaceState | "absent") => s;
 
 function externalOrder(
   kind: string,
@@ -228,7 +230,7 @@ function pickByRecords(
   harness: CallerHarness = "claude",
 ): RecordPick | null {
   const claude = baselineStats(groups, harness);
-  if (claude === null || !enoughRecords(claude)) return null;
+  if (claude === null || !comparable(claude)) return null;
   // The public-repo check runs only for a winner, never while comparing, so a
   // refused Sarashina is dropped and the best of the rest is chosen again.
   const skipped = new Set<DestinationName>();
@@ -237,7 +239,7 @@ function pickByRecords(
     for (const dest of externalOrder(kind, size)) {
       if (skipped.has(dest.name)) continue;
       const rep = destinationStats(dest, groups);
-      if (rep === null || !enoughRecords(rep) || lapseTooHigh(rep)) continue;
+      if (rep === null || !comparable(rep)) continue;
       if (!allowed(dest)) continue;
       if (!rateLeadsBy(rep, claude, RECORD_GAP_POINTS)) continue;
       if (
@@ -274,9 +276,9 @@ function ruleZero(
   if (candidates.length === 0) return null;
 
   const claude = baselineStats(groups, harness);
-  const enoughClaude = claude !== null && enoughRecords(claude);
+  const enoughClaude = claude !== null && comparable(claude);
   const remaining = candidates.filter(({ rep }) => {
-    if (rep === null || !enoughRecords(rep)) return true;
+    if (rep === null || !comparable(rep)) return true;
     if (enoughClaude) {
       return !rateLeadsBy(claude, rep, RECORD_GAP_POINTS);
     }
@@ -285,7 +287,7 @@ function ruleZero(
   if (remaining.length === 0) return null;
 
   const underSampled = remaining.filter(
-    ({ rep }) => rep === null || !enoughRecords(rep),
+    ({ rep }) => rep === null || !comparable(rep),
   );
   const compared = underSampled.length > 0 ? underSampled : remaining;
   let best = compared[0];
@@ -311,7 +313,9 @@ function ruleZero(
   const evidence =
     best.rep === null || !enoughRecords(best.rep)
       ? `${kind}×S の記録 ${best.rep?.n ?? 0}/${EXPLORE_MIN_RECORDS} 件`
-      : `${kind}×S の採用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件)`;
+      : !comparable(best.rep)
+        ? `${kind}×S の実績は比較不可 (${lapseTooHigh(best.rep) ? `記録漏れ過多 ${best.rep.lapses}/${best.rep.groupTotal} 件` : `未知採否 ${unknownVerdicts(best.rep)} 件`})`
+        : `${kind}×S の利用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件)`;
   return {
     dest: null,
     destination: best.dest.name,
@@ -342,7 +346,7 @@ function ruleOne(
   return {
     dest: best.dest.provider,
     destination: best.dest.name,
-    line: `推奨: ${displayFor(best.dest, kind, exposure)} [規則 1: 記録] ${kind}×${size} の採用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が ${harness === "codex" ? "codex Luna max" : "sonnet"} の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
+    line: `推奨: ${displayFor(best.dest, kind, exposure)} [規則 1: 記録] ${kind}×${size} の利用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が ${harness === "codex" ? "codex Luna max" : "sonnet"} の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
   };
 }
 
@@ -358,7 +362,8 @@ type RuleTwoResult = {
 };
 
 function paceExclusionReason(pace: ProviderPace): string | null {
-  if (pace.fiveHour !== "under") return `5h ${pace.fiveHour}`;
+  if (pace.fiveHour !== "under" && pace.fiveHour !== "absent")
+    return `5h ${pace.fiveHour}`;
   if (pace.weekly === "exhausted") return "週 exhausted";
   if (pace.unmetered) return "週の枠なし";
   if (pace.weeklyLag === null) return "週 unknown";
@@ -373,7 +378,7 @@ function lagCandidate(
     destination === "sonnet" ? "claude" : DESTINATIONS[destination].provider;
   const pace = paces[provider];
   if (
-    pace.fiveHour !== "under" ||
+    (pace.fiveHour !== "under" && pace.fiveHour !== "absent") ||
     pace.weekly === "exhausted" ||
     pace.unmetered ||
     pace.weeklyLag === null
@@ -466,10 +471,9 @@ function ruleTwo(
     const rep = destinationStats(dest, groups);
     if (
       claude !== null &&
-      enoughRecords(claude) &&
+      comparable(claude) &&
       rep !== null &&
-      enoughRecords(rep) &&
-      !lapseTooHigh(rep) &&
+      comparable(rep) &&
       rateLeadsBy(claude, rep, RECORD_GAP_POINTS)
     ) {
       reasons.push(`${dest.label}: 記録で劣る`);
@@ -780,7 +784,7 @@ function hasHistory(
       : FREE_DESTINATIONS.find((dest) => dest.name === destination);
   if (row === undefined) return false;
   const rep = destinationStats(row, groups);
-  return rep !== null && enoughRecords(rep) && !lapseTooHigh(rep);
+  return rep !== null && comparable(rep);
 }
 
 function needsFailureLine(pick: Chosen, groups: GroupStats[]): boolean {
@@ -1000,6 +1004,10 @@ export function buildRoute(input: RouteInput): string[] {
   if (groups.length === 0) out.push("  (記録なし)");
   for (const g of groups) {
     out.push(`  ${groupLabel(g)}: ${formatRates(g)} ${formatLapse(g)}`);
+    if (!comparable(g))
+      out.push(
+        `    比較不可: ${!enoughRecords(g) ? `件数不足 ${g.n} 件 ` : ""}${lapseTooHigh(g) ? `記録漏れ過多 ${g.lapses}/${g.groupTotal} 件 ` : ""}${unknownVerdicts(g) ? `未知採否 ${unknownVerdicts(g)} 件` : ""}`,
+      );
   }
   const inCell = new Set(groups.map(groupKey));
   for (const g of lapseGroups(folded, now, DEFAULT_SINCE_DAYS)) {

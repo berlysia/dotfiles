@@ -14,6 +14,7 @@ export type UsageWindow = {
 
 export type ProviderSummary = {
   fiveHour: UsageWindow | null;
+  fiveHourStatus?: "absent" | "unknown";
   weekly: UsageWindow | null;
   /** True when a window is at 100% or the provider refuses ordinary use. */
   exhausted: boolean;
@@ -99,14 +100,19 @@ export function summarizeAntigravity(
 function claudeWindow(raw: unknown): UsageWindow | null {
   if (!isRecord(raw)) return null;
   const usedPercent = finitePercent(raw.utilization);
-  if (usedPercent === null) return null;
+  if (usedPercent === null || usedPercent < 0) return null;
   return { usedPercent, resetsAt: isoFromString(raw.resets_at) };
 }
 
 export function summarizeClaude(
   data: Record<string, unknown>,
 ): ProviderSummary {
-  return finish(claudeWindow(data.five_hour), claudeWindow(data.seven_day));
+  const fiveHour = claudeWindow(data.five_hour);
+  const weekly = claudeWindow(data.seven_day);
+  const result = finish(fiveHour, weekly);
+  if (fiveHour !== null) return result;
+  if (data.five_hour != null) return { ...result, fiveHourStatus: "unknown" };
+  return weekly !== null ? { ...result, fiveHourStatus: "absent" } : result;
 }
 
 export function summarizeCodex(data: Record<string, unknown>): ProviderSummary {
@@ -115,10 +121,23 @@ export function summarizeCodex(data: Record<string, unknown>): ProviderSummary {
   const limits = isRecord(data.rateLimits) ? data.rateLimits : {};
   let fiveHour: UsageWindow | null = null;
   let weekly: UsageWindow | null = null;
+  let invalidSlot = false;
   for (const slot of [limits.primary, limits.secondary]) {
+    if (slot == null) continue;
+    if (
+      !isRecord(slot) ||
+      (slot.windowDurationMins !== FIVE_HOUR_MINS &&
+        slot.windowDurationMins !== WEEK_MINS)
+    ) {
+      invalidSlot = true;
+      continue;
+    }
     if (!isRecord(slot)) continue;
     const usedPercent = finitePercent(slot.usedPercent);
-    if (usedPercent === null) continue;
+    if (usedPercent === null || usedPercent < 0) {
+      if (slot.windowDurationMins === FIVE_HOUR_MINS) invalidSlot = true;
+      continue;
+    }
     const resetsAt =
       typeof slot.resetsAt === "number"
         ? isoFromMs(slot.resetsAt * 1000)
@@ -128,7 +147,10 @@ export function summarizeCodex(data: Record<string, unknown>): ProviderSummary {
     if (slot.windowDurationMins === WEEK_MINS)
       weekly = { usedPercent, resetsAt };
   }
-  return finish(fiveHour, weekly, data.ordinaryUsageAllowed === false);
+  const result = finish(fiveHour, weekly, data.ordinaryUsageAllowed === false);
+  if (fiveHour !== null) return result;
+  if (invalidSlot) return { ...result, fiveHourStatus: "unknown" };
+  return weekly !== null ? { ...result, fiveHourStatus: "absent" } : result;
 }
 
 export function summarizeCursor(
@@ -208,9 +230,12 @@ export function summarizeOpencodeGo(
   const monthly = pick(data.monthly);
   const strip = (w: (UsageWindow & { full: boolean }) | null) =>
     w === null ? null : { usedPercent: w.usedPercent, resetsAt: w.resetsAt };
-  return finish(
+  const result = finish(
     strip(fiveHour),
     strip(weekly),
     [fiveHour, weekly, monthly].some((w) => w?.full === true),
   );
+  return fiveHour === null && data.fiveHour != null
+    ? { ...result, fiveHourStatus: "unknown" }
+    : result;
 }
