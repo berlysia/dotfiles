@@ -1497,9 +1497,7 @@ function printPlan(plan: SyncPlan) {
       `  configuration snapshot SHA256:${snapshotHash(target.before)}`,
     );
   }
-  console.log(
-    `node ~/.local/bin/tailnet-ssh.mts sync --approve ${plan.digest}`,
-  );
+  console.log(`dotfiles tailnet-ssh sync --approve ${plan.digest}`);
 }
 
 const installer = `${snapshotReader}
@@ -2246,7 +2244,7 @@ export function registerKey(
       );
     }
     writeOutput(
-      "Registration verified; review the result with tailnet-ssh plan.",
+      "Registration verified; review the result with dotfiles tailnet-ssh plan.",
     );
   } catch (error) {
     const message =
@@ -2277,7 +2275,7 @@ export function registerKey(
   }
 }
 
-const HELP = `Usage: tailnet-ssh [command]
+const HELP = `Usage: dotfiles tailnet-ssh [command]
 
 Manage the SSH configuration for tailnet machines. With no command it runs
 \`apply\`.
@@ -2304,7 +2302,8 @@ function main() {
   const home = homedir();
   const settingsPath = join(home, ".config", "tailnet-ssh", "settings.json");
   if (command === "keygen") {
-    if (process.argv.length !== 3) throw new Error("Usage: tailnet-ssh keygen");
+    if (process.argv.length !== 3)
+      throw new Error("Usage: dotfiles tailnet-ssh keygen");
     process.stdout.write(
       `${JSON.stringify(generateLocalKey(home), null, 2)}\n`,
     );
@@ -2315,11 +2314,15 @@ function main() {
     );
   } else if (command === "register-key") {
     if (process.argv.length !== 4) {
-      throw new Error("Usage: tailnet-ssh register-key <request.json>");
+      throw new Error(
+        "Usage: dotfiles tailnet-ssh register-key <request.json>",
+      );
     }
     const requestPath = process.argv[3];
     if (requestPath === undefined) {
-      throw new Error("Usage: tailnet-ssh register-key <request.json>");
+      throw new Error(
+        "Usage: dotfiles tailnet-ssh register-key <request.json>",
+      );
     }
     if (!requestPath.endsWith(".json")) {
       throw new Error("register-key request file name must end in .json");
@@ -2343,18 +2346,20 @@ function main() {
     if (command === "plan" && args.length)
       throw new Error("plan does not take arguments");
     if (args.length && (args.length !== 2 || args[0] !== "--approve"))
-      throw new Error("Usage: tailnet-ssh sync --approve <plan hash>");
+      throw new Error("Usage: dotfiles tailnet-ssh sync --approve <plan hash>");
     syncFrom1Password(home, execFileSync, args[1]);
   } else if (command === "bootstrap") {
     const name = process.argv[3];
     if (!name || process.argv.length !== 4)
-      throw new Error("Usage: tailnet-ssh bootstrap <registered machine name>");
+      throw new Error(
+        "Usage: dotfiles tailnet-ssh bootstrap <registered machine name>",
+      );
     process.stdout.write(
       `${JSON.stringify(bootstrapFrom1Password(name), null, 2)}\n`,
     );
   } else if (command === "inventory-template") {
     if (process.argv.length !== 3)
-      throw new Error("Usage: tailnet-ssh inventory-template");
+      throw new Error("Usage: dotfiles tailnet-ssh inventory-template");
     process.stdout.write(
       `${JSON.stringify(inventoryTemplate(read1PasswordItem(execFileSync)), null, 2)}\n`,
     );
@@ -2362,7 +2367,7 @@ function main() {
     checkConnections(home);
   } else {
     throw new Error(
-      "Usage: tailnet-ssh [keygen|apply|import|register-key <request.json>|bootstrap <machine>|inventory-template|plan|sync --approve <hash>|check]",
+      "Usage: dotfiles tailnet-ssh [keygen|apply|import|register-key <request.json>|bootstrap <machine>|inventory-template|plan|sync --approve <hash>|check]",
     );
   }
 }

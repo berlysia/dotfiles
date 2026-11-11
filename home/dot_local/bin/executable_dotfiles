@@ -6,6 +6,7 @@ Usage: dotfiles <command>
 
   dotfiles worktree <create|deps|cleanup> [args...]  Manage Git worktrees
   dotfiles doctor [args...]                        Diagnose the shell environment
+  dotfiles tailnet-ssh [args...]                   Manage SSH settings for tailnet machines
   dotfiles tools                                   List tools and how to run them
 HELP
 }
@@ -41,7 +42,8 @@ Commands on PATH after deployment
                  dotfiles-sync-doctor, dotfiles-feedback
   VM and SSH     agent-vm (macOS host with OrbStack)
                  agent-vm-node-modules (inside agent VM)
-                 tailnet-ssh.mts (macOS/Linux with configured Tailscale/SSH)
+                 dotfiles tailnet-ssh <command> (macOS/Linux with configured Tailscale/SSH;
+                 runs ~/.local/bin/tailnet-ssh.mts with Node, or through mise)
   Text           japanese-check check <file> (Node 24+ and installed analyzer),
                  textlint-global (installed textlint dependencies),
                  gemini-polish (configured Gemini backend),
@@ -134,6 +136,23 @@ case ${1-} in
     doctor)
         shift
         exec "$HOME/.shell_common/doctor" "$@"
+        ;;
+    tailnet-ssh)
+        shift
+        script="$HOME/.local/bin/tailnet-ssh.mts"
+        if [ ! -f "$script" ]; then
+            printf 'dotfiles tailnet-ssh: script not found: %s\n' "$script" >&2
+            exit 1
+        fi
+        # Same runner order as the chezmoi apply step that calls this script.
+        if command -v node >/dev/null 2>&1; then
+            exec node "$script" "$@"
+        elif [ -x "$HOME/.local/bin/mise" ]; then
+            exec "$HOME/.local/bin/mise" exec -- node "$script" "$@"
+        else
+            printf 'dotfiles tailnet-ssh: Node.js is required to run %s\n' "$script" >&2
+            exit 1
+        fi
         ;;
     worktree)
         shift

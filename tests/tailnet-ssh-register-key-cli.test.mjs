@@ -50,7 +50,7 @@ test("register-key CLI rejects duplicate keys before listing and validates argum
       env: harness.env,
     });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /Usage: tailnet-ssh register-key/);
+    assert.match(result.stderr, /Usage: dotfiles tailnet-ssh register-key/);
   }
   assert.equal(existsSync(harness.logPath), false);
 });

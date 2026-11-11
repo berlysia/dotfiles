@@ -30,9 +30,9 @@ Tailscale用のSSHは`IdentityAgent none`で共有Agentを使わず、その端�
 `plan`と確認ハッシュを指定しない`sync`はSSH設定を変更しない。
 
 ```sh
-node ~/.local/bin/tailnet-ssh.mts plan
+dotfiles tailnet-ssh plan
 # 表示された変更を確認し、出力されたコマンドを実行する
-node ~/.local/bin/tailnet-ssh.mts sync --approve <表示されたハッシュ>
+dotfiles tailnet-ssh sync --approve <表示されたハッシュ>
 ```
 
 確認ハッシュは登録内容、取得した公開鍵、端末ごとの設定、known_hosts、ヘルパーの内容に対応する。
@@ -118,7 +118,7 @@ Agent転送とSSHの転送設定を無効にし、登録済みの接続元の鍵
 
 ```sh
 umask 077
-node ~/.local/bin/tailnet-ssh.mts inventory-template > /path/to/inventory-fields.json
+dotfiles tailnet-ssh inventory-template > /path/to/inventory-fields.json
 op item edit 'Tailnet SSH inventory' --template /path/to/inventory-fields.json --dry-run
 # プレビューを確認した後に実行する
 op item edit 'Tailnet SSH inventory' --template /path/to/inventory-fields.json
@@ -161,7 +161,7 @@ op item edit 'Tailnet SSH inventory' --template /path/to/inventory-fields.json
 
 ```sh
 umask 077
-node ~/.local/bin/tailnet-ssh.mts register-key /path/to/request.json
+dotfiles tailnet-ssh register-key /path/to/request.json
 ```
 
 `register-key`は次の順に進む。
@@ -203,7 +203,7 @@ node ~/.local/bin/tailnet-ssh.mts register-key /path/to/request.json
 10. 依頼ファイルを消す。
 
 ```sh
-node ~/.local/bin/tailnet-ssh.mts keygen
+dotfiles tailnet-ssh keygen
 ```
 
 このコマンドは秘密鍵・公開鍵をその端末に作成し、標準出力へ公開鍵・指紋のJSONだけを出す。
@@ -214,13 +214,13 @@ node ~/.local/bin/tailnet-ssh.mts keygen
 
 ```sh
 umask 077
-node ~/.local/bin/tailnet-ssh.mts bootstrap <登録した端末の別名> > /path/to/private-settings.json
+dotfiles tailnet-ssh bootstrap <登録した端末の別名> > /path/to/private-settings.json
 ```
 
 新端末に渡した後、その端末で実行する。
 
 ```sh
-node ~/.local/bin/tailnet-ssh.mts import < /path/to/private-settings.json
+dotfiles tailnet-ssh import < /path/to/private-settings.json
 ```
 
 このJSONは現行鍵と、一覧に明示した更新中の旧鍵を許可する。
@@ -268,7 +268,7 @@ WSLが停止している間は接続できない。
 復旧後は新しく`plan`を確認して再実行する。
 
 ```sh
-node ~/.local/bin/tailnet-ssh.mts check
+dotfiles tailnet-ssh check
 ```
 
 `check`はその端末の選択済み公開鍵に対応する端末内の秘密鍵だけを使い、他の登録端末への認証を確認する。
@@ -293,7 +293,7 @@ node ~/.local/bin/tailnet-ssh.mts check
 `chezmoi apply`は保存済み設定を再反映する。1Passwordからの取得や他端末への一括配布は行わない。
 
 ```sh
-node ~/.local/bin/tailnet-ssh.mts apply
+dotfiles tailnet-ssh apply
 ```
 
 `~/.ssh/config`と`authorized_keys`では、`BEGIN/END chezmoi tailnet-ssh`で囲んだ部分だけを更新する。
