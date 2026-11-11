@@ -99,77 +99,162 @@ _ope_inject_for_load() {
 	fi
 }
 
-# Run a command with the secrets of up to two env files, through op.exe.
-# Usage: _ope_run_exe <env_file1> <env_file2-or-empty> command [args...]
-# op.exe cannot start a Linux command (`op.exe run` would try to run it on
-# Windows), so only `inject` is used: its output is parsed into variables that
-# are set in a subshell, which then execs the command. Why not the alternatives:
-# - `env NAME=value cmd` would put the value in argv, visible to `ps`;
-# - sourcing or eval would let the shell evaluate the value;
-# - a temp file would leave the secrets on disk.
-# Each line is NAME=value (a CR from Windows is dropped, blank lines and # lines
-# are skipped); anything else, including the second line of a multi-line value,
-# aborts with exit 2 and a message that names only the file and line number.
-_ope_run_exe() {
-	_ope_f1="$1"
-	_ope_f2="$2"
+# Print a single-line env file as a template with a random prefix on every
+# assignment. Run in command substitution to capture the template and status.
+_ope_frame_env() {
+	_ope_line_number=0
+	while IFS= read -r _ope_line || [ -n "$_ope_line" ]; do
+		_ope_line_number=$((_ope_line_number + 1))
+		_ope_line=${_ope_line#"${_ope_line%%[![:space:]]*}"}
+		case $_ope_line in
+			""|"#"*) continue ;;
+		esac
+
+		_ope_name=${_ope_line%%=*}
+		_ope_name=${_ope_name%"${_ope_name##*[![:space:]]}"}
+		_ope_value=${_ope_line#*=}
+		_ope_value=${_ope_value#"${_ope_value%%[![:space:]]*}"}
+		_ope_value=${_ope_value%"${_ope_value##*[![:space:]]}"}
+		if _ope_validate_env_assignment; then
+			printf '%s%s=%s\n' "$1" "$_ope_name" "$_ope_value"
+		else
+			printf 'ope: env file %s has an invalid line at line %s; set OPE_OP=op for this syntax\n' "$2" "$_ope_line_number" >&2
+			return 2
+		fi
+	done
+	# Keep the final value's newlines distinguishable from the end of stdout.
+	printf '%s.\n' "$1"
+}
+
+# Validate the name and remove the optional outer quotes from the value.
+_ope_validate_env_assignment() {
+	case $_ope_line in *=*) ;; *) return 2 ;; esac
+	case $_ope_name in
+		""|[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_]*|*[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*) return 2 ;;
+	esac
+	case $_ope_value in *\\*) return 2 ;; esac
+	case $_ope_value in
+		"'"*) ;;
+		*'$'[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_]*|*\$\{*) return 2 ;;
+	esac
+	case $_ope_value in
+		"'"*)
+			case ${_ope_value#?} in
+				*"'"*"'"*) return 2 ;;
+				*"'") _ope_value=${_ope_value#?}; _ope_value=${_ope_value%?} ;;
+				*) return 2 ;;
+			esac
+			;;
+		'"'*)
+			case ${_ope_value#?} in
+				*'"'*'"'*) return 2 ;;
+				*'"') _ope_value=${_ope_value#?}; _ope_value=${_ope_value%?} ;;
+				*) return 2 ;;
+			esac
+			;;
+		*'#'*) return 2 ;;
+		*) ;;
+	esac
+}
+
+# Run a Linux command with up to two env files through op.exe inject.
+# Builtins and pipes keep values out of external argv and temporary files.
+_ope_run_exe() (
+	set +ax
+	_ope_f1=$1
+	_ope_f2=$2
 	shift 2
 	echo 'ope: op.exe mode: secrets in the command output are not masked' >&2
 	if [ "$_ope_auto" = 1 ]; then
 		echo 'ope: op.exe was chosen automatically; set OPE_OP=op to use the Linux CLI' >&2
 	fi
-	(
-		_ope_cr=$(printf '\r')
-		_ope_nl='
+
+	_ope_marker=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+	if [ "${#_ope_marker}" -ne 32 ]; then
+		echo 'ope: could not generate a marker for op.exe inject' >&2
+		exit 2
+	fi
+	_ope_marker="__ope_${_ope_marker}_"
+	_ope_cr=$(printf '\r')
+	_ope_nl='
 '
-		_ope_n=0
-		for _ope_f in "$_ope_f1" "$_ope_f2"; do
-			[ -n "$_ope_f" ] || continue
-			_ope_n=$((_ope_n + 1))
-			# Comment lines are blanked before inject: inject resolves every
-			# reference in its input, comments included, while `op run --env-file`
-			# ignores them, so a comment that mentions op:// would fail here only.
-			# Blanking (not deleting) keeps the line numbers in the error below.
-			_ope_out=$(sed 's/^[[:space:]]*#.*$//' "$_ope_f" | op.exe inject) || exit $?
-			_ope_rest=$_ope_out
-			_ope_ln=0
-			while [ -n "$_ope_rest" ]; do
-				case $_ope_rest in
-					*"$_ope_nl"*)
-						_ope_line=${_ope_rest%%"$_ope_nl"*}
-						_ope_rest=${_ope_rest#*"$_ope_nl"}
-						;;
-					*)
-						_ope_line=$_ope_rest
-						_ope_rest=
-						;;
-				esac
-				_ope_ln=$((_ope_ln + 1))
-				_ope_line=${_ope_line%"$_ope_cr"}
-				case $_ope_line in
-					""|"#"*) continue ;;
-				esac
-				case $_ope_line in
-					*=*) _ope_name=${_ope_line%%=*} ;;
-					*) _ope_name= ;;
-				esac
-				case $_ope_name in
-					""|[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_]*|*[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*)
-						echo "ope: op.exe inject output of env file $_ope_n has an invalid line at line $_ope_ln" >&2
-						if [ "$_ope_auto" = 1 ]; then
-							echo 'ope: op.exe was chosen automatically; set OPE_OP=op if a value spans lines' >&2
-						fi
-						exit 2
-						;;
-				esac
-				# NAME=value is exported as one word without evaluation; the name was validated above.
-				# shellcheck disable=SC2163
-				export "$_ope_line"
-			done
+	_ope_input1=$(_ope_frame_env "$_ope_marker" 1 < "$_ope_f1") || exit $?
+	_ope_input2=
+	if [ -n "$_ope_f2" ]; then
+		_ope_input2=$(_ope_frame_env "$_ope_marker" 2 < "$_ope_f2") || exit $?
+	fi
+
+	_ope_argc=$#
+	set -- "$@" --
+	_ope_n=0
+	for _ope_input in "$_ope_input1" "$_ope_input2"; do
+		[ -n "$_ope_input" ] || continue
+		_ope_n=$((_ope_n + 1))
+		_ope_out=$(printf '%s\n' "$_ope_input" | op.exe inject 2>/dev/null) || {
+			_ope_status=$?
+			printf 'ope: op.exe inject failed for env file %s\n' "$_ope_n" >&2
+			exit "$_ope_status"
+		}
+
+		_ope_assignment=
+		while [ -n "$_ope_out" ]; do
+			case $_ope_out in
+				*"$_ope_nl"*)
+					_ope_line=${_ope_out%%"$_ope_nl"*}
+					_ope_out=${_ope_out#*"$_ope_nl"}
+					;;
+				*) _ope_line=$_ope_out; _ope_out= ;;
+			esac
+			_ope_line=${_ope_line%"$_ope_cr"}
+			case $_ope_line in
+				"$_ope_marker"*)
+					# Match the next input key before accepting a new value.
+					_ope_expected=${_ope_input%%"$_ope_nl"*}
+					case $_ope_line in
+						"$_ope_marker.")
+							[ "$_ope_input" = "$_ope_line" ] && [ -z "$_ope_out" ] || break
+							[ -z "$_ope_assignment" ] || set -- "$@" "$_ope_assignment"
+							_ope_input=
+							break
+							;;
+						"${_ope_expected%%=*}="*)
+							[ "$_ope_expected" != "$_ope_input" ] || break
+							_ope_input=${_ope_input#*"$_ope_nl"}
+							[ -z "$_ope_assignment" ] || set -- "$@" "$_ope_assignment"
+							_ope_assignment=${_ope_line#"$_ope_marker"}
+							;;
+						*) break ;;
+					esac
+					;;
+				*)
+					[ -n "$_ope_assignment" ] || break
+					_ope_assignment=$_ope_assignment$_ope_nl$_ope_line
+					;;
+			esac
 		done
-		exec "$@"
-	)
-}
+		if [ -n "$_ope_input" ]; then
+			printf 'ope: op.exe inject returned invalid framing for env file %s\n' "$_ope_n" >&2
+			exit 2
+		fi
+	done
+
+	# Move the command behind the assignments. Export only after parsing so
+	# an env key can never overwrite parser state, even if names collide.
+	set -- "$@" --
+	while [ "$_ope_argc" -gt 0 ]; do
+		set -- "$@" "$1"
+		shift
+		_ope_argc=$((_ope_argc - 1))
+	done
+	shift
+	while [ "$1" != -- ]; do
+		# shellcheck disable=SC2163
+		export "$1" 2>/dev/null || exit 2
+		shift
+	done
+	shift
+	exec "$@"
+)
 
 _ope_update_paths() {
 	path="$1"
