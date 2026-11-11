@@ -146,4 +146,4 @@ disable-model-invocation: true
 
 - koncise の上流: [ayghri/i-have-adhd](https://github.com/ayghri/i-have-adhd) の `skills/i-have-adhd`、commit `839872f9d1cd634fed642b4589ce7226199cc15f`（MIT）
 - tanteki の上流: [iwasa-kosui/tanteki](https://github.com/iwasa-kosui/tanteki) の `skills/tanteki`、commit `e9c4ae749fbe1b35cb740d9e7e0e00a00a0cb42b`。Copyright (c) 2026 Kosui Iwasa（MIT）
-- yomiyasu の上流: [nanaism/yomiyasu](https://github.com/nanaism/yomiyasu) の `skills/yomiyasu`、commit `41e5aec228f080fe24e5f795efee2ac3fda61839`。Copyright (c) 2026 nanaism（MIT）
+- yomiyasu の上流: [nanaism/yomiyasu](https://github.com/nanaism/yomiyasu) の `skills/yomiyasu`、commit `7b212ff2f037953b8c233ae315e5c08e7fc36da6`。Copyright (c) 2026 nanaism（MIT）
