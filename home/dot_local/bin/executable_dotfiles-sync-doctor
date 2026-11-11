@@ -290,6 +290,9 @@ report_sign_failure() {
   warn "commit signing failed: $SIGN_DETAIL"
   if [ "$SIGN_REASON" = program ]; then
     err "fix: check gpg.ssh.program ($SIGN_PROG)"
+  elif [ "${SIGN_PROG##*/}" = git-sign-route ] && [ -n "${SSH_CONNECTION:-}" ]; then
+    # git-sign-route sends signing to the agent forwarded from the SSH client when run inside an SSH session
+    err "fix: reconnect with agent forwarding (ssh -A) from a machine that holds the signing key"
   else
     err "fix: start and unlock 1Password (Settings > Developer > Use the SSH agent)"
   fi
