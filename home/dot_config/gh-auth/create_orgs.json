@@ -1,4 +1,4 @@
 {
-  "help": "List the GitHub orgs you use from this machine in lowercase; they get the org OAuth token and AI writes to them need approval; use [] for none; chezmoi apply never overwrites this file.",
+  "help": "List the GitHub orgs you use from this machine in lowercase; they get the org OAuth token and AI writes to them need approval; use [] for none; chezmoi apply never overwrites this file. Optionally set onePasswordAccount to a 1Password account URL, for example \"onePasswordAccount\": \"my.1password.com\".",
   "orgs": null
 }

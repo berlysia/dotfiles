@@ -138,6 +138,7 @@ export async function main(
   let op: OnePassword | undefined;
   let signInAttempted = false;
   let signedIn = false;
+  let signInReason = "1Password could not be opened";
 
   // The agent locks again when its unit's RuntimeMaxSec ends; say when.
   async function unlocked(): Promise<never> {
@@ -150,14 +151,22 @@ export async function main(
           if (!signInAttempted) {
             signInAttempted = true;
             const choice = resolveOpCommand(process.env, opExeRuns);
-            if (!choice.ok)
-              return { ok: false, reason: "1Password could not be opened" };
+            if (!choice.ok) {
+              signInReason = `1Password could not be opened: ${choice.reason}`;
+              return { ok: false, reason: signInReason };
+            }
             process.stderr.write(`${opNotice(choice.value)}\n`);
             op = new OnePassword(choice.value);
-            signedIn = op.ensureSignedIn().ok;
+            const result = op.ensureSignedIn();
+            signedIn = result.ok;
+            if (!result.ok)
+              signInReason = result.reason.startsWith(
+                "1Password could not be opened",
+              )
+                ? result.reason
+                : `1Password could not be opened: ${result.reason}`;
           }
-          if (!signedIn || !op)
-            return { ok: false, reason: "1Password could not be opened" };
+          if (!signedIn || !op) return { ok: false, reason: signInReason };
           return op.readPat(vault, item);
         },
       },
@@ -223,10 +232,14 @@ export async function main(
   op = new OnePassword(opChoice.value);
   const opHint = opSignInHint(op.command, platform);
   signInAttempted = true;
-  signedIn = op.ensureSignedIn().ok;
-  // op's own reasons are not shown: its stderr is outside our control and this
-  // process is about to hold the passphrase.
-  if (!signedIn) return typeByHand(`1Password could not be opened (${opHint})`);
+  const signIn = op.ensureSignedIn();
+  signedIn = signIn.ok;
+  if (!signIn.ok) {
+    signInReason = signIn.reason.startsWith("1Password could not be opened")
+      ? signIn.reason
+      : `1Password could not be opened: ${signIn.reason}`;
+    return typeByHand(`${signInReason} (${opHint})`);
+  }
   const secret = op.readPassphrase(vault, ghtknPassphraseItem);
   if (!secret.ok) {
     return typeByHand(
