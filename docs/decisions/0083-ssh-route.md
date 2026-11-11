@@ -1,6 +1,6 @@
 # ADR-0083: WSL の git の SSH 認証は Linux の ssh-agent に載せ、署名は人が承認するエージェントにだけ出す
 
-WSL の git の SSH 認証は、Windows の 1Password の承認待ちで止まらないように、Linux の ssh-agent に鍵を期限つきで載せる。SSH で入った端末では、接続元から転送されたエージェントが対象の鍵を持てば、そちらを先に使う。commit の署名は Linux の ssh-agent に載せず、Windows の 1Password か転送されたエージェントに出し、人が承認する形を保つ。署名の鍵まで載せると、期限の間は AI が承認なしで署名できるからである。ope 系の `op` の選択は決めたが未実装で、別の作業にした。
+WSL の git の SSH 認証は、Windows の 1Password の承認待ちで止まらないように、Linux の ssh-agent に鍵を期限つきで載せる。SSH で入った端末では、接続元から転送されたエージェントが対象の鍵を持てば、そちらを先に使う。commit の署名は Linux の ssh-agent に載せず、Windows の 1Password か転送されたエージェントに出し、人が承認する形を保つ。署名の鍵まで載せると、期限の間は AI が承認なしで署名できるからである。ope 系のシェル関数は、`OPE_OP` で `op` か `op.exe` を選べる。
 
 ## Status
 
@@ -107,9 +107,9 @@ WSL で、配置先のスクリプトが実行可能なときだけ、gitconfig 
 - `lock` と `status` は人の操作を要さない
 - `wait [--timeout <分>]` は、固定ソケットに何か鍵が載るまで待つ。既定は 60 分で、範囲は 1〜480 分。鍵の値は読まず、`op` も呼ばない。Claude のアプリから操作しているとき、人が Linux 側で鍵を載せたら AI が続きを進められるようにするためである。0 を返す条件は「何かの鍵が載っている」であり、一覧の鍵とは限らない
 
-### K8: ope 系は `OPE_OP` で `op` を選び、`op.exe` では `inject` だけを使う（未実装）
+### K8: ope 系は `OPE_OP` で `op` を選び、`op.exe` では `inject` だけを使う
 
-未設定と空文字は今と同じ `op`。`op` と `op.exe` 以外の値、`op.exe` が動かない場合はエラーにし、もう一方へ切り替えない。`op.exe` は Linux のコマンドを起動できないので、`op run` を使う関数は `op.exe inject` の出力を環境変数にして Linux 側で起動する。この方式では `op run` の出力のマスクが効かない。実機では、`op.exe inject` が標準入力の雛形を受けて値を返すこと、出力の末尾が LF であること、複数行の値（秘密鍵の欄）が複数行で返ることを確かめた。この決定は実装していない。残りは `docs/plans/ssh-route-followups.md` にある。
+未設定と空文字は今と同じ `op`。`op` と `op.exe` 以外の値、`op.exe` が動かない場合はエラーにし、もう一方へ切り替えない。`op.exe` は Linux のコマンドを起動できないので、`op run` を使う関数は `op.exe inject` の出力を環境変数にして Linux 側で起動する。この方式では `op run` の出力のマスクが効かない。実機では、`op.exe inject` が標準入力の雛形を受けて値を返すこと、出力の末尾が LF であること、複数行の値（秘密鍵の欄）が複数行で返ることを確かめた。`OPE_OP` を指定しないときの `op` の呼び方は変えていない。load の処理（env ファイルを今のシェルに読み込む）は、`op` でも `op.exe` でも `inject` の出力をシェルに読み込ませる。以前からの動きで、値はシェルに評価される。値を評価させない決まりは、コマンドを起動する処理だけに当てはまる。`OPE_OP=op.exe` での実機の確認は未確認で、`docs/plans/ssh-route-followups.md` にある。
 
 ### K9: sync-doctor は振り分けスクリプトの先を見る
 
@@ -133,7 +133,6 @@ WSL で、配置先のスクリプトが実行可能なときだけ、gitconfig 
 - AI を別のユーザーや VM に分けること。同じユーザーのプロセスが固定ソケットを使うことは、この設計では防がない。`docs/plans/ssh-route-followups.md` で扱う
 - git を通さない `ssh`、scp、rsync の切り替え。止まる場面は受け入れで見つからなかった。実害が出たら ssh の設定の `IdentityAgent` で扱う
 - agent-vm が呼ぶ `op` の選択。agent-vm は Linux の `op` で動いており、Windows 待ちでは止まらない。要望が出たら別に扱う
-- `ope` 系の `OPE_OP` の実装。K8 のとおり決めたが、`docs/plans/ssh-route-followups.md` で扱う
 
 ## 却下した代替案
 

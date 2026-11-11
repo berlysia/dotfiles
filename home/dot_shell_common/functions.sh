@@ -25,8 +25,106 @@ extract() {
 }
 
 # 1Password helper functions
+# Pick the 1Password CLI from OPE_OP (unset or empty means op) and verify it.
+# Sets _ope_bin; returns 2 without calling anything when OPE_OP is invalid or
+# op.exe cannot run. It never falls back to the other CLI: a typo or a broken
+# Windows interop must not silently route secrets through a different CLI.
+_ope_select_op() {
+	case "${OPE_OP:-}" in
+		""|op) _ope_bin=op ;;
+		op.exe)
+			_ope_bin=op.exe
+			if ! op.exe --version >/dev/null 2>&1; then
+				echo 'ope: OPE_OP=op.exe but op.exe cannot run here' >&2
+				return 2
+			fi
+			;;
+		*)
+			echo 'ope: OPE_OP must be "op" or "op.exe"' >&2
+			return 2
+			;;
+	esac
+}
+
+# op.exe is not asked whether it is signed in: `whoami` and `signin` would pop
+# up a Windows Hello approval of their own, and `inject` asks for it anyway.
 _ope_auth_check() {
+	[ "$_ope_bin" = op.exe ] && return 0
 	op whoami >/dev/null 2>&1 || eval $(op signin)
+}
+
+# Print the resolved content of an env file for the load path.
+# Why not the same parsing as _ope_run_exe: the load path sources this output,
+# which is how it has always worked for op, and op.exe keeps that on purpose
+# so both CLIs behave identically. Only the CR that Windows adds is removed.
+_ope_inject_for_load() {
+	if [ "$_ope_bin" = op.exe ]; then
+		op.exe inject < "$1" | sed "s/$(printf '\r')\$//"
+	else
+		op inject < "$1"
+	fi
+}
+
+# Run a command with the secrets of up to two env files, through op.exe.
+# Usage: _ope_run_exe <env_file1> <env_file2-or-empty> command [args...]
+# op.exe cannot start a Linux command (`op.exe run` would try to run it on
+# Windows), so only `inject` is used: its output is parsed into variables that
+# are set in a subshell, which then execs the command. Why not the alternatives:
+# - `env NAME=value cmd` would put the value in argv, visible to `ps`;
+# - sourcing or eval would let the shell evaluate the value;
+# - a temp file would leave the secrets on disk.
+# Each line is NAME=value (a CR from Windows is dropped, blank lines and # lines
+# are skipped); anything else, including the second line of a multi-line value,
+# aborts with exit 2 and a message that names only the file and line number.
+_ope_run_exe() {
+	_ope_f1="$1"
+	_ope_f2="$2"
+	shift 2
+	echo 'ope: op.exe mode: secrets in the command output are not masked' >&2
+	(
+		_ope_cr=$(printf '\r')
+		_ope_nl='
+'
+		_ope_n=0
+		for _ope_f in "$_ope_f1" "$_ope_f2"; do
+			[ -n "$_ope_f" ] || continue
+			_ope_n=$((_ope_n + 1))
+			_ope_out=$(op.exe inject < "$_ope_f") || exit $?
+			_ope_rest=$_ope_out
+			_ope_ln=0
+			while [ -n "$_ope_rest" ]; do
+				case $_ope_rest in
+					*"$_ope_nl"*)
+						_ope_line=${_ope_rest%%"$_ope_nl"*}
+						_ope_rest=${_ope_rest#*"$_ope_nl"}
+						;;
+					*)
+						_ope_line=$_ope_rest
+						_ope_rest=
+						;;
+				esac
+				_ope_ln=$((_ope_ln + 1))
+				_ope_line=${_ope_line%"$_ope_cr"}
+				case $_ope_line in
+					""|"#"*) continue ;;
+				esac
+				case $_ope_line in
+					*=*) _ope_name=${_ope_line%%=*} ;;
+					*) _ope_name= ;;
+				esac
+				case $_ope_name in
+					""|[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_]*|*[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*)
+						echo "ope: op.exe inject output of env file $_ope_n has an invalid line at line $_ope_ln" >&2
+						exit 2
+						;;
+				esac
+				# NAME=value is exported as one word without evaluation; the name was validated above.
+				# shellcheck disable=SC2163
+				export "$_ope_line"
+			done
+		done
+		exec "$@"
+	)
 }
 
 _ope_update_paths() {
@@ -101,6 +199,7 @@ ope() {
 		return 1
 	fi
 
+	_ope_select_op || return $?
 	_ope_auth_check
 
 	# Determine scope
@@ -137,7 +236,7 @@ ope() {
 			# shellcheck disable=SC1090
 			# shellcheck source=/dev/null
 			. /dev/stdin <<EOF
-$(op inject < "$env_file")
+$(_ope_inject_for_load "$env_file")
 EOF
 		done
 		_ope_update_paths "$update_path"
@@ -163,7 +262,13 @@ EOF
 			# This preserves PATH and tool initialization (mise/asdf) naturally
 			current_shell="${SHELL:-/bin/sh}"
 			# script command syntax differs between Linux and macOS
-			if [ "$(uname)" = "Darwin" ]; then
+			if [ "$_ope_bin" = op.exe ]; then
+				if [ "$(uname)" = "Darwin" ]; then
+					_ope_run_exe "$env_file1" "$env_file2" script -q /dev/null "$current_shell" -i -c "$*"
+				else
+					_ope_run_exe "$env_file1" "$env_file2" script -q /dev/null -c "$current_shell -i -c \"$*\""
+				fi
+			elif [ "$(uname)" = "Darwin" ]; then
 				# macOS: script [-q] file command
 				if [ -n "$env_file2" ]; then
 					op run --env-file="$env_file1" --env-file="$env_file2" -- script -q /dev/null "$current_shell" -i -c "$*"
@@ -178,6 +283,8 @@ EOF
 					op run --env-file="$env_file1" -- script -q /dev/null -c "$current_shell -i -c \"$*\""
 				fi
 			fi
+		elif [ "$_ope_bin" = op.exe ]; then
+			_ope_run_exe "$env_file1" "$env_file2" "$@"
 		else
 			if [ -n "$env_file2" ]; then
 				op run --env-file="$env_file1" --env-file="$env_file2" -- "$@"
