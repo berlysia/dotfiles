@@ -217,7 +217,7 @@ lock_org() {
         echo "ghk lock org: already closed"
         return 0
     fi
-    agent_service restart org perl "$flock_helper" -w 5 -E "$BUSY" "$lock_dir/org.lock"
+    agent_service restart org perl "$flock_helper" -w "${GH_AUTH_LOCK_WAIT_SECONDS:-5}" -E "$BUSY" "$lock_dir/org.lock"
     local rc=$?
     [ "$rc" -eq "$BUSY" ] && { echo "ghk lock org: an unlock is in progress" >&2; return 9; }
     return "$rc"

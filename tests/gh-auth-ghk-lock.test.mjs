@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { describe, test } from "node:test";
 import {
   realPerl,
@@ -101,10 +102,16 @@ describe(
           // The whole group: flock waits on a child that would outlive a plain kill.
           ctx.onCleanup(() => process.kill(-holder.pid, "SIGKILL"));
           await new Promise((resolve) => holder.stdout.once("data", resolve));
-          const r = await runGhk(ctx, ["lock", target]);
+          const r = await runGhk(ctx, ["lock", target], {
+            extraEnv: { GH_AUTH_LOCK_WAIT_SECONDS: "0.01" },
+          });
           assert.equal(r.status, 9, r.out);
           assert.match(r.out, /an unlock is in progress/);
           assert.ok(!ctx.log().includes(forbidden), ctx.log().join("\n"));
+          assert.match(
+            fs.readFileSync(path.join(ctx.state, "flock-log"), "utf8"),
+            /-w 0\.01 -E 209/,
+          );
         },
       );
     }

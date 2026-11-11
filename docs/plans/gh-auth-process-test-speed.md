@@ -1,27 +1,24 @@
 # macOS の unit でも gh-auth の process テストを走らせる
 
-gh-auth の process を起動するテスト 9 本は、macOS でも失敗が 0 件だった。それでも `scripts/os-only-tests.mjs` で Linux 専用にしている。macOS の unit に入れると全体が 88 秒になり、unit の上限 60 秒を超えるからである（2026-11-10 の計測。外すと 58 秒）。
+gh-auth の process を起動するテスト 10 本は、macOS でも失敗が 0 件だった。それでも `scripts/os-only-tests.mjs` で Linux 専用にしている。macOS の unit に戻すと、全体が上限 60 秒を超えるからである。
 
 ## 対象
 
 - `tests/gh-auth-ghk.test.mjs`、`tests/gh-auth-ghk-{lock,mine-lock,status,token}.test.mjs`
 - `tests/gh-auth-ghtkn-{onepassword,pat,unlock}.test.mjs`
-- `tests/gh-auth-unlock-org.test.ts`
+- `tests/gh-auth-unlock-org.test.ts`、`tests/gh-auth-unlock-org-process.test.ts`
 
-## 計測（macOS、1 回目、ファイル分割の後）
+## 計測（macOS、ほかの重い処理なし）
 
-- 「ghk unlock mine with a 1Password item」: 43 秒
-- 「PAT loading on every successful mine exit」: 33 秒
-- 「ghk unlock org」: 27 秒
-- 「ghk lock」: 21 秒
-- 遅いテストの例: 「when the refresh fails」7.6 秒、「ghk lock org while an unlock holds org.lock exits 9」7.1 秒。lock の待ち（`GH_AUTH_LOCK_WAIT_SECONDS`）と process の起動が多い
+- 2026-11-10: 10 本を unit に入れると全体が 88 秒。
+- 2026-11-11: 待ちの注入と偽物の使い回しで、各ファイルを単独で流す時間は 1.5 秒以下になった（変更前は 4〜24 秒）。
+- 2026-11-11: それでも unit に戻すと、全体は 61〜64 秒になった。外すと 42〜51 秒。
 
 ## やること
 
-- 実時間の待ちを、注入する短い timeout か偽の時計に置き換える。
-- 起動しなくても確かめられる分岐は、関数を直接呼ぶテストに移す。各 entrypoint の起動テストは 1 本ずつ残す。
-- 1 本 1 秒（process を起動するテスト）の上限に収まったファイルから、`OS_ONLY` の項目を外す。
+- 全体の時間は、同時に走るテストの総量で延びている（どのファイルも単独では速い）。テストの数か起動の回数を減らす。
+- macOS で同時に走らせるファイルの数を増やす案は、tailnet-ssh の鍵の登録のテストが lock を取り合って止まったので採らない（2026-11-11）。
 
 ## 終わりの条件
 
-`OS_ONLY` に gh-auth の項目が無く、macOS の `bun run test` が 3 回の中央値で 60 秒以下。
+`OS_ONLY` に gh-auth の項目が無く、macOS の `bun run test` が 3 回の中央値で 60 秒以下、最大も 60 秒以下。

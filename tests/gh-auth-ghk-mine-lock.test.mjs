@@ -166,34 +166,28 @@ describe(
   },
 );
 
-test(
-  "two mine locks serialize; the one-second waiter exits 9",
-  opts,
-  async (t) => {
-    const ctx = setup(t);
-    ctx.set("info", LOCKED_INFO);
-    const first = start(ctx, ["lock", "mine"], {
-      tty: false,
-      extraEnv: { FAKE_LOCK_SLEEP: "2" },
-    });
-    const deadline = Date.now() + 5000;
-    while (!ctx.log().includes("ghtkn agent lock") && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.ok(
-      ctx.log().includes("ghtkn agent lock"),
-      "first lock did not start",
-    );
-    const second = await runGhk(ctx, ["lock", "mine"], {
-      tty: false,
-      extraEnv: { GH_AUTH_LOCK_WAIT_SECONDS: "1" },
-    });
-    const firstResult = await first.done;
-    assert.equal(firstResult.status, 0, firstResult.out);
-    assert.equal(second.status, 9, second.out);
-    assert.match(second.out, /an unlock is in progress/);
-    assert.equal(
-      ctx.log().filter((line) => line === "ghtkn agent lock").length,
-      1,
-    );
-  },
-);
+test("two mine locks serialize; a short waiter exits 9", opts, async (t) => {
+  const ctx = setup(t);
+  ctx.set("info", LOCKED_INFO);
+  const first = start(ctx, ["lock", "mine"], {
+    tty: false,
+    extraEnv: { FAKE_LOCK_HOLD: "1" },
+  });
+  const deadline = Date.now() + 5000;
+  while (!ctx.log().includes("ghtkn agent lock") && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(ctx.log().includes("ghtkn agent lock"), "first lock did not start");
+  const second = await runGhk(ctx, ["lock", "mine"], {
+    tty: false,
+    extraEnv: { GH_AUTH_LOCK_WAIT_SECONDS: "0.01" },
+  });
+  ctx.set("lock-release");
+  const firstResult = await first.done;
+  assert.equal(firstResult.status, 0, firstResult.out);
+  assert.equal(second.status, 9, second.out);
+  assert.match(second.out, /an unlock is in progress/);
+  assert.equal(
+    ctx.log().filter((line) => line === "ghtkn agent lock").length,
+    1,
+  );
+});

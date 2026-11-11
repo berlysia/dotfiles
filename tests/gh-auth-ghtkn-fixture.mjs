@@ -1,3 +1,6 @@
+import { callMain, launchdJob, runFakeBun } from "./gh-auth-direct.mjs";
+import { main as unlockMain } from "../home/dot_local/share/gh-auth/ghtkn-unlock.ts";
+import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 // Launches `ghk unlock mine` (~/.local/bin/ghk) as a process against fake ghtkn and
 // systemctl commands. `script` gives the child a terminal; `setsid` takes it
 // away.
@@ -82,7 +85,10 @@ case "$1 $2" in
         esac ;;
     esac
     [ -n "\${FAKE_UNLOCK_EXIT:-}" ] && exit "$FAKE_UNLOCK_EXIT"
-    sleep "\${FAKE_UNLOCK_SLEEP:-0}"
+    if [ "\${FAKE_UNLOCK_HOLD:-0}" = 1 ]; then
+      while [ ! -f "$s/unlock-release" ]; do sleep 0.002; done
+    fi
+    [ "\${FAKE_UNLOCK_SLEEP:-0}" = 0 ] || sleep "\${FAKE_UNLOCK_SLEEP}"
     echo unlocked > "$s/agent"
     if [ -n "\${FAKE_UNLOCK_COMPLETED_AT:-}" ]; then
       echo "$FAKE_UNLOCK_COMPLETED_AT" > "$s/unlock-completed-at"
@@ -200,11 +206,8 @@ function setup({
     JSON.stringify(config),
   );
   for (const dir of [bin, state, run]) fs.mkdirSync(dir, { mode: 0o700 });
-  fs.writeFileSync(path.join(bin, "ghtkn"), FAKE_GHTKN, { mode: 0o755 });
-  if (process.platform === "darwin")
-    fs.writeFileSync(
-      path.join(bin, "ps"),
-      `#!/usr/bin/perl
+
+  const psScript = `#!/usr/bin/perl
 use strict; use warnings;
 my $pid = 0;
 if (open(my $p, '<', "$ENV{FAKE_STATE}/unlock.pid")) { $pid=<$p>; chomp $pid; }
@@ -214,12 +217,13 @@ while (<$ps>) {
   print;
 }
 close $ps; exit($? >> 8);
-`,
-      { mode: 0o755 },
-    );
-  fs.writeFileSync(
-    path.join(bin, "bun"),
-    `#!/bin/bash
+`;
+  const tools = [
+    ["ghtkn", FAKE_GHTKN],
+    ["systemctl", FAKE_SYSTEMCTL],
+    [
+      "bun",
+      `#!/bin/bash
 while [ "\${1#--}" != "$1" ]; do shift; done
 if [ "$1" != run ]; then exec "${path.join(bunDir, "bun")}" "$@"; fi
 shift
@@ -230,11 +234,25 @@ if [ "\${file##*/}" = ghtkn-unlock.ts ]; then
 fi
 exec "${path.join(bunDir, "bun")}" run "$file" "$@"
 `,
-    { mode: 0o755 },
-  );
-  fs.writeFileSync(path.join(bin, "systemctl"), FAKE_SYSTEMCTL, {
-    mode: 0o755,
-  });
+    ],
+    [
+      "perl",
+      `#!/bin/bash
+if [[ "$1" == */flock.pl ]]; then echo entered >> "$FAKE_STATE/flock-enter"; fi
+exec /usr/bin/perl "$@"
+`,
+    ],
+  ];
+  if (process.platform === "darwin") {
+    const quoted = `'${psScript.replace(/^#!.*\n/, "").replaceAll("'", "'\\''")}'`;
+    tools.push([
+      "ps",
+      `#!/bin/bash\nexec /usr/bin/perl -e ${quoted} -- "$@"\n`,
+    ]);
+  }
+  const dispatch = `#!/bin/bash\ncase "\${0##*/}" in\n${tools.map(([name, text]) => `${name})\n${text.replace(/^#!.*\n/, "")}\n;;`).join("\n")}\n*) exit 64 ;;\nesac\n`;
+  for (const [name] of tools)
+    fs.writeFileSync(path.join(bin, name), dispatch, { mode: 0o755 });
   fs.writeFileSync(
     path.join(state, "active-enter"),
     String(activeEnterTimestamp),
@@ -244,12 +262,13 @@ exec "${path.join(bunDir, "bun")}" run "$file" "$@"
   fs.writeFileSync(path.join(state, "cap"), `${cap}\n`);
   fs.writeFileSync(path.join(state, "reload"), `${reload}\n`);
   fs.writeFileSync(path.join(state, "log"), "");
-  spawnSync("mkfifo", [path.join(state, "hold")]);
   // No AI variables: the same as a human's `env -i` with the basics set back.
   const env = {
     PATH: `${bin}:${bunDir}:/usr/bin:/bin`,
     HOME: home,
     XDG_CONFIG_HOME: path.join(root, "config"),
+    XDG_DATA_HOME: path.join(root, "data"),
+    XDG_STATE_HOME: path.join(root, "xdg-state"),
     XDG_RUNTIME_DIR: run,
     FAKE_STATE: state,
   };
@@ -258,7 +277,17 @@ exec "${path.join(bunDir, "bun")}" run "$file" "$@"
       .readFileSync(path.join(state, "log"), "utf8")
       .split("\n")
       .filter(Boolean);
-  return { root, state, env, log };
+  let prepared = false;
+  const prepareProcess = () => {
+    if (prepared) return;
+    for (const name of [...tools.map(([name]) => name), "op", "op.exe"]) {
+      const file = path.join(bin, name);
+      if (fs.existsSync(file))
+        writeFakeBin(file, fs.readFileSync(file, "utf8"));
+    }
+    prepared = true;
+  };
+  return { root, state, env, log, prepareProcess, hasProcess: false };
 }
 
 // Runs the wrapper with a terminal (script) or without one (setsid).
@@ -280,16 +309,11 @@ function argv(withTty) {
       ];
 }
 
-function run(ctx, { withTty = true, extraEnv = {} } = {}) {
-  const [cmd, args] = argv(withTty);
-  const r = spawnSync(cmd, args, {
-    env: { ...ctx.env, ...extraEnv },
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 10_000,
-  });
-  return { status: r.status, out: `${r.stdout}${r.stderr}` };
-}
+const run = (ctx, options) => directRun(ctx, options);
+const runAsync = (ctx, options = {}) =>
+  options.command || options.process
+    ? runAsyncProcess(ctx, options)
+    : directRun(ctx, options);
 
 const opts = { skip: !hasTools && "needs script and perl" };
 
@@ -419,12 +443,18 @@ async function flow(init, body) {
       for (const socket of patSockets) socket.destroy();
       await new Promise((resolve) => patServer.close(resolve));
     }
-    spawnSync("pkill", ["-9", "-f", ctx.root]);
+    if (ctx.hasProcess) spawnSync("pkill", ["-9", "-f", ctx.root]);
     fs.rmSync(ctx.root, { recursive: true, force: true });
   }
 }
 
-function runAsync(ctx, { args = [], extraEnv = {}, command } = {}) {
+function runAsyncProcess(ctx, { args = [], extraEnv = {}, command } = {}) {
+  ctx.prepareProcess();
+  ctx.hasProcess = true;
+  if (["accept-hang", "hang"].includes(extraEnv.FAKE_UNLOCK_MODE)) {
+    const fifo = spawnSync("mkfifo", [path.join(ctx.state, "hold")]);
+    assert.equal(fifo.status, 0, "the hold FIFO must be created");
+  }
   const [cmd, cmdArgs] =
     command ?? terminal(`exec bash ${wrapper} unlock mine ${args.join(" ")}`);
   return new Promise((resolve) => {
@@ -478,3 +508,131 @@ export {
   assertNoPassphrase,
   READ_FROM_OP,
 };
+
+// The same fake op program runs in memory for branch tests; its argument,
+// session, JSON and stderr behavior stays shared with process tests.
+function directRun(ctx, options = {}) {
+  const env = { ...ctx.env, ...options.extraEnv };
+  const stateFile = (name) => path.join(ctx.state, name);
+  const read = (name) => fs.readFileSync(stateFile(name), "utf8").trim();
+  const log = (text) => fs.appendFileSync(stateFile("log"), `${text}\n`);
+  const runCommand = (file, args, spawnOptions) => {
+    if (file === "sh" && args[0] === "-c") {
+      if (args[1] === "ulimit -Sc && ulimit -Hc")
+        return { status: 0, stdout: "0\n0\n" };
+      if (args[1].startsWith("command -v ")) {
+        const name = args[1].slice("command -v ".length);
+        const found = env.PATH.split(path.delimiter)
+          .map((dir) => path.join(dir, name))
+          .find((candidate) => {
+            try {
+              fs.accessSync(candidate, fs.constants.X_OK);
+              return true;
+            } catch (error) {
+              if (error.code !== "ENOENT" && error.code !== "EACCES") {
+                console.error(`command lookup failed (${error.code})`);
+                throw error;
+              }
+              return false;
+            }
+          });
+        return { status: found ? 0 : 1, stdout: found ? `${found}\n` : "" };
+      }
+    }
+    if (file === "op" || file === "op.exe") {
+      if (!fs.existsSync(path.join(ctx.root, "bin", file)))
+        return { status: 1 };
+      return runFakeBun(FAKE_OP, args, spawnOptions.env ?? env, spawnOptions);
+    }
+
+    if (file === "ghtkn") {
+      if (args[0] === "info") {
+        if (fs.existsSync(stateFile("info-broken"))) return { status: 1 };
+        const state = read("agent");
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            agent: {
+              running: state !== "stopped",
+              locked: state !== "unlocked",
+            },
+          }),
+        };
+      }
+      assert.deepEqual(args, ["agent", "unlock", "--enable-refresh"]);
+      log("unlock --enable-refresh");
+      const status = Number(env.FAKE_UNLOCK_EXIT ?? 0);
+      if (!status) fs.writeFileSync(stateFile("agent"), "unlocked\n");
+      return { status };
+    }
+    if (file === "launchctl") {
+      const failure = ctx.launchdFailure ?? "none";
+      if (args[0] === "kickstart") {
+        log(`kickstart ${args[2]}`);
+        return { status: failure === "restart" ? 1 : 0 };
+      }
+      assert.equal(args[0], "print");
+      return {
+        status: failure === "print" ? 1 : 0,
+        stdout: launchdJob(env.HOME, "ghtkn", failure),
+      };
+    }
+    if (file === "systemctl") {
+      if (args[1] === "restart") {
+        log(`restart ${args[2]}`);
+        if (env.FAKE_RESTART_EXIT)
+          return { status: Number(env.FAKE_RESTART_EXIT) };
+        if (args[2] === "gh-pat-agent.service")
+          fs.writeFileSync(stateFile("pat-token"), "{}");
+        else fs.writeFileSync(stateFile("agent"), "locked\n");
+        if (fs.existsSync(stateFile("cap-after-restart")))
+          fs.copyFileSync(stateFile("cap-after-restart"), stateFile("cap"));
+        return { status: 0 };
+      }
+      assert.equal(args[1], "show");
+      if (args.includes("--timestamp=unix")) {
+        if (fs.existsSync(stateFile("stop-time-fail"))) return { status: 1 };
+        const entered = fs.existsSync(stateFile("unlock-completed-at"))
+          ? Number(read("unlock-completed-at")) - 30
+          : read("active-enter");
+        return {
+          status: 0,
+          stdout: `ActiveEnterTimestamp=@${entered}\nRuntimeMaxUSec=${read("cap")}\n`,
+        };
+      }
+      return {
+        status: 0,
+        stdout: `RuntimeMaxUSec=${read("cap")}\nNeedDaemonReload=${read("reload")}\n`,
+      };
+    }
+    throw new Error(`unexpected command: ${file} ${args.join(" ")}`);
+  };
+  const pty = async ({ ghtknPath, passphrase }) => {
+    assert.equal(ghtknPath, path.join(ctx.root, "bin/ghtkn"));
+    assert.equal(
+      passphrase,
+      fs.readFileSync(stateFile("op-item-value"), "utf8").replace(/\r?\n$/, ""),
+    );
+    log("unlock --enable-refresh");
+    if (env.FAKE_UNLOCK_MODE === "early-once") return { kind: "cannot-start" };
+    fs.writeFileSync(stateFile("received"), `${passphrase}\n`);
+    if (env.FAKE_UNLOCK_MODE === "reject") return { kind: "rejected", code: 1 };
+    fs.writeFileSync(stateFile("agent"), "unlocked\n");
+    if (env.FAKE_UNLOCK_COMPLETED_AT)
+      fs.writeFileSync(
+        stateFile("unlock-completed-at"),
+        env.FAKE_UNLOCK_COMPLETED_AT,
+      );
+    return { kind: "unlocked" };
+  };
+  return callMain(
+    (injected) => unlockMain(options.platform ?? "linux", injected),
+    {
+      env,
+      args: options.args,
+      tty: options.withTty !== false,
+      run: runCommand,
+      pty,
+    },
+  );
+}
