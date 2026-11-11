@@ -10,6 +10,7 @@ import {
   getToken,
   loadToken,
   opCalls,
+  FAKE_ACCOUNTS,
   itemCalls,
   events,
   storedOAuth,
@@ -55,6 +56,7 @@ for (const failure of [
           `#!/bin/sh
 case "$1" in
   --version|whoami) exit 0 ;;
+  account) printf '%s' '${FAKE_ACCOUNTS}' ;;
   item) [ "$2" = get ] && cat "$FAKE_STATE/items/$3.json" ;;
   *) exit 64 ;;
 esac

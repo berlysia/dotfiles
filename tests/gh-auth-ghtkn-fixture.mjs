@@ -96,8 +96,10 @@ case "$1 $2" in
   *) exit 64 ;;
 esac
 `;
-// A fake op (and op.exe): whoami succeeds; "item get" prints the item built from
+// A fake op (and op.exe): "account list" prints two accounts, of which the tool
+// picks my.1password.com; whoami succeeds; "item get" prints the item built from
 // $state/op-item-value; FAKE_OP_FAIL makes "item get" fail with FAKE_OP_STDERR.
+const ACCOUNT = ["--account", "my.1password.com"];
 const FAKE_OP = `#!/usr/bin/env bun
 const fs = require("node:fs");
 const path = require("node:path");
@@ -105,6 +107,10 @@ const state = process.env.FAKE_STATE;
 const args = process.argv.slice(2);
 if (args[0] === "--version") process.exit(0);
 fs.appendFileSync(path.join(state, "op-args.log"), JSON.stringify(args) + "\\n");
+if (args[0] === "account" && args[1] === "list") {
+  process.stdout.write('[{"url":"tskaigi.1password.com"},{"url":"my.1password.com"}]');
+  process.exit(0);
+}
 if (args[0] === "whoami") process.exit(process.env.FAKE_OP_REQUIRE_SIGNIN && !process.env.OP_SESSION_FAKE ? 1 : 0);
 if (args[0] === "signin") {
   if (process.env.FAKE_OP_SIGNIN_FAIL) process.exit(1);
@@ -502,6 +508,7 @@ export {
   run,
   opts,
   PASSPHRASE,
+  ACCOUNT,
   slow,
   flow,
   runAsync,

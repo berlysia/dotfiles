@@ -83,7 +83,7 @@ describe(
           );
           assert.match(
             result.out,
-            /ghk unlock mine: the pat agent was not loaded \(1Password could not be opened\);/,
+            /ghk unlock mine: the pat agent was not loaded \(1Password could not be opened: op signin failed\);/,
           );
           assert.equal(
             ctx.patRequests.some((request) => request.op === "load"),
