@@ -4,6 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { checkerVersion } from "../../../../dot_local/share/japanese-check/receipts.ts";
 import {
   compileEntries,
   findHits,
@@ -582,5 +583,140 @@ describe("findHits", () => {
     strictEqual(findHits("核核核", kaku).total, 0);
     strictEqual(findHits("設計の核を決める", kaku).total, 1);
     strictEqual(findHits("核心に触れる", kaku).total, 0);
+  });
+});
+
+describe("sentence conditions", () => {
+  it("validates the fields and keeps other entries", () => {
+    const lemma = base({
+      kind: "slop",
+      action: "review",
+      match: "lemma",
+      lemmas: ["語"],
+      pos: "noun",
+    });
+    const invalid: [Raw, string][] = [
+      [base({ ...lemma, sentenceRequires: ["検査"] }), "sentenceRequires"],
+      [base({ ...lemma, sentenceExcludes: ["検査"] }), "sentenceExcludes"],
+      [base({ ...lemma, sentenceEnd: true }), "sentenceEnd"],
+      [base({ sentenceRequires: [] }), "sentenceRequires"],
+      [base({ sentenceRequires: Array(11).fill("検査") }), "sentenceRequires"],
+      [base({ sentenceRequires: "検査" }), "sentenceRequires"],
+      [base({ sentenceExcludes: ["(?<=a)b"] }), "sentenceExcludes"],
+      [base({ sentenceExcludes: ["a$"] }), "sentenceExcludes"],
+      [base({ sentenceRequires: ["("] }), "sentenceRequires"],
+      [base({ sentenceRequires: [""] }), "sentenceRequires"],
+      [base({ sentenceEnd: false }), "sentenceEnd"],
+      [base({ sentenceEnd: "true" }), "sentenceEnd"],
+    ];
+    for (const [entry, field] of invalid) {
+      const result = loadAll([entry, base()]);
+      strictEqual(result.compiled.length, 1, field);
+      strictEqual(result.compiled[0]?.index, 2);
+      ok(
+        result.notices.some((n) => n.includes("項目 1") && n.includes(field)),
+        field,
+      );
+    }
+    ok(passes(base({ sentenceRequires: Array(10).fill("検査") })));
+    ok(passes(base({ sentenceRequires: ["検査"], action: "fix" })));
+    ok(passes(base({ sentenceStart: true })));
+  });
+
+  it("counts sentence regexes toward the list limit", () => {
+    const entries = Array.from({ length: 500 }, () =>
+      base({ sentenceRequires: ["検査", "確認", "参照"] }),
+    );
+    ok(validateWordList({ schema: 2, entries }).ok);
+    entries[0] = base({
+      sentenceRequires: ["検査", "確認", "参照"],
+      sentenceExcludes: ["出版"],
+    });
+    strictEqual(validateWordList({ schema: 2, entries }).ok, false);
+  });
+
+  it("preserves old checker hashes and hashes sentence fields", () => {
+    const hash = (entry: Raw) =>
+      checkerVersion({
+        dir: "/fixture",
+        runtimeDir: "/fixture-runtime",
+        deps: [],
+        read: (path) => ({
+          ok: true,
+          bytes: Buffer.from(
+            path.endsWith("/data/words.json") ? list([entry]) : "fixture",
+          ),
+        }),
+      }).hash;
+    strictEqual(
+      hash(base()),
+      "e6a4413dc3d617e1f29f8ae5fd08994399d86937ce5d9dec365bd71612308cf4",
+    );
+    ok(
+      hash(base({ sentenceRequires: ["検査"] })) !==
+        hash(base({ sentenceRequires: ["確認"] })),
+    );
+  });
+
+  it("matches each hit within its own line and sentence", () => {
+    const compiled = loadAll([
+      base({ pattern: "印", sentenceRequires: ["検査"] }),
+    ]).compiled;
+    for (const [text, count] of [
+      ["検査の印を付ける。", 1],
+      ["地図に印を付ける。", 0],
+      ["検査を終えた。地図に印を付ける。", 0],
+      ["地図に印を付ける。検査の印を消す。", 1],
+      ["| 検査 | 印を付ける |", 0],
+      ["検査の印と印を比べる。", 2],
+      ["検査をした\n印を付ける。", 0],
+    ] as const)
+      strictEqual(findHits(text, compiled).total, count, text);
+    strictEqual(
+      findHits("地図に印を付ける。検査の印を消す。", compiled).hits[0]?.start,
+      12,
+    );
+    strictEqual(findHits("検査の印を付ける。", compiled).total, 1);
+    strictEqual(findHits("検査の印を付ける。", compiled).total, 1);
+    ok(
+      findHits("検査の印を付ける。", compiled, -1).truncated.includes(
+        "time-budget",
+      ),
+    );
+  });
+
+  it("applies exclusions, endings and allows", () => {
+    const excluded = loadAll([
+      base({
+        pattern: "印",
+        sentenceRequires: ["検査"],
+        sentenceExcludes: ["出版"],
+      }),
+    ]).compiled;
+    strictEqual(findHits("検査の印を出版する。", excluded).total, 0);
+    strictEqual(findHits("出版した。検査の印を付ける。", excluded).total, 1);
+    const end = loadAll([
+      base({ pattern: "なんよ", sentenceEnd: true }),
+    ]).compiled;
+    for (const [text, count] of [
+      ["設定の問題なんよ。", 1],
+      ["設定の問題なんよ", 1],
+      ["（設定の問題なんよ。）", 1],
+      ["設定の問題なんよと言った。", 0],
+      ["問題なんよ。次へ進む。", 1],
+    ] as const)
+      strictEqual(findHits(text, end).total, count, text);
+    const allow = loadAll([
+      base({ pattern: "印", allow: ["検査の印"], sentenceRequires: ["検査"] }),
+    ]).compiled;
+    strictEqual(findHits("検査の印を付ける。", allow).total, 0);
+    const fixed = loadAll([
+      base({ pattern: "印", sentenceRequires: ["検査"] }),
+    ]).compiled;
+    const plain = loadAll([base({ pattern: "印" })]).compiled;
+    strictEqual(
+      findHits("検査の印を付ける。", fixed).hits[0]?.fix,
+      findHits("検査の印を付ける。", plain).hits[0]?.fix,
+    );
   });
 });

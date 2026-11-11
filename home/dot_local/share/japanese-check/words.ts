@@ -70,6 +70,9 @@ export const WORD_FIELDS = [
   "reason",
   "examples",
   "nonExamples",
+  "sentenceRequires",
+  "sentenceExcludes",
+  "sentenceEnd",
 ] as const;
 export const HASHED_WORD_FIELDS = [
   "word",
@@ -83,6 +86,9 @@ export const HASHED_WORD_FIELDS = [
   "nominal",
   "fix",
   "chapter",
+  "sentenceRequires",
+  "sentenceExcludes",
+  "sentenceEnd",
 ] as const;
 export const UNHASHED_WORD_FIELDS = [
   "origin",
@@ -109,6 +115,9 @@ export interface WordEntry {
   chapter?: string;
   pattern?: string;
   allow?: string[];
+  sentenceRequires?: string[];
+  sentenceExcludes?: string[];
+  sentenceEnd?: true;
   lemmas?: string[];
   lemmaClass?: LemmaClass;
   /** `true` only: the entry's lemmas are also matched by their 連用形 as a noun */
@@ -130,6 +139,9 @@ export interface CompiledEntry {
   english?: string;
   pattern: RegExp;
   allow: RegExp[];
+  sentenceRequires?: RegExp[];
+  sentenceExcludes?: RegExp[];
+  sentenceEnd?: true;
 }
 
 export interface Hit {
@@ -275,6 +287,27 @@ function checkEntry(raw: unknown, index: number): WordEntry | string {
   if (raw.english !== undefined) entry.english = raw.english as string;
   if (raw.chapter !== undefined) entry.chapter = raw.chapter as string;
 
+  for (const field of [
+    "sentenceRequires",
+    "sentenceExcludes",
+    "sentenceEnd",
+  ] as const) {
+    if (raw[field] === undefined) continue;
+    if (match !== "regex") return `${field} は match: regex の項目だけが持つ`;
+    if (field === "sentenceEnd") {
+      if (raw[field] !== true) return `${field} が true でない`;
+      entry.sentenceEnd = true;
+    } else {
+      const value = raw[field];
+      if (!Array.isArray(value)) return `${field} が配列でない`;
+      if (value.length < 1 || value.length > MAX_ALLOW)
+        return `${field} の件数が 1〜${MAX_ALLOW} の範囲外`;
+      if (!value.every((item) => typeof item === "string"))
+        return `${field} の要素が文字列でない`;
+      entry[field] = value as string[];
+    }
+  }
+
   if (match === "regex") {
     if (raw.nominal !== undefined)
       return "nominal は match: lemma の項目だけが持つ";
@@ -343,7 +376,11 @@ export function validateWordList(value: unknown): WordListResult {
     entries.push(result);
     if (result.nominal) nominalLemmas += result.lemmas?.length ?? 0;
     if (result.match === "regex") {
-      regexCount += 1 + (result.allow?.length ?? 0);
+      regexCount +=
+        1 +
+        (result.allow?.length ?? 0) +
+        (result.sentenceRequires?.length ?? 0) +
+        (result.sentenceExcludes?.length ?? 0);
     }
   });
   if (regexCount > MAX_REGEXES) {
@@ -518,7 +555,7 @@ function compileRegex(source: string, label: string): RegExp | string {
     if (new RegExp(source).test("")) return `${label} が空文字に一致する`;
     return re;
   } catch (error) {
-    return `正規表現を作れない: ${error instanceof Error ? error.message : String(error)}`;
+    return `${label} の正規表現を作れない: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -537,14 +574,23 @@ export function compileEntries(entries: WordEntry[]): {
       continue;
     }
     const allow: RegExp[] = [];
+    const sentenceRequires: RegExp[] = [];
+    const sentenceExcludes: RegExp[] = [];
     let problem: string | null = null;
-    for (const source of entry.allow ?? []) {
-      const re = compileRegex(source, "allow");
-      if (typeof re === "string") {
-        problem = re;
-        break;
+    for (const [field, target] of [
+      ["allow", allow],
+      ["sentenceRequires", sentenceRequires],
+      ["sentenceExcludes", sentenceExcludes],
+    ] as const) {
+      for (const source of entry[field] ?? []) {
+        const re = compileRegex(source, field);
+        if (typeof re === "string") {
+          problem = re;
+          break;
+        }
+        target.push(re);
       }
-      allow.push(re);
+      if (problem) break;
     }
     if (problem) {
       notices.push(`項目 ${entry.index} を飛ばした: ${problem}`);
@@ -557,6 +603,9 @@ export function compileEntries(entries: WordEntry[]): {
       ...(entry.english !== undefined && { english: entry.english }),
       pattern,
       allow,
+      ...(entry.sentenceRequires && { sentenceRequires }),
+      ...(entry.sentenceExcludes && { sentenceExcludes }),
+      ...(entry.sentenceEnd && { sentenceEnd: true as const }),
     });
   }
   return { compiled, notices };
@@ -666,9 +715,56 @@ export function findHits(
         if (expired()) return finish();
         allowed.push(...matchRanges(re, line, true, onLimit));
       }
+      // 同じ文の当たりは文の条件の結果が同じなので、直前の文の結果を使い回す。
+      // 句点の無い長い行に当たりが並ぶと、当たりごとに文を切って照合する費用が積み上がる。
+      let sentence: { start: number; end: number; passes: boolean } | null =
+        null;
       for (const range of found) {
+        if (expired()) return finish();
         if (allowed.some((a) => a.start < range.end && range.start < a.end)) {
           continue;
+        }
+        if (
+          entry.sentenceRequires ||
+          entry.sentenceExcludes ||
+          entry.sentenceEnd
+        ) {
+          if (
+            !sentence ||
+            range.start < sentence.start ||
+            range.start >= sentence.end
+          ) {
+            let start = range.start;
+            while (start > 0 && !/[。！？!?|]/.test(line.charAt(start - 1)))
+              start -= 1;
+            let end = range.start;
+            while (end < line.length && !/[。！？!?|]/.test(line.charAt(end)))
+              end += 1;
+            if (end < line.length) end += 1;
+            const text = line.slice(start, end);
+            const matches = (re: RegExp): boolean => {
+              re.lastIndex = 0;
+              const matched = re.test(text);
+              re.lastIndex = 0;
+              return matched;
+            };
+            sentence = {
+              start,
+              end,
+              passes:
+                !entry.sentenceExcludes?.some(matches) &&
+                (!entry.sentenceRequires ||
+                  entry.sentenceRequires.some(matches)),
+            };
+          }
+          if (!sentence.passes) continue;
+          if (
+            entry.sentenceEnd &&
+            !/^[。！？!?|）」』)\s]*$/u.test(
+              line.slice(range.end, sentence.end),
+            )
+          )
+            continue;
         }
         total += 1;
         if (hits.length < MAX_COLLECTED_HITS) {

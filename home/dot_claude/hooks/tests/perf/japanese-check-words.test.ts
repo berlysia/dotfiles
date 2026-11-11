@@ -76,6 +76,39 @@ function worstText(): string {
 }
 
 describe("words.ts time bounds", () => {
+  it("dense sentence conditions return within the deadline + 500 ms", () => {
+    const parsed = parseWordList(
+      JSON.stringify({
+        schema: 2,
+        entries: [
+          {
+            word: "印",
+            kind: "named-translationese",
+            action: "fix",
+            match: "regex",
+            origin: "o",
+            pattern: "印",
+            english: "e",
+            fix: "f",
+            examples: ["印"],
+            nonExamples: ["あ"],
+            sentenceRequires: Array.from({ length: 10 }, (_, i) => `検査${i}`),
+          },
+        ],
+      }),
+    );
+    ok(parsed.ok);
+    const compiled = compileEntries(parsed.entries).compiled;
+    const text = Array.from({ length: 132 }, () => "印あ".repeat(1000)).join(
+      "\n",
+    );
+    const started = performance.now();
+    findHits(text, compiled, started + 2000);
+    const ms = performance.now() - started;
+    console.error(`sentence conditions: ${ms.toFixed(1)} ms`);
+    ok(ms < 2500, `${ms} ms`);
+  });
+
   it("parse + compile of data/words.json is under 100 ms", () => {
     const ms = elapsedMs(() => loadWords());
     console.error(`parse+compile: ${ms.toFixed(1)} ms`);
