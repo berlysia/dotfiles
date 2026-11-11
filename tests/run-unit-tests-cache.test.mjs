@@ -78,9 +78,9 @@ for (const failing of [false, true]) {
 }
 
 for (const [platform, override, expected] of [
-  // No default bump: ten files at once hung tailnet-ssh-register-key on macOS
-  // (2026-11-11), so the runner leaves Node's default alone.
-  ["darwin", [], []],
+  // Process-heavy suites also spawn children within each file. On macOS,
+  // run one file at a time unless the caller explicitly chooses otherwise.
+  ["darwin", [], ["--test-concurrency=1"]],
   ["darwin", ["--test-concurrency=2"], ["--test-concurrency=2"]],
   ["linux", [], []],
 ]) {

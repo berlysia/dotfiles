@@ -122,7 +122,9 @@ test(
   "a Linux host deploys every gh credential target",
   { skip: !hasChezmoi },
   () => {
-    const got = managed({ chezmoi: { os: "linux" } });
+    const got = managed({
+      chezmoi: { os: "linux", kernel: { osrelease: "6.1.0" } },
+    });
     for (const target of TARGETS)
       assert.equal(got.has(target), !target.startsWith("Library/"), target);
   },
@@ -155,7 +157,10 @@ test(
   "an agent-vm deploys only the two inert shell files",
   { skip: !hasChezmoi },
   () => {
-    const got = managed({ chezmoi: { os: "linux" }, agent_vm: true });
+    const got = managed({
+      chezmoi: { os: "linux", kernel: { osrelease: "6.1.0" } },
+      agent_vm: true,
+    });
     for (const target of TARGETS) {
       assert.equal(got.has(target), VM_SHELL_FILES.has(target), target);
     }

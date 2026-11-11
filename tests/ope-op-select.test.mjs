@@ -2,6 +2,7 @@
 // `op`, `op.exe`, `script` and `uname` on PATH. The fakes log every call to
 // $LOG; HOME is isolated. OPE_OP picks which 1Password CLI the functions use.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -19,6 +20,10 @@ const AI_VARS = [
   "CURSOR_AGENT",
   "AI_AGENT",
 ];
+
+// Each case starts up to three shells; bound the total instead of running
+// every case at once and starving the one-second timeout probe.
+const processConcurrencyOptions = { concurrency: 2 };
 
 const hasZsh = spawnSync("sh", ["-c", "command -v zsh"]).status === 0;
 const SHELLS = [
@@ -173,7 +178,7 @@ async function inEveryShell(files, extraEnv, script, check, opts) {
   );
 }
 
-describe("OPE_OP selection", { concurrency: true }, () => {
+describe("OPE_OP selection", processConcurrencyOptions, () => {
   // Characterization of the unmodified behaviour: the exact calls the fake op
   // receives. These hold for OPE_OP unset and empty (no op.exe on PATH, so the
   // automatic choice is op) and for an explicit "op" (op.exe present).
@@ -296,7 +301,7 @@ describe("OPE_OP selection", { concurrency: true }, () => {
 
 describe(
   "automatic choice (OPE_OP unset or empty)",
-  { concurrency: true },
+  processConcurrencyOptions,
   () => {
     const opOnly = (s) =>
       `op whoami\nop run --env-file=${s.proj}/.env -- printenv A\n`;
@@ -507,7 +512,7 @@ describe(
   },
 );
 
-describe("OPE_OP=op.exe", { concurrency: true }, () => {
+describe("OPE_OP=op.exe", processConcurrencyOptions, () => {
   const exe = { OPE_OP: "op.exe" };
 
   test("two env files: later file wins, inject called once per file in order", async () => {
@@ -739,27 +744,43 @@ describe("OPE_OP=op.exe", { concurrency: true }, () => {
   });
 
   test("the value never appears in the process list while the command runs", async () => {
-    // One shell is enough: the argv construction is the same in all of them.
-    const s = setup({ ".env": "A=psvaluemarker\n" });
+    // Hold the fixture until inspection finishes, instead of racing a one-second sleep.
+    const marker = `secret-${randomUUID()}`;
+    const s = setup({ ".env": `A=${marker}\n` });
+    const hold = path.join(s.root, "bin", "hold");
+    fs.writeFileSync(
+      hold,
+      '#!/bin/sh\nprintf "%s" "$$" > "$RAN"\nwhile [ ! -f "$REC" ]; do sleep 0.02; done\n',
+      { mode: 0o755 },
+    );
+    const child = spawn("sh", ["-c", `. "$FUNCS"\nopr hold`], {
+      cwd: s.proj,
+      env: s.env(exe),
+      stdio: "ignore",
+    });
+    const done = new Promise((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
     try {
-      const child = spawn("sh", ["-c", `. "$FUNCS"\nopr sleep 1`], {
-        cwd: s.proj,
-        env: s.env(exe),
-        stdio: "ignore",
-      });
-      const done = new Promise((resolve) => child.on("close", resolve));
-      let seenSleep = false;
-      let leaked = false;
-      for (let i = 0; i < 40 && !seenSleep; i++) {
-        const ps = spawnSync("ps", ["-eo", "args="], { encoding: "utf8" });
-        if (ps.stdout.includes("psvaluemarker")) leaked = true;
-        seenSleep = /^sleep 1$/m.test(ps.stdout);
-        if (!seenSleep) await new Promise((r) => setTimeout(r, 25));
+      for (let i = 0; i < 200 && !s.exists("ran"); i++) {
+        await new Promise((r) => setTimeout(r, 25));
       }
-      assert.ok(seenSleep, "the command was observed running");
-      assert.equal(leaked, false);
-      await done;
+      assert.ok(s.exists("ran"), "the fixture reported its PID");
+      const pid = fs.readFileSync(path.join(s.root, "ran"), "utf8");
+      assert.match(pid, /^\d+$/);
+      const ps = spawnSync("ps", ["-p", pid, "-o", "args="], {
+        encoding: "utf8",
+      });
+      assert.equal(ps.status, 0, ps.error?.message ?? ps.stderr);
+      assert.ok(ps.stdout.includes(hold), ps.stdout);
+      const all = spawnSync("ps", ["-eo", "args="], { encoding: "utf8" });
+      assert.equal(all.status, 0, all.error?.message ?? all.stderr);
+      assert.equal(all.stdout.includes(marker), false);
     } finally {
+      fs.writeFileSync(path.join(s.root, "rec"), "release");
+      if (!s.exists("ran")) child.kill("SIGKILL");
+      await done;
       s.cleanup();
     }
   });
@@ -767,7 +788,7 @@ describe("OPE_OP=op.exe", { concurrency: true }, () => {
 
 // Load path: it sources the inject output, so the shell evaluates the values.
 // That is the existing behaviour for `op`; op.exe must give the same result.
-describe("load path: op and op.exe agree", { concurrency: true }, () => {
+describe("load path: op and op.exe agree", processConcurrencyOptions, () => {
   const record = 'printf \'%s\' "$A" > "$REC"\n';
   const cases = [
     ["space and $HOME", `A=a b$HOME\n${record}`],
