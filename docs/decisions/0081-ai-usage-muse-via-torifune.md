@@ -1,6 +1,6 @@
 # ADR-0081: ai-usage の Muse の使用量を、torifune の専用 session で照会する
 
-ai-usage に provider `muse` を足し、Muse の週の使用量を torifune で照会して、後の実行で受け取った返信を表示する。Muse には公開 API が無く、返信は最長で約 30 分遅れるので、照会と受信を別の実行に分けた。照会には ai-usage 専用の session store を使い、利用者の torifune の未読には触れない。表示の文言と再送の間隔の細かな値は決めない。
+ai-usage に provider `muse` を足し、Muse の週の使用量を torifune で照会して、後の実行で受け取った返信を表示する。Muse には公開 API が無く、返信は最長で約 30 分遅れるので、照会と受信を別の実行に分けた。照会には ai-usage 専用の session store を使って利用者の torifune の未読に触れず、表示の文言と再送の間隔の細かな値は決めない。
 
 ## Status
 
