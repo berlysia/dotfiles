@@ -13,6 +13,7 @@ import { fetchClaudeUsage } from "./providers/claude.ts";
 import { fetchAntigravityUsage } from "./providers/antigravity.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
 import { fetchCursorUsage } from "./providers/cursor.ts";
+import { fetchMuseUsage } from "./providers/muse.ts";
 import { fetchOpencodeGoUsage } from "./providers/opencode-go.ts";
 import {
   fetchSarashinaUsage,
@@ -30,6 +31,7 @@ const FETCHERS: Record<ProviderId, Fetcher> = {
   "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
   antigravity: fetchAntigravityUsage,
+  muse: (opts) => fetchMuseUsage(opts),
 };
 export function errorCode(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);

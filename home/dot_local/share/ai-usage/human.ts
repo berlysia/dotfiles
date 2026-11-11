@@ -15,6 +15,7 @@ const NAMES: Record<string, string> = {
   "opencode-go": "OpenCode Go",
   sarashina: "Sarashina",
   antigravity: "Antigravity",
+  muse: "Muse",
 };
 
 export type HumanRow =
@@ -55,9 +56,41 @@ function goMonth(data: Record<string, unknown>): UsageWindow | null {
   };
 }
 
+const MUSE_WARNING_AFTER = 3;
+
+function describeMuse(data: Record<string, unknown>, summary: ProviderSummary) {
+  if (data.configured !== true) return "not configured";
+  const reply = isRecord(data.reply) ? data.reply : null;
+  let text: string;
+  if (reply === null) text = "awaiting reply";
+  else {
+    const weekly =
+      summary.weekly === null
+        ? "no usage data"
+        : formatWindow("week", summary.weekly);
+    const checked =
+      typeof reply.checkedAt === "string" &&
+      Number.isFinite(Date.parse(reply.checkedAt))
+        ? `, checked ${localTime(reply.checkedAt)}`
+        : "";
+    text = `${weekly}${summary.exhausted ? "  exhausted" : ""}${checked}${data.pending === true ? ", awaiting reply" : ""}`;
+  }
+  const count = typeof data.unanswered === "number" ? data.unanswered : 0;
+  const since =
+    typeof data.unansweredSince === "string" &&
+    Number.isFinite(Date.parse(data.unansweredSince))
+      ? ` since ${localTime(data.unansweredSince)}`
+      : "";
+  return count >= MUSE_WARNING_AFTER
+    ? `${text}; warning: ${count} queries unanswered${since}`
+    : text;
+}
+
 function describeRow(row: HumanRow): string {
   if (!row.ok) return `failed: ${row.error}`;
   const { summary } = row;
+  if (row.provider === "muse")
+    return describeMuse(isRecord(row.data) ? row.data : {}, summary);
   if (row.provider === "antigravity") {
     const data = isRecord(row.data) ? row.data : {};
     if (typeof data.stale === "string")

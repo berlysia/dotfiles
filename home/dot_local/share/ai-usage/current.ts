@@ -58,12 +58,13 @@ export function normalizeCurrent(
     resetsAt: number | null,
     durationMs: number | null,
     limited = false,
+    sampledAt = now,
   ) => {
     windows.push({
       provider,
       id,
       durationMs,
-      sampledAt: now,
+      sampledAt,
       usedPercent: percent(used),
       resetsAt,
       estimated: false,
@@ -164,6 +165,35 @@ export function normalizeCurrent(
           windows.splice(previous, 1);
           add(id, used, resetsAt, DURATIONS[id]);
         }
+      }
+    }
+  } else if (provider === "muse") {
+    if (data.configured !== true) return unavailable(now, "not_configured");
+    if (data.reply == null) return unavailable(now, "awaiting_reply");
+    if (!isRecord(data.reply) || typeof data.receivedAt !== "number")
+      throw new Error("invalid_data");
+    const weekly = data.reply.weekly;
+    if (weekly != null) {
+      if (!isRecord(weekly)) throw new Error("invalid_data");
+      if (weekly.usedPercent != null) {
+        const received = data.receivedAt;
+        const checked =
+          typeof data.reply.checkedAt === "string"
+            ? Date.parse(data.reply.checkedAt)
+            : NaN;
+        // The earlier of the two, so a Muse clock ahead of ours cannot make a
+        // window that the current-value filter drops as "in the future".
+        const sampledAt = Number.isFinite(checked)
+          ? Math.min(checked, received)
+          : received;
+        add(
+          "seven_day",
+          weekly.usedPercent,
+          reset(weekly.resetsAt),
+          DURATIONS.seven_day,
+          false,
+          sampledAt,
+        );
       }
     }
   } else {

@@ -170,6 +170,22 @@ export function summarizeSarashina(
 }
 
 /**
+ * Muse: the weekly window of the latest reply received. There is no 5-hour
+ * window. Staleness is judged by the caller from the window's observation time.
+ */
+export function summarizeMuse(data: Record<string, unknown>): ProviderSummary {
+  const reply = isRecord(data.reply) ? data.reply : {};
+  const weekly = isRecord(reply.weekly) ? reply.weekly : {};
+  const usedPercent = finitePercent(weekly.usedPercent);
+  return finish(
+    null,
+    usedPercent === null
+      ? null
+      : { usedPercent, resetsAt: isoFromString(weekly.resetsAt) },
+  );
+}
+
+/**
  * OpenCode Go uses server percentages.
  * The month has no window in this shape; it only feeds `exhausted`, so a spent
  * month stops route from recommending Go.
