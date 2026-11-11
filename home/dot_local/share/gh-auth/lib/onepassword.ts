@@ -23,26 +23,32 @@ export function chooseOpCommand(
 
 // GH_AUTH_OP picks the tool explicitly ("op" or "op.exe"), ahead of the
 // automatic choice. A tool that was asked for but cannot run is an error: we
-// never fall back to the other one silently.
+// never fall back to the other one silently. Another command (sshk) reuses
+// this with its own variable name, so the choice and the wording stay one
+// implementation; the default keeps every existing caller unchanged.
 export function resolveOpCommand(
   env: NodeJS.ProcessEnv,
   opExeRuns: () => boolean,
   opRuns: () => boolean = linuxOpRuns,
+  variable = "GH_AUTH_OP",
 ): OpResult<OpCommand> {
-  const wanted = env.GH_AUTH_OP ?? "";
+  const wanted = env[variable] ?? "";
   if (wanted === "")
     return { ok: true, value: chooseOpCommand(env, opExeRuns) };
   if (wanted === "op.exe") {
     return opExeRuns()
       ? { ok: true, value: "op.exe" }
-      : { ok: false, reason: "GH_AUTH_OP=op.exe but op.exe cannot run here" };
+      : { ok: false, reason: `${variable}=op.exe but op.exe cannot run here` };
   }
   if (wanted === "op") {
     return opRuns()
       ? { ok: true, value: "op" }
-      : { ok: false, reason: "GH_AUTH_OP=op but the Linux op cannot run here" };
+      : {
+          ok: false,
+          reason: `${variable}=op but the Linux op cannot run here`,
+        };
   }
-  return { ok: false, reason: 'GH_AUTH_OP must be "op" or "op.exe"' };
+  return { ok: false, reason: `${variable} must be "op" or "op.exe"` };
 }
 
 // Said before 1Password is opened, so a silent wait for Windows Hello (or a
@@ -55,10 +61,14 @@ function opName(platform: NodeJS.Platform): string {
 export function opNotice(
   command: OpCommand,
   platform: NodeJS.Platform = hostPlatform,
+  names: { prefix: string; variable: string } = {
+    prefix: "gh-auth",
+    variable: "GH_AUTH_OP",
+  },
 ): string {
   return command === "op.exe"
-    ? "gh-auth: waiting for 1Password approval on Windows (Windows Hello); set GH_AUTH_OP=op to use the Linux op instead"
-    : `gh-auth: using ${opName(platform)} (1Password master password in this terminal)`;
+    ? `${names.prefix}: waiting for 1Password approval on Windows (Windows Hello); set ${names.variable}=op to use the Linux op instead`
+    : `${names.prefix}: using ${opName(platform)} (1Password master password in this terminal)`;
 }
 
 /** What to do when 1Password could not be opened or read with this command. */
@@ -102,13 +112,76 @@ type ItemField = {
 };
 type ItemJson = { id?: string; fields?: ItemField[] } & Record<string, unknown>;
 
+export type OnePasswordOptions = {
+  // Start every op from the caller's environment minus OP_* (service-account
+  // tokens, Connect hosts, stale sessions), so only the 1Password the user
+  // signs in to here can answer. Off by default: existing callers are unchanged.
+  excludeOpEnv?: boolean;
+};
+
+export type SshKeyItem = {
+  id: string;
+  vaultId: string;
+  title: string;
+  publicKey: string;
+};
+
+// The process that receives a private key on its stdin. `env` is added to and
+// `unsetEnv` removed from the environment it inherits; OP_* names are always
+// removed, so the 1Password session never reaches it.
+export type KeyReceiver = {
+  file: string;
+  args: readonly string[];
+  env?: Readonly<Record<string, string>>;
+  unsetEnv?: readonly string[];
+};
+
+const OP_ID = /^[A-Za-z0-9_-]+$/;
+
+// "$@" is, in order: mode, op argv length, op argv, receiver argv. bash exits
+// with 1 + the index of the stage that failed (0 when none did), so the
+// parent learns which stage failed without reading any stage's output. Why not
+// report the codes on an extra fd: Bun's spawnSync does not return extra pipes.
+const KEY_PIPE_SCRIPT = `mode=$1; n=$2; shift 2
+opargv=("\${@:1:n}"); shift "$n"
+if [ "$mode" = strip ]; then
+  "\${opargv[@]}" | tr -d '\\r' | "$@" >/dev/null
+else
+  "\${opargv[@]}" | "$@" >/dev/null
+fi
+codes=("\${PIPESTATUS[@]}")
+first=0
+for i in "\${!codes[@]}"; do
+  c=\${codes[$i]}
+  [ "$c" = 0 ] && continue
+  [ "$first" = 0 ] && first=$((i + 1))
+  # 141 is SIGPIPE: an upstream stage that died because a later one quit, so
+  # the later stage is the cause.
+  [ "$c" = 141 ] || exit $((i + 1))
+done
+exit "$first"
+`;
+
 export class OnePassword {
   readonly command: OpCommand;
+  private readonly excludeOpEnv: boolean;
   private readonly sessionEnv: Record<string, string> = {};
   private account: OpResult<string[]> | undefined;
 
-  constructor(command: OpCommand) {
+  constructor(command: OpCommand, options: OnePasswordOptions = {}) {
     this.command = command;
+    this.excludeOpEnv = options.excludeOpEnv ?? false;
+  }
+
+  // The one place an op environment is built. The signin session is added
+  // after the OP_* filter, so it is the only OP_* name that survives.
+  private opEnv(): NodeJS.ProcessEnv {
+    const base = this.excludeOpEnv
+      ? Object.fromEntries(
+          Object.entries(process.env).filter(([k]) => !k.startsWith("OP_")),
+        )
+      : { ...process.env };
+    return { ...base, ...this.sessionEnv };
   }
 
   private accountArgs(): OpResult<string[]> {
@@ -133,6 +206,7 @@ export class OnePassword {
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 15_000,
       maxBuffer: 1 << 20,
+      env: this.opEnv(),
     });
     if (result.status !== 0) return failed("op account list failed");
     let accounts: { url?: string }[];
@@ -176,7 +250,7 @@ export class OnePassword {
     const r = spawnSync(file, argv, {
       input,
       encoding: "utf8",
-      env: { ...process.env, ...this.sessionEnv },
+      env: this.opEnv(),
       stdio: [input === undefined ? "inherit" : "pipe", "pipe", "pipe"],
       timeout: 120_000,
       maxBuffer: 1 << 20,
@@ -201,7 +275,7 @@ export class OnePassword {
     const whoami = () =>
       spawnSync("op", ["whoami", ...account.value], {
         stdio: "ignore",
-        env: { ...process.env, ...this.sessionEnv },
+        env: this.opEnv(),
       }).status === 0;
     if (whoami()) {
       return { ok: true, value: undefined };
@@ -210,7 +284,7 @@ export class OnePassword {
       encoding: "utf8",
       stdio: ["inherit", "pipe", "inherit"],
       timeout: 300_000,
-      env: { ...process.env, ...this.sessionEnv },
+      env: this.opEnv(),
     });
     if (r.status !== 0) return { ok: false, reason: "op signin failed" };
     const m = /export (OP_SESSION_[A-Za-z0-9_]+)="([^"]+)"/.exec(r.stdout);
@@ -223,6 +297,129 @@ export class OnePassword {
     }
     this.sessionEnv[name] = session;
     return { ok: true, value: undefined };
+  }
+
+  // Lists SSH Key items with their public keys. The list call returns no field
+  // values; each public key is then read by its secret reference, which names
+  // the public_key field by id, so no call here can return the private key.
+  // Why not `op item get <id>` without a field: it returns the whole item,
+  // private key included. Why not `--fields public_key`: that flag selects by
+  // label or type, and labels change with the app language.
+  listSshKeys(): OpResult<SshKeyItem[]> {
+    const listed = this.run([
+      "item",
+      "list",
+      "--categories",
+      "SSH Key",
+      "--format",
+      "json",
+    ]);
+    if (!listed.ok) return listed;
+    let rows: unknown;
+    try {
+      rows = JSON.parse(listed.value);
+    } catch {
+      return { ok: false, reason: "op item list returned malformed JSON" };
+    }
+    if (!Array.isArray(rows)) {
+      return { ok: false, reason: "op item list returned no list" };
+    }
+    const items: SshKeyItem[] = [];
+    for (const row of rows as {
+      id?: unknown;
+      title?: unknown;
+      vault?: { id?: unknown };
+    }[]) {
+      const id = row?.id;
+      const vaultId = row?.vault?.id;
+      if (
+        typeof id !== "string" ||
+        typeof vaultId !== "string" ||
+        !OP_ID.test(id) ||
+        !OP_ID.test(vaultId)
+      ) {
+        return { ok: false, reason: "op item list returned an unusable item" };
+      }
+      const key = this.run(["read", `op://${vaultId}/${id}/public_key`]);
+      if (!key.ok) return key;
+      items.push({
+        id,
+        vaultId,
+        title: typeof row.title === "string" ? row.title : "",
+        publicKey: key.value.replace(/\r?\n$/, ""),
+      });
+    }
+    return { ok: true, value: items };
+  }
+
+  // Connects the private key to the receiver's stdin through OS pipes built by
+  // bash, so this process never holds the key bytes. Why not run(): it returns
+  // stdout as a string. Why not spawnSync with `input`: the key would pass
+  // through this process's memory. A reason carries only exit codes, never any
+  // stage's output.
+  pipePrivateKey(
+    vaultId: string,
+    itemId: string,
+    receiver: KeyReceiver,
+  ): OpResult<void> {
+    if (!OP_ID.test(vaultId) || !OP_ID.test(itemId)) {
+      return { ok: false, reason: "the SSH key item id is not valid" };
+    }
+    if (receiver.file === "" || receiver.file.startsWith("-")) {
+      return { ok: false, reason: "the key receiver command is not valid" };
+    }
+    const account = this.accountArgs();
+    if (!account.ok) return account;
+    const env = this.opEnv();
+    const opArgv = [
+      this.command,
+      "read",
+      `op://${vaultId}/${itemId}/private_key?ssh-format=openssh`,
+      ...account.value,
+    ];
+    // Names are counted from the environment bash itself gets, so a session
+    // added by ensureSignedIn is removed from the receiver too.
+    const unset = [
+      ...Object.keys(env).filter((k) => k.startsWith("OP_")),
+      ...(receiver.unsetEnv ?? []),
+    ];
+    const receiverArgv = [
+      "env",
+      ...unset.flatMap((name) => ["-u", name]),
+      ...Object.entries(receiver.env ?? {}).map(([k, v]) => `${k}=${v}`),
+      receiver.file,
+      ...receiver.args,
+    ];
+    const r = spawnSync(
+      "bash",
+      [
+        "-c",
+        KEY_PIPE_SCRIPT,
+        "bash",
+        this.command === "op.exe" ? "strip" : "plain",
+        String(opArgv.length),
+        ...opArgv,
+        ...receiverArgv,
+      ],
+      {
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "ignore", "inherit"],
+        timeout: 120_000,
+      },
+    );
+    if (r.status === 0) return { ok: true, value: undefined };
+    const names =
+      this.command === "op.exe"
+        ? [`${this.command} read`, "line-end filter", "key receiver"]
+        : [`${this.command} read`, "key receiver"];
+    const stage = names[(r.status ?? 0) - 1];
+    return {
+      ok: false,
+      reason: stage
+        ? `${stage} failed`
+        : `the key pipe failed (${r.error ? r.error.message.slice(0, 100) : `exit ${r.status ?? "signal"}`})`,
+    };
   }
 
   getItem(vault: string, item: string): OpResult<ItemJson> {
