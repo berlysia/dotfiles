@@ -78,6 +78,21 @@ async function invalidateAnswer(
   }
 }
 
+function reviewerInstructions(definition: string): string {
+  const body = definition
+    .replace(/\r\n/g, "\n")
+    .replace(/^\uFEFF?---[ \t]*\n(?:[^\n]*\n)*?---[ \t]*(?:\n|$)/, "")
+    .trim();
+  const separator = /\n[ \t]*\n/.exec(body);
+  const firstParagraph = body.slice(0, separator?.index ?? body.length);
+  const launcher =
+    firstParagraph.includes("`executor: codex`") &&
+    /`bun ~\/\.claude\/scripts\/(?:reviewer-codex-run\.ts|reviewer-run\.ts codex) /.test(
+      firstParagraph,
+    );
+  return launcher ? body.slice(firstParagraph.length).trimStart() : body;
+}
+
 interface Dependencies {
   mkdtemp: typeof mkdtemp;
   readFile: typeof readFile;
@@ -188,7 +203,10 @@ export async function runReviewer(
       join(env.TMPDIR ?? tmpdir(), "reviewer-codex-"),
     );
     const output = join(directory, "answer");
-    const prompt = `Read the file ${agent} and treat everything after its frontmatter as your instructions as a reviewer, ignoring any line that mentions "executor: codex". Then read the review request in ${brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker.`;
+    const instructions = reviewerInstructions(
+      await deps.readFile(agent, "utf8"),
+    );
+    const prompt = `Follow these reviewer instructions:\n\n${instructions}\n\nThen read the review request in ${brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker.`;
     const outcome = await new Promise<string | null>((done) => {
       const child = spawn(
         env.REVIEWER_CODEX_BIN ?? "codex",
