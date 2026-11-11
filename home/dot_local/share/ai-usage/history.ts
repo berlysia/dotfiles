@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   DURATIONS,
   MAX_CURRENT_AGE_MS,
+  maxWindowAgeMs,
   PROVIDERS,
   RETENTION_MS,
   type ImportCursor,
@@ -305,7 +306,7 @@ export class HistoryStore {
       const windows = state.windows.filter(
         (w) =>
           w.sampledAt <= now &&
-          now - w.sampledAt <= MAX_CURRENT_AGE_MS &&
+          now - w.sampledAt <= maxWindowAgeMs(id) &&
           (w.resetsAt === null || w.resetsAt > now),
       );
       providers[id] = {
