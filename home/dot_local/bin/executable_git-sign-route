@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# git-sign-route: gpg.ssh.program. Signing is never done by the fixed-socket
+# agent: at the desk it goes to Windows (1Password prompt), over SSH it must
+# use the agent forwarded from the machine the user sits at.
+# Deployed at ~/.local/bin/git-sign-route.
+set -uo pipefail
+
+route_lib=${SSH_ROUTE_LIB:-$HOME/.local/share/ssh-route/lib/route.sh}
+if [ ! -r "$route_lib" ]; then
+    echo "ssh-route: cannot read $route_lib; run chezmoi apply" >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+. "$route_lib"
+
+# Only `-Y sign` is routed; verify, find-principals etc. are plain ssh-keygen.
+is_sign=0
+keyfile=
+prev=
+for arg in "$@"; do
+    case $prev in
+        -Y) [ "$arg" = sign ] && is_sign=1 ;;
+        -f) keyfile=$arg ;;
+    esac
+    case $arg in -Ysign) is_sign=1 ;; esac
+    prev=$arg
+done
+
+if [ "$is_sign" -eq 0 ]; then
+    exec ssh-keygen "$@"
+fi
+
+if [ -z "${SSH_CONNECTION:-}" ]; then
+    # At the desk. Path lookup order: explicit override, PATH, then the
+    # WindowsApps location the gitconfig template used to hard-code. The glob
+    # avoids needing the Windows user name, which only chezmoi data knew.
+    op_sign=${SSH_ROUTE_OP_SIGN:-}
+    if [ -z "$op_sign" ]; then
+        op_sign=$(command -v op-ssh-sign-wsl.exe 2>/dev/null || true)
+    fi
+    if [ -z "$op_sign" ]; then
+        for cand in /mnt/c/Users/*/AppData/Local/Microsoft/WindowsApps/op-ssh-sign-wsl.exe; do
+            [ -e "$cand" ] && { op_sign=$cand; break; }
+        done
+    fi
+    if [ -z "$op_sign" ]; then
+        echo "ssh-route: op-ssh-sign-wsl.exe not found" >&2
+        exit 1
+    fi
+    exec "$op_sign" "$@"
+fi
+
+if [ -n "$keyfile" ] && route_is_forwarded_agent && route_agent_holds_key "$keyfile"; then
+    exec ssh-keygen "$@"
+fi
+echo "ssh-route: no forwarded agent holds the signing key; reconnect with agent forwarding (ssh -A) from a machine that has it, or sign from a shell opened at the Windows desk" >&2
+exit 1

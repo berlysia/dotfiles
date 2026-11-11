@@ -345,6 +345,13 @@
     "Edit(~/.config/systemd/user/gh-pat-agent.service.d/**)",
     "Edit(~/.local/bin/ghk)",
     "Edit(~/.shell_common/gh_auth_unlock.sh)",
+    "Edit(~/.local/bin/sshk)",
+    "Edit(~/.local/bin/git-ssh-route)",
+    "Edit(~/.local/bin/git-sign-route)",
+    "Edit(~/.local/share/ssh-route/**)",
+    "Edit(~/.config/ssh-route/**)",
+    "Edit(~/.config/systemd/user/ssh-route-agent.service)",
+    "Edit(~/.config/systemd/user/ssh-route-agent.service.d/**)",
     "Read(~/.local/share/Trash/**)",
     "Read(//**/.Trash-*/**)"
   ],

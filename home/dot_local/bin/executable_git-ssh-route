@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# git-ssh-route: core.sshCommand for authentication. Runs ssh against the
+# fixed agent socket and nothing else. Deployed at ~/.local/bin/git-ssh-route.
+set -uo pipefail
+
+route_lib=${SSH_ROUTE_LIB:-$HOME/.local/share/ssh-route/lib/route.sh}
+if [ ! -r "$route_lib" ]; then
+    # Failing loudly: silently falling back to the caller's agent would route
+    # authentication to a different place than the user configured.
+    echo "ssh-route: cannot read $route_lib; run chezmoi apply" >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+. "$route_lib"
+
+fixed=$(route_fixed_sock)
+
+# Over SSH, an agent forwarded from the machine the user sits at may hold the
+# key for the remote: then it is used as it is. Decided before SSH_AUTH_SOCK is
+# rewritten below. Both the forwarded-agent test (which excludes the fixed
+# socket, the bridge and their symlinks) and the key match are required, so an
+# unrelated local agent never receives authentication. Without SSH_CONNECTION
+# the test is skipped entirely: nothing asks any agent anything.
+use_forwarded=0
+if [ -n "${SSH_CONNECTION:-}" ] && route_is_forwarded_agent && route_agent_holds_listed_key; then
+    use_forwarded=1
+fi
+
+if [ "$use_forwarded" -eq 1 ]; then
+    : # keep the caller's SSH_AUTH_SOCK
+elif [ -n "$fixed" ]; then
+    export SSH_AUTH_SOCK=$fixed
+else
+    # Unset rather than keeping the caller's agent: with no fixed socket the
+    # right answer is "not connected", not "some other agent".
+    unset SSH_AUTH_SOCK
+fi
+
+# ssh runs as a child (not exec) because on 255 we add a hint. The key
+# presence is not checked beforehand: keys on disk may authenticate fine.
+# `<&0` is required: a background job of a non-interactive shell would
+# otherwise get /dev/null as stdin.
+ssh "$@" <&0 &
+child=$!
+for sig in INT TERM HUP; do
+    # shellcheck disable=SC2064
+    trap "kill -$sig $child 2>/dev/null" "$sig"
+done
+wait "$child"
+status=$?
+while kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
+
+if [ "$status" -gt 128 ] && [ "$status" -le 192 ]; then
+    # bash reports a signal death as 128+n, indistinguishable from an exit
+    # code of that value; ssh's own codes are far below 128, and re-raising
+    # the signal keeps the shell's view of the pipeline correct.
+    sig=$((status - 128))
+    trap - INT TERM HUP
+    kill -s "$sig" $$
+    exit "$status"
+fi
+
+# The hint is about the fixed agent; with a forwarded agent it would mislead.
+if [ "$status" -eq 255 ] && [ "$use_forwarded" -eq 0 ]; then
+    if [ -z "$fixed" ]; then
+        agent_status=2
+    else
+        route_limit 2 ssh-add -l >/dev/null 2>&1
+        agent_status=$?
+    fi
+    case $agent_status in
+        0) ;;
+        1) echo "ssh-route: no key in the agent; run: sshk unlock (an agent can wait for it: sshk wait)" >&2 ;;
+        *) echo "ssh-route: the agent is not running; run: systemctl --user start ssh-route-agent, then: sshk unlock" >&2 ;;
+    esac
+fi
+exit "$status"

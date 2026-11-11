@@ -363,6 +363,62 @@ test_11_preflight_missing_signer_program() {
   assert_line_start "$STDERR" "fix: check gpg.ssh.program" "11 fix line"
 }
 
+# signing_fix_case <program basename> <SSH_CONNECTION value, empty = unset>: a failing signer under that name
+signing_fix_case() {
+  mkdir -p "$FX/dir"
+  write_signer "$FX/dir/$1"
+  git -C "$REPO" config gpg.ssh.program "$FX/dir/$1"
+  # run_one runs each test in a subshell, so exporting or unsetting here does not leak into other tests
+  if [[ -n "$2" ]]; then export SSH_CONNECTION=$2; else unset SSH_CONNECTION; fi
+  FAKE_SIGNER_MODE=fail run_dsd preflight
+}
+
+test_11b_sign_route_in_ssh_session_advises_forwarding() {
+  make_fixture t11b
+  enable_signing
+  add_ahead
+  signing_fix_case git-sign-route "10.0.0.1 1 10.0.0.2 22"
+  assert_eq 1 "$RC" "11b exit 1"
+  assert_contains "$STDERR" "ssh -A" "11b forwarding advice"
+  assert_not_contains "$STDERR" "fix: start and unlock 1Password" "11b no 1Password advice"
+}
+
+test_11c_sign_route_outside_ssh_keeps_1password_advice() {
+  make_fixture t11c
+  enable_signing
+  add_ahead
+  signing_fix_case git-sign-route ""
+  assert_eq 1 "$RC" "11c exit 1"
+  assert_line_start "$STDERR" "fix: start and unlock 1Password" "11c 1Password advice"
+  assert_not_contains "$STDERR" "ssh -A" "11c no forwarding advice"
+}
+
+test_11d_other_program_unchanged_with_and_without_ssh() {
+  make_fixture t11d
+  enable_signing
+  add_ahead
+  signing_fix_case op-ssh-sign-wsl.exe "10.0.0.1 1 10.0.0.2 22"
+  assert_line_start "$STDERR" "fix: start and unlock 1Password" "11d in ssh: 1Password advice"
+  assert_not_contains "$STDERR" "ssh -A" "11d in ssh: no forwarding advice"
+  signing_fix_case op-ssh-sign-wsl.exe ""
+  assert_line_start "$STDERR" "fix: start and unlock 1Password" "11d outside ssh: 1Password advice"
+  assert_not_contains "$STDERR" "ssh -A" "11d outside ssh: no forwarding advice"
+}
+
+test_11e_permissions_deny_ssh_route_targets() {
+  local f="$REPO_ROOT/home/dot_claude/.settings.permissions.json" t
+  if jq -e . "$f" >/dev/null; then record "PASS 11e permissions JSON parses"; else record "FAIL 11e permissions JSON parses"; fi
+  # the entries start with a literal tilde, so the list holds the part after it
+  for t in /.local/bin/sshk /.local/bin/git-ssh-route /.local/bin/git-sign-route '/.local/share/ssh-route/**' \
+    '/.config/ssh-route/**' /.config/systemd/user/ssh-route-agent.service '/.config/systemd/user/ssh-route-agent.service.d/**'; do
+    if jq -e --arg e "Edit(~$t)" '.deny | index($e) != null' "$f" >/dev/null; then
+      record "PASS 11e deny has Edit(~$t)"
+    else
+      record "FAIL 11e deny has Edit(~$t)"
+    fi
+  done
+}
+
 # ---- check --------------------------------------------------------------------------
 test_12_check_healthy() {
   make_fixture t12

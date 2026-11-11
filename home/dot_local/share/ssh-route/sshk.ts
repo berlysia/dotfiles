@@ -1,0 +1,533 @@
+import { execFile, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { defaultConfigPath, readConfig } from "../gh-auth/lib/config.ts";
+import { coreLimitIsZero } from "../gh-auth/lib/core-limit.ts";
+import { isHuman } from "../gh-auth/lib/human.ts";
+import {
+  linuxOpRuns,
+  OnePassword,
+  opExeRuns,
+  opNotice,
+  opSignInHint,
+  resolveOpCommand,
+  type SshKeyItem,
+} from "../gh-auth/lib/onepassword.ts";
+import {
+  keyId,
+  parseAgentListing,
+  parseKeyLine,
+  readKeyList,
+  readSigningKeys,
+  type GitRunner,
+  type ListedKey,
+  type PublicKey,
+} from "./lib/keys.ts";
+
+// sshk puts the SSH keys named in ~/.config/ssh-route/keys into the fixed
+// agent socket (the one git-ssh-route authenticates with), from 1Password, for
+// a limited time.
+//
+// Exit codes: 0 ok, 2 configuration (key list, gh-auth config,
+// XDG_RUNTIME_DIR, op choice, signing key), 4 agent or 1Password (cannot load,
+// the agent does not hold what the list names, op failed), 5 not a human,
+// 9 another sshk is running (the bash entry), 64 usage (the bash entry).
+// wait: 10 timeout, 130 SIGINT, 143 SIGTERM.
+const EXIT = { config: 2, agent: 4, notHuman: 5 } as const;
+
+// ssh-add must never fall back to a graphical or helper prompt: a key that
+// asks for a passphrase should fail, not open a window the user did not expect.
+const ASK_ENV = ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "DISPLAY"] as const;
+
+const SSH_ADD_TIMEOUT_MS = 10_000;
+
+function fail(code: number, message: string): never {
+  process.stderr.write(`sshk: ${message}\n`);
+  process.exit(code);
+}
+
+// Text that came from a file or 1Password is shown to a human; a control
+// character in it (an escape sequence) must not be able to rewrite the screen.
+function printable(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
+}
+
+function shown(file: string): string {
+  const home = homedir();
+  return file === home || file.startsWith(`${home}${path.sep}`)
+    ? `~${file.slice(home.length)}`
+    : file;
+}
+
+export function fixedSocket(env: NodeJS.ProcessEnv): string | undefined {
+  const dir = env.XDG_RUNTIME_DIR ?? "";
+  // Same derivation as route_fixed_sock: no fallback to /tmp.
+  return dir === "" ? undefined : path.join(dir, "ssh-route", "agent.sock");
+}
+
+export function keyListPath(env: NodeJS.ProcessEnv): string {
+  const override = env.SSH_ROUTE_KEYS ?? "";
+  return override !== ""
+    ? override
+    : path.join(homedir(), ".config", "ssh-route", "keys");
+}
+
+type Run = { status: number | null; stdout: string; stderr: string };
+
+// Every ssh-add sshk starts talks to the fixed socket and nothing else, and
+// never to the caller's agent. Why not unset SSH_AUTH_SOCK and pass -a: ssh-add
+// has no such option.
+export function agentEnv(
+  sock: string,
+  base: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, SSH_AUTH_SOCK: sock };
+  for (const name of ASK_ENV) delete env[name];
+  // ssh-add has no use for 1Password's session or service-account token.
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("OP_")) delete env[name];
+  }
+  return env;
+}
+
+function sshAdd(sock: string, args: string[]): Run {
+  const r = spawnSync("ssh-add", args, {
+    env: agentEnv(sock, process.env),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: SSH_ADD_TIMEOUT_MS,
+  });
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+function fingerprintLine(key: PublicKey, comment: string): string | null {
+  const r = spawnSync("ssh-keygen", ["-lf", "-"], {
+    input: `${keyId(key)}${comment === "" ? "" : ` ${comment}`}\n`,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout: SSH_ADD_TIMEOUT_MS,
+  });
+  const line = (r.stdout ?? "").split("\n")[0] ?? "";
+  return r.status === 0 && line !== "" ? line : null;
+}
+
+function readText(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+const runGit: GitRunner = (args) => {
+  const r = spawnSync("git", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: SSH_ADD_TIMEOUT_MS,
+  });
+  return { status: r.status, stdout: (r.stdout ?? "").replace(/\r?\n$/, "") };
+};
+
+function clearAgent(sock: string): void {
+  sshAdd(sock, ["-D"]);
+}
+
+// Which items hold the listed keys. Exactly one item per listed key: none
+// means nothing to load, two means 1Password holds two keys that look alike
+// and sshk cannot tell which one the user meant.
+export function matchItems(
+  listed: readonly ListedKey[],
+  items: readonly SshKeyItem[],
+): { ok: true; items: SshKeyItem[] } | { ok: false; reason: string } {
+  const byKey = new Map<string, SshKeyItem[]>();
+  for (const item of items) {
+    const key = parseKeyLine(item.publicKey);
+    if (!key) continue;
+    byKey.set(keyId(key), [...(byKey.get(keyId(key)) ?? []), item]);
+  }
+  const matched: SshKeyItem[] = [];
+  for (const key of listed) {
+    const found = byKey.get(keyId(key)) ?? [];
+    const label = key.comment === "" ? key.type : printable(key.comment);
+    if (found.length === 0) {
+      return {
+        ok: false,
+        reason: `no 1Password SSH key item matches the listed key "${label}"`,
+      };
+    }
+    if (found.length > 1) {
+      return {
+        ok: false,
+        reason: `${found.length} 1Password SSH key items match the listed key "${label}"; keep one`,
+      };
+    }
+    matched.push(...found);
+  }
+  return { ok: true, items: matched };
+}
+
+export function sameKeySet(
+  a: readonly PublicKey[],
+  b: readonly PublicKey[],
+): boolean {
+  const left = new Set(a.map(keyId));
+  const right = new Set(b.map(keyId));
+  return left.size === right.size && [...left].every((k) => right.has(k));
+}
+
+function unlock(env: NodeJS.ProcessEnv): void {
+  if (process.stdin.isTTY !== true || !isHuman(env)) {
+    fail(EXIT.notHuman, "refusing: only a human at a terminal loads keys");
+  }
+  const sock = fixedSocket(env);
+  if (sock === undefined) fail(EXIT.config, "XDG_RUNTIME_DIR is not set");
+  if (!coreLimitIsZero()) {
+    fail(EXIT.config, "core dumps are not disabled; run it through sshk");
+  }
+
+  const listFile = keyListPath(env);
+  const list = readKeyList(listFile);
+  if (!list.ok) {
+    fail(
+      EXIT.config,
+      `${list.reason.replace(listFile, shown(listFile))}; write one public key per line in ${shown(listFile)}`,
+    );
+  }
+  const listed = list.value;
+
+  const config = readConfig();
+  if (!config.ok) {
+    fail(
+      EXIT.config,
+      `${config.reason}; fix ${shown(defaultConfigPath())} (agentLifetimeMinutes)`,
+    );
+  }
+  const seconds = config.config.agentLifetimeMinutes * 60;
+
+  const signing = readSigningKeys(runGit, homedir(), readText);
+  if (!signing.ok) {
+    fail(EXIT.config, `${signing.reason}; refusing to load keys`);
+  }
+  if (signing.value.defaultKeyCommand) {
+    fail(
+      EXIT.config,
+      "gpg.ssh.defaultKeyCommand is set; refusing to load keys",
+    );
+  }
+  const listedIds = new Set(listed.map(keyId));
+  if (signing.value.keys.some((k) => listedIds.has(keyId(k)))) {
+    fail(
+      EXIT.config,
+      `the signing key must not be loaded; remove it from ${shown(listFile)}`,
+    );
+  }
+
+  const choice = resolveOpCommand(env, opExeRuns, linuxOpRuns, "SSHK_OP");
+  if (!choice.ok) fail(EXIT.config, choice.reason);
+
+  // What the list asks for, before 1Password is opened: a key a stranger added
+  // to the list is seen here, while the human can still say no with ^C.
+  process.stdout.write(`sshk: keys in ${shown(listFile)}:\n`);
+  for (const key of listed) {
+    const line = fingerprintLine(key, key.comment);
+    if (line === null) {
+      fail(
+        EXIT.config,
+        `a listed key in ${shown(listFile)} is not a valid public key: ${printable(key.type)}`,
+      );
+    }
+    process.stdout.write(`  ${printable(line)}\n`);
+  }
+
+  // The agent must be there before the human spends a 1Password approval.
+  if (sshAdd(sock, ["-l"]).status === 2) {
+    fail(
+      EXIT.agent,
+      `the key agent at ${sock} is not running; run: systemctl --user start ssh-route-agent`,
+    );
+  }
+
+  process.stderr.write(
+    `${opNotice(choice.value, undefined, { prefix: "sshk", variable: "SSHK_OP" })}\n`,
+  );
+  // The Linux op reads OP_* from the environment (service-account token,
+  // Connect host, stale session) and would answer for a 1Password other than
+  // the one the user signs in to here. op.exe is a Windows process and does not.
+  const op = new OnePassword(choice.value, {
+    excludeOpEnv: choice.value === "op",
+  });
+  const signedIn = op.ensureSignedIn();
+  if (!signedIn.ok) {
+    fail(EXIT.agent, `${signedIn.reason} (${opSignInHint(choice.value)})`);
+  }
+  const items = op.listSshKeys();
+  if (!items.ok) fail(EXIT.agent, items.reason);
+  const matched = matchItems(listed, items.value);
+  if (!matched.ok) fail(EXIT.agent, matched.reason);
+
+  clearAgent(sock);
+  for (const item of matched.items) {
+    // The private key goes from op's stdout to ssh-add's stdin through pipes
+    // the bash inside pipePrivateKey builds; this process never holds it. -q
+    // keeps ssh-add from printing the key's own comment on stderr.
+    const loaded = op.pipePrivateKey(item.vaultId, item.id, {
+      file: "ssh-add",
+      args: ["-q", "-t", String(seconds), "-"],
+      env: { SSH_AUTH_SOCK: sock },
+      unsetEnv: ASK_ENV,
+    });
+    if (!loaded.ok) {
+      clearAgent(sock);
+      fail(
+        EXIT.agent,
+        `could not load "${printable(item.title)}": ${loaded.reason}`,
+      );
+    }
+  }
+
+  // Counting keys would not notice an op that handed over a different key
+  // than the one whose public half matched. The agent must hold exactly the
+  // listed set, and none of the signing keys.
+  const held = sshAdd(sock, ["-L"]);
+  const heldKeys = held.status === 0 ? parseAgentListing(held.stdout) : [];
+  if (
+    held.status !== 0 ||
+    !sameKeySet(heldKeys, listed) ||
+    signing.value.keys.some((k) => heldKeys.some((h) => keyId(h) === keyId(k)))
+  ) {
+    clearAgent(sock);
+    fail(
+      EXIT.agent,
+      "the agent does not hold exactly the listed keys after loading; removed them all",
+    );
+  }
+  const shownKeys = sshAdd(sock, ["-l"]);
+  process.stdout.write(
+    `sshk: ${heldKeys.length} key(s) loaded for ${config.config.agentLifetimeMinutes} minutes:\n`,
+  );
+  for (const line of shownKeys.stdout.split("\n").filter((l) => l !== "")) {
+    process.stdout.write(`  ${printable(line)}\n`);
+  }
+  process.stdout.write(
+    `sshk: from 1Password items: ${matched.items.map((i) => `"${printable(i.title)}"`).join(", ")}\n`,
+  );
+}
+
+function lock(env: NodeJS.ProcessEnv): void {
+  const sock = fixedSocket(env);
+  if (sock === undefined) fail(EXIT.config, "XDG_RUNTIME_DIR is not set");
+  const r = sshAdd(sock, ["-D"]);
+  // ssh-add exits 2 when it cannot reach an agent: nothing is loaded.
+  if (r.status === 0 || r.status === 2) {
+    process.stdout.write(
+      r.status === 0
+        ? "sshk: all keys removed from the agent\n"
+        : "sshk: the agent is not running; no keys are loaded\n",
+    );
+    return;
+  }
+  fail(EXIT.agent, `ssh-add -D failed (exit ${r.status ?? "signal"})`);
+}
+
+function status(env: NodeJS.ProcessEnv): void {
+  const sock = fixedSocket(env);
+  if (sock === undefined) {
+    process.stdout.write("sshk: agent unknown (XDG_RUNTIME_DIR is not set)\n");
+    return;
+  }
+  const r = sshAdd(sock, ["-l"]);
+  if (r.status === 0) {
+    const lines = r.stdout.split("\n").filter((l) => l !== "");
+    process.stdout.write(`sshk: agent running, ${lines.length} key(s):\n`);
+    for (const line of lines) process.stdout.write(`  ${printable(line)}\n`);
+  } else if (r.status === 1) {
+    process.stdout.write("sshk: agent running, no keys\n");
+  } else if (r.status === 2) {
+    process.stdout.write("sshk: agent not running\n");
+  } else {
+    process.stdout.write("sshk: agent unknown (ssh-add did not answer)\n");
+  }
+}
+
+export type WaitProbe = "held" | "empty" | "unreachable";
+type WaitDependencies = {
+  now: () => number;
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  probe: () => Promise<WaitProbe>;
+  write: (line: string) => void;
+  intervalMs: number;
+};
+
+const WAIT_USAGE = "Usage: sshk wait [--timeout <minutes>]";
+const WAIT_PROBE_TIMEOUT_MS = 2000;
+const WAIT_INTERVAL_MS = 2000;
+
+export function parseWaitArgs(args: string[]): { timeoutMinutes: number } {
+  let timeoutMinutes = 60;
+  let hasTimeout = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== "--timeout")
+      throw new Error(`unknown argument: ${args[i]}`);
+    const value = args[++i];
+    if (
+      hasTimeout ||
+      !value ||
+      !/^\d+$/.test(value) ||
+      Number(value) < 1 ||
+      Number(value) > 480
+    ) {
+      throw new Error(
+        "--timeout must be specified once, in whole minutes from 1 to 480",
+      );
+    }
+    hasTimeout = true;
+    timeoutMinutes = Number(value);
+  }
+  return { timeoutMinutes };
+}
+
+// Asks the fixed agent whether it holds a key, by the exit code of ssh-add -l
+// alone (0 keys, 1 none, 2 not reachable). Asynchronous and capped, unlike
+// sshAdd: a hung agent must not stop wait from honouring its deadline or a
+// signal, and a synchronous call would not even run the signal handler.
+export function probeAgent(
+  sock: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs = WAIT_PROBE_TIMEOUT_MS,
+): Promise<WaitProbe> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      "ssh-add",
+      ["-l"],
+      {
+        env: agentEnv(sock, env),
+        timeout: timeoutMs,
+        killSignal: "SIGKILL",
+        encoding: "utf8",
+      },
+      (error) => {
+        if (error === null) return resolve("held");
+        // A killed (timed out) or missing ssh-add has a signal or string code.
+        const code: unknown = (error as { code?: unknown }).code;
+        resolve(code === 1 ? "empty" : "unreachable");
+      },
+    );
+    child.stdin?.end();
+  });
+}
+
+const waitDefaults = (): Omit<WaitDependencies, "probe"> => ({
+  now: () => performance.now(),
+  sleep: async (ms, signal) => {
+    try {
+      await delay(ms, undefined, { signal });
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    }
+  },
+  write: (line) => process.stdout.write(`${line}\n`),
+  intervalMs: WAIT_INTERVAL_MS,
+});
+
+export async function waitForKey(
+  timeoutMinutes: number,
+  dependencies: WaitDependencies,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<number> {
+  const deps = dependencies;
+  const deadline = deps.now() + timeoutMinutes * 60_000;
+  const interrupted = () => {
+    deps.write("sshk wait: interrupted");
+    return signal.reason === "SIGINT" ? 130 : 143;
+  };
+  deps.write(
+    `sshk wait: waiting for a key in the agent (up to ${timeoutMinutes} min); run: sshk unlock`,
+  );
+  for (;;) {
+    if (signal.aborted) return interrupted();
+    // The deadline is judged before the probe: a stuck probe then cannot push
+    // the end past the limit by more than its own cap.
+    const remaining = deadline - deps.now();
+    if (remaining <= 0) {
+      deps.write("sshk wait: timed out");
+      return 10;
+    }
+    const state = await deps.probe();
+    if (signal.aborted) return interrupted();
+    if (state === "held") {
+      deps.write("sshk wait: the agent holds a key");
+      return 0;
+    }
+    await deps.sleep(Math.min(deps.intervalMs, remaining), signal);
+  }
+}
+
+// The test-only SSHK_WAIT_INTERVAL_MS shortens the poll; production keeps 2 s,
+// the interval ghk wait uses.
+export async function waitMain(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  dependencies: Partial<WaitDependencies> = {},
+): Promise<number> {
+  let timeoutMinutes: number;
+  try {
+    timeoutMinutes = parseWaitArgs(args).timeoutMinutes;
+  } catch (error) {
+    process.stderr.write(
+      `sshk wait: ${(error as Error).message}\n${WAIT_USAGE}\n`,
+    );
+    return 64;
+  }
+  const sock = fixedSocket(env);
+  if (sock === undefined) {
+    process.stderr.write("sshk: XDG_RUNTIME_DIR is not set\n");
+    return EXIT.config;
+  }
+  const override = Number(env.SSHK_WAIT_INTERVAL_MS ?? "");
+  const deps: WaitDependencies = {
+    ...waitDefaults(),
+    probe: () => probeAgent(sock, env),
+    ...(Number.isInteger(override) && override > 0
+      ? { intervalMs: override }
+      : {}),
+    ...dependencies,
+  };
+  const controller = new AbortController();
+  const interrupt = () => controller.abort("SIGINT");
+  const terminate = () => controller.abort("SIGTERM");
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
+  try {
+    return await waitForKey(timeoutMinutes, deps, controller.signal);
+  } finally {
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", terminate);
+  }
+}
+
+export function main(argv: string[], env: NodeJS.ProcessEnv): void {
+  switch (argv[0]) {
+    case "unlock":
+      return unlock(env);
+    case "lock":
+      return lock(env);
+    case "status":
+      return status(env);
+    default:
+      // The bash entry validates arguments; reaching here means a direct run.
+      fail(
+        64,
+        "run it through the sshk command (unlock, lock, status or wait)",
+      );
+  }
+}
+
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  if (argv[0] === "wait") {
+    process.exit(await waitMain(argv.slice(1), process.env));
+  }
+  main(argv, process.env);
+}

@@ -939,3 +939,282 @@ test("expiry reads Unix seconds from a date field and ISO text", () => {
   assert.equal(parseExpiry("soon"), null);
   assert.equal(parseExpiry(""), null);
 });
+
+// ---- SSH key access (listSshKeys, pipePrivateKey, OP_* filter) ----
+
+// A fake op for SSH Key items. `item get` always fails: the only way to learn
+// a public key is `op read .../public_key`, so a call that asks for a whole
+// item cannot succeed. Every call logs the OP_* names it was started with.
+const FAKE_SSH_OP = `#!/bin/sh
+cmd="$1 $2"
+names=$(env | sed -n 's/^\\(OP_[A-Za-z0-9_]*\\)=.*/\\1/p' | sort | tr '\\n' ',')
+echo "$cmd|$names" >> "$FAKE_STATE/op-calls.log"
+case "$1" in
+  --version) exit 0 ;;
+  account) echo '[{"url":"my.1password.com"}]'; exit 0 ;;
+  whoami) [ -e "$FAKE_STATE/signed-in" ] && exit 0; exit 1 ;;
+  signin) : > "$FAKE_STATE/signed-in"; echo 'export OP_SESSION_new="sess-value"'; exit 0 ;;
+esac
+if [ "$cmd" = "item list" ]; then
+  echo '[{"id":"item1","title":"Key One","vault":{"id":"vaultA"}},{"id":"item2","title":"Key Two","vault":{"id":"vaultA"}}]'
+  exit 0
+fi
+if [ "$1" = read ]; then
+  case "$2" in
+    op://vaultA/*/public_key) [ -z "$FAKE_NO_PUB" ] || exit 1; id=\${2#op://vaultA/}; id=\${id%/public_key}; echo "ssh-ed25519 AAAA\${id}"; exit 0 ;;
+    *'/private_key?ssh-format=openssh')
+      [ -z "$FAKE_OP_READ_FAIL" ] || { echo "op read failed" >&2; exit "$FAKE_OP_READ_FAIL"; }
+      printf '%b' "$FAKE_KEY"; exit 0 ;;
+  esac
+fi
+exit 1
+`;
+
+const KEY_MARK = "key-marker-line";
+
+function sshSetup(command: "op" | "op.exe" = "op") {
+  const ctx = setup();
+  writeFakeBin(path.join(ctx.root, `bin/${command}`), FAKE_SSH_OP);
+  const recv = path.join(ctx.root, "bin/recv");
+  writeFakeBin(
+    recv,
+    `#!/bin/sh
+cat > "$FAKE_STATE/received"
+env > "$FAKE_STATE/recv-env"
+exit "\${RECV_EXIT:-0}"
+`,
+  );
+  return { ...ctx, recv };
+}
+
+function withProcessEnv<T>(
+  ctx: { env: Record<string, string> },
+  extra: Record<string, string>,
+  run: () => T,
+): T {
+  const saved = { ...process.env };
+  try {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, ctx.env, extra);
+    return run();
+  } finally {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+}
+
+test("listSshKeys returns id, title and public key, naming only public_key", () => {
+  const ctx = sshSetup();
+  const r = withProcessEnv(ctx, {}, () => new OnePassword("op").listSshKeys());
+  assert.ok(r.ok);
+  assert.deepEqual(r.value, [
+    {
+      id: "item1",
+      vaultId: "vaultA",
+      title: "Key One",
+      publicKey: "ssh-ed25519 AAAAitem1",
+    },
+    {
+      id: "item2",
+      vaultId: "vaultA",
+      title: "Key Two",
+      publicKey: "ssh-ed25519 AAAAitem2",
+    },
+  ]);
+  const calls = fs.readFileSync(path.join(ctx.state, "op-calls.log"), "utf8");
+  assert.ok(!calls.includes("item get"));
+  assert.ok(!calls.includes("private_key"));
+});
+
+test("listSshKeys fails when a public key cannot be read", () => {
+  const ctx = sshSetup();
+  const r = withProcessEnv(ctx, { FAKE_NO_PUB: "1" }, () =>
+    new OnePassword("op").listSshKeys(),
+  );
+  assert.equal(r.ok, false);
+});
+
+function pipe(
+  ctx: ReturnType<typeof sshSetup>,
+  extra: Record<string, string>,
+  receiver: Partial<Parameters<OnePassword["pipePrivateKey"]>[2]> = {},
+  command: "op" | "op.exe" = "op",
+) {
+  return withProcessEnv(ctx, { FAKE_KEY: KEY_MARK, ...extra }, () =>
+    new OnePassword(command).pipePrivateKey("vaultA", "item1", {
+      file: ctx.recv,
+      args: [],
+      ...receiver,
+    }),
+  );
+}
+
+test("pipePrivateKey delivers op's stdout to the receiver and shows it nowhere else", () => {
+  const ctx = sshSetup();
+  const r = pipe(ctx, {});
+  assert.ok(r.ok);
+  assert.equal(
+    fs.readFileSync(path.join(ctx.state, "received"), "utf8"),
+    KEY_MARK,
+  );
+  assert.ok(!JSON.stringify(r).includes(KEY_MARK));
+  const calls = fs.readFileSync(path.join(ctx.state, "op-calls.log"), "utf8");
+  assert.match(calls, /read op:\/\/vaultA\/item1\/private_key/);
+});
+
+test("pipePrivateKey strips CR from op.exe output only", () => {
+  const ctx = sshSetup("op.exe");
+  const r = pipe(ctx, { FAKE_KEY: "line1\\r\\nline2\\r\\n" }, {}, "op.exe");
+  assert.ok(r.ok);
+  assert.equal(
+    fs.readFileSync(path.join(ctx.state, "received"), "utf8"),
+    "line1\nline2\n",
+  );
+  const plain = sshSetup("op");
+  assert.ok(pipe(plain, { FAKE_KEY: "a\\r\\n" }).ok);
+  assert.equal(
+    fs.readFileSync(path.join(plain.state, "received"), "utf8"),
+    "a\r\n",
+  );
+});
+
+test("pipePrivateKey fails when op fails, without the mark in the reason", () => {
+  const ctx = sshSetup();
+  const r = pipe(ctx, { FAKE_OP_READ_FAIL: "1" });
+  assert.equal(r.ok, false);
+  assert.match(failReason(r), /op read failed/);
+  assert.ok(!JSON.stringify(r).includes(KEY_MARK));
+});
+
+test("pipePrivateKey fails when the receiver exits 1 or does not exist", () => {
+  const ctx = sshSetup();
+  const bad = pipe(ctx, { RECV_EXIT: "1" });
+  assert.equal(bad.ok, false);
+  assert.match(failReason(bad), /key receiver failed/);
+  assert.ok(!JSON.stringify(bad).includes(KEY_MARK));
+  const missing = pipe(ctx, {}, { file: path.join(ctx.root, "bin/nope") });
+  assert.equal(missing.ok, false);
+  assert.match(failReason(missing), /key receiver failed/);
+});
+
+test("excludeOpEnv leaves only the signin session in every op call", () => {
+  const ctx = sshSetup();
+  const dirty = {
+    OP_SESSION_x: "old",
+    OP_SERVICE_ACCOUNT_TOKEN: "tok",
+    OP_CONNECT_HOST: "h",
+    FAKE_KEY: KEY_MARK,
+  };
+  const r = withProcessEnv(ctx, dirty, () => {
+    const op = new OnePassword("op", { excludeOpEnv: true });
+    const signed = op.ensureSignedIn();
+    if (!signed.ok) return signed;
+    const listed = op.listSshKeys();
+    if (!listed.ok) return listed;
+    return op.pipePrivateKey("vaultA", "item1", { file: ctx.recv, args: [] });
+  });
+  assert.ok(r.ok);
+  const calls = fs
+    .readFileSync(path.join(ctx.state, "op-calls.log"), "utf8")
+    .trim()
+    .split("\n");
+  assert.ok(calls.length >= 6);
+  for (const line of calls) {
+    const [call, names] = line.split("|");
+    assert.match(names, /^(OP_SESSION_new,)?$/, `${call} saw ${names}`);
+  }
+  assert.ok(
+    calls.some((l) => l.startsWith("read ") && l.includes("OP_SESSION_new")),
+  );
+});
+
+test("without excludeOpEnv the caller's OP_* variables still reach op", () => {
+  const ctx = sshSetup();
+  withProcessEnv(ctx, { OP_SESSION_x: "old" }, () =>
+    new OnePassword("op").listSshKeys(),
+  );
+  const calls = fs.readFileSync(path.join(ctx.state, "op-calls.log"), "utf8");
+  assert.match(calls, /OP_SESSION_x/);
+});
+
+test("the receiver gets the caller's env and none of OP_* or the session, and ps shows no session value", async () => {
+  const ctx = sshSetup();
+  // A slow receiver keeps the pipeline alive long enough for ps to see it.
+  const slow = path.join(ctx.root, "bin/slowrecv");
+  writeFakeBin(
+    slow,
+    `#!/bin/sh
+cat > "$FAKE_STATE/received"
+env > "$FAKE_STATE/recv-env"
+: > "$FAKE_STATE/started"
+sleep 0.4
+`,
+  );
+  const dirty = { OP_SESSION_x: "old", OP_CONNECT_HOST: "h", ASKPASS_X: "bye" };
+  const saved = { ...process.env };
+  let result: ReturnType<OnePassword["pipePrivateKey"]> | undefined;
+  const psOut: string[] = [];
+  try {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, ctx.env, dirty, { FAKE_KEY: KEY_MARK });
+    const op = new OnePassword("op", { excludeOpEnv: true });
+    assert.ok(op.ensureSignedIn().ok);
+    // spawnSync blocks this process, so sample ps from a helper process.
+    const sampler = spawn(
+      "sh",
+      [
+        "-c",
+        `while [ ! -e "${ctx.state}/started" ]; do :; done; ps -eo args > "${ctx.state}/ps.out"`,
+      ],
+      { stdio: "ignore" },
+    );
+    result = op.pipePrivateKey("vaultA", "item1", {
+      file: slow,
+      args: [],
+      env: { SSH_AUTH_SOCK: "/run/x.sock" },
+      unsetEnv: ["ASKPASS_X"],
+    });
+    await new Promise((r) => sampler.on("exit", r));
+  } finally {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+  assert.ok(result?.ok);
+  const env = fs.readFileSync(path.join(ctx.state, "recv-env"), "utf8");
+  assert.ok(!/^OP_/m.test(env));
+  assert.ok(!env.includes("sess-value"));
+  assert.ok(!/^ASKPASS_X=/m.test(env));
+  assert.match(env, /^SSH_AUTH_SOCK=\/run\/x\.sock$/m);
+  void psOut;
+  const ps = fs.readFileSync(path.join(ctx.state, "ps.out"), "utf8");
+  assert.ok(!ps.includes("sess-value"));
+  assert.ok(!ps.includes(KEY_MARK));
+});
+
+test("resolveOpCommand and opNotice take another variable name and prefix", () => {
+  const no = () => false;
+  assert.deepEqual(
+    resolveOpCommand(
+      { SSHK_OP: "op", GH_AUTH_OP: "op.exe" },
+      no,
+      () => true,
+      "SSHK_OP",
+    ),
+    { ok: true, value: "op" },
+  );
+  assert.deepEqual(resolveOpCommand({ SSHK_OP: "OP" }, no, no, "SSHK_OP"), {
+    ok: false,
+    reason: 'SSHK_OP must be "op" or "op.exe"',
+  });
+  assert.deepEqual(resolveOpCommand({ SSHK_OP: "op.exe" }, no, no, "SSHK_OP"), {
+    ok: false,
+    reason: "SSHK_OP=op.exe but op.exe cannot run here",
+  });
+  const notice = opNotice("op.exe", "linux", {
+    prefix: "sshk",
+    variable: "SSHK_OP",
+  });
+  assert.ok(notice.startsWith("sshk:"));
+  assert.ok(notice.includes("set SSHK_OP=op"));
+  assert.ok(opNotice("op", "linux").startsWith("gh-auth: using the Linux op"));
+});
