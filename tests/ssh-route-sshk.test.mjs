@@ -8,6 +8,11 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
+import {
+  parseWaitArgs,
+  probeAgent,
+  waitForKey,
+} from "../home/dot_local/share/ssh-route/sshk.ts";
 
 const repo = path.join(import.meta.dirname, "..");
 const entry = path.join(repo, "home/dot_local/bin/executable_sshk");
@@ -286,7 +291,7 @@ function start(ctx, sub, { tty = true, env = {}, cwd = ctx.work } = {}) {
       });
     });
   });
-  return { done };
+  return { done, child, out: () => pipeOut };
 }
 const run = (ctx, sub, o) => start(ctx, sub, o).done;
 
@@ -308,6 +313,14 @@ function loaded(t, ctx = setup(t)) {
 }
 
 const concurrency = { concurrency: true };
+
+async function until(check) {
+  for (let i = 0; i < 500; i++) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail("condition not met");
+}
 
 describe("sshk unlock refusals", concurrency, () => {
   test(
@@ -932,6 +945,278 @@ describe("with git-ssh-route", concurrency, () => {
       r = ssh(ctx, 255);
       assert.equal(r.status, 255);
       assert.match(r.stderr, /run: sshk unlock/);
+      assert.match(r.stderr, /sshk wait/);
     },
   );
+});
+
+describe("sshk wait (functions)", concurrency, () => {
+  const simulation = (probes) => {
+    let now = 0;
+    let n = 0;
+    const lines = [];
+    const sleeps = [];
+    return {
+      lines,
+      sleeps,
+      deps: {
+        now: () => now,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          now += ms;
+        },
+        probe: async () => probes[Math.min(n++, probes.length - 1)],
+        write: (line) => lines.push(line),
+        intervalMs: 2000,
+      },
+    };
+  };
+
+  test("arguments: default 60, bounds, and rejects", () => {
+    assert.deepEqual(parseWaitArgs([]), { timeoutMinutes: 60 });
+    assert.deepEqual(parseWaitArgs(["--timeout", "1"]), { timeoutMinutes: 1 });
+    assert.deepEqual(parseWaitArgs(["--timeout", "480"]), {
+      timeoutMinutes: 480,
+    });
+    for (const bad of [
+      ["--timeout", "0"],
+      ["--timeout", "481"],
+      ["--timeout", "x"],
+      ["--timeout"],
+      ["--timeout", "5", "--timeout", "6"],
+      ["extra"],
+      ["--timeout", "5", "extra"],
+    ]) {
+      assert.throws(() => parseWaitArgs(bad), undefined, bad.join(" "));
+    }
+  });
+
+  test("a key already there: 0 without sleeping", async () => {
+    const sim = simulation(["held"]);
+    assert.equal(await waitForKey(60, sim.deps), 0);
+    assert.deepEqual(sim.sleeps, []);
+    assert.deepEqual(sim.lines, [
+      "sshk wait: waiting for a key in the agent (up to 60 min); run: sshk unlock",
+      "sshk wait: the agent holds a key",
+    ]);
+  });
+
+  test("empty and unreachable both keep waiting until a key appears", async () => {
+    const sim = simulation(["empty", "unreachable", "held"]);
+    assert.equal(await waitForKey(60, sim.deps), 0);
+    assert.deepEqual(sim.sleeps, [2000, 2000]);
+  });
+
+  test("the limit: 10, after 60 simulated minutes, with the last line saying so", async () => {
+    const sim = simulation(["empty"]);
+    assert.equal(await waitForKey(60, sim.deps), 10);
+    assert.equal(sim.lines.at(-1), "sshk wait: timed out");
+    assert.equal(
+      sim.sleeps.reduce((a, b) => a + b, 0),
+      60 * 60_000,
+    );
+  });
+
+  test("the deadline is judged before the probe", async () => {
+    let probed = 0;
+    let now = 0;
+    const lines = [];
+    const code = await waitForKey(1, {
+      now: () => now,
+      sleep: async () => {
+        now += 60_000;
+      },
+      probe: async () => {
+        probed++;
+        return "empty";
+      },
+      write: (l) => lines.push(l),
+      intervalMs: 60_000,
+    });
+    assert.equal(code, 10);
+    assert.equal(probed, 1);
+  });
+
+  test("a signal gives 130 or 143 and a closing line", async () => {
+    for (const [reason, code] of [
+      ["SIGINT", 130],
+      ["SIGTERM", 143],
+    ]) {
+      const sim = simulation(["empty"]);
+      const c = new AbortController();
+      sim.deps.probe = async () => {
+        c.abort(reason);
+        return "empty";
+      };
+      assert.equal(await waitForKey(60, sim.deps, c.signal), code);
+      assert.equal(sim.lines.at(-1), "sshk wait: interrupted");
+    }
+  });
+
+  test("a hung ssh-add -l counts as unreachable after its cap", async (t) => {
+    const ctx = setup(t);
+    fs.writeFileSync(
+      path.join(ctx.bin, "ssh-add"),
+      "#!/bin/bash\nexec sleep 3\n",
+      { mode: 0o755 },
+    );
+    const savedPath = process.env.PATH;
+    process.env.PATH = ctx.env.PATH;
+    t.after(() => {
+      process.env.PATH = savedPath;
+    });
+    const started = Date.now();
+    const state = await probeAgent(ctx.fixedSock, process.env, 200);
+    assert.equal(state, "unreachable");
+    assert.ok(Date.now() - started < 1500, "the cap did not apply");
+  });
+});
+
+describe("sshk wait (process)", concurrency, () => {
+  const fast = { SSHK_WAIT_INTERVAL_MS: "50" };
+  const wait = (ctx, args = [], env = {}) => {
+    const merged = { ...ctx.env, ...fast, ...env };
+    for (const k of Object.keys(merged))
+      if (merged[k] === undefined) delete merged[k];
+    const [cmd, argv] = noTerminal(["bash", entry, "wait", ...args]);
+    const child = spawn(cmd, argv, {
+      env: merged,
+      cwd: ctx.work,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.stdin.end();
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c) => (out += c));
+    child.stderr.on("data", (c) => (err += c));
+    const killer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+    const done = new Promise((resolve) =>
+      child.on("close", (status, signal) => {
+        clearTimeout(killer);
+        resolve({ status, signal, out, err });
+      }),
+    );
+    return { child, done, out: () => out };
+  };
+
+  test(
+    "a key is already there: 0, no terminal, no 1Password",
+    opts,
+    async (t) => {
+      const ctx = setup(t);
+      ctx.startAgent(ctx.fixedSock);
+      const key = ctx.genKey("k");
+      ctx.addToAgent(ctx.fixedSock, key);
+      const started = Date.now();
+      const r = await wait(ctx).done;
+      assert.equal(r.status, 0, r.err);
+      assert.ok(Date.now() - started < 1000);
+      assert.match(r.out, /holds a key/);
+      assert.ok(!r.out.includes(key.body) && !r.out.includes(key.fp));
+      assert.deepEqual(ctx.calls(), []);
+    },
+  );
+
+  test("a key put in 0.3 s later: 0", opts, async (t) => {
+    const ctx = setup(t);
+    ctx.startAgent(ctx.fixedSock);
+    const key = ctx.genKey("k");
+    const w = wait(ctx);
+    await until(() => w.out().includes("waiting for a key"));
+    await new Promise((r) => setTimeout(r, 300));
+    ctx.addToAgent(ctx.fixedSock, key);
+    const r = await w.done;
+    assert.equal(r.status, 0, r.err);
+    assert.match(
+      r.out,
+      /waiting for a key in the agent \(up to 60 min\); run: sshk unlock/,
+    );
+    assert.match(r.out, /holds a key/);
+    assert.deepEqual(ctx.calls(), []);
+  });
+
+  test("the agent starts later: 0", opts, async (t) => {
+    const ctx = setup(t);
+    const key = ctx.genKey("k");
+    const w = wait(ctx);
+    await until(() => w.out().includes("waiting for a key"));
+    await new Promise((r) => setTimeout(r, 200));
+    ctx.startAgent(ctx.fixedSock);
+    ctx.addToAgent(ctx.fixedSock, key);
+    const r = await w.done;
+    assert.equal(r.status, 0, r.err);
+  });
+
+  test("an unlock holding the lock does not block wait", opts, async (t) => {
+    const { ctx } = loaded(t);
+    const first = start(ctx, "unlock", { env: { FAKE_OP_HOLD: "1" } });
+    await untilExists(path.join(ctx.state, "held"));
+    const w = wait(ctx);
+    await until(() => w.out().includes("waiting for a key"));
+    fs.writeFileSync(path.join(ctx.state, "release"), "");
+    assert.equal((await first.done).status, 0);
+    const r = await w.done;
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /holds a key/);
+  });
+
+  test(
+    "SIGTERM: 143, SIGINT: 130, each with a closing line",
+    opts,
+    async (t) => {
+      for (const [sig, code] of [
+        ["SIGTERM", 143],
+        ["SIGINT", 130],
+      ]) {
+        const ctx = setup(t);
+        ctx.startAgent(ctx.fixedSock);
+        const w = wait(ctx);
+        await until(() => w.out().includes("waiting for a key"));
+        w.child.kill(sig);
+        const r = await w.done;
+        assert.equal(r.status, code, `${sig}: ${r.err}`);
+        assert.match(r.out, /sshk wait: interrupted\n$/);
+      }
+    },
+  );
+
+  test("bad arguments: 64", opts, async (t) => {
+    const ctx = setup(t);
+    for (const args of [
+      ["--timeout", "0"],
+      ["--timeout", "481"],
+      ["--timeout", "x"],
+      ["--timeout", "5", "--timeout", "6"],
+      ["extra"],
+    ]) {
+      const r = await wait(ctx, args).done;
+      assert.equal(r.status, 64, args.join(" "));
+      assert.match(r.err, /Usage: sshk wait/);
+    }
+  });
+
+  test("XDG_RUNTIME_DIR unset: 2", opts, async (t) => {
+    const ctx = setup(t);
+    const r = await wait(ctx, [], { XDG_RUNTIME_DIR: undefined }).done;
+    assert.equal(r.status, 2, r.err);
+    assert.match(r.err, /XDG_RUNTIME_DIR/);
+  });
+
+  test("--help lists wait and its exit codes", opts, async (t) => {
+    const ctx = setup(t);
+    const r = await run(ctx, "--help", { tty: false });
+    assert.match(r.out, /wait \[--timeout <minutes>\]/);
+    assert.match(r.out, /wait: 10 timeout, 130 SIGINT, 143 SIGTERM/);
+  });
+
+  test("wait never starts op or op.exe", opts, async (t) => {
+    const ctx = setup(t);
+    ctx.startAgent(ctx.fixedSock);
+    const w = wait(ctx);
+    await until(() => w.out().includes("waiting for a key"));
+    await new Promise((r) => setTimeout(r, 200));
+    w.child.kill("SIGTERM");
+    await w.done;
+    assert.deepEqual(ctx.calls(), []);
+  });
 });

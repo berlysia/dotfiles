@@ -1,7 +1,8 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { defaultConfigPath, readConfig } from "../gh-auth/lib/config.ts";
 import { coreLimitIsZero } from "../gh-auth/lib/core-limit.ts";
 import { isHuman } from "../gh-auth/lib/human.ts";
@@ -33,6 +34,7 @@ import {
 // XDG_RUNTIME_DIR, op choice, signing key), 4 agent or 1Password (cannot load,
 // the agent does not hold what the list names, op failed), 5 not a human,
 // 9 another sshk is running (the bash entry), 64 usage (the bash entry).
+// wait: 10 timeout, 130 SIGINT, 143 SIGTERM.
 const EXIT = { config: 2, agent: 4, notHuman: 5 } as const;
 
 // ssh-add must never fall back to a graphical or helper prompt: a key that
@@ -349,6 +351,162 @@ function status(env: NodeJS.ProcessEnv): void {
   }
 }
 
+export type WaitProbe = "held" | "empty" | "unreachable";
+type WaitDependencies = {
+  now: () => number;
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  probe: () => Promise<WaitProbe>;
+  write: (line: string) => void;
+  intervalMs: number;
+};
+
+const WAIT_USAGE = "Usage: sshk wait [--timeout <minutes>]";
+const WAIT_PROBE_TIMEOUT_MS = 2000;
+const WAIT_INTERVAL_MS = 2000;
+
+export function parseWaitArgs(args: string[]): { timeoutMinutes: number } {
+  let timeoutMinutes = 60;
+  let hasTimeout = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== "--timeout")
+      throw new Error(`unknown argument: ${args[i]}`);
+    const value = args[++i];
+    if (
+      hasTimeout ||
+      !value ||
+      !/^\d+$/.test(value) ||
+      Number(value) < 1 ||
+      Number(value) > 480
+    ) {
+      throw new Error(
+        "--timeout must be specified once, in whole minutes from 1 to 480",
+      );
+    }
+    hasTimeout = true;
+    timeoutMinutes = Number(value);
+  }
+  return { timeoutMinutes };
+}
+
+// Asks the fixed agent whether it holds a key, by the exit code of ssh-add -l
+// alone (0 keys, 1 none, 2 not reachable). Asynchronous and capped, unlike
+// sshAdd: a hung agent must not stop wait from honouring its deadline or a
+// signal, and a synchronous call would not even run the signal handler.
+export function probeAgent(
+  sock: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs = WAIT_PROBE_TIMEOUT_MS,
+): Promise<WaitProbe> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      "ssh-add",
+      ["-l"],
+      {
+        env: agentEnv(sock, env),
+        timeout: timeoutMs,
+        killSignal: "SIGKILL",
+        encoding: "utf8",
+      },
+      (error) => {
+        if (error === null) return resolve("held");
+        // A killed (timed out) or missing ssh-add has a signal or string code.
+        const code: unknown = (error as { code?: unknown }).code;
+        resolve(code === 1 ? "empty" : "unreachable");
+      },
+    );
+    child.stdin?.end();
+  });
+}
+
+const waitDefaults = (): Omit<WaitDependencies, "probe"> => ({
+  now: () => performance.now(),
+  sleep: async (ms, signal) => {
+    try {
+      await delay(ms, undefined, { signal });
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    }
+  },
+  write: (line) => process.stdout.write(`${line}\n`),
+  intervalMs: WAIT_INTERVAL_MS,
+});
+
+export async function waitForKey(
+  timeoutMinutes: number,
+  dependencies: WaitDependencies,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<number> {
+  const deps = dependencies;
+  const deadline = deps.now() + timeoutMinutes * 60_000;
+  const interrupted = () => {
+    deps.write("sshk wait: interrupted");
+    return signal.reason === "SIGINT" ? 130 : 143;
+  };
+  deps.write(
+    `sshk wait: waiting for a key in the agent (up to ${timeoutMinutes} min); run: sshk unlock`,
+  );
+  for (;;) {
+    if (signal.aborted) return interrupted();
+    // The deadline is judged before the probe: a stuck probe then cannot push
+    // the end past the limit by more than its own cap.
+    const remaining = deadline - deps.now();
+    if (remaining <= 0) {
+      deps.write("sshk wait: timed out");
+      return 10;
+    }
+    const state = await deps.probe();
+    if (signal.aborted) return interrupted();
+    if (state === "held") {
+      deps.write("sshk wait: the agent holds a key");
+      return 0;
+    }
+    await deps.sleep(Math.min(deps.intervalMs, remaining), signal);
+  }
+}
+
+// The test-only SSHK_WAIT_INTERVAL_MS shortens the poll; production keeps 2 s,
+// the interval ghk wait uses.
+export async function waitMain(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  dependencies: Partial<WaitDependencies> = {},
+): Promise<number> {
+  let timeoutMinutes: number;
+  try {
+    timeoutMinutes = parseWaitArgs(args).timeoutMinutes;
+  } catch (error) {
+    process.stderr.write(
+      `sshk wait: ${(error as Error).message}\n${WAIT_USAGE}\n`,
+    );
+    return 64;
+  }
+  const sock = fixedSocket(env);
+  if (sock === undefined) {
+    process.stderr.write("sshk: XDG_RUNTIME_DIR is not set\n");
+    return EXIT.config;
+  }
+  const override = Number(env.SSHK_WAIT_INTERVAL_MS ?? "");
+  const deps: WaitDependencies = {
+    ...waitDefaults(),
+    probe: () => probeAgent(sock, env),
+    ...(Number.isInteger(override) && override > 0
+      ? { intervalMs: override }
+      : {}),
+    ...dependencies,
+  };
+  const controller = new AbortController();
+  const interrupt = () => controller.abort("SIGINT");
+  const terminate = () => controller.abort("SIGTERM");
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
+  try {
+    return await waitForKey(timeoutMinutes, deps, controller.signal);
+  } finally {
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", terminate);
+  }
+}
+
 export function main(argv: string[], env: NodeJS.ProcessEnv): void {
   switch (argv[0]) {
     case "unlock":
@@ -359,8 +517,17 @@ export function main(argv: string[], env: NodeJS.ProcessEnv): void {
       return status(env);
     default:
       // The bash entry validates arguments; reaching here means a direct run.
-      fail(64, "run it through the sshk command (unlock, lock or status)");
+      fail(
+        64,
+        "run it through the sshk command (unlock, lock, status or wait)",
+      );
   }
 }
 
-if (import.meta.main) main(process.argv.slice(2), process.env);
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  if (argv[0] === "wait") {
+    process.exit(await waitMain(argv.slice(1), process.env));
+  }
+  main(argv, process.env);
+}

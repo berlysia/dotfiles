@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sshk: the command a human types to put SSH keys for git into the fixed agent
-# (git-ssh-route authenticates with it). Subcommands unlock, lock and status.
+# (git-ssh-route authenticates with it). Subcommands unlock, lock, status and wait.
 # Deployed at ~/.local/bin/sshk; the logic lives under ~/.local/share/ssh-route/.
 # Order: --help first, then argument checks, then core dumps off once for every
 # subcommand and child, then the work under one lock.
@@ -14,10 +14,13 @@ Usage: sshk <subcommand>
            Needs a human at a terminal. Never loads the git signing key.
   lock     Remove every key from the agent. Does not need a human.
   status   Show whether the agent runs and which keys it holds. Does not need a human.
+  wait [--timeout <minutes>]
+           Wait until the agent holds a key (default 60 minutes; range 1-480).
+           Takes no lock and does not call 1Password. Does not need a human.
 SSHK_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
 Exit codes: 0 ok, 2 config (key list, gh-auth config, XDG_RUNTIME_DIR, op choice,
 signing key), 4 agent or 1Password, 5 not a human, 9 another sshk is running,
-64 usage. status always exits 0.
+64 usage. status always exits 0; wait: 10 timeout, 130 SIGINT, 143 SIGTERM.
 USAGE
 }
 
@@ -37,6 +40,7 @@ done
 sub="$1"
 shift
 case "$sub" in
+wait) ;; # wait parses its own arguments (exit 64 from the TypeScript side)
 unlock | lock | status) [ $# -eq 0 ] || bad_usage "$sub takes no arguments" ;;
 *) bad_usage "unknown subcommand: $sub" ;;
 esac
@@ -49,6 +53,12 @@ run_ts() {
 # 3. Core dumps off for this process and every child (a 1Password session and
 # the keys in transit must not reach a core file).
 ulimit -c 0 || { echo "sshk: could not disable core dumps" >&2; exit 2; }
+
+# wait reads only and may run for hours: no lock, so it answers while an unlock
+# runs; exec so that a signal reaches the TypeScript process directly.
+if [ "$sub" = wait ]; then
+    exec bun --config=/dev/null --no-env-file --no-install run --silent "$share/sshk.ts" wait "$@"
+fi
 
 # status reads only; it takes no lock so it answers while an unlock waits.
 if [ "$sub" = status ]; then

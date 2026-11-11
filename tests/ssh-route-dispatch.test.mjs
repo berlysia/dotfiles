@@ -142,6 +142,7 @@ test("auth: 255 with an empty fixed agent adds the unlock hint", (t) => {
   const r = f.run(sshRoute, ["host"], { FAKE_EXIT: "255" });
   assert.equal(r.status, 255);
   assert.match(r.stderr, /no key in the agent; run: sshk unlock/);
+  assert.match(r.stderr, /sshk wait/);
 });
 
 test("auth: 255 with no fixed agent says it is not running", (t) => {
