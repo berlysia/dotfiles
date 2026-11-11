@@ -11,34 +11,35 @@ if [[ ! -f "$DATA_FILE" ]]; then
   exit 1
 fi
 
-# Function to check template
+# Render using the same source root as apply. A modify-template emits another
+# template first; validate its result with an empty destination as initial input.
 check_template() {
     local template="$1"
-    local name
-    name="$(basename "$template")"
+    local rendered
 
-    echo -n "Checking $name... "
-
-    # Try to render and validate
-    # Use -S/--source to specify the repository root as chezmoi source directory
-    if chezmoi execute-template --source . --config-format json --config "$DATA_FILE" < "$template" 2>/dev/null | jq empty 2>/dev/null; then
-        echo "✅"
-        return 0
-    else
-        echo "❌"
-        echo "Error details:"
-        chezmoi execute-template --source . --config-format json --config "$DATA_FILE" < "$template" 2>&1 | head -20
+    echo "Checking $template..."
+    if ! rendered=$(chezmoi execute-template --source home --config-format json --config "$DATA_FILE" --file "$template"); then
         return 1
     fi
+    if [[ "$rendered" == *'{{/* chezmoi:modify-template */}}'* ]]; then
+        if ! rendered=$(chezmoi execute-template --source home --config-format json --config "$DATA_FILE" --with-stdin "$rendered" < /dev/null); then
+            return 1
+        fi
+    fi
+    # -s also rejects empty output; jq empty alone accepts it as valid JSON.
+    if ! printf '%s\n' "$rendered" | jq -e -s 'length == 1' > /dev/null; then
+        return 1
+    fi
+    echo "✅"
 }
 
 # Check all JSON templates (excluding node_modules)
 ERRORS=0
 while IFS= read -r -d '' template; do
     if ! check_template "$template"; then
-        ((ERRORS++))
+        ERRORS=$((ERRORS + 1))
     fi
-done < <(find . -name "*.json.tmpl" -type f -not -path "*/node_modules/*" -print0)
+done < <(find home -name "*.json.tmpl" -type f -not -path "*/node_modules/*" -print0)
 
 if [ "$ERRORS" -gt 0 ]; then
     echo "❌ Found $ERRORS invalid template(s)"

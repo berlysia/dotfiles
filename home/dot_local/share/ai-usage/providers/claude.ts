@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type FetchOpts, isRecord, readJsonFile } from "../lib.ts";
 
+import { readClaudeKeychain, usesMacOSLoginHome } from "../macos-auth.ts";
+
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 
 export async function fetchClaudeUsage(
@@ -17,6 +19,9 @@ export async function fetchClaudeUsage(
   if (fromEnv) {
     token = fromEnv;
     authSource = "CLAUDE_ACCESS_TOKEN";
+  } else if (!opts.authFile && usesMacOSLoginHome() && !existsSync(authPath)) {
+    token = readClaudeKeychain();
+    authSource = "macOS Keychain";
   } else {
     if (!existsSync(authPath)) {
       throw new Error(

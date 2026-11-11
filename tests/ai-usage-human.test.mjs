@@ -303,3 +303,20 @@ test("the removed names exit with 2", () => {
     assert.match(run.stderr, /unknown argument/);
   }
 });
+
+test("Cursor shows billing period usage when the API does not identify a weekly window", () => {
+  const out = formatHuman([
+    {
+      provider: "cursor",
+      ok: true,
+      data: {
+        periodUsage: {
+          planUsage: { totalPercentUsed: 42 },
+          billingCycleEnd: String(Date.parse(RESET)),
+        },
+      },
+      summary: summary(null, null),
+    },
+  ]);
+  assert.equal(out, `Cursor  period 42% (${localReset})\n`);
+});

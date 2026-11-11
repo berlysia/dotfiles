@@ -7,6 +7,7 @@ import {
   RETENTION_MS,
   type ProviderId,
   type ProviderState,
+  type UsageResponse,
 } from "./history-types.ts";
 import { type FetchOpts } from "./lib.ts";
 import { fetchClaudeUsage } from "./providers/claude.ts";
@@ -22,6 +23,7 @@ import {
 
 type Fetcher = (opts: FetchOpts) => Promise<Record<string, unknown>>;
 type CommandDeps = {
+  createStore?: (file?: string) => HistoryStore;
   fetchers?: Partial<Record<ProviderId, Fetcher>>;
 };
 const FETCHERS: Record<ProviderId, Fetcher> = {
@@ -186,7 +188,9 @@ export async function runHistoryCommand(
   }
   let store: HistoryStore | undefined;
   try {
-    store = new HistoryStore(opts.db);
+    store = deps.createStore
+      ? deps.createStore(opts.db)
+      : new HistoryStore(opts.db);
     if (opts.migrate) {
       const result = store.migrateDashboard(opts.migrate, Date.now());
       process.stderr.write(`ai-usage: migration ${JSON.stringify(result)}\n`);
@@ -209,25 +213,7 @@ export async function runHistoryCommand(
             opts.since ?? Date.now() - RETENTION_MS,
           );
     Object.assign(result, imported);
-    if (opts.summary) {
-      const providers = Object.fromEntries(
-        Object.entries(result.providers).map(([id, state]) => [
-          id,
-          state.status === "error"
-            ? { ok: false, error: legacyError(state.reason) }
-            : { ok: true, ...toSummary(state) },
-        ]),
-      );
-      process.stdout.write(
-        `${JSON.stringify({ fetchedAt: new Date(result.generatedAt).toISOString(), providers }, null, 2)}\n`,
-      );
-    } else process.stdout.write(`${JSON.stringify(result)}\n`);
-    for (const [id, state] of Object.entries(result.providers)) {
-      if (state.status === "error") {
-        process.stderr.write(`ai-usage: ${id}: ${state.reason}\n`);
-        process.exitCode = 1;
-      }
-    }
+    printCurrent(result, opts.summary);
     if (Object.keys(imported.diagnostics).length) {
       process.stderr.write(
         `ai-usage: import ${JSON.stringify(imported.diagnostics)}\n`,
@@ -235,6 +221,37 @@ export async function runHistoryCommand(
       process.exitCode = 1;
     }
   } catch (error) {
+    const code =
+      error instanceof Error && "code" in error ? error.code : undefined;
+    if (
+      command === "current" &&
+      !opts.migrate &&
+      store === undefined &&
+      (code === "EPERM" || code === "EACCES" || code === "EROFS")
+    ) {
+      process.stderr.write(
+        `ai-usage: history_unavailable (${code}); fetching without cache\n`,
+      );
+      const providers = Object.fromEntries(
+        await Promise.all(
+          opts.ids.map(
+            async (id) =>
+              [id, await fetchState(id, opts, deps.fetchers?.[id])] as const,
+          ),
+        ),
+      );
+      printCurrent(
+        {
+          v: 1,
+          generatedAt: Date.now(),
+          providers,
+          importPending: false,
+          diagnostics: {},
+        },
+        opts.summary,
+      );
+      return;
+    }
     process.stderr.write(`ai-usage: history_failed (${errorCodeArg(error)})\n`);
     process.exitCode = 1;
   } finally {
@@ -251,4 +268,26 @@ function legacyError(reason: string): string {
 function errorCodeArg(error: unknown): string {
   const message = error instanceof Error ? error.message : "failed";
   return /^[a-z_]+$/.test(message) ? message : "storage_or_import_failed";
+}
+
+function printCurrent(result: UsageResponse, summary: boolean): void {
+  if (summary) {
+    const providers = Object.fromEntries(
+      Object.entries(result.providers).map(([id, state]) => [
+        id,
+        state.status === "error"
+          ? { ok: false, error: legacyError(state.reason) }
+          : { ok: true, ...toSummary(state) },
+      ]),
+    );
+    process.stdout.write(
+      `${JSON.stringify({ fetchedAt: new Date(result.generatedAt).toISOString(), providers }, null, 2)}\n`,
+    );
+  } else process.stdout.write(`${JSON.stringify(result)}\n`);
+  for (const [id, state] of Object.entries(result.providers)) {
+    if (state.status === "error") {
+      process.stderr.write(`ai-usage: ${id}: ${state.reason}\n`);
+      process.exitCode = 1;
+    }
+  }
 }
