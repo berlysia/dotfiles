@@ -22,6 +22,7 @@ Thumbs.db
 *.temp
 *.log
 .tmp/
+home/dot_claude/hooks/tests/unit/.feedback-flush-*/
 
 # Local environment files (if any)
 .env.local
