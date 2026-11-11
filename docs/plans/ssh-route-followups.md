@@ -43,7 +43,10 @@
 
 ## 周辺の作業
 
-- 3 本の PR は CI が動かないまま入った。CI が直ったら、master の CI の結果を確かめる
+- 5 本の PR は、GitHub Actions がジョブを起動しないまま入った（アカウントの課金と支出上限が原因）。Actions が動くようになったら、master の CI の結果を確かめる
+- macOS の unit のテストの matrix は、新しいテストを一度も走らせていない。Mac で `bun run test` を 1 回実行する
+  - `tests/ssh-route-*`
+  - `tests/ope-op-select.test.mjs`
+  - `tests/dotfiles-tailnet-ssh.test.mjs`
 - `docs/tailnet-ssh.md` の本文に、japanese-check の候補が 17 件残っている。今回の変更より前からある。本文の推敲は別の作業にする
 - `bun run test:heavy` は `bun run test` に含まれない。`home/dot_local/bin` にコマンドを足したら、`tests/heavy/cli-help.test.mjs` の表に行が要る
-- `sshk` の使い方と、戻し方の手順を書く利用者向けの文書が無い。戻し方の要点は ADR-0083 の K4 にある
