@@ -27,7 +27,12 @@ interface Host {
   name: string;
   hostname: string;
   user: string;
+  // Absent in settings written before agent forwarding existed; absent means
+  // "do not forward" (fail closed).
+  platform?: "darwin" | "linux";
 }
+const ONE_PASSWORD_AGENT_SOCKET =
+  "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
 interface Settings {
   clientPublicKey: string;
   authorizedKeys: string[];
@@ -183,6 +188,12 @@ function token(
   return value;
 }
 
+function hostPlatform(value: unknown): "darwin" | "linux" {
+  if (value !== "darwin" && value !== "linux")
+    throw new Error("Invalid host platform");
+  return value;
+}
+
 export function validateSettings(value: unknown): Settings {
   const input = record(value);
   if (!isArray(input.authorizedKeys) || !isArray(input.hosts)) {
@@ -211,6 +222,9 @@ export function validateSettings(value: unknown): Settings {
         /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/,
       ),
       user: token(host.user, "login user"),
+      ...(host.platform === undefined
+        ? {}
+        : { platform: hostPlatform(host.platform) }),
     };
   });
   const localName =
@@ -317,11 +331,14 @@ function renderSnapshot(
       : `    IdentityFile ~/.ssh/tailnet-keys/${keyId(settings.clientPublicKey)}`,
     ...(settings.identityMode === "local" ? ["    IdentityAgent none"] : []),
     "    IdentitiesOnly yes",
-    "    ForwardAgent no",
+    // Only a macOS client holds the 1Password agent, and only Linux/WSL hosts
+    // are meant to use it (git auth and signing there). Anything else, or an
+    // unknown destination platform, keeps forwarding off.
+    platform === "darwin" && host.platform === "linux"
+      ? `    ForwardAgent "${ONE_PASSWORD_AGENT_SOCKET}"`
+      : "    ForwardAgent no",
     ...(settings.identityMode === "legacy-agent" && platform === "darwin"
-      ? [
-          '    IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"',
-        ]
+      ? [`    IdentityAgent "${ONE_PASSWORD_AGENT_SOCKET}"`]
       : []),
     "",
   ]);
@@ -1245,10 +1262,11 @@ function settingsFor(
         ? entry.previousKeys.map((key) => key.publicKey)
         : []),
     ]),
-    hosts: inventory.machines.map(({ name, hostname, user }) => ({
+    hosts: inventory.machines.map(({ name, hostname, user, platform }) => ({
       name,
       hostname,
       user,
+      platform,
     })),
   });
 }

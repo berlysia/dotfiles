@@ -772,3 +772,75 @@ test("an unknown controller identity is never used to contact receivers", (t) =>
     /Unregistered client key/,
   );
 });
+
+const ONE_PASSWORD_SOCKET =
+  "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
+
+function forwardingConfig(t, { client, platform, identityMode, omitPlatform }) {
+  const home = fixture(t);
+  const input = settings();
+  if (identityMode) input.identityMode = identityMode;
+  if (!omitPlatform) input.hosts[0].platform = platform;
+  applySettings(home, input, client);
+  return readFileSync(join(home, ".ssh/config"), "utf8");
+}
+
+test("a macOS client forwards the 1Password agent to Linux hosts only", (t) => {
+  const config = forwardingConfig(t, { client: "darwin", platform: "linux" });
+  assert.ok(config.includes(`    ForwardAgent "${ONE_PASSWORD_SOCKET}"\n`));
+  assert.ok(!config.includes("ForwardAgent no"));
+});
+
+test("a macOS client does not forward to macOS hosts", (t) => {
+  const config = forwardingConfig(t, { client: "darwin", platform: "darwin" });
+  assert.ok(config.includes("    ForwardAgent no\n"));
+  assert.ok(!config.includes(ONE_PASSWORD_SOCKET));
+});
+
+test("a Linux client never forwards, even to Linux hosts", (t) => {
+  const config = forwardingConfig(t, { client: "linux", platform: "linux" });
+  assert.ok(config.includes("    ForwardAgent no\n"));
+  assert.ok(!config.includes(ONE_PASSWORD_SOCKET));
+});
+
+test("forwarding is independent of the identity mode", (t) => {
+  const local = forwardingConfig(t, {
+    client: "darwin",
+    platform: "linux",
+    identityMode: "local",
+  });
+  assert.ok(local.includes(`    ForwardAgent "${ONE_PASSWORD_SOCKET}"\n`));
+  assert.ok(local.includes("    IdentityAgent none\n"));
+  const legacy = forwardingConfig(t, {
+    client: "darwin",
+    platform: "linux",
+    identityMode: "legacy-agent",
+  });
+  assert.ok(legacy.includes(`    ForwardAgent "${ONE_PASSWORD_SOCKET}"\n`));
+  assert.ok(legacy.includes(`    IdentityAgent "${ONE_PASSWORD_SOCKET}"\n`));
+  assert.ok(!legacy.includes("IdentityAgent none"));
+});
+
+test("settings written before host platforms existed parse and do not forward", (t) => {
+  const old = settings();
+  assert.equal(old.hosts[0].platform, undefined);
+  assert.equal(validateSettings(old).hosts[0].platform, undefined);
+  const config = forwardingConfig(t, { client: "darwin", omitPlatform: true });
+  assert.ok(config.includes("    ForwardAgent no\n"));
+  assert.ok(!config.includes(ONE_PASSWORD_SOCKET));
+});
+
+test("an unknown host platform is rejected", () => {
+  const input = settings();
+  input.hosts[0].platform = "windows";
+  assert.throws(() => validateSettings(input), /Invalid host platform/);
+});
+
+test("settings built from the inventory carry each host's platform", (t) => {
+  const model = scenario(t);
+  const hosts = bootstrapFrom1Password("controller", model.run).hosts;
+  assert.deepEqual(
+    hosts.map((host) => host.platform),
+    model.inventory.machines.map((machine) => machine.platform),
+  );
+});
