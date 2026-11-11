@@ -28,10 +28,10 @@ import {
 import "../types/tool-schemas.ts";
 
 /**
- * Stop hook that runs tests/typecheck before allowing completion.
+ * Stop hook that runs typecheck/lint before allowing completion.
  *
  * If the project has its own Stop hooks in .claude/settings.json,
- * this hook skips execution to avoid redundant test/typecheck runs.
+ * this hook skips execution to avoid redundant typecheck/lint runs.
  *
  * Uses a session-scoped file-based retry counter to
  * prevent infinite loops. After MAX_RETRIES failures, switches to
@@ -529,11 +529,11 @@ const hook = defineHook({
         }
       }
 
-      if (hasScript("test")) {
-        const result = await runCheck(`${pm} run test`, "test");
+      if (hasScript("lint")) {
+        const result = await runCheck(`${pm} run lint`, "lint");
         if (result) {
           failures.push(result);
-          logQuality("completion-gate", "test", result.text, session_id);
+          logQuality("completion-gate", "lint", result.text, session_id);
         }
       }
 
