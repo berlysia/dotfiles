@@ -525,7 +525,7 @@ test("register-key write sequence uses the verified ID and vault for all six cal
     harness.calls[4].args.slice(-harness.expected.assignments.length),
     harness.expected.assignments,
   );
-  assert.match(harness.output.at(-1), /tailnet-ssh plan/);
+  assert.match(harness.output.at(-1), /dotfiles tailnet-ssh plan/);
   assertLockClean(harness.home);
 });
 

@@ -303,6 +303,36 @@ test("a key substituted on a receiver is rejected before any machine changes", (
   assert.equal(authorized(model.home), before);
 });
 
+test("plan prints the approval command in its dotfiles form", (t) => {
+  const model = scenario(t, { rotation: true });
+  const lines = [];
+  const log = t.mock.method(console, "log", (...a) => lines.push(a.join(" ")));
+  const plan = syncFrom1Password(model.home, model.run);
+  log.mock.restore();
+  assert.ok(
+    lines.includes(`dotfiles tailnet-ssh sync --approve ${plan.digest}`),
+    lines.join("\n"),
+  );
+});
+
+test("a usage error starts with the dotfiles form", (t) => {
+  const model = scenario(t);
+  const helper = join(model.home, "tailnet-ssh.mts");
+  copyFileSync(
+    new URL(
+      "../home/dot_local/bin/executable_tailnet-ssh.mts",
+      import.meta.url,
+    ),
+    helper,
+  );
+  const r = spawnSync(process.execPath, [helper, "keygen", "extra"], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: model.home },
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Usage: dotfiles tailnet-ssh keygen/);
+});
+
 test("plan and sync without approval cannot mutate SSH settings or install helpers", (t) => {
   const model = scenario(t, { rotation: true });
   const before = model.homes.map(authorized);
@@ -713,6 +743,7 @@ test("inventory-template CLI help and conversion perform only a read", (t) => {
   });
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /inventory-template/);
+  assert.ok(help.stdout.startsWith("Usage: dotfiles tailnet-ssh [command]"));
   assert.equal(existsSync(logPath), false);
 
   const result = spawnSync(process.execPath, [helper, "inventory-template"], {
@@ -810,7 +841,19 @@ test("forwarding is independent of the identity mode", (t) => {
     identityMode: "local",
   });
   assert.ok(local.includes(`    ForwardAgent "${ONE_PASSWORD_SOCKET}"\n`));
-  assert.ok(local.includes("    IdentityAgent none\n"));
+  // ssh drops the forwarding request when IdentityAgent is none, so a
+  // forwarding block names the agent; the login key stays the local file.
+  assert.ok(local.includes(`    IdentityAgent "${ONE_PASSWORD_SOCKET}"\n`));
+  assert.ok(!local.includes("IdentityAgent none"));
+  assert.ok(local.includes("    IdentitiesOnly yes\n"));
+  assert.match(local, /    IdentityFile ~\/\.ssh\/tailnet-keys\//);
+  assert.equal(local.match(/IdentityAgent/g).length, 1);
+  const localNoForward = forwardingConfig(t, {
+    client: "darwin",
+    platform: "darwin",
+    identityMode: "local",
+  });
+  assert.ok(localNoForward.includes("    IdentityAgent none\n"));
   const legacy = forwardingConfig(t, {
     client: "darwin",
     platform: "linux",
@@ -819,6 +862,7 @@ test("forwarding is independent of the identity mode", (t) => {
   assert.ok(legacy.includes(`    ForwardAgent "${ONE_PASSWORD_SOCKET}"\n`));
   assert.ok(legacy.includes(`    IdentityAgent "${ONE_PASSWORD_SOCKET}"\n`));
   assert.ok(!legacy.includes("IdentityAgent none"));
+  assert.equal(legacy.match(/IdentityAgent/g).length, 1);
 });
 
 test("settings written before host platforms existed parse and do not forward", (t) => {

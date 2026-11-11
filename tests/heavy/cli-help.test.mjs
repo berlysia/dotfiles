@@ -72,7 +72,7 @@ const ROWS = [
   {
     key: "dotfiles",
     expect: "dotfiles",
-    subs: ["worktree", "doctor", "tools"],
+    subs: ["worktree", "doctor", "tailnet-ssh", "tools"],
   },
   { key: "dotfiles-feedback", expect: "dotfiles-feedback", word: "使い方" },
   { key: "dotfiles-sync-doctor", expect: "dotfiles-sync-doctor" },
@@ -81,6 +81,16 @@ const ROWS = [
   { key: "formal-check", expect: "formal-check", subs: ["--inspect"] },
   { key: "gemini-polish", expect: "gemini-polish" },
   { key: "ghk", expect: "ghk" },
+  {
+    key: "git-sign-route",
+    exclude:
+      "git starts it as gpg.ssh.program and it hands every argument to the signer, so --help is not its own",
+  },
+  {
+    key: "git-ssh-route",
+    exclude:
+      "git starts it as core.sshCommand and it hands every argument to ssh, so --help is not its own",
+  },
   { key: "git-worktree-cleanup", expect: "git-worktree-cleanup" },
   { key: "git-worktree-create", expect: "git-worktree-create" },
   { key: "git-worktree-deps", expect: "git-worktree-deps" },
@@ -91,6 +101,11 @@ const ROWS = [
     subs: ["check", "verify"],
   },
   { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
+  {
+    key: "sshk",
+    expect: "sshk",
+    subs: ["unlock", "lock", "status", "wait"],
+  },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
   { key: "workflow-band-preview", expect: "workflow-band-preview" },
