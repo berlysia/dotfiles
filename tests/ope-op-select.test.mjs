@@ -60,6 +60,9 @@ case "$1" in
     n=$(grep -c '^op.exe inject' "$LOG")
     in=$(cat)
     [ "\${FAKE_EXE_FAIL_ON:-0}" = "$n" ] && exit 1
+    # Like the real inject, which resolves every reference in its input, a
+    # reference-looking word fails even inside a comment.
+    case "$in" in *broken-reference*) echo "invalid secret reference" >&2; exit 1 ;; esac
     if [ -n "\${FAKE_EXE_CRLF:-}" ]; then
       printf '%s\\n' "$in" | awk '{printf "%s\\r\\n", $0}'
     else
@@ -506,6 +509,30 @@ describe("OPE_OP=op.exe", { concurrency: true }, () => {
           "op.exe --version\nop.exe inject\nop.exe inject\n",
           shell,
         );
+      },
+    );
+  });
+
+  test("comment lines are not sent to inject, as op run ignores them in an env file", async () => {
+    await inEveryShell(
+      { ".env": "# see broken-reference\nA=1\n  # broken-reference again\n" },
+      exe,
+      "opr printenv A",
+      ({ shell, stdout, stderr, status }) => {
+        assert.equal(status, 0, `${shell}: ${stderr}`);
+        assert.equal(stdout, "1\n", shell);
+      },
+    );
+  });
+
+  test("an invalid line keeps its line number when comments come before it", async () => {
+    await inEveryShell(
+      { ".env": "# note\nA=1\n1BAD=x\n" },
+      exe,
+      "opr true",
+      ({ shell, stderr, status }) => {
+        assert.equal(status, 2, shell);
+        assert.match(stderr, /env file 1 has an invalid line at line 3/, shell);
       },
     );
   });
