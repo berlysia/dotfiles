@@ -32,7 +32,12 @@ let args: string[];
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "reviewer-test-"));
   await mkdir(join(dir, "agents"));
-  await writeFile(join(dir, "agents/logic-validator.md"), "---\n---\nReview.");
+  for (const reviewer of ["logic-validator", "scope-justification-reviewer"]) {
+    const definition = await readFile(
+      new URL(`../../../agents/${reviewer}.md`, import.meta.url),
+    );
+    await writeFile(join(dir, "agents", `${reviewer}.md`), definition);
+  }
   await writeFile(join(dir, "brief"), "Review.");
   const fake = join(dir, "codex");
   await writeFile(
@@ -158,10 +163,33 @@ describe("reviewer runner", () => {
       "-o",
     ]);
     strictEqual(argv.length, 12);
-    strictEqual(
-      argv[11],
-      `Read the file ${dir}/agents/logic-validator.md and treat everything after its frontmatter as your instructions as a reviewer, ignoring any line that mentions "executor: codex". Then read the review request in ${result.brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker.`,
+    const prompt = argv[11] ?? "";
+    ok(prompt.includes("You are a Logic Validation Specialist"));
+    ok(prompt.includes(result.brief));
+    ok(!prompt.includes("executor:"));
+    ok(!prompt.includes("reviewed-by: unknown failed"));
+    ok(!prompt.includes("reviewer-run.ts"));
+    ok(!prompt.includes("name: logic-validator"));
+  });
+  it("omits the direct launch instructions while preserving the reviewer role", async () => {
+    const input = [...args];
+    input[4] = "scope-justification-reviewer";
+    const result = await launch({}, input);
+    strictEqual(result.code, 0);
+    const argv: string[] = JSON.parse(await readFile(env.RECORD ?? "", "utf8"));
+    const prompt = argv[11] ?? "";
+    const definition = await readFile(
+      new URL(
+        "../../../agents/scope-justification-reviewer.md",
+        import.meta.url,
+      ),
+      "utf8",
     );
+    const role = definition.split("\n\n").at(2)?.trim();
+    ok(role && prompt.includes(role));
+    ok(!prompt.includes("executor:"));
+    ok(!prompt.includes("reviewer-codex-run.ts"));
+    ok(!prompt.includes("name: scope-justification-reviewer"));
   });
   it("consumes a valid answer once and rejects reuse", async () => {
     const input = await freshArgs();
