@@ -25,13 +25,47 @@ extract() {
 }
 
 # 1Password helper functions
-# Pick the 1Password CLI from OPE_OP (unset or empty means op) and verify it.
-# Sets _ope_bin; returns 2 without calling anything when OPE_OP is invalid or
-# op.exe cannot run. It never falls back to the other CLI: a typo or a broken
-# Windows interop must not silently route secrets through a different CLI.
+# Does op.exe work here? Used only by the automatic choice, so nothing runs at
+# shell startup. The 15 s limit is for a Windows interop that hangs. time_limit.sh
+# is sourced here, the way wsl_ssh_agent.sh does; when no limiting method exists
+# the probe runs without a limit (never treated as "op.exe is broken").
+_ope_probe_exe() {
+	command -v op.exe >/dev/null 2>&1 || return 1
+	# shellcheck source=/dev/null
+	[ -f "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh" ] && . "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh"
+	if command -v time_limit_available >/dev/null 2>&1 && time_limit_available; then
+		time_limit "${OPE_OP_PROBE_TIMEOUT:-15}" op.exe --version >/dev/null 2>&1
+	else
+		op.exe --version >/dev/null 2>&1
+	fi
+}
+
+# Pick the 1Password CLI from OPE_OP and verify it. Sets _ope_bin and _ope_auto
+# (1 when the choice was automatic); returns 2 without calling anything when
+# OPE_OP is invalid or an explicit op.exe cannot run. An explicit value never
+# falls back to the other CLI: a typo or a broken Windows interop must not
+# silently route secrets through a different CLI.
+# Unset or empty OPE_OP chooses automatically: op over SSH (SSH_CONNECTION) and
+# in an AI session (the variables that is_human.sh checks, so no Windows approval is
+# raised for an agent), else op.exe when `op.exe --version` succeeds within the
+# limit, else op, silently. This is the rule of resolveOpCommand in
+# home/dot_local/share/gh-auth/lib/onepassword.ts (sshk and ghk), kept in shell
+# so no bun starts here. Differences: the AI-session condition exists only here
+# (sshk and ghk unlock need a terminal and a person), and an explicit OPE_OP=op
+# is not probed, as ope always behaved.
 _ope_select_op() {
+	_ope_auto=0
 	case "${OPE_OP:-}" in
-		""|op) _ope_bin=op ;;
+		"")
+			_ope_auto=1
+			_ope_bin=op
+			if [ -z "${SSH_CONNECTION:-}" ] \
+				&& [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ] \
+				&& _ope_probe_exe; then
+				_ope_bin=op.exe
+			fi
+			;;
+		op) _ope_bin=op ;;
 		op.exe)
 			_ope_bin=op.exe
 			if ! op.exe --version >/dev/null 2>&1; then
@@ -81,6 +115,9 @@ _ope_run_exe() {
 	_ope_f2="$2"
 	shift 2
 	echo 'ope: op.exe mode: secrets in the command output are not masked' >&2
+	if [ "$_ope_auto" = 1 ]; then
+		echo 'ope: op.exe was chosen automatically; set OPE_OP=op to use the Linux CLI' >&2
+	fi
 	(
 		_ope_cr=$(printf '\r')
 		_ope_nl='
@@ -115,6 +152,9 @@ _ope_run_exe() {
 				case $_ope_name in
 					""|[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_]*|*[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*)
 						echo "ope: op.exe inject output of env file $_ope_n has an invalid line at line $_ope_ln" >&2
+						if [ "$_ope_auto" = 1 ]; then
+							echo 'ope: op.exe was chosen automatically; set OPE_OP=op if a value spans lines' >&2
+						fi
 						exit 2
 						;;
 				esac

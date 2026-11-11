@@ -9,7 +9,16 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 const repo = path.join(import.meta.dirname, "..");
-const funcs = path.join(repo, "home/dot_shell_common/functions.sh");
+const shellCommon = path.join(repo, "home/dot_shell_common");
+const funcs = path.join(shellCommon, "functions.sh");
+// Every variable that marks an AI session for the automatic choice.
+const AI_VARS = [
+  "CLAUDECODE",
+  "CODEX_SANDBOX",
+  "GEMINI_CLI",
+  "CURSOR_AGENT",
+  "AI_AGENT",
+];
 
 const hasZsh = spawnSync("sh", ["-c", "command -v zsh"]).status === 0;
 const SHELLS = [
@@ -44,7 +53,9 @@ esac
 const FAKE_EXE = `#!/bin/sh
 echo "op.exe $*" >> "$LOG"
 case "$1" in
-  --version) exit "\${FAKE_EXE_VERSION:-0}" ;;
+  --version)
+    [ -n "\${FAKE_EXE_HANG:-}" ] && exec sleep 30
+    exit "\${FAKE_EXE_VERSION:-0}" ;;
   inject)
     n=$(grep -c '^op.exe inject' "$LOG")
     in=$(cat)
@@ -63,7 +74,7 @@ echo "script $*" >> "$LOG"
 echo "script-A=\${A-unset}" >> "$LOG"
 `;
 
-function setup(files = { ".env": "A=1\n" }) {
+function setup(files = { ".env": "A=1\n" }, { exe = true } = {}) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "ope-op-select-")),
   );
@@ -77,6 +88,7 @@ function setup(files = { ".env": "A=1\n" }) {
     script: FAKE_SCRIPT,
     uname: "#!/bin/sh\necho Linux\n",
   };
+  if (!exe) delete fakes["op.exe"];
   for (const [name, body] of Object.entries(fakes)) {
     fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
   }
@@ -91,6 +103,10 @@ function setup(files = { ".env": "A=1\n" }) {
     SHELL: "/bin/sh",
     LOG: log,
     FUNCS: funcs,
+    // The automatic choice reads these; a case that needs one sets it in extra.
+    SSH_CONNECTION: "",
+    ...Object.fromEntries(AI_VARS.map((v) => [v, ""])),
+    SHELL_COMMON: shellCommon,
     REC: path.join(root, "rec"),
     MARK: path.join(root, "mark"),
     RAN: path.join(root, "ran"),
@@ -115,10 +131,10 @@ function setup(files = { ".env": "A=1\n" }) {
 
 // Runs `script` after sourcing functions.sh, in every available shell, in
 // parallel. `check` receives the result and the shell name.
-async function inEveryShell(files, extraEnv, script, check) {
+async function inEveryShell(files, extraEnv, script, check, opts) {
   await Promise.all(
     SHELLS.map(async ([shell, args]) => {
-      const s = setup(files);
+      const s = setup(files, opts);
       try {
         const res = await new Promise((resolve) => {
           const child = spawn(shell, [...args, `. "$FUNCS"\n${script}`], {
@@ -141,11 +157,12 @@ async function inEveryShell(files, extraEnv, script, check) {
 
 describe("OPE_OP selection", { concurrency: true }, () => {
   // Characterization of the unmodified behaviour: the exact calls the fake op
-  // receives. These hold for OPE_OP unset, empty and "op".
-  for (const [label, extra] of [
-    ["unset", {}],
-    ["empty", { OPE_OP: "" }],
-    ["op", { OPE_OP: "op" }],
+  // receives. These hold for OPE_OP unset and empty (no op.exe on PATH, so the
+  // automatic choice is op) and for an explicit "op" (op.exe present).
+  for (const [label, extra, opts] of [
+    ["unset", {}, { exe: false }],
+    ["empty", { OPE_OP: "" }, { exe: false }],
+    ["op", { OPE_OP: "op" }, {}],
   ]) {
     test(`op unchanged (${label}): signin when not signed in`, async () => {
       await inEveryShell(
@@ -161,6 +178,7 @@ describe("OPE_OP selection", { concurrency: true }, () => {
             shell,
           );
         },
+        opts,
       );
     });
 
@@ -177,6 +195,7 @@ describe("OPE_OP selection", { concurrency: true }, () => {
             shell,
           );
         },
+        opts,
       );
     });
 
@@ -193,6 +212,7 @@ describe("OPE_OP selection", { concurrency: true }, () => {
             shell,
           );
         },
+        opts,
       );
     });
 
@@ -205,6 +225,7 @@ describe("OPE_OP selection", { concurrency: true }, () => {
           assert.equal(status, 0, shell);
           assert.equal(s.log(), "op whoami\nop inject\nop-stdin: A=1\n", shell);
         },
+        opts,
       );
     });
 
@@ -221,6 +242,7 @@ describe("OPE_OP selection", { concurrency: true }, () => {
             shell,
           );
         },
+        opts,
       );
     });
   }
@@ -253,6 +275,219 @@ describe("OPE_OP selection", { concurrency: true }, () => {
     );
   });
 });
+
+describe(
+  "automatic choice (OPE_OP unset or empty)",
+  { concurrency: true },
+  () => {
+    const opOnly = (s) =>
+      `op whoami\nop run --env-file=${s.proj}/.env -- printenv A\n`;
+    const unsetAndEmpty = [
+      ["unset", {}],
+      ["empty", { OPE_OP: "" }],
+    ];
+    const countLines = (text, needle) =>
+      text.split("\n").filter((l) => l.includes(needle)).length;
+
+    for (const [label, extra] of unsetAndEmpty) {
+      test(`${label}: a working op.exe is chosen, with the two warning lines`, async () => {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          extra,
+          "opr printenv A",
+          ({ s, shell, stdout, stderr, status }) => {
+            assert.equal(status, 0, shell);
+            assert.equal(stdout, "1\n", shell);
+            assert.equal(s.log(), "op.exe --version\nop.exe inject\n", shell);
+            assert.equal(countLines(stderr, "not masked"), 1, shell);
+            assert.equal(countLines(stderr, "chosen automatically"), 1, shell);
+            assert.match(stderr, /OPE_OP=op to use the Linux CLI/, shell);
+          },
+        );
+      });
+
+      test(`${label}: SSH_CONNECTION set chooses op and never starts op.exe`, async () => {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { ...extra, SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" },
+          "opr printenv A",
+          ({ s, shell, stdout, stderr }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.equal(s.log(), opOnly(s), shell);
+            assert.ok(!stderr.includes("op.exe"), shell);
+          },
+        );
+      });
+    }
+
+    for (const name of AI_VARS) {
+      test(`${name} set chooses op and never starts op.exe`, async () => {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { [name]: "x" },
+          "opr printenv A",
+          ({ s, shell, stdout, stderr }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.equal(s.log(), opOnly(s), shell);
+            assert.ok(!stderr.includes("op.exe"), shell);
+          },
+        );
+      });
+    }
+
+    test("op.exe --version failing falls back to op: op's exit code, no error", async () => {
+      await inEveryShell(
+        { ".env": "A=1\n" },
+        { FAKE_EXE_VERSION: "1" },
+        "opr sh -c 'exit 7'; echo \"rc=$?\"",
+        ({ s, shell, stdout, stderr }) => {
+          assert.match(stdout, /rc=7\n$/, shell);
+          assert.equal(
+            s.log(),
+            `op.exe --version\nop whoami\nop run --env-file=${s.proj}/.env -- sh -c exit 7\n`,
+            shell,
+          );
+          assert.equal(stderr, "", shell);
+        },
+      );
+    });
+
+    test("op.exe missing from PATH: op with the usual arguments, empty stderr", async () => {
+      await inEveryShell(
+        { ".env": "A=1\n" },
+        {},
+        "opr printenv A",
+        ({ s, shell, stdout, stderr }) => {
+          assert.equal(stdout, "1\n", shell);
+          assert.equal(s.log(), opOnly(s), shell);
+          assert.equal(stderr, "", shell);
+        },
+        { exe: false },
+      );
+    });
+
+    test("a hanging op.exe --version is cut off by the limit and op is used", async () => {
+      await inEveryShell(
+        { ".env": "A=1\n" },
+        { FAKE_EXE_HANG: "1", OPE_OP_PROBE_TIMEOUT: "1" },
+        "opr printenv A",
+        ({ s, shell, stdout, stderr }) => {
+          assert.equal(stdout, "1\n", shell);
+          assert.equal(
+            s.log(),
+            `op.exe --version\nop whoami\nop run --env-file=${s.proj}/.env -- printenv A\n`,
+            shell,
+          );
+          assert.equal(stderr, "", shell);
+        },
+      );
+    });
+
+    test("without time_limit.sh the probe runs unlimited and op.exe is still chosen", async () => {
+      const empty = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "ope-no-tl-")),
+      );
+      try {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { SHELL_COMMON: empty },
+          "opr printenv A",
+          ({ s, shell, stdout }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.equal(s.log(), "op.exe --version\nop.exe inject\n", shell);
+          },
+        );
+      } finally {
+        fs.rmSync(empty, { recursive: true, force: true });
+      }
+    });
+
+    test("OPE_OP=op skips op.exe even when it works", async () => {
+      await inEveryShell(
+        { ".env": "A=1\n" },
+        { OPE_OP: "op" },
+        "opr printenv A",
+        ({ s, shell }) => {
+          assert.equal(s.log(), opOnly(s), shell);
+        },
+      );
+    });
+
+    test("OPE_OP=op.exe follows the explicit choice over SSH, without the automatic line", async () => {
+      await inEveryShell(
+        { ".env": "A=1\n" },
+        { OPE_OP: "op.exe", SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" },
+        "opr printenv A",
+        ({ s, shell, stdout, stderr }) => {
+          assert.equal(stdout, "1\n", shell);
+          assert.equal(s.log(), "op.exe --version\nop.exe inject\n", shell);
+          assert.equal(countLines(stderr, "not masked"), 1, shell);
+          assert.equal(countLines(stderr, "chosen automatically"), 0, shell);
+        },
+      );
+    });
+
+    test("the automatic mark is decided again on every call", async () => {
+      await inEveryShell(
+        { ".env": "A=1\n" },
+        {},
+        'opr printenv A 2>/dev/null; OPE_OP=op.exe opr printenv A 2>"$REC"',
+        ({ s, shell }) => {
+          assert.match(s.rec(), /not masked/, shell);
+          assert.ok(!s.rec().includes("chosen automatically"), shell);
+        },
+      );
+    });
+
+    test("load path prints no warning; -i path prints both lines", async () => {
+      await inEveryShell(
+        { ".env": "A=1\n" },
+        {},
+        "opl",
+        ({ shell, stderr }) => {
+          assert.ok(!stderr.includes("not masked"), shell);
+          assert.ok(!stderr.includes("chosen automatically"), shell);
+        },
+      );
+      await inEveryShell(
+        { ".env": "A=1\n" },
+        {},
+        "opri printenv A",
+        ({ shell, stderr }) => {
+          assert.equal(countLines(stderr, "not masked"), 1, shell);
+          assert.equal(countLines(stderr, "chosen automatically"), 1, shell);
+        },
+      );
+    });
+
+    test("a multi-line value aborts with a pointer to OPE_OP=op only when the choice was automatic", async () => {
+      const script = 'opr sh -c \'echo ran >> "$RAN"\'; echo "rc=$?"';
+      const files = { ".env": "A=line1\nline2-secret\n" };
+      await inEveryShell(files, {}, script, ({ s, shell, stdout, stderr }) => {
+        assert.match(stdout, /rc=2\n$/, shell);
+        assert.equal(s.exists("ran"), false, shell);
+        assert.match(stderr, /invalid line/, shell);
+        assert.equal(countLines(stderr, "chosen automatically"), 2, shell);
+        assert.ok(
+          stderr.split("\n").some((l) => /^ope: .*OPE_OP=op\b/.test(l)),
+          shell,
+        );
+        assert.ok(!stderr.includes("line2-secret"), shell);
+      });
+      await inEveryShell(
+        files,
+        { OPE_OP: "op.exe" },
+        script,
+        ({ shell, stdout, stderr }) => {
+          assert.match(stdout, /rc=2\n$/, shell);
+          assert.match(stderr, /invalid line/, shell);
+          assert.ok(!stderr.includes("OPE_OP=op\n"), shell);
+          assert.equal(countLines(stderr, "chosen automatically"), 0, shell);
+        },
+      );
+    });
+  },
+);
 
 describe("OPE_OP=op.exe", { concurrency: true }, () => {
   const exe = { OPE_OP: "op.exe" };
@@ -442,7 +677,7 @@ describe("load path: op and op.exe agree", { concurrency: true }, () => {
       await Promise.all(
         SHELLS.flatMap(([shell]) =>
           [
-            ["op", {}],
+            ["op", { OPE_OP: "op" }],
             ["op.exe", { OPE_OP: "op.exe" }],
             ["op.exe-crlf", { OPE_OP: "op.exe", FAKE_EXE_CRLF: "1" }],
           ].map(async ([which, extra]) => {
