@@ -382,6 +382,24 @@ const routeText = (decision: RouteDecision): string => {
 };
 
 /**
+ * 列挙で処理した端末の行。採用があってもなくても、どの inbox を読んだかを出す。
+ * --machine を付けたとき（listed が null）は出さない。
+ */
+function listedMachinesLine(
+  listed: {
+    readonly machines: readonly string[];
+    readonly ignored: number;
+  } | null,
+): string {
+  if (listed === null) return "";
+  const ignored =
+    listed.ignored > 0
+      ? `（形の合わない inbox branch を ${listed.ignored} 本無視）`
+      : "";
+  return `端末: ${listed.machines.join(", ")}（リモートから列挙）${ignored}\n`;
+}
+
+/**
  * process の採用結果の行。1 回の上限で次回に回した event があれば、件数と次の一手を
  * 足す。上限で止まったことを出さないと、全件を採用したと読み違える。
  */
@@ -397,15 +415,7 @@ export function processAdoptedText(
     readonly ignored: number;
   } | null = null,
 ): string {
-  const machinesLine =
-    listed === null
-      ? ""
-      : `端末: ${listed.machines.join(", ")}（リモートから列挙）${
-          listed.ignored > 0
-            ? `（形の合わない inbox branch を ${listed.ignored} 本無視）`
-            : ""
-        }\n`;
-  const adopted = `${machinesLine}採用した: ${destinationId} +${collected.receipts.length + collected.deferred.length} receipts（deferred ${collected.deferred.length}）\n`;
+  const adopted = `${listedMachinesLine(listed)}採用した: ${destinationId} +${collected.receipts.length + collected.deferred.length} receipts（deferred ${collected.deferred.length}）\n`;
   if (collected.skipped.length === 0) return adopted;
   return `${adopted}  残り ${collected.skipped.length} 件: 1 回の上限（${MAX_EVENTS_PER_RUN} 件）に達したので次回に回した\n  next: share process をもう一度実行する（--machine を付けたときは同じ指定で）\n`;
 }
@@ -743,7 +753,7 @@ async function runNetwork(
         case "idle":
           return done(
             0,
-            `処理する event が無い: ${destination.id}（${collected.reason}）\n`,
+            `${listedMachinesLine(listed)}処理する event が無い: ${destination.id}（${collected.reason}）\n`,
           );
         case "failed":
           return fail(
