@@ -110,6 +110,7 @@ const ROWS = [
   { key: "textlint-global", expect: "textlint-global" },
   { key: "workflow-band-preview", expect: "workflow-band-preview" },
   { key: "workflow-cli", expect: "workflow-cli", subs: ["round", "stamp"] },
+  { key: "wsl-lag-snapshot", expect: "wsl-lag-snapshot" },
 ];
 const AGENT_VM_SUBS = [
   ["shell"],

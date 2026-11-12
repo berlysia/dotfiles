@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
+  cat <<'HELP'
+wsl-lag-snapshot - record Windows and WSL load while Windows feels sluggish
+
+Usage:
+  wsl-lag-snapshot           take one snapshot (about 10 seconds) and print the file path
+  wsl-lag-snapshot --help    show this help
+
+Run it while the lag is happening, then once while things are fast, and compare.
+It records Windows counters (CPU, DPC/interrupt time, commit, paging, disk queue,
+GPU engines), per-process CPU over 5 seconds, memory and handles, the state of
+vmmemWSL / dwm / Windows Terminal, and the WSL side (memory, process counts,
+claude / MCP / node / chrome processes).
+
+Output: ${XDG_STATE_HOME:-~/.local/state}/wsl-lag-snapshot/<yyyyMMdd-HHmmss>.txt
+
+Exit codes:
+  0  snapshot written
+  1  not running in WSL (powershell.exe not found)
+HELP
+  exit 0
+fi
+if [[ $# -gt 0 ]]; then
+  echo "wsl-lag-snapshot: unknown argument '$1' (see --help)" >&2
+  exit 1
+fi
+
+if ! command -v powershell.exe >/dev/null 2>&1; then
+  echo "wsl-lag-snapshot: powershell.exe not found; this tool runs only inside WSL" >&2
+  exit 1
+fi
+
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/wsl-lag-snapshot"
+mkdir -p "$dir"
+out="$dir/$(date +%Y%m%d-%H%M%S).txt"
+
+# Windows-side measurement. Get-Process alone cannot show where lag comes from
+# when the CPU graph looks idle, so counters for DPC time, commit and paging are
+# sampled together with the per-process deltas.
+# shellcheck disable=SC2016 # PowerShell code: $ must reach powershell.exe unexpanded
+windows_script='
+$n=[Environment]::ProcessorCount
+$a=Get-Process|Select-Object Id,ProcessName,CPU
+$c=Get-Counter -SampleInterval 5 -MaxSamples 1 -ErrorAction SilentlyContinue -Counter @(
+  "\Processor(_Total)\% Processor Time",
+  "\Processor(_Total)\% DPC Time",
+  "\Processor(_Total)\% Interrupt Time",
+  "\System\Processor Queue Length",
+  "\System\Context Switches/sec",
+  "\Memory\Committed Bytes","\Memory\Commit Limit","\Memory\Available MBytes",
+  "\Memory\Pages/sec","\Memory\Page Faults/sec",
+  "\PhysicalDisk(_Total)\Avg. Disk Queue Length",
+  "\GPU Engine(*)\Utilization Percentage")
+$b=Get-Process|Select-Object Id,ProcessName,CPU,WorkingSet64,HandleCount
+"--- counters"
+$c.CounterSamples | Where-Object { $_.Path -notmatch "gpu engine" -or $_.CookedValue -gt 2 } |
+  ForEach-Object { "{0,-90} {1:N1}" -f $_.Path,$_.CookedValue }
+"--- CPU % over 5s (of all $n cores), top 15"
+$b | ForEach-Object { $p=$_; $o=$a|Where-Object Id -eq $p.Id
+  if($o -and $p.CPU){[pscustomobject]@{Name=$p.ProcessName;Pct=($p.CPU-$o.CPU)/5/$n*100}} } |
+  Group-Object Name | ForEach-Object {[pscustomobject]@{Name=$_.Name;Pct=[math]::Round(($_.Group|Measure-Object Pct -Sum).Sum,2)}} |
+  Sort-Object Pct -Descending | Select-Object -First 15 | Format-Table -AutoSize | Out-String -Width 200
+"--- memory / handles by process, top 15"
+$b | Group-Object ProcessName | ForEach-Object {[pscustomobject]@{Name=$_.Name;Count=$_.Count;
+  WS_MB=[int](($_.Group|Measure-Object WorkingSet64 -Sum).Sum/1MB);
+  Handles=($_.Group|Measure-Object HandleCount -Sum).Sum}} |
+  Sort-Object WS_MB -Descending | Select-Object -First 15 | Format-Table -AutoSize | Out-String -Width 200
+"--- interesting processes"
+Get-Process -Name vmmemWSL,dwm,WindowsTerminal,OpenConsole,conhost,MsMpEng,wslservice,wslhost,wslrelay -ErrorAction SilentlyContinue |
+  Select-Object ProcessName,Id,@{n="WS_MB";e={[int]($_.WorkingSet64/1MB)}},HandleCount,CPU | Format-Table -AutoSize | Out-String -Width 200
+'
+
+{
+  echo "### $(date '+%Y-%m-%d %H:%M:%S %z')"
+  echo "### WSL: memory"
+  free -m
+  echo "### WSL: process count by command (top 15)"
+  ps -eo comm= | sort | uniq -c | sort -rn | head -15
+  echo "### WSL: claude / mcp / node / chrome processes"
+  # shellcheck disable=SC2009 # pgrep cannot print the rss / etime columns
+  ps -eo pid,ppid,rss,pcpu,etime,args --sort=-rss | grep -E 'claude|mcp|node|chrome' | grep -v grep | cut -c1-160 | head -40 || true
+  echo "### Windows"
+  if ! timeout 90 powershell.exe -NoProfile -Command "$windows_script" 2>&1 | tr -d '\r'; then
+    echo "(powershell.exe failed or timed out)"
+  fi
+} >"$out" 2>&1
+echo "$out"
