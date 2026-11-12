@@ -33,6 +33,8 @@ import {
 } from "../../lib/agent-collection/journal.ts";
 import {
   outboxPaths,
+  movePendingToSent,
+  movePendingToRejected,
   listPendingEventIds,
   readPendingEvent,
 } from "../../lib/agent-collection/outbox.ts";
@@ -606,4 +608,80 @@ it("proposal commit preserves unrelated staged source changes", () =>
         encoding: "utf8",
       }).includes("unrelated-staged-sentinel"),
     );
+  }));
+
+it("cursor loss never recreates sent or rejected shared proposals", async () => {
+  for (const disposition of ["sent", "rejected"] as const)
+    await setup(async ({ home, store }) => {
+      const outcome = await writeSharedProposal(proposalDeps(store, home), {
+        kind: "withdraw",
+        destination: DESTINATION,
+        repoKey: REPO_KEY,
+        targetSharedId: "L-eeeeeeeeeeee",
+        expectedRevision: 1,
+        payload: null,
+      });
+      ok(outcome.ok);
+      const paths = outboxPaths(home, DESTINATION.id);
+      ok(paths.ok);
+      const moved =
+        disposition === "sent"
+          ? movePendingToSent(paths.paths, {
+              eventId: outcome.eventId,
+              sentCommit: outcome.commit,
+              remoteTip: "a".repeat(40),
+            })
+          : movePendingToRejected(
+              paths.paths,
+              outcome.eventId,
+              "synthetic-rejection",
+            );
+      ok(moved.ok);
+      rmSync(paths.paths.cursor, { recursive: true, force: true });
+      const recovered = collectLocal({
+        store,
+        home,
+        machineId: MACHINE,
+        runGit,
+        readCommittedPayload: committedEntryPayload,
+        readProposalSnapshot,
+        dryRun: false,
+        initialImportApproved: true,
+      });
+      ok(recovered.ok, JSON.stringify(recovered));
+      strictEqual(pendingEvents(home).length, 0, disposition);
+      strictEqual(recovered.report.written.length, 0);
+      ok(
+        recovered.report.skipped.some(
+          (item) => item.reason === `already-${disposition}`,
+        ),
+      );
+    });
+});
+
+it("an exact shared proposal retry preserves its sent disposition", () =>
+  setup(async ({ home, store }) => {
+    const request = {
+      kind: "withdraw" as const,
+      destination: DESTINATION,
+      repoKey: REPO_KEY,
+      targetSharedId: "L-ffffffffffff",
+      expectedRevision: 1,
+      payload: null,
+    };
+    const first = await writeSharedProposal(proposalDeps(store, home), request);
+    ok(first.ok);
+    const paths = outboxPaths(home, DESTINATION.id);
+    ok(paths.ok);
+    ok(
+      movePendingToSent(paths.paths, {
+        eventId: first.eventId,
+        sentCommit: first.commit,
+        remoteTip: "a".repeat(40),
+      }).ok,
+    );
+    const again = await writeSharedProposal(proposalDeps(store, home), request);
+    ok(again.ok);
+    strictEqual(again.eventId, first.eventId);
+    strictEqual(pendingEvents(home).length, 0);
   }));

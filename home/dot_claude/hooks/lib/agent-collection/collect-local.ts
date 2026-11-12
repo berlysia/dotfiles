@@ -580,88 +580,69 @@ export function collectLocal(deps: CollectLocalDeps): CollectLocalResult {
       hold(`proposal-invalid:${proposal.reason}`);
       continue;
     }
+    let event: CollectionEvent;
     if (proposal.kind === "ok") {
       const bound = bindProposalEvent(proposal.event, entry, commit);
       if (!bound.ok) {
         hold(`proposal-mismatch:${bound.reason}`);
         continue;
       }
-      const parsedProposal = parseCollectionEvent(bound.event);
-      if (!parsedProposal.ok) {
-        hold(`invalid-event:${parsedProposal.reason}`);
+      event = bound.event;
+    } else {
+      const kind = entry.operation === "remove" ? "withdraw" : "put";
+      // 共有されていない entry の remove は withdraw にしない（central の conflict を先に作らない）。
+      if (kind === "withdraw" && expected.kind === "absent") {
+        hold("withdraw-without-shared-entry");
         continue;
       }
-      if (deps.dryRun) {
-        wouldWrite.push(bound.event.eventId);
+      const payload = kind === "put" ? readPayload(deps, commit, entry) : null;
+      if (kind === "put" && payload === null) {
+        hold("payload-missing");
         continue;
       }
-      const storedProposal = writeOutboxEvent(slot.paths, parsedProposal.event);
-      if (!storedProposal.ok) {
-        hold(storedProposal.reason);
+      // 確定 blob から作った payload が journal の hash と一致しなければ配送しない。
+      const actualHash =
+        payload === null ? EMPTY_PAYLOAD_HASH : payloadHashOf(payload);
+      if (actualHash !== entry.payloadHash) {
+        hold("payload-hash-mismatch");
         continue;
       }
-      if (storedProposal.written) written.push(parsedProposal.event.eventId);
-      else reused.push(parsedProposal.event.eventId);
-      if (!advanceCursor(slot, entry, commit)) return cursorWriteFailed();
-      if (written.length + reused.length >= MAX_EVENTS_PER_RUN) {
-        truncated = true;
-        break;
-      }
-      continue;
+      const sourceEntry: SourceEntry = {
+        machineId: entry.machineId,
+        repoKey: entry.repoKey,
+        localId: entry.localId,
+      };
+      event =
+        payload === null
+          ? {
+              version: EVENT_VERSION,
+              eventId: entry.route.eventId,
+              destination: entry.route.destinationId,
+              policyHash: entry.route.policyHash,
+              sourceEntry,
+              targetSharedId: entry.route.targetSharedId,
+              sequence: entry.route.sequence,
+              previousEventId: entry.route.previousEventId,
+              expected,
+              kind: "withdraw",
+              payload: {},
+              sourceCommit: commit,
+            }
+          : {
+              version: EVENT_VERSION,
+              eventId: entry.route.eventId,
+              destination: entry.route.destinationId,
+              policyHash: entry.route.policyHash,
+              sourceEntry,
+              targetSharedId: entry.route.targetSharedId,
+              sequence: entry.route.sequence,
+              previousEventId: entry.route.previousEventId,
+              expected,
+              kind: "put",
+              payload,
+              sourceCommit: commit,
+            };
     }
-    const kind = entry.operation === "remove" ? "withdraw" : "put";
-    // 共有されていない entry の remove は withdraw にしない（central の conflict を先に作らない）。
-    if (kind === "withdraw" && expected.kind === "absent") {
-      hold("withdraw-without-shared-entry");
-      continue;
-    }
-    const payload = kind === "put" ? readPayload(deps, commit, entry) : null;
-    if (kind === "put" && payload === null) {
-      hold("payload-missing");
-      continue;
-    }
-    // 確定 blob から作った payload が journal の hash と一致しなければ配送しない。
-    const actualHash =
-      payload === null ? EMPTY_PAYLOAD_HASH : payloadHashOf(payload);
-    if (actualHash !== entry.payloadHash) {
-      hold("payload-hash-mismatch");
-      continue;
-    }
-    const sourceEntry: SourceEntry = {
-      machineId: entry.machineId,
-      repoKey: entry.repoKey,
-      localId: entry.localId,
-    };
-    const event: CollectionEvent =
-      payload === null
-        ? {
-            version: EVENT_VERSION,
-            eventId: entry.route.eventId,
-            destination: entry.route.destinationId,
-            policyHash: entry.route.policyHash,
-            sourceEntry,
-            targetSharedId: entry.route.targetSharedId,
-            sequence: entry.route.sequence,
-            previousEventId: entry.route.previousEventId,
-            expected,
-            kind: "withdraw",
-            payload: {},
-            sourceCommit: commit,
-          }
-        : {
-            version: EVENT_VERSION,
-            eventId: entry.route.eventId,
-            destination: entry.route.destinationId,
-            policyHash: entry.route.policyHash,
-            sourceEntry,
-            targetSharedId: entry.route.targetSharedId,
-            sequence: entry.route.sequence,
-            previousEventId: entry.route.previousEventId,
-            expected,
-            kind: "put",
-            payload,
-            sourceCommit: commit,
-          };
     const parsed = parseCollectionEvent(event);
     if (!parsed.ok) {
       hold(`invalid-event:${parsed.reason}`);

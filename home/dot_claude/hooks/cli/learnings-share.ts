@@ -36,6 +36,7 @@ import {
   collectLocal,
   type ProposalSnapshotRead,
 } from "../lib/agent-collection/collect-local.ts";
+import { collectionEventHash } from "../lib/agent-collection/events.ts";
 import { createGitTransport } from "../lib/agent-collection/git-transport.ts";
 import { loadCollectionConfig } from "../lib/agent-collection/config.ts";
 import {
@@ -74,6 +75,8 @@ import {
   movePendingToSent,
   outboxPaths,
   readPendingEvent,
+  readSentRecord,
+  readRejectedRecord,
   recoverDestinationLock,
   releaseDestinationLock,
   writeOutboxEvent,
@@ -1409,6 +1412,31 @@ function findProposalJournal(
   );
 }
 
+function ensureProposalPending(
+  paths: OutboxPaths,
+  event: CollectionEvent,
+): { ok: true } | { ok: false; reason: string } {
+  const sent = readSentRecord(paths, event.eventId);
+  if (sent.ok) {
+    if (sent.record.sentCommit !== event.sourceCommit)
+      return { ok: false, reason: "sent-record-mismatch" };
+    const moved = movePendingToSent(paths, sent.record);
+    return moved.ok ? { ok: true } : { ok: false, reason: moved.reason };
+  }
+  if (sent.reason !== "missing")
+    return { ok: false, reason: "sent-record-invalid" };
+  const rejected = readRejectedRecord(paths, event.eventId);
+  if (rejected.ok) {
+    if (collectionEventHash(rejected.event) !== collectionEventHash(event))
+      return { ok: false, reason: "rejected-record-mismatch" };
+    return { ok: false, reason: "proposal-already-rejected" };
+  }
+  if (rejected.reason !== "missing")
+    return { ok: false, reason: "rejected-record-invalid" };
+  const written = writeOutboxEvent(paths, event);
+  return written.ok ? { ok: true } : { ok: false, reason: written.reason };
+}
+
 function writeProposalLocked(
   deps: ProposalDeps,
   request: ProposalRequest,
@@ -1489,7 +1517,7 @@ function writeProposalLocked(
       ...stored.event,
       sourceCommit: finalCommit,
     } as CollectionEvent;
-    const storedOutbox = writeOutboxEvent(paths.paths, finalEvent);
+    const storedOutbox = ensureProposalPending(paths.paths, finalEvent);
     if (!storedOutbox.ok) return { ok: false, reason: storedOutbox.reason };
     return {
       ok: true,
@@ -1736,6 +1764,8 @@ export async function runSharedMutation(
   const canonicalId = resolveCatalogAlias(catalog.state.aliases, reference.id);
   if (canonicalId === null) return fail("alias の循環（catalog が不正）");
   const entry = catalog.entries.find((value) => value.sharedId === canonicalId);
+  if (entry !== undefined && entry.sourceRepo !== routed.sourceRepo)
+    return fail("共有 entry の source と現在の source が違う");
   const tombstone = catalog.state.tombstones.find(
     (value) => value.sharedId === canonicalId,
   );

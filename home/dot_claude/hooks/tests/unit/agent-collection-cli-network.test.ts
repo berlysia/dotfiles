@@ -1,3 +1,5 @@
+import { writeGeneration } from "../../lib/agent-collection/cache.ts";
+import { LEARNINGS_CATALOG_BRANCH } from "../../lib/agent-collection/types.ts";
 import { ok, strictEqual } from "node:assert";
 import {
   mkdtempSync,
@@ -205,4 +207,54 @@ it("collector blocks configuration changes while authorization awaits", async ()
   );
   ok(result.exitCode !== 0, result.stdout);
   strictEqual(f.publishes.length, 0);
+});
+
+it("shared edits reject entries from a different source before initializing identity", async () => {
+  const f = setup();
+  const loaded = loadCollectionConfig({ home: f.home, io: nodeConfigIo() });
+  ok(loaded.ok);
+  const dest = loaded.config.destinations.find((d) => d.id === "personal");
+  ok(dest);
+  const cached = await writeGeneration(
+    { home: f.home },
+    {
+      destinationId: "personal",
+      policyHash: dest.policyHash,
+      catalogCommit: "a".repeat(40),
+      catalog: {
+        destinationId: "personal",
+        ref: LEARNINGS_CATALOG_BRANCH,
+        tip: "a".repeat(40),
+        entries: [
+          {
+            sharedId: "L-123456789abc",
+            revision: 1,
+            sourceRepo: "github.com/berlysia/other",
+            title: "foreign",
+            body: "foreign source body",
+            updated: "2026-11-12T00:00:00Z",
+            src: null,
+            why: null,
+            on: null,
+          },
+        ],
+        state: {
+          version: 1,
+          origins: [],
+          aliases: [],
+          tombstones: [],
+          processedEvents: [],
+        },
+        receipts: [],
+      },
+    },
+  );
+  ok(cached.ok);
+  const result = await runShareCli(
+    ["propose", "personal:L-123456789abc", "--revision=1"],
+    f.deps,
+  );
+  strictEqual(result.exitCode, 1, result.stderr);
+  ok(!existsSync(machineIdPath(f.store)));
+  ok(result.stderr.includes("source"));
 });
