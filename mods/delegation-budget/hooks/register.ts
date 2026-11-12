@@ -2,12 +2,14 @@ import type {
   EngineInterface,
   Register,
   Timer,
+  ToolCallInput,
   ToolCallResult,
 } from "claude-code";
 import {
   COMMAND_MAX_BYTES,
   NOTICE_LIMIT,
   PENDING_LIMIT,
+  openFailureNotice,
   bashReason,
   checkStateOf,
   buildOpenStdin,
@@ -26,9 +28,13 @@ import {
   utf8Length,
 } from "./track";
 
-// A delegation must not wait on its own bookkeeping. Also passed to the child
-// as timeoutMs so a stuck `delegation` is killed, not just abandoned.
-const CALL_TIMEOUT_MS = 300;
+// A delegation must not wait on its own bookkeeping, but 300 ms is shorter
+// than a loaded machine needs to start the child (open took 331 ms at load
+// 20), which left rows written and never bound. Also passed to the child as
+// timeoutMs so a stuck `delegation` is killed, not just abandoned. After a
+// timeout the child may still write its row; neither bind nor close is called
+// for it, it lapses, and the notice points at `delegation pending`.
+const CALL_TIMEOUT_MS = 3000;
 const STATE_RETRIES = 3;
 
 const PENDING = { plugin: "delegation-budget", key: "pending" } as const;
@@ -43,8 +49,6 @@ type OpenResult =
   | { kind: "failed" }
   | { kind: "tracked"; rows: Tracked[] };
 
-const OPEN_FAILURE_NOTICE =
-  "[delegation] 台帳に記録できなかった。pending を確認してください";
 const UNKNOWN_CHECK_NOTICE =
   "[delegation] 拒否された呼び出しなら delegation amend <id> --exclude denied で外してください";
 const LARGE_COMMAND_DENY =
@@ -168,7 +172,7 @@ async function completeToolCall(
   if (openResult.kind === "ignored") return result;
 
   if (openResult.kind === "failed") {
-    const notices = [OPEN_FAILURE_NOTICE];
+    const notices = [openFailureNotice(toolUseId)];
     if (checkState === "not-fired" || checkState === "deny") {
       if (!(await discardDelegation($, toolUseId))) {
         notices.push(discardFailureNotice([]));
@@ -232,7 +236,7 @@ async function interruptToolCall(
   const openResult = await opened;
   if (openResult.kind === "ignored") return;
   if (openResult.kind === "failed") {
-    await addNotice($, OPEN_FAILURE_NOTICE);
+    await addNotice($, openFailureNotice(toolUseId));
     if (checkState === "not-fired" || checkState === "deny") {
       if (!(await discardDelegation($, toolUseId))) {
         await addNotice($, discardFailureNotice([]));
@@ -371,62 +375,14 @@ export const register: Register = (on) => {
   });
 
   on("tool.call", { tool: ["Agent", "Bash"] }, async ($, e, next) => {
-    const isAgent = e.tool === "Agent";
-    const command = (e as { command?: unknown }).command;
-    const isCandidate = isAgent ? isTrackedAgent(e) : isBashCandidate(command);
-    if (!isCandidate) return next(e);
-    const toolUseId = e.tool_use_id;
-    if (typeof toolUseId !== "string") return next(e);
-
-    if (
-      !isAgent &&
-      typeof command === "string" &&
-      utf8Length(command) > COMMAND_MAX_BYTES &&
-      isBashCandidate(command)
-    ) {
-      return { deny: LARGE_COMMAND_DENY };
-    }
-
-    inFlightChecks.set(toolUseId, "not-fired");
-    const opened = openDelegation($, e as never);
-    const startedAt = await nowOrNull($);
-    try {
-      let result: ToolCallResult;
-      try {
-        result = await next(e);
-      } catch (error) {
-        const checkState = inFlightChecks.get(toolUseId) ?? "unknown";
-        try {
-          await interruptToolCall($, opened, toolUseId, checkState, startedAt);
-        } catch (cleanupError) {
-          console.error(
-            "delegation-budget: interrupted call cleanup failed",
-            cleanupError,
-          );
-        }
-        throw error;
-      }
-
-      const checkState = inFlightChecks.get(toolUseId) ?? "unknown";
-      try {
-        return await completeToolCall(
-          $,
-          opened,
-          toolUseId,
-          checkState,
-          isAgent,
-          !isAgent &&
-            (e as { run_in_background?: unknown }).run_in_background === true,
-          result,
-          startedAt,
-        );
-      } catch (error) {
-        console.error("delegation-budget: call bookkeeping failed", error);
-        return result;
-      }
-    } finally {
-      inFlightChecks.delete(toolUseId);
-    }
+    const result = await trackToolCall($, e, next, inFlightChecks);
+    // `agentId` is set on a subagent's call and absent on the main loop (the
+    // engine's ToolCallInput doc: "`agentId` in a subagent"). Completion lines
+    // are for the main loop, so a subagent's call must not take them. Every
+    // main-loop Agent/Bash call drains, candidate or not: a subagent's end
+    // does not reliably arrive as a task-notification prompt.
+    if (e.agentId !== undefined) return result;
+    return attachNotices($, result);
   });
 
   on("turn.complete", async ($, e, next) => {
@@ -454,3 +410,87 @@ export const register: Register = (on) => {
     return next({ ...e, context: [...(e.context ?? []), ...lines] });
   });
 };
+
+type ToolCallNext = (e: ToolCallInput) => Promise<ToolCallResult>;
+
+/**
+ * Hands the queued completion lines to a main-loop call. Fails open: a drain
+ * that throws must not cost the tool result. A line leaves state before it is
+ * returned, so it is delivered at most once; a line lost on the way stays
+ * visible in `delegation pending`.
+ */
+async function attachNotices(
+  $: EngineInterface,
+  result: ToolCallResult,
+): Promise<ToolCallResult> {
+  try {
+    return withNotices(result, await drainNotices($));
+  } catch {
+    return result;
+  }
+}
+
+/** Opens, runs `next`, then binds or closes. Leaves notices alone. */
+async function trackToolCall(
+  $: EngineInterface,
+  e: ToolCallInput,
+  next: ToolCallNext,
+  inFlightChecks: Map<string, ToolCheckState>,
+): Promise<ToolCallResult> {
+  const isAgent = e.tool === "Agent";
+  const command = (e as { command?: unknown }).command;
+  const isCandidate = isAgent ? isTrackedAgent(e) : isBashCandidate(command);
+  if (!isCandidate) return next(e);
+  const toolUseId = e.tool_use_id;
+  if (typeof toolUseId !== "string") return next(e);
+
+  if (
+    !isAgent &&
+    typeof command === "string" &&
+    utf8Length(command) > COMMAND_MAX_BYTES &&
+    isBashCandidate(command)
+  ) {
+    return { deny: LARGE_COMMAND_DENY };
+  }
+
+  inFlightChecks.set(toolUseId, "not-fired");
+  const opened = openDelegation($, e as never);
+  const startedAt = await nowOrNull($);
+  try {
+    let result: ToolCallResult;
+    try {
+      result = await next(e);
+    } catch (error) {
+      const checkState = inFlightChecks.get(toolUseId) ?? "unknown";
+      try {
+        await interruptToolCall($, opened, toolUseId, checkState, startedAt);
+      } catch (cleanupError) {
+        console.error(
+          "delegation-budget: interrupted call cleanup failed",
+          cleanupError,
+        );
+      }
+      throw error;
+    }
+
+    const checkState = inFlightChecks.get(toolUseId) ?? "unknown";
+    try {
+      return await completeToolCall(
+        $,
+        opened,
+        toolUseId,
+        checkState,
+        isAgent,
+        !isAgent &&
+          (e as { run_in_background?: unknown }).run_in_background === true,
+        result,
+        startedAt,
+      );
+    } catch (error) {
+      console.error("delegation-budget: call bookkeeping failed", error);
+      return result;
+    }
+  } finally {
+    inFlightChecks.delete(toolUseId);
+  }
+}

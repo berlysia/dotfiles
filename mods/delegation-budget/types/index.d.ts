@@ -18,8 +18,12 @@ declare module "claude-code" {
         startedAt: number;
       }>;
       /**
-       * Prompt lines waiting for the next task-notification prompt, at most
-       * 5 (the oldest is dropped past that).
+       * Completion and failure lines waiting for delivery, at most 20 (the
+       * oldest is dropped past that). They go out with the next Agent or Bash
+       * call of the main loop (a call with `agentId`, i.e. a subagent's, does
+       * not take them) or with the next task-notification prompt, whichever
+       * comes first. A line leaves state when it is taken, so it is delivered
+       * at most once; one lost after that stays in `delegation pending`.
        */
       notices: string[];
     };

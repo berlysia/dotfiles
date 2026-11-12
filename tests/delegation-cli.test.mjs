@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { spawnSync } from "node:child_process";
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 
 import { join } from "node:path";
 import {
@@ -10,6 +16,7 @@ import {
   readLedger,
 } from "../home/dot_local/share/delegation/store.ts";
 import { describe, it } from "node:test";
+import { NON_DELEGATION_SUBCOMMANDS } from "../mods/delegation-budget/hooks/track.ts";
 import {
   sandbox,
   addHostExecutable,
@@ -477,3 +484,150 @@ describe(
     });
   },
 );
+
+describe("delegation cli: pending", { concurrency: 4 }, () => {
+  const SID_A = "0f9f1c3a-1111-4222-8333-444455556666";
+  const SID_B = "7b2e9d40-aaaa-4bbb-8ccc-ddddeeeeffff";
+  const row = (n, extra = {}) => ({
+    v: 1,
+    id: `d-${String(n).padStart(12, "a")}`,
+    openedAt: `2026-11-12T00:0${n}:00.000Z`,
+    sessionId: SID_A,
+    toolUseId: `toolu_${n}`,
+    harness: "claude-code-agent",
+    invocation: ["subagent:x"],
+    model: "sonnet",
+    effort: "high",
+    agentId: null,
+    closedAt: null,
+    endReason: null,
+    durationMs: null,
+    ...extra,
+  });
+  const seed = (sb, rows) => {
+    const dir = sb.store().pendingDir;
+    for (const r of rows) {
+      writeFileSync(join(dir, `${r.id}.json`), `${JSON.stringify(r)}\n`, {
+        mode: 0o600,
+      });
+    }
+    return dir;
+  };
+  const snapshot = (dir) =>
+    readdirSync(dir)
+      .sort()
+      .map((n) => [n, readFileSync(join(dir, n), "utf8")]);
+
+  it("prints open, bound and closed rows oldest first, without writing", async () => {
+    const sb = sandbox();
+    try {
+      // closed row has agentId null (offload): closedAt wins over agentId.
+      const dir = seed(sb, [
+        row(3, { closedAt: "2026-11-12T00:09:00.000Z", endReason: "answer" }),
+        row(1),
+        row(2, { agentId: "agent_1", invocation: ["a", "b"] }),
+      ]);
+      const before = snapshot(dir);
+      const r = await sb.run(["pending"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(
+        r.stdout,
+        [
+          "d-aaaaaaaaaaa1 2026-11-12T00:01:00.000Z open subagent:x toolu_1 0f9f1c3a",
+          "d-aaaaaaaaaaa2 2026-11-12T00:02:00.000Z bound a,b toolu_2 0f9f1c3a",
+          "d-aaaaaaaaaaa3 2026-11-12T00:03:00.000Z closed subagent:x toolu_3 0f9f1c3a",
+        ].join("\n") + "\n",
+      );
+      assert.deepEqual(snapshot(dir), before);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("a field that fails its check prints ? and never adds a line", async () => {
+    const sb = sandbox();
+    try {
+      seed(sb, [
+        row(1, { invocation: ["x\nd-aaaaaaaaaaaa y"] }),
+        row(2, { toolUseId: "bad id\n", openedAt: "yesterday" }),
+        row(3, { invocation: [], sessionId: "s\nx" }),
+      ]);
+      const r = await sb.run(["pending"]);
+      assert.equal(r.status, 0, r.stderr);
+      const lines = r.stdout.trimEnd().split("\n");
+      assert.equal(lines.length, 3);
+      for (const l of lines) assert.equal(l.split(" ").length, 6);
+      assert.match(r.stdout, /d-aaaaaaaaaaa1 \S+ open \? toolu_1/);
+      assert.match(r.stdout, /d-aaaaaaaaaaa2 \? open \S+ \? 0f9f1c3a/);
+      assert.match(r.stdout, /d-aaaaaaaaaaa3 \S+ open - toolu_3 \?/);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("--session filters by prefix; bad values exit 2", async () => {
+    const sb = sandbox();
+    try {
+      seed(sb, [row(1), row(2, { sessionId: SID_B })]);
+      const r = await sb.run(["pending", "--session", "0f9f1c3a"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trimEnd().split("\n").length, 1);
+      assert.match(r.stdout, /^d-aaaaaaaaaaa1 /);
+      assert.equal(
+        (await sb.run(["pending", "--session=7b"])).stdout.length > 0,
+        true,
+      );
+      for (const args of [
+        ["--session", "../x"],
+        ["--session", ""],
+        ["--session"],
+        ["--session", "-"],
+        ["--session", "--help"],
+        ["--session", "0f", "--session", "7b"],
+        ["--session=zz"],
+        ["--bogus"],
+        ["extra"],
+      ]) {
+        const bad = await sb.run(["pending", ...args]);
+        assert.equal(bad.status, 2, JSON.stringify(args));
+        assert.equal(bad.stdout, "");
+      }
+    } finally {
+      sb.done();
+    }
+  });
+
+  // The Mod's candidate check (mods/delegation-budget/hooks/track.ts) drops
+  // `delegation <word>` for these words. A subcommand added to the CLI without
+  // being placed there would be spawned for as a delegation on every call.
+  // Lives here, not in the Mod's tests: its sandbox cannot read files.
+  it("the Mod's exclusion list plus offload covers every subcommand --help lists", async () => {
+    const sb = sandbox();
+    try {
+      const help = (await sb.run(["--help"])).stdout;
+      const block = help.split("Commands:\n")[1].split("\n\n")[0];
+      const listed = new Set(
+        [...block.matchAll(/^ {2}([a-z]+)/gm)].map((m) => m[1]),
+      );
+      assert.ok(listed.has("pending") && listed.has("offload"));
+      const unplaced = [...listed].filter(
+        (name) => name !== "offload" && !NON_DELEGATION_SUBCOMMANDS.has(name),
+      );
+      assert.deepEqual(unplaced, []);
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("no pendings prints nothing and exits 0; --help lists pending", async () => {
+    const sb = sandbox();
+    try {
+      const r = await sb.run(["pending"]);
+      assert.equal(r.status, 0);
+      assert.equal(r.stdout, "");
+      assert.match((await sb.run(["--help"])).stdout, /\n {2}pending /);
+    } finally {
+      sb.done();
+    }
+  });
+});
