@@ -24,7 +24,7 @@
 
 - [ ] 会社の学びと feedback の宛先: repo、private であること、書き込み権限を持つ actor、認証 profile。設定するまで、会社の学びは送らない。
 - [ ] 保存先を変更したときの扱い: destination ID を変えるか、同じ ID で repo を変えて旧状態を保留するか。
-- [ ] checkout の無い repo の学びの移行。BIXBITE の `github.com/berlysia/cpk`（2 件）は、移行が repo の checkout で実行する作りのため移していない。
+- [ ] checkout の無い repo の学びの移行。BIXBITE の `github.com/berlysia/cpk`（2 件）は移していない。BIXBITE に checkout が無く、移行は repo の checkout で実行する作りだからである。CITRINE の checkout（`~/workspace/CPK`）は、CITRINE の store に学びが無いので 0 件である。
 - [ ] origin の無い学び（BIXBITE の `local-llm-dashboard`、15 件）は保留のままである。送らない方針を続けるかを決める。
 
 ## 測り続けること
@@ -38,7 +38,7 @@
 
 ## 運用で気をつけること
 
-- 1 回の `process` で採用するのは 100 event までである（`MAX_EVENTS_PER_RUN`、設定で緩められない）。それを超えて届いたときは、process を繰り返して残りを処理する。
+- 1 回の `process` で採用するのは 100 event までである（`MAX_EVENTS_PER_RUN`、設定で緩められない）。上限で止まったときは、出力に残りの件数と `next:` の行が出るので、同じ `--machine` で process を繰り返す。
 - 人の操作（`migrate --apply`・`process`・`merge --apply`）は、stdin と stdout の両方が端末のときだけ受け付ける。`| head` などで出力をパイプに流すと、人が実行しても「人が明示して実行する」で拒否される。拒否の文言はどの条件で落ちたかを示さない。
 - `share status` の「保留」には、宛先を設定する前に local-only で記録した journal が出続ける。移行で置き換わった分も含まれるので、件数だけで未送信と読まない。
 - receive は catalog の世代を cache に残す。初回運用の後、CITRINE の cache には 2 世代（計 2.3 MiB）が残っていた。
