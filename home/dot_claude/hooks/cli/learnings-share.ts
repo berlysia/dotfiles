@@ -872,6 +872,19 @@ function migrationEntries(
     scope === "archive"
       ? `archive/${keyToFileName(repoKey)}`
       : `repos/${keyToFileName(repoKey)}`;
+  // 学びを 1 件も書いていない repo にはファイルが無い。読めない store と分け、0 件にする。
+  const listed = deps.runGit(
+    storeGitArgs(deps.store, [
+      "ls-tree",
+      "--name-only",
+      "HEAD",
+      "--",
+      relative,
+    ]),
+    deps.store,
+  );
+  if (!listed.ok) return null;
+  if (listed.stdout.trim() === "") return [];
   const read = deps.runGit(
     storeGitArgs(deps.store, ["show", `HEAD:${relative}`]),
     deps.store,
