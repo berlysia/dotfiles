@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   buildCollectionStatus,
+  credentialsNextLine,
   renderCollectionStatus,
 } from "../../lib/agent-collection/status.ts";
 import { runShareCli } from "../../cli/learnings-share.ts";
@@ -209,4 +210,26 @@ describe("collection status", () => {
       ok(route.stdout.includes("company"));
     }),
   );
+});
+
+describe("credentials next line", () => {
+  it("資格情報の失敗 3 種に、それぞれ固定の復旧の行を返す", () => {
+    strictEqual(
+      credentialsNextLine("credentials-locked"),
+      "next: ghk unlock mine",
+    );
+    strictEqual(
+      credentialsNextLine("credentials-agent-down"),
+      "next: ghtkn agent を起動してから ghk unlock mine",
+    );
+    strictEqual(
+      credentialsNextLine("credentials-unavailable"),
+      "next: 対話端末で ghk unlock mine",
+    );
+  });
+
+  it("資格情報以外の理由と、prototype の名前には行を返さない", () => {
+    for (const reason of ["auth", "gh-missing", "other", "toString", ""])
+      strictEqual(credentialsNextLine(reason), null, reason);
+  });
 });
