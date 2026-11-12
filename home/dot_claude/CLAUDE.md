@@ -32,20 +32,13 @@ package manager はプロジェクトの設定（lockfile / `packageManager` フ
 - `@~/.claude/rules/debugging.md` — Emergency checklist, root cause analysis, 5 Whys
 - `@~/.claude/rules/typescript-new-project.md` — New TS project tooling standards
 - `@~/.claude/rules/external-review.md` — Logic validation, external review, claude-code-guide usage
-- `@~/.claude/rules/context-md.md` — Per-project CONTEXT.md mechanism (`.tmp/docs/CONTEXT.md` 位置規約、@path lazy 解決、degraded mode)
+- `@~/.claude/rules/context-md.md` — Per-project CONTEXT.md mechanism (読む順、@path lazy 解決、degraded mode)
 - `@~/.claude/rules/autonomous-lane.md` — Autonomous push lane charter（CI/cron 専用、C1 型ホワイトリスト / C2 出力=PR / C3 設計面非接触）
 - `@~/.claude/rules/model-offloading.md` — plan big, execute small: Opus 以上のセッションで下位モデル subagent へオフロードする指針
 
 ## Per-Project Context
 
-Session 開始時、現在のプロジェクトルートに `.tmp/docs/CONTEXT.md` が存在する場合は事前に Read する。CONTEXT.md 内の `@path` 表記は「人間と AI が共有する参照規約」であり、AI は必要時にその path を明示的に Read する (CLAUDE.md の `@~/` 自動ロードとは異なる解決メカニズム)。詳細は `@~/.claude/rules/context-md.md` を参照。
-
-`.tmp/docs/CONTEXT.md` が不在で root `./CONTEXT.md` または `./docs/CONTEXT.md` が存在する場合、canonical CONTEXT.md が solo project / dog-food パターンで配置されている可能性が高い。AI はユーザーに symlink 作成を提案する (作成は人間判断):
-
-- `ln -s ../../CONTEXT.md .tmp/docs/CONTEXT.md` (canonical が root の場合)
-- `ln -s ../../docs/CONTEXT.md .tmp/docs/CONTEXT.md` (canonical が `docs/` の場合)
-
-canonical を Read 対象として直接読むことはしない (他プロジェクト team / OSS / client での非侵入性維持のため、Read 権限は `.tmp/docs/CONTEXT.md` 経由のみ)。
+Session 開始時、現在のプロジェクトルートで `.tmp/docs/CONTEXT.md`、`./CONTEXT.md`、`./docs/CONTEXT.md` の順に探し、最初に見つかった 1 つを事前に Read する。どれも無ければ読まない。symlink の作成は提案しない。CONTEXT.md 内の `@path` 表記は「人間と AI が共有する参照規約」であり、AI は必要時にその path を明示的に Read する (CLAUDE.md の `@~/` 自動ロードとは異なる解決メカニズム)。詳細は `@~/.claude/rules/context-md.md` を参照。
 
 ## 過去のセッションの学び
 
