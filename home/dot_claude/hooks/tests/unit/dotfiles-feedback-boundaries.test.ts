@@ -2,6 +2,7 @@ import { deepStrictEqual, strictEqual } from "node:assert";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { it } from "node:test";
+import { pathToFileURL } from "node:url";
 
 const edges: Record<string, readonly string[]> = {
   constants: [],
@@ -123,6 +124,18 @@ const shared = [
   "repo-key",
   "run-git",
 ];
+// plan-1 の共通層。destination 解決・共有形式だけを持ち、learnings / feedback の
+// 実装には依存しない。ここに無い edge は境界違反として扱う。
+const collectionEdges: Record<string, readonly string[]> = {
+  types: [],
+  origin: ["../run-git"],
+  paths: ["types"],
+  config: ["origin", "paths", "types"],
+  routes: ["config", "origin", "types"],
+  auth: ["origin", "types"],
+  events: ["types", "../repo-key"],
+  "catalog-format": ["events", "origin", "paths", "types", "../repo-key"],
+};
 const hooks = resolve(import.meta.dirname, "../..");
 
 function imports(source: string): { target: string; typeOnly: boolean }[] {
@@ -174,6 +187,7 @@ function violations(file: string, source: string): string[] {
   const feedback = file.startsWith("lib/dotfiles-feedback/");
   const cli = file === "cli/dotfiles-feedback.ts";
   const learnings = file.startsWith("lib/agent-learnings/");
+  const collection = file.startsWith("lib/agent-collection/");
   const isShared = shared.includes(module) && file === `lib/${module}.ts`;
   return imports(source).flatMap(({ target, typeOnly }) => {
     if (target.startsWith("node:"))
@@ -183,15 +197,22 @@ function violations(file: string, source: string): string[] {
       resolve(hooks, file, "..", target),
     ).replace(/\.ts$/, "");
     if (
-      (learnings || isShared) &&
+      (learnings || isShared || collection) &&
       destination.startsWith("lib/dotfiles-feedback/")
     )
       return [target];
     if (
-      (feedback || isShared) &&
+      (feedback || isShared || collection) &&
       destination.startsWith("lib/agent-learnings/")
     )
       return [target];
+    if (collection) {
+      const allowed = collectionEdges[module] ?? [];
+      const edge = destination.startsWith("lib/agent-collection/")
+        ? basename(destination)
+        : `../${destination.replace(/^lib\//, "")}`;
+      if (!target.startsWith(".") || !allowed.includes(edge)) return [target];
+    }
     if (feedback || cli) {
       const allowed = edges[cli ? "cli/dotfiles-feedback" : module] ?? [];
       const edge = destination.startsWith("lib/dotfiles-feedback/")
@@ -222,6 +243,7 @@ it("keeps current modules inside the full dependency allow-list", () => {
   const targets = [
     ...files("lib/dotfiles-feedback"),
     ...files("lib/agent-learnings"),
+    ...files("lib/agent-collection"),
     ...shared.map((name) => `lib/${name}.ts`),
     ...(existsSync(join(hooks, "cli/dotfiles-feedback.ts"))
       ? ["cli/dotfiles-feedback.ts"]
@@ -409,4 +431,104 @@ it("ingest-vm and flush never import each other, and spool never imports vm-item
   strictEqual(source("ingest-vm").includes("flush"), false);
   strictEqual(source("flush").includes("ingest-vm"), false);
   strictEqual(source("spool").includes("vm-item"), false);
+});
+
+// ---- agent-collection（plan-1 の共通層）の追加検査 ---------------------------
+
+const collectionFiles = () => files("lib/agent-collection");
+
+it("agent-collection rejects learnings/feedback imports and unknown edges", () => {
+  strictEqual(
+    violations(
+      "lib/agent-collection/config.ts",
+      'import { x } from "../agent-learnings/core/store.ts";',
+    ).length,
+    1,
+  );
+  strictEqual(
+    violations(
+      "lib/agent-collection/routes.ts",
+      'import { x } from "../dotfiles-feedback/gh.ts";',
+    ).length,
+    1,
+  );
+  strictEqual(
+    violations(
+      "lib/agent-collection/events.ts",
+      'import { x } from "../run-git.ts";',
+    ).length,
+    1,
+  );
+  deepStrictEqual(
+    violations(
+      "lib/agent-collection/origin.ts",
+      'import type { RunGit } from "../run-git.ts";',
+    ),
+    [],
+  );
+});
+
+it("agent-collection has no import cycle, type imports included", () => {
+  const graph = new Map<string, string[]>();
+  for (const file of collectionFiles()) {
+    const module = basename(file, ".ts");
+    const targets = imports(readFileSync(join(hooks, file), "utf8"))
+      .filter(({ target }) => target.startsWith("./"))
+      .map(({ target }) => basename(target, ".ts"));
+    graph.set(module, targets);
+  }
+  const state = new Map<string, "visiting" | "done">();
+  const visit = (node: string, path: string[]): void => {
+    if (state.get(node) === "done") return;
+    if (state.get(node) === "visiting")
+      throw new Error(`cycle: ${[...path, node].join(" -> ")}`);
+    state.set(node, "visiting");
+    for (const next of graph.get(node) ?? []) visit(next, [...path, node]);
+    state.set(node, "done");
+  };
+  for (const node of graph.keys()) visit(node, []);
+});
+
+it("agent-collection never starts a process or handles credentials at import time", () => {
+  for (const file of collectionFiles()) {
+    const source = readFileSync(join(hooks, file), "utf8");
+    for (const forbidden of [
+      "child_process",
+      "execFile",
+      "execFileSync",
+      "spawnSync",
+      "execSync",
+    ])
+      strictEqual(source.includes(forbidden), false, `${file}: ${forbidden}`);
+  }
+});
+
+it("agent-collection exports the cross-job functions and has no any", async () => {
+  const required: ReadonlyArray<readonly [string, readonly string[]]> = [
+    [
+      "config.ts",
+      ["loadCollectionConfig", "parseCollectionConfig", "computePolicyHash"],
+    ],
+    ["origin.ts", ["readSourceOrigin", "parseOriginUrl", "parseCanonicalRepo"]],
+    ["routes.ts", ["resolveDestination"]],
+    ["paths.ts", ["destinationPaths", "learningsInboxBranch"]],
+    ["auth.ts", ["verifyDestination", "classifyAuthFailure"]],
+    ["events.ts", ["parseCollectionEvent", "parseCollectionReceipt"]],
+    ["catalog-format.ts", ["parseCatalogEntry", "parseCatalogSnapshot"]],
+  ];
+  for (const file of collectionFiles()) {
+    const source = readFileSync(join(hooks, file), "utf8");
+    strictEqual(
+      /\bany\b(?!\w)/.test(source.replace(/\/\/[^\n]*/g, "")),
+      false,
+      file,
+    );
+  }
+  for (const [file, names] of required) {
+    const module: Record<string, unknown> = await import(
+      pathToFileURL(join(hooks, "lib/agent-collection", file)).href
+    );
+    for (const name of names)
+      strictEqual(typeof module[name], "function", `${file}: ${name}`);
+  }
 });
