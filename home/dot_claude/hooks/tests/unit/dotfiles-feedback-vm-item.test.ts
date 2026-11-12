@@ -9,7 +9,10 @@ import { validateItem } from "../../lib/dotfiles-feedback/item.ts";
 import {
   decodeVmBytes,
   isMachineName,
+  readVmClaim,
+  readVmEnvelopeVersion,
   rewriteVmItem,
+  rewriteVmSubmission,
   vmItemId,
 } from "../../lib/dotfiles-feedback/vm-item.ts";
 
@@ -168,4 +171,70 @@ it("isMachineName accepts the agent-vm names only", () => {
   for (const bad of ["../x", "A", "a".repeat(64), "", "-a", "a/b", "a b"])
     strictEqual(isMachineName(bad), false, bad);
   strictEqual(rewriteVmItem(bytesOf(claimed()), "../x", now).kind, "invalid");
+});
+
+// ---- plan-5 T1: VM の宛先の名乗り ------------------------------------------
+const destination = { id: "company", policyHash: "1".repeat(64) };
+const envelopeOf = (
+  claim: unknown = destination,
+  extra: Record<string, unknown> = {},
+) =>
+  bytesOf({
+    envelopeVersion: 1,
+    destination: claim,
+    item: claimed(),
+    ...extra,
+  });
+
+it("reads a claimed destination without adopting it", () => {
+  const bytes = envelopeOf();
+  const submission = rewriteVmSubmission(bytes, "agent-x-000000", now);
+  strictEqual(submission.kind, "ok");
+  deepStrictEqual(
+    submission.kind === "ok" ? submission.claim : null,
+    destination,
+  );
+  // 本文はホストが決める（名乗りは宛先だけ）。
+  strictEqual(
+    submission.kind === "ok" ? submission.item.source.host : "",
+    "agent-x-000000",
+  );
+  deepStrictEqual(readVmClaim(bytes), destination);
+  // 名乗りの無い旧形式は claim が null（宛先はホストが決める）。
+  deepStrictEqual(readVmClaim(bytesOf(claimed())), null);
+  strictEqual(readVmEnvelopeVersion(bytes), null);
+  const rewritten = rewriteVmItem(bytes, "agent-x-000000", now);
+  strictEqual(rewritten.kind, "ok");
+});
+
+it("refuses a malformed claim and keeps an unknown envelope version distinct", () => {
+  strictEqual(
+    rewriteVmSubmission(
+      envelopeOf({ id: "Company", policyHash: destination.policyHash }),
+      "agent-x-000000",
+      now,
+    ).kind,
+    "invalid",
+  );
+  strictEqual(
+    rewriteVmSubmission(
+      envelopeOf(destination, { extra: 1 }),
+      "agent-x-000000",
+      now,
+    ).kind,
+    "invalid",
+  );
+  const newer = bytesOf({
+    envelopeVersion: 2,
+    destination,
+    item: claimed(),
+  });
+  const submission = rewriteVmSubmission(newer, "agent-x-000000", now);
+  strictEqual(submission.kind, "unsupported-envelope");
+  strictEqual(readVmEnvelopeVersion(newer), 2);
+  // 既存の呼び出し側には「読めない新しい版」として見せる（中身が v1 でも取り込まない）。
+  strictEqual(
+    rewriteVmItem(newer, "agent-x-000000", now).kind,
+    "unsupported-version",
+  );
 });

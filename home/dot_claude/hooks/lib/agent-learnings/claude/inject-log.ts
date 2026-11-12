@@ -9,7 +9,7 @@ export function recordClaudeInjections(
     at: Date;
     repoKey: string;
     kind: RecordKind;
-    items: ReadonlyArray<{ id: string; trigger: string }>;
+    items: ReadonlyArray<{ id: string; trigger: string; ref?: string }>;
   },
 ): boolean {
   try {

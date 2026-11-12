@@ -120,14 +120,23 @@ describe("buildSceneContext", () => {
       null,
     );
   });
-  it("resolves git once per cwd per session", () => {
+  it("resolves the toplevel once per cwd but re-reads the origin every event", () => {
     const home = setup([entry(1, "cmd:git commit"), entry(2, "cmd:git push")]);
     gitCalls.length = 0;
     buildSceneContext({ ...base(home), kind: "pre", command: "git commit" });
     const first = gitCalls.length;
     ok(first > 0);
+    // 宛先の再評価のため origin は毎回読む（toplevel の解決はキャッシュのまま）
     buildSceneContext({ ...base(home), kind: "pre", command: "git push" });
-    strictEqual(gitCalls.length, first);
+    strictEqual(
+      gitCalls.filter((args) => args.includes("--show-toplevel")).length,
+      1,
+    );
+    strictEqual(gitCalls.length, first + 3);
+    strictEqual(
+      gitCalls[gitCalls.length - 1]?.join(" "),
+      "config --get-all remote.origin.url",
+    );
     ok(
       gitCalls.every((args) => args[0] === "rev-parse" || args[0] === "config"),
     );
@@ -276,4 +285,219 @@ describe("buildSceneContext injection records", () => {
       }
     },
   );
+});
+
+// ---- 有効ビューの共有 cache を使う入口（plan-6 T2） ---------------------------
+
+const SHARED_REPO = "github.com/berlysia/foo";
+const SHARED_DEST = "solo";
+const SHARED_ENTRY_ID = "L-00000000abcd";
+const SHARED_TIP = "a".repeat(40);
+
+function writeSharedCollection(
+  home: string,
+  on: string | null,
+  learningsRepo = "github.com/berlysia/learnings",
+): string {
+  const dir = join(home, ".config", "agent-collection");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(dir, "config.json"),
+    JSON.stringify({
+      version: 1,
+      learningsEnabled: true,
+      destinations: [
+        {
+          id: SHARED_DEST,
+          feedbackRepo: null,
+          learningsRepo,
+          authProfile: "work",
+        },
+      ],
+      authProfiles: {
+        work: {
+          kind: "token-env",
+          host: "github.com",
+          expectedLogin: "berlysia",
+          tokenEnv: "AGENT_COLLECTION_TOKEN",
+        },
+      },
+      routes: [{ sourceRepo: SHARED_REPO, destination: SHARED_DEST }],
+    }),
+  );
+  const loaded = loadCollectionConfig({ home, io: collectionFileIo });
+  if (!loaded.ok) throw new Error(`config: ${loaded.reason}`);
+  const destination = loaded.config.destinations.find(
+    (entry) => entry.id === SHARED_DEST,
+  );
+  if (destination === undefined) throw new Error("missing destination");
+  return destination.policyHash;
+}
+
+function sharedSnapshot(on: string | null) {
+  return {
+    destinationId: SHARED_DEST,
+    ref: "agent-learnings/catalog",
+    tip: SHARED_TIP,
+    entries: [
+      {
+        sharedId: SHARED_ENTRY_ID,
+        revision: 1,
+        sourceRepo: SHARED_REPO,
+        title: "共有のセッション学び",
+        body: "共有の本文。",
+        updated: "2026-10-15T01:02:03Z",
+        src: null,
+        why: null,
+        on,
+      },
+    ],
+    state: {
+      version: 1 as const,
+      origins: [],
+      aliases: [],
+      tombstones: [],
+      processedEvents: [],
+    },
+    receipts: [],
+  };
+}
+
+const sharedRunGit: RunGit = (args, cwd) => {
+  if (args[0] === "rev-parse" && args.includes("--show-toplevel"))
+    return { ok: true, stdout: cwd };
+  if (args[0] === "rev-parse") return { ok: true, stdout: `${cwd}/.git` };
+  if (args[0] === "config")
+    return { ok: true, stdout: "https://github.com/berlysia/foo.git" };
+  return { ok: false, status: 1 };
+};
+
+describe("buildSceneContext with the effective view", () => {
+  const home = realpathSync(
+    mkdtempSync(join(tmpdir(), "scene-context-shared-")),
+  );
+  const cwd = join(home, "projects/r");
+  const store = defaultStoreDir(home);
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(join(store, ".git"), { recursive: true });
+  mkdirSync(join(store, "repos"), { mode: 0o700 });
+  ensureStateDirs(store);
+  ok(
+    writeLearnings(store, {
+      format: 2,
+      key: SHARED_REPO,
+      readOnly: false,
+      entries: [],
+    }).ok,
+  );
+  ok(
+    writeLearnings(store, {
+      format: 2,
+      key: COMMON_KEY,
+      readOnly: false,
+      entries: [],
+    }).ok,
+  );
+  after(() => rmSync(home, { recursive: true, force: true }));
+
+  it("injects the shared entry and records the reference", async () => {
+    const policyHash = writeSharedCollection(home, "cmd:git commit");
+    ok(
+      (
+        await writeGeneration(
+          { home },
+          {
+            destinationId: SHARED_DEST,
+            policyHash,
+            catalogCommit: SHARED_TIP,
+            catalog: sharedSnapshot("cmd:git commit"),
+          },
+        )
+      ).ok,
+    );
+    const text = buildSceneContext({
+      kind: "pre",
+      command: "git commit -m x",
+      home,
+      cwd,
+      sessionId: "sess1",
+      runGit: sharedRunGit,
+      now: new Date("2026-10-22T00:00:00Z"),
+    });
+    ok(text?.includes("共有のセッション学び"), text ?? "null");
+    const injected = readInjected(sceneStateDir(home, "claude"), "sess1");
+    ok(injected !== null);
+    strictEqual(
+      injected.records.some(
+        (record) => record.ref === `${SHARED_DEST}:${SHARED_ENTRY_ID}`,
+      ),
+      true,
+    );
+  });
+
+  it("does not inject shared entries once the route policy changes", () => {
+    writeSharedCollection(
+      home,
+      "cmd:git commit",
+      "github.com/berlysia/learnings-v2",
+    );
+    const text = buildSceneContext({
+      kind: "pre",
+      command: "git commit -m x",
+      home,
+      cwd,
+      sessionId: "sess2",
+      runGit: sharedRunGit,
+      now: new Date("2026-10-22T00:00:00Z"),
+    });
+    strictEqual(text, null);
+  });
+});
+
+import { writeFileSync } from "node:fs";
+import { writeGeneration } from "../../lib/agent-collection/cache.ts";
+import { loadCollectionConfig } from "../../lib/agent-collection/config.ts";
+import { collectionFileIo } from "../../lib/agent-collection/effective-view.ts";
+import { readInjected } from "../../lib/agent-learnings/core/scene-state.ts";
+
+it("refreshes a cached repo key when origin changes in the same cwd/session", () => {
+  const home = setup([entry(1, "cmd:git commit")]);
+  const companyKey = "github.com/acme/other";
+  ok(
+    writeLearnings(defaultStoreDir(home), {
+      format: 2,
+      key: companyKey,
+      readOnly: false,
+      entries: [
+        {
+          ...entry(2, "cmd:git push"),
+          title: "new source",
+          repos: [companyKey],
+        },
+      ],
+    }).ok,
+  );
+  let origin = "git@github.com:berlysia/foo.git";
+  const input = {
+    ...base(home),
+    runGit: ((args, cwd) =>
+      args[0] === "config"
+        ? { ok: true, stdout: origin }
+        : base(home).runGit(args, cwd)) as RunGit,
+  };
+  ok(
+    buildSceneContext({
+      ...input,
+      kind: "pre",
+      command: "git commit",
+    })?.includes("title 1"),
+  );
+  origin = "git@github.com:acme/other.git";
+  const text = buildSceneContext({
+    ...input,
+    kind: "pre",
+    command: "git push",
+  });
+  ok(text?.includes("new source"), text ?? "null");
+  strictEqual(text?.includes("title 1"), false);
 });

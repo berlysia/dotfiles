@@ -7,14 +7,19 @@ import {
   type InboxV1,
 } from "./cache.ts";
 import {
-  FEEDBACK_OWNER,
-  FEEDBACK_REPO,
   FLUSH_LOCK_FILE,
   FLUSH_LOCK_STALE_MS,
   REFRESH_LOCK_STALE_MS,
 } from "./constants.ts";
 import { flush, type FlushDeps } from "./flush.ts";
 import { openGh } from "./gh.ts";
+import {
+  ghDepsFor,
+  ghTarget,
+  scopeArea,
+  scopeRoot,
+  type FeedbackScope,
+} from "./target.ts";
 import { countOpenTargets } from "./issue-body.ts";
 import { isFeedbackId } from "./item.ts";
 import { acquireLock, hasCode, unlinkIfPresent } from "./lock.ts";
@@ -26,20 +31,31 @@ export type RefreshResult =
   | { kind: "done"; runs: number; cleaned: boolean }
   | { kind: "busy" }
   | { kind: "failed"; reason: string };
+export type RefreshOptions = {
+  /** 親から引き継いだ宛先。子の flush にも同じ宛先を渡す。 */
+  scope?: FeedbackScope;
+};
 
 // 4 を繰り返す上限。最初の回を含める。
 const MAX_RUNS = 3;
 
-export async function refresh(deps: RefreshDeps): Promise<RefreshResult> {
-  const state = join(deps.root, "state");
+export async function refresh(
+  deps: RefreshDeps,
+  options: RefreshOptions = {},
+): Promise<RefreshResult> {
+  const scope = options.scope;
+  const root = scopeRoot(deps, scope);
+  const state = join(root, "state");
   const lockPath = join(state, "refresh.lock");
   const markPath = join(state, "refresh.rerun");
   const inboxPath = join(state, "inbox.json");
-  const spool = await openSpool(deps.root, deps);
-  const retry = openRetry(deps.root, deps);
+  const ghDeps = ghDepsFor(deps, scope);
+  const target = ghTarget(deps, scope);
+  const spool = await openSpool(root, deps, scopeArea(scope));
+  const retry = openRetry(root, deps);
 
   // 1. flush は refresh.lock の外で行う。flush は長く走りうるが、refresh.lock は 5 分で奪われる。
-  await flush(deps);
+  await flush(deps, scope === undefined ? {} : { scope });
 
   const acquire = () =>
     acquireLock(lockPath, { staleMs: REFRESH_LOCK_STALE_MS }, deps);
@@ -76,7 +92,7 @@ export async function refresh(deps: RefreshDeps): Promise<RefreshResult> {
   // 3. 掃除は flush.lock を取れたときだけ。flush と並べないので、追記と書き直し、claim と prune が重ならない。
   async function cleanup(): Promise<boolean> {
     const flushRelease = await acquireLock(
-      join(deps.root, FLUSH_LOCK_FILE),
+      join(root, FLUSH_LOCK_FILE),
       { staleMs: FLUSH_LOCK_STALE_MS },
       deps,
     );
@@ -87,7 +103,7 @@ export async function refresh(deps: RefreshDeps): Promise<RefreshResult> {
       await retry.prune(async () => {
         const ids = new Set<string>();
         for (const dir of ["pending", "sending"])
-          for (const name of await deps.fs.readdir(join(deps.root, dir))) {
+          for (const name of await deps.fs.readdir(join(root, dir))) {
             const id = name.split(".")[0] ?? "";
             if (isFeedbackId(id)) ids.add(id);
           }
@@ -112,16 +128,16 @@ export async function refresh(deps: RefreshDeps): Promise<RefreshResult> {
         : { fetchedAt: null, unprocessed: null };
     let counts: { fetchedAt: string | null; unprocessed: number | null };
     let error: FeedbackError | undefined;
-    const gh = openGh(deps);
+    const gh = openGh(ghDeps);
     const checked = await gh.checkDestination();
     if (!checked.ok) {
       counts = carried;
       error = checked.error;
     } else {
       const listed = await gh.listFeedbackIssues({
-        repo: FEEDBACK_REPO,
+        repo: target.repo,
         state: "open",
-        creator: FEEDBACK_OWNER,
+        creator: target.actor,
       });
       if (!listed.ok) {
         counts = carried;
@@ -132,7 +148,7 @@ export async function refresh(deps: RefreshDeps): Promise<RefreshResult> {
             .now()
             .toISOString()
             .replace(/\.\d{3}Z$/, "Z"),
-          unprocessed: countOpenTargets(listed.value).targets,
+          unprocessed: countOpenTargets(listed.value, target.actor).targets,
         };
       }
     }

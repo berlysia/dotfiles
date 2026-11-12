@@ -23,7 +23,7 @@ import {
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isValidRepoKey } from "../repo-key.ts";
 import type { RunGit } from "../run-git.ts";
-import { loadCollectionConfig } from "./config.ts";
+import { loadCollectionConfig, loadNoSyncState } from "./config.ts";
 import { parseCanonicalRepo, readSourceOrigin } from "./origin.ts";
 import { resolveDestination, type NoSyncState } from "./routes.ts";
 import {
@@ -806,7 +806,7 @@ export function nodeConfigIo(): Pick<CollectionIo, "fileKind" | "readText"> {
 export type WriteRouteDeps = {
   home: string;
   channel: Channel;
-  /** 明示の no-sync 判定。未指定は absent（送信直前の再評価で扱う）。 */
+  /** 明示の no-sync 判定。未指定はローカルの no-sync.json を読み直す。 */
   noSync?: NoSyncState;
   io?: Pick<CollectionIo, "fileKind" | "readText">;
 };
@@ -824,7 +824,13 @@ export function resolveWriteRoute(
     channel: deps.channel,
     origin,
     config: loaded,
-    noSync: deps.noSync ?? "absent",
+    noSync:
+      deps.noSync ??
+      loadNoSyncState({
+        home: deps.home,
+        io: deps.io ?? nodeConfigIo(),
+        repoKey: origin.ok ? origin.value.canonical : null,
+      }),
   });
 }
 
@@ -847,7 +853,13 @@ export function resolveRouteForRepoKey(
     channel: deps.channel,
     origin,
     config: loaded,
-    noSync: deps.noSync ?? "absent",
+    noSync:
+      deps.noSync ??
+      loadNoSyncState({
+        home: deps.home,
+        io: deps.io ?? nodeConfigIo(),
+        repoKey: origin.ok ? origin.value.canonical : null,
+      }),
   });
 }
 

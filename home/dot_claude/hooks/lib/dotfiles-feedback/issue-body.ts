@@ -1,5 +1,6 @@
-import { isFeedbackId } from "./item.ts";
+import { isDestinationStamp, isFeedbackId } from "./item.ts";
 import type { FeedbackItemV1, FeedbackKind, FeedbackAgent } from "./item.ts";
+import type { FeedbackDestinationStamp } from "./deps.ts";
 import {
   FEEDBACK_AGENTS,
   FEEDBACK_KINDS,
@@ -9,7 +10,10 @@ import {
   PUBLIC_REPO,
 } from "./constants.ts";
 
-export type MarkerMeta = Pick<FeedbackItemV1, "kind" | "target" | "source">;
+// 宛先は後から足した任意の欄。旧いマーカー（宛先なし）は従来どおり読める。
+export type MarkerMeta = Pick<FeedbackItemV1, "kind" | "target" | "source"> & {
+  destination?: FeedbackDestinationStamp;
+};
 export type MarkerResult =
   | { status: "ok"; id: string; v: 1; meta: MarkerMeta }
   | { status: "newer"; id: string; v: number }
@@ -19,16 +23,22 @@ export function neutralizeMentions(text: string): string {
   return text.replace(/@(?=[A-Za-z0-9_-])/g, "＠");
 }
 
-export function renderIssue(item: FeedbackItemV1): {
+export function renderIssue(
+  item: FeedbackItemV1,
+  destination?: FeedbackDestinationStamp,
+): {
   title: string;
   body: string;
   labels: string[];
 } {
   if (!isFeedbackId(item.id)) throw new Error("dotfiles-feedback: invalid id");
+  if (destination !== undefined && !isDestinationStamp(destination))
+    throw new Error("dotfiles-feedback: invalid destination");
   const meta: MarkerMeta = {
     kind: item.kind,
     target: neutralizeMentions(item.target),
     source: item.source,
+    ...(destination === undefined ? {} : { destination }),
   };
   const json = JSON.stringify(meta).replace(
     /[<>&]/g,
@@ -86,6 +96,10 @@ export function parseMarker(body: string): MarkerResult {
       (source.repoKey !== null && !validText(source.repoKey, "repoKey"))
     )
       return { status: "unreadable" };
+    // 宛先の欄があるのに形が違うなら、由来を取り違えないよう読めないものとして扱う。
+    const destination = meta.destination;
+    if (destination !== undefined && !isDestinationStamp(destination))
+      return { status: "unreadable" };
     return {
       status: "ok",
       id,
@@ -102,6 +116,7 @@ export function parseMarker(body: string): MarkerResult {
           host: source.host,
           vm: source.vm,
         },
+        ...(destination === undefined ? {} : { destination }),
       },
     };
   } catch {
@@ -126,11 +141,15 @@ export type IssueClass =
 
 // 対象は、自分の feedback label が付いた PR でない issue で、読める版のマーカーを持つもの。
 // 作成者の確認は checkDestination が認証ユーザーについて済ませてから呼ぶ前提。
-export function classifyIssue(issue: IssueSummary): IssueClass {
+export function classifyIssue(
+  issue: IssueSummary,
+  // 書き込み主体。org の宛先では owner と一致しないので、宛先の actor を渡す。
+  actor: string = FEEDBACK_OWNER,
+): IssueClass {
   if (
     issue.pullRequest ||
     !issue.labels.includes(FEEDBACK_LABEL) ||
-    issue.user !== FEEDBACK_OWNER
+    issue.user !== actor
   )
     return { kind: "not-target" };
   const marker = parseMarker(issue.body);
@@ -139,7 +158,10 @@ export function classifyIssue(issue: IssueSummary): IssueClass {
     : { kind: "unreadable" };
 }
 
-export function countOpenTargets(issues: readonly IssueSummary[]): {
+export function countOpenTargets(
+  issues: readonly IssueSummary[],
+  actor: string = FEEDBACK_OWNER,
+): {
   targets: number;
   unreadable: number;
 } {
@@ -147,7 +169,7 @@ export function countOpenTargets(issues: readonly IssueSummary[]): {
   let unreadable = 0;
   for (const issue of issues) {
     if (issue.state !== "open") continue;
-    const kind = classifyIssue(issue).kind;
+    const kind = classifyIssue(issue, actor).kind;
     if (kind === "target") targets++;
     else if (kind === "unreadable") unreadable++;
   }
@@ -185,11 +207,12 @@ export function parseTriageMarker(
 // 複数あれば createdAt が最も古いもの、同時刻なら id の小さいもの。
 export function findTriageMarker(
   comments: readonly IssueComment[],
+  writer: string = FEEDBACK_OWNER,
 ): { to: TriageTo; actor: TriageActor; comment: IssueComment } | null {
   let best: { to: TriageTo; actor: TriageActor; comment: IssueComment } | null =
     null;
   for (const comment of comments) {
-    if (comment.user !== FEEDBACK_OWNER) continue;
+    if (comment.user !== writer) continue;
     const parsed = parseTriageMarker(comment.body);
     if (!parsed) continue;
     const older =
@@ -214,9 +237,10 @@ export function parsePublicUrlMarker(commentBody: string): string | null {
 }
 export function findPublicUrl(
   comments: readonly IssueComment[],
+  writer: string = FEEDBACK_OWNER,
 ): string | null {
   for (const comment of comments) {
-    if (comment.user !== FEEDBACK_OWNER) continue;
+    if (comment.user !== writer) continue;
     const url = parsePublicUrlMarker(comment.body);
     if (url) return url;
   }

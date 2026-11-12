@@ -5,11 +5,26 @@ import { acquireLock, hasCode } from "./lock.ts";
 import {
   decodeVmBytes,
   isMachineName,
+  readVmClaim,
+  readVmEnvelopeVersion,
   rewriteVmItem,
+  rewriteVmSubmission,
   vmItemId,
 } from "./vm-item.ts";
+import type {
+  FeedbackArea,
+  FeedbackDestinationStamp,
+  FeedbackHoldReason,
+} from "./deps.ts";
+import type { FeedbackItemV1 } from "./item.ts";
 import { openRetry } from "./retry.ts";
-import { openSpool, PendingFullError, type VmFailedReason } from "./spool.ts";
+import {
+  feedbackAreaRoot,
+  openSpool,
+  PendingFullError,
+  type Spool,
+  type VmFailedReason,
+} from "./spool.ts";
 import {
   INGEST_LOCK_FILE,
   INGEST_LOCK_STALE_MS,
@@ -23,6 +38,25 @@ import {
   type INGEST_STDERR_REASONS,
   type INGEST_STDOUT_REASONS,
 } from "./constants.ts";
+
+// VM が名乗った宛先の扱い。ホスト側の設定で決め直した結果だけを使う。
+export type VmDestinationDecision =
+  | { kind: "legacy" }
+  | { kind: "destination"; destination: FeedbackDestinationStamp }
+  | { kind: "held"; reason: FeedbackHoldReason };
+
+// ホスト側の確かめが無いときは、どの入力も送らない（fail closed）。
+// 名乗りは採用せず、無印の旧形式も「個人宛」と決めつけない。配線は J5b が行う。
+const defaultVmDecision = (input: {
+  claim: FeedbackDestinationStamp | null;
+  item: FeedbackItemV1;
+}): VmDestinationDecision => {
+  if (input.claim !== null)
+    return { kind: "held", reason: "destination-unverified" };
+  return input.item.source.repoKey === null
+    ? { kind: "held", reason: "source-unknown" }
+    : { kind: "held", reason: "policy-conflict" };
+};
 
 export type IngestDeps = Pick<
   FeedbackDeps,
@@ -38,6 +72,11 @@ export type IngestDeps = Pick<
   fs: FeedbackFs;
   // 量の上限。unit テストが小さい値で同じ振る舞いを確かめるために差し替える。CLI は渡さない。
   limits?: { scanEntries: number; ingestItems: number };
+  // VM の名乗りをホスト側の設定で確かめ直す。未設定なら名乗りは採用しない。
+  decideVmDestination?: (input: {
+    claim: FeedbackDestinationStamp | null;
+    item: FeedbackItemV1;
+  }) => VmDestinationDecision;
 };
 export type IngestStdoutReason = (typeof INGEST_STDOUT_REASONS)[number];
 export type IngestStderrReason = (typeof INGEST_STDERR_REASONS)[number];
@@ -108,6 +147,17 @@ async function safeDirectory(
     throw new UnsafeStateDirError();
 }
 
+// 宛先ごとの spool。id でしか分けないので、同じ id の別 route の状態は封筒で見分ける。
+async function openAreaSpool(
+  deps: IngestDeps,
+  destination: FeedbackDestinationStamp,
+): Promise<Awaited<ReturnType<typeof openSpool>> | null> {
+  const area: FeedbackArea = { kind: "destination", destination };
+  const resolved = feedbackAreaRoot(deps.root, area);
+  if (!resolved.ok) return null;
+  return openSpool(resolved.root, { ...deps, fs: deps.fs }, area);
+}
+
 async function ensureDirectory(path: string, deps: IngestDeps) {
   try {
     await deps.fs.lstat(path);
@@ -164,6 +214,17 @@ async function ingestLocked(
   ])
     await ensureDirectory(path, deps);
   const randomHex = () => Buffer.from(deps.randomBytes(8)).toString("hex");
+  // 宛先の spool は 1 回の取り込みで使い回す（毎件 openSpool しない）。
+  const areaSpools = new Map<string, Awaited<ReturnType<typeof openSpool>>>();
+  const areaSpool = async (
+    destination: FeedbackDestinationStamp,
+  ): Promise<Awaited<ReturnType<typeof openSpool>> | null> => {
+    const cached = areaSpools.get(destination.id);
+    if (cached !== undefined) return cached;
+    const opened = await openAreaSpool(deps, destination);
+    if (opened !== null) areaSpools.set(destination.id, opened);
+    return opened;
+  };
 
   // 4. 置き場を決める
   const place = await choosePlace(intakeMachine, deps);
@@ -240,6 +301,7 @@ async function ingestLocked(
           name,
           counts,
           deps,
+          areaSpool,
         );
         if (outcome === "removed") removed++;
         else if (outcome === "pending-full") {
@@ -397,6 +459,9 @@ async function disposeEntry(
   name: Buffer,
   counts: Counts,
   deps: IngestDeps,
+  areaSpool: (
+    destination: FeedbackDestinationStamp,
+  ) => Promise<Awaited<ReturnType<typeof openSpool>> | null>,
 ): Promise<Disposal> {
   const text = nameText(name);
   const path = childPath(place, name);
@@ -425,18 +490,76 @@ async function disposeEntry(
   const { bytes } = read;
   const nameOk =
     text.endsWith(".json") && LOCAL_ID_PATTERN.test(text.slice(0, -5));
-  const rewritten = nameOk ? rewriteVmItem(bytes, machine, deps.now()) : null;
+  const rewritten = nameOk
+    ? rewriteVmSubmission(bytes, machine, deps.now())
+    : null;
+  // 保留には元のバイト列（封筒と名乗りを含む）をそのまま入れる。
+  const submitted = decodeVmBytes(bytes);
+  const retained =
+    submitted ??
+    (rewritten?.kind === "ok" ? JSON.stringify(rewritten.item) : "null");
   if (rewritten?.kind === "ok") {
-    if (await spool.hasId(rewritten.item.id)) counts.discarded++;
-    else {
-      try {
-        await spool.writePending(rewritten.item, { origin: "vm" });
-      } catch (error) {
-        if (error instanceof PendingFullError) return "pending-full";
-        throw error;
+    const decision = (deps.decideVmDestination ?? defaultVmDecision)({
+      claim: rewritten.claim,
+      item: rewritten.item,
+    });
+    // 名乗りや由来を確かめられない件は、送らない状態で残す。個人宛と決めつけない。
+    if (decision.kind === "held") {
+      if (
+        (await keepWithoutSending(
+          spool,
+          rewritten.item.id,
+          retained,
+          decision.reason,
+          counts,
+        )) === "kept"
+      )
+        return "kept";
+    } else {
+      const target =
+        decision.kind === "destination"
+          ? await areaSpool(decision.destination)
+          : spool;
+      if (target === null) {
+        if (
+          (await keepWithoutSending(
+            spool,
+            rewritten.item.id,
+            retained,
+            "destination-unverified",
+            counts,
+          )) === "kept"
+        )
+          return "kept";
+      } else if (await target.hasId(rewritten.item.id)) counts.discarded++;
+      else {
+        try {
+          await target.writePending(
+            rewritten.item,
+            decision.kind === "destination"
+              ? { origin: "vm", destination: decision.destination }
+              : { origin: "vm" },
+          );
+        } catch (error) {
+          if (error instanceof PendingFullError) return "pending-full";
+          throw error;
+        }
+        counts.ingested++;
       }
-      counts.ingested++;
     }
+  } else if (rewritten?.kind === "unsupported-envelope") {
+    // 封筒の版が新しい。中身が v1 でも通常の v1 として取り込まず、期限の無い保留に残す。
+    if (submitted === null) counts.discarded++;
+    else if (
+      (await keepWithoutSending(
+        spool,
+        vmItemId(machine, bytes),
+        submitted,
+        "unsupported-version",
+        counts,
+      )) === "kept"
+    )
+      return "kept";
   } else {
     await copyToFailed(
       spool,
@@ -451,6 +574,27 @@ async function disposeEntry(
   }
   await removeEntry(path, false, deps);
   return "removed";
+}
+
+// 送らずに残す。写しを書き終えたときだけ元を消す。保留の枠が満ちている、または
+// 同じ id に別の中身があるときは何も消さず kept を返す（期限つきの failed/ へ読み替えない）。
+async function keepWithoutSending(
+  spool: Spool,
+  id: string,
+  text: string,
+  reason: FeedbackHoldReason,
+  counts: Counts,
+): Promise<"removed" | "kept"> {
+  const written = await spool.holdRaw(id, text, reason);
+  if (written === "written") {
+    counts.failed++;
+    return "removed";
+  }
+  if (written === "exists") {
+    counts.discarded++;
+    return "removed";
+  }
+  return "kept";
 }
 
 async function copyToFailed(
@@ -507,18 +651,58 @@ export async function retryVmFailed(
   if (vmItemId(found.machine, bytes) !== id)
     return refuse("中身から計算した id がファイル名と一致しない。取り込まない");
   const rewritten = rewrite(bytes, found.machine, deps.now());
+  const stopWithoutSending = async (
+    reason: FeedbackHoldReason,
+  ): Promise<RetryOutput> => {
+    const kept = await spool.holdRaw(id, item, reason);
+    if (kept === "full" || kept === "conflict")
+      return refuse("保留にできなかった。failed に置いたまま");
+    await deps.fs.unlink(found.path).catch((error: unknown) => {
+      if (!hasCode(error, "ENOENT")) throw error;
+    });
+    await openRetry(deps.root, deps).reset(id);
+    return { code: 0, stdout: "送らずに保留した\n", stderr: "" };
+  };
+  // 未知の封筒の版は、中身が v1 でも通常の v1 として戻さない。
+  if (
+    rewritten.kind === "unsupported-version" &&
+    readVmEnvelopeVersion(bytes) !== null
+  )
+    return stopWithoutSending("unsupported-version");
   if (rewritten.kind === "unsupported-version") return refuse("CLI を更新する");
   if (rewritten.kind === "invalid")
     return refuse(`検査に落ちた。不要なら drop ${id}`);
+  // 取り込み直しでも、宛先の名乗りはホスト側で確かめ直す（--retry は検査を飛ばさない）。
+  const decision = (deps.decideVmDestination ?? defaultVmDecision)({
+    claim: readVmClaim(bytes),
+    item: rewritten.item,
+  });
+  if (decision.kind === "held") return stopWithoutSending(decision.reason);
+  const target =
+    decision.kind === "destination"
+      ? await openAreaSpool(deps, decision.destination)
+      : spool;
+  if (target === null)
+    return refuse("宛先の id が正しくない。failed に置いたまま");
   // 取り込み直している自分のファイルは数えない。重複の判定は満杯の判定より先。
-  if (await spool.hasId(id, { except: found.path })) {
+  // except は省略可能な欄なので、undefined を値として渡さず分岐で与える。
+  const alreadyStored =
+    target === spool
+      ? await target.hasId(id, { except: found.path })
+      : await target.hasId(id);
+  if (alreadyStored) {
     await deps.fs.unlink(found.path).catch((error: unknown) => {
       if (!hasCode(error, "ENOENT")) throw error;
     });
     return { code: 0, stdout: "すでに取り込み済み\n", stderr: "" };
   }
   try {
-    await spool.writePending(rewritten.item, { origin: "vm" });
+    await target.writePending(
+      rewritten.item,
+      decision.kind === "destination"
+        ? { origin: "vm", destination: decision.destination }
+        : { origin: "vm" },
+    );
   } catch (error) {
     if (error instanceof PendingFullError)
       return refuse(

@@ -471,7 +471,7 @@ export function committedEntryPayload(input: {
   const entry = parsed.value.entries.find(
     (value) => value.id === input.localId,
   );
-  return entry === undefined ? null : sharedPayloadOf(entry);
+  return entry === undefined || hasUntil(entry) ? null : sharedPayloadOf(entry);
 }
 
 // seen・評価ログは共有しない。本文に関わる差だけを mutation にする。

@@ -73,6 +73,10 @@ export type ListView = {
   open: readonly TargetIssueView[] | null;
   local: readonly LocalItemView[];
   unreadable: number;
+  // 今の宛先では送れない pending（旧 route・移行保留）の件数。未送とは別に出す。
+  foreignPending?: number;
+  // 明示の宛先を見ているときだけ入る（未指定は従来の個人用）。
+  destination?: { id: string; repo: string; legacy: boolean };
   recent:
     | { ok: true; items: readonly RecentTriageView[]; truncated: boolean }
     | { ok: false; reason: string }
@@ -127,6 +131,10 @@ export function formatList(view: ListView): string {
         `#${entry.number} ${one(entry.id)} [${one(entry.kind)}] ${one(entry.title)}`,
       );
   }
+  if (view.destination && !view.destination.legacy)
+    lines.push(
+      `## 宛先 ${one(view.destination.id)} (${one(view.destination.repo)})`,
+    );
   lines.push(`## 手元 (${view.local.length})`);
   for (const entry of view.local) {
     const status =
@@ -137,6 +145,10 @@ export function formatList(view: ListView): string {
       `${one(entry.id)} ${one(entry.title ?? "(読めない)")} [${status}]`,
     );
   }
+  if ((view.foreignPending ?? 0) > 0)
+    lines.push(
+      `別の宛先の未送 ${view.foreignPending} 件（この宛先では送らない。宛先を変えた項目は保留として残る）`,
+    );
   if (view.unreachable) {
     lines.push(
       `GitHub に届かない（${one(ERROR_HINTS[view.unreachable.error] ?? "")}）`,

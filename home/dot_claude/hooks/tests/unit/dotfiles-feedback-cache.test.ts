@@ -1,5 +1,6 @@
 import { deepStrictEqual, strictEqual, throws } from "node:assert";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -12,6 +13,8 @@ import { join, resolve } from "node:path";
 import { it } from "node:test";
 import {
   clearLastFlush,
+  inboxCachePath,
+  lastFlushCachePath,
   readInbox,
   readLastFlush,
   writeInbox,
@@ -192,3 +195,53 @@ it("inbox: null and arrays are invalid", () =>
     raw([]);
     strictEqual(readInbox(path, inboxNow).state, "invalid");
   }));
+
+// ---- plan-5 T1: 宛先ごとの cache --------------------------------------------
+it("each destination area keeps its own inbox and last-flush files", () => {
+  fixture((path) => {
+    const companyRoot = join(path, "destinations", "company");
+    const personalRoot = join(path, "destinations", "personal");
+    strictEqual(
+      inboxCachePath(companyRoot),
+      join(companyRoot, "state", "inbox.json"),
+    );
+    strictEqual(
+      lastFlushCachePath(personalRoot),
+      join(personalRoot, "state", "last-flush.json"),
+    );
+    const now = new Date("2026-10-29T10:00:00Z");
+    mkdirSync(join(companyRoot, "state"), { recursive: true, mode: 0o700 });
+    const value: InboxV1 = {
+      v: 1,
+      fetchedAt: null,
+      unprocessed: null,
+      pendingLocal: 2,
+      failedLocal: 0,
+      heldLocal: 1,
+    };
+    writeInbox(inboxCachePath(companyRoot), value);
+    deepStrictEqual(readInbox(inboxCachePath(companyRoot), now), {
+      state: "stale",
+      value,
+      ageMs: null,
+    });
+    // 別の宛先からは見えない。
+    deepStrictEqual(readInbox(inboxCachePath(personalRoot), now), {
+      state: "missing",
+    });
+    writeLastFlush(lastFlushCachePath(companyRoot), {
+      v: 1,
+      at: "2026-10-29T09:00:00Z",
+      error: "auth",
+    });
+    deepStrictEqual(readLastFlush(lastFlushCachePath(companyRoot), now, true), {
+      v: 1,
+      at: "2026-10-29T09:00:00Z",
+      error: "auth",
+    });
+    strictEqual(
+      readLastFlush(lastFlushCachePath(personalRoot), now, true),
+      null,
+    );
+  });
+});

@@ -3,6 +3,7 @@
 // 空の設定として握り潰さない。remote から設定を取得することもしない。
 // destination は保存先、routes は source→destination の対応であり、両者を混同しない。
 import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
 import {
   isCanonicalHost,
   parseCanonicalOwner,
@@ -450,4 +451,50 @@ export function loadCollectionConfig(
   const parsed = parseCollectionConfig(raw);
   if (!parsed.ok) return parsed;
   return { ok: true, config: parsed.config, source: "file" };
+}
+
+/** ローカルだけで管理する、通信を止める元 repo の一覧。設定の宛先とは独立する。 */
+export function collectionNoSyncPath(home: string): string {
+  return join(dirname(collectionConfigPath(home)), "no-sync.json");
+}
+
+/** 不在は absent、不正・読取不能は invalid。一部だけを受理しない。 */
+export function loadNoSyncState(
+  deps: ConfigDeps & { repoKey: string | null },
+): "absent" | "enabled" | "invalid" {
+  const path = collectionNoSyncPath(deps.home);
+  try {
+    // repo 内の marker や remote の設定は読まない。親の symlink も受理しない。
+    for (const parent of [dirname(dirname(path)), dirname(path)]) {
+      const kind = deps.io.fileKind(parent);
+      if (kind === "symlink" || kind === "file") return "invalid";
+    }
+    const kind = deps.io.fileKind(path);
+    if (kind === "missing") return "absent";
+    if (kind !== "file") return "invalid";
+    const read = deps.io.readText(path);
+    if (!read.ok || Buffer.byteLength(read.text, "utf8") > 64 * 1024)
+      return "invalid";
+    const raw: unknown = JSON.parse(read.text);
+    if (
+      !isObject(raw) ||
+      hasUnknownKey(raw, ["version", "repos"]) ||
+      raw["version"] !== 1 ||
+      !Array.isArray(raw["repos"])
+    )
+      return "invalid";
+    const repos = new Set<string>();
+    for (const value of raw["repos"]) {
+      if (typeof value !== "string") return "invalid";
+      const parsed = parseCanonicalRepo(value);
+      if (!parsed.ok || parsed.value.canonical !== value || repos.has(value))
+        return "invalid";
+      repos.add(value);
+    }
+    return deps.repoKey !== null && repos.has(deps.repoKey)
+      ? "enabled"
+      : "absent";
+  } catch {
+    return "invalid";
+  }
 }

@@ -4,13 +4,20 @@ import { stripInvisible } from "../invisible-chars.ts";
 import {
   FEEDBACK_AGENTS,
   FEEDBACK_KINDS,
+  FEEDBACK_ENVELOPE_VERSION,
   FIELD_LIMITS,
   LOCAL_ID_PATTERN,
+  SCHEMA_VERSION,
   VM_ID_PATTERN,
   UTC_TIMESTAMP_PATTERN,
   LOCAL_ID_RANDOM_BYTES,
 } from "./constants.ts";
-import type { FeedbackDeps } from "./deps.ts";
+import type { FeedbackDeps, FeedbackDestinationStamp } from "./deps.ts";
+import {
+  DESTINATION_ID_PATTERN,
+  POLICY_HASH_PATTERN,
+} from "../agent-collection/types.ts";
+import { parseCanonicalRepo } from "../agent-collection/origin.ts";
 
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 export type FeedbackAgent = (typeof FEEDBACK_AGENTS)[number];
@@ -176,4 +183,148 @@ export function newLocalId(
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}Z$/, "Z");
   return `${timestamp}-${Buffer.from(randomBytes(LOCAL_ID_RANDOM_BYTES)).toString("hex")}`;
+}
+
+// ---- plan-5 T1: 宛先つきの保存形式 ------------------------------------------
+// 封筒は「どこへ送るつもりの item か」を固定する。本文（v1 の item）は変えないので、
+// 封筒を知らない読み手には中身がそのまま item に見える形にはせず、明示的に開く。
+// 宛先が決まっていない item は封筒に包まない（未解決のまま送信対象にしない）。
+
+export type FeedbackEnvelopeV1 = {
+  envelopeVersion: typeof FEEDBACK_ENVELOPE_VERSION;
+  destination: FeedbackDestinationStamp;
+  item: FeedbackItemV1;
+};
+
+const ENVELOPE_KEYS = ["envelopeVersion", "destination", "item"] as const;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 宛先の同一性。id はパス片になるので狭く、policyHash は route の同一性として完全一致で見る。 */
+export function isDestinationStamp(
+  value: unknown,
+): value is FeedbackDestinationStamp {
+  if (!isRecord(value)) return false;
+  if (Object.keys(value).some((key) => key !== "id" && key !== "policyHash"))
+    return false;
+  const { id, policyHash } = value;
+  return (
+    typeof id === "string" &&
+    DESTINATION_ID_PATTERN.test(id) &&
+    typeof policyHash === "string" &&
+    POLICY_HASH_PATTERN.test(policyHash)
+  );
+}
+
+/**
+ * 保存された 1 件の読み取り結果。
+ * old は裸の v1 item（宛先を持たない）、envelope は宛先つき、newer は未知の版。
+ */
+export type StoredFeedback =
+  | { kind: "item"; item: FeedbackItemV1 }
+  | {
+      kind: "envelope";
+      destination: FeedbackDestinationStamp;
+      item: FeedbackItemV1;
+    }
+  | { kind: "newer"; version: number }
+  | { kind: "invalid"; reason: string };
+
+/**
+ * 宛先が決まっているときだけ封筒にする。legacy の書き出しは従来と同じ裸の item。
+ * 宛先の形が違えば書かない（不正な宛先を個人宛のつもりの保存に読み替えない）。
+ */
+export function serializeStored(
+  item: FeedbackItemV1,
+  destination: FeedbackDestinationStamp | null,
+): string {
+  if (destination === null) return JSON.stringify(item);
+  if (!isDestinationStamp(destination))
+    throw new Error("dotfiles-feedback: invalid destination");
+  const envelope: FeedbackEnvelopeV1 = {
+    envelopeVersion: FEEDBACK_ENVELOPE_VERSION,
+    destination,
+    item,
+  };
+  return JSON.stringify(envelope);
+}
+
+export function parseStoredFeedback(json: string): StoredFeedback {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return { kind: "invalid", reason: "json" };
+  }
+  if (!isRecord(value)) return { kind: "invalid", reason: "shape" };
+  if ("envelopeVersion" in value) {
+    const version = value["envelopeVersion"];
+    if (
+      typeof version === "number" &&
+      Number.isInteger(version) &&
+      version > FEEDBACK_ENVELOPE_VERSION
+    )
+      return { kind: "newer", version };
+    if (version !== FEEDBACK_ENVELOPE_VERSION)
+      return { kind: "invalid", reason: "envelope" };
+    if (Object.keys(value).some((key) => !ENVELOPE_KEYS.includes(key as never)))
+      return { kind: "invalid", reason: "envelope" };
+    const destination = value["destination"];
+    if (!isDestinationStamp(destination))
+      return { kind: "invalid", reason: "destination" };
+    const inner = value["item"];
+    if (!isRecord(inner)) return { kind: "invalid", reason: "item" };
+    const validated = validateItem(inner);
+    return validated.kind === "ok"
+      ? { kind: "envelope", destination, item: validated.item }
+      : validated;
+  }
+  const schemaVersion = value["schemaVersion"];
+  if (
+    typeof schemaVersion === "number" &&
+    Number.isInteger(schemaVersion) &&
+    schemaVersion > SCHEMA_VERSION
+  )
+    return { kind: "newer", version: schemaVersion };
+  const legacy = validateItem(value);
+  return legacy.kind === "ok" ? { kind: "item", item: legacy.item } : legacy;
+}
+
+/** 保存形式から版を取り出す。取れない（壊れた）ものは null。 */
+export function storedVersion(stored: StoredFeedback): number | null {
+  if (stored.kind === "item") return stored.item.schemaVersion;
+  if (stored.kind === "envelope") return stored.item.schemaVersion;
+  if (stored.kind === "newer") return stored.version;
+  return null;
+}
+
+/**
+ * 由来の repoKey から宛先を決められるか。null だけでなく、正規形でない値も
+ * 「復元できない」として扱う（cwd や組み込み personal で補わない）。
+ */
+export function hasSourceRepoKey(item: FeedbackItemV1): boolean {
+  const repoKey = item.source.repoKey;
+  if (repoKey === null) return false;
+  return parseCanonicalRepo(repoKey).ok;
+}
+
+/** 同じ item か。移送の再実行で、別の中身を同じ id と取り違えないために使う。 */
+export function sameFeedbackItem(
+  left: FeedbackItemV1,
+  right: FeedbackItemV1,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.createdAt === right.createdAt &&
+    left.title === right.title &&
+    left.target === right.target &&
+    left.kind === right.kind &&
+    left.body === right.body &&
+    left.source.agent === right.source.agent &&
+    left.source.reportedAgent === right.source.reportedAgent &&
+    left.source.repoKey === right.source.repoKey &&
+    left.source.host === right.source.host &&
+    left.source.vm === right.source.vm
+  );
 }

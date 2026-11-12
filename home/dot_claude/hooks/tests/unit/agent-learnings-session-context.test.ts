@@ -332,3 +332,177 @@ describe("buildSessionLearningsContext injection records", () => {
     },
   );
 });
+
+// ---- 有効ビューの共有 cache を使う入口（plan-6 T2） ---------------------------
+
+const SHARED_REPO = "github.com/berlysia/foo";
+const SHARED_DEST = "solo";
+const SHARED_ENTRY_ID = "L-00000000abcd";
+const SHARED_TIP = "a".repeat(40);
+
+function writeSharedCollection(
+  home: string,
+  on: string | null,
+  learningsRepo = "github.com/berlysia/learnings",
+): string {
+  const dir = join(home, ".config", "agent-collection");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(dir, "config.json"),
+    JSON.stringify({
+      version: 1,
+      learningsEnabled: true,
+      destinations: [
+        {
+          id: SHARED_DEST,
+          feedbackRepo: null,
+          learningsRepo,
+          authProfile: "work",
+        },
+      ],
+      authProfiles: {
+        work: {
+          kind: "token-env",
+          host: "github.com",
+          expectedLogin: "berlysia",
+          tokenEnv: "AGENT_COLLECTION_TOKEN",
+        },
+      },
+      routes: [{ sourceRepo: SHARED_REPO, destination: SHARED_DEST }],
+    }),
+  );
+  const loaded = loadCollectionConfig({ home, io: collectionFileIo });
+  if (!loaded.ok) throw new Error(`config: ${loaded.reason}`);
+  const destination = loaded.config.destinations.find(
+    (entry) => entry.id === SHARED_DEST,
+  );
+  if (destination === undefined) throw new Error("missing destination");
+  return destination.policyHash;
+}
+
+function sharedSnapshot(on: string | null, title = "共有のセッション学び") {
+  return {
+    destinationId: SHARED_DEST,
+    ref: "agent-learnings/catalog",
+    tip: SHARED_TIP,
+    entries: [
+      {
+        sharedId: SHARED_ENTRY_ID,
+        revision: 1,
+        sourceRepo: SHARED_REPO,
+        title,
+        body: "共有の本文。",
+        updated: "2026-10-15T01:02:03Z",
+        src: null,
+        why: null,
+        on,
+      },
+    ],
+    state: {
+      version: 1 as const,
+      origins: [],
+      aliases: [],
+      tombstones: [],
+      processedEvents: [],
+    },
+    receipts: [],
+  };
+}
+
+const sharedRunGit: RunGit = (args, cwd) => {
+  if (args[0] === "rev-parse" && args.includes("--show-toplevel"))
+    return { ok: true, stdout: cwd };
+  if (args[0] === "rev-parse") return { ok: true, stdout: `${cwd}/.git` };
+  if (args[0] === "config")
+    return { ok: true, stdout: "https://github.com/berlysia/foo.git" };
+  return { ok: false, status: 1 };
+};
+
+describe("buildSessionLearningsContext with the effective view", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "session-shared-")));
+  const cwd = join(home, "projects/r");
+  const store = defaultStoreDir(home);
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(join(store, ".git"), { recursive: true });
+  mkdirSync(join(store, "repos"), { mode: 0o700 });
+  ensureStateDirs(store);
+  ok(
+    writeLearnings(store, {
+      format: 2,
+      key: SHARED_REPO,
+      readOnly: false,
+      entries: [],
+    }).ok,
+  );
+  ok(
+    writeLearnings(store, {
+      format: 2,
+      key: COMMON_KEY,
+      readOnly: false,
+      entries: [],
+    }).ok,
+  );
+  after(() => rmSync(home, { recursive: true, force: true }));
+
+  it("injects shared entries and exposes the destination-qualified references", async () => {
+    const policyHash = writeSharedCollection(home, null);
+    ok(
+      (
+        await writeGeneration(
+          { home },
+          {
+            destinationId: SHARED_DEST,
+            policyHash,
+            catalogCommit: SHARED_TIP,
+            catalog: sharedSnapshot(null),
+          },
+        )
+      ).ok,
+    );
+    const text = await buildSessionLearningsContext({
+      cwd,
+      home,
+      runGit: sharedRunGit,
+      now: new Date("2026-10-22T00:00:00Z"),
+    });
+    ok(text?.includes("共有のセッション学び"), text ?? "null");
+    const lines = parseInjectionLines(
+      readFileSync(storePaths(store).injectionsLog, "utf8"),
+    ).lines;
+    strictEqual(
+      lines.find((line) => line.id === SHARED_ENTRY_ID)?.ref,
+      `${SHARED_DEST}:${SHARED_ENTRY_ID}`,
+    );
+    // 既存の SessionStart の記録 writer は items が {id, trigger} だけなので、
+    // 宛先つき参照は API で渡す（J7a が writer へ ref を足して結線する）。
+    const injection = loadEffectiveInjection({
+      home,
+      store,
+      cwd,
+      repoKey: SHARED_REPO,
+      runGit: sharedRunGit,
+    });
+    deepStrictEqual(sessionInjectionReferences(injection), [
+      { id: SHARED_ENTRY_ID, ref: `${SHARED_DEST}:${SHARED_ENTRY_ID}` },
+    ]);
+  });
+
+  it("does not inject shared entries after the route policy changes", async () => {
+    writeSharedCollection(home, null, "github.com/berlysia/learnings-v2");
+    const text = await buildSessionLearningsContext({
+      cwd,
+      home,
+      runGit: sharedRunGit,
+      now: new Date("2026-10-22T00:00:00Z"),
+    });
+    strictEqual(text, null);
+  });
+});
+
+import { writeGeneration } from "../../lib/agent-collection/cache.ts";
+import { loadCollectionConfig } from "../../lib/agent-collection/config.ts";
+import { collectionFileIo } from "../../lib/agent-collection/effective-view.ts";
+import {
+  loadEffectiveInjection,
+  sessionInjectionReferences,
+} from "../../lib/agent-learnings/core/scene-inject.ts";

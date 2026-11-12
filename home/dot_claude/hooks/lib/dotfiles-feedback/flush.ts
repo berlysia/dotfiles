@@ -4,13 +4,21 @@ import { openSpool, type ClaimedItem } from "./spool.ts";
 import { openRetry, RetryLockBusyError } from "./retry.ts";
 import { openGh, type GhResult } from "./gh.ts";
 import { acquireLock } from "./lock.ts";
-import { isFeedbackId, parseItem } from "./item.ts";
+import { isFeedbackId, parseStoredFeedback } from "./item.ts";
 import { renderIssue } from "./issue-body.ts";
 import {
   clearLabelsState,
   readLabelsState,
   writeLabelsState,
 } from "./labels-state.ts";
+import {
+  checkItemRoute,
+  ghDepsFor,
+  ghTarget,
+  scopeArea,
+  scopeRoot,
+  type FeedbackScope,
+} from "./target.ts";
 import { clearLastFlush, writeLastFlush, type FeedbackError } from "./cache.ts";
 import {
   FLUSH_LOCK_FILE,
@@ -41,21 +49,38 @@ function retryBusy<T>(error: T): boolean {
 }
 // busy は 1 周目の flush.lock を取れなかったときだけ。取り直しの周で取れなかったのは done。
 export type FlushResult = { kind: "done" } | { kind: "busy" };
+export type FlushOptions = {
+  maxReacquires?: number;
+  /** 親から引き継いだ宛先。無ければ従来の個人用 root をそのまま使う。 */
+  scope?: FeedbackScope;
+};
 export async function flush(
   deps: FlushDeps,
-  options: { maxReacquires?: number } = {},
+  options: FlushOptions = {},
 ): Promise<FlushResult> {
-  const spool = await openSpool(deps.root, deps);
-  const retry = openRetry(deps.root, deps);
-  const cache = join(deps.root, "state", "last-flush.json");
+  const scope = options.scope;
+  // 宛先の領域を開いている間は、state・lock・retry・sent もその領域だけを見る。
+  const root = scopeRoot(deps, scope);
+  const spool = await openSpool(root, deps, scopeArea(scope));
+  const retry = openRetry(root, deps);
+  const cache = join(root, "state", "last-flush.json");
+  const ghDeps = ghDepsFor(deps, scope);
+  const target = ghTarget(deps, scope);
+  // label の用意の記録も宛先ごとに分ける（別 repo の記録を使い回さない）。
+  const stateDeps = {
+    ...deps,
+    root,
+    repo: target.repo,
+    ...(scope?.area.kind === "destination"
+      ? { destination: scope.area.destination }
+      : {}),
+  };
   let lastError: FeedbackError | null = null;
   let delivered = false;
   let busy = false;
   async function due(): Promise<string[]> {
     const ids: string[] = [];
-    for (const name of (
-      await deps.fs.readdir(join(deps.root, "pending"))
-    ).sort()) {
+    for (const name of (await deps.fs.readdir(join(root, "pending"))).sort()) {
       const id = name.endsWith(".json") ? name.slice(0, -5) : "";
       if (!isFeedbackId(id)) continue;
       try {
@@ -98,8 +123,8 @@ export async function flush(
     }
     if (claimed && (await spool.stillClaimed(claimed)))
       await deps.fs.rename(
-        join(deps.root, "sending", `${id}.${claimed.nonce}.json`),
-        join(deps.root, "pending", `${id}.json`),
+        join(root, "sending", `${id}.${claimed.nonce}.json`),
+        join(root, "pending", `${id}.json`),
       );
   }
   function saveCache() {
@@ -113,7 +138,7 @@ export async function flush(
   }
   for (let round = 0; ; round++) {
     const release = await acquireLock(
-      join(deps.root, FLUSH_LOCK_FILE),
+      join(root, FLUSH_LOCK_FILE),
       { staleMs: FLUSH_LOCK_STALE_MS },
       deps,
     );
@@ -127,13 +152,13 @@ export async function flush(
         saveCache();
         stop = true;
       } else {
-        const gh = openGh(deps);
+        const gh = openGh(ghDeps);
         const checked = await gh.checkDestination();
         // 宛先の確認は記録があっても回ごとに行う。label の用意だけを記録で飛ばす。
         let ready = checked;
-        if (checked.ok && !(await readLabelsState(deps))) {
+        if (checked.ok && !(await readLabelsState(stateDeps))) {
           ready = await gh.ensureLabels();
-          if (ready.ok) await writeLabelsState(deps);
+          if (ready.ok) await writeLabelsState(stateDeps);
         }
         if (!ready.ok) {
           lastError = ready.error;
@@ -145,32 +170,48 @@ export async function flush(
             const claimed = await spool.claim(id);
             if (!claimed) continue;
             const deadline = deps.now().getTime() + ITEM_DEADLINE_MS;
-            const perItemGh = openGh(deps, () =>
+            const perItemGh = openGh(ghDeps, () =>
               Math.min(GH_TIMEOUT_MS, deadline - deps.now().getTime()),
             );
             try {
-              const parsed = parseItem(
+              // 封筒（宛先つき）と裸の v1 の両方を読む。未知の版は保留へ回す。
+              const stored = parseStoredFeedback(
                 await deps.fs.readFile(
-                  join(deps.root, "sending", `${id}.${claimed.nonce}.json`),
+                  join(root, "sending", `${id}.${claimed.nonce}.json`),
                   "utf8",
                 ),
               );
-              if (parsed.kind === "newer") {
+              if (stored.kind === "newer") {
                 await spool.holdClaimed(claimed);
                 continue;
               }
-              if (parsed.kind === "invalid" || parsed.item.id !== id) {
+              if (stored.kind === "invalid" || stored.item.id !== id) {
                 await fail(
                   id,
                   claimed,
                   true,
-                  parsed.kind === "invalid" ? parsed.reason : "id-mismatch",
+                  stored.kind === "invalid" ? stored.reason : "id-mismatch",
                 );
+                continue;
+              }
+              // 送る直前に、この 1 件の由来を今のローカル設定で引き直す。
+              // cwd では補わない。決められない項目は本文をそのまま保留へ移す。
+              const original =
+                stored.kind === "envelope" ? stored.destination : null;
+              const gate = checkItemRoute({
+                item: stored.item,
+                destination: original,
+                scope,
+                home: deps.home,
+              });
+              if (gate.kind === "hold") {
+                if (await spool.stillClaimed(claimed))
+                  await spool.holdClaimed(claimed, gate.reason);
                 continue;
               }
               const found = await perItemGh.findIssueById(
                 id,
-                parsed.item.createdAt,
+                stored.item.createdAt,
                 deps.now(),
               );
               let result: GhResult<number>;
@@ -180,11 +221,23 @@ export async function flush(
                 if (found.value)
                   result = { ok: true, value: found.value.number };
                 else {
+                  // 認証や API を待つ間に設定が変わっていないか、作成の直前にも引き直す。
+                  const recheck = checkItemRoute({
+                    item: stored.item,
+                    destination: original,
+                    scope,
+                    home: deps.home,
+                  });
+                  if (recheck.kind === "hold") {
+                    if (await spool.stillClaimed(claimed))
+                      await spool.holdClaimed(claimed, recheck.reason);
+                    continue;
+                  }
                   result = await perItemGh.createIssue(
-                    renderIssue(parsed.item),
+                    renderIssue(stored.item),
                   );
                   // label が人に外されていても見分けられないので、種類を問わず記録を消す。
-                  if (!result.ok) await clearLabelsState(deps);
+                  if (!result.ok) await clearLabelsState(stateDeps);
                 }
               }
               if (deps.now().getTime() >= deadline)
@@ -196,7 +249,13 @@ export async function flush(
                 };
               if (result.ok) {
                 if (await spool.stillClaimed(claimed)) {
-                  await spool.markSent(claimed, result.value);
+                  await spool.markSent(
+                    claimed,
+                    result.value,
+                    scope?.area.kind === "destination"
+                      ? scope.area.destination
+                      : undefined,
+                  );
                   delivered = true;
                   await retry.reset(id);
                 }
@@ -213,8 +272,8 @@ export async function flush(
               lastError = "other";
               if (await spool.stillClaimed(claimed))
                 await deps.fs.rename(
-                  join(deps.root, "sending", `${id}.${claimed.nonce}.json`),
-                  join(deps.root, "pending", `${id}.json`),
+                  join(root, "sending", `${id}.${claimed.nonce}.json`),
+                  join(root, "pending", `${id}.json`),
                 );
             }
           }

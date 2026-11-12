@@ -170,6 +170,30 @@ import {
 } from "../lib/agent-learnings/core/store.ts";
 import { loadRedactList } from "../lib/redact-secrets.ts";
 import { getHomeDir } from "../lib/path-utils.ts";
+import {
+  formatEntryReference,
+  parseEntryReference,
+  type EntryReference,
+} from "../lib/agent-collection/entry-reference.ts";
+import { resolveCatalogAlias } from "../lib/agent-collection/catalog-format.ts";
+import { loadCollectionConfig } from "../lib/agent-collection/config.ts";
+import { nodeConfigIo } from "../lib/agent-collection/journal.ts";
+import { recordInjections } from "../lib/agent-learnings/core/metrics-log.ts";
+
+import {
+  createShareExecution,
+  readStoredMachineId,
+  runShareCli,
+  runSharedMutation,
+  type ShareCliDeps,
+} from "./learnings-share.ts";
+import {
+  loadEffectiveLearnings,
+  readCachedGeneration,
+  type EffectiveView,
+  type EffectiveLocalEntry,
+  type EffectiveViewEntry,
+} from "../lib/agent-collection/effective-view.ts";
 
 export interface RunLearningsCliDeps {
   cwd: string;
@@ -188,6 +212,8 @@ export interface RunLearningsCliDeps {
   runGit: RunGit;
   // 昇格と人の tag の確認。message を見せて、利用者が y と答えたときだけ true を返す
   confirm: (message: string) => Promise<boolean>;
+  // 共有（agent-collection）の認証源。未指定は token が無いものとして扱う
+  env?: Readonly<Record<string, string | undefined>>;
 }
 export interface RunLearningsCliResult {
   exitCode: number;
@@ -232,6 +258,7 @@ const USAGE = [
   "usage: agent-learnings <command>",
   "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]... [--archived] [--expired]",
   "                   --expired は期限切れの学びの id と期限だけを出す（見出しと本文は出さない。他の絞り込みとは同時に使えない）",
+  "                   --destination=ID は共有の学びを宛先つきの ID（ID:L-…）で出す（--on とは併用しない）",
   "                   --archived は上限を超えて追い出した学び（archive）を本文つきで出す（--retired とは同時に使えない）",
   "                   --on=TRIGGER は on がその trigger に等しい項目だけ（session は on の無い項目も含む）",
   "                   --grep は見出し・本文・id の部分一致（大文字小文字を区別しない、複数で AND）。--id は複数で OR",
@@ -255,6 +282,9 @@ const USAGE = [
   "                   repo の学びにも common の学びにも付けられる（common には path:<部分>/ は付けられない）。人は /dev/tty の確認つき、エージェントは確認なし",
   "  promote <id>    (human only)",
   "  init            (human only)",
+  "  share <command>",
+  "                  共有の明示操作（status / route / conflicts / receive / collect / send / process /",
+  "                  migrate / merge / withdraw / restore / propose）。agent-learnings share で一覧を出す",
   "  rekey <old> <new>  (human only)",
   `                     キーは ${REPO_KEY_SHAPE}。path が出すファイル名ではない`,
   "",
@@ -293,6 +323,7 @@ const FILTERED_OMITTED_HINT = "語を足して絞り込める";
 
 interface ShowArgs {
   cwd: string | undefined;
+  destination: string | undefined;
   reader: string | undefined;
   greps: readonly string[]; // 小文字化済み
   ids: readonly string[];
@@ -319,6 +350,7 @@ function parseShowArgs(
         on: { type: "string", multiple: true },
         retired: { type: "boolean" },
         archived: { type: "boolean" },
+        destination: { type: "string" },
         expired: { type: "boolean" },
       },
       strict: true,
@@ -350,7 +382,8 @@ function parseShowArgs(
       archived ||
       greps.length > 0 ||
       ids.length > 0 ||
-      values.on !== undefined)
+      values.on !== undefined ||
+      values.destination !== undefined)
   )
     return {
       ok: false,
@@ -364,7 +397,10 @@ function parseShowArgs(
       ok: false,
       message: `--grep は ${MAX_FILTER_FLAGS} 個まで、1 語は 1〜${MAX_GREP_LENGTH} 字。\`-\` で始まる語は --grep=WORD の形で渡す`,
     };
-  if (ids.length > MAX_FILTER_FLAGS || ids.some((id) => !ID_PATTERN.test(id)))
+  if (
+    ids.length > MAX_FILTER_FLAGS ||
+    ids.some((id) => !ID_PATTERN.test(id) && parseEntryReference(id) === null)
+  )
     return {
       ok: false,
       message: `--id は ${MAX_FILTER_FLAGS} 個まで、L- と 12 桁の 16 進数`,
@@ -374,10 +410,19 @@ function parseShowArgs(
       ok: false,
       message: "--retired は --grep とだけ組み合わせられる",
     };
+  const destination = values.destination;
+  if (destination !== undefined && (retired || archived))
+    return {
+      ok: false,
+      message: "--destination は --retired・--archived と併用しない",
+    };
+  if (destination !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(destination))
+    return { ok: false, message: "--destination の宛先 ID が不正" };
   return {
     ok: true,
     value: {
       cwd: values.cwd,
+      destination,
       reader: values.reader,
       greps: greps.map((word) => word.toLowerCase()),
       ids,
@@ -506,6 +551,168 @@ function expiredMarksFor(
   return show.greps.length === 0 && show.on === undefined ? [...expired] : [];
 }
 
+const effectiveLocal = (entry: LearningEntry): EffectiveLocalEntry => ({
+  id: entry.id,
+  title: entry.title,
+  body: entry.body,
+  seen: entry.seen,
+  updated: entry.updated,
+  repos: entry.repos,
+  on: getExtra(entry, "on") ?? null,
+  src: getExtra(entry, "src") ?? null,
+  why: getExtra(entry, "why") ?? null,
+});
+
+const sharedLearning = (item: EffectiveViewEntry): LearningEntry => ({
+  id: item.entry.id,
+  title: item.entry.title,
+  body: item.entry.body,
+  seen: item.entry.seen,
+  updated: item.entry.updated,
+  repos: [...item.entry.repos],
+  extra: (["on", "src", "why"] as const).flatMap((key) => {
+    const value = item.entry[key];
+    return value === null ? [] : [[key, value] as [string, string]];
+  }),
+});
+
+function showView(
+  deps: RunLearningsCliDeps,
+  show: ShowArgs,
+  repoKey: string,
+): EffectiveView {
+  const store = defaultStoreDir(deps.home);
+  const read = (key: string): readonly EffectiveLocalEntry[] | null => {
+    const file = readLearnings(store, key);
+    return file.ok ? file.value.entries.map(effectiveLocal) : null;
+  };
+  const view = loadEffectiveLearnings({
+    home: deps.home,
+    cwd: show.cwd ?? deps.cwd,
+    repoKey,
+    machineId: readStoredMachineId(store),
+    runGit: deps.runGit,
+    readLocalRepo: () => read(repoKey),
+    readLocalCommon: () => read(COMMON_KEY),
+  });
+  if (!view.sharedApplied || view.route.kind !== "routed") return view;
+  const cache = readCachedGeneration({
+    home: deps.home,
+    destinationId: view.route.destination.id,
+    policyHash: view.route.destination.policyHash,
+  });
+  if (!cache.ok) return view;
+  const refs = new Map(view.refs);
+  for (const alias of cache.generation.catalog.state.aliases) {
+    const canonical = resolveCatalogAlias(
+      cache.generation.catalog.state.aliases,
+      alias.aliasId,
+    );
+    const ref = canonical === null ? undefined : refs.get(canonical);
+    if (ref !== undefined) refs.set(alias.aliasId, ref);
+  }
+  return { ...view, refs };
+}
+
+function sharedMatches(
+  item: EffectiveViewEntry,
+  show: ShowArgs,
+  view: EffectiveView,
+  repoKey: string,
+): boolean {
+  if (
+    show.ids.length > 0 &&
+    !show.ids.some((id) => {
+      const ref = parseEntryReference(id);
+      if (ref === null) return id === item.entry.id;
+      const resolved = view.refs.get(ref.id);
+      return (
+        ref.destinationId === item.reference?.destinationId &&
+        (resolved?.id ?? ref.id) === item.entry.id
+      );
+    })
+  )
+    return false;
+  const haystack =
+    `${item.entry.title} ${item.entry.body} ${item.entry.id}`.toLowerCase();
+  if (!show.greps.every((word) => haystack.includes(word))) return false;
+  return (
+    show.on === undefined ||
+    filterByTrigger([sharedLearning(item)], repoKey, show.on).length > 0
+  );
+}
+
+function renderSharedEntries(entries: readonly EffectiveViewEntry[]): {
+  text: string;
+  shown: readonly EffectiveViewEntry[];
+} {
+  const lines: string[] = [];
+  const shown: EffectiveViewEntry[] = [];
+  let bytes = 0;
+  for (const item of entries) {
+    const reference =
+      item.reference === null
+        ? item.entry.id
+        : formatEntryReference(item.reference);
+    const block = `- [${reference}] ${item.source === "shared-pending" ? "提案中" : `rev ${item.revision ?? "?"}`}: ${controlFree(item.entry.title)}\n${item.entry.body
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => `  ${controlFree(line)}`)
+      .join("\n")}`;
+    const size = Buffer.byteLength(block) + 1;
+    if (bytes + size > SECTION_BUDGET_BYTES) {
+      lines.push(
+        `…（${entries.length - shown.length} 件省略。show --grep=<語> で探せる）`,
+      );
+      break;
+    }
+    bytes += size;
+    lines.push(block);
+    shown.push(item);
+  }
+  return { text: lines.join("\n"), shown };
+}
+
+function runShowShared(
+  deps: RunLearningsCliDeps,
+  show: ShowArgs,
+): RunLearningsCliResult {
+  const configured = loadCollectionConfig({
+    home: deps.home,
+    io: nodeConfigIo(),
+  });
+  if (
+    !configured.ok ||
+    !configured.config.destinations.some(
+      (destination) =>
+        destination.id === show.destination &&
+        destination.learningsRepo !== null,
+    )
+  )
+    return fail("宛先が設定に無い");
+  const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, deps.runGit);
+  if (repoKey === null)
+    return done(0, "", "repo を解決できないので共有を表示しない\n");
+  const view = showView(deps, show, repoKey);
+  if (
+    view.route.kind !== "routed" ||
+    view.route.destination.id !== show.destination
+  )
+    return done(
+      0,
+      "",
+      "現在の source から許可された宛先ではないので共有を表示しない\n",
+    );
+  const entries = [...view.repo, ...view.common].filter(
+    (item) =>
+      item.reference !== null && sharedMatches(item, show, view, repoKey),
+  );
+  const rendered = renderSharedEntries(entries);
+  return rendered.text === ""
+    ? done(0, "", `一致する共有の学びが無い（共有 ${view.shared}）\n`)
+    : done(0, `## 共有の学び（宛先 ${show.destination}）\n${rendered.text}\n`);
+}
+
 const emptyFile = (key: string): LearningsFile => ({
   format: 1,
   key,
@@ -522,6 +729,8 @@ function runShow(
   const parsed = parseShowArgs(args);
   if (!parsed.ok) return fail(`${parsed.message}\n${USAGE}`);
   const show = parsed.value;
+  // 共有は有効ビュー（cache）から読み、ローカル store へは書かない（読取ログも足さない）
+  if (show.destination !== undefined) return runShowShared(deps, show);
   const filtered =
     show.greps.length > 0 || show.ids.length > 0 || show.on !== undefined;
   // reads は「開始時に show したか」の指標。開始時と同じ全件（または session の絞り込み）だけ数える
@@ -534,7 +743,7 @@ function runShow(
     (show.on === undefined || show.on.kind === "session");
   try {
     const store = defaultStoreDir(deps.home);
-    if (!storeExists(store)) return done(0);
+    if (!storeExists(store) && (show.retired || show.archived)) return done(0);
     if (show.retired) {
       const retiredPath = join(store, "retired.md");
       const retiredRead = readLearnings(store, "retired");
@@ -575,17 +784,58 @@ function runShow(
     const commonRead = readLearnings(store, COMMON_KEY);
     const repoPath = repoFilePath(store, repoKey);
     const commonPath = commonFilePath(store);
-    // 期限切れは読んだ直後に外す（以降の絞り込み・描画・件数はすべて残りだけを見る）。
-    // 外した分は id・期限の印か件数だけを出す
-    const repoLive = repoRead.ok
-      ? activeEntries(repoRead.value, deps.now)
+    const view = showView(deps, show, repoKey);
+    for (const id of show.ids) {
+      const reference = parseEntryReference(id);
+      if (reference === null && view.ambiguousIds.includes(id))
+        return fail("同じ ID が複数あるので宛先つきの ID を指定する");
+      if (
+        reference !== null &&
+        (view.route.kind !== "routed" ||
+          reference.destinationId !== view.route.destination.id)
+      )
+        return fail("現在の source の宛先と ID の宛先が違う");
+    }
+    const automatic = countsAsRead;
+    const visible = (
+      items: readonly EffectiveViewEntry[],
+    ): readonly EffectiveViewEntry[] =>
+      automatic
+        ? items.filter((item) => !view.ambiguousIds.includes(item.entry.id))
+        : items;
+    const repoItems = visible(view.repo);
+    const commonItems = visible(view.common);
+    const sharedItems = [...repoItems, ...commonItems].filter(
+      (item) => item.reference !== null,
+    );
+    const sharedShown = sharedItems.filter((item) =>
+      sharedMatches(item, show, view, repoKey),
+    );
+    const renderedShared = renderSharedEntries(sharedShown);
+    const localFile = (
+      file: LearningsFile,
+      items: readonly EffectiveViewEntry[],
+    ): LearningsFile => ({
+      ...file,
+      entries: file.entries.filter((entry) =>
+        items.some(
+          (item) => item.source === "local" && item.entry.id === entry.id,
+        ),
+      ),
+    });
+    const effectiveRepo = repoRead.ok
+      ? activeEntries(localFile(repoRead.value, repoItems), deps.now)
       : null;
-    const commonLive = commonRead.ok
-      ? activeEntries(commonRead.value, deps.now)
+    const effectiveCommon = commonRead.ok
+      ? activeEntries(localFile(commonRead.value, commonItems), deps.now)
       : null;
     const expiredAll = [
-      ...(repoRead.ok ? expiredEntries(repoRead.value, deps.now) : []),
-      ...(commonRead.ok ? expiredEntries(commonRead.value, deps.now) : []),
+      ...(repoRead.ok
+        ? expiredEntries(localFile(repoRead.value, repoItems), deps.now)
+        : []),
+      ...(commonRead.ok
+        ? expiredEntries(localFile(commonRead.value, commonItems), deps.now)
+        : []),
     ];
     if (show.expired) {
       return expiredAll.length === 0
@@ -602,17 +852,17 @@ function runShow(
         ? expiredCountLine(expiredAll.length)
         : null;
     const repo =
-      repoLive !== null
-        ? filtered
-          ? filterShow(repoLive, show)
-          : repoLive
-        : null;
+      effectiveRepo === null
+        ? null
+        : filtered
+          ? filterShow(effectiveRepo, show)
+          : effectiveRepo;
     const common =
-      commonLive !== null
-        ? filtered
-          ? filterShow(commonLive, show)
-          : commonLive
-        : null;
+      effectiveCommon === null
+        ? null
+        : filtered
+          ? filterShow(effectiveCommon, show)
+          : effectiveCommon;
     let proposalRecords: ReturnType<typeof openVotes>["proposals"] = [];
     const commonProposalCounts = new Map<string, number>();
     if (
@@ -640,11 +890,11 @@ function runShow(
       show.greps.length === 0 &&
       show.ids.length === 0;
     const sceneOnlyCount = sessionOnly
-      ? (repoLive !== null && repo !== null
-          ? repoLive.entries.length - repo.entries.length
+      ? (repoRead.ok && repo !== null
+          ? (effectiveRepo?.entries.length ?? 0) - repo.entries.length
           : 0) +
-        (commonLive !== null && common !== null
-          ? commonLive.entries.length - common.entries.length
+        (commonRead.ok && common !== null
+          ? (effectiveCommon?.entries.length ?? 0) - common.entries.length
           : 0)
       : 0;
 
@@ -662,7 +912,9 @@ function runShow(
 
     if (filtered) {
       const matched =
-        (repo?.entries.length ?? 0) + (common?.entries.length ?? 0);
+        (repo?.entries.length ?? 0) +
+        (common?.entries.length ?? 0) +
+        sharedShown.length;
       if (
         matched === 0 &&
         sceneOnlyCount === 0 &&
@@ -711,10 +963,37 @@ function runShow(
     // --grep・--id と session 以外の --on は数えない。検索の回数で増えると
     // AGENTS.md が守られているかを判断できなくなる
     recordRead();
+    if (countsAsRead && readerOf(deps, show.reader) === "codex") {
+      // 指標は best effort。信頼済み hook と同じログだけを使い、sandbox から
+      // 注入の受理証拠を書き足せる別経路は作らない。session は feedback 対象外。
+      recordInjections(store, {
+        at: deps.now,
+        repoKey,
+        reader: "codex",
+        kind: "session",
+        items: renderedShared.shown.flatMap((item) =>
+          item.reference === null
+            ? []
+            : [
+                {
+                  id: item.entry.id,
+                  ref: formatEntryReference(item.reference),
+                  trigger: "session",
+                },
+              ],
+        ),
+      });
+    }
+    const sharedSection =
+      renderedShared.text === ""
+        ? ""
+        : `\n共有の学び（有効ビュー）\n${renderedShared.text}\n`;
+
     const text = [
       rendered === null
         ? ""
         : `${rendered.text}${details.length > 0 ? `\n\n修正案\n${details.join("\n")}` : ""}`,
+      sharedSection,
       idMarks.length > 0
         ? [EXPIRED_HEADING, ...renderExpiredMarks(idMarks)].join("\n")
         : "",
@@ -2731,7 +3010,7 @@ const isVerdict = (value: string): value is Verdict =>
 function parseFeedbackArgs(args: readonly string[]):
   | {
       ok: true;
-      value: { id: string; verdict: Verdict; kind: RecordKind };
+      value: { id: string; verdict: Verdict; kind: RecordKind; ref?: string };
     }
   | { ok: false } {
   let parsed;
@@ -2757,14 +3036,25 @@ function parseFeedbackArgs(args: readonly string[]):
   )
     return { ok: false };
   const kind = at[0];
+  // 共有由来の学びは「宛先:ID」で評価する（裸の ID で共有の行に当てない）。
+  const reference = parseEntryReference(id);
+  const recordedId = reference === null ? id : reference.id;
   if (
-    !isRecordedId(id) ||
+    !isRecordedId(recordedId) ||
     !isVerdict(verdict) ||
     kind === undefined ||
     !isRecordKind(kind)
   )
     return { ok: false };
-  return { ok: true, value: { id, verdict, kind } };
+  return {
+    ok: true,
+    value: {
+      id: recordedId,
+      verdict,
+      kind,
+      ...(reference === null ? {} : { ref: formatEntryReference(reference) }),
+    },
+  };
 }
 
 // 注入の記録がある (repoKey, id, kind) だけを受け付ける。学びは読まず、lock も取らない
@@ -2777,13 +3067,13 @@ function runFeedback(
     return fail(
       "feedback の引数が不正（feedback <id> <helpful|mistimed|wrong> --at=<session|pre|fail|path>）",
     );
-  const { id, verdict, kind } = parsed.value;
-  // Codex は開始時と失敗の直後の注入を記録しない。「記録が無い」と区別して知らせる
+  const { id, verdict, kind, ref } = parsed.value;
+  // Codex の開始時・失敗直後は評価の対象外。指標の記録とは別に拒否する。
   if (
     deps.feedbackReader === "codex" &&
     (kind === "session" || kind === "fail")
   )
-    return fail("Codex の開始時と失敗の直後は記録していないので評価できない");
+    return fail("Codex の開始時と失敗の直後は評価の対象外");
   const store = defaultStoreDir(deps.home);
   if (!storeExists(store)) return fail("store が未初期化");
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
@@ -2795,6 +3085,7 @@ function runFeedback(
     kind,
     now: deps.now,
     reader: deps.feedbackReader,
+    ...(ref === undefined ? {} : { ref }),
   });
   if (accepted === null) {
     const rotated = injectionLogPaths(store).some((path) =>
@@ -2815,6 +3106,7 @@ function runFeedback(
     verdict,
     kind,
     trigger: accepted.trigger,
+    ...(ref === undefined ? {} : { ref }),
   };
   if (!recordFeedback(store, line)) {
     const target = feedbackLogPathFor(store, deps.feedbackReader);
@@ -2827,7 +3119,7 @@ function runFeedback(
         : "記録できなかった",
     );
   }
-  return done(0, `記録した: ${id} ${verdict} --at=${kind}\n`);
+  return done(0, `記録した: ${ref ?? id} ${verdict} --at=${kind}\n`);
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -3130,6 +3422,36 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   return done(0, `${lines.join("\n")}\n`);
 }
 
+/** 位置引数のうち、宛先つきの ID（<destination>:L-…）だけを拾う。 */
+function sharedReferenceIn(args: readonly string[]): EntryReference | null {
+  for (const arg of args) {
+    if (arg.startsWith("-")) continue;
+    const reference = parseEntryReference(arg);
+    if (reference !== null) return reference;
+  }
+  return null;
+}
+
+/** 共有（agent-collection）の CLI 依存。通信の実体は設定から作る。 */
+function shareDeps(
+  deps: RunLearningsCliDeps,
+  humanOnly: boolean,
+): ShareCliDeps {
+  const execution = createShareExecution({
+    home: deps.home,
+    env: deps.env ?? {},
+  });
+  return {
+    cwd: deps.cwd,
+    home: deps.home,
+    store: defaultStoreDir(deps.home),
+    now: deps.now,
+    runGit: deps.runGit,
+    human: humanOnly,
+    ...(execution === undefined ? {} : { execution }),
+  };
+}
+
 export async function runLearningsCli(
   argv: readonly string[],
   deps: RunLearningsCliDeps,
@@ -3152,12 +3474,21 @@ export async function runLearningsCli(
     switch (command) {
       case "show":
         return runShow(rest, deps);
+      case "share":
+        return await runShareCli(rest, shareDeps(deps, humanOnly));
       case "path":
         return runPath(rest, deps);
       case "add":
         return await runAdd(rest, deps);
-      case "remove":
+      case "remove": {
+        if (sharedReferenceIn(rest) !== null)
+          return await runSharedMutation(
+            shareDeps(deps, humanOnly),
+            "remove",
+            rest,
+          );
         return await runRemove(rest, deps);
+      }
       case "until":
         return await runUntil(rest, deps);
       case "feedback":
@@ -3184,8 +3515,15 @@ export async function runLearningsCli(
           ? done(0, `${store}\n`)
           : fail(initialized.reason);
       }
-      case "tag":
+      case "tag": {
+        if (sharedReferenceIn(rest) !== null)
+          return await runSharedMutation(
+            shareDeps(deps, humanOnly),
+            "tag",
+            rest,
+          );
         return await runTag(rest, deps);
+      }
       case "promote":
         if (!humanOnly) return fail(HUMAN_ONLY_MESSAGE.trimEnd());
         return await runPromote(rest, deps);
@@ -3244,6 +3582,7 @@ if (import.meta.main) {
     lockWaitMs: 10_000,
     runGit,
     confirm: confirmOnDevTty,
+    env: process.env,
   });
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);

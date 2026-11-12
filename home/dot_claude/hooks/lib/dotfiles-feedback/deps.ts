@@ -78,3 +78,19 @@ export type InteractiveDeps = {
   resolveToplevel(cwd: string): Promise<string | null>;
   realpath(path: string): Promise<string>;
 };
+
+// plan-5 T1: 宛先つきの保存。既存の spool root は legacy 領域（組み込み個人用）として扱う。
+// id で領域を分け、policyHash は封筒に固定する（同じ id でも repo や route が変われば別物）。
+export type FeedbackDestinationStamp = { id: string; policyHash: string };
+
+export type FeedbackArea =
+  | { kind: "legacy" }
+  | { kind: "destination"; destination: FeedbackDestinationStamp };
+
+// 自動送信しない保留の理由。unsupported-version は既存の failed/ の理由であり、
+// ここには含めない（CLI を更新すれば解決する種類の保留は held/ の裸の item のまま）。
+export type FeedbackHoldReason =
+  | "source-unknown"
+  | "policy-conflict"
+  | "destination-unverified"
+  | "unsupported-version";

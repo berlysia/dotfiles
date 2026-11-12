@@ -1,12 +1,40 @@
-import { existsSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { isSafeSessionId } from "../../session-id.ts";
 import type { RunGit } from "../../run-git.ts";
-import { COMMON_KEY } from "./learnings-file.ts";
+import {
+  COMMON_KEY,
+  getExtra,
+  isExpired,
+  untilStateOf,
+  type LearningEntry,
+} from "./learnings-file.ts";
 import { recordInjections } from "./metrics-log.ts";
 import { renderSituation } from "./render.ts";
 import { resolveRepoKey } from "../../repo-key.ts";
-import { collectCandidates } from "./scene.ts";
+import { matchTriggers } from "./triggers.ts";
+import {
+  loadEffectiveLearnings,
+  type EffectiveLocalEntry,
+  type EffectiveViewEntry,
+} from "../../agent-collection/effective-view.ts";
+import {
+  formatEntryReference,
+  type EntryReference,
+} from "../../agent-collection/entry-reference.ts";
+import {
+  checkPathContainment,
+  machineIdPath,
+} from "../../agent-collection/journal.ts";
+import { UUID_PATTERN } from "../../agent-collection/types.ts";
 import {
   appendCache,
   appendInjected,
@@ -18,12 +46,194 @@ import {
   type SceneCacheEntry,
   type SceneReader,
 } from "./scene-state.ts";
-import { selectInjectable, type InjectionKind } from "./select.ts";
+import {
+  selectInjectable,
+  type Candidate,
+  type InjectionKind,
+} from "./select.ts";
 import { readLearnings } from "./store.ts";
 import type { Situation } from "./triggers.ts";
 
 // 場面の注入の組み立て（Claude と Codex の入口が共有する）。入口ごとに違うのは
 // 入力の形・state の置き場・situations の作り方だけで、ここは選んで描いて記録するところまで持つ
+
+// 有効ビューの 1 件を、注入の候補（trigger 照合と描画）が使う形にしたもの。
+// fileKey は trigger の文法（common の path 制限）を決めるだけで、保存先ではない。
+export type EffectiveInjectionEntry = {
+  entry: LearningEntry;
+  fileKey: string;
+  reference: EntryReference | null;
+};
+
+export type EffectiveInjection = {
+  repo: readonly EffectiveInjectionEntry[];
+  common: readonly EffectiveInjectionEntry[];
+  /** 注入記録に残す共有 ID → 宛先つき参照。 */
+  references: ReadonlyMap<string, EntryReference>;
+  /** ローカル ID と衝突していて参照を決められない ID。 */
+  ambiguous: ReadonlySet<string>;
+  /** ローカルの repo / common を読めたか（読めないときは共有分だけを出す）。 */
+  localRepoReadable: boolean;
+  localCommonReadable: boolean;
+};
+
+const toLocalEntry = (entry: LearningEntry): EffectiveLocalEntry => ({
+  id: entry.id,
+  title: entry.title,
+  body: entry.body,
+  seen: entry.seen,
+  updated: entry.updated,
+  on: getExtra(entry, "on") ?? null,
+  src: getExtra(entry, "src") ?? null,
+  why: getExtra(entry, "why") ?? null,
+  repos: entry.repos,
+  ...(untilStateOf(entry).kind === "none"
+    ? {}
+    : {
+        until:
+          untilStateOf(entry).kind === "valid"
+            ? (getExtra(entry, "until") ?? "")
+            : "",
+      }),
+});
+
+const toLearningEntry = (viewEntry: EffectiveViewEntry): LearningEntry => {
+  const { entry } = viewEntry;
+  const extra: Array<[string, string]> = [];
+  if (entry.until !== undefined) extra.push(["until", entry.until]);
+  if (entry.on !== null) extra.push(["on", entry.on]);
+  if (entry.src !== null) extra.push(["src", entry.src]);
+  if (entry.why !== null) extra.push(["why", entry.why]);
+  return {
+    id: entry.id,
+    title: entry.title,
+    body: entry.body,
+    seen: entry.seen,
+    updated: entry.updated,
+    repos: [...entry.repos],
+    extra,
+  };
+};
+
+const readLocalEntries = (
+  store: string,
+  key: string,
+): readonly EffectiveLocalEntry[] | null => {
+  const read = readLearnings(store, key);
+  if (!read.ok) return null;
+  return read.value.entries.map(toLocalEntry);
+};
+
+// 永続化済みの machine ID を読むだけ（hook では作らない・書かない）。
+// 読めないときは null。同一 origin の判定は machineId が揃ったときだけ行う。
+const readPersistedMachineId = (store: string): string | null => {
+  const path = machineIdPath(store);
+  // 途中の symlink（.state など）も拒否する。無い場合と読めない場合は null。
+  const contained = checkPathContainment(store, path);
+  if (!contained.ok) return null;
+  try {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > 64) return null;
+      const value = readFileSync(fd, "utf8").trim();
+      return UUID_PATTERN.test(value) ? value : null;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Claude / Codex の全自動読取が共有する入口。設定・origin・route・cache・pending・
+ * ローカルを同じ規則で合成する。cache が読めないときは共有分だけが落ち、
+ * ローカルの注入はそのまま続く（hook は通信しない）。
+ */
+export function loadEffectiveInjection(input: {
+  home: string;
+  store: string;
+  cwd: string;
+  repoKey: string;
+  runGit: RunGit;
+}): EffectiveInjection {
+  const localRepo = readLocalEntries(input.store, input.repoKey);
+  const localCommon = readLocalEntries(input.store, COMMON_KEY);
+  const view = loadEffectiveLearnings({
+    home: input.home,
+    cwd: input.cwd,
+    repoKey: input.repoKey,
+    machineId: readPersistedMachineId(input.store),
+    runGit: input.runGit,
+    readLocalRepo: () => localRepo,
+    readLocalCommon: () => localCommon,
+  });
+  return {
+    repo: view.repo.map((item) => ({
+      entry: toLearningEntry(item),
+      fileKey: input.repoKey,
+      reference: item.reference,
+    })),
+    common: view.common.map((item) => ({
+      entry: toLearningEntry(item),
+      fileKey: COMMON_KEY,
+      reference: item.reference,
+    })),
+    references: view.refs,
+    ambiguous: new Set(view.ambiguousIds),
+    localRepoReadable: localRepo !== null,
+    localCommonReadable: localCommon !== null,
+  };
+}
+
+// 有効ビューを渡さない呼出し（既存のテスト・道具）は、従来どおりローカルの
+// store だけを読む。共有 cache も設定も読まないので、ここから通信は起きない。
+function localInjection(store: string, repoKey: string): EffectiveInjection {
+  const repoRead = readLearnings(store, repoKey);
+  const commonRead = readLearnings(store, COMMON_KEY);
+  return {
+    repo:
+      repoRead.ok === false
+        ? []
+        : repoRead.value.entries.map((entry) => ({
+            entry,
+            fileKey: repoKey,
+            reference: null,
+          })),
+    common:
+      commonRead.ok === false
+        ? []
+        : commonRead.value.entries.map((entry) => ({
+            entry,
+            fileKey: COMMON_KEY,
+            reference: null,
+          })),
+    references: new Map(),
+    ambiguous: new Set(),
+    localRepoReadable: repoRead.ok,
+    localCommonReadable: commonRead.ok,
+  };
+}
+
+/**
+ * SessionStart の記録に渡す宛先つき参照。既存の log writer の items.ref に渡す。
+ * Claude の入口と、J7a が接続する Codex CLI の入口が同じ対応を使う。
+ */
+export function sessionInjectionReferences(
+  injection: EffectiveInjection,
+): ReadonlyArray<{ id: string; ref: string }> {
+  const rows: Array<{ id: string; ref: string }> = [];
+  for (const item of injection.repo) {
+    if (item.reference === null) continue;
+    if (injection.ambiguous.has(item.entry.id)) continue;
+    rows.push({
+      id: item.entry.id,
+      ref: formatEntryReference(item.reference),
+    });
+  }
+  return rows;
+}
 
 export type InjectSceneInput = {
   stateDir: string;
@@ -40,9 +250,48 @@ export type InjectSceneInput = {
   now: Date;
   // cwd がこれらと重なるとき（同じ・上・下）は注入しない。空なら検査しない
   protectedPaths: readonly string[];
+  // 有効ビューの読取。省略時はローカルの store だけを読む（view を持たない呼出しの互換）。
+  // 入口（Claude の pre/path/fail・Codex・SessionStart）は必ず指定する
+  effective?: (input: {
+    repoKey: string;
+    cwd: string;
+  }) => EffectiveInjection | null;
 };
 
-// cwd → repoKey / toplevel はセッション内でキャッシュし、git は初回の 1 回だけ起動する。
+// 候補の同一性は、共有由来なら宛先つき参照（`<destinationId>:<id>`）で持つ。
+// ローカル ID と共有 ID が同じでも、別の項目として選べるようにするため。
+const injectionCandidates = (
+  injection: EffectiveInjection,
+  situations: readonly Situation[],
+  now: Date,
+): Candidate[] => {
+  const candidates: Candidate[] = [];
+  for (const item of [...injection.repo, ...injection.common]) {
+    if (isExpired(item.entry, now)) continue;
+    for (const situation of situations) {
+      const trigger = matchTriggers(item.entry, item.fileKey, situation);
+      if (trigger === null) continue;
+      // ローカル ID と共有 ID が衝突した項目は、自動の注入では出さない。
+      // どちらの項目か明示の宛先が決まるまで、裸の ID で出さない
+      // （後の feedback を別 entry に付けない）。
+      if (injection.ambiguous.has(item.entry.id)) continue;
+      const reference =
+        item.reference === null
+          ? undefined
+          : formatEntryReference(item.reference);
+      candidates.push({
+        entry: item.entry,
+        fileKey: item.fileKey,
+        trigger,
+        ...(reference === undefined ? {} : { key: reference, ref: reference }),
+      });
+      break;
+    }
+  }
+  return candidates;
+};
+
+// toplevel はセッション内でキャッシュする。有効ビューの入口では repoKey と origin を読み直す。
 // 起動する git は rev-parse と resolveRepoKey が使う読み取りのサブコマンドだけ
 // （status や diff のような作業ツリーを触るものは使わない）。timeout・fsmonitor 無効・
 // GIT_OPTIONAL_LOCKS・stdin を閉じる、は runGit（createRunGit）の側が持つ
@@ -112,7 +361,7 @@ export function injectScene(input: InjectSceneInput): string | null {
     const cache = readCache(stateDir, sessionId);
     if (cache === null) return null;
     let repo: Omit<SceneCacheEntry, "cwd"> | null =
-      cache.entries.find((e) => e.cwd === input.cwd) ?? null;
+      [...cache.entries].reverse().find((e) => e.cwd === input.cwd) ?? null;
     if (repo === null) {
       if (cache.lineCount >= MAX_CACHE_LINES) return null;
       repo = resolveRepo(input.cwd, input.runGit);
@@ -121,17 +370,29 @@ export function injectScene(input: InjectSceneInput): string | null {
       if (!appendCache(stateDir, sessionId, entry)) return null;
     }
 
+    // 有効ビューを使う入口では source identity も再確認する。toplevel だけを
+    // 再利用し、origin の変更後に古い repo のローカル本文を注入しない。
+    if (
+      input.effective &&
+      cache.entries.some((entry) => entry.cwd === input.cwd)
+    ) {
+      const currentKey = resolveRepoKey(input.cwd, input.runGit);
+      if (currentKey === null) return null;
+      if (currentKey !== repo.repoKey) {
+        repo = { ...repo, repoKey: currentKey };
+        if (!appendCache(stateDir, sessionId, { cwd: input.cwd, ...repo }))
+          return null;
+      }
+    }
+
     const situations = input.situations(repo.toplevel);
     if (situations.length === 0) return null;
 
-    const repoFile = readLearnings(store, repo.repoKey);
-    const commonFile = readLearnings(store, COMMON_KEY);
-    const candidates = collectCandidates({
-      repo: repoFile.ok ? repoFile.value : null,
-      common: commonFile.ok ? commonFile.value : null,
-      situations,
-      now: input.now,
-    });
+    const injection = input.effective
+      ? input.effective({ repoKey: repo.repoKey, cwd: input.cwd })
+      : localInjection(store, repo.repoKey);
+    if (injection === null) return null;
+    const candidates = injectionCandidates(injection, situations, input.now);
     if (candidates.length === 0) return null;
 
     const injected = readInjected(stateDir, sessionId);
@@ -151,23 +412,49 @@ export function injectScene(input: InjectSceneInput): string | null {
     if (rendered.text === null) return null;
 
     // 文を返す前に記録する。書けなければ出さない（上限と重複抑止が外れるより、出さない方を選ぶ）
+    // 同じ ID の候補が複数選ばれた場合は、どちらの参照か決められないので書かない
+    // （ローカルと共有が同じ ID を持つとき、feedback を別 entry に付けない）。
+    const idCounts = new Map<string, number>();
+    for (const candidate of selected)
+      idCounts.set(
+        candidate.entry.id,
+        (idCounts.get(candidate.entry.id) ?? 0) + 1,
+      );
+    const refById = new Map<string, string>();
+    for (const candidate of selected) {
+      if (candidate.ref === undefined) continue;
+      if ((idCounts.get(candidate.entry.id) ?? 0) !== 1) continue;
+      refById.set(candidate.entry.id, candidate.ref);
+    }
     for (const item of rendered.items) {
-      if (
-        !appendInjected(stateDir, sessionId, {
-          agent,
-          id: item.id,
-          kind,
-          bytes: item.bytes,
-        })
-      )
-        return null;
+      // 共有由来の項目は、宛先と canonical ID の対応も残す（後の feedback が
+      // 別 entry に付かないようにする）。ローカル ID と衝突する ID は参照を書かない。
+      const referenceText = refById.get(item.id);
+      const reference =
+        referenceText === undefined
+          ? undefined
+          : injection.references.get(item.id);
+      const record =
+        reference === undefined || referenceText === undefined
+          ? { agent, id: item.id, kind, bytes: item.bytes }
+          : {
+              agent,
+              id: item.id,
+              kind,
+              bytes: item.bytes,
+              ref: referenceText,
+            };
+      if (!appendInjected(stateDir, sessionId, record)) return null;
     }
     // 記録は指標で安全の仕組みではない。書けなくても文は返す
     recordInjections(store, {
       at: input.now,
       repoKey: repo.repoKey,
       kind,
-      items: rendered.items,
+      items: rendered.items.map((item) => {
+        const ref = refById.get(item.id);
+        return ref === undefined ? item : { ...item, ref };
+      }),
       reader: input.reader,
     });
     return rendered.text;

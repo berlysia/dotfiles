@@ -100,3 +100,10 @@ export const ERROR_HINTS: Record<string, string> = {
   "gh-missing": "gh をインストールする",
   other: "時間をおいて flush を再実行する",
 };
+
+// ---- plan-5 T1: 宛先つきの保存形式 ------------------------------------------
+// 封筒は destination と policyHash を固定して v1 の payload を持つ。旧形式（裸の item）は
+// そのまま読める。1 は「宛先つきで書ける最初の版」であり、未知の版は送らない。
+export const FEEDBACK_ENVELOPE_VERSION = 1;
+// 宛先ごとの領域を置くディレクトリ。旧 root 直下は既存個人用の legacy 領域のままにする。
+export const FEEDBACK_DESTINATIONS_DIR = "destinations";

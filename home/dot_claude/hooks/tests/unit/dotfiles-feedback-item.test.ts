@@ -1,9 +1,14 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { it, mock } from "node:test";
 import {
+  hasSourceRepoKey,
+  isDestinationStamp,
   newLocalId,
   normalizeField,
   parseItem,
+  parseStoredFeedback,
+  serializeStored,
+  storedVersion,
   validateItem,
 } from "../../lib/dotfiles-feedback/item.ts";
 import type { FeedbackItemV1 } from "../../lib/dotfiles-feedback/item.ts";
@@ -194,4 +199,114 @@ it("rejects sanitize exceptions", () => {
   } finally {
     replacement.mock.restore();
   }
+});
+
+// ---- plan-5 T1: 宛先つきの保存形式 ------------------------------------------
+const destinationStamp = (id = "personal", policyHash = "1".repeat(64)) => ({
+  id,
+  policyHash,
+});
+
+it("writes a bare v1 item when the destination is unresolved", () => {
+  const value = item();
+  strictEqual(serializeStored(value, null), JSON.stringify(value));
+  deepStrictEqual(parseStoredFeedback(serializeStored(value, null)), {
+    kind: "item",
+    item: value,
+  });
+});
+
+it("round-trips an envelope and keeps the v1 payload as it was", () => {
+  const value = item();
+  const destination = destinationStamp("company");
+  const text = serializeStored(value, destination);
+  deepStrictEqual(parseStoredFeedback(text), {
+    kind: "envelope",
+    destination,
+    item: value,
+  });
+  deepStrictEqual(JSON.parse(text), {
+    envelopeVersion: 1,
+    destination,
+    item: value,
+  });
+});
+
+it("reports unknown envelope and item versions as newer", () => {
+  const value = item();
+  deepStrictEqual(
+    parseStoredFeedback(
+      JSON.stringify({
+        envelopeVersion: 2,
+        destination: destinationStamp(),
+        item: value,
+      }),
+    ),
+    { kind: "newer", version: 2 },
+  );
+  deepStrictEqual(
+    parseStoredFeedback(JSON.stringify({ ...value, schemaVersion: 3 })),
+    { kind: "newer", version: 3 },
+  );
+});
+
+it("rejects an envelope whose destination or payload is malformed", () => {
+  const value = item();
+  const destination = destinationStamp();
+  const kindOf = (payload: unknown) =>
+    parseStoredFeedback(JSON.stringify(payload)).kind;
+  strictEqual(
+    kindOf({
+      envelopeVersion: 1,
+      destination: { ...destination, id: "Bad" },
+      item: value,
+    }),
+    "invalid",
+  );
+  strictEqual(
+    kindOf({
+      envelopeVersion: 1,
+      destination: { id: destination.id },
+      item: value,
+    }),
+    "invalid",
+  );
+  strictEqual(
+    kindOf({
+      envelopeVersion: 1,
+      destination,
+      item: { ...value, title: "" },
+    }),
+    "invalid",
+  );
+  strictEqual(
+    kindOf({ envelopeVersion: 1, destination, item: value, extra: true }),
+    "invalid",
+  );
+  strictEqual(kindOf({ envelopeVersion: 1, destination }), "invalid");
+  strictEqual(parseStoredFeedback("{").kind, "invalid");
+});
+
+it("separates a resolvable source from an unknown one", () => {
+  const noSource: FeedbackItemV1 = {
+    ...item(),
+    source: { ...item().source, repoKey: null },
+  };
+  strictEqual(hasSourceRepoKey(noSource), false);
+  strictEqual(
+    hasSourceRepoKey({
+      ...noSource,
+      source: { ...noSource.source, repoKey: "github.com/berlysia/dotfiles" },
+    }),
+    true,
+  );
+  strictEqual(isDestinationStamp(destinationStamp()), true);
+  strictEqual(isDestinationStamp({ id: "company", policyHash: "x" }), false);
+  strictEqual(
+    storedVersion(
+      parseStoredFeedback(serializeStored(item(), destinationStamp())),
+    ),
+    1,
+  );
+  strictEqual(storedVersion({ kind: "invalid", reason: "json" }), null);
 });

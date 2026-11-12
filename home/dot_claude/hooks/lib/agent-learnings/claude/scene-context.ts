@@ -1,6 +1,6 @@
 import { feedbackHint } from "../core/render.ts";
 import type { RunGit } from "../../run-git.ts";
-import { injectScene } from "../core/scene-inject.ts";
+import { injectScene, loadEffectiveInjection } from "../core/scene-inject.ts";
 import { cmdSituations, pathSituation } from "../core/scene.ts";
 import { sceneStateDir } from "../core/scene-state.ts";
 import { defaultStoreDir } from "../core/store.ts";
@@ -51,6 +51,16 @@ export function buildSceneContext(
       now: input.now,
       // Claude の state と store は Claude の sandbox の外にあるので、cwd との重なりは検査しない
       protectedPaths: [],
+      // 自動読取はすべて同じ有効ビューを使う（route が変われば旧 cache は使わない）。
+      // ここで通信はしない: 読むのは設定・origin・ローカル cache・outbox だけ
+      effective: ({ repoKey }) =>
+        loadEffectiveInjection({
+          home: input.home,
+          store: defaultStoreDir(input.home),
+          cwd: input.cwd,
+          repoKey,
+          runGit: input.runGit,
+        }),
     });
   } catch {
     return null;

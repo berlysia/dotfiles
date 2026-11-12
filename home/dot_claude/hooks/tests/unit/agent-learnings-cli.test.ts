@@ -60,6 +60,18 @@ import {
 } from "../../lib/agent-learnings/core/votes.ts";
 
 // 実 git は使わない（unit は CLAUDE_TEST_FORBID_GIT=1）。repoKey は cwd ごとの偽の origin から決める
+function classifyFixtureOrigin(home: string): void {
+  const directory = join(home, ".config", "agent-collection");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(
+    join(directory, "config.json"),
+    JSON.stringify({
+      version: 1,
+      routes: [{ sourceOwner: "github.com/foo", destination: "personal" }],
+    }),
+  );
+}
+
 const NOW = new Date("2026-10-22T00:00:00.000Z");
 const REPO = "github.com/foo/bar";
 const OTHER = "github.com/foo/other";
@@ -2110,6 +2122,7 @@ describe("agent-learnings retired and open proposals", () => {
 
   it("shows open proposals in --id details and adds proposal count rows", async () => {
     const { deps, store } = setup();
+    classifyFixtureOrigin(deps.home);
     seedCommon(store);
     ok(appendProposal(store, "P-000000000001", "s1").ok);
     ok(
@@ -2139,6 +2152,7 @@ describe("agent-learnings retired and open proposals", () => {
 
   it("strips control characters from show --id proposal details", async () => {
     const { deps, store } = setup();
+    classifyFixtureOrigin(deps.home);
     seedCommon(store);
     ok(
       appendLedgerRecord(store, {
@@ -2167,6 +2181,7 @@ describe("agent-learnings retired and open proposals", () => {
 
   it("does not read the ledger or add proposal rows for scene-only show", async () => {
     const { deps, store } = setup();
+    classifyFixtureOrigin(deps.home);
     const sceneEntry = {
       ...commonEntry(ID),
       extra: [["on", "cmd:git commit"]] as Array<[string, string]>,
@@ -2230,7 +2245,7 @@ describe("agent-learnings feedback", () => {
     strictEqual(accepted.exitCode, 0);
     ok(read(paths.codexFeedbackLog).includes('"reader":"codex"'));
   });
-  it("tells codex that session and fail are not recorded, before matching", async () => {
+  it("keeps Codex session and fail feedback excluded before matching", async () => {
     for (const at of ["session", "fail"]) {
       const { deps, paths } = setup({ feedbackReader: "codex" });
       put(
@@ -2243,7 +2258,7 @@ describe("agent-learnings feedback", () => {
       );
       strictEqual(r.exitCode, 1);
       ok(
-        r.stderr.includes("Codex の開始時と失敗の直後は記録していない"),
+        r.stderr.includes("Codex の開始時と失敗の直後は評価の対象外"),
         r.stderr,
       );
       ok(!r.stderr.includes("注入の記録が無い"));
@@ -2903,6 +2918,7 @@ describe("agent-learnings until (expiry)", () => {
   describe("show", () => {
     it("never prints an expired title or body and ends with a count line", async () => {
       const { deps, store } = setup();
+      classifyFixtureOrigin(deps.home);
       seedMixed(store);
       for (const args of [["show"], ["show", "--on=session"]]) {
         const r = await runLearningsCli(args, deps);
@@ -2929,6 +2945,7 @@ describe("agent-learnings until (expiry)", () => {
     });
     it("keeps expired entries out of --grep matches", async () => {
       const { deps, store } = setup();
+      classifyFixtureOrigin(deps.home);
       seedMixed(store);
       const r = await runLearningsCli(["show", "--grep=SECRET"], deps);
       ok(!r.stdout.includes(SECRET_TITLE));
@@ -2936,6 +2953,7 @@ describe("agent-learnings until (expiry)", () => {
     });
     it("--expired lists ids and until dates only", async () => {
       const { deps, store } = setup();
+      classifyFixtureOrigin(deps.home);
       seedMixed(store);
       const r = await runLearningsCli(["show", "--expired"], deps);
       strictEqual(r.exitCode, 0, r.stderr);
@@ -2971,6 +2989,7 @@ describe("agent-learnings until (expiry)", () => {
     });
     it("--id prints only the id and the until for an expired entry", async () => {
       const { deps, store } = setup();
+      classifyFixtureOrigin(deps.home);
       seedMixed(store);
       const dead = await runLearningsCli(
         ["show", `--id=${uid(3)}`, `--id=${uid(5)}`],

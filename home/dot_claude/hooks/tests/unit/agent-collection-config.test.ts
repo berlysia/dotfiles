@@ -1,6 +1,12 @@
 import { match, strictEqual } from "node:assert";
+import {
+  resolveWriteRoute,
+  resolveRouteForRepoKey,
+} from "../../lib/agent-collection/journal.ts";
 import { describe, it } from "node:test";
 import {
+  collectionNoSyncPath,
+  loadNoSyncState,
   loadCollectionConfig,
   parseCollectionConfig,
 } from "../../lib/agent-collection/config.ts";
@@ -390,4 +396,120 @@ describe("agent-collection config", () => {
     strictEqual(machineA.branch.includes("acme"), false);
     strictEqual(learningsInboxBranch("hostname.local").ok, false);
   });
+});
+
+describe("local no-sync policy", () => {
+  const repo = "github.com/berlysia/private-project";
+  const path = collectionNoSyncPath(HOME);
+  const state = (text: string, repoKey: string | null = repo) =>
+    loadNoSyncState({
+      home: HOME,
+      repoKey,
+      io: memoryConfigIo({ [path]: text }),
+    });
+  it("is opt-out only for exact canonical source repositories", () => {
+    strictEqual(path, "/home/tester/.config/agent-collection/no-sync.json");
+    strictEqual(
+      state(JSON.stringify({ version: 1, repos: [repo] })),
+      "enabled",
+    );
+    strictEqual(
+      state(JSON.stringify({ version: 1, repos: [repo] }), `${repo}-other`),
+      "absent",
+    );
+    strictEqual(
+      state(JSON.stringify({ version: 1, repos: [repo] }), null),
+      "absent",
+    );
+    strictEqual(
+      loadNoSyncState({ home: HOME, repoKey: repo, io: memoryConfigIo({}) }),
+      "absent",
+    );
+  });
+  it("fails closed for malformed, unknown, duplicate and noncanonical policies", () => {
+    for (const text of [
+      "{broken",
+      "null",
+      JSON.stringify({ version: 2, repos: [] }),
+      JSON.stringify({ version: 1, repos: [], extra: true }),
+      JSON.stringify({ version: 1, repos: [repo, repo] }),
+      JSON.stringify({ version: 1, repos: ["https://github.com/berlysia/x"] }),
+      JSON.stringify({ version: 1, repos: ["local/project-1234"] }),
+      JSON.stringify({ version: 1, repos: [null] }),
+      " ".repeat(65537),
+    ])
+      strictEqual(state(text), "invalid");
+  });
+  it("rejects symlinks and unreadable local policies", () => {
+    for (const target of [
+      path,
+      "/home/tester/.config",
+      "/home/tester/.config/agent-collection",
+    ]) {
+      const io = memoryConfigIo({
+        [path]: JSON.stringify({ version: 1, repos: [repo] }),
+      });
+      strictEqual(
+        loadNoSyncState({
+          home: HOME,
+          repoKey: repo,
+          io: {
+            ...io,
+            fileKind: (p) => (p === target ? "symlink" : io.fileKind(p)),
+          },
+        }),
+        "invalid",
+      );
+    }
+    strictEqual(
+      loadNoSyncState({
+        home: HOME,
+        repoKey: repo,
+        io: {
+          fileKind: () => "file",
+          readText: () => ({ ok: false, reason: "unreadable" }),
+        },
+      }),
+      "invalid",
+    );
+  });
+});
+
+it("rechecks the local no-sync policy in both persisted-source and cwd routing", () => {
+  const repoKey = "github.com/berlysia/private-project";
+  const path = collectionNoSyncPath(HOME);
+  const files: Record<string, string> = {
+    [CONFIG_PATH]: JSON.stringify(personalTokenConfigDocument()),
+  };
+  const io = memoryConfigIo(files);
+  for (const channel of ["feedback", "learnings"] as const) {
+    const route = () =>
+      resolveRouteForRepoKey({ home: HOME, repoKey, channel, io });
+    const cwdRoute = () =>
+      resolveWriteRoute({
+        home: HOME,
+        channel,
+        io,
+        cwd: "/repo",
+        runGit: () => ({
+          ok: true,
+          stdout: "git@github.com:berlysia/private-project.git",
+        }),
+      });
+    strictEqual(route().kind, "routed");
+    strictEqual(cwdRoute().kind, "routed");
+    files[path] = JSON.stringify({ version: 1, repos: [repoKey] });
+    for (const result of [route(), cwdRoute()]) {
+      strictEqual(result.kind, "local-only");
+      if (result.kind === "local-only") strictEqual(result.reason, "no-sync");
+    }
+    files[path] = "{broken";
+    for (const result of [route(), cwdRoute()]) {
+      strictEqual(result.kind, "blocked");
+      if (result.kind === "blocked")
+        strictEqual(result.reason, "invalid-config");
+    }
+    delete files[path];
+    strictEqual(route().kind, "routed");
+  }
 });

@@ -1,7 +1,8 @@
 import { constants } from "node:fs";
 import { join } from "node:path";
 import type { FeedbackDeps, FeedbackFs } from "./deps.ts";
-import type { FeedbackItemV1 } from "./item.ts";
+import { serializeStored, type FeedbackItemV1 } from "./item.ts";
+import type { FeedbackDestinationStamp } from "./deps.ts";
 import { hasCode } from "./lock.ts";
 import {
   CACHE_TEMP_RANDOM_BYTES,
@@ -47,15 +48,18 @@ export async function countVmOutbox(deps: VmOutboxDeps): Promise<number> {
 
 // VM の中の send。ネットワークにも spool にも触れず、outbox の専用ディレクトリに置くだけ。
 // ホストの取り込みがディレクトリごと持ち去るので、毎回作り直す（spec K8）。
+// 宛先を渡すと封筒で書く。ただしそれは名乗りにすぎず、ホストが設定で確かめ直す。
 export async function sendFromVm(
   item: FeedbackItemV1,
   deps: VmOutboxDeps,
+  options: { destination?: FeedbackDestinationStamp } = {},
 ): Promise<VmSendResult> {
   const { fs } = deps;
-  const text = JSON.stringify({
+  const written = {
     ...item,
     source: { ...item.source, vm: true },
-  });
+  };
+  const text = serializeStored(written, options.destination ?? null);
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     const temporary = join(

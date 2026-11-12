@@ -4,6 +4,7 @@ import {
   formatFeedbackLine,
   formatInjectionLine,
   isRecordedId,
+  isRecordedReference,
   isRecordedTrigger,
   parseFeedbackLines,
   parseInjectionLines,
@@ -138,7 +139,7 @@ export function recordInjections(
     at: Date;
     repoKey: string;
     kind: RecordKind;
-    items: ReadonlyArray<{ id: string; trigger: string }>;
+    items: ReadonlyArray<{ id: string; trigger: string; ref?: string }>;
     reader: SceneReader;
   },
 ): boolean {
@@ -147,7 +148,12 @@ export function recordInjections(
     const at = record.at.toISOString();
     // 読む側が捨てる行を書かない
     const text = record.items
-      .filter((i) => isRecordedId(i.id) && isRecordedTrigger(i.trigger))
+      .filter(
+        (i) =>
+          isRecordedId(i.id) &&
+          isRecordedTrigger(i.trigger) &&
+          (i.ref === undefined || isRecordedReference(i.ref, i.id)),
+      )
       .map((i) =>
         formatInjectionLine({
           v: 1,
@@ -157,6 +163,7 @@ export function recordInjections(
           kind: record.kind,
           trigger: i.trigger,
           reader: record.reader,
+          ...(i.ref === undefined ? {} : { ref: i.ref }),
         }),
       )
       .join("");
