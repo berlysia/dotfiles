@@ -47,6 +47,7 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 
 - **手作りスキル**: `${projectRoot}/.skills/` で一元管理、`chezmoi apply` で `~/.claude/skills/`、`~/.codex/skills/`、`~/.gemini/config/skills/` に rsync 同期
   - rsync は run script が行うため `chezmoi apply <path>` では反映されない。スキル変更後は引数なしの `chezmoi apply` を実行する
+  - スキルを新しく足す PR では、`home/dot_claude/skill-approvals.md` の `## Self-made` の末尾にも `- [x] <name>` を足す。足し忘れると、merge 後の apply が本体の作業ツリーにこの行を書き足し、そのためだけの PR が別に要る
 - **外部スキル**: `home/dot_apm/apm.yml` で宣言的管理、APM (`apm install -g`) 経由でインストール
   - `apm.lock.yaml` で追跡、手作りスキルとの共存は rsync 除外で維持
 
