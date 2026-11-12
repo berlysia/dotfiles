@@ -892,7 +892,7 @@ describe("sshk locking and status", concurrency, () => {
       assert.equal(r.status, 0, r.err);
       assert.match(r.out, /agent running, 1 key\(s\)/);
       assert.ok(r.out.includes(a.fp));
-      assert.doesNotMatch(r.out, new RegExp(a.body));
+      assert.equal(r.out.includes(a.body), false);
     },
   );
 
