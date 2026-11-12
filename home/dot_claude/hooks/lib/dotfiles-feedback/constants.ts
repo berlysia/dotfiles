@@ -23,6 +23,11 @@ export const FEEDBACK_ERRORS = [
   "network",
   "not-private",
   "gh-missing",
+  // ghtkn（ローカルの agent）から token を取れなかった種類。unlock や agent の
+  // 起動という利用者の操作が要るので、auth へ潰さず記録に残す。
+  "credentials-locked",
+  "credentials-agent-down",
+  "credentials-unavailable",
   "other",
 ] as const;
 export const FIELD_LIMITS = {

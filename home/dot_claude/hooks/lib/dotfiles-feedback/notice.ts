@@ -4,6 +4,33 @@ import type { InboxRead, InboxV1, LastFlushV1 } from "./cache.ts";
 const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
+// ghtkn から token を取れなかった種類だけ、次の一手を unlock にする（refresh や
+// list を勧めても直らない）。文は固定で、記録の値は列挙の code だけを差し込む。
+const CREDENTIALS_NEXT: Record<string, string> = {
+  "credentials-locked": "ghk unlock mine",
+  "credentials-agent-down": "ghtkn agent を起動してから ghk unlock mine",
+  "credentials-unavailable": "対話端末で ghk unlock mine",
+};
+
+/** 記録に残った資格情報の失敗（送信・受信のどちらでも）を 1 つ選ぶ。 */
+function credentialsCodeOf(
+  value: InboxV1,
+  lastFlush: LastFlushV1 | null,
+): string | null {
+  for (const code of [lastFlush?.error, value.error]) {
+    if (code !== undefined && Object.hasOwn(CREDENTIALS_NEXT, code))
+      return code;
+  }
+  return null;
+}
+
+/** 行の末尾に置く次の一手。資格情報の失敗だけ unlock を指す。 */
+function nextStep(value: InboxV1, lastFlush: LastFlushV1 | null): string {
+  const code = credentialsCodeOf(value, lastFlush);
+  if (code !== null) return `→ ${CREDENTIALS_NEXT[code]}`;
+  return "→ dotfiles-feedback refresh";
+}
+
 function elapsed(fetchedAt: string | null, now: Date): string {
   const age = Math.max(0, now.getTime() - Date.parse(fetchedAt ?? ""));
   return age < HOUR_MS
@@ -37,7 +64,8 @@ export function buildFeedbackNotice(
       inbox.state === "stale" && value.fetchedAt !== null
         ? "24 時間以上更新されていない"
         : "まだ取れていない";
-    return `dotfiles-feedback: 件数は${status}（${local}${extras(value, lastFlush)}）→ dotfiles-feedback refresh`;
+    // 件数が古くても、止まっている理由が資格情報なら unlock を先に指す。
+    return `dotfiles-feedback: 件数は${status}（${local}${extras(value, lastFlush)}）${nextStep(value, lastFlush)}`;
   }
   if (
     value.unprocessed === 0 &&
@@ -48,5 +76,10 @@ export function buildFeedbackNotice(
     !lastFlush
   )
     return null;
-  return `dotfiles-feedback: 未処理 ${value.unprocessed} 件（${elapsed(value.fetchedAt, now)}に更新）、${local}${extras(value, lastFlush)} → dotfiles-feedback list`;
+  // 資格情報で止まっているときだけ、list ではなく unlock を指す。
+  const next =
+    credentialsCodeOf(value, lastFlush) === null
+      ? "→ dotfiles-feedback list"
+      : nextStep(value, lastFlush);
+  return `dotfiles-feedback: 未処理 ${value.unprocessed} 件（${elapsed(value.fetchedAt, now)}に更新）、${local}${extras(value, lastFlush)} ${next}`;
 }

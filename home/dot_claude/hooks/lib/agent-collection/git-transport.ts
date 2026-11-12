@@ -63,6 +63,23 @@ export type GitTransportCredential = {
   token: string;
 };
 
+/**
+ * 宛先の credential を引いた結果。失敗は理由コードだけを返す（token を持たない）。
+ * 理由は呼出側の表示にだけ使い、git へは渡さない。
+ */
+export type GitTransportCredentialResult =
+  | { ok: true; credential: GitTransportCredential }
+  | { ok: false; reason: string };
+
+/**
+ * 宛先 ID ごとの credential。関数を渡した場合は、その宛先を初めて必要とした
+ * ときにだけ呼び、結果（成否とも）をプロセスの残りで使い回す。token の取得を
+ * 配送の直前まで遅らせ、使わない宛先のために credential を用意しない。
+ */
+export type GitTransportCredentialSource =
+  | Readonly<Record<string, GitTransportCredential>>
+  | ((destinationId: string) => GitTransportCredentialResult);
+
 export type GitTransportOptions = {
   /** ローカルデータの root を決める home。 */
   home: string;
@@ -71,7 +88,7 @@ export type GitTransportOptions = {
   /** 選択した profile の環境。許可リストの変数だけを子プロセスへ渡す。 */
   env?: Readonly<Record<string, string>>;
   /** 宛先 ID ごとの credential。別の宛先へは流用しない。 */
-  credentials?: Readonly<Record<string, GitTransportCredential>>;
+  credentials?: GitTransportCredentialSource;
   /** 一時的なローカル bare repo を remote にするテスト用の口（既定は禁止）。 */
   allowLocalRemotes?: boolean;
   identity?: { name: string; email: string };
@@ -214,7 +231,9 @@ export function createTransportRunGit(): TransportRunGit {
 type TransportContext = {
   home: string;
   remotes: Readonly<Record<string, string>>;
-  credentials: Readonly<Record<string, GitTransportCredential>>;
+  credentials: GitTransportCredentialSource | undefined;
+  /** 関数で渡された credential の結果（成否とも）。宛先ごとに 1 回だけ引く。 */
+  credentialResults: Map<string, GitTransportCredentialResult>;
   allowLocalRemotes: boolean;
   env: Record<string, string>;
   identity: { name: string; email: string };
@@ -322,7 +341,8 @@ function contextOf(options: GitTransportOptions): TransportContext {
   return {
     home: options.home,
     remotes: options.remotes,
-    credentials: options.credentials ?? {},
+    credentials: options.credentials,
+    credentialResults: new Map<string, GitTransportCredentialResult>(),
     allowLocalRemotes: options.allowLocalRemotes === true,
     env: { ...transportEnv(options.env), ...GIT_ENV },
     identity: options.identity ?? {
@@ -367,15 +387,46 @@ type RemoteAccess =
   | Failure;
 
 /**
+ * 宛先の credential を引く。値の対応表なら 1 回で決まり、関数なら初回だけ呼んで
+ * 結果（成否とも）を覚える。覚えた失敗も返すので、同じ宛先で何度試しても
+ * token の取得は 1 回だけになる。資格情報の無い宛先は undefined。
+ */
+function credentialFor(
+  context: TransportContext,
+  destinationId: string,
+): GitTransportCredentialResult | undefined {
+  const source = context.credentials;
+  if (source === undefined) return undefined;
+  if (typeof source !== "function") {
+    const configured = source[destinationId];
+    return configured === undefined
+      ? undefined
+      : { ok: true, credential: configured };
+  }
+  const cached = context.credentialResults.get(destinationId);
+  if (cached !== undefined) return cached;
+  let result: GitTransportCredentialResult;
+  try {
+    result = source(destinationId);
+  } catch {
+    // 取得の例外は理由コードへ寄せる（例外文は token を含み得るので持ち出さない）。
+    result = { ok: false, reason: "credentials-unavailable" };
+  }
+  context.credentialResults.set(destinationId, result);
+  return result;
+}
+
+/**
  * 宛先の remote URL と credential を決める。URL は正規の HTTPS か、明示された
  * ローカル seam だけ。credential は同じ宛先の同じ host にだけ結び付け、
  * 不一致は auth として停止する（別宛先の資格情報へ fallback しない）。
+ * credential を関数で渡された場合も、git を起動するこの時点で初めて引く。
  */
-function remoteAccess(
+async function remoteAccess(
   context: TransportContext,
   operation: "readRef" | "readTree" | "publishTree",
   destinationId: string,
-): RemoteAccess {
+): Promise<RemoteAccess> {
   const url = context.remotes[destinationId];
   if (typeof url !== "string" || url === "")
     return fail(ioError(operation, "unknown-destination"));
@@ -387,12 +438,17 @@ function remoteAccess(
     !url.includes("\0");
   if (https === null && !localSeam)
     return fail(ioError(operation, "unsafe-remote"));
-  const configured = context.credentials[destinationId];
-  if (configured === undefined) return { ok: true, url, credential: undefined };
-  if (https === null) return fail({ kind: "auth" });
+  const resolved = credentialFor(context, destinationId);
+  if (resolved === undefined) return { ok: true, url, credential: undefined };
+  // 資格情報を用意できなかった宛先は、git を 1 つも起動せずに auth で止める。
+  if (!resolved.ok) return fail({ kind: "auth" });
+  // ローカル seam（テストの bare repo）には host が無いので、資格情報は付けない。
+  // https の URL にだけ結び付ける（別 host へ送らない・送り先の無い所へも置かない）。
+  if (https === null) return { ok: true, url, credential: undefined };
   const host = (https[1] ?? "").toLowerCase();
-  if (configured.host.toLowerCase() !== host) return fail({ kind: "auth" });
-  return { ok: true, url, credential: configured };
+  if (resolved.credential.host.toLowerCase() !== host)
+    return fail({ kind: "auth" });
+  return { ok: true, url, credential: resolved.credential };
 }
 
 function withCredential(
@@ -818,7 +874,11 @@ export function createGitTransport(
       return fail(ioError("readRef", "invalid-destination-id"));
     const refIssue = refProblem(request.ref);
     if (refIssue !== null) return fail(ioError("readRef", refIssue));
-    const access = remoteAccess(context, "readRef", request.destinationId);
+    const access = await remoteAccess(
+      context,
+      "readRef",
+      request.destinationId,
+    );
     if (!access.ok) return access;
     const scoped = withCredential(context, access.credential);
     const store = await ensureStore(scoped, "readRef", request.destinationId);
@@ -845,7 +905,11 @@ export function createGitTransport(
       return fail(ioError("readTree", "invalid-tip"));
     if (!Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)
       return fail(ioError("readTree", "invalid-max-bytes"));
-    const access = remoteAccess(context, "readTree", request.destinationId);
+    const access = await remoteAccess(
+      context,
+      "readTree",
+      request.destinationId,
+    );
     if (!access.ok) return access;
     const scoped = withCredential(context, access.credential);
     const url = access.url;
@@ -972,7 +1036,11 @@ export function createGitTransport(
         actual: bytes,
       });
 
-    const access = remoteAccess(context, "publishTree", request.destinationId);
+    const access = await remoteAccess(
+      context,
+      "publishTree",
+      request.destinationId,
+    );
     if (!access.ok) return access;
     const scoped = withCredential(context, access.credential);
     const url = access.url;

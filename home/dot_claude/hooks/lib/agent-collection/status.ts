@@ -278,6 +278,24 @@ export async function buildCollectionStatus(input: {
   };
 }
 
+/**
+ * ghtkn から token を取れなかった種類にだけ添える次の一手。値は列挙の code だけを
+ * 受け取り、文は固定（記録に残った本文や token を行に混ぜない）。
+ * notice（SessionStart）と share の CLI が同じ文を使う。1 か所で持つ。
+ */
+const CREDENTIALS_NEXT: Readonly<Record<string, string>> = {
+  "credentials-locked": "next: ghk unlock mine",
+  "credentials-agent-down": "next: ghtkn agent を起動してから ghk unlock mine",
+  "credentials-unavailable": "next: 対話端末で ghk unlock mine",
+};
+
+/** 資格情報の失敗に添える固定の 1 行。それ以外の理由には null。 */
+export function credentialsNextLine(reason: string): string | null {
+  return Object.hasOwn(CREDENTIALS_NEXT, reason)
+    ? (CREDENTIALS_NEXT[reason] ?? null)
+    : null;
+}
+
 const catalogStateText = (
   catalog: DestinationStatusView["catalog"],
 ): string => {
@@ -333,10 +351,13 @@ export function renderCollectionStatus(view: CollectionStatusView): string {
     );
     if (destination.catalog.receivedAt !== null)
       lines.push(`  最後の受信: ${destination.catalog.receivedAt}`);
-    if (destination.lastReceiveFailure !== null)
-      lines.push(
-        `  最後の受信失敗: ${destination.lastReceiveFailure.at} ${destination.lastReceiveFailure.reason}`,
-      );
+    if (destination.lastReceiveFailure !== null) {
+      const { at, reason } = destination.lastReceiveFailure;
+      lines.push(`  最後の受信失敗: ${at} ${reason}`);
+      // 資格情報で止まっているなら、refresh の繰り返しではなく unlock を指す。
+      const next = credentialsNextLine(reason);
+      if (next !== null) lines.push(`  ${next}`);
+    }
     lines.push(
       `  pending: ${destination.pending.length} 件${
         destination.pendingError === null

@@ -1,14 +1,26 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { renderIssue } from "../../lib/dotfiles-feedback/issue-body.ts";
 import type { FeedbackItemV1 } from "../../lib/dotfiles-feedback/item.ts";
 import { FEEDBACK_REPO } from "../../lib/dotfiles-feedback/constants.ts";
 import {
+  destinationOfConfig,
+  ghDepsFor,
   resolveTarget,
+  scopeFor,
+  verifyScope,
   withEnsuredDestination,
+  type FeedbackScope,
 } from "../../lib/dotfiles-feedback/target.ts";
+import {
+  readLastFlush,
+  writeLastFlush,
+  type FeedbackError,
+} from "../../lib/dotfiles-feedback/cache.ts";
+import { personalGhtknConfig } from "../support/agent-collection-fixtures.ts";
 import {
   fakeGh,
   type FakeIssue,
@@ -234,3 +246,195 @@ it("target: a shared ensureDestination makes later resolutions reuse one check",
     await resolveTarget("#8", shared);
     strictEqual(checks(fake), 1);
   }));
+
+// ---- ghtkn profile の明示宛先（plan-1 の token 取得を feedback に繋ぐ） ----------
+//
+// runner は本物（ghtkn.ts）を通す。PATH の先頭に偽の ghtkn を置き、起動の回数と
+// 返す値を実行結果だけで確かめる。実 agent も実 token も使わない（合成の ghu_ だけ）。
+const GHTKN_TOKEN = "ghu_feedback_9f3a";
+const REAL_PATH = "/usr/bin:/bin";
+
+/** 偽の ghtkn。呼ばれた回数を log に残し、body の終了コードと stdout を返す。 */
+async function ghtknStub(
+  body: string,
+): Promise<{ dir: string; path: string; calls: () => Promise<number> }> {
+  const dir = await fs.mkdtemp(join(tmpdir(), "feedback-ghtkn-"));
+  const log = join(dir, "calls.log");
+  const script = join(dir, "ghtkn");
+  await fs.writeFile(
+    script,
+    `#!/bin/sh\necho "$GHTKN_BACKEND" >> "${log}"\n${body}\n`,
+    {
+      mode: 0o700,
+    },
+  );
+  await fs.chmod(script, 0o700);
+  return {
+    dir,
+    path: `${dir}:${REAL_PATH}`,
+    calls: async () => {
+      try {
+        const text = await fs.readFile(log, "utf8");
+        return text.split("\n").filter((line) => line.trim() !== "").length;
+      } catch {
+        return 0;
+      }
+    },
+  };
+}
+
+/** ghtkn profile の scope と deps。宛先は実設定から組む（合成の repo 名だけ）。 */
+async function ghtknFixture(
+  body: string,
+  run: (ctx: {
+    fake: ReturnType<typeof fakeGh>;
+    deps: Parameters<typeof resolveTarget>[1];
+    scope: FeedbackScope;
+    calls: () => Promise<number>;
+  }) => Promise<void>,
+): Promise<void> {
+  const root = await fs.mkdtemp(join(tmpdir(), "feedback-target-"));
+  const stub = await ghtknStub(body);
+  const fake = fakeGh();
+  try {
+    const config = personalGhtknConfig();
+    const entry = config.destinations.find((value) => value.id === "personal");
+    ok(entry);
+    const destination = destinationOfConfig(config, entry);
+    ok(destination);
+    const scoped = scopeFor({
+      root,
+      config,
+      destination,
+      parentEnv: {
+        PATH: stub.path,
+        // 親の token は ghtkn 経路では使わない（渡すのは受け取った値だけ）。
+        GH_TOKEN: "parent-token",
+        GITHUB_TOKEN: "parent-token",
+      },
+    });
+    ok(scoped.ok);
+    const deps = {
+      root,
+      home: "/h",
+      repo: FEEDBACK_REPO,
+      runGh: fake.run,
+      fs,
+      uid: (await fs.lstat(root)).uid,
+      now: () => now,
+      pid: 1,
+      randomBytes: (size: number) => new Uint8Array(size).fill(1),
+      isPidAlive: () => true,
+      getPidStartTime: async () => "s",
+      scope: scoped.scope,
+    };
+    await run({ fake, deps, scope: scoped.scope, calls: stub.calls });
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(stub.dir, { recursive: true, force: true });
+  }
+}
+
+it("ghtkn: 受け取った token だけを GH_TOKEN として渡し、host を固定する", () =>
+  ghtknFixture(`echo ${GHTKN_TOKEN}`, async ({ fake, deps, scope, calls }) => {
+    const environment = ghDepsFor(deps, scope).environment?.();
+    ok(environment);
+    if (!environment.ok) throw new Error(environment.message);
+    strictEqual(environment.env["GH_TOKEN"], GHTKN_TOKEN);
+    strictEqual(environment.env["GH_HOST"], "github.com");
+    strictEqual(environment.env["GITHUB_TOKEN"], undefined);
+    strictEqual(environment.env["GH_ENTERPRISE_TOKEN"], undefined);
+    // token を用意するだけで gh は起動しない。
+    strictEqual(fake.calls.length, 0);
+    strictEqual(await calls(), 1);
+  }));
+
+it("ghtkn: 検証と gh 呼び出しが 1 回の実行で token を共有する（起動は 1 回）", () =>
+  ghtknFixture(`echo ${GHTKN_TOKEN}`, async ({ fake, deps, calls }) => {
+    fake.issues.push(issue(7, id(1)));
+    const r = await resolveTarget("#7", deps);
+    strictEqual(r.kind, "issue");
+    strictEqual(await calls(), 1);
+    // gh へ渡ったのは受け取った値だけ（親の GH_TOKEN ではない）。
+    ok(fake.tokens.length >= 2, `${fake.tokens.length}`);
+    for (const token of fake.tokens) strictEqual(token, GHTKN_TOKEN);
+    // 一覧ではなく #7 の閲覧に進んでいる（宛先の検証が通った証拠）。
+    ok(argvs(fake).some((argv) => argv.includes("issues/7")));
+  }));
+
+it("ghtkn: 資格情報が locked なら理由コードを返し、gh を 1 つも起動しない", () =>
+  ghtknFixture(
+    'echo "ghtkn: the agent is locked" >&2\nexit 1',
+    async ({ fake, deps, scope, calls }) => {
+      const verified = await verifyScope(scope, deps);
+      strictEqual(verified.ok, false);
+      if (!verified.ok) {
+        // 記録できる固定の code へ写す（auth や other へ潰さない）。
+        strictEqual(verified.error, "credentials-locked");
+        strictEqual(verified.message, "credentials-locked");
+      }
+      const r = await resolveTarget("#7", deps);
+      strictEqual(r.kind, "gh-failed");
+      if (r.kind === "gh-failed") {
+        strictEqual(r.error, "credentials-locked");
+        strictEqual(r.message, "credentials-locked");
+      }
+      strictEqual(fake.calls.length, 0);
+      strictEqual(await calls(), 1);
+    },
+  ));
+
+it("ghtkn: agent が止まっているときと用意できないときも区別して返す", async () => {
+  const cases: readonly (readonly [string, string])[] = [
+    [
+      'echo "ghtkn: agent is not running" >&2\nexit 1',
+      "credentials-agent-down",
+    ],
+    ['echo "ghtkn: no token" >&2\nexit 1', "credentials-unavailable"],
+  ];
+  for (const [body, code] of cases) {
+    await ghtknFixture(body, async ({ fake, deps, scope }) => {
+      const verified = await verifyScope(scope, deps);
+      strictEqual(verified.ok, false, code);
+      if (!verified.ok) strictEqual(verified.error, code);
+      strictEqual(fake.calls.length, 0, code);
+    });
+  }
+});
+
+it("ghtkn: gh を呼ばない実行では token を取りに行かない", () =>
+  ghtknFixture(`echo ${GHTKN_TOKEN}`, async ({ deps, scope, calls }) => {
+    const { openSpool } = await import("../../lib/dotfiles-feedback/spool.ts");
+    await openSpool(scope.root, deps, scope.area);
+    await fs.writeFile(join(scope.root, "pending", `${id(1)}.json`), "{}");
+    const r = await resolveTarget(id(1), deps);
+    strictEqual(r.kind, "local");
+    // 手元の件を返すだけの実行では ghtkn を起動しない。
+    strictEqual(await calls(), 0);
+  }));
+
+it("ghtkn: 宛先の actor は expectedLogin（repo の owner ではない）", () => {
+  const config = personalGhtknConfig();
+  const entry = config.destinations.find((value) => value.id === "personal");
+  ok(entry);
+  strictEqual(destinationOfConfig(config, entry)?.actor, "berlysia");
+});
+
+it("記録した資格情報の失敗は cache の往復でも同じ code のまま残る", async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), "feedback-cache-"));
+  try {
+    const path = join(dir, "last-flush.json");
+    for (const error of [
+      "credentials-locked",
+      "credentials-agent-down",
+      "credentials-unavailable",
+    ] as const satisfies readonly FeedbackError[]) {
+      writeLastFlush(path, { v: 1, at: now.toISOString(), error });
+      const read = readLastFlush(path, new Date(now.getTime() + 60_000), true);
+      ok(read);
+      strictEqual(read.error, error);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
