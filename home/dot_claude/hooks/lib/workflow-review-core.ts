@@ -180,6 +180,7 @@ export function formatRoundBudgetGuidance(
         "Continue on your own judgment; the human is not asked at this stage. Record why with a cause:",
         "landing = the remaining findings can be fixed without changing Key Decisions or the Alternatives section; not-narrowing = the findings are not narrower than the previous round's (fewer non-pass reviewers, or more localized findings rather than a recurrence); blocker = the latest verdict is blocker; kd-changed = Key Decisions or the Alternatives section changed since the last round (use with --full).",
         "The CLI checks blocker against the latest verdict and kd-changed against the sections; landing and not-narrowing are taken as you state them.",
+        "If the latest non-pass findings point at a sentence or mechanism added in the previous round, consider removing it, or moving it to impl-notes, before adding more.",
         `Run \`workflow-cli round ${docName} --self-extend --cause <landing|kd-changed|blocker|not-narrowing> --reason "non-pass N→M; remaining: <summary>"\` (up to Round ${ROUND_SELF_CAP}).`,
         `Only if the human has told you to continue, \`workflow-cli round ${docName} --extend --reason "<their instruction>"\` also works.`,
       ].join(" ");
