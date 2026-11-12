@@ -61,6 +61,11 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 .config/systemd/user/ssh-route-agent.service
 {{ end }}
 
+# wsl-lag-snapshot (reads Windows counters through powershell.exe): WSL only.
+{{ if ne (includeTemplate "is-wsl" .) "true" }}
+.local/bin/wsl-lag-snapshot
+{{ end }}
+
 # agent-vm (OrbStack launcher) - macOS host only
 {{ if ne .chezmoi.os "darwin" }}
 .local/bin/agent-vm
