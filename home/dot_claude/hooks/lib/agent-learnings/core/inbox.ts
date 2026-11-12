@@ -12,7 +12,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { RunGit } from "../../run-git.ts";
 import { applyOps, type LearningOp } from "./ops.ts";
 import { prepareVotingInput, submitVote } from "./apply.ts";
@@ -21,7 +21,9 @@ import { isValidRepoKey } from "../../repo-key.ts";
 import { withStoreLock } from "./lock.ts";
 import { parseTriggers } from "./triggers.ts";
 import {
+  captureRepoLearningsChange,
   commitStore,
+  discardJournalTransactions,
   readLearnings,
   storePaths,
   writeFileSyncAtomic,
@@ -72,6 +74,8 @@ export type DrainOptions = {
   runGit: RunGit;
   extraRedact: readonly RegExp[];
   now?: Date;
+  /** 設定（~/.config/agent-collection）を読むための home。省けば store の位置から求める。 */
+  home?: string;
 };
 
 export const INBOX_MAX_PER_DRAIN = 50;
@@ -468,12 +472,43 @@ export function applyInboxLocked(
       );
       continue;
     }
+    // 取り込む変更も本文と同じ commit に入るよう、書く前に journal を残す。
+    const requestedOp = request.op;
+    const appliedEntry =
+      requestedOp.op === "add"
+        ? applied.value.file.entries.find(
+            (entry) => entry.id === applied.value.addedIds[0],
+          )
+        : file.value.entries.find((entry) => entry.id === requestedOp.id);
+    const captured =
+      appliedEntry === undefined
+        ? { ok: true as const, transactionIds: [] as readonly string[] }
+        : captureRepoLearningsChange({
+            store,
+            home: opts.home ?? dirname(dirname(dirname(store))),
+            runGit: opts.runGit,
+            repoKey: request.repoKey,
+            mutations: [
+              {
+                entry: appliedEntry,
+                operation: request.op.op === "add" ? "add" : "remove",
+              },
+            ],
+          });
+    if (!captured.ok) {
+      reject(
+        `journal failed: ${captured.reason}`.slice(0, 200),
+        request.requestId,
+      );
+      continue;
+    }
     const written = writeLearningsWithArchive(
       store,
       applied.value.file,
       applied.value.evictedEntries,
     );
     if (!written.ok) {
+      discardJournalTransactions(store, captured.transactionIds, opts.runGit);
       reject(
         `ops rejected: ${written.reason}`.slice(0, 200),
         request.requestId,

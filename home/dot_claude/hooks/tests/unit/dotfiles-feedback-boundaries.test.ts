@@ -142,6 +142,16 @@ const collectionEdges: Record<string, readonly string[]> = {
   cache: ["catalog-format", "paths", "remote-tree", "types"],
   send: ["events", "paths", "remote-tree", "types"],
   receive: ["cache", "paths", "remote-tree", "types"],
+  journal: ["config", "origin", "routes", "types", "../repo-key", "../run-git"],
+  outbox: ["events", "journal", "paths", "types", "../repo-key"],
+  "collect-local": [
+    "events",
+    "journal",
+    "outbox",
+    "types",
+    "../repo-key",
+    "../run-git",
+  ],
 };
 const hooks = resolve(import.meta.dirname, "../..");
 

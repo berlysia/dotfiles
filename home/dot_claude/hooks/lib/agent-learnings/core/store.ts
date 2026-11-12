@@ -17,6 +17,19 @@ import {
 import { join } from "node:path";
 import type { RunGit } from "../../run-git.ts";
 import {
+  captureJournalChanges,
+  discardJournalEntry,
+  ensureMachineId,
+  readCommittedJournalTransactions,
+  resolveRouteForRepoKey,
+  resolveWriteRoute,
+} from "../../agent-collection/journal.ts";
+import type {
+  Channel,
+  RouteDecision,
+  SharedEntryPayload,
+} from "../../agent-collection/types.ts";
+import {
   COMMON_KEY,
   RETIRED_KEY,
   parseLearningsFile,
@@ -26,6 +39,7 @@ import {
   type Parsed,
 } from "./learnings-file.ts";
 import { keyToFileName } from "../../repo-key.ts";
+import type { JournalOperation } from "../../agent-collection/types.ts";
 import type { FeedbackReader } from "./metrics.ts";
 
 export type StorePaths = {
@@ -393,6 +407,191 @@ export function writeLearningsWithArchive(
   const archived = appendToArchive(store, file.key, evicted);
   if (!archived.ok) return archived;
   return writeLearnings(store, file);
+}
+
+// ---- plan-2: 確定した変更の journal への対応付け --------------------------------
+//
+// 本文の変更と journal を同じ store commit に入れる。journal の作成に失敗したら
+// 完了扱いにせず、元の学びを保持して理由を返す（呼出側は body を書く前に呼ぶ）。
+// common の変更は配送用 journal に入れない（cwd から common の宛先を推定しない）。
+
+export type ShareEntryMutation = {
+  /** remove / evict / promote / rekey では変更前の entry を渡す。 */
+  entry: LearningEntry;
+  operation: JournalOperation;
+  move?: { fromRepoKey: string; toRepoKey: string };
+};
+
+export type ShareCaptureResult =
+  | { ok: true; transactionIds: readonly string[] }
+  | { ok: false; reason: string };
+
+export type ShareCaptureInput = {
+  store: string;
+  home: string;
+  repoKey: string;
+  mutations: readonly ShareEntryMutation[];
+  channel?: Channel;
+  /** origin から厳密に route を決めるとき（CLI）。無ければ repoKey から決める。 */
+  cwd?: string;
+  /** 確定済み journal の判別に使う（retry の再利用と削除の安全のため必須）。 */
+  runGit: RunGit;
+  targetSharedId?: string | null;
+  expectedRevision?: number | null;
+};
+
+/** 共有 event の payload は本文の title/body/on/src/why/updated だけを持つ。 */
+export function sharedPayloadOf(entry: LearningEntry): SharedEntryPayload {
+  const extra = new Map(entry.extra);
+  return {
+    title: entry.title,
+    body: entry.body,
+    on: extra.get("on") ?? null,
+    src: extra.get("src") ?? null,
+    why: extra.get("why") ?? null,
+    updated: entry.updated,
+  };
+}
+
+/** 確定 commit の blob から 1 entry の payload を読む（collect-local へ注入する）。 */
+export function committedEntryPayload(input: {
+  repoKey: string;
+  localId: string;
+  bytes: Uint8Array;
+}): SharedEntryPayload | null {
+  const parsed = parseLearningsFile(Buffer.from(input.bytes).toString("utf8"));
+  if (!parsed.ok) return null;
+  if (parsed.value.format !== 0 && parsed.value.key !== input.repoKey)
+    return null;
+  const entry = parsed.value.entries.find(
+    (value) => value.id === input.localId,
+  );
+  return entry === undefined ? null : sharedPayloadOf(entry);
+}
+
+// seen・評価ログは共有しない。本文に関わる差だけを mutation にする。
+function sameSharedPayload(left: LearningEntry, right: LearningEntry): boolean {
+  const a = sharedPayloadOf(left);
+  const b = sharedPayloadOf(right);
+  return (
+    a.title === b.title &&
+    a.body === b.body &&
+    a.on === b.on &&
+    a.src === b.src &&
+    a.why === b.why &&
+    a.updated === b.updated
+  );
+}
+
+/**
+ * 書き込み前後の entry 集合から mutation を求める。evict された ID は
+ * remove と区別できないので excluded で除く（呼出側が evictedEntries を渡す）。
+ */
+export function diffEntryMutations(
+  before: readonly LearningEntry[],
+  after: readonly LearningEntry[],
+  options: { excluded?: ReadonlySet<string> } = {},
+): ShareEntryMutation[] {
+  const excluded = options.excluded ?? new Set<string>();
+  const next = new Map(after.map((entry) => [entry.id, entry]));
+  const previous = new Map(before.map((entry) => [entry.id, entry]));
+  const mutations: ShareEntryMutation[] = [];
+  for (const entry of before) {
+    if (excluded.has(entry.id)) continue;
+    const kept = next.get(entry.id);
+    if (kept === undefined) {
+      mutations.push({ entry, operation: "remove" });
+      continue;
+    }
+    if (!sameSharedPayload(entry, kept))
+      mutations.push({ entry: kept, operation: "update" });
+  }
+  for (const entry of after) {
+    if (previous.has(entry.id) || excluded.has(entry.id)) continue;
+    mutations.push({ entry, operation: "add" });
+  }
+  return mutations;
+}
+
+/** journal の route を決める。route が決まらない変更は unrouted として残す。 */
+function decisionForCapture(
+  input: ShareCaptureInput,
+  channel: Channel,
+): RouteDecision {
+  return input.cwd !== undefined && input.runGit !== undefined
+    ? resolveWriteRoute({
+        home: input.home,
+        channel,
+        cwd: input.cwd,
+        runGit: input.runGit,
+      })
+    : resolveRouteForRepoKey({
+        home: input.home,
+        channel,
+        repoKey: input.repoKey,
+      });
+}
+
+/**
+ * 確定する repo の学び変更を journal に書く。common と空の変更は対象外。
+ * 戻り値の transactionIds は body の書き込みに失敗したときに取り消す。
+ */
+export function captureRepoLearningsChange(
+  input: ShareCaptureInput,
+): ShareCaptureResult {
+  if (input.repoKey === COMMON_KEY || input.mutations.length === 0)
+    return { ok: true, transactionIds: [] };
+  const channel: Channel = input.channel ?? "learnings";
+  const machine = ensureMachineId(input.store);
+  if (!machine.ok) return { ok: false, reason: machine.reason };
+  const committed = readCommittedJournalTransactions(input.store, input.runGit);
+  if (!committed.ok) return { ok: false, reason: committed.reason };
+  const decision = decisionForCapture(input, channel);
+  const captured = captureJournalChanges(
+    {
+      store: input.store,
+      machineId: machine.machineId,
+      repoKey: input.repoKey,
+      channel,
+      decision,
+      committedTransactions: committed.transactions,
+      targetSharedId: input.targetSharedId ?? null,
+      expectedRevision: input.expectedRevision ?? null,
+    },
+    input.mutations.map((mutation) => ({
+      localId: mutation.entry.id,
+      operation: mutation.operation,
+      payload:
+        mutation.operation === "remove"
+          ? null
+          : sharedPayloadOf(mutation.entry),
+      move: mutation.move ?? null,
+    })),
+  );
+  return captured.ok
+    ? {
+        ok: true,
+        transactionIds: captured.transactions.map((t) => t.entry.transactionId),
+      }
+    : { ok: false, reason: captured.reason };
+}
+
+/**
+ * body の書き込みに失敗したとき、work tree に残した *未確定* journal だけを取り消す。
+ * 確定済みの journal は削除しない（履歴から配送の根拠が消える）。判定できないときは
+ * 何も消さない（fail closed）。
+ */
+export function discardJournalTransactions(
+  store: string,
+  transactionIds: readonly string[],
+  runGit: RunGit,
+): void {
+  const committed = readCommittedJournalTransactions(store, runGit);
+  if (!committed.ok) return;
+  for (const transactionId of transactionIds) {
+    if (committed.transactions.has(transactionId)) continue;
+    discardJournalEntry(store, transactionId);
+  }
 }
 
 export const LOG_MAX_BYTES = 1024 * 1024;
