@@ -8,5 +8,6 @@
 - 2026-11-13 [Codex の委譲先の順序と Terra の effort を見直す](delegation-ledger-followups.md)
 - 2026-11-24 [Claude の評価が増えたかを確かめる](agent-learnings-injection-quality.md)
 - 2026-11-24 [配備の後の確認（2026-11-24 以降）](agent-learnings-injection-quality.md)
+- 2026-12-01 [学びを引退させる](actions-quota-admin-merge.md)
 - 2026-12-06 [4 週間後の点検](agent-learnings-common-voting-followups.md)
 - 2026-12-08 [通知と読み込みを遅らせた後の残り（2026-11-08）](japanese-document-gate-followups.md)
