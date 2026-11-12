@@ -470,6 +470,10 @@ describe("agent-collection receive", () => {
         ok: true,
         value: { ref: request.ref, tip: "b".repeat(40) },
       }),
+      listInboxes: async () => ({
+        ok: false,
+        error: { kind: "io", operation: "listInboxes", reason: "unused" },
+      }),
       readTree: async (request) => ({
         ok: false,
         error: {

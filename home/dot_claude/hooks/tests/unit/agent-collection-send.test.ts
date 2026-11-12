@@ -95,6 +95,10 @@ function memoryTransport(options: MemoryOptions = {}): MemoryTransport {
       const state = stateOf(request.destinationId, request.ref);
       return { ok: true, value: { ref: request.ref, tip: state.tip } };
     },
+    listInboxes: async () => ({
+      ok: false,
+      error: { kind: "io", operation: "listInboxes", reason: "unused" },
+    }),
     readTree: async (request) => {
       calls.readTree += 1;
       const state = stateOf(request.destinationId, request.ref);

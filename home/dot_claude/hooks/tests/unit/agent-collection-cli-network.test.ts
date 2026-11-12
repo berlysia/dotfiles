@@ -33,6 +33,8 @@ import {
   learningsInboxEventPath,
 } from "../../lib/agent-collection/paths.ts";
 import {
+  type GitTransportOutcome,
+  type ListInboxesResult,
   type RemoteTreeRecord,
   type PublishTreeRequest,
 } from "../../lib/agent-collection/types.ts";
@@ -69,10 +71,15 @@ function setup() {
   const publishes: PublishTreeRequest[] = [];
   let beforeRead: (() => void) | null = null;
   let beforeAuth: (() => void) | null = null;
+  let listCalls = 0;
+  let authorizeResult: { ok: true } | { ok: false; reason: string } = {
+    ok: true,
+  };
+  let listOverride: GitTransportOutcome<ListInboxesResult> | null = null;
   const execution: ShareExecution = {
     authorize: async () => {
       beforeAuth?.();
-      return { ok: true };
+      return authorizeResult;
     },
     transport: {
       readRef: async (request) => {
@@ -80,6 +87,16 @@ function setup() {
         return tree
           ? { ok: true, value: { ref: request.ref, tip: tree.tip } }
           : { ok: false, error: { kind: "missing-ref", ref: request.ref } };
+      },
+      listInboxes: async () => {
+        listCalls += 1;
+        if (listOverride !== null) return listOverride;
+        const prefix = "agent-learnings/inbox/";
+        const machines = [...trees.keys()]
+          .filter((ref) => ref.startsWith(prefix))
+          .map((ref) => ref.slice(prefix.length))
+          .sort();
+        return { ok: true, value: { machines, ignored: 0 } };
       },
       readTree: async (request) => {
         beforeRead?.();
@@ -152,6 +169,15 @@ function setup() {
     setBeforeAuth: (fn: () => void) => {
       beforeAuth = fn;
     },
+    listCalls: () => listCalls,
+    setAuthorizeResult: (
+      result: { ok: true } | { ok: false; reason: string },
+    ) => {
+      authorizeResult = result;
+    },
+    setListOverride: (outcome: GitTransportOutcome<ListInboxesResult>) => {
+      listOverride = outcome;
+    },
   };
 }
 it("process explicitly selected two machines without local identity or source store", async () => {
@@ -170,6 +196,139 @@ it("process explicitly selected two machines without local identity or source st
     ).length === 2,
   );
   ok(!existsSync(machineIdPath(f.store)));
+});
+const listFailure = (
+  reason: string,
+): GitTransportOutcome<ListInboxesResult> => ({
+  ok: false,
+  error: { kind: "io", operation: "listInboxes", reason },
+});
+
+it("process は --machine なしでリモートの inbox を列挙して全部処理する", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 601);
+  f.seed(OTHER_MACHINE_ID, 602);
+  const result = await runShareCli(["process"], f.deps);
+  strictEqual(result.exitCode, 0, result.stderr + result.stdout);
+  strictEqual(f.listCalls(), 1);
+  const expected = [MACHINE_ID, OTHER_MACHINE_ID].sort().join(", ");
+  ok(
+    result.stdout.includes(`端末: ${expected}（リモートから列挙）`),
+    result.stdout,
+  );
+  strictEqual(f.publishes.length, 1);
+  ok(
+    f.publishes[0]?.records.filter((r) =>
+      r.path.startsWith("learnings/entries/"),
+    ).length === 2,
+  );
+});
+
+it("process は保存済みの端末 UUID が無くても列挙で進み、--machine を求めて失敗しない", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 603);
+  ok(!existsSync(machineIdPath(f.store)));
+  const result = await runShareCli(["process"], f.deps);
+  strictEqual(result.exitCode, 0, result.stderr + result.stdout);
+  ok(!result.stderr.includes("--machine"), result.stderr);
+});
+
+it("process は形の合わない inbox を無視した件数だけを出し、名前を出さない", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 604);
+  f.setListOverride({
+    ok: true,
+    value: { machines: [MACHINE_ID], ignored: 3 },
+  });
+  const result = await runShareCli(["process"], f.deps);
+  strictEqual(result.exitCode, 0, result.stderr + result.stdout);
+  ok(
+    result.stdout.includes("（形の合わない inbox branch を 3 本無視）"),
+    result.stdout,
+  );
+});
+
+it("process --machine は一覧を呼ばず、指定した端末だけを処理する", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 605);
+  f.seed(OTHER_MACHINE_ID, 606);
+  const result = await runShareCli(
+    ["process", "--machine", MACHINE_ID],
+    f.deps,
+  );
+  strictEqual(result.exitCode, 0, result.stderr + result.stdout);
+  strictEqual(f.listCalls(), 0);
+  ok(!result.stdout.includes("リモートから列挙"), result.stdout);
+  ok(
+    f.publishes[0]?.records.filter((r) =>
+      r.path.startsWith("learnings/entries/"),
+    ).length === 1,
+  );
+});
+
+it("process の --machine 2 本でも一覧を呼ばない", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 607);
+  f.seed(OTHER_MACHINE_ID, 608);
+  const result = await runShareCli(
+    ["process", "--machine", MACHINE_ID, "--machine", OTHER_MACHINE_ID],
+    f.deps,
+  );
+  strictEqual(result.exitCode, 0, result.stderr + result.stdout);
+  strictEqual(f.listCalls(), 0);
+});
+
+it("process は inbox が 1 本も無ければ何も publish せず終了コード 0", async () => {
+  const f = setup();
+  const result = await runShareCli(["process"], f.deps);
+  strictEqual(result.exitCode, 0, result.stderr + result.stdout);
+  ok(result.stdout.includes("処理する inbox が無い"), result.stdout);
+  ok(!result.stdout.includes("端末:"), result.stdout);
+  strictEqual(f.publishes.length, 0);
+});
+
+it("process の一覧が git の失敗なら publish せず終了コード 2", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 609);
+  f.setListOverride(listFailure("git-failed"));
+  const result = await runShareCli(["process"], f.deps);
+  strictEqual(result.exitCode, 2, result.stdout);
+  ok(result.stderr.includes("git-failed"), result.stderr);
+  strictEqual(f.publishes.length, 0);
+});
+
+for (const reason of ["too-many-inboxes", "inbox-list-too-large"]) {
+  it(`process の一覧が ${reason} なら publish せず終了コード 2 で --machine を案内する`, async () => {
+    const f = setup();
+    f.seed(MACHINE_ID, 610);
+    f.setListOverride(listFailure(reason));
+    const result = await runShareCli(["process"], f.deps);
+    strictEqual(result.exitCode, 2, result.stdout);
+    ok(result.stderr.includes(reason), result.stderr);
+    ok(result.stderr.includes("--machine"), result.stderr);
+    strictEqual(f.publishes.length, 0);
+  });
+}
+
+it("process は authorize が失敗したら一覧を呼ばず終了コード 2", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 611);
+  f.setAuthorizeResult({ ok: false, reason: "owner-mismatch" });
+  const result = await runShareCli(["process"], f.deps);
+  strictEqual(result.exitCode, 2, result.stderr);
+  strictEqual(f.listCalls(), 0);
+  strictEqual(f.publishes.length, 0);
+});
+
+it("process は資格情報が locked なら一覧を呼ばず next 行を出す", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 612);
+  f.setAuthorizeResult({ ok: false, reason: "credentials-locked" });
+  const result = await runShareCli(["process"], f.deps);
+  strictEqual(result.exitCode, 2, result.stderr);
+  ok(result.stderr.includes("next: ghk unlock mine"), result.stderr);
+  strictEqual(f.listCalls(), 0);
+  strictEqual(f.publishes.length, 0);
 });
 it("collect dry-run does not create destination lock or machine identity", async () => {
   const f = setup();

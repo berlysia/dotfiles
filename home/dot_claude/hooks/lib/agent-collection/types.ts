@@ -329,6 +329,12 @@ export type RemoteTreeRecord = {
   bytes: Uint8Array;
 };
 
+export type GitTransportOperation =
+  | "readRef"
+  | "readTree"
+  | "publishTree"
+  | "listInboxes";
+
 export type GitTransportError =
   | { kind: "missing-ref"; ref: string }
   | {
@@ -343,7 +349,7 @@ export type GitTransportError =
   | { kind: "auth" }
   | {
       kind: "io";
-      operation: "readRef" | "readTree" | "publishTree";
+      operation: GitTransportOperation;
       reason: string;
     };
 
@@ -354,6 +360,15 @@ export type GitTransportOutcome<T> =
 export type ReadRefRequest = GitTransportRef;
 
 export type ReadRefResult = { ref: string; tip: string | null };
+
+export type ListInboxesRequest = { destinationId: string };
+
+export type ListInboxesResult = {
+  /** inbox/<UUID> の UUID。昇順、重複なし。 */
+  machines: readonly string[];
+  /** 形の合わない inbox branch の数（名前は持ち出さない）。 */
+  ignored: number;
+};
 
 export type ReadTreeRequest = GitTransportRef & {
   /** 読み出す commit。null tip の読み出しは missing-ref。 */
@@ -388,6 +403,10 @@ export type CollectionGitTransport = {
   readRef: (
     request: ReadRefRequest,
   ) => Promise<GitTransportOutcome<ReadRefResult>>;
+  /** 宛先にある inbox/<UUID> の端末を列挙する（read 系と同じ隔離・資格情報）。 */
+  listInboxes: (
+    request: ListInboxesRequest,
+  ) => Promise<GitTransportOutcome<ListInboxesResult>>;
   readTree: (
     request: ReadTreeRequest,
   ) => Promise<GitTransportOutcome<ReadTreeResult>>;
