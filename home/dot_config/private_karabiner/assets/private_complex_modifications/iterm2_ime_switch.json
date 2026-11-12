@@ -23,7 +23,8 @@
               "type": "frontmost_application_if",
               "bundle_identifiers": [
                 "^com\\.googlecode\\.iterm2$",
-                "^dev\\.herdr\\.app$"
+                "^dev\\.herdr\\.app$",
+                "^dev\\.zed\\.Zed$"
               ]
             }
           ]
@@ -52,7 +53,8 @@
               "type": "frontmost_application_if",
               "bundle_identifiers": [
                 "^com\\.googlecode\\.iterm2$",
-                "^dev\\.herdr\\.app$"
+                "^dev\\.herdr\\.app$",
+                "^dev\\.zed\\.Zed$"
               ]
             }
           ]
@@ -81,7 +83,8 @@
               "type": "frontmost_application_if",
               "bundle_identifiers": [
                 "^com\\.googlecode\\.iterm2$",
-                "^dev\\.herdr\\.app$"
+                "^dev\\.herdr\\.app$",
+                "^dev\\.zed\\.Zed$"
               ]
             }
           ]
