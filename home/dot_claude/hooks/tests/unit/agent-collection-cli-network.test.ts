@@ -224,6 +224,20 @@ it("process は --machine なしでリモートの inbox を列挙して全部�
   );
 });
 
+it("process は新しい event が無くても、列挙した端末の行を出す", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 607);
+  const first = await runShareCli(["process"], f.deps);
+  strictEqual(first.exitCode, 0, first.stderr + first.stdout);
+  const second = await runShareCli(["process"], f.deps);
+  strictEqual(second.exitCode, 0, second.stderr + second.stdout);
+  ok(second.stdout.includes("処理する event が無い"), second.stdout);
+  ok(
+    second.stdout.includes(`端末: ${MACHINE_ID}（リモートから列挙）`),
+    second.stdout,
+  );
+});
+
 it("process は保存済みの端末 UUID が無くても列挙で進み、--machine を求めて失敗しない", async () => {
   const f = setup();
   f.seed(MACHINE_ID, 603);
