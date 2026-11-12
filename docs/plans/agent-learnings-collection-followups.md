@@ -1,50 +1,74 @@
-# agent-learnings 共有の配備前確認と残件
+# agent-learnings 共有の運用と残件
 
-この文書は、学びの共有を実運用へ移す前に決めること、測ることを残す。実装の検証は合成データで終えており、実データの送信・本番配備・実際の会社の保存先は未実施である。数値はまだ測っていない。未記入の項目は、対象を決めた人が埋める。
+学びの共有は、個人の宛先で 2 台（CITRINE と BIXBITE）の運用を始めた。この文書は、今の運用の決まりと、まだ決めていないこと、測り続けることを残す。初回運用の計測値は末尾の経緯の節にある。
 
-## 実装メモの残件を担当へ移す
+## 今の運用
 
-`plan-7` などの実装メモに残った確認は、合成テストで確認できたものと、配備でしか確認できないものに分かれる。次の表で担当を決める。
+- 個人の宛先は `personal` で、学びと feedback の両方を `github.com/berlysia/dotfiles-feedback`（private）へ送る。認証は ghtkn の auth profile で、actor は `berlysia` である（ADR-0085）。
+- 設定は端末ごとに `~/.config/agent-collection/config.json` と `no-sync.json` に置き、配布物には含めない。`no-sync.json` は今は空である。
+- 送信・受信・中央処理は、どれも自動では動かない。hook や cron からは呼ばない。
+  - 各端末: `agent-learnings share send` で自分の inbox branch へ送り、`share receive` で catalog を取得する。エージェントも実行できる。
+  - 中央処理: CITRINE で、人が端末から `share process --machine <UUID>...` を実行する。どちらかの端末で send した後に実行する。
+- ghtkn agent が閉じている間は、send・receive・process が認証で止まる。復旧は `ghk unlock mine` である。
 
-| 実装メモの確認                                                         | 仮の決定                                                     | 現在の担当                                                                  |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| merge 後の検索・alias 解決・会社と個人の分離                           | 2 端末の merge→receive→`show --grep` で確認する              | 合成 e2e（`agent-collection-e2e.test.ts`）で確認済み。実データでの確認は未  |
-| `show --grep` が会社・個人・tombstone を含む有効ビューを使う           | 既存の `show` と同じ有効ビューを使う                         | 合成 e2e で tombstone の非表示と alias 解決を確認済み。配備後の検索は未確認 |
-| deferred の再評価と tombstone を含む統合の拒否                         | 共通契約の状態遷移に従う                                     | 既存の unit（reducer・merge）が担当。全体検査で確認済み                     |
-| 通常の update から journal と outbox を作る                            | 本文の更新は put、common は対象外                            | 既存の unit（store・collect-local）が担当                                   |
-| 未設定の personal の互換と、明示 profile の token 不在                 | 契約どおり 2 経路                                            | 既存の unit（auth）が担当                                                   |
-| sourceOwner の一致と `learningsEnabled` 未設定                         | 未設定は学びの通信無効                                       | 既存の unit（routes）が担当                                                 |
-| `learningsEnabled` の初期値と表示                                      | 未設定は通信無効。個人分類とは別                             | 既存の unit（routes・status）が担当。状態表示まで検査済み                   |
-| 同じ personal 名でも、設定の有無で認証源を区別する                     | 明示 profile は token-env、組み込みの feedback だけ legacy   | 既存の unit（auth）が担当                                                   |
-| collector の頻度・担当端末、cache の鮮度、tombstone の増加、会社の設定 | 本実装では合成データによる検証まで。実運用の設定は推定しない | この文書の配備項目（下記）                                                  |
+### 2 台目を足す手順
+
+1. 本体の checkout の master を進め、`chezmoi diff` で確かめてから apply する。
+2. `ghtkn get` が token を返すことを確かめる（値は出さない）。
+3. 設定の 2 ファイルを置く。
+4. 学びのある repo ごとに、その checkout で `share migrate`（dry-run）を見てから、人が `share migrate --apply` を実行する。`--apply` は journal・outbox・cursor を一度に書くので、続く `collect` は不要である。
+5. `share send` を実行し、再実行で 0 件になることを確かめる。
+6. CITRINE で `share process` に新しい端末の UUID を足して実行し、両端末で `share receive` する。
 
 ## 決めること
 
-次は実装では決めていない。宛先の repo 名・認証 profile・対象データを具体的に示すまで、実データは送らない。
+- [ ] 会社の学びと feedback の宛先: repo、private であること、書き込み権限を持つ actor、認証 profile。設定するまで、会社の学びは送らない。
+- [ ] 保存先を変更したときの扱い: destination ID を変えるか、同じ ID で repo を変えて旧状態を保留するか。
+- [ ] checkout の無い repo の学びの移行。BIXBITE の `github.com/berlysia/cpk`（2 件）は、移行が repo の checkout で実行する作りのため移していない。
+- [ ] origin の無い学び（BIXBITE の `local-llm-dashboard`、15 件）は保留のままである。送らない方針を続けるかを決める。
 
-- [ ] 個人の学びの宛先: repo（host/owner/repo）、その repo が private であること、書き込み権限を持つ actor
-- [ ] 会社の学びの宛先: repo、private であること、書き込み権限を持つ actor。owner と actor が違ってよい
-- [ ] 会社の feedback の宛先: `feedbackRepo` を設定するか、学びだけ共有するか。公開 repo へは昇格しない
-- [ ] 宛先ごとの認証: `authProfile` の `tokenEnv` に置く環境変数名と、その値を配る方法。値を設定やログへ残さない
-- [ ] `no-sync.json` に載せる source の一覧。端末ごとに置き、配布物には含めない
-- [ ] collector（`process`）の担当端末と実行頻度。人が明示して実行する操作で、cron や常駐 worker は追加していない。頻度を決めるなら、その起動方法も別に決める
-- [ ] 2 台目の配備手順: 設定を置く順、`migrate` と `collect --initial-import` の実行順、B の `receive` と `show` の確認
-- [ ] 保存先を変更したときの扱い: destination ID を変えるか、同じ ID で repo を変えて旧状態を保留するか
+## 測り続けること
 
-## 測ること
+初回は件数が少なく、増え方の傾向はまだ分からない。次を測り、末尾の経緯に日付つきで足す。
 
-合成テストでは、件数・転送量・所要時間・実データの傾向を測っていない。配備後に次を測り、値と測り方を残す。
+- [ ] cache の鮮度: 送信から相手の端末の `show` に出るまでの遅れは、人が process と receive を実行する間隔で決まる。実際の間隔を記録し、遅れが困ったら頻度か担当を見直す。
+- [ ] tombstone の増加: catalog の `state.json` にある tombstone の件数と、週あたりの増加。
+- [ ] 再送の判定情報（`processedEvents`）の増加。初回で 172 件になり、event 1 件につき 1 件増える。
+- [ ] 競合と保留の発生件数。どの trigger や source で起きやすいか。
 
-- [ ] cache の鮮度: `share status` の catalog の世代と、最後に `receive` した時刻の差。何日古い cache が残りうるか
-- [ ] tombstone の増加: catalog の `state.json` にある tombstone の件数と、週あたりの増加。容量上限（catalog 16MiB）に達する見込み
-- [ ] 再送の判定情報（receipt と処理済み event）の増加と、1 回の `process` で扱う件数（上限 100 event）
-- [ ] inbox と catalog の転送量、`send` と `process` の所要時間
-- [ ] 競合と保留の発生件数。どの trigger や source で起きやすいか
-- [ ] 2 台目で `show` と注入に出るまでの遅れ
+## 運用で気をつけること
+
+- 1 回の `process` で採用するのは 100 event までである（`MAX_EVENTS_PER_RUN`、設定で緩められない）。それを超えて届いたときは、process を繰り返して残りを処理する。
+- 人の操作（`migrate --apply`・`process`・`merge --apply`）は、stdin と stdout の両方が端末のときだけ受け付ける。`| head` などで出力をパイプに流すと、人が実行しても「人が明示して実行する」で拒否される。拒否の文言はどの条件で落ちたかを示さない。
+- `share status` の「保留」には、宛先を設定する前に local-only で記録した journal が出続ける。移行で置き換わった分も含まれるので、件数だけで未送信と読まない。
+- receive は catalog の世代を cache に残す。初回運用の後、CITRINE の cache には 2 世代（計 2.3 MiB）が残っていた。
 
 ## 制限として残すこと
 
-- VM から抽出した feedback の由来は現状では特定できず、保留のままである。現在の VM の抽出は host の source を推測する resolver を作っていない。会社の VM の feedback が自動で送られる、とは約束しない。由来を復元できない項目は個人宛にも送らない。
+- VM から抽出した feedback の由来は現状では特定できず、保留のままである。会社の VM の feedback が自動で送られる、とは約束しない。由来を復元できない項目は個人宛にも送らない。
 - 撤回しても remote の履歴から本文は消えない。tombstone と再送の判定情報は自動削除せず、増え続ける分は将来の形式移行で扱う。
 - 元のローカル store は残るが、`.state`、transcript、無関係なローカル Git の履歴は送らない。過去の送信履歴を後から消す手段は無い。
-- 合成テストの成功は、実データの送信・本番配備・実際の 2 台での運用確認を意味しない。
+
+## 経緯
+
+### 2026-11-12 初回運用
+
+個人の宛先で、2 台の初回移行・送信・中央処理・受信を行った。時間は `time` の real である。
+
+| 操作                  | 端末    | 件数           | 所要時間     |
+| --------------------- | ------- | -------------- | ------------ |
+| `migrate --apply`     | CITRINE | 3 repo、32 件  | 未計測       |
+| `migrate --apply`     | BIXBITE | 7 repo、140 件 | 未計測       |
+| `send`                | CITRINE | 32 件          | 6.48 s       |
+| `send`                | BIXBITE | 140 件         | 5.84 s       |
+| `send` の再実行       | 両方    | 0 件           | 0.03〜0.07 s |
+| `process`（1 回目）   | CITRINE | 100 件採用     | 12.3 s       |
+| `process`（2 回目）   | CITRINE | 72 件採用      | 13.3 s       |
+| `receive`（初回）     | BIXBITE | 172 件         | 3.62 s       |
+| `receive`（変更なし） | 両方    | 0 件           | 2.6〜3.1 s   |
+
+- 採用は 172 件で、conflict・rejected・deferred はどれも 0 件だった。tombstone と alias も 0 件だった。
+- 最新の catalog の世代は 346 ファイル、1.4 MiB で、`state.json` は 58 KiB だった。上限の 16 MiB には遠い。
+- 両端末で、相手の端末で書いた学びが `show --destination=personal` と `show --grep` に出た。宛先のある repo の注入は、ローカルの repo 節の代わりに共有の有効ビューを出した。
+- 両端末にある torifune の学び（各 6 件）は、見出しの重複なく 12 件になった。
+- 2 回目の `migrate` の dry-run は、10 repo すべてで候補 0 件だった。
