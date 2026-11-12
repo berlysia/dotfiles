@@ -10,7 +10,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { runShareCli, type ShareCliDeps } from "../../cli/learnings-share.ts";
+import {
+  processAdoptedText,
+  runShareCli,
+  type ShareCliDeps,
+} from "../../cli/learnings-share.ts";
 import { runLearningsCli } from "../../cli/learnings.ts";
 import { serializeLearningsFile } from "../../lib/agent-learnings/core/learnings-file.ts";
 import type { RunGit } from "../../lib/run-git.ts";
@@ -183,4 +187,31 @@ describe("share cli", () => {
       strictEqual(merge.exitCode, 2);
       ok(merge.stderr.includes("共有 cache"));
     }));
+});
+
+describe("share process の採用結果の表示", () => {
+  it("上限で次回に回した event があれば、残りの件数と次の一手を出す", () => {
+    const text = processAdoptedText("personal", {
+      receipts: Array.from({ length: 98 }),
+      deferred: Array.from({ length: 2 }),
+      skipped: Array.from({ length: 72 }),
+    });
+    strictEqual(
+      text,
+      "採用した: personal +100 receipts（deferred 2）\n" +
+        "  残り 72 件: 1 回の上限（100 件）に達したので次回に回した\n" +
+        "  next: 同じ --machine で share process をもう一度実行する\n",
+    );
+  });
+
+  it("残りが無ければ採用の行だけを出す", () => {
+    strictEqual(
+      processAdoptedText("personal", {
+        receipts: Array.from({ length: 72 }),
+        deferred: [],
+        skipped: [],
+      }),
+      "採用した: personal +72 receipts（deferred 0）\n",
+    );
+  });
 });

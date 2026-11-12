@@ -100,6 +100,7 @@ import {
 } from "../lib/agent-collection/status.ts";
 import {
   LEARNINGS_CATALOG_BRANCH,
+  MAX_EVENTS_PER_RUN,
   UUID_PATTERN,
   type CollectionEvent,
   type CollectionGitTransport,
@@ -377,6 +378,23 @@ const routeText = (decision: RouteDecision): string => {
       return `blocked ${decision.reason}`;
   }
 };
+
+/**
+ * process の採用結果の行。1 回の上限で次回に回した event があれば、件数と次の一手を
+ * 足す。上限で止まったことを出さないと、全件を採用したと読み違える。
+ */
+export function processAdoptedText(
+  destinationId: string,
+  collected: {
+    readonly receipts: readonly unknown[];
+    readonly deferred: readonly unknown[];
+    readonly skipped: readonly unknown[];
+  },
+): string {
+  const adopted = `採用した: ${destinationId} +${collected.receipts.length + collected.deferred.length} receipts（deferred ${collected.deferred.length}）\n`;
+  if (collected.skipped.length === 0) return adopted;
+  return `${adopted}  残り ${collected.skipped.length} 件: 1 回の上限（${MAX_EVENTS_PER_RUN} 件）に達したので次回に回した\n  next: 同じ --machine で share process をもう一度実行する\n`;
+}
 
 /** 保存済みの machine ID を読むだけ（作らない）。 */
 export function readStoredMachineId(store: string): string | null {
@@ -671,10 +689,7 @@ async function runNetwork(
       });
       switch (collected.kind) {
         case "published":
-          return done(
-            0,
-            `採用した: ${destination.id} +${collected.receipts.length + collected.deferred.length} receipts（deferred ${collected.deferred.length}）\n`,
-          );
+          return done(0, processAdoptedText(destination.id, collected));
         case "idle":
           return done(
             0,
