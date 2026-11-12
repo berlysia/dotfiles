@@ -46,15 +46,22 @@ import {
 } from "../lib/agent-learnings/core/review.ts";
 import { locateTranscript } from "../lib/agent-learnings/claude/transcript.ts";
 import {
+  activeEntries,
   COMMON_KEY,
+  expiredEntries,
   getExtra,
   parseLearningsFile,
   makeSrc,
   serializeLearningsFile,
   timestampOf,
+  untilStateOf,
   type LearningEntry,
   type LearningsFile,
 } from "../lib/agent-learnings/core/learnings-file.ts";
+import {
+  checkUntilChange,
+  checkUntilDate,
+} from "../lib/agent-learnings/core/until.ts";
 import { withStoreLock } from "../lib/agent-learnings/core/lock.ts";
 import {
   abandonPendingApplies,
@@ -118,6 +125,9 @@ import {
   recordFeedback,
 } from "../lib/agent-learnings/core/metrics-log.ts";
 import {
+  EXPIRED_HEADING,
+  expiredCountLine,
+  renderExpiredMarks,
   renderLearningsDetailed,
   SECTION_BUDGET_BYTES,
 } from "../lib/agent-learnings/core/render.ts";
@@ -220,13 +230,16 @@ export function detectVotingIdentity(
 
 const USAGE = [
   "usage: agent-learnings <command>",
-  "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]... [--archived]",
+  "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]... [--archived] [--expired]",
+  "                   --expired は期限切れの学びの id と期限だけを出す（見出しと本文は出さない。他の絞り込みとは同時に使えない）",
   "                   --archived は上限を超えて追い出した学び（archive）を本文つきで出す（--retired とは同時に使えない）",
   "                   --on=TRIGGER は on がその trigger に等しい項目だけ（session は on の無い項目も含む）",
   "                   --grep は見出し・本文・id の部分一致（大文字小文字を区別しない、複数で AND）。--id は複数で OR",
   "  path [--common]",
-  "  add --title=T --body=B [--common] [--on=TRIGGER]... [--why=EVIDENCE]",
+  "  add --title=T --body=B [--common] [--on=TRIGGER]... [--why=EVIDENCE] [--until=YYYY-MM-DD]",
   "                   --on は最大 4 個。session / cmd:<語> <語> / path:<部分>/<部分>/ / path:*.<a>.<b>",
+  "                   --until は今日以降の日付。その日の翌日から注入と show から外れる（--common は人だけ）。同じ見出しの学びがあるときは失敗する（until <id> を使う）",
+  "  until <L-id> <YYYY-MM-DD|->  期限を付け替える（- は外す）。エージェントは repo の学びに付ける・今より早い日付に縮めるだけ。外す・延ばす・common は人だけ",
   "  remove <id>    (common の学びはエージェントから消せない。vote を使う)",
   "  vote <L-id|P-id> --fact=FACT",
   "  propose <L-id> --title=T --body=B --fact=FACT",
@@ -286,6 +299,7 @@ interface ShowArgs {
   on: Trigger | undefined;
   retired: boolean;
   archived: boolean;
+  expired: boolean;
 }
 
 // 不正な値はエージェントの入力そのもの。parseArgs の例外文にも値が入りうるので、
@@ -305,6 +319,7 @@ function parseShowArgs(
         on: { type: "string", multiple: true },
         retired: { type: "boolean" },
         archived: { type: "boolean" },
+        expired: { type: "boolean" },
       },
       strict: true,
     }));
@@ -326,8 +341,21 @@ function parseShowArgs(
   const ids = values.id ?? [];
   const retired = values.retired ?? false;
   const archived = values.archived ?? false;
+  const expired = values.expired ?? false;
   if (retired && archived)
     return { ok: false, message: "--archived と --retired は同時に使えない" };
+  if (
+    expired &&
+    (retired ||
+      archived ||
+      greps.length > 0 ||
+      ids.length > 0 ||
+      values.on !== undefined)
+  )
+    return {
+      ok: false,
+      message: "--expired は --cwd と --reader 以外と同時に使えない",
+    };
   if (
     greps.length > MAX_FILTER_FLAGS ||
     greps.some((word) => word.length === 0 || word.length > MAX_GREP_LENGTH)
@@ -356,6 +384,7 @@ function parseShowArgs(
       on,
       retired,
       archived,
+      expired,
     },
   };
 }
@@ -423,6 +452,7 @@ function runShowArchived(
   store: string,
   repoKey: string,
   show: ShowArgs,
+  now: Date,
 ): RunLearningsCliResult {
   const repoRead = readArchive(store, repoKey);
   const commonRead = readArchive(store, COMMON_KEY);
@@ -438,14 +468,10 @@ function runShowArchived(
     (repoRead.ok ? repoRead.value.entries.length : 0) +
     (commonRead.ok ? commonRead.value.entries.length : 0);
   if (total === 0) return done(0, "", "archive はまだ無い\n");
-  const repo = filterShow(
-    repoRead.ok ? repoRead.value : emptyFile(repoKey),
-    show,
-  );
-  const common = filterShow(
-    commonRead.ok ? commonRead.value : emptyFile(COMMON_KEY),
-    show,
-  );
+  const repoAll = repoRead.ok ? repoRead.value : emptyFile(repoKey);
+  const commonAll = commonRead.ok ? commonRead.value : emptyFile(COMMON_KEY);
+  const repo = filterShow(activeEntries(repoAll, now), show);
+  const common = filterShow(activeEntries(commonAll, now), show);
   const rendered = renderLearningsDetailed({
     repo,
     common,
@@ -454,9 +480,30 @@ function runShowArchived(
     archived: true,
     omittedHint: FILTERED_OMITTED_HINT,
   });
-  if (rendered === null || rendered.shown.length === 0)
+  const marks = expiredMarksFor(
+    [...expiredEntries(repoAll, now), ...expiredEntries(commonAll, now)],
+    show,
+  );
+  const parts = [
+    rendered !== null && rendered.shown.length > 0 ? rendered.text : "",
+    ...(marks.length > 0
+      ? [[EXPIRED_HEADING, ...renderExpiredMarks(marks)].join("\n")]
+      : []),
+  ].filter((part) => part !== "");
+  if (parts.length === 0)
     return done(0, "", "一致する学びが無い（show --archived）\n");
-  return done(0, `${rendered.text}\n`);
+  return done(0, `${parts.join("\n")}\n`);
+}
+
+// 期限切れの学びは見出しも本文も照合に使わない。--id で名指しされたもの、または絞り込みの無い
+// 一覧のときだけ、id・期限の印を出す
+function expiredMarksFor(
+  expired: readonly LearningEntry[],
+  show: ShowArgs,
+): LearningEntry[] {
+  if (show.ids.length > 0)
+    return expired.filter((entry) => show.ids.includes(entry.id));
+  return show.greps.length === 0 && show.on === undefined ? [...expired] : [];
 }
 
 const emptyFile = (key: string): LearningsFile => ({
@@ -481,6 +528,7 @@ function runShow(
   const countsAsRead =
     !show.retired &&
     !show.archived &&
+    !show.expired &&
     show.greps.length === 0 &&
     show.ids.length === 0 &&
     (show.on === undefined || show.on.kind === "session");
@@ -492,11 +540,22 @@ function runShow(
       const retiredRead = readLearnings(store, "retired");
       if (!retiredRead.ok)
         return done(0, "", `学びファイルを読めなかった（${retiredPath}）\n`);
+      // 期限切れの引退済みも本文を出さない。絞り込みの無い一覧のときだけ id・期限を出す
+      const retiredLive = activeEntries(retiredRead.value, deps.now);
       const retired =
-        show.greps.length > 0
-          ? filterEntries(retiredRead.value, show)
-          : retiredRead.value;
-      const rendered = renderRetired(retired, retiredPath);
+        show.greps.length > 0 ? filterEntries(retiredLive, show) : retiredLive;
+      const retiredMarks = expiredMarksFor(
+        expiredEntries(retiredRead.value, deps.now),
+        show,
+      );
+      const rendered = [
+        renderRetired(retired, retiredPath),
+        ...(retiredMarks.length > 0
+          ? [[EXPIRED_HEADING, ...renderExpiredMarks(retiredMarks)].join("\n")]
+          : []),
+      ]
+        .filter((part) => part !== "")
+        .join("\n");
       return rendered === ""
         ? done(
             0,
@@ -510,22 +569,50 @@ function runShow(
     const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, deps.runGit);
     if (repoKey === null) return done(0);
 
-    if (show.archived) return runShowArchived(store, repoKey, show);
+    if (show.archived) return runShowArchived(store, repoKey, show, deps.now);
 
     const repoRead = readLearnings(store, repoKey);
     const commonRead = readLearnings(store, COMMON_KEY);
     const repoPath = repoFilePath(store, repoKey);
     const commonPath = commonFilePath(store);
-    const repo = repoRead.ok
-      ? filtered
-        ? filterShow(repoRead.value, show)
-        : repoRead.value
+    // 期限切れは読んだ直後に外す（以降の絞り込み・描画・件数はすべて残りだけを見る）。
+    // 外した分は id・期限の印か件数だけを出す
+    const repoLive = repoRead.ok
+      ? activeEntries(repoRead.value, deps.now)
       : null;
-    const common = commonRead.ok
-      ? filtered
-        ? filterShow(commonRead.value, show)
-        : commonRead.value
+    const commonLive = commonRead.ok
+      ? activeEntries(commonRead.value, deps.now)
       : null;
+    const expiredAll = [
+      ...(repoRead.ok ? expiredEntries(repoRead.value, deps.now) : []),
+      ...(commonRead.ok ? expiredEntries(commonRead.value, deps.now) : []),
+    ];
+    if (show.expired) {
+      return expiredAll.length === 0
+        ? done(0, "", "期限切れの学びは無い\n")
+        : done(
+            0,
+            `${[EXPIRED_HEADING, ...renderExpiredMarks(expiredAll)].join("\n")}\n`,
+          );
+    }
+    const idMarks =
+      show.ids.length > 0 ? expiredMarksFor(expiredAll, show) : [];
+    const countLine =
+      show.ids.length === 0 && expiredAll.length > 0
+        ? expiredCountLine(expiredAll.length)
+        : null;
+    const repo =
+      repoLive !== null
+        ? filtered
+          ? filterShow(repoLive, show)
+          : repoLive
+        : null;
+    const common =
+      commonLive !== null
+        ? filtered
+          ? filterShow(commonLive, show)
+          : commonLive
+        : null;
     let proposalRecords: ReturnType<typeof openVotes>["proposals"] = [];
     const commonProposalCounts = new Map<string, number>();
     if (
@@ -553,11 +640,11 @@ function runShow(
       show.greps.length === 0 &&
       show.ids.length === 0;
     const sceneOnlyCount = sessionOnly
-      ? (repoRead.ok && repo !== null
-          ? repoRead.value.entries.length - repo.entries.length
+      ? (repoLive !== null && repo !== null
+          ? repoLive.entries.length - repo.entries.length
           : 0) +
-        (commonRead.ok && common !== null
-          ? commonRead.value.entries.length - common.entries.length
+        (commonLive !== null && common !== null
+          ? commonLive.entries.length - common.entries.length
           : 0)
       : 0;
 
@@ -576,7 +663,12 @@ function runShow(
     if (filtered) {
       const matched =
         (repo?.entries.length ?? 0) + (common?.entries.length ?? 0);
-      if (matched === 0 && sceneOnlyCount === 0) {
+      if (
+        matched === 0 &&
+        sceneOnlyCount === 0 &&
+        idMarks.length === 0 &&
+        countLine === null
+      ) {
         recordRead();
         const unreadable = [
           ...(repoRead.ok ? [] : [repoPath]),
@@ -619,12 +711,16 @@ function runShow(
     // --grep・--id と session 以外の --on は数えない。検索の回数で増えると
     // AGENTS.md が守られているかを判断できなくなる
     recordRead();
-    return done(
-      0,
+    const text = [
       rendered === null
         ? ""
-        : `${rendered.text}${details.length > 0 ? `\n\n修正案\n${details.join("\n")}` : ""}\n`,
-    );
+        : `${rendered.text}${details.length > 0 ? `\n\n修正案\n${details.join("\n")}` : ""}`,
+      idMarks.length > 0
+        ? [EXPIRED_HEADING, ...renderExpiredMarks(idMarks)].join("\n")
+        : "",
+      countLine ?? "",
+    ].filter((part) => part !== "");
+    return done(0, text.length === 0 ? "" : `${text.join("\n")}\n`);
   } catch (error) {
     return done(0, "", `agent-learnings show failed: ${errorMessage(error)}\n`);
   }
@@ -1079,6 +1175,7 @@ async function runAdd(
       common: { type: "boolean" },
       on: { type: "string", multiple: true },
       why: { type: "string" },
+      until: { type: "string" },
     },
     strict: true,
   });
@@ -1127,10 +1224,12 @@ async function runAdd(
           body,
           evidence: "manual add",
           ...(on === undefined ? {} : { on }),
+          ...(values.until === undefined ? {} : { until: values.until }),
         },
       ];
       const applied = applyOps(file.value, ops, {
         today: todayOf(deps.now),
+        now: deps.now,
         source: manualSource(deps, values.why),
         repoKey,
         newId: () => `L-${randomBytes(6).toString("hex")}`,
@@ -1196,6 +1295,16 @@ async function runAdd(
   // lock も作れない（Codex の sandbox など）: inbox に依頼を書き、Claude 側が次に取り込む
   if (values.common || repoKey === null)
     return fail("store に書き込めない（inbox は repo の学びだけを受け付ける）");
+  // 取り込みは後になるので、不正な期限と過去日はここで断ち、依頼を作らない
+  if (values.until !== undefined) {
+    const untilCheck = checkUntilDate(values.until, deps.now);
+    if (!untilCheck.ok)
+      return fail(
+        untilCheck.reason === "past"
+          ? "until は今日以降の日付にする"
+          : "until は YYYY-MM-DD の実在する日付にする",
+      );
+  }
   const requestId = writeInboxRequest(
     store,
     {
@@ -1205,6 +1314,7 @@ async function runAdd(
       body,
       reader: inboxReader(deps),
       ...(values.on === undefined ? {} : { on: values.on }),
+      ...(values.until === undefined ? {} : { until: values.until }),
     },
     deps.now,
   );
@@ -1792,6 +1902,108 @@ async function runRemove(
     `${requestId}\n`,
     "依頼として受け付けた。次の Claude のセッション開始時に反映される。common.md の項目はこの経路では消せない\n",
   );
+}
+
+const UNTIL_HUMAN_ONLY_MESSAGE =
+  "期限を外す・延ばす操作、common の学びの期限、形が不正な期限の付け直しは人が端末から実行する。エージェントは repo の学びに期限を付けるか、今より早い日付に縮められる";
+
+async function runUntil(
+  args: readonly string[],
+  deps: RunLearningsCliDeps,
+): Promise<RunLearningsCliResult> {
+  let positionals: string[];
+  try {
+    ({ positionals } = parseArgs({
+      args: [...args],
+      options: {},
+      allowPositionals: true,
+      strict: true,
+    }));
+  } catch {
+    // parseArgs の例外文には渡された値が入りうる
+    return fail(`until の引数が不正\n${USAGE}`);
+  }
+  const [id, value] = positionals;
+  if (
+    positionals.length !== 2 ||
+    id === undefined ||
+    value === undefined ||
+    !ID_PATTERN.test(id)
+  )
+    return fail(`until <L-id> <YYYY-MM-DD|-> の形で渡す（- は外す）\n${USAGE}`);
+  const next = value === "-" ? null : value;
+  const store = defaultStoreDir(deps.home);
+  if (!storeExists(store)) return fail("store が無い");
+  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  const locked = await withReconciledStoreLock(
+    store,
+    deps,
+    ({ commit, applied }) => {
+      const keys = repoKey === null ? [COMMON_KEY] : [repoKey, COMMON_KEY];
+      for (const key of keys) {
+        const file = readLearnings(store, key);
+        if (!file.ok) return fail(file.reason);
+        const entry = file.value.entries.find((item) => item.id === id);
+        if (entry === undefined) continue;
+        if (file.value.readOnly)
+          return fail(
+            `${key} のファイルは読み取り専用（未対応の format）。手で直す`,
+          );
+        const decision = checkUntilChange({
+          actor: actorOf(deps),
+          fileKey: key,
+          current: untilStateOf(entry),
+          next,
+          now: deps.now,
+        });
+        if (!decision.ok)
+          return fail(
+            decision.reason === "human-only"
+              ? UNTIL_HUMAN_ONLY_MESSAGE
+              : decision.reason === "past"
+                ? "過去の日付は付けられない（今日以降の YYYY-MM-DD）"
+                : "日付は存在する YYYY-MM-DD で渡す",
+          );
+        const changed = applyOps(
+          file.value,
+          [{ op: "set-until", id, until: next }],
+          {
+            today: todayOf(deps.now),
+            now: deps.now,
+            repoKey,
+            newId: () => `L-${randomBytes(6).toString("hex")}`,
+            rules: { allowUrl: true },
+            extraRedact: [],
+          },
+        );
+        if (!changed.ok) return fail(changed.reason);
+        // 期限は共有 payload に入らないので、journal には何も残さない
+        const written = writeLearnings(store, changed.value.file);
+        if (!written.ok) return fail(written.reason);
+        const committed = commit(
+          commitMessage(
+            `learnings: until ${id} (${key})`,
+            changed.value.evidence,
+            [],
+            actorOf(deps),
+            applied(),
+          ),
+        );
+        if (!committed.ok)
+          return done(
+            3,
+            "",
+            `期限は書いたが commit に失敗した: ${committed.reason}\n`,
+          );
+        return done(0);
+      }
+      return fail(`${id} は見つからない`);
+    },
+  );
+  if (locked.ok) return locked.value;
+  if (locked.reason === "timeout")
+    return fail("store の lock を取れなかった", 2);
+  return fail("store に書き込めない（期限の付け替えは依頼として受け付けない）");
 }
 
 const FROM_FILE_MAX_BYTES = 64 * 1024;
@@ -2679,6 +2891,35 @@ function archiveStatusLine(store: string, deps: RunLearningsCliDeps): string {
   return `archive: repo ${repoKey === null ? "-" : count(repoKey)} common ${count(COMMON_KEY)}`;
 }
 
+// 今の repo と common の、期限切れ（until が過ぎた）と until の形が不正な学びの id。
+// 出すのは id と固定の文だけで、見出しも本文も until の値も出さない。無ければ行を出さない
+function expiryStatusLines(store: string, deps: RunLearningsCliDeps): string[] {
+  const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  const files = [
+    repoKey === null ? null : readLearnings(store, repoKey),
+    readLearnings(store, COMMON_KEY),
+  ];
+  const expired: string[] = [];
+  const invalid: string[] = [];
+  for (const read of files) {
+    if (read === null || !read.ok) continue;
+    for (const entry of expiredEntries(read.value, deps.now))
+      (untilStateOf(entry).kind === "invalid" ? invalid : expired).push(
+        entry.id,
+      );
+  }
+  const lines: string[] = [];
+  if (expired.length > 0)
+    lines.push(
+      `expired: ${expired.join(", ")}（show --expired で確かめる。片付けは人が retire・remove・until で決める）`,
+    );
+  if (invalid.length > 0)
+    lines.push(
+      `invalid-until: ${invalid.join(", ")}（until の形が不正で、期限切れとして扱っている。人が agent-learnings until <id> <YYYY-MM-DD|-> で直す）`,
+    );
+  return lines;
+}
+
 // 定期の見直しの状況。前回の時刻、候補と対象外の数、要確認の件数、続けた失敗
 function reviewStatusLines(store: string, deps: RunLearningsCliDeps): string[] {
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
@@ -2773,6 +3014,7 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   }
 
   lines.push(archiveStatusLine(store, deps));
+  lines.push(...expiryStatusLines(store, deps));
   lines.push(...reviewStatusLines(store, deps));
   const jobs = countJobs(store);
   lines.push(
@@ -2916,6 +3158,8 @@ export async function runLearningsCli(
         return await runAdd(rest, deps);
       case "remove":
         return await runRemove(rest, deps);
+      case "until":
+        return await runUntil(rest, deps);
       case "feedback":
         return runFeedback(rest, deps);
       case "vote":

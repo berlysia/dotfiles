@@ -39,6 +39,8 @@ export type InboxRequest =
       body: string;
       reader: string;
       on?: string[];
+      // 期限（YYYY-MM-DD）。検査は取り込み時の applyOps が行う
+      until?: string;
     }
   | { op: "remove"; repoKey: string; id: string; reader: string }
   | {
@@ -116,6 +118,7 @@ export function writeInboxRequest(
           body: request.body,
           reader: request.reader,
           ...(request.on === undefined ? {} : { on: request.on }),
+          ...(request.until === undefined ? {} : { until: request.until }),
         }
       : request.op === "remove"
         ? { ...base, id: request.id, reader: request.reader }
@@ -303,6 +306,10 @@ function validateRequest(
       if (!parsed.ok) return { ok: false, reason: parsed.error };
       on = parsed.value;
     }
+    // 値の形と過去日の検査は applyOps（checkUntilDate）に任せる。ここは型だけ見る。
+    // inbox の依頼は期限を外す・延ばす・common を指す手段を持たない
+    if (json.until !== undefined && typeof json.until !== "string")
+      return { ok: false, reason: "invalid fields" };
     return {
       ok: true,
       kind: "learning",
@@ -315,6 +322,7 @@ function validateRequest(
         body: json.body,
         evidence,
         ...(on === undefined ? {} : { on }),
+        ...(json.until === undefined ? {} : { until: json.until }),
       },
     };
   }
@@ -465,6 +473,7 @@ export function applyInboxLocked(
       newId: () => `L-${randomBytes(6).toString("hex")}`,
       rules: { allowUrl: false },
       extraRedact: opts.extraRedact,
+      now: opts.now ?? new Date(),
     });
     if (!applied.ok) {
       reject(

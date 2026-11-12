@@ -1,6 +1,7 @@
 import { validateBody, validateTitle } from "./entry-text.ts";
 import {
   getExtra,
+  untilStateOf,
   type LearningEntry,
   type LearningsFile,
 } from "./learnings-file.ts";
@@ -21,6 +22,23 @@ const REMOVE_HINT =
 const DEFAULT_OMITTED_HINT = "`agent-learnings show --grep=<語>` で探せる";
 // 索引では本文を出さない。本文を読む入口を固定の文で案内する（<id> は文字どおりの目印）
 const INDEX_HINT = "本文は `agent-learnings show --id <id>` で読む";
+
+// 期限切れの学びは id・期限・印だけを出す（見出しと本文は出さない）。見出しにも許可の文を
+// 書けるので、エージェントが読み直せると期限の意味が無くなる。出す値は検査済みの id と日付で、
+// 形が不正な until は値を出さず固定の文にする
+export const EXPIRED_HEADING =
+  "## 期限切れ（見出しと本文は出さない。片付けは人が retire・remove・until で決める）";
+export function renderExpiredMarks(
+  entries: readonly LearningEntry[],
+): string[] {
+  return entries.map((entry) => {
+    const state = untilStateOf(entry);
+    const until = state.kind === "valid" ? state.date : "期限の形が不正";
+    return `- [${entry.id}] （期限切れ: ${until}）`;
+  });
+}
+export const expiredCountLine = (count: number): string =>
+  `期限切れ ${count} 件（show --expired）`;
 
 export type ShownItem = { id: string; fileKey: string; trigger: string };
 

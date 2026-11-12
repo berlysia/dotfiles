@@ -14,6 +14,7 @@ import {
   type LearningsFile,
 } from "./learnings-file.ts";
 import { retagEntry } from "./retag.ts";
+import { checkUntilDate } from "./until.ts";
 import {
   allowedInCommon,
   formatTriggers,
@@ -33,6 +34,8 @@ export type LearningOp =
       body: string;
       evidence: string;
       on?: ValidatedTriggers;
+      // YYYY-MM-DD。今日以降。同じ見出しの学びがあるときは失敗する（期限を黙って捨てない）
+      until?: string;
     }
   | {
       op: "update";
@@ -45,6 +48,9 @@ export type LearningOp =
       on?: ValidatedTriggers;
     }
   | { op: "remove"; id: string; reason: string }
+  // 期限を付け替える（null は外す）。誰に許すかは呼び出し側が checkUntilChange で決める。
+  // 重複した until もここで 1 つにまとまる。updated・seen・本文は変えない
+  | { op: "set-until"; id: string; until: string | null }
   // 見直しの手順のコードだけが作る。モデルの応答からは作れない（llm-ops は受け付けない）。
   // 本文・on・updated・seen を変えず、checked と、渡された印だけを書く。
   // doubt / dup は undefined なら今のまま、null なら消す
@@ -77,6 +83,8 @@ export type OpsContext = {
   newId: () => string;
   rules: TextRules;
   extraRedact: readonly RegExp[];
+  // until を付ける op の「今日」（ローカル日付）の基準。until を含む op には必須
+  now?: Date;
   // ファイルに無くても拒否せず捨ててよい id（worker が LLM に見せた後に消えた項目）。
   // ここに無い存在しない id への update / remove は応答全体を拒否する
   droppableIds?: ReadonlySet<string>;
@@ -162,7 +170,8 @@ export function applyOps(
       op.op === "remove" ||
       op.op === "update" ||
       op.op === "review" ||
-      op.op === "review-fix"
+      op.op === "review-fix" ||
+      op.op === "set-until"
     ) {
       if (targetIds.has(op.id)) return fail("duplicate op on the same id");
       targetIds.add(op.id);
@@ -202,6 +211,12 @@ export function applyOps(
       )
         return fail("path-prefix is not allowed in common");
 
+      if (op.until !== undefined) {
+        if (ctx.now === undefined) return fail("until needs a clock");
+        const untilCheck = checkUntilDate(op.until, ctx.now);
+        if (!untilCheck.ok) return fail(`until: ${untilCheck.reason}`);
+      }
+
       const heading = normalizeHeading(title);
       const existing = next.entries.find(
         (e) => normalizeHeading(e.title) === heading,
@@ -209,6 +224,10 @@ export function applyOps(
       if (existing) {
         if (targetIds.has(existing.id))
           return fail("add and another op on the same id");
+        if (op.until !== undefined)
+          return fail(
+            `同じ見出しの学び ${existing.id} がある。期限は agent-learnings until ${existing.id} ${op.until} で付ける`,
+          );
         // この add は本文を変えないので、既存の `on` は変えず渡された `on` は捨てる
         existing.seen += 1;
         existing.updated = ctx.today;
@@ -232,6 +251,7 @@ export function applyOps(
               : [],
         };
         stampProvenance(created, ctx.source, ev);
+        if (op.until !== undefined) setExtra(created, "until", op.until);
         next.entries.push(created);
         touched.add(id);
         addedIds.push(id);
@@ -240,7 +260,19 @@ export function applyOps(
         // 見出しが既存と重なる分岐は渡された `on` を使わないので、ここにだけ足す
         if (op.on !== undefined && op.on.length > 0)
           evidence.push(`on: ${formatTriggers(op.on)}`);
+        if (op.until !== undefined) evidence.push(`until: ${op.until}`);
       }
+    } else if (op.op === "set-until") {
+      if (!ID_PATTERN.test(op.id)) return fail("invalid id");
+      const target = next.entries.find((e) => e.id === op.id);
+      if (!target) return fail(`unknown id ${op.id}`);
+      if (op.until !== null) {
+        if (ctx.now === undefined) return fail("until needs a clock");
+        const untilCheck = checkUntilDate(op.until, ctx.now);
+        if (!untilCheck.ok) return fail(`until: ${untilCheck.reason}`);
+      }
+      setExtra(target, "until", op.until);
+      evidence.push(`until ${target.id}: ${op.until ?? "removed"}`);
     } else if (op.op === "review" || op.op === "review-fix") {
       if (!ID_PATTERN.test(op.id)) return fail("invalid id");
       const target = next.entries.find((e) => e.id === op.id);

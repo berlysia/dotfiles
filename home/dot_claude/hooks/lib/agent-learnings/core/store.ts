@@ -440,6 +440,11 @@ export type ShareCaptureInput = {
   expectedRevision?: number | null;
 };
 
+// until を持つ学びは配送しない（期限つきの学びは受信側に期限を伝える手段がなく、
+// 受信側で期限なしの学びとして残ってしまうため）。add・update・remove のどれも対象外
+const hasUntil = (entry: LearningEntry): boolean =>
+  entry.extra.some(([key]) => key === "until");
+
 /** 共有 event の payload は本文の title/body/on/src/why/updated だけを持つ。 */
 export function sharedPayloadOf(entry: LearningEntry): SharedEntryPayload {
   const extra = new Map(entry.extra);
@@ -559,15 +564,17 @@ export function captureRepoLearningsChange(
       targetSharedId: input.targetSharedId ?? null,
       expectedRevision: input.expectedRevision ?? null,
     },
-    input.mutations.map((mutation) => ({
-      localId: mutation.entry.id,
-      operation: mutation.operation,
-      payload:
-        mutation.operation === "remove"
-          ? null
-          : sharedPayloadOf(mutation.entry),
-      move: mutation.move ?? null,
-    })),
+    input.mutations
+      .filter((mutation) => !hasUntil(mutation.entry))
+      .map((mutation) => ({
+        localId: mutation.entry.id,
+        operation: mutation.operation,
+        payload:
+          mutation.operation === "remove"
+            ? null
+            : sharedPayloadOf(mutation.entry),
+        move: mutation.move ?? null,
+      })),
   );
   return captured.ok
     ? {

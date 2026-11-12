@@ -494,6 +494,38 @@ describe("agent-learnings apply and reconciliation", () => {
     });
   });
 
+  it("keeps until through a retire and a restore of a common entry", () => {
+    withStore((store) => {
+      writeFiles(store, [
+        entry(A, undefined, undefined, { extra: [["until", "2026-12-31"]] }),
+      ]);
+      const retire = applyChangeImpl({
+        store,
+        id: H1,
+        target: A,
+        action: "retire",
+        by: "human",
+        today: STAMP,
+        now: NOW,
+      });
+      ok(retire.ok, JSON.stringify(retire));
+      const restore = applyChangeImpl({
+        store,
+        id: H2,
+        target: A,
+        action: "restore",
+        by: "human",
+        today: STAMP,
+        now: NOW,
+      });
+      ok(restore.ok, JSON.stringify(restore));
+      const common = readLearnings(store, "common");
+      ok(common.ok);
+      deepStrictEqual(common.value.entries.find((e) => e.id === A)?.extra, [
+        ["until", "2026-12-31"],
+      ]);
+    });
+  });
   it("guards retire and restore write order with injected second-write failures", () => {
     withStore((store) => {
       writeFiles(store, [entry(A)]);

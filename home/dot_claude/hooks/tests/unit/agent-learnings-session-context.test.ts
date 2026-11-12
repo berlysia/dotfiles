@@ -142,6 +142,39 @@ describe("buildSessionLearningsContext injection records", () => {
       ["L-000000000002", "session", "session"],
     ]);
   });
+  it("leaves expired entries out of the index, the scene-only count and the injection record", async () => {
+    // run の now は 2026-10-22（時差で 1 日動いても 10-01 と 11-30 は境界に触れない）
+    const { home, store } = setup([
+      entry(1, [["until", "2026-11-30"]]),
+      entry(2, [["until", "2026-10-01"]]),
+      entry(3, [
+        ["on", "cmd:git commit"],
+        ["until", "2026-10-01"],
+      ]),
+      entry(4, [["until", "2026-13-40"]]),
+    ]);
+    const text = (await run(home)) ?? "";
+    ok(text.includes("- [L-000000000001] title 1\n"));
+    for (const hidden of [
+      "L-000000000002",
+      "title 2",
+      "title 3",
+      "L-000000000004",
+    ])
+      ok(!text.includes(hidden), hidden);
+    ok(!text.includes("他に "));
+    const lines = parseInjectionLines(
+      readFileSync(storePaths(store).injectionsLog, "utf8"),
+    ).lines;
+    deepStrictEqual(
+      lines.map((l) => l.id),
+      ["L-000000000001"],
+    );
+  });
+  it("returns null when every entry is expired", async () => {
+    const { home } = setup([entry(1, [["until", "2026-10-01"]])]);
+    strictEqual(await run(home), null);
+  });
   it("shows an index: headings and ids only, a show --id hint, and the scene-only count", async () => {
     const { home } = setup([
       entry(1, []),

@@ -113,6 +113,66 @@ export function getExtra(
 }
 const EXTRA_KEY = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
+// ---- 期限（extra の `until: YYYY-MM-DD`）-----------------------------------------
+//
+// 期限の判定はこの節の関数 1 か所に置く。注入・表示・LLM への入力はすべて activeEntries を通す
+
+const UNTIL_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+// 形が合い、暦に存在する日付（2026-02-30 や 2026-13-40 は偽）
+export function isValidUntilDate(value: string): boolean {
+  if (!UNTIL_PATTERN.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return (
+    date.getUTCFullYear() === y &&
+    date.getUTCMonth() === m - 1 &&
+    date.getUTCDate() === d
+  );
+}
+
+// ローカル日付（YYYY-MM-DD）。now が不正な Date なら null
+export function localDateOf(now: Date): string | null {
+  if (Number.isNaN(now.getTime())) return null;
+  const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+  return `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+export type UntilState =
+  | { kind: "none" }
+  | { kind: "valid"; date: string }
+  // 形が不正・空・存在しない日付・`until` が 2 つ以上。期限切れとして扱う（注入を止める側に倒す）
+  | { kind: "invalid" };
+
+export function untilStateOf(entry: LearningEntry): UntilState {
+  const values = entry.extra.filter(([k]) => k === "until");
+  if (values.length === 0) return { kind: "none" };
+  const only = values[0]?.[1] ?? "";
+  if (values.length > 1 || !isValidUntilDate(only)) return { kind: "invalid" };
+  return { kind: "valid", date: only };
+}
+
+// 期限は当日を含む（ローカル日付で today > until のとき期限切れ）。
+// 不正な until は期限切れ。now が不正なら until を持つ項目は期限切れ
+export function isExpired(entry: LearningEntry, now: Date): boolean {
+  const state = untilStateOf(entry);
+  if (state.kind === "none") return false;
+  if (state.kind === "invalid") return true;
+  const today = localDateOf(now);
+  return today === null || today > state.date;
+}
+
+export function activeEntries(file: LearningsFile, now: Date): LearningsFile {
+  return { ...file, entries: file.entries.filter((e) => !isExpired(e, now)) };
+}
+
+export function expiredEntries(
+  file: LearningsFile,
+  now: Date,
+): LearningEntry[] {
+  return file.entries.filter((e) => isExpired(e, now));
+}
+
 type EntriesResult =
   | { ok: true; entries: LearningEntry[] }
   | { ok: false; reason: string };

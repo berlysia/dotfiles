@@ -1697,6 +1697,37 @@ describe("periodic review", () => {
       strictEqual(reviewRuns(w)[0]?.["result"], "failed");
     }));
 
+  it("sends no expired entry to the extraction call or the review call", async () =>
+    withWorld(async (w) => {
+      seed(w, 3, (e) => {
+        if (e.id === entry(2).id) e.extra.push(["until", "2020-01-01"]);
+      });
+      w.enqueue();
+      const { deps, reviewPrompts } = reviewDeps(w, () =>
+        verdicts([
+          { id: entry(1).id, verdict: "ok" },
+          { id: entry(3).id, verdict: "ok" },
+        ]),
+      );
+      await runWorker(deps);
+      const expired = entry(2);
+      ok(w.prompts.length >= 1);
+      for (const p of w.prompts) {
+        ok(p.includes(entry(1).title), "live entry is shown");
+        ok(
+          !p.includes(expired.title),
+          "expired title reached the extraction call",
+        );
+        ok(!p.includes(expired.id), "expired id reached the extraction call");
+      }
+      strictEqual(reviewPrompts.length, 1);
+      ok(reviewPrompts[0]?.includes(entry(1).title));
+      ok(!reviewPrompts[0]?.includes(expired.title));
+      ok(!reviewPrompts[0]?.includes(expired.id));
+      // 期限切れの項目は書き込みの対象外のまま残る
+      ok(entriesOf(w).some((e) => e.id === expired.id));
+    }));
+
   it("writes ok, doubt and dup verdicts in one commit without changing text, seen or updated", async () =>
     withWorld(async (w) => {
       seed(w, 3);
