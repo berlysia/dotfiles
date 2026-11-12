@@ -147,7 +147,20 @@ base（e9d2e6e9）では計測していない。
   - 承認・stamp・triage の記録の時点で、その session の pending の件数を出す。あるいは workflow-cli の stamp や triage が、record を促す行を出す
   - `[delegation]` の行が出る条件を確かめる
 - 対象: delegation CLI、delegation-budget Mod。
-- **未決**: 今回、sonnet の Agent の完了の後に行が 1 回も出なかった原因は分かっていない。Mod の条件を読むところから始める。
+
+### 2026-11-12 に入れた手当てと、残る点
+
+- 入れたもの: pending を一覧する `delegation pending` を足した。完了の行は、メインループが次に Agent か Bash を呼んだ結果にも添えるようにした。
+- 行が出なかった理由として分かったこと:
+  - Mod の吐き出しは task-notification の prompt.submit でだけ動いていた。
+  - subagent の完了は hand-back のメッセージと組で届き、その配達では吐き出されなかった。
+  - 吐き出されない行は state に積まれ、上限の 5 件を超えた分から消えた。
+- 残る点:
+  - 組の配達がどの origin で prompt.submit に届くかは確かめていない。今の手当ては迂回である。
+  - 次の Agent・Bash の呼び出しが無いまま止まると、完了の行は届かない。
+  - 吐き出した後に返却が失敗した行は戻らない。その行と record し忘れの行は、`delegation pending` では区別できない。
+  - 承認・stamp・triage の時点で、その session の pending の件数を出す案は未決のまま残す。
+  - Agent の description は台帳に保存していない。`delegation pending` から内容を引くには、toolUseId でトランスクリプトを探す。保存するには open の入力の契約を変える必要がある。
 
 ## 週枠の遅れを予測する材料
 

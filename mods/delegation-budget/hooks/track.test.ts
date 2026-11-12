@@ -7,6 +7,8 @@ import {
   durationArg,
   isTrackedAgent,
   isBashCandidate,
+  NON_DELEGATION_SUBCOMMANDS,
+  openFailureNotice,
   parseOpenStdoutAll,
   pushBounded,
   truncateUtf8,
@@ -66,10 +68,44 @@ describe("track", () => {
       true,
     );
     expect(isBashCandidate("cd x && delegation offload")).toBe(true);
-    expect(isBashCandidate("delegation route --kind impl")).toBe(true);
-    expect(isBashCandidate("delegation record d-1")).toBe(true);
+    expect(isBashCandidate("delegation route --kind impl")).toBe(false);
+    expect(isBashCandidate("delegation record d-1")).toBe(false);
     expect(isBashCandidate("ls delegation")).toBe(true);
     expect(isBashCandidate("mydelegation offload")).toBe(false);
+  });
+
+  test("isBashCandidate drops only known non-delegation subcommands", () => {
+    for (const name of NON_DELEGATION_SUBCOMMANDS) {
+      expect(isBashCandidate(`delegation ${name} d-1 --x`)).toBe(false);
+      expect(isBashCandidate(`~/.local/bin/delegation ${name}`)).toBe(false);
+    }
+    expect(isBashCandidate("delegation record d-x --kind review")).toBe(false);
+    // Not a delegation, but kept: the CLI makes the final call.
+    expect(isBashCandidate("diff -rq . ~/.local/share/delegation")).toBe(true);
+    expect(isBashCandidate("delegation offload --exposure private-ok x")).toBe(
+      true,
+    );
+    expect(isBashCandidate("env X=1 delegation offload x")).toBe(true);
+    expect(isBashCandidate("cd x && delegation offload x")).toBe(true);
+    expect(isBashCandidate("~/.local/bin/delegation offload x")).toBe(true);
+    expect(isBashCandidate("delegation --exposure x offload")).toBe(true);
+    expect(isBashCandidate("delegation")).toBe(true);
+    expect(isBashCandidate("delegation foo")).toBe(true);
+    // An excluded section does not hide a real one in the same command.
+    expect(
+      isBashCandidate("delegation record d-1 && delegation offload x"),
+    ).toBe(true);
+    expect(isBashCandidate("delegation record d-1; codex exec x")).toBe(true);
+    // The next word is read within a section only.
+    expect(isBashCandidate("delegation; record d-1")).toBe(true);
+  });
+
+  test("openFailureNotice names the toolUseId and the commands; an odd id becomes ?", () => {
+    const line = openFailureNotice("toolu_abc");
+    expect(line).toContain("toolUseId: toolu_abc)");
+    expect(line).toContain("delegation pending");
+    expect(line).toContain("delegation record");
+    expect(openFailureNotice("x\ny z")).toContain("toolUseId: ?)");
   });
 
   test("classifyAgentResult follows the probe", () => {

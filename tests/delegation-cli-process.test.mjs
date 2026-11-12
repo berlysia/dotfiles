@@ -747,4 +747,21 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
       sb.done();
     }
   });
+
+  it("pending: a process run prints the documented line shape and exits 0", async () => {
+    const sb = sandbox();
+    try {
+      const o = await sb.open(agent({ sessionId: "0f9f1c3a-1111" }));
+      assert.equal(o.status, 0, o.stderr);
+      const r = await sb.processRun(["pending", "--session", "0f9f"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^d-[0-9a-f]{12} \S+Z open - tu1 0f9f1c3a\n$/);
+      assert.equal(
+        (await sb.processRun(["pending", "--session", "x"])).status,
+        2,
+      );
+    } finally {
+      sb.done();
+    }
+  });
 });

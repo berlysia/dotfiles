@@ -950,6 +950,90 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     return 0;
   }
 
+  const PENDING_SESSION_RE = /^[0-9a-f][0-9a-f-]{0,35}$/i;
+  const PENDING_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
+  const PENDING_WORD_RE = /^[A-Za-z0-9._:/-]{1,64}$/;
+
+  /**
+   * Lists pendings, one line each, so a `[delegation] d-...` notice can be
+   * traced back to the call that opened it. Read-only: no lapse, no writes.
+   * Pending files hold words taken from a Bash command line, so every field
+   * is checked and a failing one prints `?`; nothing can add a line or a
+   * word to the output.
+   */
+  function cmdPending(rest: readonly string[]): number {
+    let prefix: string | undefined;
+    let seen = false;
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i] ?? "";
+      let value: string | undefined;
+      if (a === "--session") {
+        value = rest[++i];
+      } else if (a.startsWith("--session=")) {
+        value = a.slice("--session=".length);
+      } else {
+        io.stderr.write(`delegation: pending: unexpected argument\n`);
+        return 2;
+      }
+      if (seen) {
+        io.stderr.write("delegation: --session: duplicate\n");
+        return 2;
+      }
+      seen = true;
+      if (value === undefined || !PENDING_SESSION_RE.test(value)) {
+        io.stderr.write(
+          "delegation: --session: expected a hex prefix of a session id\n",
+        );
+        return 2;
+      }
+      prefix = value.toLowerCase();
+    }
+    const store = openStore(io.env);
+    const word = (value: unknown, ok: (v: string) => boolean): string =>
+      typeof value === "string" && ok(value) ? value : "?";
+    const rows = listPending(store)
+      .filter(
+        (p) =>
+          prefix === undefined ||
+          (typeof p.sessionId === "string" &&
+            p.sessionId.toLowerCase().startsWith(prefix)),
+      )
+      .map((p) => {
+        const openedAt = word(p.openedAt, (v) => PENDING_TIME_RE.test(v));
+        const state =
+          typeof p.closedAt === "string"
+            ? "closed"
+            : typeof p.agentId === "string"
+              ? "bound"
+              : "open";
+        const invocation =
+          Array.isArray(p.invocation) &&
+          p.invocation.every(
+            (w) => typeof w === "string" && PENDING_WORD_RE.test(w),
+          )
+            ? p.invocation.length === 0
+              ? "-"
+              : p.invocation.join(",")
+            : "?";
+        const toolUseId = word(p.toolUseId, isToolUseId);
+        const session = word(p.sessionId, isToolUseId).slice(0, 8);
+        return {
+          openedAt,
+          id: p.id,
+          line: `${p.id} ${openedAt} ${state} ${invocation} ${toolUseId} ${session}`,
+        };
+      })
+      .sort((a, b) =>
+        a.openedAt === b.openedAt
+          ? a.id.localeCompare(b.id)
+          : a.openedAt.localeCompare(b.openedAt),
+      );
+    if (rows.length > 0) {
+      io.stdout.write(`${rows.map((r) => r.line).join("\n")}\n`);
+    }
+    return 0;
+  }
+
   const USAGE = `Usage: delegation <command> [args]
 
 Commands:
@@ -966,6 +1050,7 @@ Commands:
   offload --exposure <private-ok|external-ok> --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write] [--harness <claude|codex>] [--session <id>]
          start opencode for an outside destination after the checks
   review [--since <days>]
+  pending [--session <id prefix>]   list pendings: <id> <openedAt> <open|bound|closed> <invocation> <toolUseId> <session8>
 
 kind: research impl mechanical review triage draft
 size: S M L   verdict: adopted patched redone discarded
@@ -1012,6 +1097,8 @@ size: S M L   verdict: adopted patched redone discarded
         return cmdRoute(args, now);
       case "review":
         return cmdReview(args, now);
+      case "pending":
+        return cmdPending(rest);
       case "open":
         return cmdOpen(now);
       case "bind":

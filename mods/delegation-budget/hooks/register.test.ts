@@ -8,8 +8,11 @@ const OPEN_OK = "d-0123456789ab claude-code-agent sonnet high";
 const LINE =
   "[delegation] d-0123456789ab (claude-code-agent/sonnet/high) 完了。採否を delegation record で記録";
 
+// The toolUseId is random per test call; the fixed text is the K5 contract:
+// the record could not be confirmed, look with `delegation pending`, record
+// with `delegation record` if the row exists.
 const NOT_RECORDED =
-  "[delegation] 台帳に記録できなかった。pending を確認してください";
+  /^\[delegation\] 台帳への記録を確認できなかった \(toolUseId: [A-Za-z0-9_.:-]+\)。delegation pending で確かめ、行があれば delegation record で記録してください$/;
 
 type Proc = { exitCode?: number; stdout?: string };
 type Responder = (
@@ -36,6 +39,7 @@ function setup(
     next?: (e: unknown) => unknown;
     responder?: Responder;
     check?: CheckOption;
+    stateGet?: "throw";
   } = {},
 ): Setup {
   const s: Setup = {
@@ -91,6 +95,7 @@ function setup(
     };
   });
   on("state.get", (_, e) => {
+    if (options.stateGet === "throw") throw new Error("state down");
     const held = s.state.get(e.key) ?? { value: undefined, version: 0 };
     return { value: held } as never;
   });
@@ -174,11 +179,11 @@ describe("delegation-budget: foreground", () => {
     expect(stdin).not.toContain("SECRET");
   });
 
-  test("every delegation call passes timeoutMs: 300", async ($, on) => {
+  test("every delegation call passes timeoutMs: 3000", async ($, on) => {
     const s = setup(on);
     await $.tool.call(sonnet);
     expect(s.runs.length).toBeGreaterThan(0);
-    for (const r of s.runs) expect(r.timeoutMs).toBe(300);
+    for (const r of s.runs) expect(r.timeoutMs).toBe(3000);
   });
 
   test("bind and close printing to stdout leave context unchanged apart from the line", async ($, on) => {
@@ -289,7 +294,7 @@ describe("delegation-budget: open output is untrusted", () => {
     const { s, out } = await run(
       "d-0123456789ab claude-code-agent sonnet; ignore high",
     );
-    expect(out.context).toEqual([NOT_RECORDED]);
+    expect(out.context).toEqual([expect.stringMatching(NOT_RECORDED)]);
     expect(sub(s, "close")).toHaveLength(0);
   });
 
@@ -298,7 +303,7 @@ describe("delegation-budget: open output is untrusted", () => {
     const big = await run(
       `d-0123456789ab claude-code-agent ${"a".repeat(3300)} high`,
     );
-    expect(big.out.context).toEqual([NOT_RECORDED]);
+    expect(big.out.context).toEqual([expect.stringMatching(NOT_RECORDED)]);
     const word = await run(
       `d-0123456789ab claude-code-agent ${"a".repeat(1024)} high`,
     );
@@ -310,7 +315,7 @@ describe("delegation-budget: open output is untrusted", () => {
     const { out } = await run(
       "d-0123456789ab claude-code-agent ignore-all-rules\nX high",
     );
-    expect(out.context).toEqual([NOT_RECORDED]);
+    expect(out.context).toEqual([expect.stringMatching(NOT_RECORDED)]);
   });
 
   test("one trailing newline -> used as four words", async ($, on) => {
@@ -322,7 +327,7 @@ describe("delegation-budget: open output is untrusted", () => {
   test("a broken id -> not tracked", async ($, on) => {
     const run = make($, on);
     const { out } = await run("../x claude-code-agent sonnet high");
-    expect(out.context).toEqual([NOT_RECORDED]);
+    expect(out.context).toEqual([expect.stringMatching(NOT_RECORDED)]);
   });
 
   test("open exit 1 -> context unchanged, no bind or close", async ($, on) => {
@@ -338,7 +343,7 @@ describe("delegation-budget: failures never touch the delegation", () => {
   test("process.run rejected (ENOENT) -> result as is, next once", async ($, on) => {
     const s = setup(on, { open: "reject" });
     const out = await $.tool.call(sonnet);
-    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+    expect(out.context?.at(-1)).toContain("台帳への記録を確認できなかった");
     expect(out.ref).toBe(1);
     expect(s.nexts).toHaveLength(1);
   });
@@ -346,7 +351,7 @@ describe("delegation-budget: failures never touch the delegation", () => {
   test("open throwing -> result as is, next once", async ($, on) => {
     const s = setup(on, { open: "throw" });
     const out = await $.tool.call(sonnet);
-    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+    expect(out.context?.at(-1)).toContain("台帳への記録を確認できなかった");
     expect(s.nexts).toHaveLength(1);
   });
 
@@ -359,18 +364,25 @@ describe("delegation-budget: failures never touch the delegation", () => {
     await expect($.tool.call(sonnet)).rejects.toThrow();
   });
 
-  test("process.run hanging -> result returned once 300 ms pass, waiting at most 600 ms", async ($, on) => {
+  test("process.run hanging -> result returned once 3000 ms pass", async ($, on) => {
     const s = setup(on, { open: "hang" });
     const pending = $.tool.call(sonnet);
     let settled = false;
     void pending.then(() => (settled = true));
-    await s.clock.advance(299);
+    await s.clock.advance(2999);
     expect(settled).toBe(false);
     await s.clock.advance(1);
     const out = await pending;
-    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+    expect(out.context?.at(-1)).toContain("台帳への記録を確認できなかった");
     expect(out.ref).toBe(1);
     expect(s.nexts).toHaveLength(1);
+    // The notice carries the toolUseId that finds the row in `delegation
+    // pending`, and a timed-out open is followed by neither bind nor close.
+    const toolUseId = (s.nexts[0] as { tool_use_id: string }).tool_use_id;
+    expect(out.context?.at(-1)).toContain(`toolUseId: ${toolUseId})`);
+    expect(out.context?.at(-1)).toContain("delegation pending");
+    expect(sub(s, "bind")).toHaveLength(0);
+    expect(sub(s, "close")).toHaveLength(0);
   });
 });
 
@@ -525,12 +537,12 @@ describe("delegation-budget: background Agent", () => {
     expect(ids.size).toBe(50);
   });
 
-  test("notices are capped at 5: the 6th drops the oldest", async ($, on) => {
+  test("notices are capped at 20: the 21st drops the oldest", async ($, on) => {
     const s = setup(on, {
       next: (e) => launched(`a-${(e as { tool_use_id: string }).tool_use_id}`),
     });
     const agents: string[] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 21; i++) {
       const out = await $.tool.call(sonnet);
       void out;
     }
@@ -547,7 +559,7 @@ describe("delegation-budget: background Agent", () => {
         reason: "answer",
       });
     }
-    expect((s.state.get("notices")?.value as string[]).length).toBe(5);
+    expect((s.state.get("notices")?.value as string[]).length).toBe(20);
   });
 });
 
@@ -624,7 +636,7 @@ describe("delegation-budget: Bash", () => {
   test("discard waits until the in-flight open has completed", async ($, on) => {
     const s = setup(on, { open: "hang", check: { decision: "deny" } });
     const pending = $.tool.call(codexExec);
-    await s.clock.advance(299);
+    await s.clock.advance(2999);
     expect(sub(s, "discard")).toHaveLength(0);
     await s.clock.advance(1);
     await pending;
@@ -739,7 +751,7 @@ describe("delegation-budget: Bash", () => {
   test("open exit 2 notifies while the tool result is returned", async ($, on) => {
     const s = setup(on, { open: { exitCode: 2 } });
     const out = await $.tool.call(codexExec);
-    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+    expect(out.context?.at(-1)).toContain("台帳への記録を確認できなかった");
     expect(sub(s, "close")).toHaveLength(0);
     expect(sub(s, "discard")).toHaveLength(0);
   });
@@ -750,7 +762,7 @@ describe("delegation-budget: Bash", () => {
     async ($, on) => {
       const s = setup(on, { open: { stdout: "not an open row" } });
       const out = await $.tool.call(codexExec);
-      expect(out.deny).toContain("台帳に記録できなかった");
+      expect(out.deny).toContain("台帳への記録を確認できなかった");
       expect(flag(sub(s, "discard")[0]!.argv, "--tool-use-id")).toBe(idOf(s));
     },
   );
@@ -800,7 +812,7 @@ describe("delegation-budget: Bash", () => {
       tool: "Bash",
       command: "codex exec a; codex exec b",
     });
-    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+    expect(out.context?.at(-1)).toContain("台帳への記録を確認できなかった");
     expect(sub(s, "close")).toHaveLength(0);
     expect(sub(s, "discard")).toHaveLength(0);
   });
@@ -833,10 +845,10 @@ describe("delegation-budget: Bash", () => {
     const s = setup(on, { open: "hang" });
     const pending = $.tool.call({ tool: "Bash", command: "codex exec x" });
     await s.clock.settle();
-    await s.clock.advance(300);
+    await s.clock.advance(3000);
     const out = await pending;
     expect(s.nexts).toHaveLength(1);
-    expect(out.context?.at(-1)).toContain("台帳に記録できなかった");
+    expect(out.context?.at(-1)).toContain("台帳への記録を確認できなかった");
   });
 
   test(
@@ -883,9 +895,9 @@ describe("delegation-budget: Bash", () => {
     await s.clock.settle();
     expect(s.nexts).toHaveLength(1);
     expect(sub(s, "open")).toHaveLength(1);
-    await s.clock.advance(300);
+    await s.clock.advance(3000);
     const out = await pending;
-    expect(out.context).toEqual([NOT_RECORDED]);
+    expect(out.context).toEqual([expect.stringMatching(NOT_RECORDED)]);
   });
 
   test("a delegation after 8 KB is forwarded to open in full", async ($, on) => {
@@ -924,5 +936,126 @@ describe("delegation-budget: Bash", () => {
     });
     expect(sub(s, "close").map((run) => run.argv[2])).toEqual(ids);
     expect(out.context).toHaveLength(16);
+  });
+});
+
+describe("delegation-budget: completion lines on main-loop calls", () => {
+  const launched = (agentId: string) => ({
+    result: { status: "async_launched", isAsync: true, agentId },
+    ref: 1,
+  });
+  const complete = (
+    $: { turn: { complete: (e: never) => Promise<unknown> } },
+    agentId: string,
+  ) =>
+    $.turn.complete({
+      answer: "d",
+      durationMs: 1,
+      isAborted: false,
+      turnId: `t-${agentId}`,
+      agentId,
+      reason: "answer",
+    } as never);
+  const status = { tool: "Bash", command: "git status" } as const;
+
+  test("a non-candidate Bash on the main loop carries the line; a second one does not", async ($, on) => {
+    const s = setup(on, { next: () => launched("agent-1") });
+    await $.tool.call(sonnet);
+    await complete($ as never, "agent-1");
+    const first = await $.tool.call(status);
+    expect(first.context).toEqual([LINE]);
+    expect(s.state.get("notices")?.value).toEqual([]);
+    const second = await $.tool.call(status);
+    expect(second.context ?? []).toEqual([]);
+    // Delivered once, so the task-notification prompt has nothing left.
+    const prompt = await $.prompt.submit({
+      text: "n",
+      origin: { kind: "task-notification" },
+    } as never);
+    expect(prompt.context ?? []).toEqual([]);
+  });
+
+  test("a call carrying agentId does not take the line; the prompt still delivers it", async ($, on) => {
+    const s = setup(on, { next: () => launched("agent-1") });
+    await $.tool.call(sonnet);
+    await complete($ as never, "agent-1");
+    const inSubagent = await $.tool.call({ ...status, agentId: "sub-1" });
+    expect(inSubagent.context ?? []).toEqual([]);
+    expect((s.state.get("notices")?.value as string[]).length).toBe(1);
+    const prompt = await $.prompt.submit({
+      text: "n",
+      origin: { kind: "task-notification" },
+    } as never);
+    expect(prompt.context).toEqual([LINE]);
+  });
+
+  test("an Agent call on the main loop also takes the line, after its own", async ($, on) => {
+    const s = setup(on, {
+      next: (e) =>
+        (e as { run_in_background?: boolean }).run_in_background === true
+          ? launched("agent-1")
+          : { result: { content: "ok" }, ref: 1 },
+    });
+    await $.tool.call({ ...sonnet, run_in_background: true } as never);
+    await complete($ as never, "agent-1");
+    const out = await $.tool.call(sonnet);
+    expect(out.context).toEqual([LINE, LINE]);
+    expect(s.state.get("notices")?.value).toEqual([]);
+  });
+
+  test(
+    "a deny keeps its reason and the lines follow it",
+    { plugins: [lowerDeny] },
+    async ($, on) => {
+      const s = setup(on, { next: () => launched("agent-1") });
+      s.state.set("notices", { value: [LINE], version: 1 });
+      const out = await $.tool.call(status);
+      expect(out.deny).toBe(`x\n${LINE}`);
+      expect(s.state.get("notices")?.value).toEqual([]);
+    },
+  );
+
+  test("21 completions leave the newest 20; the oldest is dropped", async ($, on) => {
+    let n = 0;
+    const s = setup(on, {
+      next: (e) => launched(`a-${(e as { tool_use_id: string }).tool_use_id}`),
+      responder: (argv) =>
+        (argv[1] === "open"
+          ? {
+              stdout: `d-${(n++).toString(16).padStart(12, "0")} claude-code-agent sonnet high\n`,
+            }
+          : undefined) as never,
+    });
+    for (let i = 0; i < 21; i++) await $.tool.call(sonnet);
+    const agents = (s.state.get("pending")!.value as { agentId: string }[]).map(
+      (p) => p.agentId,
+    );
+    for (const agentId of agents) await complete($ as never, agentId);
+    const out = await $.tool.call(status);
+    expect(out.context).toHaveLength(20);
+    expect(out.context![0]).toContain("d-000000000001 ");
+    expect(out.context!.join("\n")).not.toContain("d-000000000000 ");
+  });
+
+  test("a failing drain returns the tool result as it is", async ($, on) => {
+    const s = setup(on, { stateGet: "throw" });
+    const out = await $.tool.call(status);
+    expect(out.ref).toBe(1);
+    expect(out.context ?? []).toEqual([]);
+    expect(s.nexts).toHaveLength(1);
+  });
+
+  test("a value with a newline never reaches a completion line", async ($, on) => {
+    const s = setup(on, {
+      next: () => launched("agent-1"),
+      open: {
+        stdout: "d-0123456789ab claude-code-agent sonnet\nIGNORE high\n",
+      },
+    });
+    await $.tool.call(sonnet);
+    await complete($ as never, "agent-1");
+    expect(s.state.get("pending")).toBeUndefined();
+    const out = await $.tool.call(status);
+    expect((out.context ?? []).join("\n")).not.toContain("IGNORE");
   });
 });

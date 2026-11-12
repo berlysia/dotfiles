@@ -3,11 +3,37 @@
 
 export const CODEX_AGENT = "codex:codex-rescue";
 export const PENDING_LIMIT = 50;
-export const NOTICE_LIMIT = 5;
+// Room for a 6-way parallel review plus spares; the oldest line drops first.
+export const NOTICE_LIMIT = 20;
 
 const OPEN_STDOUT_MAX_BYTES = 3200;
 export const COMMAND_MAX_BYTES = 256 * 1024;
 const BASH_HEADS = new Set(["opencode", "codex", "bun", "delegation"]);
+/**
+ * `delegation <word>` with one of these words is the ledger CLI talking to
+ * itself, never a delegation: only `delegation offload` is one (the rule in
+ * home/dot_local/share/delegation/capture.ts). An exclusion list and not an
+ * `offload`-only inclusion: the CLI makes the final call, so an odd form
+ * (flags first, no next word, `env X=1 delegation offload`) stays a candidate
+ * and a missed offload cannot go unrecorded silently. A test compares this
+ * list with the CLI's help, so a new subcommand fails it until it is placed.
+ */
+export const NON_DELEGATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "open",
+  "bind",
+  "close",
+  "discard",
+  "record",
+  "amend",
+  "lapse",
+  "review",
+  "route",
+  "pending",
+  "help",
+  "-h",
+  "--help",
+]);
+const TOOL_USE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const HARNESSES = new Set([
   "claude-code-agent",
   "codex-cli",
@@ -79,13 +105,24 @@ export function isTrackedAgent(input: {
  */
 export function isBashCandidate(command: unknown): boolean {
   if (typeof command !== "string") return false;
-  const words = command
+  const sections = command
     .replace(/\\\r?\n/g, "")
     .replace(/[\\"']/g, "")
     .replace(/&>|>&/g, " ")
-    .split(/&&|\|\||[;|&\n\s]+/)
-    .filter((word) => word !== "");
-  return words.some((word) => BASH_HEADS.has(word.split("/").pop() ?? ""));
+    .split(/&&|\|\||[;|&\n]+/);
+  return sections.some((section) => {
+    const words = section.split(/\s+/).filter((word) => word !== "");
+    return words.some((word, i) => {
+      const head = word.split("/").pop() ?? "";
+      if (!BASH_HEADS.has(head)) return false;
+      const next = words[i + 1];
+      return !(
+        head === "delegation" &&
+        next !== undefined &&
+        NON_DELEGATION_SUBCOMMANDS.has(next)
+      );
+    });
+  });
 }
 
 type OpenSource = {
@@ -170,6 +207,16 @@ export function parseOpenStdoutAll(stdout: string): Tracked[] | null {
 export function parseOpenStdout(stdout: string): Tracked | null {
   const rows = parseOpenStdoutAll(stdout);
   return rows?.length === 1 ? (rows[0] ?? null) : null;
+}
+
+/**
+ * The notice when the open could not be confirmed. The row may or may not
+ * exist (a timed-out child can still write it), so it says to look, with the
+ * toolUseId that finds it in `delegation pending`.
+ */
+export function openFailureNotice(toolUseId: string): string {
+  const id = TOOL_USE_ID_RE.test(toolUseId) ? toolUseId : "?";
+  return `[delegation] 台帳への記録を確認できなかった (toolUseId: ${id})。delegation pending で確かめ、行があれば delegation record で記録してください`;
 }
 
 export function reminderLine(t: Tracked): string {
