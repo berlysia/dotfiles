@@ -5,12 +5,12 @@ per-project ドメイン語彙を AI が事前読込できる単一エントリ�
 ## 目的
 
 - 各プロジェクトの新規概念・用語・cardinality・ステータス遷移を AI が session 開始時に取得し、毎回 grep / 質問で再構築する負荷を減らす
-- プロジェクトのファイル構造に侵入せず、`.tmp/` gitignore 配下で完結させる
+- 他人のプロジェクトでは、ファイル構造に侵入せず `.tmp/` gitignore 配下で完結できるようにする
 - aihero.dev grill-with-docs 思想 (Socratic 質問で語彙を確定する) を将来のスキルとして接続する基盤を提供する
 
 ## 配置
 
-- ルート: `${projectRoot}/.tmp/docs/CONTEXT.md` (固定)
+- 個人用の置き場: `${projectRoot}/.tmp/docs/CONTEXT.md`。commit して置くなら root か `docs/` (「読む順」)
 - 既存 `.tmp/` gitignore と `~/.claude/rules/developer-experience.md` の WIP docs 規約に乗る (新規 gitignore ルールを各プロジェクトに要求しない)
 - GC 対象外: `~/.claude/rules/workflow.md` Session Artifact Retention 節「`.tmp/docs/` は永続扱い」を参照。chezmoi の GC スクリプトは `.tmp/sessions/` の path-prefix のみを対象とする SAFE pattern
 
@@ -50,28 +50,21 @@ CONTEXT.md は以下の 3 区分で構成する。template (`~/.claude/templates
 - 既存概念への小規模追加 (語彙は安定)
 - mechanical-lane criteria 全 4 条件 AND 成立タスク (`workflow.md` mechanical-lane 参照)
 
-## Canonical location (solo projects)
+## 読む順
 
-solo project (team-shared / OSS / client work でない、自分のリポジトリ) では personal / team-shared の区別が collapse するため、canonical CONTEXT.md を root or `docs/` に置く運用パターンが有効。デフォルトの Read 経路 (`.tmp/docs/CONTEXT.md`) を保ちつつ canonical を symlink ターゲットにすることで:
+AI は session 開始時に、次の順で探し、最初に見つかった 1 つを読む。
 
-- LLM コストゼロ (1 ファイル Read で symlink 解決、二重 Read 不要)
-- commit による drift 追跡 (canonical は git 履歴で「常に最新」が保証される)
-- 別環境 clone 時の復旧性 (symlink 消失しても canonical が残り、再 symlink で復旧可能)
+1. `.tmp/docs/CONTEXT.md`
+2. `./CONTEXT.md`
+3. `./docs/CONTEXT.md`
 
-### Discovery + Suggestion (session 開始時)
+どれも無ければ degraded mode である。
 
-AI は session 開始時に以下の検出ロジックを実行する:
+`.tmp/docs/CONTEXT.md` は commit しない個人用の置き場である。自分のリポジトリでは、root か `docs/` に commit して置いてよい。commit した版は git の履歴で変更を追え、clone や worktree を作り直しても残る。
 
-1. `.tmp/docs/CONTEXT.md` 存在 → Read (通常経路)
-2. `.tmp/docs/CONTEXT.md` 不在 + `./CONTEXT.md` 存在 → symlink 提案 (`ln -s ../../CONTEXT.md .tmp/docs/CONTEXT.md`)
-3. `.tmp/docs/CONTEXT.md` 不在 + `./docs/CONTEXT.md` 存在 → symlink 提案 (`ln -s ../../docs/CONTEXT.md .tmp/docs/CONTEXT.md`)
-4. いずれも不在 → degraded mode (本機構の機能オフ、Document Workflow と他機能は通常動作)
+commit した版へ向けた symlink を `.tmp/docs/` に作る必要はない。AI も作成を提案しない。`.tmp/` は gitignore の対象なので、symlink は clone や worktree を作るたびに無くなるからである。
 
-AI による symlink 自動作成はしない (人間判断を保留する)。canonical を直接 Read 対象にしないことで、他プロジェクト (team / OSS / client) で適用された際の非侵入性を維持する。
-
-### dog-food 事例
-
-dotfiles リポジトリ自体がこのパターンの最初の利用者 (eat-your-own-dog-food)。root `CONTEXT.md` を canonical にし、`.tmp/docs/CONTEXT.md` を `../../CONTEXT.md` への symlink にしている。
+dotfiles リポジトリは、root の `CONTEXT.md` を commit して使っている。
 
 ## template
 

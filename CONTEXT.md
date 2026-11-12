@@ -1,12 +1,12 @@
 <!--
-このプロジェクト (dotfiles, solo) では canonical CONTEXT.md として root の `CONTEXT.md` に commit 対象として配置し、
-`.tmp/docs/CONTEXT.md` から symlink で参照する。AI の Read 経路は spec 通り `.tmp/docs/CONTEXT.md`。
+このプロジェクト (dotfiles, solo) では root の `CONTEXT.md` を commit して使う。
+AI は `.tmp/docs/CONTEXT.md` が無ければこのファイルを読む (読む順は仕様の「読む順」)。
 
-他プロジェクト (team / OSS / client) で本機構を適用する場合は `.tmp/docs/CONTEXT.md` (gitignored) のみが正しい運用で、
-canonical 化はしてはならない。デフォルトは personal-only、本リポジトリのみ dog-food として canonical 化している例外。
+他人のプロジェクト (team / OSS / client) では、`.tmp/docs/CONTEXT.md` (gitignored) に置き、
+commit しない。commit して置くのは自分のリポジトリだけである。
 
 機密 path (`.env*`, `secrets/`, `~/.ssh/` 等) は本ファイル内の `@path` 参照に含めないこと。
-AI が follow した際に機密が context に取り込まれるリスク (R6) を回避するため (canonical / personal 共通)。
+AI が follow した際に機密が context に取り込まれるリスク (R6) を回避するため (commit する版と個人用の版に共通)。
 
 仕様: `~/.claude/rules/context-md.md`
 ADR: `docs/decisions/0010-context-md-mechanism.md`
