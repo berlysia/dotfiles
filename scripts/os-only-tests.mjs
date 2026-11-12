@@ -28,4 +28,11 @@ export const OS_ONLY = {
   "tests/gh-auth-ghtkn-unlock.test.mjs": GH_AUTH_PROCESS_SUITE,
   "tests/gh-auth-unlock-org.test.ts": GH_AUTH_PROCESS_SUITE,
   "tests/gh-auth-unlock-org-process.test.ts": GH_AUTH_PROCESS_SUITE,
+  // The CLI is deployed to WSL only (home/.chezmoiignore) and calls Linux
+  // tools before powershell.exe: free, GNU ps --sort, and timeout, which macOS
+  // does not have under /usr/bin:/bin. On macOS the stub never runs.
+  "tests/wsl-lag-snapshot.test.mjs": {
+    os: ["linux"],
+    reason: "wsl-lag-snapshot calls Linux-only free, ps --sort and timeout",
+  },
 };
