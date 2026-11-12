@@ -1,3 +1,4 @@
+import { parseEntryReference } from "../../agent-collection/entry-reference.ts";
 import { isValidRepoKey } from "../../repo-key.ts";
 import { SCENE_STATE_READERS, type SceneReader } from "./scene-state.ts";
 import { formatTriggers, parseTriggers } from "./triggers.ts";
@@ -19,6 +20,7 @@ export type InjectionLine = {
   kind: RecordKind;
   trigger: string;
   reader?: SceneReader;
+  ref?: string;
 };
 export type FeedbackLine = {
   v: 1;
@@ -29,6 +31,7 @@ export type FeedbackLine = {
   verdict: Verdict;
   kind: RecordKind;
   trigger: string;
+  ref?: string;
 };
 
 export const WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
@@ -55,6 +58,7 @@ export const formatInjectionLine = (record: InjectionLine): string =>
     kind: record.kind,
     trigger: record.trigger,
     ...(record.reader === undefined ? {} : { reader: record.reader }),
+    ...(record.ref === undefined ? {} : { ref: record.ref }),
   })}\n`;
 
 export const formatFeedbackLine = (record: FeedbackLine): string =>
@@ -65,6 +69,7 @@ export const formatFeedbackLine = (record: FeedbackLine): string =>
     repoKey: record.repoKey,
     id: record.id,
     verdict: record.verdict,
+    ...(record.ref === undefined ? {} : { ref: record.ref }),
     kind: record.kind,
     trigger: record.trigger,
   })}\n`;
@@ -82,6 +87,12 @@ export function isRecordedTrigger(value: unknown): value is string {
 
 export const isRecordedId = (value: unknown): value is string =>
   typeof value === "string" && value.length === 14 && ID_PATTERN.test(value);
+
+export const isRecordedReference = (value: unknown, id: string): boolean => {
+  if (typeof value !== "string") return false;
+  const parsed = parseEntryReference(value);
+  return parsed !== null && parsed.id === id;
+};
 
 export const isRecordKind = (value: unknown): value is RecordKind =>
   typeof value === "string" && (KINDS as readonly string[]).includes(value);
@@ -103,6 +114,8 @@ function checkInjection(raw: Record<string, unknown>): InjectionLine | null {
   if (!isRecordedId(id)) return null;
   if (!isRecordKind(kind)) return null;
   if (!isRecordedTrigger(trigger)) return null;
+  const ref = raw["ref"];
+  if (ref !== undefined && !isRecordedReference(ref, id)) return null;
   // 知らない値の reader は行ごと捨てず、reader 無しとして読む（配備前の行と同じ扱い）
   const reader = raw["reader"];
   const known = (SCENE_STATE_READERS as readonly unknown[]).includes(reader);
@@ -114,6 +127,7 @@ function checkInjection(raw: Record<string, unknown>): InjectionLine | null {
     kind,
     trigger,
     ...(known ? { reader: reader as SceneReader } : {}),
+    ...(typeof ref === "string" ? { ref } : {}),
   };
 }
 
@@ -141,6 +155,7 @@ function checkFeedback(raw: Record<string, unknown>): FeedbackLine | null {
     trigger: base.trigger,
     reader: reader as FeedbackReader,
     verdict: verdict as Verdict,
+    ...(base.ref === undefined ? {} : { ref: base.ref }),
   };
 }
 
@@ -218,6 +233,7 @@ export function findAcceptingInjection(
     kind: RecordKind;
     now: Date;
     reader?: FeedbackReader;
+    ref?: string;
   },
 ): InjectionLine | null {
   const reader = query.reader ?? "unknown";
@@ -227,6 +243,7 @@ export function findAcceptingInjection(
       line.repoKey !== query.repoKey ||
       line.id !== query.id ||
       line.kind !== query.kind ||
+      line.ref !== query.ref ||
       !inWindow(line.at, query.now)
     )
       continue;
@@ -280,6 +297,8 @@ export function summarizeMetrics(input: {
   for (const line of input.injections) {
     if (!inWindow(line.at, now)) continue;
     injections[line.kind] += 1;
+    // 共有への評価をローカル worker の修正候補に変換しない。
+    if (line.ref !== undefined) continue;
     const key = groupKey(line);
     let group = groups.get(key);
     if (group === undefined) {
@@ -305,7 +324,7 @@ export function summarizeMetrics(input: {
     Array<{ line: FeedbackLine; index: number }>
   >();
   input.feedback.forEach((line, index) => {
-    if (!inWindow(line.at, now)) return;
+    if (!inWindow(line.at, now) || line.ref !== undefined) return;
     const key = groupKey(line);
     if (!groups.has(key)) return;
     const list = byGroup.get(key) ?? [];

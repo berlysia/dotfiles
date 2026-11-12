@@ -31,7 +31,12 @@ function item(key: string): FeedbackItemV1 {
     target: "target",
     kind: "bug",
     body: "body",
-    source: { agent: "human", repoKey: null, host: "host", vm: false },
+    source: {
+      agent: "human",
+      repoKey: "github.com/berlysia/dotfiles",
+      host: "host",
+      vm: false,
+    },
   };
 }
 const issue = (

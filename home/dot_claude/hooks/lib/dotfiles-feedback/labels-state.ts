@@ -9,7 +9,12 @@ import {
   SCHEMA_VERSION,
 } from "./constants.ts";
 import { atomicWrite } from "./retry.ts";
-import { openSpool, type SpoolDeps } from "./spool.ts";
+import {
+  openSpool,
+  destinationArea,
+  legacyArea,
+  type SpoolDeps,
+} from "./spool.ts";
 
 // label を用意できたことの記録。性能のためだけにあり、正しさはこれに頼らない
 // （label が無ければ件の作成か付与が失敗し、記録が消えて次の回で用意し直す）。
@@ -26,7 +31,13 @@ const warn = (what: string) =>
 // 触れる前に openSpool で検査し、不安全なら例外を捕まえて何もしない。
 async function guard(deps: LabelsStateDeps, what: string): Promise<boolean> {
   try {
-    await openSpool(deps.root, deps);
+    await openSpool(
+      deps.root,
+      deps,
+      deps.destination === undefined
+        ? legacyArea
+        : destinationArea(deps.destination),
+    );
     return true;
   } catch {
     warn(`${what} skipped (spool directory check failed)`);

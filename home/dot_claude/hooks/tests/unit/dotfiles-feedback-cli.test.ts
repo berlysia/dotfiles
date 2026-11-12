@@ -50,7 +50,12 @@ async function fixture(
     vmOutboxDir: join(dir, "vm-outbox"),
     readStdin: async () => "body text",
     envNames: [],
-    resolveRepoKey: async () => null,
+    resolveRepoKey: async () => "github.com/berlysia/dotfiles",
+    // send は cwd の origin から宛先を決める。既定は個人用の repo を返す。
+    runGit: () => ({
+      ok: true,
+      stdout: "git@github.com:berlysia/dotfiles.git",
+    }),
     cliPath: "/abs/cli.ts",
     cwd: "/",
     stdinIsTty: false,
@@ -591,21 +596,32 @@ it("flush --retry keeps a VM item with unknown source held without publishing", 
   deepStrictEqual(await fs.readdir(join(f.root, "pending")), []);
   ok(f.out.join("").includes("送らずに保留した"));
 });
-it("flush --retry on a vm-<hex> item at the top of failed/ uses the plain retry", async (t) => {
+it("flush --retry keeps a source-unknown VM item byte-for-byte in held", async (t) => {
   const f = await fixture(t);
   await runCli(["status"], f.deps);
   const key = `vm-${"ab".repeat(12)}`;
+  // VM の項目は由来（source.repoKey）を復元できない。ホストは個人宛と決めつけない。
+  const raw = JSON.stringify({ ...JSON.parse(vmBytes(1).toString()), id: key });
   await fs.writeFile(
     join(f.root, "failed", `${key}.json`),
-    JSON.stringify({
-      reason: "x",
-      item: JSON.stringify({ ...JSON.parse(vmBytes(1).toString()), id: key }),
-    }),
+    JSON.stringify({ reason: "x", item: raw }),
   );
   const code = await runCli(["flush", "--retry", key], f.deps);
   strictEqual(code, 0, f.err.join(""));
   strictEqual(existsSync(join(f.root, "failed", `${key}.json`)), false);
-  strictEqual(f.fake.issues.length, 1);
+  strictEqual(f.fake.issues.length, 0);
+  const held = JSON.parse(
+    await fs.readFile(join(f.root, "held", `${key}.json`), "utf8"),
+  ) as { reason?: string; item?: string };
+  strictEqual(held.reason, "source-unknown");
+  // 元の本文はそのまま残る（封筒も名乗りも書き換えない）。
+  strictEqual(held.item, raw);
+  strictEqual(
+    f.fake.calls.some(
+      (call) => call.argv[0] === "issue" && call.argv[1] === "create",
+    ),
+    false,
+  );
 });
 it("flush --retry of a refused VM item exits non-zero without flushing or printing the completion line", async (t) => {
   const f = await fixture(t);

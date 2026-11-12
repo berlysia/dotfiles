@@ -1,10 +1,21 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 
-export function flushArgv(cliPath: string): string[] {
-  return [process.execPath, cliPath, "flush"];
+// 宛先を決めているときは子にも同じ宛先を渡す。子が親と別の個人 root へ戻らない。
+export function flushArgv(cliPath: string, destination?: string): string[] {
+  return [
+    process.execPath,
+    cliPath,
+    "flush",
+    ...(destination === undefined ? [] : ["--destination", destination]),
+  ];
 }
-export function refreshArgv(cliPath: string): string[] {
-  return [process.execPath, cliPath, "refresh"];
+export function refreshArgv(cliPath: string, destination?: string): string[] {
+  return [
+    process.execPath,
+    cliPath,
+    "refresh",
+    ...(destination === undefined ? [] : ["--destination", destination]),
+  ];
 }
 type SpawnImpl = (
   file: string,

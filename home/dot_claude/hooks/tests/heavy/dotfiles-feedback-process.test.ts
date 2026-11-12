@@ -398,7 +398,7 @@ describe("dotfiles-feedback ingest-vm as a process", () => {
     }
   });
 
-  // 取り込みが起動する flush は、失敗する gh に当たって pending/ に件を残す（件の有無を確かめられるように）。
+  // 出所を復元できない VM 入力は本文を held に保持し、flush へ渡さない。
   function setup() {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "feedback-ingest-")));
     dirs.push(base);
@@ -464,17 +464,31 @@ describe("dotfiles-feedback ingest-vm as a process", () => {
     "../../../tests/agent-vm/fixtures/dotfiles-feedback-ingest-ok.txt",
   );
 
-  it("ingests a valid item and prints the line that agent-vm's stub also prints", () => {
+  it("holds source-unknown VM input while preserving the agent-vm stdout fields", () => {
     const s = setup();
     writeFileSync(join(s.outbox, itemName(1)), validItem(1));
     const r = ingest(s);
     strictEqual(r.status, 0, r.stderr);
-    strictEqual(r.stdout, readFileSync(FIXTURE, "utf8"));
-    strictEqual(readdirSync(join(s.root, "pending")).length, 1);
+    strictEqual(
+      r.stdout,
+      "dotfiles-feedback ingest-vm: ingested=0 failed=1 discarded=0 kept=0\n",
+    );
+    strictEqual(
+      r.stdout.replace(/\d+/g, "N"),
+      readFileSync(FIXTURE, "utf8").replace(/\d+/g, "N"),
+    );
+    strictEqual(readdirSync(join(s.root, "pending")).length, 0);
+    const names = readdirSync(join(s.root, "held"));
+    strictEqual(names.length, 1);
+    const held = JSON.parse(
+      readFileSync(join(s.root, "held", names[0]!), "utf8"),
+    );
+    strictEqual(held.reason, "source-unknown");
+    strictEqual(held.item, validItem(1));
     ok(!existsSync(join(s.state, "outbox", s.machine, "dotfiles-feedback")));
   });
 
-  it("with the real limits, 60 readable items give ingested=50 kept=10", () => {
+  it("with the real limits, 60 source-unknown items give failed=50 kept=10", () => {
     const s = setup();
     for (let i = 0; i < 60; i++)
       writeFileSync(join(s.outbox, itemName(i)), validItem(i));
@@ -482,9 +496,10 @@ describe("dotfiles-feedback ingest-vm as a process", () => {
     strictEqual(r.status, 0, r.stderr);
     strictEqual(
       r.stdout,
-      "dotfiles-feedback ingest-vm: ingested=50 failed=0 discarded=0 kept=10\n",
+      "dotfiles-feedback ingest-vm: ingested=0 failed=50 discarded=0 kept=10\n",
     );
-    strictEqual(readdirSync(join(s.root, "pending")).length, 50);
+    strictEqual(readdirSync(join(s.root, "pending")).length, 0);
+    strictEqual(readdirSync(join(s.root, "held")).length, 50);
   });
 
   it("an outbox whose parent denies the rename prints rename-denied and exits 1", (t) => {
@@ -526,9 +541,10 @@ describe("dotfiles-feedback ingest-vm as a process", () => {
     strictEqual(r.status, 0, r.stderr);
     strictEqual(
       r.stdout,
-      "dotfiles-feedback ingest-vm: ingested=1 failed=0 discarded=1 kept=0\n",
+      "dotfiles-feedback ingest-vm: ingested=0 failed=1 discarded=1 kept=0\n",
     );
-    strictEqual(readdirSync(join(s.root, "pending")).length, 1);
+    strictEqual(readdirSync(join(s.root, "pending")).length, 0);
+    strictEqual(readdirSync(join(s.root, "held")).length, 1);
     deepStrictEqual(readdirSync(join(s.state, "intake", s.machine)), []);
     ok(!existsSync(join(s.state, "outbox", s.machine, "dotfiles-feedback")));
   });

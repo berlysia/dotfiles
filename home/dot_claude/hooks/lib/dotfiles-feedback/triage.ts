@@ -26,7 +26,13 @@ import {
   readLabelsState,
   writeLabelsState,
 } from "./labels-state.ts";
-import { resolveTarget, withEnsuredDestination } from "./target.ts";
+import {
+  ghDepsFor,
+  ghTarget,
+  resolveTarget,
+  withEnsuredDestination,
+  type FeedbackScope,
+} from "./target.ts";
 
 export type TriageDeps = Pick<
   FeedbackDeps,
@@ -44,7 +50,11 @@ export type TriageDeps = Pick<
   | "envNames"
   | "resolveRepoKey"
 > &
-  InteractiveDeps & { log(text: string): void };
+  InteractiveDeps & {
+    log(text: string): void;
+    /** 明示された宛先。無ければ従来の個人用 repo だけを扱う。 */
+    scope?: FeedbackScope;
+  };
 // triage の中だけで使う。private / public への書き込みの直前に呼び、label の用意を 1 回だけ行う。
 type TriageCtx = TriageDeps & {
   ensureLabelsOnce(): Promise<GhResult<void>>;
@@ -160,6 +170,20 @@ async function checkPlanPath(
   return null;
 }
 
+// label を用意できたことの記録は宛先ごとに分ける（別 repo の記録を使い回さない）。
+function labelsDeps(deps: TriageDeps) {
+  const scope = deps.scope;
+  return {
+    ...deps,
+    ...(scope === undefined
+      ? {}
+      : { root: scope.root, repo: scope.destination.apiRepo }),
+    ...(scope?.area.kind === "destination"
+      ? { destination: scope.area.destination }
+      : {}),
+  };
+}
+
 const LOCAL_ADVICE = {
   pending: "先に flush する",
   sending: "先に flush する",
@@ -197,15 +221,16 @@ async function prepare(
     case "issue":
       break;
   }
-  const kind = classifyIssue(target.issue);
+  const actor = ghTarget(deps, deps.scope).actor;
+  const kind = classifyIssue(target.issue, actor);
   if (kind.kind === "not-target") return rejected("対象の issue ではない");
   if (kind.kind === "unreadable")
     return rejected("読めない版か、マーカーの無い issue は振り分けない");
-  const gh = openGh(deps);
+  const gh = openGh(ghDepsFor(deps, deps.scope));
   const comments = await gh.listComments(target.issue.number);
   if (!comments.ok) return ghFailed(comments);
   if (target.issue.state === "closed") {
-    const marker = findTriageMarker(comments.value);
+    const marker = findTriageMarker(comments.value, actor);
     return rejected(marker ? `振り分け済み（to=${marker.to}）` : "close 済み");
   }
   return { issue: target.issue, id: kind.id, comments: comments.value };
@@ -229,7 +254,9 @@ async function findPublicByOrigin(
     ? Date.parse(commentedAt)
     : deps.now().getTime() - 30 * DAY_MS;
   const since = new Date(base - DAY_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const listed = await openGh(deps).listPublicIssues(since);
+  const listed = await openGh(ghDepsFor(deps, deps.scope)).listPublicIssues(
+    since,
+  );
   if (!listed.ok) return listed;
   const found = listed.value
     .filter((entry) => parseOriginId(entry.body) === id)
@@ -249,7 +276,10 @@ async function differentDestination(
   const base = `この issue の行き先は to=${existing.to} に固定されている。別の行き先には振り分けない`;
   if (existing.to !== "issue") return rejected(base);
   let advice: string;
-  if (findPublicUrl(prepared.comments) !== null) advice = CONTINUE_ADVICE;
+  if (
+    findPublicUrl(prepared.comments, ghTarget(deps, deps.scope).actor) !== null
+  )
+    advice = CONTINUE_ADVICE;
   else {
     const found = await findPublicByOrigin(
       prepared.id,
@@ -275,7 +305,7 @@ async function pin(
 ): Promise<TriageOutcome | null> {
   const ready = await deps.ensureLabelsOnce();
   if (!ready.ok) return ghFailed(ready);
-  const gh = openGh(deps);
+  const gh = openGh(ghDepsFor(deps, deps.scope));
   const { number } = prepared.issue;
   const added = await gh.addComment(
     number,
@@ -284,7 +314,10 @@ async function pin(
   if (!added.ok) return ghFailed(added);
   const reread = await gh.listComments(number);
   if (!reread.ok) return ghFailed(reread);
-  const pinned = findTriageMarker(reread.value);
+  const pinned = findTriageMarker(
+    reread.value,
+    ghTarget(deps, deps.scope).actor,
+  );
   return !pinned || pinned.to !== to
     ? rejected(
         "読み直しで行き先を確かめられなかった。label と close はしていない",
@@ -300,11 +333,11 @@ async function labelAndClose(
 ): Promise<TriageOutcome> {
   const ready = await deps.ensureLabelsOnce();
   if (!ready.ok) return ghFailed(ready);
-  const gh = openGh(deps);
+  const gh = openGh(ghDepsFor(deps, deps.scope));
   const labeled = await gh.addLabel(number, `triaged:${to}`);
   if (!labeled.ok) {
     // label が人に外されていても見分けられないので、種類を問わず記録を消す。
-    await clearLabelsState(deps);
+    await clearLabelsState(labelsDeps(deps));
     return ghFailed(labeled);
   }
   const closed = await gh.closeIssue(number);
@@ -326,7 +359,10 @@ async function pinAndClose(
   detail: string,
   deps: TriageCtx,
 ): Promise<TriageOutcome> {
-  const existing = findTriageMarker(prepared.comments);
+  const existing = findTriageMarker(
+    prepared.comments,
+    ghTarget(deps, deps.scope).actor,
+  );
   if (existing && existing.to !== to)
     return differentDestination(prepared, existing, deps);
   if (!existing) {
@@ -519,15 +555,22 @@ async function triageToIssue(
 ): Promise<TriageOutcome> {
   const prepared = await prepare(arg, deps);
   if (isOutcome(prepared)) return prepared;
-  const kind = classifyIssue(prepared.issue);
+  const actor = ghTarget(deps, deps.scope).actor;
+  const kind = classifyIssue(prepared.issue, actor);
   if (kind.kind !== "target") return rejected("対象の issue ではない");
-  const gh = openGh(deps);
+  // 公開先は宛先ごとの明示設定がある場合だけ。J1 の設定 schema には公開先が
+  // 無いので、明示宛先からは公開へ昇格しない（従来の個人用だけが公開できる）。
+  if (deps.scope !== undefined && deps.scope.destination.publicRepo === null)
+    return rejected(
+      "この宛先には公開先が設定されていない。公開先は宛先ごとの明示設定が要る",
+    );
+  const gh = openGh(ghDepsFor(deps, deps.scope));
   const { number } = prepared.issue;
-  const existing = findTriageMarker(prepared.comments);
+  const existing = findTriageMarker(prepared.comments, actor);
   if (existing && existing.to !== "issue")
     return differentDestination(prepared, existing, deps);
 
-  let url = findPublicUrl(prepared.comments);
+  let url = findPublicUrl(prepared.comments, actor);
   const hadUrlComment = url !== null;
   if (existing && url === null) {
     const found = await findPublicByOrigin(
@@ -579,10 +622,12 @@ export async function triage(
     ...shared,
     ensureLabelsOnce: () =>
       (labels ??= (async (): Promise<GhResult<void>> => {
-        if (await readLabelsState(shared))
-          return { ok: true, value: undefined };
-        const prepared = await openGh(shared).ensureLabels();
-        if (prepared.ok) await writeLabelsState(shared);
+        const state = labelsDeps(shared);
+        if (await readLabelsState(state)) return { ok: true, value: undefined };
+        const prepared = await openGh(
+          ghDepsFor(shared, shared.scope),
+        ).ensureLabels();
+        if (prepared.ok) await writeLabelsState(state);
         return prepared;
       })()),
   };

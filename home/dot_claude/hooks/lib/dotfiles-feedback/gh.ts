@@ -10,6 +10,11 @@ import {
   type renderIssue,
 } from "./issue-body.ts";
 import {
+  LEGACY_PERSONAL_FEEDBACK_PROFILE,
+  PERSONAL_DESTINATION_ID,
+  PERSONAL_FEEDBACK_REPO,
+} from "../agent-collection/types.ts";
+import {
   DAY_MS,
   FEEDBACK_LABEL,
   FEEDBACK_LABELS,
@@ -24,7 +29,59 @@ import {
 export type GhResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: FeedbackError; permanent: boolean; message: string };
-export type GhDeps = Pick<FeedbackDeps, "home" | "repo" | "runGh">;
+// 実際の gh 呼び出しに渡す環境。明示宛先では選択した token-env を固定し、
+// 資格情報が無ければ「呼ばずに」停止する（legacy 経路へ fallback しない）。
+export type GhEnvironmentCheck =
+  | { ok: true; env: Record<string, string> }
+  | { ok: false; error: FeedbackError; message: string };
+
+export type GhDeps = Pick<FeedbackDeps, "home" | "repo" | "runGh"> & {
+  /** 宛先。省略時は従来の個人用 repo（deps.repo）を使う。 */
+  destination?: FeedbackDestination;
+  /** 明示宛先の書き込み前確認。J1 の verifyDestination を包んだものを渡す。 */
+  verify?: () => Promise<GhResult<void>>;
+  /** 明示宛先の環境。全ての API 呼び出しに同じ値を使う。 */
+  environment?: () => GhEnvironmentCheck;
+};
+
+// 保存先の同一性。id・repo・policyHash は設定から決まり、actor は認証済みの
+// 書き込み主体で repo の owner とは別（org では一致しない）。publicRepo は
+// 公開先を明示できる宛先だけが持つ（J1 の設定 schema には公開先が無い）。
+export type FeedbackDestination = {
+  id: string;
+  host: string;
+  owner: string;
+  /** `gh api repos/<apiRepo>` と `--repo` に渡す owner/repo。 */
+  apiRepo: string;
+  /** 封筒と設定の正規形 host/owner/repo。 */
+  canonicalRepo: string;
+  authProfile: string;
+  policyHash: string;
+  /** creator フィルタに使う認証済み actor。repo の owner ではない。 */
+  actor: string;
+  /** 組み込み personal feedback だけ true（legacy 認証と公開先を持つ）。 */
+  legacy: boolean;
+  /** 明示設定の公開先。明示宛先は常に null（公開へ昇格しない）。 */
+  publicRepo: string | null;
+};
+
+/** repo を指定しない呼び出しの従来動作。組み込み personal feedback と同じ。 */
+export function legacyFeedbackDestination(
+  apiRepo: string = FEEDBACK_REPO,
+): FeedbackDestination {
+  return {
+    id: PERSONAL_DESTINATION_ID,
+    host: "github.com",
+    owner: FEEDBACK_OWNER,
+    apiRepo,
+    canonicalRepo: PERSONAL_FEEDBACK_REPO,
+    authProfile: LEGACY_PERSONAL_FEEDBACK_PROFILE,
+    policyHash: "",
+    actor: FEEDBACK_OWNER,
+    legacy: true,
+    publicRepo: PUBLIC_REPO,
+  };
+}
 export type FeedbackIssue = IssueSummary & { marker: MarkerResult };
 export type PublicIssue = {
   number: number;
@@ -149,6 +206,15 @@ export function openGh(
   deps: GhDeps,
   timeoutMs: () => number = () => GH_TIMEOUT_MS,
 ) {
+  const destination = deps.destination ?? legacyFeedbackDestination(deps.repo);
+  const apiRepo = destination.apiRepo;
+  const destinationOwner = destination.owner;
+  const publicTargetMissing = (): GhResult<never> => ({
+    ok: false,
+    error: "other",
+    permanent: true,
+    message: "public target is not configured for this destination",
+  });
   async function call(
     argv: string[],
     stdin?: string,
@@ -162,10 +228,29 @@ export function openGh(
         permanent: false,
         message: "deadline exceeded",
       };
+    // 明示宛先は選択した資格情報だけを渡す。provider が無ければ gh を起動しない
+    // （verify があっても、legacy の環境で読み書きさせない）。
+    if (!destination.legacy && deps.environment === undefined)
+      return {
+        ok: false,
+        error: "auth",
+        permanent: false,
+        message: "explicit destination requires environment",
+      };
+    const environment = deps.environment
+      ? deps.environment()
+      : { ok: true as const, env: ghEnvironment(deps.home) };
+    if (!environment.ok)
+      return {
+        ok: false,
+        error: environment.error,
+        permanent: false,
+        message: environment.message,
+      };
     const result = await deps.runGh(argv, {
       ...(stdin === undefined ? {} : { stdin }),
       timeoutMs: timeout,
-      env: ghEnvironment(deps.home),
+      env: environment.env,
     });
     return result.code === 0 && !result.spawnError && !result.timedOut
       ? { ok: true, value: result.stdout }
@@ -232,7 +317,7 @@ export function openGh(
       "api",
       "--method",
       "GET",
-      `repos/${FEEDBACK_REPO}/issues/${number}`,
+      `repos/${apiRepo}/issues/${number}`,
       "--jq",
       ISSUE_JQ,
     ]);
@@ -255,7 +340,7 @@ export function openGh(
       "--method",
       "GET",
       "--paginate",
-      `repos/${FEEDBACK_REPO}/issues/${number}/comments`,
+      `repos/${apiRepo}/issues/${number}/comments`,
       "-f",
       `per_page=${GH_PAGE_SIZE}`,
       "--jq",
@@ -297,16 +382,19 @@ export function openGh(
     since: string,
   ): Promise<GhResult<PublicIssue[]>> {
     if (!SINCE_PATTERN.test(since)) return invalidArgument();
+    // 公開先は宛先ごとの明示設定がある場合だけ。明示宛先は公開しない。
+    const publicRepo = destination.publicRepo;
+    if (publicRepo === null) return publicTargetMissing();
     const result = await call([
       "api",
       "--method",
       "GET",
       "--paginate",
-      `repos/${PUBLIC_REPO}/issues`,
+      `repos/${publicRepo}/issues`,
       "-f",
       "state=all",
       "-f",
-      `creator=${FEEDBACK_OWNER}`,
+      `creator=${destination.actor}`,
       "-f",
       `since=${since}`,
       "-f",
@@ -336,7 +424,7 @@ export function openGh(
           typeof value.pull_request !== "boolean"
         )
           return malformed();
-        if (!value.pull_request && value.user === FEEDBACK_OWNER)
+        if (!value.pull_request && value.user === destination.actor)
           issues.push({
             number: value.number,
             state: value.state,
@@ -351,26 +439,41 @@ export function openGh(
   }
   return {
     async checkDestination(): Promise<GhResult<void>> {
+      // 明示宛先は J1 の verifyDestination（認証源・host・本人性・private・owner・
+      // 書き込み権限）で確かめる。legacy だけが下の従来検査を使う。
+      if (deps.verify) return deps.verify();
+      if (!destination.legacy)
+        return {
+          ok: false,
+          error: "auth",
+          permanent: false,
+          message: "explicit destination requires verification",
+        };
       // ADMIN on a personal repository is held only by its owner, so it stands
       // in for checking the signed-in login.
       const repo = await call([
         "repo",
         "view",
-        deps.repo,
+        apiRepo,
         "--json",
         "isPrivate,owner,viewerPermission",
       ]);
       if (!repo.ok) return repo;
       try {
-        const destination = JSON.parse(repo.value) as {
+        const view = JSON.parse(repo.value) as {
           isPrivate: boolean;
           owner: { login: string };
           viewerPermission: string;
         };
+        // legacy（個人）は ADMIN と owner の一致まで求める。明示宛先は
+        // J1 の verifyDestination を通るので、ここへは来ない。
+        const permitted = destination.legacy
+          ? view.viewerPermission === "ADMIN"
+          : ["WRITE", "MAINTAIN", "ADMIN"].includes(view.viewerPermission);
         if (
-          destination.viewerPermission !== "ADMIN" ||
-          destination.isPrivate !== true ||
-          destination.owner.login !== FEEDBACK_OWNER
+          !permitted ||
+          view.isPrivate !== true ||
+          view.owner.login !== destinationOwner
         )
           return {
             ok: false,
@@ -390,7 +493,7 @@ export function openGh(
           "create",
           label,
           "--repo",
-          deps.repo,
+          apiRepo,
           "--force",
         ]);
         if (!result.ok) return result;
@@ -409,7 +512,7 @@ export function openGh(
           "comment",
           String(number),
           "--repo",
-          FEEDBACK_REPO,
+          apiRepo,
           "--body-file",
           "-",
         ],
@@ -425,7 +528,7 @@ export function openGh(
         "edit",
         String(number),
         "--repo",
-        FEEDBACK_REPO,
+        apiRepo,
         `--add-label=${label}`,
       ]);
       return result.ok ? { ok: true, value: undefined } : result;
@@ -437,7 +540,7 @@ export function openGh(
         "close",
         String(number),
         "--repo",
-        FEEDBACK_REPO,
+        apiRepo,
       ]);
       return result.ok ? { ok: true, value: undefined } : result;
     },
@@ -445,12 +548,14 @@ export function openGh(
       title: string,
       body: string,
     ): Promise<GhResult<number>> {
+      const publicRepo = destination.publicRepo;
+      if (publicRepo === null) return publicTargetMissing();
       const result = await call(
         [
           "issue",
           "create",
           "--repo",
-          PUBLIC_REPO,
+          publicRepo,
           `--title=${title}`,
           "--body-file",
           "-",
@@ -464,7 +569,7 @@ export function openGh(
           result.value.trim(),
         );
       const number = Number(match?.[2]);
-      return match?.[1] === PUBLIC_REPO && isIssueNumber(number)
+      return match?.[1] === publicRepo && isIssueNumber(number)
         ? { ok: true, value: number }
         : malformed();
     },
@@ -477,9 +582,9 @@ export function openGh(
         Math.min(Date.parse(createdAt), now.getTime()) - DAY_MS,
       ).toISOString();
       const result = await listFeedbackIssues({
-        repo: deps.repo,
+        repo: apiRepo,
         state: "all",
-        creator: FEEDBACK_OWNER,
+        creator: destination.actor,
         since,
       });
       if (!result.ok) return result;
@@ -510,7 +615,7 @@ export function openGh(
           "issue",
           "create",
           "--repo",
-          deps.repo,
+          apiRepo,
           `--title=${rendered.title}`,
           ...rendered.labels.map((label) => `--label=${label}`),
           "--body-file",
@@ -520,12 +625,13 @@ export function openGh(
         true,
       );
       if (!result.ok) return result;
-      const match =
-        /^https:\/\/github\.com\/([^\s]+)\/issues\/([1-9]\d*)$/.exec(
-          result.value.trim(),
-        );
-      const number = Number(match?.[2]);
-      return match?.[1] === deps.repo && Number.isSafeInteger(number)
+      const match = /^https:\/\/([^/\s]+)\/([^\s]+)\/issues\/([1-9]\d*)$/.exec(
+        result.value.trim(),
+      );
+      const number = Number(match?.[3]);
+      return match?.[1] === destination.host &&
+        match?.[2] === apiRepo &&
+        Number.isSafeInteger(number)
         ? { ok: true, value: number }
         : malformed();
     },

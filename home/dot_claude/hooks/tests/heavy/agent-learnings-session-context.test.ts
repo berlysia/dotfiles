@@ -107,6 +107,7 @@ describe("buildSessionLearningsContext", () => {
     );
     const repo = join(root, "repo");
     const home = join(root, "home");
+    configureCommonOrigin(home);
     execFileSync("git", ["init", "-q", repo]);
     execFileSync("git", [
       "-C",
@@ -291,6 +292,7 @@ describe("buildSessionLearningsContext start-time filter", () => {
     try {
       const repo = join(root, "repo");
       const home = join(root, "home");
+      configureCommonOrigin(home);
       execFileSync("git", ["init", "-q", repo]);
       execFileSync("git", [
         "-C",
@@ -605,3 +607,33 @@ describe("worker session exclusion and worker restart at SessionStart", () => {
       strictEqual(spawned, 0);
     }));
 });
+
+// common の由来を使う検査は、元 repo と保存先の対応を明示する。
+function configureCommonOrigin(home: string): void {
+  const dir = join(home, ".config/agent-collection");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "config.json"),
+    JSON.stringify({
+      version: 1,
+      learningsEnabled: false,
+      destinations: [
+        {
+          id: "work",
+          feedbackRepo: "github.com/foo/feedback",
+          learningsRepo: null,
+          authProfile: "work",
+        },
+      ],
+      authProfiles: {
+        work: {
+          kind: "token-env",
+          host: "github.com",
+          expectedLogin: "foo",
+          tokenEnv: "TEST_TOKEN",
+        },
+      },
+      routes: [{ sourceRepo: "github.com/foo/bar", destination: "work" }],
+    }),
+  );
+}

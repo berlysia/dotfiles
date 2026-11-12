@@ -420,3 +420,33 @@ describe("formatReviewLine", () => {
     strictEqual(formatReviewLine({ ...item, repoKey: "a/b‮" }), null);
   });
 });
+
+it("round-trips qualified references and refuses bare feedback attribution", () => {
+  const line = { ...inj(), ref: `acme:${ID}` };
+  const parsed = parseInjectionLines(formatInjectionLine(line));
+  deepStrictEqual(parsed.lines, [line]);
+  const query = { repoKey: REPO, id: ID, kind: "pre" as const, now: NOW };
+  strictEqual(findAcceptingInjection(parsed.lines, query), null);
+  strictEqual(
+    findAcceptingInjection(parsed.lines, { ...query, ref: `acme:${ID}` })?.id,
+    ID,
+  );
+  strictEqual(
+    findAcceptingInjection(parsed.lines, { ...query, ref: `personal:${ID}` }),
+    null,
+  );
+  const bad = JSON.stringify({ ...line, ref: "acme:L-000000000001" });
+  strictEqual(parseInjectionLines(bad).lines.length, 0);
+});
+
+it("does not turn qualified shared feedback into a local worker review", () => {
+  const injections = [1, 2, 3].map(() => ({ ...inj(), ref: `acme:${ID}` }));
+  const feedback = [1, 2].map(() => ({ ...fb("wrong"), ref: `acme:${ID}` }));
+  strictEqual(
+    summarizeMetrics({ injections, feedback, now: NOW }).review.length,
+    0,
+  );
+  deepStrictEqual(parseFeedbackLines(formatFeedbackLine(feedback[0]!)).lines, [
+    feedback[0],
+  ]);
+});

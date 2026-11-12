@@ -14,6 +14,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { isSafeSessionId } from "../../session-id.ts";
 import { isValidRepoKey } from "../../repo-key.ts";
+import { isEntryReferenceText } from "../../agent-collection/entry-reference.ts";
 import type { InjectedRecord, InjectedState, InjectionKind } from "./select.ts";
 
 // 場面の注入の「このセッションで何を出したか」と、cwd → repo の解決のキャッシュ。
@@ -188,7 +189,7 @@ export function readInjected(
     const object = parseObject(line);
     if (object === null) continue;
     totalCount += 1;
-    const { agent, id, kind, bytes } = object;
+    const { agent, id, kind, bytes, ref } = object;
     const validBytes =
       typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0;
     if (validBytes) totalBytes += bytes;
@@ -201,7 +202,15 @@ export function readInjected(
       typeof kind === "string" &&
       (KINDS as readonly string[]).includes(kind)
     )
-      records.push({ agent, id, kind: kind as InjectionKind, bytes });
+      records.push({
+        agent,
+        id,
+        kind: kind as InjectionKind,
+        bytes,
+        ...(typeof ref === "string" && isEntryReferenceText(ref)
+          ? { ref }
+          : {}),
+      });
   }
   return { records, totalCount, totalBytes };
 }
@@ -212,6 +221,10 @@ export function appendInjected(
   record: InjectedRecord,
 ): boolean {
   if (!isSafeSessionId(sessionId) || !ensureSceneDir(dir)) return false;
+  const ref =
+    record.ref !== undefined && isEntryReferenceText(record.ref)
+      ? record.ref
+      : undefined;
   return appendLine(
     filePath(dir, sessionId, "injected"),
     JSON.stringify({
@@ -219,6 +232,7 @@ export function appendInjected(
       id: record.id,
       kind: record.kind,
       bytes: record.bytes,
+      ...(ref === undefined ? {} : { ref }),
     }),
   );
 }

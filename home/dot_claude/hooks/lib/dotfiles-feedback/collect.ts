@@ -1,9 +1,4 @@
-import {
-  FEEDBACK_OWNER,
-  FEEDBACK_REPO,
-  MAX_RECENT_TRIAGE,
-  RECENT_TRIAGE_WINDOW_MS,
-} from "./constants.ts";
+import { MAX_RECENT_TRIAGE, RECENT_TRIAGE_WINDOW_MS } from "./constants.ts";
 import type {
   ListView,
   RecentTriageView,
@@ -13,7 +8,14 @@ import type {
 import { openGh, type FeedbackIssue, type GhResult } from "./gh.ts";
 import { classifyIssue, findTriageMarker } from "./issue-body.ts";
 import { openSpool } from "./spool.ts";
-import { resolveTarget, type TargetDeps } from "./target.ts";
+import {
+  ghDepsFor,
+  ghTarget,
+  resolveTarget,
+  scopeArea,
+  scopeRoot,
+  type TargetDeps,
+} from "./target.ts";
 
 export type CollectDeps = TargetDeps;
 type FailureError = Extract<GhResult<never>, { ok: false }>["error"];
@@ -26,22 +28,40 @@ export type ShowOutcome =
 const isoSeconds = (date: Date) => date.toISOString().replace(/\.\d{3}Z$/, "Z");
 
 export async function collectList(deps: CollectDeps): Promise<ListView> {
-  const spool = await openSpool(deps.root, deps);
+  const spool = await openSpool(
+    scopeRoot(deps, deps.scope),
+    deps,
+    scopeArea(deps.scope),
+  );
   const local = await spool.listLocal(deps.now());
-  const gh = openGh(deps);
+  // 今の宛先では送れない pending（旧 route・移行待ち）は別に数える。
+  const foreignPending = await spool.countForeignPending();
+  const gh = openGh(ghDepsFor(deps, deps.scope));
+  const target = ghTarget(deps, deps.scope);
+  const scope = deps.scope;
+  const destination =
+    scope === undefined
+      ? undefined
+      : {
+          id: scope.destination.id,
+          repo: scope.destination.apiRepo,
+          legacy: scope.destination.legacy,
+        };
   const unreachable = (error: FailureError, message: string): ListView => ({
     open: null,
     local,
     unreadable: 0,
     recent: null,
+    foreignPending,
+    ...(destination === undefined ? {} : { destination }),
     unreachable: { error, message },
   });
   const checked = await gh.checkDestination();
   if (!checked.ok) return unreachable(checked.error, checked.message);
   const opened = await gh.listFeedbackIssues({
-    repo: FEEDBACK_REPO,
+    repo: target.repo,
     state: "open",
-    creator: FEEDBACK_OWNER,
+    creator: target.actor,
   });
   if (!opened.ok) return unreachable(opened.error, opened.message);
 
@@ -49,7 +69,7 @@ export async function collectList(deps: CollectDeps): Promise<ListView> {
   let unreadable = 0;
   for (const issue of opened.value) {
     if (issue.state !== "open") continue;
-    const kind = classifyIssue(issue);
+    const kind = classifyIssue(issue, target.actor);
     if (kind.kind === "target")
       open.push({
         number: issue.number,
@@ -64,33 +84,37 @@ export async function collectList(deps: CollectDeps): Promise<ListView> {
     open,
     local,
     unreadable,
-    recent: await collectRecent(deps, gh),
+    recent: await collectRecent(deps, gh, target),
+    foreignPending,
+    ...(destination === undefined ? {} : { destination }),
   };
 }
 
 async function collectRecent(
   deps: CollectDeps,
   gh: ReturnType<typeof openGh>,
+  target: { repo: string; actor: string },
 ): Promise<NonNullable<ListView["recent"]>> {
   const now = deps.now().getTime();
   const closed = await gh.listFeedbackIssues({
-    repo: FEEDBACK_REPO,
+    repo: target.repo,
     state: "closed",
-    creator: FEEDBACK_OWNER,
+    creator: target.actor,
     since: isoSeconds(new Date(now - RECENT_TRIAGE_WINDOW_MS)),
   });
   if (!closed.ok) return { ok: false, reason: closed.error };
   const targets = closed.value
     .filter(
       (issue: FeedbackIssue) =>
-        issue.state === "closed" && classifyIssue(issue).kind === "target",
+        issue.state === "closed" &&
+        classifyIssue(issue, target.actor).kind === "target",
     )
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const items: RecentTriageView[] = [];
   for (const issue of targets.slice(0, MAX_RECENT_TRIAGE)) {
     const comments = await gh.listComments(issue.number);
     if (!comments.ok) return { ok: false, reason: comments.error };
-    const marker = findTriageMarker(comments.value);
+    const marker = findTriageMarker(comments.value, target.actor);
     if (
       marker?.actor === "agent" &&
       now - Date.parse(marker.comment.createdAt) <= RECENT_TRIAGE_WINDOW_MS
@@ -123,7 +147,11 @@ export async function collectShow(
         hint: target.hint,
       };
     case "local": {
-      const spool = await openSpool(deps.root, deps);
+      const spool = await openSpool(
+        scopeRoot(deps, deps.scope),
+        deps,
+        scopeArea(deps.scope),
+      );
       const read = await spool.readLocal(target.id, target.place);
       if (read.kind !== "ok")
         return { kind: "rejected", reason: "手元の件を読めない" };
@@ -141,7 +169,10 @@ export async function collectShow(
       };
     }
     case "issue": {
-      const kind = classifyIssue(target.issue);
+      const kind = classifyIssue(
+        target.issue,
+        ghTarget(deps, deps.scope).actor,
+      );
       if (kind.kind === "not-target")
         return { kind: "rejected", reason: "対象の issue ではない" };
       if (kind.kind === "unreadable")

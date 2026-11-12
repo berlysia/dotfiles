@@ -198,12 +198,19 @@ it("labels-state: a failing write is reported on stderr and does not throw", asy
 it("labels-state: a record is bound to its destination when one is given", async (t) => {
   const f = await fixture(t);
   const destination = { id: "company", policyHash: "1".repeat(64) };
-  const companyDeps = { ...f.deps, destination };
+  const companyDeps = {
+    ...f.deps,
+    root: join(f.root, "destinations", "company"),
+    destination,
+  };
   await writeLabelsState(companyDeps);
   strictEqual(await readLabelsState(companyDeps), true);
   deepStrictEqual(
-    (JSON.parse(await fs.readFile(f.path, "utf8")) as { destination?: unknown })
-      .destination,
+    (
+      JSON.parse(
+        await fs.readFile(join(companyDeps.root, LABELS_STATE_FILE), "utf8"),
+      ) as { destination?: unknown }
+    ).destination,
     destination,
   );
   // 同じ id でも policy が変われば、前の記録は使わない。
@@ -214,6 +221,6 @@ it("labels-state: a record is bound to its destination when one is given", async
     }),
     false,
   );
-  // 宛先を渡さない従来の読み手は、repo と label の一致だけを見る。
-  strictEqual(await readLabelsState(f.deps), true);
+  // 旧 root へ会社の記録を書かず、旧読み手も会社の領域を再利用しない。
+  strictEqual(await readLabelsState(f.deps), false);
 });

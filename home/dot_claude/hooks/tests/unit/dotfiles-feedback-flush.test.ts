@@ -22,7 +22,13 @@ function item(index = 0): FeedbackItemV1 {
     target: "target",
     kind: "bug",
     body: "body",
-    source: { agent: "human", repoKey: null, host: "host", vm: false },
+    // 由来（source.repoKey）は送信直前に今の設定で引き直される。個人用の repo を書く。
+    source: {
+      agent: "human",
+      repoKey: "github.com/berlysia/dotfiles",
+      host: "host",
+      vm: false,
+    },
   };
 }
 async function fixture(t: { after(fn: () => Promise<void>): void }) {

@@ -141,11 +141,15 @@ export type IssueClass =
 
 // 対象は、自分の feedback label が付いた PR でない issue で、読める版のマーカーを持つもの。
 // 作成者の確認は checkDestination が認証ユーザーについて済ませてから呼ぶ前提。
-export function classifyIssue(issue: IssueSummary): IssueClass {
+export function classifyIssue(
+  issue: IssueSummary,
+  // 書き込み主体。org の宛先では owner と一致しないので、宛先の actor を渡す。
+  actor: string = FEEDBACK_OWNER,
+): IssueClass {
   if (
     issue.pullRequest ||
     !issue.labels.includes(FEEDBACK_LABEL) ||
-    issue.user !== FEEDBACK_OWNER
+    issue.user !== actor
   )
     return { kind: "not-target" };
   const marker = parseMarker(issue.body);
@@ -154,7 +158,10 @@ export function classifyIssue(issue: IssueSummary): IssueClass {
     : { kind: "unreadable" };
 }
 
-export function countOpenTargets(issues: readonly IssueSummary[]): {
+export function countOpenTargets(
+  issues: readonly IssueSummary[],
+  actor: string = FEEDBACK_OWNER,
+): {
   targets: number;
   unreadable: number;
 } {
@@ -162,7 +169,7 @@ export function countOpenTargets(issues: readonly IssueSummary[]): {
   let unreadable = 0;
   for (const issue of issues) {
     if (issue.state !== "open") continue;
-    const kind = classifyIssue(issue).kind;
+    const kind = classifyIssue(issue, actor).kind;
     if (kind === "target") targets++;
     else if (kind === "unreadable") unreadable++;
   }
@@ -200,11 +207,12 @@ export function parseTriageMarker(
 // 複数あれば createdAt が最も古いもの、同時刻なら id の小さいもの。
 export function findTriageMarker(
   comments: readonly IssueComment[],
+  writer: string = FEEDBACK_OWNER,
 ): { to: TriageTo; actor: TriageActor; comment: IssueComment } | null {
   let best: { to: TriageTo; actor: TriageActor; comment: IssueComment } | null =
     null;
   for (const comment of comments) {
-    if (comment.user !== FEEDBACK_OWNER) continue;
+    if (comment.user !== writer) continue;
     const parsed = parseTriageMarker(comment.body);
     if (!parsed) continue;
     const older =
@@ -229,9 +237,10 @@ export function parsePublicUrlMarker(commentBody: string): string | null {
 }
 export function findPublicUrl(
   comments: readonly IssueComment[],
+  writer: string = FEEDBACK_OWNER,
 ): string | null {
   for (const comment of comments) {
-    if (comment.user !== FEEDBACK_OWNER) continue;
+    if (comment.user !== writer) continue;
     const url = parsePublicUrlMarker(comment.body);
     if (url) return url;
   }

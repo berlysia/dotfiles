@@ -7,6 +7,7 @@ import { drainInbox } from "../core/inbox.ts";
 import type { RunGit } from "../../run-git.ts";
 import {
   COMMON_KEY,
+  CURRENT_FORMAT,
   timestampOf,
   type LearningsFile,
 } from "../core/learnings-file.ts";
@@ -28,6 +29,10 @@ import {
   repoFilePath,
   storePaths,
 } from "../core/store.ts";
+import {
+  loadEffectiveInjection,
+  sessionInjectionReferences,
+} from "../core/scene-inject.ts";
 import { recordClaudeInjections } from "./inject-log.ts";
 import { buildWorkerEnv } from "./worker-env.ts";
 import { isWorkerSession } from "./worker-guard.ts";
@@ -135,15 +140,46 @@ export async function buildSessionLearningsContext(input: {
       dropped: file.entries.length - entries.length,
     };
   };
-  const repoRead = readLearnings(store, repoKey);
-  const commonRead = readLearnings(store, COMMON_KEY);
+  // 場面の注入と同じ有効ビュー。会社の共有分は現在の route のときだけ混ざる
+  // （ここで通信はしない。読むのは設定・origin・ローカル cache・outbox だけ）。
+  const injection = loadEffectiveInjection({
+    home: input.home,
+    store,
+    cwd: input.cwd,
+    repoKey,
+    runGit: input.runGit,
+  });
+  const localRepoEntries = injection.repo
+    .filter((item) => !injection.ambiguous.has(item.entry.id))
+    .map((item) => item.entry);
+  const localCommonEntries = injection.common
+    .filter((item) => !injection.ambiguous.has(item.entry.id))
+    .map((item) => item.entry);
+  const repoFile: LearningsFile | null =
+    injection.localRepoReadable || localRepoEntries.length > 0
+      ? {
+          format: CURRENT_FORMAT,
+          key: repoKey,
+          readOnly: false,
+          entries: localRepoEntries,
+        }
+      : null;
+  const commonFile: LearningsFile | null =
+    injection.localCommonReadable || localCommonEntries.length > 0
+      ? {
+          format: CURRENT_FORMAT,
+          key: COMMON_KEY,
+          readOnly: false,
+          entries: localCommonEntries,
+        }
+      : null;
   const commonProposalCounts = new Map<string, number>();
-  if (commonRead.ok) {
+  if (commonFile !== null) {
     const ledger = readLedger(store);
     if (ledger.ok) {
       for (const proposal of openVotes({
         records: ledger.records,
-        common: commonRead.value.entries,
+        common: commonFile.entries,
         now: input.now.toISOString(),
       }).proposals)
         commonProposalCounts.set(
@@ -152,8 +188,8 @@ export async function buildSessionLearningsContext(input: {
         );
     }
   }
-  const repo = sessionOnly(repoRead.ok ? repoRead.value : null);
-  const common = sessionOnly(commonRead.ok ? commonRead.value : null);
+  const repo = sessionOnly(repoFile);
+  const common = sessionOnly(commonFile);
   const rendered = renderLearningsDetailed({
     repo: repo.file,
     common: common.file,
@@ -171,11 +207,17 @@ export async function buildSessionLearningsContext(input: {
     repoKey,
   });
   // 記録は指標で安全の仕組みではない。書けなくても文は返す
+  const references = new Map(
+    sessionInjectionReferences(injection).map((item) => [item.id, item.ref]),
+  );
   recordClaudeInjections(store, {
     at: input.now,
     repoKey,
     kind: "session",
-    items: rendered.shown,
+    items: rendered.shown.map((item) => {
+      const ref = references.get(item.id);
+      return ref === undefined ? item : { ...item, ref };
+    }),
   });
   return rendered.text;
 }

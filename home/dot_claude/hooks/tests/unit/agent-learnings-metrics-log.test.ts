@@ -150,3 +150,18 @@ describe("loadMetrics", () => {
     });
   });
 });
+
+it("persists destination references through the shared injection writer", () => {
+  withStore((store) => {
+    const items = [{ id: ID1, trigger: "session", ref: `acme:${ID1}` }];
+    ok(
+      recordClaudeInjections(store, {
+        at: AT,
+        repoKey: REPO,
+        kind: "session",
+        items,
+      }),
+    );
+    strictEqual(loadInjections(store).lines[0]?.ref, `acme:${ID1}`);
+  });
+});

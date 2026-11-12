@@ -1,7 +1,7 @@
 import { isSafeSessionId } from "../../session-id.ts";
 import type { RunGit } from "../../run-git.ts";
 import { feedbackHint } from "../core/render.ts";
-import { injectScene } from "../core/scene-inject.ts";
+import { injectScene, loadEffectiveInjection } from "../core/scene-inject.ts";
 import { cmdSituations, pathSituation } from "../core/scene.ts";
 import { sceneStateDir } from "../core/scene-state.ts";
 import { defaultStoreDir } from "../core/store.ts";
@@ -94,6 +94,15 @@ export function run(
         sceneStateDir(deps.home, "codex"),
         defaultStoreDir(deps.home),
       ],
+      // Claude と同じ有効ビュー。route policy が変われば古い cache から注入しない
+      effective: ({ repoKey }) =>
+        loadEffectiveInjection({
+          home: deps.home,
+          store: defaultStoreDir(deps.home),
+          cwd,
+          repoKey,
+          runGit: deps.runGit,
+        }),
     });
     if (additionalContext === null) return null;
     return {

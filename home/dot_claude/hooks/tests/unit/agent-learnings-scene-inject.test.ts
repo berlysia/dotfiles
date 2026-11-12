@@ -8,12 +8,16 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { RunGit } from "../../lib/run-git.ts";
+import { loadCollectionConfig } from "../../lib/agent-collection/config.ts";
+import { collectionFileIo } from "../../lib/agent-collection/effective-view.ts";
+import { writeGeneration } from "../../lib/agent-collection/cache.ts";
 import {
   COMMON_KEY,
   type LearningEntry,
@@ -21,8 +25,10 @@ import {
 import { parseInjectionLines } from "../../lib/agent-learnings/core/metrics.ts";
 import {
   injectScene,
+  loadEffectiveInjection,
   type InjectSceneInput,
 } from "../../lib/agent-learnings/core/scene-inject.ts";
+import { readInjected } from "../../lib/agent-learnings/core/scene-state.ts";
 import { cmdSituations } from "../../lib/agent-learnings/core/scene.ts";
 import { sceneStateDir } from "../../lib/agent-learnings/core/scene-state.ts";
 import {
@@ -211,5 +217,235 @@ describe("core does not depend on claude/ or codex/", () => {
         if (/(^|\/)(claude|codex)\//.test(s)) offenders.push(`${name}: ${s}`);
     }
     strictEqual(offenders.join("\n"), "");
+  });
+});
+
+// ---- 有効ビュー経由の注入（plan-6 T2） ----------------------------------------
+
+const SHARED_REPO = "github.com/berlysia/foo";
+const DESTINATION = "solo";
+const SHARED_ID = "L-00000000abcd";
+const TIP = "a".repeat(40);
+
+function writeSharedConfig(
+  home: string,
+  learningsRepo = "github.com/berlysia/learnings",
+): string {
+  const dir = join(home, ".config", "agent-collection");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(dir, "config.json"),
+    JSON.stringify({
+      version: 1,
+      learningsEnabled: true,
+      destinations: [
+        {
+          id: DESTINATION,
+          feedbackRepo: null,
+          learningsRepo,
+          authProfile: "work",
+        },
+      ],
+      authProfiles: {
+        work: {
+          kind: "token-env",
+          host: "github.com",
+          expectedLogin: "berlysia",
+          tokenEnv: "AGENT_COLLECTION_TOKEN",
+        },
+      },
+      routes: [{ sourceRepo: SHARED_REPO, destination: DESTINATION }],
+    }),
+  );
+  const loaded = loadCollectionConfig({ home, io: collectionFileIo });
+  if (!loaded.ok) throw new Error(`config: ${loaded.reason}`);
+  const destination = loaded.config.destinations.find(
+    (entry) => entry.id === DESTINATION,
+  );
+  if (destination === undefined) throw new Error("missing destination");
+  return destination.policyHash;
+}
+
+function sharedCatalog(over: { on?: string | null; title?: string } = {}) {
+  return {
+    destinationId: DESTINATION,
+    ref: "agent-learnings/catalog",
+    tip: TIP,
+    entries: [
+      {
+        sharedId: SHARED_ID,
+        revision: 1,
+        sourceRepo: SHARED_REPO,
+        title: over.title ?? "共有の学び",
+        body: "共有の本文。",
+        updated: "2026-10-15T01:02:03Z",
+        src: null,
+        why: null,
+        on: over.on === undefined ? "cmd:git commit" : over.on,
+      },
+    ],
+    state: {
+      version: 1 as const,
+      origins: [],
+      aliases: [],
+      tombstones: [],
+      processedEvents: [],
+    },
+    receipts: [],
+  };
+}
+
+const withView = (
+  home: string,
+  store: string,
+  over: Partial<InjectSceneInput> = {},
+) => {
+  const cwd = join(home, "projects/r");
+  return input(home, store, {
+    cwd,
+    effective: ({ repoKey }) =>
+      loadEffectiveInjection({ home, store, cwd, repoKey, runGit: fakeGit }),
+    ...over,
+  });
+};
+
+describe("injectScene with the effective view", () => {
+  it("injects a shared entry and records the destination-qualified reference", async () => {
+    const { home, store } = setup([]);
+    mkdirSync(join(home, "projects/r"), { recursive: true });
+    const policyHash = writeSharedConfig(home);
+    ok(
+      (
+        await writeGeneration(
+          { home },
+          {
+            destinationId: DESTINATION,
+            policyHash,
+            catalogCommit: TIP,
+            catalog: sharedCatalog(),
+          },
+        )
+      ).ok,
+    );
+
+    const text = injectScene(withView(home, store));
+    ok(text?.includes("共有の学び"), text ?? "null");
+    const injected = readInjected(sceneStateDir(home, "codex"), "sess1");
+    ok(injected !== null);
+    strictEqual(injected.records[0]?.id, SHARED_ID);
+    strictEqual(injected.records[0]?.ref, `${DESTINATION}:${SHARED_ID}`);
+  });
+
+  it("does not inject shared entries after the route policy changes", async () => {
+    const { home, store } = setup([entry(1, "cmd:git commit")]);
+    mkdirSync(join(home, "projects/r"), { recursive: true });
+    const policyHash = writeSharedConfig(home);
+    ok(
+      (
+        await writeGeneration(
+          { home },
+          {
+            destinationId: DESTINATION,
+            policyHash,
+            catalogCommit: TIP,
+            catalog: sharedCatalog({ on: null }),
+          },
+        )
+      ).ok,
+    );
+    // 宛先の repo を変えると policyHash が変わり、古い cache は使われない
+    writeSharedConfig(home, "github.com/berlysia/learnings-v2");
+    const text = injectScene(withView(home, store));
+    ok(text?.includes("title 1"), text ?? "null");
+    strictEqual(text?.includes("共有の学び"), false);
+    const injected = readInjected(sceneStateDir(home, "codex"), "sess1");
+    ok(injected !== null);
+    strictEqual(injected.records[0]?.ref, undefined);
+  });
+
+  it("injects shared entries on the path and fail paths too", async () => {
+    const { home, store } = setup([]);
+    mkdirSync(join(home, "projects/r/src"), { recursive: true });
+    const policyHash = writeSharedConfig(home);
+    ok(
+      (
+        await writeGeneration(
+          { home },
+          {
+            destinationId: DESTINATION,
+            policyHash,
+            catalogCommit: TIP,
+            catalog: sharedCatalog({ on: "path:src/", title: "パスの共有" }),
+          },
+        )
+      ).ok,
+    );
+    const text = injectScene(
+      withView(home, store, {
+        kind: "path",
+        situations: () => [{ kind: "path", relPath: "src/a.ts" }],
+      }),
+    );
+    ok(text?.includes("パスの共有"), text ?? "null");
+    strictEqual(
+      readInjected(sceneStateDir(home, "codex"), "sess1")?.records[0]?.ref,
+      `${DESTINATION}:${SHARED_ID}`,
+    );
+  });
+
+  it("injects shared entries after a failure with the same view", async () => {
+    const { home, store } = setup([]);
+    mkdirSync(join(home, "projects/r"), { recursive: true });
+    const policyHash = writeSharedConfig(home);
+    ok(
+      (
+        await writeGeneration(
+          { home },
+          {
+            destinationId: DESTINATION,
+            policyHash,
+            catalogCommit: TIP,
+            catalog: sharedCatalog({ title: "失敗の共有" }),
+          },
+        )
+      ).ok,
+    );
+    const text = injectScene(withView(home, store, { kind: "fail" }));
+    ok(text?.includes("失敗の共有"), text ?? "null");
+  });
+
+  it("keeps local injection when the shared cache is missing", () => {
+    const { home, store } = setup([entry(1, "cmd:git commit")]);
+    mkdirSync(join(home, "projects/r"), { recursive: true });
+    writeSharedConfig(home);
+    const text = injectScene(withView(home, store));
+    ok(text?.includes("title 1"), text ?? "null");
+  });
+
+  it("does not attribute a reference when a local id collides with a shared id", async () => {
+    const { home, store } = setup([
+      { ...entry(1, "cmd:git commit"), id: SHARED_ID },
+    ]);
+    mkdirSync(join(home, "projects/r"), { recursive: true });
+    const policyHash = writeSharedConfig(home);
+    ok(
+      (
+        await writeGeneration(
+          { home },
+          {
+            destinationId: DESTINATION,
+            policyHash,
+            catalogCommit: TIP,
+            catalog: sharedCatalog({ title: "共有の衝突" }),
+          },
+        )
+      ).ok,
+    );
+    // どちらの項目か明示の宛先が決まるまで、自動の注入では出さない
+    strictEqual(injectScene(withView(home, store)), null);
+    strictEqual(injectScene(withView(home, store)), null);
+    const injected = readInjected(sceneStateDir(home, "codex"), "sess1");
+    ok(injected !== null);
+    strictEqual(injected.records.length, 0);
   });
 });
