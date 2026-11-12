@@ -74,6 +74,7 @@ apply は未掲載のスキルを追記するだけで、行を消さない。
 - [x] delivery-policy
 - [x] document-workflow-operator
 - [x] model-offloading
+- [x] disk-cleanup
 
 ## External
 
