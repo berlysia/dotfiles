@@ -1012,3 +1012,237 @@ describe("agent-collection git transport local store config", () => {
     assert.equal(refs, "");
   });
 });
+
+describe("agent-collection git transport inbox listing", () => {
+  const UUID_A = makeUuid(2001);
+  const UUID_B = makeUuid(2002);
+  const UUID_C = makeUuid(2003);
+  const UPPERCASE_UUID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".toUpperCase();
+
+  /** bare remote に、空の tree を指す branch を直接作る。 */
+  function seedBranches(
+    dataHome: string,
+    remoteDir: string,
+    names: readonly string[],
+  ): void {
+    const emptyTree = gitIn(
+      dataHome,
+      remoteDir,
+      ["hash-object", "-t", "tree", "-w", "--stdin"],
+      "",
+    );
+    const commit = gitIn(dataHome, remoteDir, [
+      "commit-tree",
+      emptyTree,
+      "-m",
+      "seed",
+    ]);
+    const script = names
+      .map((name) => `create refs/heads/${name} ${commit}\n`)
+      .join("");
+    gitIn(dataHome, remoteDir, ["update-ref", "--stdin"], script);
+  }
+
+  function listingFake(stdout: Buffer | string) {
+    const calls: TransportGitCall[] = [];
+    const runner: TransportRunGit = async (call) => {
+      calls.push(call);
+      return {
+        code: 0,
+        stdout: call.argv.includes("ls-remote")
+          ? Buffer.from(stdout)
+          : Buffer.alloc(0),
+        stderr: "",
+        timedOut: false,
+      };
+    };
+    return { calls, runner };
+  }
+
+  function fakeTransport(
+    dataHome: string,
+    stdout: Buffer | string,
+    credentials?: Record<
+      string,
+      { host: string; username: string; token: string }
+    >,
+  ) {
+    const fake = listingFake(stdout);
+    const transport = createGitTransport({
+      home: dataHome,
+      remotes: { acme: "https://github.example/acme/knowledge.git" },
+      ...(credentials === undefined ? {} : { credentials }),
+      env: testEnv(dataHome),
+      runGit: fake.runner,
+      timeoutMs: 5_000,
+    });
+    return { fake, transport };
+  }
+
+  const line = (sha: string, name: string): string =>
+    `${sha}\trefs/heads/${name}\n`;
+  const SHA = "a".repeat(40);
+
+  it("UUID の inbox だけを昇順で返し、形の合わない branch は件数だけ数える", async () => {
+    const dataHome = home("list-basic");
+    const remoteDir = remote("list-basic");
+    seedBranches(dataHome, remoteDir, [
+      `agent-learnings/inbox/${UUID_B}`,
+      `agent-learnings/inbox/${UUID_A}`,
+      "agent-learnings/catalog",
+      "agent-learnings/inbox/not-a-uuid",
+      "main",
+    ]);
+    const transport = transportFor(dataHome, { acme: remoteDir });
+    const listed = await transport.listInboxes({ destinationId: "acme" });
+    assert.equal(listed.ok, true);
+    if (!listed.ok) return;
+    assert.deepEqual(listed.value.machines, [UUID_A, UUID_B].sort());
+    assert.equal(listed.value.ignored, 1);
+  });
+
+  it("後ろに区切りが続く名前と大文字の UUID は採らず、無視した数に入れる", async () => {
+    const dataHome = home("list-shape");
+    const remoteDir = remote("list-shape");
+    seedBranches(dataHome, remoteDir, [
+      `agent-learnings/inbox/${UUID_C}/x`,
+      `agent-learnings/inbox/${UPPERCASE_UUID}`,
+    ]);
+    const transport = transportFor(dataHome, { acme: remoteDir });
+    const listed = await transport.listInboxes({ destinationId: "acme" });
+    assert.equal(listed.ok, true);
+    if (!listed.ok) return;
+    assert.deepEqual(listed.value.machines, []);
+    assert.equal(listed.value.ignored, 2);
+  });
+
+  it("inbox branch の無い remote は空配列と無視 0 を返す", async () => {
+    const dataHome = home("list-empty");
+    const remoteDir = remote("list-empty");
+    seedBranches(dataHome, remoteDir, ["main", "agent-learnings/catalog"]);
+    const transport = transportFor(dataHome, { acme: remoteDir });
+    const listed = await transport.listInboxes({ destinationId: "acme" });
+    assert.equal(listed.ok, true);
+    if (listed.ok) {
+      assert.deepEqual(listed.value.machines, []);
+      assert.equal(listed.value.ignored, 0);
+    }
+  });
+
+  it("存在しない remote は readRef と同じ種類の失敗にする", async () => {
+    const dataHome = home("list-missing");
+    const transport = transportFor(dataHome, {
+      acme: join(temp, "does-not-exist.git"),
+    });
+    const listed = await transport.listInboxes({ destinationId: "acme" });
+    const read = await transport.readRef({
+      destinationId: "acme",
+      ref: CATALOG_REF,
+    });
+    assert.equal(listed.ok, false);
+    assert.equal(read.ok, false);
+    if (!listed.ok && !read.ok) {
+      assert.equal(listed.error.kind, read.error.kind);
+      if (listed.error.kind === "io" && read.error.kind === "io")
+        assert.equal(listed.error.reason, read.error.reason);
+    }
+  });
+
+  it("不正な destinationId は git を起動せずに失敗する", async () => {
+    const dataHome = home("list-bad-destination");
+    const { fake, transport } = fakeTransport(dataHome, "");
+    const listed = await transport.listInboxes({ destinationId: "../x" });
+    assert.equal(listed.ok, false);
+    if (!listed.ok) {
+      assert.equal(listed.error.kind, "io");
+      if (listed.error.kind === "io")
+        assert.equal(listed.error.reason, "invalid-destination-id");
+    }
+    assert.equal(fake.calls.length, 0);
+  });
+
+  it("SHA が不正な行があれば invalid-remote-tip で失敗する", async () => {
+    const dataHome = home("list-bad-sha");
+    const { transport } = fakeTransport(
+      dataHome,
+      line(SHA, `agent-learnings/inbox/${UUID_A}`) +
+        line("zz", `agent-learnings/inbox/${UUID_B}`),
+    );
+    const listed = await transport.listInboxes({ destinationId: "acme" });
+    assert.equal(listed.ok, false);
+    if (!listed.ok && listed.error.kind === "io")
+      assert.equal(listed.error.reason, "invalid-remote-tip");
+  });
+
+  it("空白・タブ・制御文字を含む refname は採らず、名前を持ち出さずに数える", async () => {
+    const dataHome = home("list-control");
+    const { transport } = fakeTransport(
+      dataHome,
+      line(SHA, `agent-learnings/inbox/${UUID_A} `) +
+        line(SHA, `agent-learnings/inbox/${UUID_A}\u0007`) +
+        line(SHA, `agent-learnings/inbox/${UUID_A}\tx`) +
+        line(SHA, `agent-learnings/inbox/${UUID_B}`),
+    );
+    const listed = await transport.listInboxes({ destinationId: "acme" });
+    assert.equal(listed.ok, true);
+    if (!listed.ok) return;
+    assert.deepEqual(listed.value.machines, [UUID_B]);
+    assert.equal(listed.value.ignored, 3);
+  });
+
+  it("inbox が 64 本ちょうどなら成功し、65 本なら too-many-inboxes で失敗する", async () => {
+    const dataHome = home("list-limit");
+    const names = (count: number): string =>
+      Array.from({ length: count }, (_, index) =>
+        line(SHA, `agent-learnings/inbox/${makeUuid(3000 + index)}`),
+      ).join("");
+    const at64 = fakeTransport(dataHome, names(64));
+    const ok64 = await at64.transport.listInboxes({ destinationId: "acme" });
+    assert.equal(ok64.ok, true);
+    if (ok64.ok) assert.equal(ok64.value.machines.length, 64);
+    const at65 = fakeTransport(dataHome, names(65));
+    const over = await at65.transport.listInboxes({ destinationId: "acme" });
+    assert.equal(over.ok, false);
+    if (!over.ok && over.error.kind === "io")
+      assert.equal(over.error.reason, "too-many-inboxes");
+  });
+
+  it("ls-remote の出力が 1 MiB を超えたら inbox-list-too-large で失敗する", async () => {
+    const dataHome = home("list-large");
+    const { transport } = fakeTransport(
+      dataHome,
+      Buffer.alloc(1024 * 1024 + 1, "x"),
+    );
+    const listed = await transport.listInboxes({ destinationId: "acme" });
+    assert.equal(listed.ok, false);
+    if (!listed.ok && listed.error.kind === "io")
+      assert.equal(listed.error.reason, "inbox-list-too-large");
+  });
+
+  it("引数は固定で、token は argv に出さず env の header だけで渡す", async () => {
+    const dataHome = home("list-credential");
+    const { fake, transport } = fakeTransport(dataHome, "", {
+      acme: {
+        host: "github.example",
+        username: "x-access-token",
+        token: "SECRET-LIST",
+      },
+    });
+    const listed = await transport.listInboxes({ destinationId: "acme" });
+    assert.equal(listed.ok, true);
+    const listCall = fake.calls.find((call) => call.argv.includes("ls-remote"));
+    assert.ok(listCall);
+    const tail = listCall.argv.slice(listCall.argv.indexOf("ls-remote"));
+    assert.deepEqual(tail, [
+      "ls-remote",
+      "--heads",
+      "https://github.example/acme/knowledge.git",
+      "refs/heads/agent-learnings/inbox/*",
+    ]);
+    for (const call of fake.calls) {
+      assert.equal(call.argv.join(" ").includes("SECRET-LIST"), false);
+      assert.equal(call.env["GIT_CONFIG_GLOBAL"], "/dev/null");
+    }
+    assert.ok(listCall.env["GIT_CONFIG_VALUE_0"]?.startsWith("Authorization:"));
+  });
+});

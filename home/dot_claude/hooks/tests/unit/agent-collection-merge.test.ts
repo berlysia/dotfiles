@@ -85,6 +85,10 @@ function createTransport(): {
         return { ok: false, error: { kind: "missing-ref", ref: request.ref } };
       return { ok: true, value: { ref: request.ref, tip: stored.tip } };
     },
+    listInboxes: async () => ({
+      ok: false,
+      error: { kind: "io", operation: "listInboxes", reason: "unused" },
+    }),
     readTree: async (request) => {
       const stored = trees.get(request.ref);
       if (stored === undefined || stored.tip !== request.tip)

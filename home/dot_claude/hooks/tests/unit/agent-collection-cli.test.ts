@@ -228,7 +228,7 @@ describe("share process の採用結果の表示", () => {
       text,
       "採用した: personal +100 receipts（deferred 2）\n" +
         "  残り 72 件: 1 回の上限（100 件）に達したので次回に回した\n" +
-        "  next: 同じ --machine で share process をもう一度実行する\n",
+        "  next: share process をもう一度実行する（--machine を付けたときは同じ指定で）\n",
     );
   });
 

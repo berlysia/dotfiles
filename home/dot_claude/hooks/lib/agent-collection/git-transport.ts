@@ -26,6 +26,9 @@ import {
   type GitTransportOutcome,
   type PublishTreeRequest,
   type PublishTreeResult,
+  type ListInboxesRequest,
+  type ListInboxesResult,
+  type GitTransportOperation,
   type ReadRefRequest,
   type ReadRefResult,
   type ReadTreeRequest,
@@ -245,14 +248,14 @@ type TransportContext = {
 type Failure = { ok: false; error: GitTransportError };
 
 const ioError = (
-  operation: "readRef" | "readTree" | "publishTree",
+  operation: GitTransportOperation,
   reason: string,
 ): GitTransportError => ({ kind: "io", operation, reason });
 
 const fail = (error: GitTransportError): Failure => ({ ok: false, error });
 
 function gitErrorOf(
-  operation: "readRef" | "readTree" | "publishTree",
+  operation: GitTransportOperation,
   result: TransportGitResult,
 ): GitTransportError {
   if (result.spawnError === "ENOENT") return ioError(operation, "git-missing");
@@ -355,7 +358,11 @@ function contextOf(options: GitTransportOptions): TransportContext {
   };
 }
 
-type CallExtra = { input?: string | Uint8Array; env?: Record<string, string> };
+type CallExtra = {
+  input?: string | Uint8Array;
+  env?: Record<string, string>;
+  maxBuffer?: number;
+};
 
 function callOf(
   context: TransportContext,
@@ -368,7 +375,7 @@ function callOf(
     env: { ...context.env, ...extra.env },
     cwd,
     timeoutMs: context.timeoutMs,
-    maxBuffer: MAX_OUTPUT_BYTES,
+    maxBuffer: extra.maxBuffer ?? MAX_OUTPUT_BYTES,
     ...(extra.input === undefined ? {} : { input: extra.input }),
   };
 }
@@ -424,7 +431,7 @@ function credentialFor(
  */
 async function remoteAccess(
   context: TransportContext,
-  operation: "readRef" | "readTree" | "publishTree",
+  operation: GitTransportOperation,
   destinationId: string,
 ): Promise<RemoteAccess> {
   const url = context.remotes[destinationId];
@@ -461,7 +468,7 @@ function withCredential(
 
 async function remoteTip(
   context: TransportContext,
-  operation: "readRef" | "readTree" | "publishTree",
+  operation: GitTransportOperation,
   url: string,
   ref: string,
   cwd: string,
@@ -481,6 +488,48 @@ async function remoteTip(
     }
   }
   return { ok: true, tip: null };
+}
+
+/** 1 回の process で扱う inbox 端末の上限。push できる人が branch を増やしても膨らませない。 */
+export const MAX_LISTED_INBOXES = 64;
+/** ls-remote の出力の上限。2 台の運用に対して十分大きく、branch の大量作成で膨らむのを止める。 */
+const MAX_INBOX_LIST_BYTES = 1024 * 1024;
+
+type InboxListing =
+  | { ok: true; value: ListInboxesResult }
+  | { ok: false; reason: string };
+
+/**
+ * ls-remote の出力から inbox の端末を取り出す。名前の検証は refname 全体に当てる
+ * （prefix + UUID の完全一致だけを採る）。形の合わない branch は名前を持ち出さず
+ * 件数だけ数える。SHA の形が壊れた行は、readRef と同じく出力全体を信じない。
+ */
+function parseInboxListing(stdout: Buffer): InboxListing {
+  if (stdout.length > MAX_INBOX_LIST_BYTES)
+    return { ok: false, reason: "inbox-list-too-large" };
+  const machines = new Set<string>();
+  let ignored = 0;
+  for (const line of stdout.toString("utf8").split("\n")) {
+    if (line === "") continue;
+    const tab = line.indexOf("\t");
+    const tip = tab < 0 ? line : line.slice(0, tab);
+    if (!SOURCE_COMMIT_PATTERN.test(tip))
+      return { ok: false, reason: "invalid-remote-tip" };
+    const name = line.slice(tab + 1);
+    const prefix = `refs/heads/${LEARNINGS_INBOX_BRANCH_PREFIX}`;
+    const machine = name.startsWith(prefix) ? name.slice(prefix.length) : null;
+    if (machine === null || !UUID_PATTERN.test(machine)) {
+      ignored += 1;
+      continue;
+    }
+    machines.add(machine);
+    if (machines.size > MAX_LISTED_INBOXES)
+      return { ok: false, reason: "too-many-inboxes" };
+  }
+  return {
+    ok: true,
+    value: { machines: [...machines].sort(), ignored },
+  };
 }
 
 // 宛先 store は自分で作った bare repo だが、local config は攻撃者が差し替え得る。
@@ -550,7 +599,7 @@ async function storePathIssue(
 
 async function ensureStore(
   context: TransportContext,
-  operation: "readRef" | "readTree" | "publishTree",
+  operation: GitTransportOperation,
   destinationId: string,
 ): Promise<{ ok: true; dir: string } | Failure> {
   const paths = destinationPaths(context.home, destinationId);
@@ -894,6 +943,43 @@ export function createGitTransport(
     return { ok: true, value: { ref: request.ref, tip: tip.tip } };
   };
 
+  const listInboxes = async (
+    request: ListInboxesRequest,
+  ): Promise<GitTransportOutcome<ListInboxesResult>> => {
+    if (!DESTINATION_ID_PATTERN.test(request.destinationId))
+      return fail(ioError("listInboxes", "invalid-destination-id"));
+    const access = await remoteAccess(
+      context,
+      "listInboxes",
+      request.destinationId,
+    );
+    if (!access.ok) return access;
+    const scoped = withCredential(context, access.credential);
+    const store = await ensureStore(
+      scoped,
+      "listInboxes",
+      request.destinationId,
+    );
+    if (!store.ok) return store;
+    const result = await run(
+      scoped,
+      [
+        "ls-remote",
+        "--heads",
+        access.url,
+        `refs/heads/${LEARNINGS_INBOX_BRANCH_PREFIX}*`,
+      ],
+      store.dir,
+      { maxBuffer: MAX_INBOX_LIST_BYTES },
+    );
+    if (result.code === null && result.stderr.includes("output-too-large"))
+      return fail(ioError("listInboxes", "inbox-list-too-large"));
+    if (result.code !== 0) return fail(gitErrorOf("listInboxes", result));
+    const listing = parseInboxListing(result.stdout);
+    if (!listing.ok) return fail(ioError("listInboxes", listing.reason));
+    return { ok: true, value: listing.value };
+  };
+
   const readTree = async (
     request: ReadTreeRequest,
   ): Promise<GitTransportOutcome<ReadTreeResult>> => {
@@ -1139,5 +1225,5 @@ export function createGitTransport(
     });
   };
 
-  return { readRef, readTree, publishTree };
+  return { readRef, listInboxes, readTree, publishTree };
 }

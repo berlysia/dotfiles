@@ -41,6 +41,7 @@ import {
 import { collectionEventHash } from "../lib/agent-collection/events.ts";
 import {
   createGitTransport,
+  MAX_LISTED_INBOXES,
   type TransportRunGit,
 } from "../lib/agent-collection/git-transport.ts";
 import { loadCollectionConfig } from "../lib/agent-collection/config.ts";
@@ -335,6 +336,7 @@ function guardedTransport(
       : []);
   return {
     readRef: (request) => execution.transport.readRef(request),
+    listInboxes: (request) => execution.transport.listInboxes(request),
     readTree: (request) => execution.transport.readTree(request),
     publishTree: async (request) => {
       const verified = await execution.authorize(destination);
@@ -390,10 +392,22 @@ export function processAdoptedText(
     readonly deferred: readonly unknown[];
     readonly skipped: readonly unknown[];
   },
+  listed: {
+    readonly machines: readonly string[];
+    readonly ignored: number;
+  } | null = null,
 ): string {
-  const adopted = `採用した: ${destinationId} +${collected.receipts.length + collected.deferred.length} receipts（deferred ${collected.deferred.length}）\n`;
+  const machinesLine =
+    listed === null
+      ? ""
+      : `端末: ${listed.machines.join(", ")}（リモートから列挙）${
+          listed.ignored > 0
+            ? `（形の合わない inbox branch を ${listed.ignored} 本無視）`
+            : ""
+        }\n`;
+  const adopted = `${machinesLine}採用した: ${destinationId} +${collected.receipts.length + collected.deferred.length} receipts（deferred ${collected.deferred.length}）\n`;
   if (collected.skipped.length === 0) return adopted;
-  return `${adopted}  残り ${collected.skipped.length} 件: 1 回の上限（${MAX_EVENTS_PER_RUN} 件）に達したので次回に回した\n  next: 同じ --machine で share process をもう一度実行する\n`;
+  return `${adopted}  残り ${collected.skipped.length} 件: 1 回の上限（${MAX_EVENTS_PER_RUN} 件）に達したので次回に回した\n  next: share process をもう一度実行する（--machine を付けたときは同じ指定で）\n`;
 }
 
 /** 保存済みの machine ID を読むだけ（作らない）。 */
@@ -677,19 +691,55 @@ async function runNetwork(
 
     const collectCentralOnce = async (
       execution: ShareExecution,
-      machineIds: readonly string[],
+      machineIds: readonly string[] | null,
     ): Promise<ShareCliResult> => {
       // git を 1 つも起動する前に宛先を確かめる（資格情報の失敗で git を走らせない）。
       const verified = await execution.authorize(destination);
       if (!verified.ok) return unauthorized(verified.reason);
+      const transport = guardedTransport(deps, execution, destination);
+      // --machine 無しのときだけ、リモートの inbox を列挙する（authorize の後）。
+      let listed: { machines: readonly string[]; ignored: number } | null =
+        null;
+      if (machineIds === null) {
+        const listing = await transport.listInboxes({
+          destinationId: destination.id,
+        });
+        if (!listing.ok) {
+          const error = listing.error;
+          if (error.kind === "io" && error.reason === "too-many-inboxes")
+            return fail(
+              `inbox が ${MAX_LISTED_INBOXES} 本を超えた（${error.reason}）。--machine=<端末 UUID> で絞る`,
+              2,
+            );
+          if (error.kind === "io" && error.reason === "inbox-list-too-large")
+            return fail(
+              `inbox の一覧が大きすぎる（${error.reason}）。--machine=<端末 UUID> で絞る`,
+              2,
+            );
+          return fail(
+            `inbox を列挙できなかった（${error.kind === "io" ? error.reason : error.kind}）`,
+            2,
+          );
+        }
+        listed = listing.value;
+        if (listed.machines.length === 0)
+          return done(
+            0,
+            `処理する inbox が無い: ${destination.id}${
+              listed.ignored > 0
+                ? `（形の合わない inbox branch を ${listed.ignored} 本無視）`
+                : ""
+            }\n`,
+          );
+      }
       const collected = await collectDestination({
         destination,
-        transport: guardedTransport(deps, execution, destination),
-        inboxMachines: machineIds,
+        transport,
+        inboxMachines: listed === null ? (machineIds ?? []) : listed.machines,
       });
       switch (collected.kind) {
         case "published":
-          return done(0, processAdoptedText(destination.id, collected));
+          return done(0, processAdoptedText(destination.id, collected, listed));
         case "idle":
           return done(
             0,
@@ -804,19 +854,11 @@ async function runNetwork(
       case "process": {
         if (!deps.human) return fail("process は人が明示して実行する");
         if (deps.execution === undefined) return fail("通信の設定が無い", 2);
-        const stored = readStoredMachineId(deps.store);
-        const inboxMachines =
-          machineList.length > 0
-            ? machineList
-            : stored === null
-              ? []
-              : [stored];
-        if (inboxMachines.length === 0)
-          return fail(
-            "process は --machine=<端末 UUID> で処理対象を指定する",
-            1,
-          );
-        const central = await collectCentralOnce(deps.execution, inboxMachines);
+        // --machine 無しは、リモートの inbox を列挙して全部処理する。
+        const central = await collectCentralOnce(
+          deps.execution,
+          machineList.length > 0 ? machineList : null,
+        );
         if (central.exitCode !== 0) return central;
         const received = await receiveOnce();
         return done(
