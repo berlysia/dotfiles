@@ -8,7 +8,7 @@
 - 設定は端末ごとに `~/.config/agent-collection/config.json` と `no-sync.json` に置き、配布物には含めない。`no-sync.json` は今は空である。
 - 送信・受信・中央処理は、どれも自動では動かない。hook や cron からは呼ばない。
   - 各端末: `agent-learnings share send` で自分の inbox branch へ送り、`share receive` で catalog を取得する。エージェントも実行できる。
-  - 中央処理: CITRINE で、人が端末から `share process --machine <UUID>...` を実行する。どちらかの端末で send した後に実行する。
+  - 中央処理: CITRINE で、人が端末から `share process` を実行する。宛先 repo の inbox branch をすべて処理する。どちらかの端末で send した後に実行する。
 - ghtkn agent が閉じている間は、send・receive・process が認証で止まる。復旧は `ghk unlock mine` である。
 
 ### 2 台目を足す手順
@@ -18,11 +18,11 @@
 3. 設定の 2 ファイルを置く。
 4. 学びのある repo ごとに、その checkout で `share migrate`（dry-run）を見てから、人が `share migrate --apply` を実行する。`--apply` は journal・outbox・cursor を一度に書くので、続く `collect` は不要である。
 5. `share send` を実行し、再実行で 0 件になることを確かめる。
-6. CITRINE で `share process` に新しい端末の UUID を足して実行し、両端末で `share receive` する。
+6. CITRINE で `share process` を実行し、新しい端末が処理した端末の行に出ることを確かめる。続けて両端末で `share receive` する。
 
 ## 決めること
 
-- [ ] 会社の学びと feedback の宛先: repo、private であること、書き込み権限を持つ actor、認証 profile。設定するまで、会社の学びは送らない。
+- [ ] 会社の学びと feedback の宛先: repo、private であること、書き込み権限を持つ actor、認証 profile。設定するまで、会社の学びは送らない。設定するときは、`share process` が push できる同僚の inbox もすべて処理することを踏まえ、`--machine` で絞るかを決める（ADR-0086）。
 - [ ] 保存先を変更したときの扱い: destination ID を変えるか、同じ ID で repo を変えて旧状態を保留するか。
 - [ ] origin の無い学び（BIXBITE の `local-llm-dashboard`、15 件）は保留のままである。送らない方針を続けるかを決める。
 
@@ -37,7 +37,7 @@
 
 ## 運用で気をつけること
 
-- 1 回の `process` で採用するのは 100 event までである（`MAX_EVENTS_PER_RUN`、設定で緩められない）。上限で止まったときは、出力に残りの件数と `next:` の行が出るので、同じ `--machine` で process を繰り返す。
+- 1 回の `process` で採用するのは 100 event までである（`MAX_EVENTS_PER_RUN`、設定で緩められない）。上限で止まったときは、出力に残りの件数と `next:` の行が出るので、process をもう一度実行する（`--machine` を付けたときは同じ指定で）。
 - 人の操作（`migrate --apply`・`process`・`merge --apply`）は、stdin と stdout の両方が端末のときだけ受け付ける。`| head` などで出力をパイプに流すと、人が実行しても「人が明示して実行する」で拒否される。拒否の文言はどの条件で落ちたかを示さない。
 - `share status` の「保留」には、宛先を設定する前に local-only で記録した journal が出続ける。移行で置き換わった分も含まれるので、件数だけで未送信と読まない。
 - receive は catalog の世代を cache に残す。初回運用の後、CITRINE の cache には 2 世代（計 2.3 MiB）が残っていた。

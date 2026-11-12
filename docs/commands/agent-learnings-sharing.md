@@ -110,13 +110,12 @@ remote の branch は固定である。端末は `agent-learnings/inbox/<machine
 
 1. `agent-learnings init` を実行し、`agent-learnings` の store を用意する。
 2. 設定を置き、`agent-learnings share route` で、いまの repo の宛先判定を確かめる。
-3. 両端末の UUID を store の `.state/agent-collection-machine-id` で確認する。未作成なら、共有対象の学びを保存するか、手順 5 の実収集で作成されてから確認する。
-4. `agent-learnings share migrate` を実行し、候補と保留の件数を見る。内容が想定どおりなら `agent-learnings share migrate --apply` を実行する。
-5. `agent-learnings share collect --dry-run` を実行し、outbox に書く予定の件数を見る。初回だけ `agent-learnings share collect --initial-import` を付け、確定した journal から outbox を作る。
-6. `agent-learnings share send` を実行し、自分の inbox branch へ送る。送信後、`pending/` から `sent/` へ移る。
-7. `agent-learnings share process --machine <A の UUID> --machine <B の UUID>` を人が実行する。両方の inbox が処理され、catalog が公開される。`--machine` を省略した場合、自分以外の端末は処理しない。
-8. B の端末で `agent-learnings share receive` を実行し、最後に検証した catalog を cache に置く。
-9. B で `agent-learnings show` を実行し、共有の学びが `personal:L-…` の形で出ることを確かめる。`agent-learnings show --grep=<語>` と `agent-learnings show --destination=<destination>` も同じ有効ビューを使う。
+3. `agent-learnings share migrate` を実行し、候補と保留の件数を見る。内容が想定どおりなら `agent-learnings share migrate --apply` を実行する。
+4. `agent-learnings share collect --dry-run` を実行し、outbox に書く予定の件数を見る。初回だけ `agent-learnings share collect --initial-import` を付け、確定した journal から outbox を作る。
+5. `agent-learnings share send` を実行し、自分の inbox branch へ送る。送信後、`pending/` から `sent/` へ移る。
+6. `agent-learnings share process` を人が実行する。宛先 repo にある inbox branch（`agent-learnings/inbox/<UUID>`）をすべて処理し、処理した端末を 1 行で出してから catalog を公開する。push できる人の inbox はすべて対象になる。端末を絞るときは `--machine <UUID>` を付け、その端末だけを処理する（ADR-0086）。
+7. B の端末で `agent-learnings share receive` を実行し、最後に検証した catalog を cache に置く。
+8. B で `agent-learnings show` を実行し、共有の学びが `personal:L-…` の形で出ることを確かめる。`agent-learnings show --grep=<語>` と `agent-learnings show --destination=<destination>` も同じ有効ビューを使う。
 
 成功した次の段階へ進む前に、各操作の出力の件数を確かめる。`collect` は「書いた」「既存」「保留」を分けて出し、`send` は「sent」「held」「rejected」「failed」を分けて出す。`held` がある状態を送信済みとして扱わない。
 
