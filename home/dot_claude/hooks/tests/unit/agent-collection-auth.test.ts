@@ -2,9 +2,13 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { describe, it } from "node:test";
 import {
   classifyAuthFailure,
+  classifyGhtknFailure,
   legacyEnvironment,
+  resolveAuthToken,
   verifyDestination,
   type AuthDeps,
+  type AuthGhtknCall,
+  type AuthGhtknOutcome,
   type AuthGhOutcome,
 } from "../../lib/agent-collection/auth.ts";
 import {
@@ -20,8 +24,14 @@ import type {
 import {
   destinationRefFor,
   fakeRunGh,
+  fakeRunGhtkn,
   ghFail,
   ghOk,
+  ghtknFail,
+  ghtknMissing,
+  ghtknOk,
+  ghtknTimeout,
+  personalGhtknConfig,
   personalTokenConfig,
   repoViewJson,
   sampleConfig,
@@ -47,6 +57,32 @@ function depsFor(
   return {
     calls: fake.calls,
     deps: { home: HOME, parentEnv, runGh: fake.runGh },
+  };
+}
+
+function ghtknDepsFor(
+  parentEnv: Record<string, string | undefined>,
+  handler: (call: AuthGhtknCall) => AuthGhtknOutcome,
+  ghHandler: (call: {
+    argv: readonly string[];
+    env: Record<string, string>;
+  }) => AuthGhOutcome,
+): {
+  deps: AuthDeps;
+  ghCalls: unknown[];
+  ghtknCalls: unknown[];
+} {
+  const gh = fakeRunGh(ghHandler);
+  const ghtkn = fakeRunGhtkn(handler);
+  return {
+    ghCalls: gh.calls,
+    ghtknCalls: ghtkn.calls,
+    deps: {
+      home: HOME,
+      parentEnv,
+      runGh: gh.runGh,
+      runGhtkn: ghtkn.runGhtkn,
+    },
   };
 }
 
@@ -345,6 +381,239 @@ describe("agent-collection auth", () => {
     strictEqual(result.reason, "insufficient-permission");
     strictEqual(Object.keys(result).sort().join(","), "ok,reason");
     strictEqual(JSON.stringify(result).includes(TOKEN), false);
+  });
+
+  it("ghtkn の token で宛先を検証し、GH_TOKEN には ghtkn の値だけを渡す", async () => {
+    const config = personalGhtknConfig();
+    const destination = destinationRefFor(config, "personal", "learnings");
+    const run = ghtknDepsFor(
+      {
+        PATH: "/bin",
+        LANG: "ja_JP.UTF-8",
+        XDG_CONFIG_HOME: "/home/tester/.config",
+        GH_TOKEN: "public",
+        GITHUB_TOKEN: "public",
+      },
+      () => ghtknOk("ghu_x\n"),
+      tokenHandler(
+        "berlysia",
+        ghOk(repoViewJson({ owner: "berlysia", viewerPermission: "ADMIN" })),
+      ),
+    );
+    const result = await verifyDestination(run.deps, {
+      channel: "learnings",
+      destination,
+      config,
+    });
+    strictEqual(result.ok, true);
+    if (!result.ok) throw new Error("expected ok");
+    strictEqual(result.login, "berlysia");
+    strictEqual(result.permission, "ADMIN");
+
+    // runner には deps の home と親環境だけを渡す（env の絞り込みは ghtkn.ts が持つ）。
+    strictEqual(run.ghtknCalls.length, 1);
+    const ghtknCall = run.ghtknCalls[0] as AuthGhtknCall;
+    strictEqual(ghtknCall.home, HOME);
+    strictEqual(ghtknCall.parentEnv["XDG_CONFIG_HOME"], "/home/tester/.config");
+
+    // gh へは ghtkn の値だけを GH_TOKEN として渡す（親の GH_TOKEN ではない）。
+    strictEqual(run.ghCalls.length, 2);
+    for (const call of run.ghCalls) {
+      strictEqual(envOf(call)["GH_TOKEN"], "ghu_x");
+      strictEqual(envOf(call)["GH_HOST"], "github.com");
+      strictEqual(envOf(call)["GITHUB_TOKEN"], undefined);
+    }
+  });
+
+  it("ghtkn の失敗は stderr の分類で固定の理由になり gh を起動しない", async () => {
+    const config = personalGhtknConfig();
+    const destination = destinationRefFor(config, "personal", "learnings");
+    const cases: readonly (readonly [AuthGhtknOutcome, string])[] = [
+      [ghtknFail(1, "ghtkn: the agent is locked"), "credentials-locked"],
+      [ghtknFail(1, "ghtkn: agent is not running"), "credentials-agent-down"],
+      [
+        ghtknFail(1, "ghtkn: no valid GitHub App User access token"),
+        "credentials-unavailable",
+      ],
+      [ghtknTimeout(), "credentials-unavailable"],
+      [ghtknOk("   \n"), "credentials-unavailable"],
+      [ghtknOk("ghu_x\nghu_y\n"), "credentials-unavailable"],
+      [ghtknMissing(), "gh-missing"],
+    ];
+    for (const [outcome, reason] of cases) {
+      const run = ghtknDepsFor(
+        {},
+        () => outcome,
+        () => ghOk(""),
+      );
+      const result = await verifyDestination(run.deps, {
+        channel: "learnings",
+        destination,
+        config,
+      });
+      if (result.ok) throw new Error(`expected failure: ${reason}`);
+      strictEqual(result.reason, reason);
+      strictEqual(run.ghtknCalls.length, 1, reason);
+      strictEqual(run.ghCalls.length, 0, reason);
+    }
+  });
+
+  it("ghtkn の失敗は同じ deps なら 1 回だけ起動して覚える", async () => {
+    const config = personalGhtknConfig();
+    const destination = destinationRefFor(config, "personal", "learnings");
+    const run = ghtknDepsFor(
+      {},
+      () => ghtknFail(1, "agent is locked"),
+      () => ghOk(""),
+    );
+    for (const channel of ["feedback", "learnings"] as Channel[]) {
+      const result = await verifyDestination(run.deps, {
+        channel,
+        destination: destinationRefFor(config, "personal", channel),
+        config,
+      });
+      if (result.ok) throw new Error("expected failure");
+      strictEqual(result.reason, "credentials-locked");
+    }
+    strictEqual(run.ghtknCalls.length, 1);
+    strictEqual(run.ghCalls.length, 0);
+  });
+
+  it("deps が違えば ghtkn を instance ごとに 1 回ずつ起動する", async () => {
+    const config = personalGhtknConfig();
+    const destination = destinationRefFor(config, "personal", "learnings");
+    const handler = tokenHandler(
+      "berlysia",
+      ghOk(repoViewJson({ owner: "berlysia", viewerPermission: "ADMIN" })),
+    );
+    const first = ghtknDepsFor({}, () => ghtknOk("ghu_x\n"), handler);
+    const second = ghtknDepsFor({}, () => ghtknOk("ghu_x\n"), handler);
+    for (const run of [first, second]) {
+      const result = await verifyDestination(run.deps, {
+        channel: "learnings",
+        destination,
+        config,
+      });
+      strictEqual(result.ok, true);
+    }
+    strictEqual(first.ghtknCalls.length, 1);
+    strictEqual(second.ghtknCalls.length, 1);
+  });
+
+  it("ghtkn profile でも host 不一致は gh も ghtkn も起動しない", async () => {
+    const config = personalGhtknConfig();
+    const destination = {
+      ...destinationRefFor(config, "personal", "learnings"),
+      repo: "ghe.example.com/berlysia/learnings",
+    };
+    const run = ghtknDepsFor(
+      {},
+      () => ghtknOk("ghu_x\n"),
+      () => ghOk(""),
+    );
+    const result = await verifyDestination(run.deps, {
+      channel: "learnings",
+      destination,
+      config,
+    });
+    if (result.ok) throw new Error("expected failure");
+    strictEqual(result.reason, "host-mismatch");
+    strictEqual(run.ghtknCalls.length, 0);
+    strictEqual(run.ghCalls.length, 0);
+  });
+
+  it("ghtkn の失敗の戻り値にも例外にも token を含めない", async () => {
+    const config = personalGhtknConfig();
+    const destination = destinationRefFor(config, "personal", "learnings");
+
+    // token は取れても本人性が合わない場合。
+    const identity = ghtknDepsFor(
+      {},
+      () => ghtknOk(TOKEN),
+      tokenHandler("someone", ghOk(repoViewJson())),
+    );
+    const identityResult = await verifyDestination(identity.deps, {
+      channel: "learnings",
+      destination,
+      config,
+    });
+    if (identityResult.ok) throw new Error("expected failure");
+    strictEqual(identityResult.reason, "identity-mismatch");
+    strictEqual(JSON.stringify(identityResult).includes(TOKEN), false);
+
+    // stderr に token らしき値が混ざっても、返すのは理由コードだけ。
+    const leaked = ghtknDepsFor(
+      {},
+      () => ghtknFail(1, `no valid GitHub App User access token: ${TOKEN}`),
+      () => ghOk(""),
+    );
+    const leakedResult = await verifyDestination(leaked.deps, {
+      channel: "learnings",
+      destination,
+      config,
+    });
+    if (leakedResult.ok) throw new Error("expected failure");
+    strictEqual(leakedResult.reason, "credentials-unavailable");
+    strictEqual(Object.keys(leakedResult).sort().join(","), "ok,reason");
+    strictEqual(JSON.stringify(leakedResult).includes(TOKEN), false);
+  });
+
+  it("解決器は token-env と ghtkn を同じ形で返し、legacy は扱わない", () => {
+    const config = personalGhtknConfig();
+    const ghtknProfile = config.authProfiles["personal"];
+    if (ghtknProfile === undefined) throw new Error("missing profile");
+    const run = ghtknDepsFor(
+      { GH_TOKEN: "public" },
+      () => ghtknOk("ghu_x\n"),
+      () => ghOk(""),
+    );
+    deepStrictEqual(resolveAuthToken(run.deps, ghtknProfile), {
+      ok: true,
+      token: "ghu_x",
+    });
+    // 同じ deps の 2 回目は起動しない（成功も覚える）。
+    deepStrictEqual(resolveAuthToken(run.deps, ghtknProfile), {
+      ok: true,
+      token: "ghu_x",
+    });
+    strictEqual(run.ghtknCalls.length, 1);
+
+    deepStrictEqual(
+      resolveAuthToken(run.deps, {
+        kind: "token-env",
+        host: "github.com",
+        expectedLogin: "berlysia",
+        tokenEnv: "PERSONAL_GH_TOKEN",
+      }),
+      { ok: false, reason: "missing-credentials" },
+    );
+    deepStrictEqual(
+      resolveAuthToken(run.deps, { kind: "legacy-personal-feedback" }),
+      { ok: false, reason: "unsupported-profile" },
+    );
+  });
+
+  it("runner 未注入の ghtkn profile は送信しない", async () => {
+    const config = personalGhtknConfig();
+    const destination = destinationRefFor(config, "personal", "learnings");
+    const { deps, calls } = depsFor({ GH_TOKEN: "public" }, () => ghOk(""));
+    const result = await verifyDestination(deps, {
+      channel: "learnings",
+      destination,
+      config,
+    });
+    if (result.ok) throw new Error("expected failure");
+    // 起動を持たない層なので、実装の無い ghtkn は使わない（token-env へも fallback しない）。
+    strictEqual(result.reason, "unsupported-profile");
+    strictEqual(calls.length, 0);
+  });
+
+  it("ENOENT 以外の起動失敗も理由コードへ寄せる", () => {
+    strictEqual(
+      classifyGhtknFailure({ ...ghtknMissing(), spawnError: "EACCES" }),
+      "credentials-unavailable",
+    );
+    strictEqual(classifyGhtknFailure(ghtknMissing()), "gh-missing");
   });
 
   it("gh の失敗を固定の理由へ寄せる", () => {

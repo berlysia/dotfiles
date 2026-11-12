@@ -19,6 +19,7 @@ import {
   MACHINE_ID,
   OTHER_MACHINE_ID,
   memoryConfigIo,
+  personalGhtknConfigDocument,
   personalTokenConfigDocument,
   sampleConfigDocument,
 } from "../support/agent-collection-fixtures.ts";
@@ -130,6 +131,74 @@ describe("agent-collection config", () => {
     strictEqual(
       destinationOf(differentRepo, "personal").learningsRepo,
       "github.com/berlysia/learnings",
+    );
+  });
+
+  it("ghtkn profile を受理し、明示 personal の認証として扱う", () => {
+    const config = parseOk(personalGhtknConfigDocument());
+    strictEqual(config.personalSource, "explicit");
+    const profile = config.authProfiles["personal"];
+    if (profile === undefined) throw new Error("missing profile: personal");
+    strictEqual(profile.kind, "ghtkn");
+    if (profile.kind !== "ghtkn") throw new Error("expected ghtkn");
+    strictEqual(profile.host, "github.com");
+    strictEqual(profile.expectedLogin, "berlysia");
+    strictEqual(destinationOf(config, "personal").authProfile, "personal");
+  });
+
+  it("ghtkn は github.com 以外と余分な key を拒否する", () => {
+    const withProfile = (profile: unknown) => ({
+      version: 1,
+      authProfiles: { personal: profile },
+      destinations: [
+        {
+          id: "personal",
+          feedbackRepo: "github.com/berlysia/dotfiles-feedback",
+          learningsRepo: null,
+          authProfile: "personal",
+        },
+      ],
+    });
+    strictEqual(
+      parseError(
+        withProfile({
+          kind: "ghtkn",
+          host: "ghe.example.com",
+          expectedLogin: "berlysia",
+        }),
+      ),
+      "invalid-auth-profile",
+    );
+    strictEqual(
+      parseError(
+        withProfile({
+          kind: "ghtkn",
+          host: "github.com",
+          expectedLogin: "berlysia",
+          tokenEnv: "PERSONAL_GH_TOKEN",
+        }),
+      ),
+      "invalid-auth-profile",
+    );
+    strictEqual(
+      parseError(withProfile({ kind: "ghtkn", host: "github.com" })),
+      "invalid-auth-profile",
+    );
+  });
+
+  it("kind だけが違う profile は別の policy hash になる", () => {
+    const ghtkn = parseOk(personalGhtknConfigDocument());
+    const tokenEnv = parseOk(personalTokenConfigDocument());
+    strictEqual(
+      destinationOf(ghtkn, "personal").policyHash ===
+        destinationOf(tokenEnv, "personal").policyHash,
+      false,
+    );
+    // 同じ kind で整形だけが違う設定は同じ hash のまま。
+    strictEqual(
+      destinationOf(parseOk(personalGhtknConfigDocument()), "personal")
+        .policyHash,
+      destinationOf(ghtkn, "personal").policyHash,
     );
   });
 

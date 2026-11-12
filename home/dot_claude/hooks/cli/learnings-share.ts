@@ -14,11 +14,13 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import {
-  tokenEnvName,
+  resolveAuthToken,
   verifyDestination,
+  type AuthDeps,
   type AuthGhCall,
   type AuthGhOutcome,
 } from "../lib/agent-collection/auth.ts";
+import { runGhtkn } from "../lib/agent-collection/ghtkn.ts";
 import { readCachedGeneration } from "../lib/agent-collection/effective-view.ts";
 import {
   formatEntryReference,
@@ -37,7 +39,10 @@ import {
   type ProposalSnapshotRead,
 } from "../lib/agent-collection/collect-local.ts";
 import { collectionEventHash } from "../lib/agent-collection/events.ts";
-import { createGitTransport } from "../lib/agent-collection/git-transport.ts";
+import {
+  createGitTransport,
+  type TransportRunGit,
+} from "../lib/agent-collection/git-transport.ts";
 import { loadCollectionConfig } from "../lib/agent-collection/config.ts";
 import {
   checkPathContainment,
@@ -89,6 +94,7 @@ import {
 } from "../lib/agent-collection/send.ts";
 import {
   buildCollectionStatus,
+  credentialsNextLine,
   readDestinationStatus,
   renderCollectionStatus,
 } from "../lib/agent-collection/status.ts";
@@ -102,6 +108,7 @@ import {
   type SourceEntry,
   type DestinationRef,
   type RouteDecision,
+  type TokenAuthProfile,
 } from "../lib/agent-collection/types.ts";
 import {
   committedEntryPayload,
@@ -160,6 +167,19 @@ const done = (exitCode: number, stdout = "", stderr = ""): ShareCliResult => ({
 
 const fail = (message: string, exitCode = 1): ShareCliResult =>
   done(exitCode, "", `${message}\n`);
+
+/**
+ * 宛先の検証に失敗したときの結果。未完了（2）で止め、理由は資格情報の理由コード
+ * だけで示す。ghtkn の失敗には、その場で打てる次の一手（固定の 1 行）を添える。
+ */
+const unauthorized = (reason: string): ShareCliResult => {
+  const next = credentialsNextLine(reason);
+  return done(
+    2,
+    "",
+    `宛先を検証できない（${reason}）\n${next === null ? "" : `${next}\n`}`,
+  );
+};
 
 const USAGE = [
   "usage: agent-learnings share <command>",
@@ -610,8 +630,7 @@ async function runNetwork(
           2,
         );
       const verified = await deps.execution.authorize(destination);
-      if (!verified.ok)
-        return fail(`宛先を検証できない（${verified.reason}）`, 2);
+      if (!verified.ok) return unauthorized(verified.reason);
       const received = await receiveCatalog(
         {
           home: deps.home,
@@ -642,6 +661,9 @@ async function runNetwork(
       execution: ShareExecution,
       machineIds: readonly string[],
     ): Promise<ShareCliResult> => {
+      // git を 1 つも起動する前に宛先を確かめる（資格情報の失敗で git を走らせない）。
+      const verified = await execution.authorize(destination);
+      if (!verified.ok) return unauthorized(verified.reason);
       const collected = await collectDestination({
         destination,
         transport: guardedTransport(deps, execution, destination),
@@ -675,6 +697,11 @@ async function runNetwork(
         return fail(`pending を読めない（${pending.reason}）`, 2);
       if (pending.events.length === 0)
         return done(0, `送る event が無い: ${destination.id}\n`);
+      // inbox を読む（git を起動する）前に宛先を確かめる。送る側の再検証
+      // （sendPending の authorize）はそのまま残す。同じ AuthDeps なので
+      // ghtkn の起動はこの実行で 1 回だけ。
+      const verified = await execution.authorize(destination);
+      if (!verified.ok) return unauthorized(verified.reason);
       const report = await sendPending({
         destination,
         machineId,
@@ -1105,8 +1132,7 @@ async function runMerge(
     );
   if (deps.execution === undefined) return fail("通信の設定が無い", 2);
   const authorized = await deps.execution.authorize(routed.destination);
-  if (!authorized.ok)
-    return fail(`宛先を検証できない（${authorized.reason}）`, 2);
+  if (!authorized.ok) return unauthorized(authorized.reason);
   const built = buildCatalogTreeRecords(
     cached.generation.catalog,
     plan.entries,
@@ -1902,55 +1928,89 @@ function runGh(call: AuthGhCall): Promise<AuthGhOutcome> {
 }
 
 /**
- * 設定から通信の実体を作る。token-env の profile だけを使い、legacy の personal
- * feedback 用 profile は学びの通信に使わない（資格情報が無ければ停止する）。
- * 何も足りなければ null を返し、呼出側は通信を未完了として扱う。
+ * 設定から通信の実体を作る。使うのは token-env と ghtkn の profile だけで、
+ * legacy の personal feedback 用 profile は学びの通信に使わない。
+ *
+ * token はここでは取らない。authorize（verifyDestination）と配送の credential が
+ * 同じ AuthDeps を共有するので、最初に必要になった時点で ghtkn が 1 回だけ起動し、
+ * 検証と push が同じ token を使う。status・route・migrate・collect のように
+ * 通信しないコマンドはこの実体を作るだけで、ghtkn を起動しない。
+ * 何も足りなければ undefined を返し、呼出側は通信を未完了として扱う。
  */
 export function createShareExecution(input: {
   home: string;
   env: Readonly<Record<string, string | undefined>>;
+  /**
+   * テスト用の口。本番の CLI は渡さない（設定と本物の git だけを使う）。
+   * tests/heavy は、ローカルの bare repo を宛先にし、git へ渡った argv と env を
+   * 記録するために使う。
+   */
+  test?: {
+    /** 設定の `https://…` の代わりに使う宛先 ID → remote URL。 */
+    remotes: Readonly<Record<string, string>>;
+    /** 配送が git を起動する境界。記録してから本物へ渡す。 */
+    runGit?: TransportRunGit;
+  };
 }): ShareExecution | undefined {
   const loaded = loadCollectionConfig({ home: input.home, io: nodeConfigIo() });
   if (!loaded.ok) return undefined;
   const remotes: Record<string, string> = {};
-  const credentials: Record<
-    string,
-    { host: string; username: string; token: string }
-  > = {};
+  // 宛先 ID → その宛先の profile。credential は必要になった宛先の分だけ引く。
+  const profiles = new Map<string, TokenAuthProfile>();
   for (const destination of loaded.config.destinations) {
     if (destination.learningsRepo === null) continue;
     const profile = loaded.config.authProfiles[destination.authProfile];
-    if (profile === undefined || profile.kind !== "token-env") continue;
-    remotes[destination.id] = `https://${destination.learningsRepo}.git`;
-    const raw = input.env[profile.tokenEnv];
-    const token = typeof raw === "string" ? raw.trim() : "";
-    if (token === "") continue;
+    if (profile === undefined || profile.kind === "legacy-personal-feedback")
+      continue;
+    // 資格情報を渡す先は repo の host と一致するときだけ（別 host へ流用しない）。
     const [host] = destination.learningsRepo.split("/");
     if (host !== profile.host) continue;
-    // GH_TOKEN 系の変数名は host で決まる（Enterprise は GH_ENTERPRISE_TOKEN）。
-    if (tokenEnvName(profile.host).length === 0) continue;
-    credentials[destination.id] = {
-      host: profile.host,
-      username: "x-access-token",
-      token,
-    };
+    remotes[destination.id] =
+      input.test?.remotes[destination.id] ??
+      `https://${destination.learningsRepo}.git`;
+    profiles.set(destination.id, profile);
   }
   if (Object.keys(remotes).length === 0) return undefined;
+  // 検証と配送で 1 つの AuthDeps。ghtkn の結果はこの instance の中だけで覚える。
+  const authDeps: AuthDeps = {
+    home: input.home,
+    parentEnv: input.env,
+    runGh,
+    runGhtkn,
+  };
   return {
     transport: createGitTransport({
       home: input.home,
       remotes,
-      credentials,
+      // ローカルの bare repo を使うのはテストの口を渡されたときだけ。
+      ...(input.test === undefined ? {} : { allowLocalRemotes: true }),
+      ...(input.test?.runGit === undefined
+        ? {}
+        : { runGit: input.test.runGit }),
+      // 宛先を初めて必要としたときにだけ token を引く（成否とも使い回す）。
+      credentials: (destinationId) => {
+        const profile = profiles.get(destinationId);
+        if (profile === undefined)
+          return { ok: false as const, reason: "missing-profile" };
+        const resolved = resolveAuthToken(authDeps, profile);
+        if (!resolved.ok)
+          return { ok: false as const, reason: resolved.reason };
+        return {
+          ok: true as const,
+          credential: {
+            host: profile.host,
+            username: "x-access-token",
+            token: resolved.token,
+          },
+        };
+      },
     }),
     authorize: async (destination) =>
-      verifyDestination(
-        { home: input.home, parentEnv: input.env, runGh },
-        {
-          channel: "learnings",
-          destination,
-          config: loaded.config,
-        },
-      ).then((result) =>
+      verifyDestination(authDeps, {
+        channel: "learnings",
+        destination,
+        config: loaded.config,
+      }).then((result) =>
         result.ok
           ? { ok: true as const }
           : { ok: false as const, reason: result.reason },

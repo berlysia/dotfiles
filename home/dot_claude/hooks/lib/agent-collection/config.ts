@@ -140,6 +140,30 @@ function canonicalRoutes(routes: readonly ConfigRoute[]): JsonObject[] {
 }
 
 /**
+ * profile のうち policy の意味を持つ値だけを射影する。kind を必ず含めるので、
+ * 同じ host/login でも kind が違えば別 policy として hash が変わる。
+ */
+function canonicalAuthProfile(profile: AuthProfile): JsonObject {
+  switch (profile.kind) {
+    case "token-env":
+      return {
+        kind: profile.kind,
+        host: profile.host,
+        expectedLogin: profile.expectedLogin,
+        tokenEnv: profile.tokenEnv,
+      };
+    case "ghtkn":
+      return {
+        kind: profile.kind,
+        host: profile.host,
+        expectedLogin: profile.expectedLogin,
+      };
+    case "legacy-personal-feedback":
+      return { kind: profile.kind };
+  }
+}
+
+/**
  * 送信判定に関係する値だけから policy hash を作る。
  * destination 自身に加えて、routes・learningsEnabled・profile・personal の種別を含めるので、
  * route policy が変われば旧 cache は使われない。ファイルの整形や route の順序では変わらない。
@@ -157,17 +181,7 @@ export function computePolicyHash(
       learningsRepo: destination.learningsRepo,
       authProfile: destination.authProfile,
     },
-    authProfile:
-      profile === undefined
-        ? null
-        : profile.kind === "token-env"
-          ? {
-              kind: profile.kind,
-              host: profile.host,
-              expectedLogin: profile.expectedLogin,
-              tokenEnv: profile.tokenEnv,
-            }
-          : { kind: profile.kind },
+    authProfile: profile === undefined ? null : canonicalAuthProfile(profile),
     learningsEnabled: scope.learningsEnabled,
     personalSource: scope.personalSource,
     defaultOwner: DEFAULT_PERSONAL_OWNER,
@@ -230,7 +244,28 @@ function parseProfile(
   )
     return fail("invalid-auth-profile");
   if (!isObject(value)) return fail("invalid-auth-profile");
-  if (value["kind"] !== "token-env") return fail("invalid-auth-profile");
+  const kind = value["kind"];
+  if (kind === "ghtkn") {
+    // ghtkn はローカルの github.com agent 専用なので host を固定し、余分な key を許さない。
+    if (hasUnknownKey(value, ["kind", "host", "expectedLogin"]))
+      return fail("invalid-auth-profile");
+    const ghtknHostRaw = value["host"];
+    const ghtknLoginRaw = value["expectedLogin"];
+    if (typeof ghtknHostRaw !== "string" || typeof ghtknLoginRaw !== "string")
+      return fail("invalid-auth-profile");
+    const ghtknHost = ghtknHostRaw.toLowerCase();
+    if (ghtknHost !== "github.com") return fail("invalid-auth-profile");
+    if (!LOGIN_PATTERN.test(ghtknLoginRaw)) return fail("invalid-auth-profile");
+    return {
+      ok: true,
+      profile: {
+        kind: "ghtkn",
+        host: ghtknHost,
+        expectedLogin: ghtknLoginRaw.toLowerCase(),
+      },
+    };
+  }
+  if (kind !== "token-env") return fail("invalid-auth-profile");
   if (hasUnknownKey(value, ["kind", "host", "expectedLogin", "tokenEnv"]))
     return fail("invalid-auth-profile");
   const hostRaw = value["host"];
@@ -302,9 +337,10 @@ function parseDestinations(
     if (!Object.hasOwn(authProfiles, authProfile))
       return fail("missing-auth-profile");
     const profile = authProfiles[authProfile];
-    if (profile === undefined || profile.kind !== "token-env")
+    // legacy は組み込み personal 専用。明示宛先は token-env と ghtkn だけを使える。
+    if (profile === undefined || profile.kind === "legacy-personal-feedback")
       return fail("invalid-auth-profile");
-    // personal は 1 つだけ明示でき、組み込みの既定を置き換える。認証は token-env のみ。
+    // personal は 1 つだけ明示でき、組み込みの既定を置き換える。
     if (id === PERSONAL_DESTINATION_ID) {
       if (explicitPersonal) return fail("duplicate-destination-id");
       explicitPersonal = true;

@@ -11,9 +11,13 @@ import {
 } from "../agent-collection/origin.ts";
 import { resolveDestination } from "../agent-collection/routes.ts";
 import {
+  resolveAuthToken,
+  tokenEnvironment,
   verifyDestination,
+  type AuthDeps,
   type AuthFailure,
 } from "../agent-collection/auth.ts";
+import { runGhtkn } from "../agent-collection/ghtkn.ts";
 import {
   PERSONAL_DESTINATION_ID,
   PERSONAL_FEEDBACK_REPO,
@@ -21,8 +25,9 @@ import {
   type CollectionIo,
   type Destination,
   type DestinationRef,
+  type GhtknAuthProfile,
+  type TokenEnvAuthProfile,
 } from "../agent-collection/types.ts";
-import { tokenEnvironment } from "../agent-collection/auth.ts";
 import type { RunGit } from "../run-git.ts";
 import { DAY_MS, FEEDBACK_OWNER, PUBLIC_REPO } from "./constants.ts";
 import type {
@@ -160,9 +165,11 @@ export function destinationOfConfig(
   const profile = config.authProfiles[entry.authProfile];
   const legacy = profile?.kind === "legacy-personal-feedback";
   // creator は認証済みの actor。org の repo では owner と一致しない。
+  // token-env も ghtkn も、gh の資格情報から決まる本人（expectedLogin）が actor。
+  // どちらでもない（legacy 以外の未知の kind）だけ owner を使う。
   const actor = legacy
     ? FEEDBACK_OWNER
-    : profile?.kind === "token-env"
+    : profile?.kind === "token-env" || profile?.kind === "ghtkn"
       ? profile.expectedLogin
       : parsed.value.owner;
   return {
@@ -394,6 +401,8 @@ export function readFeedbackScopes(input: {
   };
 }
 
+// 資格情報の失敗は、そのまま記録できる固定の code へ写す。unlock のような
+// 利用者の操作が要る種類なので、auth や other に潰さず区別を残す。
 function authFailureCode(reason: AuthFailure): FeedbackErrorCode {
   switch (reason) {
     case "network":
@@ -403,6 +412,10 @@ function authFailureCode(reason: AuthFailure): FeedbackErrorCode {
     case "not-private":
     case "owner-mismatch":
       return "not-private";
+    case "credentials-locked":
+    case "credentials-agent-down":
+    case "credentials-unavailable":
+      return reason;
     case "authentication":
     case "missing-credentials":
     case "identity-mismatch":
@@ -413,6 +426,50 @@ function authFailureCode(reason: AuthFailure): FeedbackErrorCode {
     default:
       return "other";
   }
+}
+
+/**
+ * 1 回の実行の中で、宛先の検証と gh の環境に同じ AuthDeps を使う。ghtkn の結果は
+ * AuthDeps 単位で覚えられるので、同じ instance を渡すことで起動は 1 回になる。
+ * deps（実行ごとに 1 つ）と宛先の組で覚えるので、別の実行へは持ち越さない。
+ */
+const resolverDepsByRun = new WeakMap<object, Map<string, AuthDeps>>();
+
+function resolverDepsKey(scope: FeedbackScope): string {
+  return [
+    scope.destination.id,
+    scope.destination.authProfile,
+    scope.destination.policyHash,
+  ].join("\u0000");
+}
+
+/**
+ * 宛先 1 つのための AuthDeps。ghtkn の起動は共通層の I/O module（runGhtkn）に
+ * 閉じてあり、ここは本物を注入するだけ。token は戻り値にだけ入れ、保存しない。
+ */
+export function resolverDepsFor(
+  deps: Pick<FeedbackDeps, "home" | "runGh">,
+  scope: FeedbackScope,
+): AuthDeps {
+  let byScope = resolverDepsByRun.get(deps);
+  if (byScope === undefined) {
+    byScope = new Map<string, AuthDeps>();
+    resolverDepsByRun.set(deps, byScope);
+  }
+  const key = resolverDepsKey(scope);
+  const existing = byScope.get(key);
+  if (existing !== undefined) return existing;
+  const created: AuthDeps = {
+    home: deps.home,
+    parentEnv: scope.parentEnv,
+    runGh: (call) =>
+      deps
+        .runGh(call.argv, { timeoutMs: call.timeoutMs, env: call.env })
+        .then((value) => ({ ...value, timedOut: value.timedOut === true })),
+    runGhtkn,
+  };
+  byScope.set(key, created);
+  return created;
 }
 
 /**
@@ -443,17 +500,12 @@ export async function verifyScope(
       permanent: false,
       message: "unsupported-profile",
     };
-  const result = await verifyDestination(
-    {
-      home: deps.home,
-      parentEnv: scope.parentEnv,
-      runGh: (call) =>
-        deps
-          .runGh(call.argv, { timeoutMs: call.timeoutMs, env: call.env })
-          .then((value) => ({ ...value, timedOut: value.timedOut === true })),
-    },
-    { channel: "feedback", destination: ref, config: scope.config },
-  );
+  // 環境（scopeEnvironment）と同じ AuthDeps を渡す。ghtkn の起動は実行あたり 1 回。
+  const result = await verifyDestination(resolverDepsFor(deps, scope), {
+    channel: "feedback",
+    destination: ref,
+    config: scope.config,
+  });
   return result.ok
     ? { ok: true, value: undefined }
     : {
@@ -465,29 +517,52 @@ export async function verifyScope(
 }
 
 /**
- * 明示宛先の gh 環境。選択した token-env の値だけを GH_TOKEN 系へ渡し、host を固定する。
- * 値は戻り値にだけ入れ、保存もログ出力もしない。資格情報が無ければ gh を起動しない。
+ * 明示宛先の gh 環境。token-env は選択した変数の値だけを、ghtkn は受け取った token
+ * だけを GH_TOKEN 系へ渡し、host を固定する。値は戻り値にだけ入れ、保存もログ出力も
+ * しない。資格情報を用意できなければ理由コードを返し、gh を起動しない。
+ * この関数は gh を呼ぶ直前にだけ呼ばれる（呼ばない実行では ghtkn も起動しない）。
  */
 export function scopeEnvironment(
   scope: FeedbackScope,
-  deps: Pick<FeedbackDeps, "home">,
+  deps: Pick<FeedbackDeps, "home" | "runGh">,
 ): GhEnvironmentCheck {
   const profile = scope.config.authProfiles[scope.destination.authProfile];
-  if (profile === undefined || profile.kind !== "token-env")
+  if (profile === undefined)
     return { ok: false, error: "auth", message: "missing-profile" };
+  // 認証源は token-env と ghtkn だけ。legacy は gh-auth wrapper に任せるので、
+  // ここで token を決めない（明示宛先としても開かない）。
+  if (profile.kind !== "token-env" && profile.kind !== "ghtkn")
+    return { ok: false, error: "auth", message: "unsupported-profile" };
   if (profile.host !== scope.destination.host)
     return { ok: false, error: "auth", message: "host-mismatch" };
-  const raw = scope.parentEnv[profile.tokenEnv];
-  const token = typeof raw === "string" ? raw.trim() : "";
-  if (token === "")
-    return { ok: false, error: "auth", message: "missing-credentials" };
+  const resolved = resolveAuthToken(resolverDepsFor(deps, scope), profile);
+  if (!resolved.ok)
+    return {
+      ok: false,
+      error: authFailureCode(resolved.reason),
+      message: resolved.reason,
+    };
   return {
     ok: true,
     env: tokenEnvironment(
       { home: deps.home, parentEnv: scope.parentEnv },
-      profile,
-      token,
+      // tokenEnvironment が見るのは host だけ。ghtkn は親環境の token 変数を
+      // 持たないので空の名前を渡し、値を読ませない（値は上の resolved だけ）。
+      tokenEnvironmentProfile(profile),
+      resolved.token,
     ),
+  };
+}
+
+/** token-env と ghtkn の共通部分（host）だけを持つ、環境づくり用の写し。 */
+function tokenEnvironmentProfile(
+  profile: TokenEnvAuthProfile | GhtknAuthProfile,
+): TokenEnvAuthProfile {
+  return {
+    kind: "token-env",
+    host: profile.host,
+    expectedLogin: profile.expectedLogin,
+    tokenEnv: "",
   };
 }
 
@@ -509,6 +584,7 @@ export function ghDepsFor(
     return { home: deps.home, repo: deps.repo, runGh: deps.runGh };
   if (isBuiltinPersonal(scope))
     return { home: deps.home, repo: deps.repo, runGh: deps.runGh };
+  // verify と environment は同じ AuthDeps を共有するので、ghtkn の起動は実行で 1 回。
   return {
     home: deps.home,
     repo: deps.repo,

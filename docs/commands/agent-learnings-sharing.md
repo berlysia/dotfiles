@@ -71,6 +71,29 @@ remote の branch は固定である。端末は `agent-learnings/inbox/<machine
 
 `token-env` の profile は、`host`、`expectedLogin`、資格情報を渡す環境変数名 `tokenEnv` を持つ。認証に使う値は、その変数から選んだ 1 つだけを `GH_TOKEN`（GitHub Enterprise は `GH_ENTERPRISE_TOKEN`）として子プロセスへ渡す。他の token 変数は継承しない。資格情報が無ければ停止し、legacy の経路、keychain、別 profile へ fallback しない。`expectedLogin` は組織の owner と違ってよい。書き込みの前に、宛先が private であること、本人性、host、owner、権限（WRITE/MAINTAIN/ADMIN）を確かめる。
 
+自分の repo を宛先にするなら、`ghtkn` の profile も使える（ADR-0085）。値を環境変数に置かず、`ghk unlock mine` で開いた ghtkn agent から App token を受け取る。agent が開いている間は確認なしで送れる。`learningsRepo` は `feedbackRepo` と同じ repo でもよく、feedback は Issue、学びは Git の branch に置くので両者は衝突しない。
+
+```json
+{
+  "id": "personal",
+  "feedbackRepo": "github.com/berlysia/dotfiles-feedback",
+  "learningsRepo": "github.com/berlysia/dotfiles-feedback",
+  "authProfile": "personal"
+}
+```
+
+```json
+{
+  "personal": {
+    "kind": "ghtkn",
+    "host": "github.com",
+    "expectedLogin": "berlysia"
+  }
+}
+```
+
+`ghtkn` の profile は、宛先の検証と通信の直前に token を 1 回だけ取得し、検証と送信に同じ値を使う。`status`・`route`・`migrate`・`collect` では取得しない。agent が閉じていれば送らずに止まり（終了コード 2）、`next:` の行で `ghk unlock mine` を案内する。待つだけなら `ghk wait mine` を使う。別の profile や gh-auth の経路へは切り替えない。
+
 `no-sync.json` はローカルの方針で、remote からは制御しない。正規形の repo だけを書く。
 
 ```json
@@ -151,4 +174,4 @@ outbox を失っても、確定した commit の journal と proposal snapshot �
 
 ## 履歴の限界
 
-撤回しても remote の履歴から本文は消えない。Git の履歴は強制更新しない。tombstone と再送の判定情報は自動で消さないため、増え続ける分は将来の形式移行で扱う。元のローカル store は残るが、`.state`、transcript、無関係なローカル Git の履歴は送らない。過去の送信履歴を後から消す手段は用意していない。
+撤回しても remote の履歴から本文は消えない。Git の履歴は強制更新しない。期限（`until`）つきの学びは共有しないが、送った後で手元の学びに期限を付けても、送り先の複製は期限なしで残る。送り先からも外すには `withdraw` で撤回する。tombstone と再送の判定情報は自動で消さないため、増え続ける分は将来の形式移行で扱う。元のローカル store は残るが、`.state`、transcript、無関係なローカル Git の履歴は送らない。過去の送信履歴を後から消す手段は用意していない。

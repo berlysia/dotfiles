@@ -1,6 +1,7 @@
 import { strictEqual } from "node:assert";
 import { it } from "node:test";
 import type {
+  FeedbackError,
   InboxRead,
   InboxV1,
   LastFlushV1,
@@ -112,16 +113,68 @@ it("missing and invalid have their own lines", () => {
   );
 });
 
+// ghtkn の資格情報で止まっているときは、refresh/list ではなく unlock を指す。
+// 案内は固定の文で、行に差し込むのは記録の code だけ。
+const UNLOCK: ReadonlyArray<readonly [FeedbackError, string]> = [
+  ["credentials-locked", "→ ghk unlock mine"],
+  ["credentials-agent-down", "→ ghtkn agent を起動してから ghk unlock mine"],
+  ["credentials-unavailable", "→ 対話端末で ghk unlock mine"],
+];
+
+it("credentials の失敗だけ、末尾を固定の unlock の案内にする", () => {
+  for (const [code, hint] of UNLOCK) {
+    const line = build(ok({ pendingLocal: 1 }), flushed(code));
+    strictEqual(
+      line,
+      `dotfiles-feedback: 未処理 0 件（12 分前に更新）、未送 1 件、失敗 0 件、送れていない（${code}） ${hint}`,
+    );
+    // 受信の失敗として記録された場合も同じ案内にする。
+    strictEqual(
+      build(ok({ error: code })),
+      `dotfiles-feedback: 未処理 0 件（12 分前に更新）、未送 0 件、失敗 0 件、前回の更新は失敗（${code}） ${hint}`,
+    );
+    // 件数が古い行でも unlock を先に指す（refresh を繰り返させない）。
+    const staleLine = build(stale({ pendingLocal: 1 }), flushed(code));
+    ok(staleLine?.endsWith(` ${hint}`), staleLine ?? "");
+    ok(!staleLine?.includes("dotfiles-feedback refresh"), staleLine ?? "");
+  }
+});
+
+it("credentials 以外の失敗は従来どおり refresh・list を指す", () => {
+  const others: readonly FeedbackError[] = [
+    "auth",
+    "network",
+    "not-private",
+    "gh-missing",
+    "other",
+  ];
+  for (const code of others) {
+    const listed = build(ok({ pendingLocal: 1 }), flushed(code));
+    ok(listed?.endsWith("→ dotfiles-feedback list"), listed ?? "");
+    ok(!listed?.includes("ghk unlock"), listed ?? "");
+    const refreshed = build(stale({ pendingLocal: 1 }), flushed(code));
+    ok(refreshed?.endsWith("→ dotfiles-feedback refresh"), refreshed ?? "");
+    ok(!refreshed?.includes("ghk unlock"), refreshed ?? "");
+  }
+});
+
 it("never returns a newline, whatever the input", () => {
   const inputs: InboxRead[] = [
     ok({ unprocessed: 1, heldLocal: 1, error: "auth" }),
     stale({ error: "other" }),
+    ok({ unprocessed: 1, error: "credentials-locked" }),
+    stale({ error: "credentials-agent-down" }),
     { state: "missing" },
     { state: "invalid" },
   ];
   for (const inbox of inputs) {
-    const line = build(inbox, flushed("not-private"));
-    strictEqual(typeof line, "string");
-    strictEqual(/[\r\n]/.test(line ?? ""), false);
+    for (const lastFlush of [
+      flushed("not-private"),
+      flushed("credentials-unavailable"),
+    ]) {
+      const line = build(inbox, lastFlush);
+      strictEqual(typeof line, "string");
+      strictEqual(/[\r\n]/.test(line ?? ""), false);
+    }
   }
 });
