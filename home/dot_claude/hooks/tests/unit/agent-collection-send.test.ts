@@ -228,6 +228,7 @@ describe("agent-collection send", () => {
     strictEqual(report.tip, memory.tipOf("acme", branch()));
     strictEqual(sent.length, 1);
     strictEqual(sent[0]?.eventId, event.eventId);
+    strictEqual(sent[0]?.sentCommit, event.sourceCommit);
     strictEqual(sent[0]?.remoteTip, report.tip);
     deepStrictEqual(Object.keys(memory.filesOf("acme", branch())), [
       eventPath(event.eventId),

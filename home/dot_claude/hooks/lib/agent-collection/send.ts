@@ -504,7 +504,7 @@ export async function sendPending(deps: SendDeps): Promise<SendReport> {
     }
     const written = await deps.writeSent({
       eventId: item.event.eventId,
-      sentCommit: item.tip,
+      sentCommit: item.event.sourceCommit,
       remoteTip: item.tip,
     });
     if (written.ok) {
