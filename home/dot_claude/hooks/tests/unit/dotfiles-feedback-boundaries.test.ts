@@ -185,6 +185,8 @@ const collectionEdges: Record<string, readonly string[]> = {
   ],
   collector: ["catalog-format", "paths", "reducer", "remote-tree", "types"],
   merge: ["catalog-format", "origin", "types"],
+  migrate: ["events", "journal", "types", "../run-git"],
+  status: ["cache", "effective-view", "journal", "outbox", "types"],
   "git-transport": ["paths", "types"],
   "remote-tree": ["catalog-format", "events", "paths", "types"],
   cache: ["catalog-format", "paths", "remote-tree", "types"],

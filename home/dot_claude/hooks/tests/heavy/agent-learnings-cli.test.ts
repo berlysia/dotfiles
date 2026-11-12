@@ -880,6 +880,15 @@ describe("runLearningsCli show filters", () => {
     }));
   it("--grep ignores case and reaches common", () =>
     withEnv(async (deps) => {
+      const configuration = join(deps.home, ".config/agent-collection");
+      mkdirSync(configuration, { recursive: true });
+      writeFileSync(
+        join(configuration, "config.json"),
+        JSON.stringify({
+          version: 1,
+          routes: [{ sourceOwner: "github.com/foo", destination: "personal" }],
+        }),
+      );
       await seed(deps);
       const r = await show(deps, "--grep=signing");
       ok(r.stdout.includes("Signing key の扱い"));
@@ -953,6 +962,15 @@ describe("runLearningsCli show filters", () => {
     }));
   it("several --id are ORed, and --id with --grep is ANDed", () =>
     withEnv(async (deps) => {
+      const configuration = join(deps.home, ".config/agent-collection");
+      mkdirSync(configuration, { recursive: true });
+      writeFileSync(
+        join(configuration, "config.json"),
+        JSON.stringify({
+          version: 1,
+          routes: [{ sourceOwner: "github.com/foo", destination: "personal" }],
+        }),
+      );
       const { lintId, signingId } = await seed(deps);
       const both = await show(deps, "--id", lintId, "--id", signingId);
       ok(both.stdout.includes("lint の設定"));
