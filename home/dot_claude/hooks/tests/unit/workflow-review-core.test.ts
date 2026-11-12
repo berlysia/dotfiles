@@ -655,6 +655,20 @@ describe("workflow-review-core: round budget wording", () => {
     ok(!text.includes("--reframer-extend"));
   });
 
+  it("self-extendable guidance asks whether the previous round's additions drew the findings", () => {
+    const text = formatRoundBudgetGuidance("self-extendable", "plan.md");
+    ok(text.includes("before adding more"));
+    ok(text.includes("impl-notes"));
+    for (const phase of ["reframer-review", "human-only"] as const) {
+      ok(
+        !formatRoundBudgetGuidance(phase, "plan.md").includes(
+          "before adding more",
+        ),
+        `unexpected in ${phase}`,
+      );
+    }
+  });
+
   it("reframer-review guidance tells the operator how to consult and record", () => {
     const text = formatRoundBudgetGuidance("reframer-review", "plan.md");
     for (const needle of [

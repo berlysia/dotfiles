@@ -21,7 +21,7 @@ If the findings summary is missing or does not say which findings recurred, say 
 
 ## What to produce
 
-1. **Hypothesis**: why the review does not converge. Name the recurring findings and the Key Decision or premise at their root. Distinguish a real design tension from reviewers re-flagging something already settled.
+1. **Hypothesis**: why the review does not converge. Name the recurring findings and the Key Decision or premise at their root. Distinguish a real design tension from reviewers re-flagging something already settled. Two candidates worth testing, as examples that do not exclude other hypotheses: (1) a mechanism or sentence added in the previous round is now the target of the next round's findings (a chain of fixes); (2) the Goal is phrased so that it cannot be met without enumerating every case.
 2. **Four options**, each with its advantages and disadvantages:
    - (a) Continue with the current framing. If you recommend this, give the landing outlook against these three conditions and a correction plan that lands by Round 9: no blocker in the latest round; the remaining findings can be fixed without changing Key Decisions or the Alternatives section; the findings are narrower than the previous round's.
    - (b) Reframe the problem: decompose with `/scope-guard`, split into spec + plan-N, or redefine the goal, constraints or a Key Decision. Give at least one reframing specific to this document, tied to the recurring findings it would resolve. If you recommend (b), also write the skeleton of the new Key Decisions.
