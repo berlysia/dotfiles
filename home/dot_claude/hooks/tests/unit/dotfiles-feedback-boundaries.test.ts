@@ -1,7 +1,9 @@
 import { deepStrictEqual, strictEqual } from "node:assert";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
-import { it } from "node:test";
+import { it, mock } from "node:test";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { pathToFileURL } from "node:url";
 
 const edges: Record<string, readonly string[]> = {
@@ -135,6 +137,11 @@ const collectionEdges: Record<string, readonly string[]> = {
   auth: ["origin", "types"],
   events: ["types", "../repo-key"],
   "catalog-format": ["events", "origin", "paths", "types", "../repo-key"],
+  "git-transport": ["paths", "types"],
+  "remote-tree": ["catalog-format", "events", "paths", "types"],
+  cache: ["catalog-format", "paths", "remote-tree", "types"],
+  send: ["events", "paths", "remote-tree", "types"],
+  receive: ["cache", "paths", "remote-tree", "types"],
 };
 const hooks = resolve(import.meta.dirname, "../..");
 
@@ -489,8 +496,20 @@ it("agent-collection has no import cycle, type imports included", () => {
   for (const node of graph.keys()) visit(node, []);
 });
 
-it("agent-collection never starts a process or handles credentials at import time", () => {
-  for (const file of collectionFiles()) {
+it("pure collection contracts never import process execution", () => {
+  const pureModules = new Set([
+    "types",
+    "origin",
+    "paths",
+    "config",
+    "routes",
+    "auth",
+    "events",
+    "catalog-format",
+  ]);
+  for (const file of collectionFiles().filter((path) =>
+    pureModules.has(basename(path, ".ts")),
+  )) {
     const source = readFileSync(join(hooks, file), "utf8");
     for (const forbidden of [
       "child_process",
@@ -500,6 +519,35 @@ it("agent-collection never starts a process or handles credentials at import tim
       "execSync",
     ])
       strictEqual(source.includes(forbidden), false, `${file}: ${forbidden}`);
+  }
+});
+
+it("collection I/O modules do not start processes at import time", async () => {
+  const methods = [
+    "spawn",
+    "spawnSync",
+    "exec",
+    "execSync",
+    "execFile",
+    "execFileSync",
+    "fork",
+  ] as const;
+  const guards = methods.map((method) =>
+    mock.method(childProcess, method, () => {
+      throw new Error(`process started at import: ${method}`);
+    }),
+  );
+  syncBuiltinESMExports();
+  try {
+    for (const file of collectionFiles()) {
+      const url = pathToFileURL(join(hooks, file));
+      url.searchParams.set("boundary-import-check", "1");
+      await import(url.href);
+    }
+    for (const guard of guards) strictEqual(guard.mock.callCount(), 0);
+  } finally {
+    for (const guard of guards) guard.mock.restore();
+    syncBuiltinESMExports();
   }
 });
 
