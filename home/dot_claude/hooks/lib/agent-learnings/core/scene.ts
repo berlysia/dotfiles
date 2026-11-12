@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { leadingWords } from "../../command-words.ts";
-import type { LearningsFile } from "./learnings-file.ts";
+import { activeEntries, type LearningsFile } from "./learnings-file.ts";
 import type { Candidate } from "./select.ts";
 import { matchTriggers, type Situation } from "./triggers.ts";
 
@@ -29,10 +29,13 @@ export function collectCandidates(input: {
   repo: LearningsFile | null;
   common: LearningsFile | null;
   situations: readonly Situation[];
+  now: Date;
 }): Candidate[] {
   const candidates: Candidate[] = [];
-  for (const file of [input.repo, input.common]) {
-    if (file === null) continue;
+  for (const source of [input.repo, input.common]) {
+    if (source === null) continue;
+    // 期限切れは候補にしない（読み出しの共通の関数。Claude と Codex の入口の両方がここを通る）
+    const file = activeEntries(source, input.now);
     for (const entry of file.entries) {
       for (const situation of input.situations) {
         const trigger = matchTriggers(entry, file.key, situation);

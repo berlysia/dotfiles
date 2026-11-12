@@ -77,6 +77,7 @@ import {
 } from "../hooks/lib/agent-learnings/core/apply.ts";
 import {
   COMMON_KEY,
+  activeEntries,
   parseLearningsFile,
   makeSrc,
   serializeLearningsFile,
@@ -369,8 +370,9 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
     logRun(run, job, "failed", "learnings file unreadable");
     return "failed";
   }
-  // LLM に見せた repo の id
-  const shownIds = new Set(repoFile.value.entries.map((e) => e.id));
+  // 期限切れの学びは LLM に見せない。見せた id も、drop の対象にできる id もこの集合に揃える
+  const activeRepoFile = activeEntries(repoFile.value, deps.now());
+  const shownIds = new Set(activeRepoFile.entries.map((e) => e.id));
   const today = deps.now().toISOString().slice(0, 10);
   // updated に書く秒までの UTC 時刻。1 回の処理で 1 つだけ作る
   const stamp = timestampOf(deps.now());
@@ -432,7 +434,7 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
     queryFn: deps.queryFn,
     userPrompt: buildUserPrompt({
       today,
-      repoLearnings: serializeLearningsFile(repoFile.value),
+      repoLearnings: serializeLearningsFile(activeRepoFile),
       commonLearnings: shownCommon.text,
       ledgerReadable: promptLedger.ok,
       otherRepoLearnings: candidates.text,
@@ -848,7 +850,9 @@ async function runReview(run: Run, job: QueueJob): Promise<void> {
     const file = readLearnings(store, repoKey);
     if (!file.ok || file.value.readOnly)
       return fail("learnings file unreadable");
-    const report = reportFor(file.value, (session) =>
+    // 期限切れの学びは見直しの候補にも、判定の根拠として渡す「ほかの entry」にも入れない
+    const activeFile = activeEntries(file.value, deps.now());
+    const report = reportFor(activeFile, (session) =>
       locateTranscript(projectsDir, session),
     );
     stat.candidates = report.candidates.length;
@@ -883,10 +887,10 @@ async function runReview(run: Run, job: QueueJob): Promise<void> {
     const head = group[0]!;
     const candidateIds = group.map((c) => c.entry.id);
     const candidateSet = new Set(candidateIds);
-    const fileIds = new Set(file.value.entries.map((e) => e.id));
+    const fileIds = new Set(activeFile.entries.map((e) => e.id));
     // 判定の根拠として渡した姿。候補と、同じファイルのほかの entry（dup の相手）
     const shown = new Map<string, ShownEntry>(
-      file.value.entries.map((e) => [e.id, snapshotOf(e)]),
+      activeFile.entries.map((e) => [e.id, snapshotOf(e)]),
     );
     const answer = await runDistill({
       queryFn: reviewQuery,
@@ -894,7 +898,7 @@ async function runReview(run: Run, job: QueueJob): Promise<void> {
         today: deps.now().toISOString().slice(0, 10),
         transcript: reduced.text,
         candidates: group.map((c) => c.entry),
-        others: file.value.entries.filter((e) => !candidateSet.has(e.id)),
+        others: activeFile.entries.filter((e) => !candidateSet.has(e.id)),
       }),
       systemPrompt: buildReviewSystemPrompt(),
       cwd: storePaths(store).workerCwd,

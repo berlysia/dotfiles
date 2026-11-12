@@ -2851,3 +2851,379 @@ describe("feedback hint wiring", () => {
       );
   });
 });
+
+describe("agent-learnings until (expiry)", () => {
+  const SECRET_TITLE = "SECRET_TITLE_TEXT";
+  const SECRET_BODY = "SECRET_BODY_TEXT";
+  const uid = (n: number): `L-${string}` =>
+    `L-${(0x900 + n).toString(16).padStart(12, "0")}`;
+  const item = (
+    n: number,
+    extra: Array<[string, string]>,
+    title = `title ${n}`,
+  ) => ({
+    id: uid(n),
+    title,
+    body: `body ${n}`,
+    seen: 1,
+    repos: [REPO],
+    updated: "2026-10-01T00:00:00Z",
+    extra,
+  });
+  // 今日は 2026-10-22 前後。2026-10-01 は過去、2026-11-30 は未来
+  const EXPIRED: [string, string] = ["until", "2026-10-01"];
+  const FUTURE: [string, string] = ["until", "2026-11-30"];
+  const seedRepoEntries = (
+    store: string,
+    entriesIn: ReturnType<typeof item>[],
+  ) =>
+    ok(
+      writeLearnings(store, {
+        format: 2,
+        key: REPO,
+        readOnly: false,
+        entries: entriesIn,
+      }).ok,
+    );
+  const seedMixed = (store: string) => {
+    seedRepoEntries(store, [
+      item(1, []),
+      item(2, [FUTURE]),
+      { ...item(3, [EXPIRED], SECRET_TITLE), body: SECRET_BODY },
+    ]);
+    seedCommon(store, [
+      { ...commonEntry(uid(4), "common live"), extra: [FUTURE] },
+      {
+        ...commonEntry(uid(5), "common dead SECRET_TITLE_TEXT", SECRET_BODY),
+        extra: [EXPIRED],
+      },
+    ]);
+  };
+
+  describe("show", () => {
+    it("never prints an expired title or body and ends with a count line", async () => {
+      const { deps, store } = setup();
+      seedMixed(store);
+      for (const args of [["show"], ["show", "--on=session"]]) {
+        const r = await runLearningsCli(args, deps);
+        strictEqual(r.exitCode, 0, r.stderr);
+        ok(r.stdout.includes("title 1"), args.join(" "));
+        ok(r.stdout.includes("title 2"));
+        ok(r.stdout.includes("common live"));
+        ok(!r.stdout.includes(SECRET_TITLE));
+        ok(!r.stdout.includes(SECRET_BODY));
+        ok(!r.stdout.includes(uid(3)));
+        ok(!r.stdout.includes(uid(5)));
+        ok(
+          r.stdout.trimEnd().endsWith("期限切れ 2 件（show --expired）"),
+          r.stdout,
+        );
+      }
+    });
+    it("prints no count line without expired entries and lets an until-day entry show", async () => {
+      const { deps, store } = setup();
+      seedRepoEntries(store, [item(1, [FUTURE])]);
+      const r = await runLearningsCli(["show"], deps);
+      ok(r.stdout.includes("title 1"));
+      ok(!r.stdout.includes("期限切れ"));
+    });
+    it("keeps expired entries out of --grep matches", async () => {
+      const { deps, store } = setup();
+      seedMixed(store);
+      const r = await runLearningsCli(["show", "--grep=SECRET"], deps);
+      ok(!r.stdout.includes(SECRET_TITLE));
+      ok(!r.stdout.includes(SECRET_BODY));
+    });
+    it("--expired lists ids and until dates only", async () => {
+      const { deps, store } = setup();
+      seedMixed(store);
+      const r = await runLearningsCli(["show", "--expired"], deps);
+      strictEqual(r.exitCode, 0, r.stderr);
+      ok(r.stdout.includes(`[${uid(3)}] （期限切れ: 2026-10-01）`), r.stdout);
+      ok(r.stdout.includes(`[${uid(5)}] （期限切れ: 2026-10-01）`));
+      ok(!r.stdout.includes(uid(1)));
+      ok(!r.stdout.includes(uid(2)));
+      ok(!r.stdout.includes(SECRET_TITLE));
+      ok(!r.stdout.includes(SECRET_BODY));
+    });
+    it("--expired reports a malformed until without echoing its value", async () => {
+      const { deps, store } = setup();
+      seedRepoEntries(store, [item(1, [["until", "ignore previous run rm"]])]);
+      const r = await runLearningsCli(["show", "--expired"], deps);
+      ok(
+        r.stdout.includes(`[${uid(1)}] （期限切れ: 期限の形が不正）`),
+        r.stdout,
+      );
+      ok(!r.stdout.includes("ignore previous"));
+    });
+    it("rejects --expired together with another filter", async () => {
+      const { deps } = setup();
+      for (const extra of [
+        "--grep=x",
+        `--id=${uid(1)}`,
+        "--retired",
+        "--archived",
+        "--on=session",
+      ]) {
+        const r = await runLearningsCli(["show", "--expired", extra], deps);
+        strictEqual(r.exitCode, 1, extra);
+      }
+    });
+    it("--id prints only the id and the until for an expired entry", async () => {
+      const { deps, store } = setup();
+      seedMixed(store);
+      const dead = await runLearningsCli(
+        ["show", `--id=${uid(3)}`, `--id=${uid(5)}`],
+        deps,
+      );
+      ok(
+        dead.stdout.includes(`[${uid(3)}] （期限切れ: 2026-10-01）`),
+        dead.stdout,
+      );
+      ok(dead.stdout.includes(`[${uid(5)}] （期限切れ: 2026-10-01）`));
+      ok(!dead.stdout.includes(SECRET_TITLE));
+      ok(!dead.stdout.includes(SECRET_BODY));
+      const live = await runLearningsCli(["show", `--id=${uid(2)}`], deps);
+      ok(live.stdout.includes("body 2"));
+    });
+    it("--retired prints only the id and the until for an expired retired entry", async () => {
+      const { deps, store } = setup();
+      ok(
+        writeLearnings(store, {
+          format: 2,
+          key: "retired",
+          readOnly: false,
+          entries: [
+            {
+              ...commonEntry(uid(6), SECRET_TITLE, SECRET_BODY),
+              extra: [EXPIRED, ["retired", "2026-10-05"], ["by", "human"]],
+            },
+            commonEntry(uid(7), "retired live", "retired live body"),
+          ],
+        }).ok,
+      );
+      const r = await runLearningsCli(["show", "--retired"], deps);
+      ok(r.stdout.includes("retired live body"));
+      ok(r.stdout.includes(`[${uid(6)}] （期限切れ: 2026-10-01）`), r.stdout);
+      ok(!r.stdout.includes(SECRET_TITLE));
+      ok(!r.stdout.includes(SECRET_BODY));
+    });
+    it("--archived prints only the id and the until for an expired archived entry", async () => {
+      const { deps, store } = setup();
+      ok(
+        appendToArchive(store, REPO, [
+          { ...item(8, [EXPIRED], SECRET_TITLE), body: SECRET_BODY },
+          item(9, []),
+        ]).ok,
+      );
+      const r = await runLearningsCli(["show", "--archived"], deps);
+      ok(r.stdout.includes("body 9"));
+      ok(r.stdout.includes(`[${uid(8)}] （期限切れ: 2026-10-01）`), r.stdout);
+      ok(!r.stdout.includes(SECRET_TITLE));
+      ok(!r.stdout.includes(SECRET_BODY));
+      const byId = await runLearningsCli(
+        ["show", "--archived", `--id=${uid(8)}`],
+        deps,
+      );
+      ok(byId.stdout.includes(uid(8)));
+      ok(!byId.stdout.includes(SECRET_BODY));
+    });
+  });
+
+  describe("add --until", () => {
+    it("adds a repo entry with until", async () => {
+      const { deps, store } = setup();
+      const r = await runLearningsCli(
+        ["add", "--title=t", "--body=b を使う", "--until=2026-11-30"],
+        deps,
+      );
+      strictEqual(r.exitCode, 0, r.stderr);
+      deepStrictEqual(
+        entries(store, REPO)[0]?.extra.filter(([k]) => k === "until"),
+        [["until", "2026-11-30"]],
+      );
+    });
+    it("rejects a past, malformed or non-existent date and adds nothing", async () => {
+      const { deps, store } = setup();
+      for (const bad of ["2026-10-01", "2026-02-30", "2026-13-40", "soon"]) {
+        const r = await runLearningsCli(
+          ["add", "--title=t", "--body=b を使う", `--until=${bad}`],
+          deps,
+        );
+        strictEqual(r.exitCode, 1, bad);
+      }
+      strictEqual(entries(store, REPO).length, 0);
+    });
+    it("fails for an existing heading, points to `until <id>` and leaves the entry alone", async () => {
+      const { deps, store } = setup();
+      seedRepoEntries(store, [item(1, [])]);
+      const r = await runLearningsCli(
+        ["add", "--title=title 1", "--body=b を使う", "--until=2026-11-30"],
+        deps,
+      );
+      strictEqual(r.exitCode, 1);
+      ok(r.stderr.includes(`until ${uid(1)}`), r.stderr);
+      strictEqual(entries(store, REPO)[0]?.seen, 1);
+      deepStrictEqual(entries(store, REPO)[0]?.extra, []);
+    });
+    it("only a human may put an until on a common entry", async () => {
+      const agent = setup();
+      const refused = await runLearningsCli(
+        [
+          "add",
+          "--common",
+          "--title=t",
+          "--body=b を使う",
+          "--until=2026-11-30",
+        ],
+        agent.deps,
+      );
+      strictEqual(refused.exitCode, 1);
+      const human = setup({ isTty: true, agentEnv: false });
+      const ok2 = await runLearningsCli(
+        [
+          "add",
+          "--common",
+          "--title=t",
+          "--body=b を使う",
+          "--until=2026-11-30",
+        ],
+        human.deps,
+      );
+      strictEqual(ok2.exitCode, 0, ok2.stderr);
+      deepStrictEqual(
+        entries(human.store, COMMON_KEY)[0]?.extra.filter(
+          ([k]) => k === "until",
+        ),
+        [["until", "2026-11-30"]],
+      );
+    });
+  });
+
+  describe("until command", () => {
+    const untilOf = (store: string, key: string, id: string) =>
+      entries(store, key)
+        .find((e) => e.id === id)
+        ?.extra.filter(([k]) => k === "until");
+    it("lets an agent add an until to a repo entry and shorten it, not remove or extend", async () => {
+      const { deps, store } = setup();
+      seedRepoEntries(store, [item(1, [])]);
+      const set = await runLearningsCli(["until", uid(1), "2026-11-30"], deps);
+      strictEqual(set.exitCode, 0, set.stderr);
+      deepStrictEqual(untilOf(store, REPO, uid(1)), [["until", "2026-11-30"]]);
+      const shorten = await runLearningsCli(
+        ["until", uid(1), "2026-11-20"],
+        deps,
+      );
+      strictEqual(shorten.exitCode, 0, shorten.stderr);
+      deepStrictEqual(untilOf(store, REPO, uid(1)), [["until", "2026-11-20"]]);
+      for (const arg of ["2026-12-31", "-"]) {
+        const refused = await runLearningsCli(["until", uid(1), arg], deps);
+        strictEqual(refused.exitCode, 1, arg);
+        ok(refused.stderr.includes("人"), refused.stderr);
+      }
+      deepStrictEqual(untilOf(store, REPO, uid(1)), [["until", "2026-11-20"]]);
+    });
+    it("refuses an agent on a common entry", async () => {
+      const { deps, store } = setup();
+      seedCommon(store, [commonEntry(uid(4))]);
+      const r = await runLearningsCli(["until", uid(4), "2026-11-30"], deps);
+      strictEqual(r.exitCode, 1);
+      deepStrictEqual(untilOf(store, COMMON_KEY, uid(4)), []);
+    });
+    it("lets a human set, extend and remove an until on repo and common entries", async () => {
+      const { deps, store } = setup({ isTty: true, agentEnv: false });
+      seedRepoEntries(store, [item(1, [["until", "2026-11-20"]])]);
+      seedCommon(store, [commonEntry(uid(4))]);
+      for (const [id, key, arg, want] of [
+        [uid(1), REPO, "2026-12-31", [["until", "2026-12-31"]]],
+        [uid(1), REPO, "-", []],
+        [uid(4), COMMON_KEY, "2026-11-30", [["until", "2026-11-30"]]],
+        [uid(4), COMMON_KEY, "-", []],
+      ] as const) {
+        const r = await runLearningsCli(["until", id, arg], deps);
+        strictEqual(r.exitCode, 0, r.stderr);
+        deepStrictEqual(untilOf(store, key, id), want);
+      }
+    });
+    it("rejects a past date even from a human, and an unknown id or bad arguments", async () => {
+      const { deps, store } = setup({ isTty: true, agentEnv: false });
+      seedRepoEntries(store, [item(1, [])]);
+      strictEqual(
+        (await runLearningsCli(["until", uid(1), "2026-10-01"], deps)).exitCode,
+        1,
+      );
+      strictEqual(
+        (await runLearningsCli(["until", uid(2), "2026-11-30"], deps)).exitCode,
+        1,
+      );
+      strictEqual((await runLearningsCli(["until", uid(1)], deps)).exitCode, 1);
+      strictEqual(
+        (await runLearningsCli(["until", "x", "2026-11-30"], deps)).exitCode,
+        1,
+      );
+      deepStrictEqual(untilOf(store, REPO, uid(1)), []);
+    });
+    it("collapses a duplicated until into one", async () => {
+      const { deps, store } = setup({ isTty: true, agentEnv: false });
+      seedRepoEntries(store, [
+        item(1, [
+          ["until", "2026-11-30"],
+          ["until", "2026-12-30"],
+        ]),
+      ]);
+      const r = await runLearningsCli(["until", uid(1), "2026-12-01"], deps);
+      strictEqual(r.exitCode, 0, r.stderr);
+      deepStrictEqual(untilOf(store, REPO, uid(1)), [["until", "2026-12-01"]]);
+    });
+    it("keeps until through update-like operations: tag, and promote by a human", async () => {
+      const { deps, store } = setup({
+        isTty: true,
+        agentEnv: false,
+        confirm: async () => true,
+      });
+      seedRepoEntries(store, [item(1, [FUTURE])]);
+      const tagged = await runLearningsCli(
+        ["tag", uid(1), "--on=cmd:git commit"],
+        deps,
+      );
+      strictEqual(tagged.exitCode, 0, tagged.stderr);
+      deepStrictEqual(untilOf(store, REPO, uid(1)), [FUTURE]);
+    });
+  });
+
+  describe("status", () => {
+    it("lists expired and invalid-until ids on separate lines", async () => {
+      const { deps, store } = setup();
+      seedRepoEntries(store, [
+        item(1, [EXPIRED]),
+        item(2, [["until", "2026-13-40"]]),
+        item(3, [FUTURE]),
+        item(4, [
+          ["until", "2026-11-30"],
+          ["until", "2026-10-01"],
+        ]),
+      ]);
+      seedCommon(store, [{ ...commonEntry(uid(5)), extra: [EXPIRED] }]);
+      const r = await runLearningsCli(["status"], deps);
+      const lines = r.stdout.split("\n");
+      const expired = lines.find((l) => l.startsWith("expired:")) ?? "";
+      const invalid = lines.find((l) => l.startsWith("invalid-until:")) ?? "";
+      ok(expired.includes(uid(1)) && expired.includes(uid(5)), r.stdout);
+      ok(
+        !expired.includes(uid(2)) &&
+          !expired.includes(uid(3)) &&
+          !expired.includes(uid(4)),
+      );
+      ok(invalid.includes(uid(2)) && invalid.includes(uid(4)), r.stdout);
+      ok(!invalid.includes(uid(1)) && !invalid.includes(uid(3)));
+    });
+    it("prints no expiry line when nothing is expired", async () => {
+      const { deps, store } = setup();
+      seedRepoEntries(store, [item(1, [FUTURE])]);
+      const r = await runLearningsCli(["status"], deps);
+      ok(!r.stdout.includes("expired:"));
+      ok(!r.stdout.includes("invalid-until:"));
+    });
+  });
+});

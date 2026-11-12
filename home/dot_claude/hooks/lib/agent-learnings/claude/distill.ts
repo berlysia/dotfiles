@@ -1,5 +1,6 @@
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import {
+  activeEntries,
   serializeLearningsFile,
   type LearningsFile,
 } from "../core/learnings-file.ts";
@@ -95,7 +96,10 @@ export function prepareCommonPrompt(
       ? []
       : openVotes({ records, common: common.entries, now }).proposals;
   const header = serializeLearningsFile({ ...common, entries: [] }).trimEnd();
-  const text = common.entries
+  // 期限切れの学びは LLM に渡す文にも提案の対象にも含めない。revisions は書き込みの
+  // 照合用なので全項目から作る
+  const active = activeEntries(common, new Date(now)).entries;
+  const text = active
     .map((entry) => {
       const shown = proposals
         .filter((proposal) => proposal.target === entry.id)

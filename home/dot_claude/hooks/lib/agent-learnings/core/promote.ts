@@ -40,6 +40,11 @@ export const MIN_OVERLAP_PERCENT = 20;
 const EVIDENCE_MAX = 200;
 // 不正な値も含めて `on` を持つ項目（場面を持つ項目は LLM の昇格の対象にしない。昇格で `on` を
 // 引き継げば場面付きの学びが全 repo へ広がり、引き継がなければ全 repo の開始時に流れてしまう）
+// until を持つ項目は昇格させない。common へ移すと until が落ち、期限切れの項目が
+// 期限なしの共通の学びとして残ってしまう（common の until は人間だけが付ける）
+const hasUntil = (entry: LearningEntry): boolean =>
+  entry.extra.some(([k]) => k === "until");
+
 const hasOn = (entry: LearningEntry): boolean =>
   entry.extra.some(([key]) => key === "on");
 const ID_PATTERN = /^L-[0-9a-f]{12}$/;
@@ -116,7 +121,7 @@ export function buildCandidates(input: {
   for (const file of input.others.values()) {
     if (file.readOnly || file.key === input.repoKey) continue;
     if (matchesNoPromote(patterns, file.key)) continue;
-    entries.push(...file.entries.filter((e) => !hasOn(e)));
+    entries.push(...file.entries.filter((e) => !hasOn(e) && !hasUntil(e)));
   }
   // sort は安定。updated が同じなら読んだ順のまま
   const chosen = entries
@@ -273,6 +278,7 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
 
   const resolved: Resolved[] = [];
   const skippedIds: string[] = [];
+  const skippedUntilIds: string[] = [];
   let droppedCount = 0;
   let promoteBlocked = 0;
   const blockedIds: string[] = [];
@@ -341,7 +347,13 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
       continue;
     }
     // 検査は全 op に行ったうえで、`on` を持つ項目を指す promote だけを書き込みから外す
-    const withOn = [match.entry, ...(own ? [own] : [])].filter(hasOn);
+    const pair = [match.entry, ...(own ? [own] : [])];
+    const withUntil = pair.filter(hasUntil);
+    if (withUntil.length > 0) {
+      skippedUntilIds.push(...withUntil.map((e) => e.id));
+      continue;
+    }
+    const withOn = pair.filter(hasOn);
     if (withOn.length > 0) {
       skippedIds.push(...withOn.map((e) => e.id));
       continue;
@@ -362,6 +374,9 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
   };
   const commitLines: string[] = skippedIds.map(
     (id) => `skip promote ${id}: has on`,
+  );
+  commitLines.push(
+    ...skippedUntilIds.map((id) => `skip promote ${id}: has until`),
   );
   commitLines.push(
     ...blockedIds.map(

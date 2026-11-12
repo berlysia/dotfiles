@@ -130,6 +130,7 @@ export function injectScene(input: InjectSceneInput): string | null {
       repo: repoFile.ok ? repoFile.value : null,
       common: commonFile.ok ? commonFile.value : null,
       situations,
+      now: input.now,
     });
     if (candidates.length === 0) return null;
 

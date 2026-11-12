@@ -32,7 +32,8 @@ agent-learnings show --reader claude       # 今の repo の学びと共通の�
 agent-learnings show --reader claude --grep=<語>   # 語を含む学びだけを表示する（複数で AND、大文字小文字を区別しない。見出し・本文・id が対象）
 agent-learnings show --reader claude --id <id>     # id（L-…）の学びだけを表示する（複数で OR）
 agent-learnings show --reader claude --on=<trigger>  # on がその trigger に等しい学びだけを表示する（session は on の無い学びも含む）
-agent-learnings add --title=<見出し> --body=<本文> [--on=<trigger>]... [--why=<根拠>]   # on は最大 4 個。why は根拠の一文（200 字まで）
+agent-learnings add --title=<見出し> --body=<本文> [--on=<trigger>]... [--why=<根拠>] [--until=<YYYY-MM-DD>]   # on は最大 4 個。why は根拠の一文（200 字まで）。until は期限（今日以降の日付）
+agent-learnings until <id> <YYYY-MM-DD|->   # 学びの期限を付ける・縮める。外す（-）・延ばす・common への操作は人だけ
 agent-learnings tag <id> --on=<trigger>...  # 学びの on を付け替える（--on= で外す）。--from-file <path> で 1 行 `<id>` `<TAB>` `<on を , でつないだ値>` を最大 200 行まとめて付け替える
 agent-learnings remove <id>                # repo の学びを消す。common はエージェントから消せない
 agent-learnings vote <L-id|P-id> --fact=<この作業で見た出来事>  # common の引退票、または修正案への票
@@ -42,6 +43,7 @@ agent-learnings adopt <P-id>                # 人だけ。修正案を採用す�
 agent-learnings restore <L-id>              # 人だけ。直前の引退・置き換えを戻す
 agent-learnings abandon                    # 人だけ。整合しない未完了の適用を打ち切る
 agent-learnings show --retired              # 引退済みの学びを表示する
+agent-learnings show --expired              # 期限切れの学びの id と期限だけを表示する（見出しと本文は出ない。他の絞り込みとは併用できない）
 agent-learnings show --archived             # 上限を超えて追い出された学びを本文つきで表示する（--grep・--id と併用できる。--retired とは併用できない）
 agent-learnings feedback <id> <helpful|mistimed|wrong> --at=<session|pre|fail|path>   # 注入された学びの評価を返す
 agent-learnings status                     # 未取り込みの依頼、未 commit、queue と worker の状態、読み込み回数などを見る
@@ -55,6 +57,18 @@ agent-learnings path                       # 今の repo の学びファイル�
 開始時の表示は件数が多いと途中で省略される（`…（N 件省略）`）。省略された学びや特定の話題の学びは `show --grep=<語>` で探す。絞り込みの `show` は読み込み回数（`status` の `reads:`）に数えない。一致が無いときは stdout が空で、stderr に `一致する学びが無い` と出る。`--grep` と `--id` を合わせると両方を満たす項目だけが出る。`--grep` は 8 個まで、1 語 100 字まで。
 
 学びの meta には出典 `src`（session id の先頭 8 桁。worker が作った学びは読んだ transcript の区間も）と根拠 `why` が付く。`add` は、環境に Claude Code のセッション id があればその先頭 8 桁を `src` に、`--why` を渡せばそれを `why` に書く（どちらも無ければ出典なし）。本文を変える操作では付け直され、場面の付け替えでは変わらない。
+
+## 期限（until）
+
+「この日まで有効」という学び（利用枠の障害への対処、期限つきの方針など）には、`add --until=YYYY-MM-DD` で期限を付ける。期限は当日を含み、ローカル日付で翌日になると、開始時の索引・場面の注入・`show` から外れる。`show` の末尾に `期限切れ N 件（show --expired）` の 1 行が出る。
+
+- 期限切れの学びは、見出しも本文も出ない。`show --expired`、`show --id`、`show --retired`、`show --archived` でも id・期限・`（期限切れ）` の印だけが出る。読み直して従うためのものではなく、人が片付ける対象を特定するためのものである
+- 期限を付けられるのは今日以降の日付だけ。`until` の形が不正（`2026-13-40` など）、空、または 2 つある学びは、期限切れとして扱われ、`status` の `invalid-until:` 行に出る
+- エージェントができるのは、repo の学びに期限を付けることと、今より早い日付に縮めることだけ。期限を外す、延ばす、common の学びに付ける操作は人が端末から実行する
+- 同じ見出しの学びが既にあるときの `add --until` は、期限を黙って捨てずに失敗する。`until <id> <日付>` を使う
+- 期限を付けた学びは、場面の指定、`retag`、本文の更新のあとも期限が残る。期限つきの学びは agent-collection で他へ送らない
+- 期限が切れた学びの片付け（repo は `remove`、common は人の `retire`）は人が決める。`status` の `expired:` 行に id が出る
+- この仕組みが止めるのは期限後の新しい注入だけで、期限の前に注入されて実行中のセッションの文脈に残っている文は止められない。新しい CLI が置かれていない端末では期限が効かない
 
 ## 場面の指定（on）
 

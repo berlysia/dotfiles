@@ -871,6 +871,35 @@ esac
     }
   }
 
+  it("SessionStart leaves an expired learning out of the injected context and keeps one with a future until", () => {
+    const store = defaultStoreDir(tmp);
+    const entry = (n: number, title: string, until: string) => ({
+      id: `L-00000000000${n}`,
+      title,
+      body: "body",
+      seen: 1,
+      repos: [],
+      updated: "2026-10-29",
+      extra: [["until", until]] as Array<[string, string]>,
+    });
+    ok(
+      writeLearnings(store, {
+        format: 2,
+        key: COMMON_KEY,
+        readOnly: false,
+        entries: [
+          entry(1, "EXPIRED_MARKER_FOR_TEST", "2020-01-01"),
+          entry(2, "FUTURE_MARKER_FOR_TEST", "2099-12-31"),
+        ],
+      }).ok,
+    );
+    const parsed = JSON.parse(runSessionHookWire());
+    const context: string = parsed.hookSpecificOutput.additionalContext;
+    ok(context.includes("FUTURE_MARKER_FOR_TEST"));
+    ok(!context.includes("EXPIRED_MARKER_FOR_TEST"));
+    ok(!JSON.stringify(parsed).includes("L-000000000001"));
+  });
+
   it("SessionStart retains learnings injection without retired notices", () => {
     const stdout = runSessionHookWire();
 

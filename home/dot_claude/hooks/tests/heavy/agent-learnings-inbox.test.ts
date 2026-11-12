@@ -258,6 +258,51 @@ describe("inbox", () => {
       ok(file.ok && file.value.entries[0]?.body === "codex で知った");
       strictEqual(readdirSync(storePaths(store).inbox).length, 0);
     }));
+  describe("until", () => {
+    const NOW = new Date(2026, 9, 15, 23, 30); // ローカルの 2026-10-15 23:30
+    const drainWith = (store: string, until: unknown) => {
+      writeInboxRequest(
+        store,
+        {
+          op: "add",
+          repoKey: KEY,
+          title: "t",
+          body: "期限つきの学び",
+          reader: "codex",
+          until: until as string,
+        },
+        NOW,
+      );
+      return drainInbox(store, {
+        today: "2026-10-15",
+        runGit,
+        waitMs: 0,
+        extraRedact: [],
+        now: NOW,
+      });
+    };
+    it("registers a future date and today, and keeps the until in the file", () =>
+      withStore(async (store) => {
+        const r = await drainWith(store, "2026-10-15");
+        strictEqual(r.applied, 1);
+        const file = readLearnings(store, KEY);
+        ok(file.ok);
+        deepStrictEqual(
+          file.value.entries[0]?.extra.find(([k]) => k === "until"),
+          ["until", "2026-10-15"],
+        );
+      }));
+    for (const bad of ["2026-10-14", "2026-02-30", "", "tomorrow", 20261015]) {
+      it(`rejects ${JSON.stringify(bad)} and registers nothing`, () =>
+        withStore(async (store) => {
+          const r = await drainWith(store, bad);
+          strictEqual(r.rejected, 1);
+          strictEqual(r.applied, 0);
+          const file = readLearnings(store, KEY);
+          ok(!file.ok || file.value.entries.length === 0);
+        }));
+    }
+  });
   it("archives the entry evicted by an inbox add, in the same commit as the active file", () =>
     withStore(async (store) => {
       const full = Array.from({ length: 40 }, (_, i) => ({

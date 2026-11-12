@@ -18,6 +18,7 @@ import {
 } from "../../lib/agent-learnings/core/select.ts";
 
 const KEY = "github.com/berlysia/foo";
+const NOW = new Date(2026, 9, 22, 12, 0, 0);
 const entry = (
   n: number,
   opts: { on?: string; seen?: number; updated?: string } = {},
@@ -56,6 +57,7 @@ describe("collectCandidates", () => {
       repo,
       common,
       situations: [{ kind: "cmd", words: ["git", "commit"] }],
+      now: NOW,
     });
     deepStrictEqual(
       got.map((c) => c.entry.id),
@@ -67,6 +69,26 @@ describe("collectCandidates", () => {
       repo,
       common,
       situations: [{ kind: "cmd", words: ["git", "push"] }],
+      now: NOW,
+    });
+    deepStrictEqual(
+      got.map((c) => c.entry.id),
+      [entry(2).id],
+    );
+  });
+  it("leaves out expired entries", () => {
+    const dead = {
+      ...entry(3, { on: "cmd:git commit" }),
+      extra: [
+        ["on", "cmd:git commit"],
+        ["until", "2026-10-01"],
+      ] as Array<[string, string]>,
+    };
+    const got = collectCandidates({
+      repo: file(KEY, [dead]),
+      common,
+      situations: [{ kind: "cmd", words: ["git", "commit"] }],
+      now: NOW,
     });
     deepStrictEqual(
       got.map((c) => c.entry.id),
@@ -75,7 +97,7 @@ describe("collectCandidates", () => {
   });
   it("accepts null files", () => {
     deepStrictEqual(
-      collectCandidates({ repo: null, common: null, situations: [] }),
+      collectCandidates({ repo: null, common: null, situations: [], now: NOW }),
       [],
     );
   });

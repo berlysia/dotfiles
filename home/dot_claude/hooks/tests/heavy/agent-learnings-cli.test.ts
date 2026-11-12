@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -31,6 +32,7 @@ import {
 import {
   readArchive,
   readLearnings,
+  storePaths,
   writeLearnings,
 } from "../../lib/agent-learnings/core/store.ts";
 import { store, withEnv } from "../support/agent-learnings-cli-fixture.ts";
@@ -838,6 +840,60 @@ describe("runLearningsCli help", () => {
   });
 });
 
+describe("show started as a process hides expired entries", () => {
+  it("never prints the title or body of an expired entry, and prints the count line", () =>
+    withEnv(async (deps) => {
+      await runLearningsCli(["init"], deps);
+      const live = (
+        await runLearningsCli(
+          ["add", "--title=LIVE_TITLE", "--body=LIVE_BODY"],
+          deps,
+        )
+      ).stdout.trim();
+      const gone = (
+        await runLearningsCli(
+          ["add", "--title=GONE_TITLE", "--body=GONE_BODY"],
+          deps,
+        )
+      ).stdout.trim();
+      const repoKey = "github.com/foo/bar";
+      const file = readLearnings(store(deps), repoKey);
+      ok(file.ok);
+      const target = file.value.entries.find((e) => e.id === gone);
+      ok(target);
+      target.extra.push(["until", "2020-01-01"]);
+      ok(writeLearnings(store(deps), file.value).ok);
+      const env = {
+        PATH: process.env["PATH"] ?? "",
+        HOME: deps.home,
+        XDG_CONFIG_HOME: join(deps.home, ".config"),
+        XDG_DATA_HOME: join(deps.home, ".local/share"),
+      };
+      const showOf = (...args: string[]) =>
+        spawnSync("bun", [CLI_PATH, "show", ...args], {
+          cwd: deps.cwd,
+          env,
+          encoding: "utf8",
+        });
+      const plain = showOf();
+      strictEqual(plain.status, 0, plain.stderr);
+      ok(plain.stdout.includes("LIVE_TITLE"));
+      ok(!plain.stdout.includes("GONE_TITLE"));
+      ok(!plain.stdout.includes("GONE_BODY"));
+      ok(plain.stdout.includes("期限切れ 1 件（show --expired）"));
+      for (const args of [["--expired"], [`--id=${gone}`], ["--on=session"]]) {
+        const r = showOf(...args);
+        ok(!r.stdout.includes("GONE_TITLE"), args.join(" "));
+        ok(!r.stdout.includes("GONE_BODY"), args.join(" "));
+      }
+      const expired = showOf("--expired");
+      strictEqual(expired.status, 0, expired.stderr);
+      ok(expired.stdout.includes(gone));
+      ok(expired.stdout.includes("2020-01-01"));
+      ok(showOf(`--id=${live}`).stdout.includes("LIVE_BODY"));
+    }));
+});
+
 describe("runLearningsCli show filters", () => {
   const seed = async (
     deps: RunLearningsCliDeps,
@@ -1226,6 +1282,45 @@ describe("runLearningsCli on and tag", () => {
       if (process.getuid?.() === 0) return;
       strictEqual(r.exitCode, 0);
       ok(r.stdout.startsWith("R-"));
+    }));
+
+  it("add --until through the inbox accepts a future date and refuses a past or impossible one without writing a request", () =>
+    withEnv(async (deps) => {
+      await run(deps, "init");
+      const lock = join(store(deps), ".state/lock");
+      if (existsSync(lock)) rmSync(lock, { recursive: true, force: true });
+      chmodSync(join(store(deps), ".state"), 0o500);
+      try {
+        if (process.getuid?.() === 0) return;
+        const inboxCount = (): number => {
+          const dir = storePaths(store(deps)).inbox;
+          return existsSync(dir) ? readdirSync(dir).length : 0;
+        };
+        const before = inboxCount();
+        for (const bad of ["2000-01-01", "2026-02-30", ""]) {
+          const r = await run(
+            worker(deps),
+            "add",
+            "--title=in",
+            "--body=b",
+            `--until=${bad}`,
+          );
+          strictEqual(r.exitCode, 1, `until=${bad}`);
+        }
+        strictEqual(inboxCount(), before);
+        const ok1 = await run(
+          worker(deps),
+          "add",
+          "--title=in",
+          "--body=b",
+          "--until=2999-01-01",
+        );
+        strictEqual(ok1.exitCode, 0);
+        ok(ok1.stdout.startsWith("R-"));
+        strictEqual(inboxCount(), before + 1);
+      } finally {
+        chmodSync(join(store(deps), ".state"), 0o700);
+      }
     }));
 
   it("agent tag sets on without moving seen or updated, with retag in stdout and commit", () =>

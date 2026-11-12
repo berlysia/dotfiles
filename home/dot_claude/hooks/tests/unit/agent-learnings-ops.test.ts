@@ -15,6 +15,7 @@ import type {
   LearningEntry,
   LearningsFile,
 } from "../../lib/agent-learnings/core/learnings-file.ts";
+import { checkUntilChange } from "../../lib/agent-learnings/core/until.ts";
 
 const KEY = "github.com/berlysia/foo";
 const entry = (
@@ -981,5 +982,196 @@ describe("applyOps review and review-fix", () => {
       ).ok,
       false,
     );
+  });
+});
+
+describe("applyOps until", () => {
+  const NOW = new Date(2026, 10, 12, 10, 0, 0); // ローカル 2026-11-12
+  const withNow = (): OpsContext => ({ ...ctx(), now: NOW });
+  it("adds an entry with until", () => {
+    const r = applyOps(
+      file([]),
+      [
+        {
+          op: "add",
+          title: "t",
+          body: "b",
+          evidence: "e",
+          until: "2026-11-30",
+        },
+      ],
+      withNow(),
+    );
+    ok(r.ok);
+    deepStrictEqual(r.value.file.entries[0]?.extra, [["until", "2026-11-30"]]);
+  });
+  it("accepts today as until and rejects past, malformed and non-existent dates", () => {
+    const add = (until: string) =>
+      applyOps(
+        file([]),
+        [{ op: "add", title: "t", body: "b", evidence: "e", until }],
+        withNow(),
+      );
+    ok(add("2026-11-12").ok);
+    for (const bad of ["2026-11-11", "2026-02-30", "2026-13-40", "", "x"])
+      strictEqual(add(bad).ok, false, bad);
+  });
+  it("rejects add with until when now is not given", () => {
+    strictEqual(
+      applyOps(
+        file([]),
+        [
+          {
+            op: "add",
+            title: "t",
+            body: "b",
+            evidence: "e",
+            until: "2026-11-30",
+          },
+        ],
+        ctx(),
+      ).ok,
+      false,
+    );
+  });
+  it("fails add with until on an existing heading and points to the until command", () => {
+    const f = file([entry(1)]);
+    const r = applyOps(
+      f,
+      [
+        {
+          op: "add",
+          title: "title 1",
+          body: "x",
+          evidence: "e",
+          until: "2026-11-30",
+        },
+      ],
+      withNow(),
+    );
+    strictEqual(r.ok, false);
+    ok(!r.ok && r.reason.includes(`until ${entry(1).id}`));
+    strictEqual(f.entries[0]?.seen, 1);
+  });
+  it("sets, replaces (collapsing duplicates) and clears until with set-until", () => {
+    const f = file([
+      entry(1, {
+        extra: [
+          ["until", "2026-12-31"],
+          ["on", "session"],
+          ["until", "2026-01-01"],
+        ],
+      }),
+    ]);
+    const set = applyOps(
+      f,
+      [{ op: "set-until", id: entry(1).id, until: "2026-11-30" }],
+      withNow(),
+    );
+    ok(set.ok);
+    deepStrictEqual(set.value.file.entries[0]?.extra, [
+      ["on", "session"],
+      ["until", "2026-11-30"],
+    ]);
+    const cleared = applyOps(
+      set.value.file,
+      [{ op: "set-until", id: entry(1).id, until: null }],
+      withNow(),
+    );
+    ok(cleared.ok);
+    deepStrictEqual(cleared.value.file.entries[0]?.extra, [["on", "session"]]);
+  });
+  it("rejects set-until with a past date and an unknown id", () => {
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [{ op: "set-until", id: entry(1).id, until: "2026-11-11" }],
+        withNow(),
+      ).ok,
+      false,
+    );
+    strictEqual(
+      applyOps(
+        file([entry(1)]),
+        [{ op: "set-until", id: entry(2).id, until: "2026-11-30" }],
+        withNow(),
+      ).ok,
+      false,
+    );
+  });
+  it("keeps until through update, review-fix and a heading-matching add", () => {
+    const base = entry(1, { extra: [["until", "2026-11-30"]] });
+    const keep = (op: Parameters<typeof applyOps>[1][number]) => {
+      const r = applyOps(file([base]), [op], withNow());
+      ok(r.ok);
+      deepStrictEqual(
+        r.value.file.entries[0]?.extra.filter(([k]) => k === "until"),
+        [["until", "2026-11-30"]],
+      );
+    };
+    keep({ op: "update", id: base.id, body: "new body", evidence: "e" });
+    keep({ op: "update", id: base.id, title: "new title", evidence: "e" });
+    keep({
+      op: "review-fix",
+      id: base.id,
+      body: "fixed",
+      evidence: "e",
+      src: "abcdef01",
+    });
+    keep({ op: "add", title: "title 1", body: "x", evidence: "e" });
+  });
+});
+
+describe("checkUntilChange (who may change an until)", () => {
+  const NOW = new Date(2026, 10, 12, 10, 0, 0);
+  const call = (
+    actor: "human" | "agent",
+    fileKey: string,
+    current: string | null,
+    next: string | null,
+  ) =>
+    checkUntilChange({
+      actor,
+      fileKey,
+      current:
+        current === null ? { kind: "none" } : { kind: "valid", date: current },
+      next,
+      now: NOW,
+    });
+  it("lets an agent add an until to a repo entry or shorten one", () => {
+    ok(call("agent", KEY, null, "2026-11-30").ok);
+    ok(call("agent", KEY, "2026-11-30", "2026-11-20").ok);
+  });
+  it("makes removing, extending and any change on common human-only", () => {
+    for (const r of [
+      call("agent", KEY, "2026-11-30", null),
+      call("agent", KEY, "2026-11-20", "2026-11-30"),
+      call("agent", "common", null, "2026-11-30"),
+      call("agent", "common", "2026-11-30", "2026-11-20"),
+    ])
+      deepStrictEqual(r, { ok: false, reason: "human-only" });
+  });
+  it("keeps an agent from reviving an invalid until", () => {
+    const r = checkUntilChange({
+      actor: "agent",
+      fileKey: KEY,
+      current: { kind: "invalid" },
+      next: "2026-11-30",
+      now: NOW,
+    });
+    deepStrictEqual(r, { ok: false, reason: "human-only" });
+  });
+  it("lets a human do all of it, but never a past date", () => {
+    ok(call("human", "common", null, "2026-11-30").ok);
+    ok(call("human", KEY, "2026-11-20", "2026-12-31").ok);
+    ok(call("human", KEY, "2026-11-20", null).ok);
+    deepStrictEqual(call("human", KEY, null, "2026-11-11"), {
+      ok: false,
+      reason: "past",
+    });
+    deepStrictEqual(call("human", KEY, null, "2026-02-30"), {
+      ok: false,
+      reason: "invalid",
+    });
   });
 });
