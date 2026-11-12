@@ -4,6 +4,7 @@ import { repoFilePath } from "../../lib/agent-learnings/core/store.ts";
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -347,11 +348,25 @@ describe("capture: CLI writers", () => {
       );
       strictEqual(added.exitCode, 0, added.stderr);
       const afterAdd = journalEntries(storeDir);
+      // 追い出しは evict journal として残る（remove = withdraw にはしない）。
+      const evictedJournal = afterAdd.find(
+        (entry) => entry.operation === "evict",
+      );
+      ok(evictedJournal !== undefined, "eviction has an evict journal");
+      deepStrictEqual(evictedJournal.route, {
+        kind: "unrouted",
+        reason: "local-only",
+      });
+      deepStrictEqual(evictedJournal.move, {
+        fromRepoKey: REPO_KEY,
+        toRepoKey: "archive",
+      });
       deepStrictEqual(
-        afterAdd.map((entry) => entry.operation),
-        ["add"],
+        afterAdd.filter((entry) => entry.operation === "remove"),
+        [],
         "evicted entries are not journaled as remove",
       );
+      ok(afterAdd.some((entry) => entry.operation === "add"));
 
       const promoted = await runLearningsCli(
         ["promote", added.stdout.trim()],
@@ -614,6 +629,127 @@ describe("capture: committed identity and original retention", () => {
         ),
         commitsBefore,
         "nothing was committed",
+      );
+    }));
+});
+
+// ---- 回帰: 人の変更の完全な保全と common の除外（実 CLI / 実 git） ----------------
+
+const revCount = (storeDir: string): number =>
+  Number(
+    execFileSync("git", ["-C", storeDir, "rev-list", "--count", "HEAD"])
+      .toString()
+      .trim(),
+  );
+
+const readOrNull = (path: string): string | null =>
+  existsSync(path) ? readFileSync(path, "utf8") : null;
+
+describe("capture: human change preservation", () => {
+  it("preserves common, retired and the ledger when the journal cannot be written", () =>
+    withEnv(async (deps) => {
+      writeCollectorConfig(deps.home);
+      await runLearningsCli(["init"], deps);
+      const storeDir = store(deps);
+      const added = await runLearningsCli(
+        ["add", "--common", "--title=共通", "--body=引退の対象"],
+        deps,
+      );
+      strictEqual(added.exitCode, 0, added.stderr);
+      const id = added.stdout.trim();
+      // applyChange が書く 3 つ（common.md・retired.md・台帳）を控える。
+      const watched = [
+        join(storeDir, "common.md"),
+        join(storeDir, "retired.md"),
+        join(storeDir, "votes.jsonl"),
+      ];
+      const before = watched.map(readOrNull);
+      const commitsBefore = revCount(storeDir);
+      const repoBefore = readOrNull(repoFilePath(storeDir, REPO_KEY));
+
+      // journal の directory を作れない状態にする（capture が必ず失敗する）。
+      rmSync(collectionJournalDir(storeDir), { recursive: true, force: true });
+      writeFileSync(collectionJournalDir(storeDir), "blocked");
+
+      const retired = await runLearningsCli(["retire", id], deps);
+      // 確認・reconciliation を通り、journal の検査で止まる。
+      strictEqual(retired.exitCode, 1);
+      ok(retired.stderr.includes("journal"), retired.stderr);
+      watched.forEach((path, index) =>
+        strictEqual(readOrNull(path), before[index], `${path} is unchanged`),
+      );
+      strictEqual(readOrNull(repoFilePath(storeDir, REPO_KEY)), repoBefore);
+      strictEqual(revCount(storeDir), commitsBefore, "nothing was committed");
+    }));
+
+  it("does not capture common add, tag or remove even with a company cwd", () =>
+    withEnv(async (deps) => {
+      writeCollectorConfig(deps.home);
+      await runLearningsCli(["init"], deps);
+      const storeDir = store(deps);
+      const added = await runLearningsCli(
+        ["add", "--common", "--title=共通", "--body=全 repo で読む"],
+        deps,
+      );
+      strictEqual(added.exitCode, 0, added.stderr);
+      const id = added.stdout.trim();
+      const tagged = await runLearningsCli(["tag", id, "--on=cmd:git"], deps);
+      strictEqual(tagged.exitCode, 0, tagged.stderr);
+      // 人は common の remove を retire として実行する（common の変更は配送対象外）。
+      const removed = await runLearningsCli(["remove", id], deps);
+      strictEqual(removed.exitCode, 0, removed.stderr);
+
+      strictEqual(
+        existsSync(collectionJournalDir(storeDir)),
+        false,
+        "no collection journal for common changes",
+      );
+      const collected = collectLocal(collectDeps(deps));
+      ok(collected.ok);
+      deepStrictEqual(collected.report.written, []);
+      deepStrictEqual(listPendingEventIds(outbox(deps.home)), {
+        ok: true,
+        ids: [],
+      });
+    }));
+});
+
+// ---- 回帰: 複数ファイル writer の途中失敗（promote） -----------------------------
+
+describe("capture: multi-file writer failure", () => {
+  it("drops the journal and keeps the repo body when promote cannot write the repo file", () =>
+    withEnv(async (deps) => {
+      writeCollectorConfig(deps.home);
+      await runLearningsCli(["init"], deps);
+      const storeDir = store(deps);
+      seedEntries(
+        storeDir,
+        Array.from({ length: 40 }, (_, i) => makeEntry(i + 1)),
+      );
+      const target = entriesOf(storeDir)[0];
+      ok(target !== undefined);
+      const repoBefore = readFileSync(repoFilePath(storeDir, REPO_KEY), "utf8");
+      const commitsBefore = revCount(storeDir);
+      const reposDir = join(storeDir, "repos");
+      // common は書けるが repo の本文は書けない状態にする（既存の fs seam）。
+      chmodSync(reposDir, 0o500);
+      try {
+        const promoted = await runLearningsCli(["promote", target.id], deps);
+        strictEqual(promoted.exitCode, 1, promoted.stderr);
+      } finally {
+        chmodSync(reposDir, 0o700);
+      }
+      // 本文を書けなかった repo の journal は残さない（commit もしない）。
+      strictEqual(
+        readFileSync(repoFilePath(storeDir, REPO_KEY), "utf8"),
+        repoBefore,
+      );
+      strictEqual(revCount(storeDir), commitsBefore);
+      deepStrictEqual(
+        journalEntries(storeDir).filter(
+          (entry) => entry.operation === "promote",
+        ),
+        [],
       );
     }));
 });

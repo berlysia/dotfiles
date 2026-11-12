@@ -68,6 +68,7 @@ import {
   type ReconcileResult,
 } from "../lib/agent-learnings/core/apply.ts";
 import { readNoPromote } from "../lib/agent-learnings/core/no-promote.ts";
+import { ledgerPath } from "../lib/agent-learnings/core/votes.ts";
 import {
   applyOps,
   type LearningOp,
@@ -154,7 +155,6 @@ import {
 } from "../lib/agent-learnings/core/store.ts";
 import {
   captureRepoLearningsChange,
-  diffEntryMutations,
   discardJournalTransactions,
   type ShareEntryMutation,
 } from "../lib/agent-learnings/core/store.ts";
@@ -1144,7 +1144,7 @@ async function runAdd(
         (entry) => entry.id === id,
       );
       const captured =
-        addedEntry === undefined
+        fileKey === COMMON_KEY
           ? { ok: true as const, transactionIds: [] as readonly string[] }
           : captureRepoLearningsChange({
               store,
@@ -1152,7 +1152,12 @@ async function runAdd(
               repoKey: fileKey,
               cwd: deps.cwd,
               runGit: deps.runGit,
-              mutations: [{ entry: addedEntry, operation: "add" }],
+              mutations: [
+                ...(addedEntry === undefined
+                  ? []
+                  : [{ entry: addedEntry, operation: "add" as const }]),
+                ...evictMutations(fileKey, applied.value.evictedEntries),
+              ],
             });
       if (!captured.ok)
         return fail(`学びは書いていない（journal: ${captured.reason}）`);
@@ -1212,18 +1217,35 @@ async function runAdd(
 
 type StoreFileSnapshot = { path: string; text: string | null };
 
-/** 変更前に控える。存在しなかったファイルは null として復元時に消す。 */
-function snapshotStoreFiles(paths: readonly string[]): StoreFileSnapshot[] {
-  return paths.map((path) => {
+type SnapshotResult =
+  | { ok: true; files: StoreFileSnapshot[] }
+  | { ok: false; reason: string };
+
+/**
+ * 変更前に控える。存在しなかったファイル（ENOENT）だけを null として扱い、
+ * それ以外の読み取り失敗は「無かった」と見なさずに失敗する（fail closed）。
+ */
+function snapshotStoreFiles(paths: readonly string[]): SnapshotResult {
+  const files: StoreFileSnapshot[] = [];
+  for (const path of paths) {
     try {
-      return { path, text: readFileSync(path, "utf8") };
-    } catch {
-      return { path, text: null };
+      files.push({ path, text: readFileSync(path, "utf8") });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") {
+        files.push({ path, text: null });
+        continue;
+      }
+      return { ok: false, reason: `${path}: ${code ?? "unreadable"}` };
     }
-  });
+  }
+  return { ok: true, files };
 }
 
-function restoreStoreFiles(snapshots: readonly StoreFileSnapshot[]): void {
+/** 控えた内容へ戻す。1 つでも戻せなければ失敗を返す（成功を偽らない）。 */
+function restoreStoreFiles(
+  snapshots: readonly StoreFileSnapshot[],
+): { ok: true } | { ok: false; reason: string } {
   for (const snapshot of snapshots) {
     try {
       if (snapshot.text === null) {
@@ -1231,10 +1253,14 @@ function restoreStoreFiles(snapshots: readonly StoreFileSnapshot[]): void {
         continue;
       }
       writeFileSyncAtomic(snapshot.path, snapshot.text, 0o600);
-    } catch {
-      // 復元できない場合は呼出側が失敗として返す（commit はしない）
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `${snapshot.path}: ${(error as NodeJS.ErrnoException).code ?? "write-failed"}`,
+      };
     }
   }
+  return { ok: true };
 }
 
 type HumanChangeOperation = "retire" | "adopt" | "restore";
@@ -1296,6 +1322,22 @@ function humanChangeFailure(reason: string): string {
   if (reason === "proposal-not-open")
     return "proposal-not-open: 提案は閉じたか失効した";
   return reason;
+}
+
+/**
+ * 上限で archive へ追い出した entry は remove（withdraw）ではなく evict として残す。
+ * common の変更は配送用 journal に入れない（cwd から宛先を推定しない）。
+ */
+function evictMutations(
+  repoKey: string,
+  entries: readonly LearningEntry[],
+): ShareEntryMutation[] {
+  if (repoKey === COMMON_KEY || entries.length === 0) return [];
+  return entries.map((entry) => ({
+    entry,
+    operation: "evict" as const,
+    move: { fromRepoKey: repoKey, toRepoKey: "archive" },
+  }));
 }
 
 function controlFree(value: string): string {
@@ -1403,16 +1445,31 @@ async function runHumanChange(
         humanChangeFingerprint(confirmed)
       )
         return fail("確認の後に変わった。やり直す");
-      // 現在の repo の学びが変わる場合だけ配送用 journal を残す（common/retired は対象外）。
+      // 本文と台帳を変える前に journal の健全性を確かめる。人の変更は common/retired
+      // だけを変え、その repo の本文は変えない（配送用の mutation は 0 件）。journal を
+      // 残せない store では 1 バイトも変えない。
       const journalRepoKey = resolveRepoKey(deps.cwd, deps.runGit);
-      const beforeRepo =
-        journalRepoKey === null ? null : readLearnings(store, journalRepoKey);
-      // journal を作れなかったときに元の本文へ戻せるよう、変更前のファイルを控える。
+      if (journalRepoKey !== null) {
+        const ready = captureRepoLearningsChange({
+          store,
+          home: deps.home,
+          repoKey: journalRepoKey,
+          cwd: deps.cwd,
+          runGit: deps.runGit,
+          mutations: [],
+        });
+        if (!ready.ok)
+          return fail(`変更していない（journal: ${ready.reason}）`);
+      }
+      // applyChange は common.md・retired.md・台帳（votes.jsonl）を書く。途中で失敗しても
+      // 完全な元の状態へ戻せるよう、この 3 つだけを控える（repo の本文は変えない）。
       const snapshot = snapshotStoreFiles([
-        repoFilePath(store, journalRepoKey ?? ""),
         commonFilePath(store),
         join(store, "retired.md"),
+        ledgerPath(store),
       ]);
+      if (!snapshot.ok)
+        return fail(`変更前の状態を控えられない: ${snapshot.reason}`);
       const result = applyChange({
         store,
         id: `A-${randomBytes(6).toString("hex")}`,
@@ -1423,37 +1480,15 @@ async function runHumanChange(
         now: deps.now.toISOString(),
         ...(current.value.proposal ? { proposal: current.value.proposal } : {}),
       });
-      if (!result.ok) return fail(humanChangeFailure(result.reason));
-      const journalMutations = (): ShareEntryMutation[] => {
-        if (journalRepoKey === null || beforeRepo === null || !beforeRepo.ok)
-          return [];
-        const afterRepo = readLearnings(store, journalRepoKey);
-        return afterRepo.ok
-          ? diffEntryMutations(
-              beforeRepo.value.entries,
-              afterRepo.value.entries,
-            )
-          : [];
-      };
-      const captured =
-        journalRepoKey === null
-          ? { ok: true as const, transactionIds: [] as readonly string[] }
-          : captureRepoLearningsChange({
-              store,
-              home: deps.home,
-              repoKey: journalRepoKey,
-              cwd: deps.cwd,
-              runGit: deps.runGit,
-              mutations: journalMutations(),
-            });
-      if (!captured.ok) {
-        // journal の無い変更を commit しない。控えた元の内容へ戻す。
-        restoreStoreFiles(snapshot);
-        return done(
-          3,
-          "",
-          `journal を残せなかったため変更を取り消した: ${captured.reason}\n`,
-        );
+      if (!result.ok) {
+        const restored = restoreStoreFiles(snapshot.files);
+        if (!restored.ok)
+          return done(
+            3,
+            "",
+            `適用に失敗し、元の状態へ戻せなかった（${restored.reason}）。agent-learnings status を確認する\n`,
+          );
+        return fail(humanChangeFailure(result.reason));
       }
       const subject =
         operation === "adopt"
@@ -1689,7 +1724,7 @@ async function runRemove(
           (entry) => entry.id === id,
         );
         const captured =
-          removedEntry === undefined
+          key === COMMON_KEY
             ? { ok: true as const, transactionIds: [] as readonly string[] }
             : captureRepoLearningsChange({
                 store,
@@ -1697,7 +1732,12 @@ async function runRemove(
                 repoKey: key,
                 cwd: deps.cwd,
                 runGit: deps.runGit,
-                mutations: [{ entry: removedEntry, operation: "remove" }],
+                mutations: [
+                  ...(removedEntry === undefined
+                    ? []
+                    : [{ entry: removedEntry, operation: "remove" as const }]),
+                  ...evictMutations(key, removed.value.evictedEntries),
+                ],
               });
         if (!captured.ok)
           return fail(`学びは残した（journal: ${captured.reason}）`);
@@ -1847,7 +1887,9 @@ function writeRetagged(
   // files は common → repo の順（groupRetag）。1 つの lock の中で両方を書く。
   // on が変わる repo の entry は put として journal に残す（common は対象外）。
   const touched = new Set(ops.map((op) => op.id));
-  const transactions: string[] = [];
+  // ファイルごとに journal を対応付ける。書けなかったファイルの journal だけを取り消し、
+  // 本文を書けたファイルの journal は残す（本文の無い journal を commit しない）。
+  const pendingWrites: { file: LearningsFile; transactionIds: string[] }[] = [];
   for (const file of files) {
     const captured = captureRepoLearningsChange({
       store,
@@ -1861,12 +1903,16 @@ function writeRetagged(
     });
     if (!captured.ok)
       return fail(`on は変えていない（journal: ${captured.reason}）`);
-    transactions.push(...captured.transactionIds);
+    pendingWrites.push({ file, transactionIds: [...captured.transactionIds] });
   }
-  for (const file of files) {
-    const written = writeLearnings(store, file);
+  for (const [index, entry] of pendingWrites.entries()) {
+    const written = writeLearnings(store, entry.file);
     if (!written.ok) {
-      discardJournalTransactions(store, transactions, deps.runGit);
+      discardJournalTransactions(
+        store,
+        pendingWrites.slice(index).flatMap((value) => value.transactionIds),
+        deps.runGit,
+      );
       return fail(written.reason);
     }
   }
@@ -2310,7 +2356,10 @@ async function runRekey(
       if (!captured.ok)
         return fail(`移していない（journal: ${captured.reason}）`);
       const moved = runGit_mv(store, oldPath, newPath, deps.runGit);
-      if (!moved) return fail("ファイルを移せなかった");
+      if (!moved) {
+        discardJournalTransactions(store, captured.transactionIds, deps.runGit);
+        return fail("ファイルを移せなかった");
+      }
       const rewritten: LearningsFile = {
         ...old.value,
         key: newKey,
@@ -2322,7 +2371,13 @@ async function runRekey(
       const written = writeLearnings(store, rewritten);
       if (!written.ok) {
         discardJournalTransactions(store, captured.transactionIds, deps.runGit);
-        return fail(written.reason);
+        // 本文を書けなかったので、rename だけ進んだ状態を元のパスへ戻す。
+        const returned = runGit_mv(store, newPath, oldPath, deps.runGit);
+        return fail(
+          returned
+            ? written.reason
+            : `${written.reason}（元のファイルを戻せなかった。agent-learnings status を確認する）`,
+        );
       }
 
       // store 全体（common.md と、ほかの repo ファイル）の repos に残る旧キーを置き換える

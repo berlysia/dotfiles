@@ -16,6 +16,8 @@ import {
   payloadHashOf,
 } from "./journal.ts";
 import {
+  movePendingToRejected,
+  movePendingToSent,
   outboxPaths,
   readCursor,
   readPendingEvent,
@@ -365,19 +367,20 @@ export function collectLocal(deps: CollectLocalDeps): CollectLocalResult {
   const barriers = new Set<string>();
   const storeKey = (destinationId: string, repoKey: string): string =>
     [destinationId, deps.machineId, repoKey].join("\u0000");
-  // 未確定の rekey がある sourceEntry は、後続の配送も保留する（勝手に移送しない）。
+  // 未確定の rekey がある sourceEntry は、その journal より後の配送だけを保留する
+  // （勝手に移送しない）。先行して確定した put を遡って抑止しない。
   const rekeyBlocked = new Set<string>();
-  for (const { entry } of scan.value.located) {
-    if (entry.operation !== "rekey") continue;
-    if (entry.route.kind !== "unrouted") continue;
-    if (entry.route.reason !== "rekey-pending") continue;
-    rekeyBlocked.add(
-      [entry.machineId, entry.repoKey, entry.localId].join("\u0000"),
-    );
-  }
+  const sourceEntryKey = (entry: CollectionJournalEntry): string =>
+    [entry.machineId, entry.repoKey, entry.localId].join("\u0000");
 
   for (const { commit, entry } of scan.value.located) {
     scannedEntries += 1;
+    if (
+      entry.operation === "rekey" &&
+      entry.route.kind === "unrouted" &&
+      entry.route.reason === "rekey-pending"
+    )
+      rekeyBlocked.add(sourceEntryKey(entry));
     if (!isRouted(entry)) {
       const reason =
         entry.route.kind === "unrouted" ? entry.route.reason : "local-only";
@@ -387,11 +390,7 @@ export function collectLocal(deps: CollectLocalDeps): CollectLocalResult {
       });
       continue;
     }
-    if (
-      rekeyBlocked.has(
-        [entry.machineId, entry.repoKey, entry.localId].join("\u0000"),
-      )
-    ) {
+    if (rekeyBlocked.has(sourceEntryKey(entry))) {
       skipped.push({
         transactionId: entry.transactionId,
         reason: "rekey-pending",
@@ -551,10 +550,19 @@ export function collectLocal(deps: CollectLocalDeps): CollectLocalResult {
     // 送信済み・拒否済みの記録は cursor を失っても尊重する（作り直して再送しない）。
     const sent = readSentRecord(slot.paths, event.eventId);
     if (sent.ok) {
-      if (readPendingEvent(slot.paths, event.eventId).ok) {
-        // sent と pending が同時にあるのは移動が途中で止まった状態。cursor を進めない。
-        hold("sent-pending-conflict");
+      // 送信記録は、今の journal から作った event の sourceCommit と一致するときだけ根拠にする。
+      // 作り話の sent で cursor を進めない（本文の取りこぼしを作らない）。
+      if (sent.record.sentCommit !== event.sourceCommit) {
+        hold("sent-record-mismatch");
         continue;
+      }
+      if (readPendingEvent(slot.paths, event.eventId).ok) {
+        // 記録は書けたが pending の削除だけが残った crash。移動を完了してから進める。
+        const moved = movePendingToSent(slot.paths, sent.record);
+        if (!moved.ok) {
+          hold("sent-pending-conflict");
+          continue;
+        }
       }
       skipped.push({
         transactionId: entry.transactionId,
@@ -576,6 +584,18 @@ export function collectLocal(deps: CollectLocalDeps): CollectLocalResult {
       ) {
         hold("rejected-record-mismatch");
         continue;
+      }
+      if (readPendingEvent(slot.paths, event.eventId).ok) {
+        // 拒否記録は書けたが pending の削除だけが残った crash。移動を完了する。
+        const moved = movePendingToRejected(
+          slot.paths,
+          event.eventId,
+          rejected.reason,
+        );
+        if (!moved.ok) {
+          hold("rejected-pending-conflict");
+          continue;
+        }
       }
       skipped.push({
         transactionId: entry.transactionId,

@@ -32,6 +32,7 @@ import {
   writeOutboxEvent,
   type OutboxPaths,
 } from "../../lib/agent-collection/outbox.ts";
+import { canonicalCollectionEvent } from "../../lib/agent-collection/events.ts";
 import {
   defaultPutPayload,
   makePutEvent,
@@ -389,5 +390,161 @@ describe("sent evidence validation", () => {
         ok: false,
         reason: "invalid",
       });
+    }));
+});
+
+// ---- 回帰: 入れ子 symlink の拒否と sent/rejected の crash 復旧 -------------------
+
+describe("nested symlink containment", () => {
+  it("refuses a symlinked destination root for writes and reads", () => {
+    const home = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-collection-outbox-link-")),
+    );
+    try {
+      const paths = outboxPaths(home, "acme");
+      ok(paths.ok);
+      const outside = join(home, "outside");
+      mkdirSync(outside, { recursive: true });
+      mkdirSync(join(home, ".local", "share", "agent-collection"), {
+        recursive: true,
+      });
+      // 直接の親（pending）ではなく、root より上の 1 段を symlink に差し替える。
+      symlinkSync(outside, paths.paths.root);
+      const event = makePutEvent();
+      deepStrictEqual(writeOutboxEvent(paths.paths, event), {
+        ok: false,
+        reason: "event-write-failed",
+      });
+      deepStrictEqual(
+        readdirSync(outside),
+        [],
+        "no directories created outside the boundary",
+      );
+      const leaked = join(outside, "pending", `${event.eventId}.json`);
+      strictEqual(existsSync(leaked), false);
+
+      // 外に置いた sent 記録を outbox の記録として読まない。
+      mkdirSync(join(outside, "sent"), { recursive: true });
+      writeFileSync(
+        join(outside, "sent", `${event.eventId}.json`),
+        JSON.stringify({
+          eventId: event.eventId,
+          sentCommit: "a".repeat(40),
+          remoteTip: "b".repeat(40),
+        }),
+      );
+      symlinkSync(outside, join(paths.paths.root, "sent-link"));
+      const linked = {
+        ...paths.paths,
+        sent: join(paths.paths.root, "sent-link"),
+      };
+      deepStrictEqual(readSentRecord(linked, event.eventId), {
+        ok: false,
+        reason: "invalid",
+      });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts a symlinked home boundary (resolved home, not filesystem root)", () => {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-collection-outbox-home-")),
+    );
+    try {
+      const realHome = join(root, "real-home");
+      mkdirSync(realHome);
+      const linkedHome = join(root, "home-link");
+      symlinkSync(realHome, linkedHome);
+      const paths = outboxPaths(linkedHome, "acme");
+      ok(paths.ok);
+      const event = makePutEvent();
+      deepStrictEqual(writeOutboxEvent(paths.paths, event), {
+        ok: true,
+        written: true,
+      });
+      strictEqual(
+        existsSync(
+          join(
+            realHome,
+            ".local",
+            "share",
+            "agent-collection",
+            "acme",
+            "pending",
+            `${event.eventId}.json`,
+          ),
+        ),
+        true,
+      );
+      ok(readPendingEvent(paths.paths, event.eventId).ok);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("sent / rejected crash recovery", () => {
+  it("completes a sent move whose pending unlink was lost, idempotently", () =>
+    withHome((_home, paths) => {
+      const event = makePutEvent();
+      ok(writeOutboxEvent(paths, event).ok);
+      mkdirSync(paths.sent, { recursive: true });
+      writeFileSync(
+        join(paths.sent, `${event.eventId}.json`),
+        JSON.stringify({
+          eventId: event.eventId,
+          sentCommit: "a".repeat(40),
+          remoteTip: "b".repeat(40),
+        }),
+      );
+      deepStrictEqual(
+        movePendingToSent(paths, {
+          eventId: event.eventId,
+          sentCommit: "a".repeat(40),
+          remoteTip: "b".repeat(40),
+        }),
+        { ok: true },
+      );
+      strictEqual(
+        existsSync(join(paths.pending, `${event.eventId}.json`)),
+        false,
+      );
+      // 2 回目（既に pending が無い）も同じ結果。
+      deepStrictEqual(
+        movePendingToSent(paths, {
+          eventId: event.eventId,
+          sentCommit: "a".repeat(40),
+          remoteTip: "b".repeat(40),
+        }),
+        { ok: true },
+      );
+    }));
+
+  it("completes a rejected move whose pending unlink was lost, idempotently", () =>
+    withHome((_home, paths) => {
+      const event = makePutEvent();
+      ok(writeOutboxEvent(paths, event).ok);
+      mkdirSync(paths.rejected, { recursive: true });
+      writeFileSync(
+        join(paths.rejected, `${event.eventId}.json`),
+        JSON.stringify({
+          eventId: event.eventId,
+          reason: "policy-changed",
+          event: canonicalCollectionEvent(event),
+        }),
+      );
+      deepStrictEqual(
+        movePendingToRejected(paths, event.eventId, "policy-changed"),
+        { ok: true },
+      );
+      strictEqual(
+        existsSync(join(paths.pending, `${event.eventId}.json`)),
+        false,
+      );
+      deepStrictEqual(
+        movePendingToRejected(paths, event.eventId, "policy-changed"),
+        { ok: true },
+      );
     }));
 });

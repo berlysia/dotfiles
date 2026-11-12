@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -618,5 +619,108 @@ describe("ensureMachineId fail-closed", () => {
         ok: false,
         reason: "machine-id-unreadable",
       });
+    }));
+});
+
+// ---- 回帰: 入れ子 symlink の拒否・symlink された境界・seq2 の再試行 -------------
+
+describe("containment and seq2 retry", () => {
+  it("refuses a nested symlink parent inside the store instead of writing outside", () =>
+    withStore((store) => {
+      mkdirSync(store, { recursive: true });
+      const outside = join(store, "..", "outside-state");
+      mkdirSync(outside, { recursive: true });
+      // store/.state は machine ID の親。直接の親だけでなく 1 段下の symlink も拒否する。
+      symlinkSync(outside, join(store, ".state"));
+      deepStrictEqual(ensureMachineId(store), {
+        ok: false,
+        reason: "machine-id-unreadable",
+      });
+      deepStrictEqual(readdirSync(outside), []);
+    }));
+
+  it("accepts a store reached through a symlinked root (macOS temp prefix)", () => {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-collection-journal-link-")),
+    );
+    try {
+      const real = join(root, "real-store");
+      mkdirSync(real);
+      const link = join(root, "store-link");
+      symlinkSync(real, link);
+      const entry = journalEntry();
+      deepStrictEqual(writeJournalEntry(link, entry), {
+        ok: true,
+        reused: false,
+      });
+      strictEqual(
+        existsSync(
+          join(real, "collection-journal", `${entry.transactionId}.json`),
+        ),
+        true,
+      );
+      const scanned = scanJournal(link);
+      ok(scanned.ok);
+      strictEqual(scanned.entries.length, 1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reuses the uncommitted seq2 transaction after a committed predecessor and failed commit", () =>
+    withStore((store) => {
+      const context = (committed: ReadonlySet<string>) => ({
+        store,
+        machineId: MACHINE_ID,
+        repoKey: REPO_KEY,
+        channel: "learnings" as const,
+        decision: routedAcme(),
+        committedTransactions: committed,
+      });
+      const localId = "L-000000000001";
+      const first = captureJournalChanges(context(new Set()), [
+        {
+          localId,
+          operation: "update",
+          payload: defaultPutPayload(),
+          move: null,
+        },
+      ]);
+      ok(first.ok);
+      const seq1 = first.transactions[0];
+      ok(seq1 !== undefined);
+      ok(seq1.entry.route.kind === "routed");
+      strictEqual(seq1.entry.route.sequence, 1);
+
+      // 前件は commit 済み。seq2 は commit に失敗して work tree に残っている。
+      const committed = new Set([seq1.entry.transactionId]);
+      const changedPayload: SharedEntryPayload = {
+        ...defaultPutPayload(),
+        body: "seq2 の本文",
+      };
+      const second = captureJournalChanges(context(committed), [
+        { localId, operation: "update", payload: changedPayload, move: null },
+      ]);
+      ok(second.ok);
+      const seq2 = second.transactions[0];
+      ok(seq2 !== undefined);
+      ok(seq2.entry.route.kind === "routed");
+      strictEqual(seq2.entry.route.sequence, 2);
+      strictEqual(seq2.entry.route.previousEventId, seq1.entry.route.eventId);
+
+      // 同じ transaction・event を再試行する（二重 event を作らない）。
+      const retried = captureJournalChanges(context(committed), [
+        { localId, operation: "update", payload: changedPayload, move: null },
+      ]);
+      ok(retried.ok);
+      const again = retried.transactions[0];
+      ok(again !== undefined);
+      strictEqual(again.entry.transactionId, seq2.entry.transactionId);
+      strictEqual(again.reused, true);
+      ok(again.entry.route.kind === "routed");
+      strictEqual(again.entry.route.eventId, seq2.entry.route.eventId);
+      const scanned = scanJournal(store);
+      ok(scanned.ok);
+      strictEqual(scanned.entries.length, 2);
     }));
 });

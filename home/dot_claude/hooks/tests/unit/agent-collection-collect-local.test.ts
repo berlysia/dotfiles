@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -25,6 +26,7 @@ import {
   scanJournal,
   writeJournalEntry,
 } from "../../lib/agent-collection/journal.ts";
+import { canonicalCollectionEvent } from "../../lib/agent-collection/events.ts";
 import {
   cursorPath,
   listPendingEventIds,
@@ -730,3 +732,213 @@ const payloadHashOfFixture = (entry: LearningEntry): string =>
     why: entry.extra.find(([key]) => key === "why")?.[1] ?? null,
     updated: entry.updated,
   });
+
+// ---- 回帰: rekey の後続だけを止める・sent/rejected の crash 復旧 ------------------
+
+type Seeded = { journal: CollectionJournalEntry; sha: string };
+
+const seedNext = (
+  fixture: Fixture,
+  entries: readonly LearningEntry[],
+  mutations: readonly ShareEntryMutation[],
+): Seeded => {
+  const file: LearningsFile = {
+    format: 2,
+    key: REPO_KEY,
+    readOnly: false,
+    entries: [...entries],
+  };
+  ok(writeLearnings(fixture.store, file).ok);
+  const captured = captureRepoLearningsChange({
+    store: fixture.store,
+    home: fixture.home,
+    repoKey: REPO_KEY,
+    runGit: fixture.git.runGit,
+    mutations,
+  });
+  ok(captured.ok);
+  ok(commitStore(fixture.store, "learnings: next", fixture.git.runGit).ok);
+  const scanned = scanJournal(fixture.store);
+  ok(scanned.ok);
+  const journal = scanned.entries.find((entry) =>
+    captured.transactionIds.includes(entry.transactionId),
+  );
+  ok(journal !== undefined);
+  const sha = `${fixture.git.commits.length + 1}`.padStart(40, "a");
+  fixture.git.commits.push({
+    sha,
+    files: new Map([
+      [
+        `collection-journal/${journal.transactionId}.json`,
+        JSON.stringify(journal),
+      ],
+      [REPO_PATH, fileWith(entries)],
+    ]),
+  });
+  return { journal, sha };
+};
+
+const clearCursor = (paths: ReturnType<typeof pendingPaths>): void => {
+  if (!existsSync(paths.cursor)) return;
+  for (const machine of readdirSync(paths.cursor)) {
+    for (const name of readdirSync(join(paths.cursor, machine))) {
+      rmSync(join(paths.cursor, machine, name), { force: true });
+    }
+  }
+};
+
+const routedEventId = (journal: CollectionJournalEntry): string => {
+  ok(journal.route.kind === "routed");
+  return journal.route.eventId;
+};
+
+describe("rekey barrier and sent/rejected reconciliation", () => {
+  it("holds only the events after a rekey-pending journal, not earlier valid puts", () =>
+    withStore(async (fixture) => {
+      const entry = learnEntry();
+      const add = seedCommit(fixture, entry, [{ entry, operation: "add" }]);
+      const rekey = seedNext(
+        fixture,
+        [entry],
+        [
+          {
+            entry,
+            operation: "rekey",
+            move: { fromRepoKey: REPO_KEY, toRepoKey: "github.com/foo/baz" },
+          },
+        ],
+      );
+      deepStrictEqual(rekey.journal.route, {
+        kind: "unrouted",
+        reason: "rekey-pending",
+      });
+      const updated = learnEntry({ body: "rekey の後の本文" });
+      const after = seedNext(
+        fixture,
+        [updated],
+        [{ entry: updated, operation: "update" }],
+      );
+      ok(after.journal.route.kind === "routed");
+      strictEqual(after.journal.route.sequence, 2);
+      strictEqual(
+        after.journal.route.previousEventId,
+        add.journal.route.kind === "routed"
+          ? add.journal.route.eventId
+          : undefined,
+      );
+
+      const collected = collectLocal(fixture.deps());
+      ok(collected.ok);
+      const skipped = collected.report.skipped.map((skip) => skip.reason);
+      ok(skipped.includes("unrouted:rekey-pending"));
+      ok(skipped.includes("rekey-pending"));
+      // 先行して確定した put は抑止されない。
+      deepStrictEqual(collected.report.written, [routedEventId(add.journal)]);
+      deepStrictEqual(collected.report.held, []);
+      deepStrictEqual(listPendingEventIds(pendingPaths(fixture)), {
+        ok: true,
+        ids: [routedEventId(add.journal)],
+      });
+    }));
+
+  it("does not advance on a sent record whose sentCommit differs from the event", () =>
+    withStore(async (fixture) => {
+      const entry = learnEntry();
+      const { journal } = seedCommit(fixture, entry, [
+        { entry, operation: "add" },
+      ]);
+      const eventId = routedEventId(journal);
+      const paths = pendingPaths(fixture);
+      ok(collectLocal(fixture.deps()).ok);
+      // 送信記録を作り話の commit で置き、pending を消す。
+      mkdirSync(paths.sent, { recursive: true });
+      writeFileSync(
+        join(paths.sent, `${eventId}.json`),
+        JSON.stringify({
+          eventId,
+          sentCommit: "f".repeat(40),
+          remoteTip: "e".repeat(40),
+        }),
+      );
+      rmSync(join(paths.pending, `${eventId}.json`), { force: true });
+      clearCursor(paths);
+
+      const again = collectLocal(fixture.deps());
+      ok(again.ok);
+      deepStrictEqual(again.report.written, []);
+      strictEqual(again.report.held[0]?.reason, "sent-record-mismatch");
+      deepStrictEqual(listPendingEventIds(paths), { ok: true, ids: [] });
+      const cursor = readCursor(paths, fixture.machineId, REPO_KEY);
+      ok(cursor.ok);
+      strictEqual(cursor.cursor, null, "fabricated sent must not advance");
+    }));
+
+  it("finishes a sent move that crashed between the record write and pending unlink", () =>
+    withStore(async (fixture) => {
+      const entry = learnEntry();
+      const { journal, sha } = seedCommit(fixture, entry, [
+        { entry, operation: "add" },
+      ]);
+      const eventId = routedEventId(journal);
+      const paths = pendingPaths(fixture);
+      ok(collectLocal(fixture.deps()).ok);
+      // 記録は書けたが pending の削除だけが残った状態を作る。
+      mkdirSync(paths.sent, { recursive: true });
+      writeFileSync(
+        join(paths.sent, `${eventId}.json`),
+        JSON.stringify({
+          eventId,
+          sentCommit: sha,
+          remoteTip: "b".repeat(40),
+        }),
+      );
+      clearCursor(paths);
+
+      const again = collectLocal(fixture.deps());
+      ok(again.ok);
+      deepStrictEqual(again.report.written, []);
+      deepStrictEqual(
+        again.report.skipped.map((skip) => skip.reason),
+        ["already-sent"],
+      );
+      strictEqual(existsSync(join(paths.pending, `${eventId}.json`)), false);
+      const cursor = readCursor(paths, fixture.machineId, REPO_KEY);
+      ok(cursor.ok);
+      strictEqual(cursor.cursor?.lastCommittedRevision, sha);
+    }));
+
+  it("finishes a rejected move that crashed between the record write and pending unlink", () =>
+    withStore(async (fixture) => {
+      const entry = learnEntry();
+      const { journal } = seedCommit(fixture, entry, [
+        { entry, operation: "add" },
+      ]);
+      const eventId = routedEventId(journal);
+      const paths = pendingPaths(fixture);
+      ok(collectLocal(fixture.deps()).ok);
+      const pending = readPendingEvent(paths, eventId);
+      ok(pending.ok);
+      mkdirSync(paths.rejected, { recursive: true });
+      writeFileSync(
+        join(paths.rejected, `${eventId}.json`),
+        JSON.stringify({
+          eventId,
+          reason: "policy-changed",
+          event: canonicalCollectionEvent(pending.event),
+        }),
+      );
+      clearCursor(paths);
+
+      const again = collectLocal(fixture.deps());
+      ok(again.ok);
+      deepStrictEqual(again.report.written, []);
+      deepStrictEqual(
+        again.report.skipped.map((skip) => skip.reason),
+        ["already-rejected"],
+      );
+      strictEqual(existsSync(join(paths.pending, `${eventId}.json`)), false);
+      const cursor = readCursor(paths, fixture.machineId, REPO_KEY);
+      ok(cursor.ok);
+      ok(cursor.cursor !== null);
+    }));
+});

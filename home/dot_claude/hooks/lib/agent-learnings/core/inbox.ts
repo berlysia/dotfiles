@@ -28,6 +28,7 @@ import {
   storePaths,
   writeFileSyncAtomic,
   writeLearningsWithArchive,
+  type ShareEntryMutation,
 } from "./store.ts";
 
 export type InboxRequest =
@@ -480,21 +481,33 @@ export function applyInboxLocked(
             (entry) => entry.id === applied.value.addedIds[0],
           )
         : file.value.entries.find((entry) => entry.id === requestedOp.id);
-    const captured =
-      appliedEntry === undefined
-        ? { ok: true as const, transactionIds: [] as readonly string[] }
-        : captureRepoLearningsChange({
-            store,
-            home: opts.home ?? dirname(dirname(dirname(store))),
-            runGit: opts.runGit,
-            repoKey: request.repoKey,
-            mutations: [
-              {
-                entry: appliedEntry,
-                operation: request.op.op === "add" ? "add" : "remove",
-              },
-            ],
-          });
+    // 追い出した entry は remove ではなく evict として残す（archive への退避）。
+    const mutations: ShareEntryMutation[] = [
+      ...(appliedEntry === undefined
+        ? []
+        : [
+            {
+              entry: appliedEntry,
+              operation:
+                request.op.op === "add"
+                  ? ("add" as const)
+                  : ("remove" as const),
+            },
+          ]),
+      ...applied.value.evictedEntries.map((entry) => ({
+        entry,
+        operation: "evict" as const,
+        move: { fromRepoKey: request.repoKey, toRepoKey: "archive" },
+      })),
+    ];
+    // mutation が 0 件でも journal の健全性は確かめる（fail closed）。
+    const captured = captureRepoLearningsChange({
+      store,
+      home: opts.home ?? dirname(dirname(dirname(store))),
+      runGit: opts.runGit,
+      repoKey: request.repoKey,
+      mutations,
+    });
     if (!captured.ok) {
       reject(
         `journal failed: ${captured.reason}`.slice(0, 200),

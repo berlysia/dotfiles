@@ -21,7 +21,7 @@ import {
   parseCollectionEvent,
   serializeCollectionEvent,
 } from "./events.ts";
-import { writeFileDurable } from "./journal.ts";
+import { checkPathContainment, writeFileDurable } from "./journal.ts";
 import { destinationPaths } from "./paths.ts";
 import {
   SOURCE_COMMIT_PATTERN,
@@ -35,6 +35,8 @@ const EVENT_FILE_PATTERN =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 
 export type OutboxPaths = {
+  /** 信頼する境界（解決済みの home）。root より上の symlink も拒否するために持つ。 */
+  home: string;
   root: string;
   pending: string;
   sent: string;
@@ -57,6 +59,7 @@ export function outboxPaths(
   return {
     ok: true,
     paths: {
+      home,
       root: base.paths.root,
       pending: base.paths.pending,
       sent: base.paths.sent,
@@ -67,7 +70,9 @@ export function outboxPaths(
   };
 }
 
-function ensureDir(path: string): boolean {
+function ensureDir(path: string, root: string): boolean {
+  const contained = checkPathContainment(root, path);
+  if (!contained.ok && contained.reason !== "missing") return false;
   try {
     mkdirSync(path, { recursive: true, mode: 0o700 });
     return true;
@@ -92,14 +97,31 @@ export type OutboxWrite =
     };
 
 function readEventFile(
+  paths: OutboxPaths,
   path: string,
-): { ok: true; event: CollectionEvent } | { ok: false } {
+):
+  | { ok: true; event: CollectionEvent }
+  | { ok: false; reason: "missing" | "invalid" } {
+  // home から先の親が symlink なら読まない（outside を outbox として扱わない）。
+  const contained = checkPathContainment(paths.home, path);
+  if (!contained.ok)
+    return {
+      ok: false,
+      reason: contained.reason === "missing" ? "missing" : "invalid",
+    };
   try {
-    if (lstatSync(path).isSymbolicLink()) return { ok: false };
     const parsed = parseCollectionEvent(readFileSync(path, "utf8"));
-    return parsed.ok ? { ok: true, event: parsed.event } : { ok: false };
-  } catch {
-    return { ok: false };
+    return parsed.ok
+      ? { ok: true, event: parsed.event }
+      : { ok: false, reason: "invalid" };
+  } catch (error) {
+    return {
+      ok: false,
+      reason:
+        (error as NodeJS.ErrnoException).code === "ENOENT"
+          ? "missing"
+          : "invalid",
+    };
   }
 }
 
@@ -115,7 +137,7 @@ export function writeOutboxEvent(
   if (!parsed.ok) return { ok: false, reason: "invalid-event" };
   const path = pendingEventPath(paths, parsed.event.eventId);
   if (path === null) return { ok: false, reason: "invalid-event" };
-  const existing = readEventFile(path);
+  const existing = readEventFile(paths, path);
   if (existing.ok)
     return collectionEventHash(existing.event) ===
       collectionEventHash(parsed.event)
@@ -129,10 +151,11 @@ export function writeOutboxEvent(
     present = false;
   }
   if (present) return { ok: false, reason: "event-conflict" };
-  if (!ensureDir(paths.pending))
+  if (!ensureDir(paths.pending, paths.home))
     return { ok: false, reason: "event-write-failed" };
-  return writeFileDurable(path, serializeCollectionEvent(parsed.event), 0o600)
-    .ok
+  return writeFileDurable(path, serializeCollectionEvent(parsed.event), 0o600, {
+    root: paths.home,
+  }).ok
     ? { ok: true, written: true }
     : { ok: false, reason: "event-write-failed" };
 }
@@ -147,8 +170,8 @@ export function readPendingEvent(
 ): PendingRead {
   const path = pendingEventPath(paths, eventId);
   if (path === null) return { ok: false, reason: "invalid" };
-  const read = readEventFile(path);
-  return read.ok ? read : { ok: false, reason: "missing" };
+  const read = readEventFile(paths, path);
+  return read.ok ? read : { ok: false, reason: read.reason };
 }
 
 export type PendingList =
@@ -156,6 +179,11 @@ export type PendingList =
   | { ok: false; reason: "unreadable" };
 
 export function listPendingEventIds(paths: OutboxPaths): PendingList {
+  const contained = checkPathContainment(paths.home, paths.pending);
+  if (!contained.ok)
+    return contained.reason === "missing"
+      ? { ok: true, ids: [] }
+      : { ok: false, reason: "unreadable" };
   let names: string[];
   try {
     names = readdirSync(paths.pending);
@@ -186,10 +214,14 @@ export type SentRead =
 export function readSentRecord(paths: OutboxPaths, eventId: string): SentRead {
   if (!UUID_PATTERN.test(eventId)) return { ok: false, reason: "invalid" };
   const path = join(paths.sent, `${eventId}.json`);
+  const contained = checkPathContainment(paths.home, path);
+  if (!contained.ok)
+    return {
+      ok: false,
+      reason: contained.reason === "missing" ? "missing" : "invalid",
+    };
   let raw: unknown;
   try {
-    if (lstatSync(path).isSymbolicLink())
-      return { ok: false, reason: "invalid" };
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
@@ -223,10 +255,14 @@ export function readRejectedRecord(
 ): RejectedRead {
   if (!UUID_PATTERN.test(eventId)) return { ok: false, reason: "invalid" };
   const path = join(paths.rejected, `${eventId}.json`);
+  const contained = checkPathContainment(paths.home, path);
+  if (!contained.ok)
+    return {
+      ok: false,
+      reason: contained.reason === "missing" ? "missing" : "invalid",
+    };
   let raw: unknown;
   try {
-    if (lstatSync(path).isSymbolicLink())
-      return { ok: false, reason: "invalid" };
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
@@ -245,6 +281,28 @@ export function readRejectedRecord(
   return { ok: true, reason, event: parsed.event };
 }
 
+/**
+ * 記録は書けたが pending の削除だけが残った crash を完了させる。
+ * pending が既に無いなら成功（冪等）。
+ */
+function finishPendingMove(
+  paths: OutboxPaths,
+  eventId: string,
+):
+  | { ok: true }
+  | { ok: false; reason: "write-failed" | "missing" | "conflict" } {
+  const path = pendingEventPath(paths, eventId);
+  if (path === null) return { ok: false, reason: "missing" };
+  try {
+    rmSync(path, { force: false });
+    return { ok: true };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { ok: true }
+      : { ok: false, reason: "write-failed" };
+  }
+}
+
 export function movePendingToSent(
   paths: OutboxPaths,
   record: SentRecord,
@@ -253,15 +311,16 @@ export function movePendingToSent(
   | { ok: false; reason: "write-failed" | "missing" | "conflict" } {
   if (!UUID_PATTERN.test(record.eventId))
     return { ok: false, reason: "missing" };
-  const path = pendingEventPath(paths, record.eventId);
-  if (path === null) return { ok: false, reason: "missing" };
   const existing = readSentRecord(paths, record.eventId);
-  if (existing.ok)
-    return existing.record.sentCommit === record.sentCommit
-      ? { ok: true }
-      : { ok: false, reason: "conflict" };
+  if (existing.ok) {
+    if (existing.record.sentCommit !== record.sentCommit)
+      return { ok: false, reason: "conflict" };
+    // 記録は確定済み。pending の削除だけをやり直す（crash からの冪等な復旧）。
+    return finishPendingMove(paths, record.eventId);
+  }
   if (existing.reason === "invalid") return { ok: false, reason: "conflict" };
-  if (!ensureDir(paths.sent)) return { ok: false, reason: "write-failed" };
+  if (!ensureDir(paths.sent, paths.home))
+    return { ok: false, reason: "write-failed" };
   const written = writeFileDurable(
     join(paths.sent, `${record.eventId}.json`),
     `${JSON.stringify({
@@ -270,14 +329,10 @@ export function movePendingToSent(
       remoteTip: record.remoteTip,
     })}\n`,
     0o600,
+    { root: paths.home },
   );
   if (!written.ok) return { ok: false, reason: "write-failed" };
-  try {
-    rmSync(path, { force: false });
-    return { ok: true };
-  } catch {
-    return { ok: false, reason: "missing" };
-  }
+  return finishPendingMove(paths, record.eventId);
 }
 
 /**
@@ -291,14 +346,26 @@ export function movePendingToRejected(
 ):
   | { ok: true }
   | { ok: false; reason: "write-failed" | "missing" | "conflict" } {
-  const path = pendingEventPath(paths, eventId);
-  if (path === null) return { ok: false, reason: "missing" };
+  if (pendingEventPath(paths, eventId) === null)
+    return { ok: false, reason: "missing" };
   const pending = readPendingEvent(paths, eventId);
-  if (!pending.ok) return { ok: false, reason: "missing" };
   const existing = readRejectedRecord(paths, eventId);
-  if (existing.ok || existing.reason === "invalid")
-    return { ok: false, reason: "conflict" };
-  if (!ensureDir(paths.rejected)) return { ok: false, reason: "write-failed" };
+  if (!pending.ok) {
+    // 記録済みで pending だけが消えているなら、移動は完了している（冪等）。
+    return pending.reason === "missing" && existing.ok
+      ? { ok: true }
+      : { ok: false, reason: "missing" };
+  }
+  if (existing.ok) {
+    // 記録が先に確定している crash。同じ event なら pending の削除だけをやり直す。
+    return collectionEventHash(existing.event) ===
+      collectionEventHash(pending.event)
+      ? finishPendingMove(paths, eventId)
+      : { ok: false, reason: "conflict" };
+  }
+  if (existing.reason === "invalid") return { ok: false, reason: "conflict" };
+  if (!ensureDir(paths.rejected, paths.home))
+    return { ok: false, reason: "write-failed" };
   const written = writeFileDurable(
     join(paths.rejected, `${eventId}.json`),
     `${JSON.stringify({
@@ -307,14 +374,10 @@ export function movePendingToRejected(
       event: canonicalCollectionEvent(pending.event),
     })}\n`,
     0o600,
+    { root: paths.home },
   );
   if (!written.ok) return { ok: false, reason: "write-failed" };
-  try {
-    rmSync(path);
-    return { ok: true };
-  } catch {
-    return { ok: false, reason: "missing" };
-  }
+  return finishPendingMove(paths, eventId);
 }
 
 // ---- 走査 cursor ---------------------------------------------------------------
@@ -372,10 +435,13 @@ export function readCursor(
 ): CursorRead {
   const path = cursorPath(paths, machineId, repoKey);
   if (path === null) return { ok: false, reason: "cursor-unreadable" };
+  const contained = checkPathContainment(paths.home, path);
+  if (!contained.ok)
+    return contained.reason === "missing"
+      ? { ok: true, cursor: null }
+      : { ok: false, reason: "cursor-unreadable" };
   let text: string;
   try {
-    if (lstatSync(path).isSymbolicLink())
-      return { ok: false, reason: "cursor-unreadable" };
     text = readFileSync(path, "utf8");
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
@@ -404,7 +470,7 @@ export function writeCursor(
 ): { ok: true } | { ok: false; reason: "cursor-write-failed" } {
   const path = cursorPath(paths, cursor.machineId, cursor.repoKey);
   if (path === null) return { ok: false, reason: "cursor-write-failed" };
-  if (!ensureDir(join(paths.cursor, cursor.machineId)))
+  if (!ensureDir(join(paths.cursor, cursor.machineId), paths.home))
     return { ok: false, reason: "cursor-write-failed" };
   return writeFileDurable(
     path,
@@ -415,6 +481,7 @@ export function writeCursor(
       lastTransactionId: cursor.lastTransactionId,
     })}\n`,
     0o600,
+    { root: paths.home },
   ).ok
     ? { ok: true }
     : { ok: false, reason: "cursor-write-failed" };
@@ -447,6 +514,7 @@ const ownerPath = (paths: OutboxPaths): string =>
   join(paths.lock, "owner.json");
 
 function readOwner(paths: OutboxPaths): DestinationLockOwner | null {
+  if (!checkPathContainment(paths.home, ownerPath(paths)).ok) return null;
   try {
     const text = readFileSync(ownerPath(paths), "utf8");
     const raw: unknown = JSON.parse(text);
@@ -486,6 +554,8 @@ export function recoverDestinationLock(
   paths: OutboxPaths,
   deps: { hostname?: string } = {},
 ): LockRecovery {
+  const contained = checkPathContainment(paths.home, paths.lock);
+  if (!contained.ok) return contained.reason === "missing" ? "free" : "unknown";
   let present = false;
   try {
     present = lstatSync(paths.lock).isDirectory();
@@ -521,7 +591,8 @@ export function acquireDestinationLock(
     nonce,
     acquiredAt: deps.now.toISOString(),
   };
-  if (!ensureDir(paths.root)) return { ok: false, reason: "lock-failed" };
+  if (!ensureDir(paths.root, paths.home))
+    return { ok: false, reason: "lock-failed" };
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       mkdirSync(paths.lock, { mode: 0o700 });
@@ -529,6 +600,7 @@ export function acquireDestinationLock(
         ownerPath(paths),
         `${JSON.stringify(owner)}\n`,
         0o600,
+        { root: paths.home },
       );
       if (!written.ok) {
         rmSync(paths.lock, { recursive: true, force: true });

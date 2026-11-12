@@ -612,19 +612,25 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
         ...next.evictedEntries.map((entry) => entry.id),
         ...promo.evictedEntries.map((entry) => entry.id),
       ]);
-      const repoMutations: ShareEntryMutation[] = diffEntryMutations(
-        current.value.entries,
-        promo.repoFile.entries,
-        { excluded },
-      ).map((mutation) =>
-        mutation.operation === "remove" && !removedOps.has(mutation.entry.id)
-          ? {
-              entry: mutation.entry,
-              operation: "promote" as const,
-              move: { fromRepoKey: job.repoKey, toRepoKey: COMMON_KEY },
-            }
-          : mutation,
-      );
+      const repoMutations: ShareEntryMutation[] = [
+        ...diffEntryMutations(current.value.entries, promo.repoFile.entries, {
+          excluded,
+        }).map((mutation) =>
+          mutation.operation === "remove" && !removedOps.has(mutation.entry.id)
+            ? {
+                entry: mutation.entry,
+                operation: "promote" as const,
+                move: { fromRepoKey: job.repoKey, toRepoKey: COMMON_KEY },
+              }
+            : mutation,
+        ),
+        // 上限で archive へ追い出した entry は remove ではなく evict として残す。
+        ...next.evictedEntries.map((entry) => ({
+          entry,
+          operation: "evict" as const,
+          move: { fromRepoKey: job.repoKey, toRepoKey: "archive" },
+        })),
+      ];
       const captured = captureRepoLearningsChange({
         runGit: deps.runGit,
         store,
@@ -636,13 +642,21 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
         commit([], wroteFiles);
         return { kind: "ops-rejected", reason: "journal failed" };
       }
+      // repo の本文を書けていないうちは、その journal を commit しない。
+      let repoBodyWritten = !writes.some((file) => file.key === job.repoKey);
       for (const file of writes) {
         if (!writeLearnings(store, file).ok) {
-          // ここまでに書いたファイルを commit するとき、その journal は残す。
-          // journal の無い部分更新を commit しない（配送の根拠を消さない）。
+          // 書けたファイルの journal は残し、書けなかった本文の journal だけを取り消す。
+          if (!repoBodyWritten)
+            discardJournalTransactions(
+              store,
+              captured.transactionIds,
+              deps.runGit,
+            );
           commit([], wroteFiles);
           return { kind: "unreadable" };
         }
+        if (file.key === job.repoKey) repoBodyWritten = true;
         wroteFiles = true;
       }
       const voteLines: string[] = [];

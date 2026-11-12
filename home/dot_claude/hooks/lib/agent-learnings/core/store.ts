@@ -539,8 +539,9 @@ function decisionForCapture(
 export function captureRepoLearningsChange(
   input: ShareCaptureInput,
 ): ShareCaptureResult {
-  if (input.repoKey === COMMON_KEY || input.mutations.length === 0)
-    return { ok: true, transactionIds: [] };
+  // common は配送対象外。mutation が 0 件でも journal の健全性は確かめる
+  // （journal を残せない store では本文を変えない。fail closed）。
+  if (input.repoKey === COMMON_KEY) return { ok: true, transactionIds: [] };
   const channel: Channel = input.channel ?? "learnings";
   const machine = ensureMachineId(input.store);
   if (!machine.ok) return { ok: false, reason: machine.reason };

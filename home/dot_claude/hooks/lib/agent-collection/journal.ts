@@ -20,7 +20,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isValidRepoKey } from "../repo-key.ts";
 import type { RunGit } from "../run-git.ts";
 import { loadCollectionConfig } from "./config.ts";
@@ -108,36 +108,100 @@ export function machineIdPath(store: string): string {
   return join(store, ...MACHINE_ID_RELATIVE);
 }
 
-/** 同一 directory の一時ファイルへの全書込・fsync・rename・directory fsync。 */
+export type PathContainment =
+  | { ok: true; realPath: string }
+  | {
+      ok: false;
+      reason: "missing" | "symlink" | "outside" | "unreadable";
+    };
+
 /**
- * 書く先の親が symlink でないことを確かめる。途中の要素（/var → /private/var など）は
- * OS の構成なので許し、対象の 1 段だけを realpath と突き合わせる。
+ * trusted root（解決済みの store / home）から target までの各要素を lstat し、
+ * 途中の symlink をすべて拒否する。root 自身が symlink でもよい（信頼する境界は
+ * 解決後の home / store であり、/var → /private/var のような OS の構成を拒まない）。
+ * ENOENT は missing、それ以外の失敗は unreadable として区別する。
  */
-function parentIsRealDirectory(parent: string): boolean {
+export function checkPathContainment(
+  root: string,
+  target: string,
+): PathContainment {
+  let currentReal: string;
   try {
-    const stat = lstatSync(parent);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
-    return (
-      realpathSync(parent) ===
-      join(realpathSync(dirname(parent)), basename(parent))
-    );
-  } catch {
-    return false;
+    currentReal = realpathSync(root);
+  } catch (error) {
+    return {
+      ok: false,
+      reason:
+        (error as NodeJS.ErrnoException).code === "ENOENT"
+          ? "missing"
+          : "unreadable",
+    };
   }
+  const rest = relative(root, target);
+  if (rest === "") return { ok: true, realPath: currentReal };
+  // root の外を指す相対パス（.. や別ドライブ）は境界違反。
+  if (rest.startsWith("..") || isAbsolute(rest))
+    return { ok: false, reason: "outside" };
+  let current = root;
+  for (const segment of rest.split(sep)) {
+    if (segment === "") continue;
+    current = join(current, segment);
+    let stat;
+    try {
+      stat = lstatSync(current);
+    } catch (error) {
+      return {
+        ok: false,
+        reason:
+          (error as NodeJS.ErrnoException).code === "ENOENT"
+            ? "missing"
+            : "unreadable",
+      };
+    }
+    if (stat.isSymbolicLink()) return { ok: false, reason: "symlink" };
+    let real: string;
+    try {
+      real = realpathSync(current);
+    } catch (error) {
+      return {
+        ok: false,
+        reason:
+          (error as NodeJS.ErrnoException).code === "ENOENT"
+            ? "missing"
+            : "unreadable",
+      };
+    }
+    if (real !== join(currentReal, segment))
+      return { ok: false, reason: "outside" };
+    currentReal = real;
+  }
+  return { ok: true, realPath: currentReal };
 }
 
+/**
+ * 同一 directory の一時ファイルへの全書込・fsync・rename・directory fsync。
+ * root は信頼する境界（store / home）。親だけでなく root から先の全要素が
+ * symlink でないことを確かめる。
+ */
 export function writeFileDurable(
   path: string,
   text: string,
   mode: number,
+  boundary: { root: string },
 ): { ok: true } | { ok: false; reason: "write-failed" } {
-  if (!parentIsRealDirectory(dirname(path)))
-    return { ok: false, reason: "write-failed" };
-  try {
-    if (lstatSync(path).isSymbolicLink())
+  const parent = checkPathContainment(boundary.root, dirname(path));
+  if (!parent.ok) return { ok: false, reason: "write-failed" };
+  const leaf = checkPathContainment(boundary.root, path);
+  if (leaf.ok) {
+    try {
+      // 既存の通常ファイルだけを置き換える（symlink・FIFO・directory は拒否）。
+      if (!lstatSync(path).isFile())
+        return { ok: false, reason: "write-failed" };
+    } catch {
       return { ok: false, reason: "write-failed" };
-  } catch {
-    // 無いのが通常
+    }
+  } else if (leaf.reason !== "missing") {
+    return { ok: false, reason: "write-failed" };
   }
   const tmp = `${path}.tmp.${process.pid}.${randomUUID().slice(0, 8)}`;
   let fd: number | null = null;
@@ -176,7 +240,9 @@ export function writeFileDurable(
   }
 }
 
-function ensurePrivateDir(path: string): boolean {
+function ensurePrivateDir(path: string, root: string): boolean {
+  const contained = checkPathContainment(root, path);
+  if (!contained.ok && contained.reason !== "missing") return false;
   try {
     mkdirSync(path, { recursive: true, mode: 0o700 });
     return true;
@@ -216,12 +282,16 @@ export type MachineIdResult =
 
 function readMachineIdFile(store: string): string | null | "invalid" {
   const path = machineIdPath(store);
+  // 無い場合だけ「未作成」とする。symlink・読めない場合は同一性を推測しない。
+  const contained = checkPathContainment(store, path);
+  if (!contained.ok) return contained.reason === "missing" ? null : "invalid";
   let text: string;
   try {
-    if (lstatSync(path).isSymbolicLink()) return "invalid";
     text = readFileSync(path, "utf8");
-  } catch {
-    return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? null
+      : "invalid";
   }
   const value = text.trim();
   return UUID_PATTERN.test(value) ? value : "invalid";
@@ -248,12 +318,13 @@ export function ensureMachineId(
   if (candidates.size > 1) return { ok: false, reason: "machine-id-ambiguous" };
   const restored = [...candidates][0];
   const machineId = restored ?? randomUUID();
-  if (!ensurePrivateDir(dirname(machineIdPath(store))))
+  if (!ensurePrivateDir(dirname(machineIdPath(store)), store))
     return { ok: false, reason: "machine-id-unreadable" };
   const written = writeFileDurable(
     machineIdPath(store),
     `${machineId}\n`,
     0o600,
+    { root: store },
   );
   if (!written.ok) return { ok: false, reason: "machine-id-unreadable" };
   return {
@@ -540,10 +611,12 @@ export type JournalScan =
   | { ok: false; reason: "journal-unreadable" };
 
 function readJournalFile(
+  store: string,
   path: string,
 ): { ok: true; entry: CollectionJournalEntry } | { ok: false } {
   try {
-    if (lstatSync(path).isSymbolicLink()) return { ok: false };
+    // root から先の親が symlink なら読まない（store の外を journal として扱わない）。
+    if (!checkPathContainment(store, path).ok) return { ok: false };
     const parsed = parseJournalEntry(readFileSync(path, "utf8"));
     return parsed.ok ? { ok: true, entry: parsed.entry } : { ok: false };
   } catch {
@@ -555,13 +628,14 @@ function readJournalFile(
 export function scanJournal(store: string): JournalScan {
   const dir = collectionJournalDir(store);
   let kind: "dir" | "missing" | "other";
+  const contained = checkPathContainment(store, dir);
+  if (!contained.ok) {
+    if (contained.reason === "missing")
+      return { ok: true, entries: [], invalid: [] };
+    return { ok: false, reason: "journal-unreadable" };
+  }
   try {
-    const stat = lstatSync(dir);
-    kind = stat.isSymbolicLink()
-      ? "other"
-      : stat.isDirectory()
-        ? "dir"
-        : "other";
+    kind = lstatSync(dir).isDirectory() ? "dir" : "other";
   } catch {
     kind = "missing";
   }
@@ -580,7 +654,7 @@ export function scanJournal(store: string): JournalScan {
       invalid.push(name);
       continue;
     }
-    const read = readJournalFile(join(dir, name));
+    const read = readJournalFile(store, join(dir, name));
     if (!read.ok) {
       invalid.push(name);
       continue;
@@ -615,7 +689,7 @@ export function writeJournalEntry(
   const validated = parseJournalEntry(canonicalJournalEntry(entry));
   if (!validated.ok) return { ok: false, reason: "invalid-entry" };
   const text = serializeJournalEntry(validated.entry);
-  const existing = readJournalFile(path);
+  const existing = readJournalFile(store, path);
   if (existing.ok)
     return serializeJournalEntry(existing.entry) === text
       ? { ok: true, reused: true }
@@ -628,9 +702,9 @@ export function writeJournalEntry(
     present = false;
   }
   if (present) return { ok: false, reason: "journal-conflict" };
-  if (!ensurePrivateDir(collectionJournalDir(store)))
+  if (!ensurePrivateDir(collectionJournalDir(store), store))
     return { ok: false, reason: "journal-write-failed" };
-  return writeFileDurable(path, text, 0o600).ok
+  return writeFileDurable(path, text, 0o600, { root: store }).ok
     ? { ok: true, reused: false }
     : { ok: false, reason: "journal-write-failed" };
 }
@@ -926,11 +1000,12 @@ export function captureJournalChanges(
 ): CapturedJournal {
   if (context.repoKey === "common")
     return { ok: false, reason: "common-excluded" };
-  if (changes.length === 0) return { ok: true, transactions: [] };
   const journal = scanJournal(context.store);
-  // 読めない・壊れた journal があるなら履歴を推測しない。
+  // 読めない・壊れた journal があるなら履歴を推測しない。変更が 0 件でも同じ
+  // （journal を残せない store では本文を書かない。fail closed）。
   if (!journal.ok || journal.invalid.length > 0)
     return { ok: false, reason: "journal-invalid" };
+  if (changes.length === 0) return { ok: true, transactions: [] };
   const uncommitted = journal.entries.filter(
     (entry) => !context.committedTransactions.has(entry.transactionId),
   );
@@ -1016,9 +1091,17 @@ export function captureJournalChanges(
     transactions.push({ entry, reused: false });
   }
 
+  // 途中で書けなくなったら、この呼び出しで新しく置いた journal だけを取り消す。
+  // 本文を書いていない transaction を残すと、後の commit が本文の無い journal を確定する。
+  const newlyWritten: string[] = [];
   for (const transaction of transactions) {
     const written = writeJournalEntry(context.store, transaction.entry);
-    if (!written.ok) return { ok: false, reason: written.reason };
+    if (!written.ok) {
+      for (const transactionId of newlyWritten)
+        discardJournalEntry(context.store, transactionId);
+      return { ok: false, reason: written.reason };
+    }
+    if (!written.reused) newlyWritten.push(transaction.entry.transactionId);
   }
   return { ok: true, transactions };
 }
