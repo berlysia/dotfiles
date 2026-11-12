@@ -3,8 +3,10 @@ import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import {
+  feedbackAreaRoot,
   openSpool,
   PendingFullError,
+  relocatePending,
   type SpoolDeps,
 } from "../../lib/dotfiles-feedback/spool.ts";
 import { openRetry } from "../../lib/dotfiles-feedback/retry.ts";
@@ -767,4 +769,500 @@ it("a vm-<hex>.json file at the top of failed/ (a VM item that failed in flush) 
     strictEqual(await spool.hasId(vmId(7)), true);
     await spool.drop(vmId(7));
     strictEqual((await reopened.countLocal()).failed, 0);
+  }));
+
+// ---- plan-5 T1: 宛先つきの保存 ----------------------------------------------
+const stamp = (id: string, fill: string) => ({
+  id,
+  policyHash: fill.repeat(64),
+});
+const company = stamp("company", "1");
+const personal = stamp("personal", "2");
+const otherPolicy = stamp("company", "3");
+const fromSource = (key = id(), repoKey = "github.com/berlysia/company") => {
+  const value = item(key);
+  return { ...value, source: { ...value.source, repoKey } };
+};
+
+async function withAreas(
+  run: (
+    ctx: Awaited<ReturnType<typeof fixture>> & {
+      legacy: Awaited<ReturnType<typeof openSpool>>;
+      area: (destination: {
+        id: string;
+        policyHash: string;
+      }) => Promise<Awaited<ReturnType<typeof openSpool>>>;
+    },
+  ) => Promise<void>,
+) {
+  const base = await fixture();
+  try {
+    const legacy = await openSpool(base.root, base.deps);
+    const area = async (destination: { id: string; policyHash: string }) => {
+      const resolved = feedbackAreaRoot(base.root, {
+        kind: "destination",
+        destination,
+      });
+      if (!resolved.ok) throw new Error("area");
+      return openSpool(resolved.root, base.deps, {
+        kind: "destination",
+        destination,
+      });
+    };
+    await run({ ...base, legacy, area });
+  } finally {
+    await fs.rm(base.root, { recursive: true, force: true });
+  }
+}
+
+it("spool: the same id and the same issue number stay apart per destination", () =>
+  withAreas(async ({ root, legacy, area }) => {
+    const companySpool = await area(company);
+    const personalSpool = await area(personal);
+    await companySpool.writePending(item(id(1)), {
+      origin: "local",
+      destination: company,
+    });
+    await personalSpool.writePending(item(id(1)), {
+      origin: "local",
+      destination: personal,
+    });
+    const stored = await companySpool.readStored(id(1), "pending");
+    deepStrictEqual(stored.kind === "ok" ? stored.destination : null, company);
+    deepStrictEqual(await companySpool.readLocal(id(1), "pending"), {
+      kind: "ok",
+      item: item(id(1)),
+    });
+    // 旧領域からは見えない（同じ id でも暗黙に共用しない）。
+    strictEqual(await legacy.hasId(id(1)), false);
+
+    const first = await companySpool.claim(id(1));
+    const second = await personalSpool.claim(id(1));
+    ok(first && second);
+    await companySpool.markSent(first, 7, company);
+    await personalSpool.markSent(second, 7, personal);
+    deepStrictEqual(await companySpool.readSent(), [
+      { id: id(1), issue: 7, at: now.toISOString(), destination: company },
+    ]);
+    deepStrictEqual(await personalSpool.readSent(), [
+      { id: id(1), issue: 7, at: now.toISOString(), destination: personal },
+    ]);
+    strictEqual(await legacy.findSent(id(1)), null);
+    void root;
+  }));
+
+it("spool: an older sent line without a destination stays readable in the legacy area", () =>
+  withAreas(async ({ root, legacy, area }) => {
+    await fs.writeFile(
+      join(root, "sent.jsonl"),
+      `${JSON.stringify({ v: 1, id: id(3), issue: 42, at: now.toISOString() })}\n`,
+    );
+    deepStrictEqual(await legacy.readSent(), [
+      { id: id(3), issue: 42, at: now.toISOString(), destination: null },
+    ]);
+    strictEqual(await legacy.findSent(id(3)), 42);
+    const companySpool = await area(company);
+    strictEqual(await companySpool.findSent(id(3)), null);
+  }));
+
+it("spool: a destination write needs a matching area and a valid stamp", () =>
+  withAreas(async ({ legacy, area }) => {
+    const companySpool = await area(company);
+    // 旧領域に封筒は書かない。宛先の無い item も宛先の領域には書かない。
+    await rejects(
+      legacy.writePending(item(id(1)), {
+        origin: "local",
+        destination: company,
+      }),
+      /destination on legacy area/,
+    );
+    await rejects(
+      companySpool.writePending(item(id(1)), { origin: "local" }),
+      /destination required/,
+    );
+    await rejects(
+      companySpool.writePending(item(id(1)), {
+        origin: "local",
+        destination: personal,
+      }),
+      /destination mismatch/,
+    );
+    await rejects(
+      companySpool.writePending(item(id(1)), {
+        origin: "local",
+        destination: { id: "company", policyHash: "x" },
+      }),
+      /invalid destination/,
+    );
+    // 形の違う宛先は spool を開く時点で止める。
+    const resolved = feedbackAreaRoot(legacy.root, {
+      kind: "destination",
+      destination: { id: "company", policyHash: "x" },
+    });
+    ok(resolved.ok);
+    await rejects(
+      openSpool(
+        resolved.root,
+        { ...({} as SpoolDeps) },
+        {
+          kind: "destination",
+          destination: { id: "company", policyHash: "x" },
+        },
+      ),
+      /invalid destination/,
+    );
+  }));
+
+it("spool: relocation keeps the old area on an id collision and only cleans its own move", () =>
+  withAreas(async ({ root, legacy, area }) => {
+    const companySpool = await area(company);
+    const resolved = feedbackAreaRoot(root, {
+      kind: "destination",
+      destination: company,
+    });
+    ok(resolved.ok);
+    const targetPending = join(resolved.root, "pending");
+    const source = fromSource();
+    await legacy.writePending(source, { origin: "local" });
+    const before = await fs.readFile(
+      join(root, "pending", `${source.id}.json`),
+    );
+
+    // dry-run は 1 バイトも変えない。
+    deepStrictEqual(
+      await relocatePending({
+        from: legacy,
+        to: companySpool,
+        destination: company,
+        id: source.id,
+        apply: false,
+      }),
+      "planned",
+    );
+    deepStrictEqual(
+      await fs.readFile(join(root, "pending", `${source.id}.json`)),
+      before,
+    );
+    strictEqual(await companySpool.hasId(source.id), false);
+
+    deepStrictEqual(
+      await relocatePending({
+        from: legacy,
+        to: companySpool,
+        destination: company,
+        id: source.id,
+        apply: true,
+      }),
+      "moved",
+    );
+    deepStrictEqual(await fs.readdir(targetPending), [`${source.id}.json`]);
+    strictEqual(await legacy.hasId(source.id), false);
+    // 再実行は no-op（二重にも欠落にもならない）。
+    deepStrictEqual(
+      await relocatePending({
+        from: legacy,
+        to: companySpool,
+        destination: company,
+        id: source.id,
+        apply: true,
+      }),
+      "missing",
+    );
+    deepStrictEqual(await fs.readdir(targetPending), [`${source.id}.json`]);
+
+    // 同じ id で別の中身が宛先にあれば、旧領域を消さない。
+    const different = { ...source, title: "別の本文" };
+    await legacy.writePending(different, { origin: "local" });
+    deepStrictEqual(
+      await relocatePending({
+        from: legacy,
+        to: companySpool,
+        destination: company,
+        id: source.id,
+        apply: true,
+      }),
+      "conflict",
+    );
+    strictEqual(await legacy.hasId(source.id), true);
+    const kept = JSON.parse(
+      await fs.readFile(join(targetPending, `${source.id}.json`), "utf8"),
+    );
+    strictEqual(kept.item.title, source.title);
+
+    // 同じ id・別 policy の封筒がある場合も衝突として扱う。
+    await legacy.dropPending(source.id);
+    await legacy.writePending(source, { origin: "local" });
+    await companySpool.dropPending(source.id);
+    await companySpool.writePending(source, {
+      origin: "local",
+      destination: otherPolicy,
+    });
+    deepStrictEqual(
+      await relocatePending({
+        from: legacy,
+        to: companySpool,
+        destination: company,
+        id: source.id,
+        apply: true,
+      }),
+      "conflict",
+    );
+    strictEqual(await legacy.hasId(source.id), true);
+    strictEqual(await companySpool.countForeignPending(), 1);
+    // 旧 policy の封筒は今の宛先として送り出さない。
+    strictEqual(await companySpool.claim(source.id), null);
+  }));
+
+it("spool: an interrupted relocation is completed without duplicating or losing content", () =>
+  withAreas(async ({ root, deps, area }) => {
+    const companySpool = await area(company);
+    const source = fromSource();
+    // 宛先へ書けた直後に落ちた状態（旧領域にだけ pending が残っている）を作る。
+    let failNextUnlink = true;
+    const flakyDeps: SpoolDeps = {
+      ...deps,
+      fs: new Proxy(deps.fs, {
+        get(target, property: string) {
+          const original = Reflect.get(target, property) as unknown;
+          if (property !== "unlink" || typeof original !== "function")
+            return original;
+          return async (path: unknown) => {
+            // atomicWrite の一時ファイル（.tmp 付き）は対象外。移送元の 1 件だけを失敗させる。
+            if (
+              failNextUnlink &&
+              String(path).includes("/pending/") &&
+              String(path).endsWith(`${source.id}.json`)
+            ) {
+              failNextUnlink = false;
+              throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+            }
+            return (original as (p: unknown) => Promise<void>)(path);
+          };
+        },
+      }) as SpoolDeps["fs"],
+    };
+    const flaky = await openSpool(root, flakyDeps);
+    await flaky.writePending(source, { origin: "local" });
+    await rejects(
+      relocatePending({
+        from: flaky,
+        to: companySpool,
+        destination: company,
+        id: source.id,
+        apply: true,
+      }),
+      /EPERM/,
+    );
+    // 宛先には 1 件だけ書けていて、旧領域もまだ残っている。
+    strictEqual(await companySpool.hasId(source.id), true);
+    strictEqual(await flaky.hasId(source.id), true);
+    deepStrictEqual(
+      await relocatePending({
+        from: flaky,
+        to: companySpool,
+        destination: company,
+        id: source.id,
+        apply: true,
+      }),
+      "already-migrated",
+    );
+    strictEqual(await flaky.hasId(source.id), false);
+    const resolved = feedbackAreaRoot(root, {
+      kind: "destination",
+      destination: company,
+    });
+    ok(resolved.ok);
+    deepStrictEqual(await fs.readdir(join(resolved.root, "pending")), [
+      `${source.id}.json`,
+    ]);
+    const stored = await companySpool.readStored(source.id, "pending");
+    deepStrictEqual(stored.kind === "ok" ? stored.item : null, source);
+  }));
+
+it("spool: a source that cannot be resolved stays put, and holding never expires it", () =>
+  withAreas(async ({ legacy, area, root }) => {
+    const companySpool = await area(company);
+    const unresolved = item(id(2));
+    const malformed = {
+      ...item(id(3)),
+      source: { ...item(id(3)).source, repoKey: "not a repo" },
+    };
+    await legacy.writePending(unresolved, { origin: "local" });
+    await legacy.writePending(malformed, { origin: "local" });
+    for (const id of [unresolved.id, malformed.id])
+      deepStrictEqual(
+        await relocatePending({
+          from: legacy,
+          to: companySpool,
+          destination: company,
+          id,
+          apply: true,
+        }),
+        "source-unknown",
+      );
+    strictEqual(await legacy.hasId(unresolved.id), true);
+    strictEqual(await legacy.hasId(malformed.id), true);
+    strictEqual(await companySpool.hasId(unresolved.id), false);
+
+    for (const id of [unresolved.id, malformed.id]) {
+      deepStrictEqual(await legacy.hold(id, "source-unknown"), "held");
+      deepStrictEqual(await legacy.hold(id, "source-unknown"), "exists");
+      await legacy.sortPending();
+      strictEqual(await legacy.hasId(id), true);
+    }
+    strictEqual((await fs.readdir(join(root, "pending"))).length, 0);
+    const listed = (await legacy.listLocal(now)).map((entry) => entry.reason);
+    deepStrictEqual(listed, ["source-unknown", "source-unknown"]);
+    // failed/ の 30 日掃除の対象にもしない。
+    await legacy.pruneFailed(new Date(now.getTime() + 400 * DAY), held);
+    strictEqual((await fs.readdir(join(root, "held"))).length, 2);
+  }));
+
+it("spool: a full held area leaves the pending file untouched", () =>
+  withAreas(async ({ legacy, root }) => {
+    for (let index = 0; index < 50; index++)
+      await fs.writeFile(
+        join(root, "held", `${id(index + 100)}.json`),
+        JSON.stringify(item(id(index + 100))),
+      );
+    await legacy.writePending(item(id(1)), { origin: "local" });
+    strictEqual(await legacy.hold(id(1), "policy-conflict"), "full");
+    strictEqual(await legacy.hasId(id(1)), true);
+    strictEqual((await fs.readdir(join(root, "held"))).length, 50);
+    strictEqual((await fs.readdir(join(root, "failed"))).length, 0);
+  }));
+
+it("spool: a failed hold write keeps the original and converges on the next try", () =>
+  withAreas(async ({ root, deps }) => {
+    let failRename = true;
+    const flakyDeps: SpoolDeps = {
+      ...deps,
+      fs: new Proxy(deps.fs, {
+        get(target, property: string) {
+          const original = Reflect.get(target, property) as unknown;
+          if (property !== "rename" || typeof original !== "function")
+            return original;
+          return async (from: unknown, to: unknown) => {
+            if (failRename && String(to).includes("/held/")) {
+              failRename = false;
+              throw Object.assign(new Error("EIO"), { code: "EIO" });
+            }
+            return (original as (a: unknown, b: unknown) => Promise<void>)(
+              from,
+              to,
+            );
+          };
+        },
+      }) as SpoolDeps["fs"],
+    };
+    const flaky = await openSpool(root, flakyDeps);
+    await flaky.writePending(fromSource(id(1)), { origin: "local" });
+    await rejects(flaky.hold(id(1), "policy-conflict"), /EIO/);
+    strictEqual(await flaky.hasId(id(1)), true);
+    strictEqual((await fs.readdir(join(root, "held"))).length, 0);
+    strictEqual(await flaky.hold(id(1), "policy-conflict"), "held");
+    strictEqual(await flaky.hasId(id(1)), true);
+  }));
+
+it("spool: an unknown envelope version goes to held and is not read as a v1 item", () =>
+  withAreas(async ({ root, legacy }) => {
+    const value = item(id(1));
+    await fs.writeFile(
+      join(root, "pending", `${value.id}.json`),
+      JSON.stringify({
+        envelopeVersion: 2,
+        destination: company,
+        item: value,
+      }),
+    );
+    deepStrictEqual(await legacy.readStored(value.id, "pending"), {
+      kind: "unreadable",
+    });
+    await legacy.sortPending();
+    deepStrictEqual(await fs.readdir(join(root, "pending")), []);
+    deepStrictEqual(await fs.readdir(join(root, "held")), [`${value.id}.json`]);
+    await legacy.sortPending();
+    deepStrictEqual(await fs.readdir(join(root, "held")), [`${value.id}.json`]);
+    const kept = JSON.parse(
+      await fs.readFile(join(root, "held", `${value.id}.json`), "utf8"),
+    );
+    strictEqual(kept.envelopeVersion, 2);
+  }));
+
+it("spool: a destination area is never created through an unsafe parent", () =>
+  withAreas(async ({ root, deps, legacy }) => {
+    const outside = await fs.mkdtemp(
+      join(import.meta.dirname, ".feedback-outside-"),
+    );
+    await fs.chmod(outside, 0o700);
+    const resolved = feedbackAreaRoot(root, {
+      kind: "destination",
+      destination: company,
+    });
+    ok(resolved.ok);
+    const area = { kind: "destination" as const, destination: company };
+    const waiting = fromSource(id(9));
+    await legacy.writePending(waiting, { origin: "local" });
+    try {
+      // destinations/ が外側を指す symlink。
+      await fs.symlink(outside, join(root, "destinations"));
+      await rejects(openSpool(resolved.root, deps, area), /unsafe/);
+      deepStrictEqual(await fs.readdir(outside), []);
+      await fs.unlink(join(root, "destinations"));
+
+      // 外側に company が既にあっても、symlink 越しには開かない。
+      await fs.mkdir(join(outside, "company"), { mode: 0o700 });
+      await fs.symlink(outside, join(root, "destinations"));
+      await rejects(openSpool(resolved.root, deps, area), /unsafe/);
+      deepStrictEqual(await fs.readdir(join(outside, "company")), []);
+      await fs.unlink(join(root, "destinations"));
+
+      // destinations/ がグループ書き込み可能なら開かない。
+      await fs.mkdir(join(root, "destinations"), { mode: 0o700 });
+      await fs.chmod(join(root, "destinations"), 0o755);
+      await rejects(openSpool(resolved.root, deps, area), /unsafe/);
+      await fs.rmdir(join(root, "destinations"));
+
+      // destinations/ がディレクトリでない場合も開かない。
+      await fs.writeFile(join(root, "destinations"), "");
+      await rejects(openSpool(resolved.root, deps, area), /unsafe/);
+      await fs.unlink(join(root, "destinations"));
+
+      // どの失敗でも、内側にも外側にも領域を作らず、元の pending を失わない。
+      deepStrictEqual(await fs.readdir(outside), ["company"]);
+      deepStrictEqual(await fs.readdir(join(outside, "company")), []);
+      await rejects(fs.lstat(resolved.root), /ENOENT/);
+      strictEqual(await legacy.hasId(waiting.id), true);
+      const still = await legacy.readStored(waiting.id, "pending");
+      deepStrictEqual(still.kind === "ok" ? still.item : null, waiting);
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+  }));
+
+it("spool: a destination area is created from an absent destinations directory", () =>
+  withAreas(async ({ root, legacy, deps }) => {
+    const resolved = feedbackAreaRoot(root, {
+      kind: "destination",
+      destination: company,
+    });
+    ok(resolved.ok);
+    await rejects(fs.lstat(join(root, "destinations")), /ENOENT/);
+    const spool = await openSpool(resolved.root, deps, {
+      kind: "destination",
+      destination: company,
+    });
+    strictEqual(
+      (await fs.lstat(join(root, "destinations"))).mode & 0o777,
+      0o700,
+    );
+    strictEqual((await fs.lstat(resolved.root)).mode & 0o777, 0o700);
+    const source = fromSource(id(1));
+    await spool.writePending(source, { origin: "local", destination: company });
+    strictEqual(await spool.hasId(id(1)), true);
+    // 組み込み個人の領域へは流さない。
+    strictEqual(await legacy.hasId(id(1)), false);
+    const stored = await spool.readStored(id(1), "pending");
+    deepStrictEqual(stored.kind === "ok" ? stored.destination : null, company);
+    deepStrictEqual(stored.kind === "ok" ? stored.item : null, source);
   }));

@@ -576,13 +576,20 @@ async function seedVmFailed(
   );
   return { key, path: join(dir, `${key}.json`) };
 }
-it("flush --retry routes a failed/vm-<machine> item through the K8 checks, then flushes", async (t) => {
+it("flush --retry keeps a VM item with unknown source held without publishing", async (t) => {
   const f = await fixture(t);
-  const { key, path } = await seedVmFailed(f, "m1", vmBytes(1), "invalid");
+  const bytes = vmBytes(1);
+  const { key, path } = await seedVmFailed(f, "m1", bytes, "invalid");
   strictEqual(await runCli(["flush", "--retry", key], f.deps), 0);
   strictEqual(existsSync(path), false);
-  strictEqual(f.fake.issues.length, 1);
-  ok(f.out.join("").includes("flush 完了"));
+  strictEqual(f.fake.issues.length, 0);
+  const held = JSON.parse(
+    await fs.readFile(join(f.root, "held", `${key}.json`), "utf8"),
+  );
+  strictEqual(held.reason, "source-unknown");
+  strictEqual(held.item, bytes.toString("utf8"));
+  deepStrictEqual(await fs.readdir(join(f.root, "pending")), []);
+  ok(f.out.join("").includes("送らずに保留した"));
 });
 it("flush --retry on a vm-<hex> item at the top of failed/ uses the plain retry", async (t) => {
   const f = await fixture(t);

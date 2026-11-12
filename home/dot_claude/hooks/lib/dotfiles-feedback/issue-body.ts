@@ -1,5 +1,6 @@
-import { isFeedbackId } from "./item.ts";
+import { isDestinationStamp, isFeedbackId } from "./item.ts";
 import type { FeedbackItemV1, FeedbackKind, FeedbackAgent } from "./item.ts";
+import type { FeedbackDestinationStamp } from "./deps.ts";
 import {
   FEEDBACK_AGENTS,
   FEEDBACK_KINDS,
@@ -9,7 +10,10 @@ import {
   PUBLIC_REPO,
 } from "./constants.ts";
 
-export type MarkerMeta = Pick<FeedbackItemV1, "kind" | "target" | "source">;
+// 宛先は後から足した任意の欄。旧いマーカー（宛先なし）は従来どおり読める。
+export type MarkerMeta = Pick<FeedbackItemV1, "kind" | "target" | "source"> & {
+  destination?: FeedbackDestinationStamp;
+};
 export type MarkerResult =
   | { status: "ok"; id: string; v: 1; meta: MarkerMeta }
   | { status: "newer"; id: string; v: number }
@@ -19,16 +23,22 @@ export function neutralizeMentions(text: string): string {
   return text.replace(/@(?=[A-Za-z0-9_-])/g, "＠");
 }
 
-export function renderIssue(item: FeedbackItemV1): {
+export function renderIssue(
+  item: FeedbackItemV1,
+  destination?: FeedbackDestinationStamp,
+): {
   title: string;
   body: string;
   labels: string[];
 } {
   if (!isFeedbackId(item.id)) throw new Error("dotfiles-feedback: invalid id");
+  if (destination !== undefined && !isDestinationStamp(destination))
+    throw new Error("dotfiles-feedback: invalid destination");
   const meta: MarkerMeta = {
     kind: item.kind,
     target: neutralizeMentions(item.target),
     source: item.source,
+    ...(destination === undefined ? {} : { destination }),
   };
   const json = JSON.stringify(meta).replace(
     /[<>&]/g,
@@ -86,6 +96,10 @@ export function parseMarker(body: string): MarkerResult {
       (source.repoKey !== null && !validText(source.repoKey, "repoKey"))
     )
       return { status: "unreadable" };
+    // 宛先の欄があるのに形が違うなら、由来を取り違えないよう読めないものとして扱う。
+    const destination = meta.destination;
+    if (destination !== undefined && !isDestinationStamp(destination))
+      return { status: "unreadable" };
     return {
       status: "ok",
       id,
@@ -102,6 +116,7 @@ export function parseMarker(body: string): MarkerResult {
           host: source.host,
           vm: source.vm,
         },
+        ...(destination === undefined ? {} : { destination }),
       },
     };
   } catch {

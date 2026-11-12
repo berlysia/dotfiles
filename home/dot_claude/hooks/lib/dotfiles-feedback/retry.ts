@@ -1,13 +1,17 @@
 import { constants } from "node:fs";
 import { join } from "node:path";
-import type { FeedbackDeps, FeedbackFs } from "./deps.ts";
+import type {
+  FeedbackDeps,
+  FeedbackDestinationStamp,
+  FeedbackFs,
+} from "./deps.ts";
 import {
   acquireLock,
   hasCode,
   unlinkIfPresent,
   type LockDeps,
 } from "./lock.ts";
-import { isFeedbackId } from "./item.ts";
+import { isDestinationStamp, isFeedbackId } from "./item.ts";
 import {
   RETRY_LOCK_STALE_MS,
   RETRY_BASE_MS,
@@ -32,7 +36,12 @@ export class RetryLockBusyError extends Error {
     this.name = "RetryLockBusyError";
   }
 }
-type RetryState = { v: 1; items: Record<string, RetryEntry> };
+type RetryState = {
+  v: 1;
+  // 待ち時間がどの宛先向けか。同じ id でも route が変われば引き継がない。
+  destination?: FeedbackDestinationStamp;
+  items: Record<string, RetryEntry>;
+};
 
 export async function atomicWrite(
   path: string,
@@ -62,7 +71,14 @@ export async function atomicWrite(
   }
 }
 
-export function openRetry(root: string, deps: RetryDeps) {
+export function openRetry(
+  root: string,
+  deps: RetryDeps,
+  destination?: FeedbackDestinationStamp,
+) {
+  // 宛先の形が違う記録は作らない（不正な宛先を無印の待ち行列に読み替えない）。
+  if (destination !== undefined && !isDestinationStamp(destination))
+    throw new Error("dotfiles-feedback: invalid destination");
   const path = join(root, "state", "retry.json");
   async function transaction<T>(
     change: boolean | "if-changed" | ((state: RetryState) => boolean),
@@ -93,6 +109,8 @@ export function openRetry(root: string, deps: RetryDeps) {
             parsed.items &&
             !Array.isArray(parsed.items) &&
             typeof parsed.items === "object" &&
+            (parsed.destination === undefined ||
+              isDestinationStamp(parsed.destination)) &&
             Object.entries(parsed.items).every(
               ([id, value]) =>
                 isFeedbackId(id) &&
@@ -108,12 +126,32 @@ export function openRetry(root: string, deps: RetryDeps) {
           /* A corrupt retry ledger starts empty. */
         }
       }
+      // 宛先が変わったら、前の宛先向けの待ち時間は引き継がない（再送の予定を作り直す）。
+      let destinationReset = false;
+      if (destination !== undefined) {
+        const previous = state.destination;
+        if (
+          previous === undefined ||
+          previous.id !== destination.id ||
+          previous.policyHash !== destination.policyHash
+        ) {
+          destinationReset =
+            previous !== undefined &&
+            previous.policyHash !== destination.policyHash;
+          state = {
+            v: 1,
+            destination,
+            items: destinationReset ? {} : state.items,
+          };
+        }
+      }
       const before = change === "if-changed" ? JSON.stringify(state) : "";
       const shouldWrite =
         typeof change === "function" ? change(state) : change === true;
       const result = await action(state);
       if (
         shouldWrite ||
+        destinationReset ||
         (change === "if-changed" && JSON.stringify(state) !== before)
       )
         await atomicWrite(path, JSON.stringify(state), deps);

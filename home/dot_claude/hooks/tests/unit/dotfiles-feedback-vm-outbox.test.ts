@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,4 +114,33 @@ it("reports the id and an errno word after two failures and leaves no .tmp- file
 it("counts 0 when the directory does not exist", async (t) => {
   const f = await fixture(t);
   strictEqual(await countVmOutbox(f.deps), 0);
+});
+
+// ---- plan-5 T1: 宛先つきの outbox -------------------------------------------
+it("writes an envelope when a destination is named, and the bare item otherwise", async (t) => {
+  const f = await fixture(t);
+  const destination = { id: "company", policyHash: "1".repeat(64) };
+  deepStrictEqual(await sendFromVm(item(), f.deps, { destination }), {
+    kind: "queued",
+  });
+  const written = JSON.parse(
+    await fs.readFile(join(f.dir, `${id()}.json`), "utf8"),
+  );
+  deepStrictEqual(written.destination, destination);
+  strictEqual(written.envelopeVersion, 1);
+  strictEqual(written.item.source.vm, true);
+  strictEqual(written.item.id, id());
+  deepStrictEqual(await sendFromVm(item(id(1)), f.deps), { kind: "queued" });
+  const legacy = JSON.parse(
+    await fs.readFile(join(f.dir, `${id(1)}.json`), "utf8"),
+  );
+  strictEqual(legacy.envelopeVersion, undefined);
+  strictEqual(legacy.id, id(1));
+  // 形の違う宛先では書かない（名乗りを作らない）。
+  await rejects(
+    sendFromVm(item(id(2)), f.deps, {
+      destination: { id: "company", policyHash: "x" },
+    }),
+    /invalid destination/,
+  );
 });

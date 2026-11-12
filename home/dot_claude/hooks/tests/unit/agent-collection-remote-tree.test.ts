@@ -557,6 +557,40 @@ describe("agent-collection remote tree correspondence", () => {
       strictEqual(error.reason, "tombstone-event-unknown");
   });
 
+  for (const chained of [false, true]) {
+    it(`keeps historical alias revisions independent after merge (chained=${chained})`, () => {
+      const intermediate = "L-000000000ccc";
+      const aliases = chained
+        ? [
+            { aliasId: ALIAS_SHARED_ID, canonicalId: intermediate },
+            { aliasId: intermediate, canonicalId: CANONICAL_SHARED_ID },
+          ]
+        : [{ aliasId: ALIAS_SHARED_ID, canonicalId: CANONICAL_SHARED_ID }];
+      const snapshot = snapshotOf([
+        stateRecord(
+          baseState({
+            origins: [
+              {
+                machineId: MACHINE_ID,
+                repoKey: REPO_KEY,
+                localId: "L-000000000001",
+                sharedId: ALIAS_SHARED_ID,
+              },
+            ],
+            aliases,
+            processedEvents: [
+              { eventId: PROCESSED_EVENT_ID, hash: POLICY_HASH },
+            ],
+          }),
+        ),
+        entryRecord(entryFixture(CANONICAL_SHARED_ID, 2)),
+        receiptRecord(acceptedReceipt(ALIAS_SHARED_ID, 7)),
+      ]);
+      deepStrictEqual(validateCatalogConsistency(snapshot), { ok: true });
+      strictEqual(snapshot.receipts[0]?.outcome, "accepted");
+    });
+  }
+
   it("alias 経由の受理 receipt を履歴として拒否しない", () => {
     const snapshot = snapshotOf(validRecords());
     deepStrictEqual(validateCatalogConsistency(snapshot), { ok: true });

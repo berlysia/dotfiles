@@ -190,7 +190,13 @@ export function validateCatalogConsistency(
           reason: "accepted-unknown-id",
           detail: receipt.sharedId,
         };
-      if (entry !== undefined && entry.revision < receipt.revision)
+      // An alias keeps the source entry's historical revision. Its revision
+      // counter is independent of the canonical target's counter after merge.
+      if (
+        entry !== undefined &&
+        canonical === receipt.sharedId &&
+        entry.revision < receipt.revision
+      )
         return {
           ok: false,
           reason: "accepted-revision-ahead",

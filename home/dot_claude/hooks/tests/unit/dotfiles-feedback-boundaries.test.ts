@@ -17,8 +17,11 @@ const edges: Record<string, readonly string[]> = {
     "../key-like",
     "../invisible-chars",
     "../agent-caller",
+    // plan-5 T1: 宛先 ID と policyHash の形、repoKey の正規形は共通層の定義を借りる。
+    "../agent-collection/types",
+    "../agent-collection/origin",
   ],
-  "issue-body": ["item", "constants"],
+  "issue-body": ["item", "constants", "deps"],
   target: ["gh", "issue-body", "spool", "item", "constants", "deps"],
   refresh: [
     "flush",
@@ -55,10 +58,18 @@ const edges: Record<string, readonly string[]> = {
   ],
   display: ["../invisible-chars", "constants", "cache", "item", "issue-body"],
   notice: ["cache", "constants"],
-  "labels-state": ["constants", "deps", "retry", "spool"],
+  "labels-state": ["constants", "deps", "item", "retry", "spool"],
   lock: ["constants", "deps"],
   retry: ["lock", "constants", "deps", "item"],
-  spool: ["item", "lock", "retry", "constants", "deps"],
+  spool: [
+    "item",
+    "lock",
+    "retry",
+    "constants",
+    "deps",
+    // plan-5 T1: 宛先 ID の形は共通層の定義を借りる。
+    "../agent-collection/types",
+  ],
   gh: [
     "issue-body",
     "item",
@@ -68,7 +79,7 @@ const edges: Record<string, readonly string[]> = {
     "../invisible-chars",
   ],
   spawn: ["deps"],
-  "vm-item": ["item", "constants"],
+  "vm-item": ["item", "constants", "deps"],
   "vm-outbox": ["item", "constants", "deps", "lock"],
   "ingest-vm": [
     "spool",
@@ -137,6 +148,9 @@ const collectionEdges: Record<string, readonly string[]> = {
   auth: ["origin", "types"],
   events: ["types", "../repo-key"],
   "catalog-format": ["events", "origin", "paths", "types", "../repo-key"],
+  reducer: ["catalog-format", "events", "origin", "types"],
+  collector: ["catalog-format", "paths", "reducer", "remote-tree", "types"],
+  merge: ["catalog-format", "origin", "types"],
   "git-transport": ["paths", "types"],
   "remote-tree": ["catalog-format", "events", "paths", "types"],
   cache: ["catalog-format", "paths", "remote-tree", "types"],

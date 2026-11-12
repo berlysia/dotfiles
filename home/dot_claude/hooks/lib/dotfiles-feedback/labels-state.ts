@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { join } from "node:path";
-import type { FeedbackDeps } from "./deps.ts";
+import type { FeedbackDeps, FeedbackDestinationStamp } from "./deps.ts";
+import { isDestinationStamp } from "./item.ts";
 import {
   FEEDBACK_LABELS,
   LABELS_STATE_FILE,
@@ -12,7 +13,11 @@ import { openSpool, type SpoolDeps } from "./spool.ts";
 
 // label を用意できたことの記録。性能のためだけにあり、正しさはこれに頼らない
 // （label が無ければ件の作成か付与が失敗し、記録が消えて次の回で用意し直す）。
-export type LabelsStateDeps = SpoolDeps & Pick<FeedbackDeps, "root" | "repo">;
+export type LabelsStateDeps = SpoolDeps &
+  Pick<FeedbackDeps, "root" | "repo"> & {
+    // 宛先の領域を開いているときだけ渡す。渡したら記録も宛先に一致することを要求する。
+    destination?: FeedbackDestinationStamp;
+  };
 
 const warn = (what: string) =>
   console.error(`dotfiles-feedback: labels state ${what}`);
@@ -53,12 +58,18 @@ export async function readLabelsState(deps: LabelsStateDeps): Promise<boolean> {
       v?: unknown;
       repo?: unknown;
       labels?: unknown;
+      destination?: unknown;
     } | null;
     return (
       !!value &&
       typeof value === "object" &&
       value.v === SCHEMA_VERSION &&
       value.repo === deps.repo &&
+      (deps.destination === undefined
+        ? true
+        : isDestinationStamp(value.destination) &&
+          value.destination.id === deps.destination.id &&
+          value.destination.policyHash === deps.destination.policyHash) &&
       Array.isArray(value.labels) &&
       value.labels.length === FEEDBACK_LABELS.length &&
       value.labels.every(
@@ -82,6 +93,9 @@ export async function writeLabelsState(deps: LabelsStateDeps): Promise<void> {
         v: SCHEMA_VERSION,
         repo: deps.repo,
         labels: [...FEEDBACK_LABELS],
+        ...(deps.destination === undefined
+          ? {}
+          : { destination: deps.destination }),
       }),
       deps,
     );

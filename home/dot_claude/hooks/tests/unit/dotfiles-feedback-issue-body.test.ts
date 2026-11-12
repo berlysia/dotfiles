@@ -291,3 +291,27 @@ it("origin marker is recognized only as the last non-blank line", () => {
 });
 it("neutralizeMentions is exported", () =>
   strictEqual(neutralizeMentions("@octocat a@ b"), "＠octocat a@ b"));
+
+// ---- plan-5 T1: マーカーの宛先 ----------------------------------------------
+it("an issue marker carries the destination and old markers stay readable", () => {
+  const destination = { id: "company", policyHash: "1".repeat(64) };
+  const rendered = renderIssue(item(), destination);
+  const parsed = parseMarker(rendered.body);
+  strictEqual(parsed.status, "ok");
+  deepStrictEqual(
+    parsed.status === "ok" ? parsed.meta.destination : null,
+    destination,
+  );
+  const legacy = parseMarker(renderIssue(item()).body);
+  strictEqual(legacy.status, "ok");
+  strictEqual(
+    legacy.status === "ok" ? legacy.meta.destination : "missing",
+    undefined,
+  );
+  // 形の違う宛先は、由来を取り違えないよう読めないものとして扱う。
+  const broken = rendered.body.replace("company", "Company");
+  strictEqual(parseMarker(broken).status, "unreadable");
+  throws(() =>
+    renderIssue(item(), { id: "company", policyHash: "not-a-hash" }),
+  );
+});

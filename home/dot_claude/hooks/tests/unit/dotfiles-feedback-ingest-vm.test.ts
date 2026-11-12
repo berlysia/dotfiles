@@ -45,6 +45,8 @@ type Options = {
   clock?: () => number;
   spawn?: boolean;
   skipIntake?: boolean;
+  // ホスト側の宛先決定（J5b が配線する部分）。既定はテスト用に「由来の領域へ」を返す。
+  decideVmDestination?: IngestDeps["decideVmDestination"];
 };
 type Ctx = Awaited<ReturnType<typeof fixture>>;
 async function fixture(
@@ -112,6 +114,10 @@ async function fixture(
     isPidAlive: () => true,
     getPidStartTime: async () => "s",
     spawnFlush: async () => (spawned++, options.spawn ?? true),
+    // テストの既定は「ホストが legacy 領域へ置くと決めた」という確かめ済みの決定。
+    // 決定が無いときの fail closed は、この既定を外したテストで確かめる。
+    decideVmDestination:
+      options.decideVmDestination ?? (() => ({ kind: "legacy" })),
     fs: spy(options.mutateFs ? options.mutateFs(realFs, ctx) : realFs),
   };
   return ctx;
@@ -965,4 +971,206 @@ it("the words agent-vm and its test stubs use are in the shared reason lists", (
   // reason= の語は、launcher の case が名指しする回復の語も含めて一覧の中にある。
   for (const word of ["quarantined", "quarantine-full", "quarantine-denied"])
     ok(launcher.includes(`reason=${word}`), word);
+});
+
+// ---- plan-5 T1: VM の宛先はホストが決める ----------------------------------
+const destination = { id: "company", policyHash: "1".repeat(64) };
+const envelopeBytes = (index = 0, claim: unknown = destination) =>
+  Buffer.from(
+    JSON.stringify({
+      envelopeVersion: 1,
+      destination: claim,
+      item: JSON.parse(validBytes(index).toString()),
+    }),
+  );
+const withRepo = (index = 0, repoKey: string | null = null) => {
+  const value = JSON.parse(validBytes(index).toString());
+  return Buffer.from(
+    JSON.stringify({ ...value, source: { ...value.source, repoKey } }),
+  );
+};
+type HeldWrapper = { reason?: string; item?: string };
+const heldWrappers = async (root: string): Promise<HeldWrapper[]> =>
+  Promise.all(
+    (await ls(join(root, "held")))
+      .sort()
+      .map(
+        async (name) =>
+          JSON.parse(
+            await nodeFs.readFile(join(root, "held", name), "utf8"),
+          ) as HeldWrapper,
+      ),
+  );
+
+it("ingest: without host route evidence nothing is sent", async (t) => {
+  const ctx = await fixture(t);
+  delete ctx.deps.decideVmDestination;
+  await ctx.put(`${id(1)}.json`, withRepo(1, null));
+  await ctx.put(`${id(2)}.json`, withRepo(2, "github.com/berlysia/company"));
+  await ctx.put(`${id(3)}.json`, envelopeBytes(3));
+  const out = await ctx.run();
+  deepStrictEqual(await ctx.pending(), []);
+  ok(out.stdout.includes("ingested=0"));
+  const wrappers = await heldWrappers(ctx.root);
+  strictEqual(wrappers.length, 3);
+  deepStrictEqual(wrappers.map((wrapper) => wrapper.reason).sort(), [
+    "destination-unverified",
+    "policy-conflict",
+    "source-unknown",
+  ]);
+  // 名乗り（封筒）は元のバイト列のまま残す。
+  const claimed = wrappers.find((wrapper) =>
+    (wrapper.item ?? "").includes("envelopeVersion"),
+  );
+  ok(claimed);
+  strictEqual(JSON.parse(claimed.item ?? "null").destination.id, "company");
+});
+
+it("ingest: the host decision runs for every input and picks the area", async (t) => {
+  const claims: unknown[] = [];
+  const ctx = await fixture(t, {
+    decideVmDestination: (input) => {
+      claims.push(input.claim);
+      return input.claim === null
+        ? { kind: "legacy" }
+        : { kind: "destination", destination: input.claim };
+    },
+  });
+  await ctx.put(`${id(1)}.json`, withRepo(1, "github.com/berlysia/company"));
+  await ctx.put(`${id(2)}.json`, envelopeBytes(2));
+  await ctx.run();
+  deepStrictEqual(claims, [null, destination]);
+  strictEqual((await ctx.pending()).length, 1);
+  const areaPending = await ls(
+    join(ctx.root, "destinations", "company", "pending"),
+  );
+  strictEqual(areaPending.length, 1);
+  const stored = JSON.parse(
+    await nodeFs.readFile(
+      join(ctx.root, "destinations", "company", "pending", areaPending[0]),
+      "utf8",
+    ),
+  );
+  deepStrictEqual(stored.destination, destination);
+  strictEqual(stored.envelopeVersion, 1);
+});
+
+it("ingest: a spoofed claim follows the host decision, not the sender", async (t) => {
+  const personal = { id: "personal", policyHash: "2".repeat(64) };
+  const ctx = await fixture(t, {
+    decideVmDestination: () => ({ kind: "destination", destination: personal }),
+  });
+  // 送り手は会社宛と名乗るが、ホストは個人宛だと決めた。
+  await ctx.put(`${id(4)}.json`, envelopeBytes(4));
+  await ctx.run();
+  strictEqual(
+    (await ls(join(ctx.root, "destinations", "company", "pending"))).length,
+    0,
+  );
+  const pending = await ls(
+    join(ctx.root, "destinations", "personal", "pending"),
+  );
+  strictEqual(pending.length, 1);
+  const stored = JSON.parse(
+    await nodeFs.readFile(
+      join(ctx.root, "destinations", "personal", "pending", pending[0]),
+      "utf8",
+    ),
+  );
+  deepStrictEqual(stored.destination, personal);
+});
+
+it("ingest: an unknown envelope version is held, never ingested as v1", async (t) => {
+  const ctx = await fixture(t);
+  const value = JSON.parse(validBytes(5).toString());
+  await ctx.put(
+    `${id(5)}.json`,
+    Buffer.from(
+      JSON.stringify({ envelopeVersion: 2, destination, item: value }),
+    ),
+  );
+  await ctx.run();
+  deepStrictEqual(await ctx.pending(), []);
+  strictEqual((await ctx.failed()).length, 0);
+  const wrappers = await heldWrappers(ctx.root);
+  strictEqual(wrappers.length, 1);
+  strictEqual(wrappers[0].reason, "unsupported-version");
+  strictEqual(JSON.parse(wrappers[0].item ?? "null").envelopeVersion, 2);
+  // もう一度流しても、読めない版を通常の v1 として取り込まない。
+  await ctx.run();
+  deepStrictEqual(await ctx.pending(), []);
+  strictEqual((await heldWrappers(ctx.root)).length, 1);
+});
+
+it("ingest: a full held area leaves the VM input in place", async (t) => {
+  const ctx = await fixture(t);
+  delete ctx.deps.decideVmDestination;
+  await nodeFs.mkdir(join(ctx.root, "held"), { recursive: true, mode: 0o700 });
+  for (let index = 0; index < 50; index++)
+    await nodeFs.writeFile(
+      join(ctx.root, "held", `${id(index + 100)}.json`),
+      JSON.stringify({ reason: "source-unknown", item: "{}" }),
+    );
+  await ctx.put(`${id(6)}.json`, withRepo(6, null));
+  const out = await ctx.run();
+  strictEqual(out.code, 0);
+  deepStrictEqual(await ctx.pending(), []);
+  strictEqual((await ls(join(ctx.root, "held"))).length, 50);
+  strictEqual((await ctx.failed()).length, 0);
+  ok(out.stdout.includes("kept=1"));
+  // 元の入力は置き場か隔離に残っている（期限つきの failed へ読み替えない）。
+  const quarantined = await ls(join(ctx.state, "intake-quarantine", MACHINE));
+  const waiting = await ls(ctx.intakeRoot);
+  strictEqual(quarantined.length + waiting.length, 1);
+});
+
+it("retry: the host decision runs on retry too and can hold the item", async (t) => {
+  const ctx = await fixture(t);
+  const bytes = withRepo(7, null);
+  const vmId = vmItemId(MACHINE, bytes);
+  const failedDir = join(ctx.root, "failed", `vm-${MACHINE}`);
+  await nodeFs.mkdir(failedDir, { recursive: true, mode: 0o700 });
+  await nodeFs.writeFile(
+    join(failedDir, `${vmId}.json`),
+    JSON.stringify({ reason: "invalid", item: bytes.toString() }),
+  );
+  const seen: unknown[] = [];
+  ctx.deps.decideVmDestination = (input) => {
+    seen.push(input.item.source.repoKey);
+    return { kind: "held", reason: "source-unknown" };
+  };
+  const out = await retryVmFailed(ctx.deps, vmId);
+  strictEqual(out.code, 0);
+  deepStrictEqual(seen, [null]);
+  const wrappers = await heldWrappers(ctx.root);
+  strictEqual(wrappers.length, 1);
+  strictEqual(wrappers[0].reason, "source-unknown");
+  strictEqual((await ctx.failed()).length, 0);
+});
+
+it("ingest: an unsafe destinations parent keeps the input and writes nothing outside", async (t) => {
+  const ctx = await fixture(t, {
+    decideVmDestination: () => ({ kind: "destination", destination }),
+  });
+  const outside = await nodeFs.mkdtemp(join(tmpdir(), "feedback-ingest-out-"));
+  await nodeFs.chmod(outside, 0o700);
+  await nodeFs.mkdir(ctx.root, { recursive: true, mode: 0o700 });
+  await nodeFs.symlink(outside, join(ctx.root, "destinations"));
+  try {
+    await ctx.put(`${id(8)}.json`, envelopeBytes(8));
+    const out = await ctx.run();
+    strictEqual(out.code, 0);
+    // 外側には何も作らない。
+    deepStrictEqual(await ls(outside), []);
+    deepStrictEqual(await ctx.pending(), []);
+    strictEqual((await ctx.failed()).length, 0);
+    // 取り込めなかった入力は消さずに残す。
+    ok(out.stdout.includes("kept=1"));
+    const quarantined = await ls(join(ctx.state, "intake-quarantine", MACHINE));
+    const waiting = await ls(ctx.intakeRoot);
+    strictEqual(quarantined.length + waiting.length, 1);
+  } finally {
+    await nodeFs.unlink(join(ctx.root, "destinations"));
+    await nodeFs.rm(outside, { recursive: true, force: true });
+  }
 });

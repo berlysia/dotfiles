@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   CACHE_TEMP_RANDOM_BYTES,
   DAY_MS,
@@ -8,6 +9,13 @@ import {
   LAST_FLUSH_MAX_AGE_MS,
   UTC_TIMESTAMP_PATTERN,
 } from "./constants.ts";
+
+// plan-5 T1: cache は宛先ごと。宛先の領域の root を受けて置き場所を返す。
+// 旧領域（legacy）は従来どおり同じ関数で root をそのまま渡す。
+export const inboxCachePath = (areaRoot: string): string =>
+  join(areaRoot, "state", "inbox.json");
+export const lastFlushCachePath = (areaRoot: string): string =>
+  join(areaRoot, "state", "last-flush.json");
 
 export type FeedbackError = (typeof FEEDBACK_ERRORS)[number];
 export type LastFlushV1 = { v: 1; at: string; error: FeedbackError };

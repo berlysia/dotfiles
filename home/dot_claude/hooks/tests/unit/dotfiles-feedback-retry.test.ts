@@ -1,4 +1,4 @@
-import { strictEqual, rejects } from "node:assert";
+import { ok, strictEqual, rejects, throws } from "node:assert";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -6,6 +6,7 @@ import {
   openRetry,
   type RetryDeps,
 } from "../../lib/dotfiles-feedback/retry.ts";
+import { acquireLock } from "../../lib/dotfiles-feedback/lock.ts";
 
 const id = "20261029T100000Z-0123456789ab";
 const now = new Date("2026-10-29T10:00:00Z");
@@ -152,3 +153,84 @@ it("retry: prune skips quietly while another live process holds retry.lock", () 
     await fs.unlink(join(root, "state/retry.lock"));
     strictEqual(await retry.isDue(id, now), false);
   }));
+
+// ---- plan-5 T1: 宛先ごとの待ち時間 ------------------------------------------
+const areaDeps = (): RetryDeps => ({
+  fs,
+  now: () => now,
+  pid: 1,
+  randomBytes: (size) => new Uint8Array(size).fill(1),
+  isPidAlive: () => true,
+  getPidStartTime: async () => "s",
+});
+const before = { id: "company", policyHash: "1".repeat(64) };
+const after = { id: "company", policyHash: "2".repeat(64) };
+
+it("retry: a destination change resets the schedule and keeps it otherwise", async () => {
+  const root = await fs.mkdtemp(
+    join(import.meta.dirname, ".feedback-retry-a-"),
+  );
+  try {
+    await fs.mkdir(join(root, "state"), { recursive: true, mode: 0o700 });
+    const deps = areaDeps();
+    await openRetry(root, deps, before).recordFailure(id, now);
+    strictEqual(await openRetry(root, deps, before).isDue(id, now), false);
+    // 同じ id でも route が変われば、前の待ち時間を引き継がない。
+    strictEqual(await openRetry(root, deps, after).isDue(id, now), true);
+    await openRetry(root, deps, after).recordFailure(id, now);
+    strictEqual(await openRetry(root, deps, after).isDue(id, now), false);
+    // 宛先を渡さない従来の読み手も同じ記録を読める（壊れない）。
+    strictEqual(await openRetry(root, deps).isDue(id, now), false);
+    throws(
+      () =>
+        openRetry(root, deps, { id: "Company", policyHash: before.policyHash }),
+      /invalid destination/,
+    );
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+it("retry: each destination area keeps its own schedule and lock", async () => {
+  const base = await fs.mkdtemp(
+    join(import.meta.dirname, ".feedback-retry-b-"),
+  );
+  try {
+    const companyRoot = join(base, "destinations", "company");
+    const personalRoot = join(base, "destinations", "personal");
+    for (const root of [companyRoot, personalRoot])
+      await fs.mkdir(join(root, "state"), { recursive: true, mode: 0o700 });
+    const deps = areaDeps();
+    const company = openRetry(companyRoot, deps, before);
+    const personal = openRetry(personalRoot, deps, {
+      id: "personal",
+      policyHash: "2".repeat(64),
+    });
+    await company.recordFailure(id, now);
+    strictEqual(await company.isDue(id, now), false);
+    strictEqual(await personal.isDue(id, now), true);
+    const companyLock = await acquireLock(
+      join(companyRoot, "state", "retry.lock"),
+      { staleMs: 30_000 },
+      deps,
+    );
+    const personalLock = await acquireLock(
+      join(personalRoot, "state", "retry.lock"),
+      { staleMs: 30_000 },
+      deps,
+    );
+    ok(companyLock && personalLock);
+    strictEqual(
+      await acquireLock(
+        join(companyRoot, "state", "retry.lock"),
+        { staleMs: 30_000 },
+        deps,
+      ),
+      null,
+    );
+    await companyLock();
+    await personalLock();
+  } finally {
+    await fs.rm(base, { recursive: true, force: true });
+  }
+});
