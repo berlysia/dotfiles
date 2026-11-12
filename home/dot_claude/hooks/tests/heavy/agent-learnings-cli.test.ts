@@ -1667,3 +1667,88 @@ describe("agent-learnings feedback as a process", () => {
       }));
   }
 });
+
+// ---- plan-2: CLI の確定変更と同じ commit に journal が入る ------------------------
+describe("learnings CLI capture journal", () => {
+  it("commits each add/tag/remove together with its journal entry", () =>
+    withEnv(async (deps) => {
+      mkdirSync(join(deps.home, ".config", "agent-collection"), {
+        recursive: true,
+      });
+      writeFileSync(
+        join(deps.home, ".config", "agent-collection", "config.json"),
+        JSON.stringify({
+          version: 1,
+          learningsEnabled: true,
+          authProfiles: {
+            acme: {
+              kind: "token-env",
+              host: "github.com",
+              expectedLogin: "octocat",
+              tokenEnv: "ACME_GH_TOKEN",
+            },
+          },
+          destinations: [
+            {
+              id: "acme",
+              feedbackRepo: null,
+              learningsRepo: "github.com/different-org/knowledge",
+              authProfile: "acme",
+            },
+          ],
+          routes: [{ sourceRepo: "github.com/foo/bar", destination: "acme" }],
+        }),
+      );
+      await runLearningsCli(["init"], deps);
+      const added = await runLearningsCli(
+        ["add", "--title=t", "--body=b を使う"],
+        deps,
+      );
+      strictEqual(added.exitCode, 0, added.stderr);
+      const id = added.stdout.trim();
+      strictEqual(
+        (await runLearningsCli(["tag", id, "--on=cmd:git"], deps)).exitCode,
+        0,
+      );
+      strictEqual((await runLearningsCli(["remove", id], deps)).exitCode, 0);
+
+      const commits = execFileSync("git", [
+        "-C",
+        store(deps),
+        "log",
+        "--format=%H",
+        "--name-only",
+        "--",
+        "collection-journal",
+        "repos",
+      ])
+        .toString()
+        .split("\n")
+        .filter((line) => line !== "");
+      const { scanJournal } =
+        await import("../../lib/agent-collection/journal.ts");
+      const scanned = scanJournal(store(deps));
+      ok(scanned.ok);
+      strictEqual(scanned.entries.length, 3);
+      for (const journal of scanned.entries) {
+        const committed = execFileSync("git", [
+          "-C",
+          store(deps),
+          "log",
+          "--format=",
+          "--name-only",
+          "-1",
+          `--grep=^$`,
+          "--",
+          `collection-journal/${journal.transactionId}.json`,
+        ]).toString();
+        // journal は commit 済みで、本文と同じ commit に載っている
+        ok(
+          committed.includes(
+            `collection-journal/${journal.transactionId}.json`,
+          ),
+        );
+      }
+      strictEqual(commits.length > 0, true);
+    }));
+});

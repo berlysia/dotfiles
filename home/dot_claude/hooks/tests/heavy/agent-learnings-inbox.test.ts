@@ -592,3 +592,91 @@ describe("inbox", () => {
       }));
   });
 });
+
+// ---- plan-2: 取り込んだ変更の journal が本文と同じ commit に入る -------------------
+describe("inbox writes the capture journal", () => {
+  it("records the imported request as a routed journal entry in the same commit", async () => {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "agent-learnings-inbox-journal-")),
+    );
+    const home = join(root, "home");
+    mkdirSync(join(home, ".config", "agent-collection"), { recursive: true });
+    writeFileSync(
+      join(home, ".config", "agent-collection", "config.json"),
+      JSON.stringify({
+        version: 1,
+        learningsEnabled: true,
+        authProfiles: {
+          acme: {
+            kind: "token-env",
+            host: "github.com",
+            expectedLogin: "octocat",
+            tokenEnv: "ACME_GH_TOKEN",
+          },
+        },
+        destinations: [
+          {
+            id: "acme",
+            feedbackRepo: null,
+            learningsRepo: "github.com/different-org/knowledge",
+            authProfile: "acme",
+          },
+        ],
+        routes: [{ sourceRepo: "github.com/foo/bar", destination: "acme" }],
+      }),
+    );
+    const storeDir = defaultStoreDir(home);
+    try {
+      ok(initStore(storeDir, runGit).ok);
+      writeInboxRequest(
+        storeDir,
+        {
+          op: "add",
+          repoKey: KEY,
+          title: "inbox からの学び",
+          body: "同じ commit に journal を入れる",
+          reader: "codex",
+        },
+        new Date("2026-11-08T00:00:00Z"),
+      );
+      const drained = await drainInbox(storeDir, {
+        today: "2026-11-08T00:00:00Z",
+        now: new Date("2026-11-08T00:00:00Z"),
+        runGit,
+        extraRedact: [],
+        home,
+      });
+      strictEqual(drained.applied, 1);
+      const { scanJournal } =
+        await import("../../lib/agent-collection/journal.ts");
+      const scanned = scanJournal(storeDir);
+      ok(scanned.ok);
+      deepStrictEqual(scanned.invalid, []);
+      strictEqual(
+        scanned.entries.length,
+        1,
+        "one journal entry per imported request",
+      );
+      const journal = scanned.entries[0];
+      strictEqual(journal?.operation, "add");
+      strictEqual(journal?.route.kind, "routed");
+      const changed = execFileSync("git", [
+        "-C",
+        storeDir,
+        "show",
+        "--name-only",
+        "--format=",
+        "HEAD",
+      ])
+        .toString()
+        .split("\n");
+      ok(
+        changed.includes(`collection-journal/${journal?.transactionId}.json`),
+        "journal and body share the commit",
+      );
+      ok(changed.some((path) => path.startsWith("repos/")));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

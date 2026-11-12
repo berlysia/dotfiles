@@ -1843,3 +1843,231 @@ describe("periodic review", () => {
       ok(existsSync(`${path}.1`));
     }));
 });
+
+// ---- plan-2: 確定した worker の変更が journal と outbox に届くこと ----------------
+
+describe("worker writes the capture journal for committed changes", () => {
+  const writeCollectorConfig = (home: string): void => {
+    mkdirSync(join(home, ".config", "agent-collection"), { recursive: true });
+    writeFileSync(
+      join(home, ".config", "agent-collection", "config.json"),
+      JSON.stringify({
+        version: 1,
+        learningsEnabled: true,
+        authProfiles: {
+          acme: {
+            kind: "token-env",
+            host: "github.com",
+            expectedLogin: "octocat",
+            tokenEnv: "ACME_GH_TOKEN",
+          },
+        },
+        destinations: [
+          {
+            id: "acme",
+            feedbackRepo: null,
+            learningsRepo: "github.com/different-org/knowledge",
+            authProfile: "acme",
+          },
+        ],
+        routes: [{ sourceRepo: KEY, destination: "acme" }],
+      }),
+    );
+  };
+  const capture = async (w: World) => {
+    const { collectLocal } =
+      await import("../../lib/agent-collection/collect-local.ts");
+    const { ensureMachineId, scanJournal } =
+      await import("../../lib/agent-collection/journal.ts");
+    const { committedEntryPayload } =
+      await import("../../lib/agent-learnings/core/store.ts");
+    const machine = ensureMachineId(w.store);
+    ok(machine.ok);
+    const deps = {
+      store: w.store,
+      home: w.home,
+      machineId: machine.machineId,
+      runGit: w.deps(w.queryFor(() => fenced([]))).runGit,
+      readCommittedPayload: committedEntryPayload,
+      dryRun: false,
+      initialImportApproved: true,
+    };
+    const dry = collectLocal({ ...deps, dryRun: true });
+    ok(dry.ok, dry.ok ? "" : dry.reason);
+    const result = collectLocal(deps);
+    ok(result.ok, result.ok ? "" : result.reason);
+    const scanned = scanJournal(w.store);
+    ok(scanned.ok);
+    return { result, entries: [...scanned.entries] };
+  };
+
+  it("captures an ordinary update as a put after the add in the same stream", async () =>
+    withWorld(async (w) => {
+      writeCollectorConfig(w.home);
+      w.writeTranscript(utterances("event", 3));
+      w.enqueue();
+      await runWorker(w.deps(w.queryFor(() => fenced([addOp()]))));
+      const added = entriesOf(w).find((e) => e.title === "Use bunfig preload");
+      ok(added !== undefined);
+      w.writeTranscript(utterances("later", 3), sidN(2));
+      w.enqueue(sidN(2));
+      await runWorker(
+        w.deps(
+          w.queryFor(() =>
+            fenced([
+              {
+                op: "update",
+                id: added.id,
+                body: "rewritten by the worker",
+                evidence: "the user rewrote it",
+              },
+            ]),
+          ),
+        ),
+      );
+      strictEqual(
+        entriesOf(w).find((e) => e.id === added.id)?.body,
+        "rewritten by the worker",
+      );
+
+      const { result, entries } = await capture(w);
+      const operations = entries
+        .filter((entry) => entry.repoKey === KEY)
+        .map((entry) => entry.operation);
+      ok(operations.includes("add"), operations.join(","));
+      ok(operations.includes("update"), operations.join(","));
+      const updateJournal = entries.find(
+        (entry) => entry.operation === "update",
+      );
+      ok(updateJournal !== undefined);
+      ok(updateJournal.route.kind === "routed");
+      const addJournal = entries.find((entry) => entry.operation === "add");
+      ok(addJournal !== undefined);
+      ok(addJournal.route.kind === "routed");
+      strictEqual(updateJournal.route.sequence, 2);
+      strictEqual(
+        updateJournal.route.previousEventId,
+        addJournal.route.eventId,
+      );
+      const pending = result.report.written;
+      ok(pending.includes(updateJournal.route.eventId));
+    }));
+
+  it("captures a review fix as put and does not capture checked/doubt-only reviews", async () =>
+    withWorld(async (w) => {
+      writeCollectorConfig(w.home);
+      w.writeTranscript(utterances("event", 3));
+      const size = statSync(w.transcriptPath()).size;
+      const file = readLearnings(w.store, KEY);
+      ok(file.ok);
+      file.value.entries = [
+        {
+          ...entry(1),
+          extra: [
+            ["src", `0f0e0d0c@0-${size}`],
+            ["why", "orig"],
+          ],
+        },
+      ];
+      ok(writeLearnings(w.store, file.value).ok);
+      w.enqueue();
+      const verdicts = (list: unknown[]): string =>
+        `\`\`\`json\n${JSON.stringify({ schemaVersion: 1, verdicts: list })}\n\`\`\``;
+      const reviewDeps = (w2: World, review: () => string) => {
+        const reviewQueryFn = (args: { prompt: string; options: unknown }) =>
+          (async function* () {
+            yield {
+              type: "result",
+              subtype: "success",
+              result: review(),
+              total_cost_usd: 0.01,
+            };
+          })();
+        return w2.deps(
+          w2.queryFor(() => fenced([])),
+          {
+            reviewQueryFn: reviewQueryFn as never,
+          },
+        );
+      };
+
+      await runWorker(
+        reviewDeps(w, () =>
+          verdicts([
+            {
+              id: entry(1).id,
+              verdict: "fix",
+              body: "corrected by review",
+              evidence: "turn 2 says otherwise",
+            },
+          ]),
+        ),
+      );
+      strictEqual(entriesOf(w)[0]?.body, "corrected by review");
+      const fixed = await capture(w);
+      const fixJournal = fixed.entries.find(
+        (entry) => entry.operation === "review-fix",
+      );
+      ok(fixJournal !== undefined);
+      ok(fixJournal.route.kind === "routed");
+      const { readPendingEvent, outboxPaths } =
+        await import("../../lib/agent-collection/outbox.ts");
+      const paths = outboxPaths(w.home, "acme");
+      ok(paths.ok);
+      const read = readPendingEvent(paths.paths, fixJournal.route.eventId);
+      ok(read.ok);
+      strictEqual(read.event.kind, "put");
+      if (read.event.kind === "put")
+        strictEqual(read.event.payload.body, "corrected by review");
+    }));
+
+  it("creates no journal when the review only records checked/doubt", async () =>
+    withWorld(async (w) => {
+      writeCollectorConfig(w.home);
+      w.writeTranscript(utterances("event", 3));
+      const size = statSync(w.transcriptPath()).size;
+      const file = readLearnings(w.store, KEY);
+      ok(file.ok);
+      file.value.entries = [
+        {
+          ...entry(1),
+          extra: [
+            ["src", `0f0e0d0c@0-${size}`],
+            ["why", "orig"],
+          ],
+        },
+      ];
+      ok(writeLearnings(w.store, file.value).ok);
+      w.enqueue();
+      const verdicts = (list: unknown[]): string =>
+        `\`\`\`json\n${JSON.stringify({ schemaVersion: 1, verdicts: list })}\n\`\`\``;
+      const reviewQueryFn = () =>
+        (async function* () {
+          yield {
+            type: "result",
+            subtype: "success",
+            result: verdicts([
+              { id: entry(1).id, verdict: "ok" },
+              { id: entry(1).id, verdict: "doubt" },
+            ]),
+            total_cost_usd: 0.01,
+          };
+        })();
+      await runWorker(
+        w.deps(
+          w.queryFor(() => fenced([])),
+          {
+            reviewQueryFn: reviewQueryFn as never,
+          },
+        ),
+      );
+      const { scanJournal } =
+        await import("../../lib/agent-collection/journal.ts");
+      const scanned = scanJournal(w.store);
+      ok(scanned.ok);
+      deepStrictEqual(
+        scanned.entries.filter((entry) => entry.repoKey === KEY),
+        [],
+      );
+    }));
+});

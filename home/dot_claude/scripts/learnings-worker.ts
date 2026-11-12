@@ -133,7 +133,11 @@ import {
   rotateLogs,
   storePaths,
   appendToArchive,
+  captureRepoLearningsChange,
+  discardJournalTransactions,
+  diffEntryMutations,
   writeLearnings,
+  type ShareEntryMutation,
 } from "../hooks/lib/agent-learnings/core/store.ts";
 import { loadRedactList } from "../hooks/lib/redact-secrets.ts";
 import { getHomeDir } from "../hooks/lib/path-utils.ts";
@@ -468,6 +472,7 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
         today: stamp,
         runGit: deps.runGit,
         extraRedact: deps.extraRedact,
+        home: deps.home,
       });
       const ledgerBefore = ledgerSize(store);
       const changes: AppliedChange[] = [];
@@ -598,11 +603,60 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
         }
         wroteFiles = true;
       }
+      // 確定する repo の本文変更を、書く前に journal へ対応付ける。
+      // 上限で追い出した entry は evict であって remove（withdraw）ではない。
+      const removedOps = new Set(
+        parsed.ops.flatMap((op) => (op.op === "remove" ? [op.id] : [])),
+      );
+      const excluded = new Set([
+        ...next.evictedEntries.map((entry) => entry.id),
+        ...promo.evictedEntries.map((entry) => entry.id),
+      ]);
+      const repoMutations: ShareEntryMutation[] = [
+        ...diffEntryMutations(current.value.entries, promo.repoFile.entries, {
+          excluded,
+        }).map((mutation) =>
+          mutation.operation === "remove" && !removedOps.has(mutation.entry.id)
+            ? {
+                entry: mutation.entry,
+                operation: "promote" as const,
+                move: { fromRepoKey: job.repoKey, toRepoKey: COMMON_KEY },
+              }
+            : mutation,
+        ),
+        // 上限で archive へ追い出した entry は remove ではなく evict として残す。
+        ...next.evictedEntries.map((entry) => ({
+          entry,
+          operation: "evict" as const,
+          move: { fromRepoKey: job.repoKey, toRepoKey: "archive" },
+        })),
+      ];
+      const captured = captureRepoLearningsChange({
+        runGit: deps.runGit,
+        store,
+        home: deps.home,
+        repoKey: job.repoKey,
+        mutations: repoMutations,
+      });
+      if (!captured.ok) {
+        commit([], wroteFiles);
+        return { kind: "ops-rejected", reason: "journal failed" };
+      }
+      // repo の本文を書けていないうちは、その journal を commit しない。
+      let repoBodyWritten = !writes.some((file) => file.key === job.repoKey);
       for (const file of writes) {
         if (!writeLearnings(store, file).ok) {
+          // 書けたファイルの journal は残し、書けなかった本文の journal だけを取り消す。
+          if (!repoBodyWritten)
+            discardJournalTransactions(
+              store,
+              captured.transactionIds,
+              deps.runGit,
+            );
           commit([], wroteFiles);
           return { kind: "unreadable" };
         }
+        if (file.key === job.repoKey) repoBodyWritten = true;
         wroteFiles = true;
       }
       const voteLines: string[] = [];
@@ -884,8 +938,34 @@ async function runReview(run: Run, job: QueueJob): Promise<void> {
             extraRedact: deps.extraRedact,
           });
           if (!applied.ok) return { kind: "failed", reason: "ops rejected" };
-          if (!writeLearnings(store, applied.value.file).ok)
+          // checked/doubt だけを変える review は本文の新 revision を作らない。
+          const reviewMutations: ShareEntryMutation[] = plan.ops.flatMap(
+            (op) => {
+              if (op.op !== "review-fix") return [];
+              const entry = applied.value.file.entries.find(
+                (value) => value.id === op.id,
+              );
+              return entry === undefined
+                ? []
+                : [{ entry, operation: "review-fix" as const }];
+            },
+          );
+          const captured = captureRepoLearningsChange({
+            runGit: deps.runGit,
+            store,
+            home: deps.home,
+            repoKey,
+            mutations: reviewMutations,
+          });
+          if (!captured.ok) return { kind: "failed", reason: "journal failed" };
+          if (!writeLearnings(store, applied.value.file).ok) {
+            discardJournalTransactions(
+              store,
+              captured.transactionIds,
+              deps.runGit,
+            );
             return { kind: "failed", reason: "learnings file unreadable" };
+          }
           commitStore(
             store,
             `learnings: review ${repoKey}\n\n${applied.value.evidence.join("\n")}`,
