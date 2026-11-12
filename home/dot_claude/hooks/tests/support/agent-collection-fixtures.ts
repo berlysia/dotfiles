@@ -3,6 +3,8 @@
 import type {
   AuthGhCall,
   AuthGhOutcome,
+  AuthGhtknCall,
+  AuthGhtknOutcome,
 } from "../../lib/agent-collection/auth.ts";
 import { parseCollectionConfig } from "../../lib/agent-collection/config.ts";
 import type { RunGit } from "../../lib/run-git.ts";
@@ -394,6 +396,33 @@ export function personalLearningsConfig(): CollectionConfig {
   });
 }
 
+/** 明示 personal 設定: 認証だけを ghtkn（ローカルの GitHub App user token）にする。 */
+export function personalGhtknConfigDocument(): Record<string, unknown> {
+  return {
+    version: 1,
+    learningsEnabled: true,
+    authProfiles: {
+      personal: {
+        kind: "ghtkn",
+        host: "github.com",
+        expectedLogin: "berlysia",
+      },
+    },
+    destinations: [
+      {
+        id: "personal",
+        feedbackRepo: "github.com/berlysia/dotfiles-feedback",
+        learningsRepo: "github.com/berlysia/dotfiles-feedback",
+        authProfile: "personal",
+      },
+    ],
+  };
+}
+
+export function personalGhtknConfig(): CollectionConfig {
+  return parseOrThrow(personalGhtknConfigDocument());
+}
+
 /** 指定 channel の DestinationRef。feedback と learnings で repo が変わる。 */
 export function destinationRefFor(
   config: CollectionConfig,
@@ -434,6 +463,54 @@ export const ghOk = (stdout: string): AuthGhOutcome => ({
   code: 0,
   stdout,
   stderr: "",
+  timedOut: false,
+});
+
+export type FakeGhtknRunner = {
+  calls: AuthGhtknCall[];
+  runGhtkn: (call: AuthGhtknCall) => AuthGhtknOutcome;
+};
+
+/** ghtkn の起動差し替え。呼ばれた回数と引数を控える。 */
+export function fakeRunGhtkn(
+  handler: (call: AuthGhtknCall) => AuthGhtknOutcome,
+): FakeGhtknRunner {
+  const calls: AuthGhtknCall[] = [];
+  return {
+    calls,
+    runGhtkn: (call) => {
+      calls.push(call);
+      return handler(call);
+    },
+  };
+}
+
+export const ghtknOk = (stdout: string): AuthGhtknOutcome => ({
+  code: 0,
+  stdout,
+  stderr: "",
+  timedOut: false,
+});
+
+export const ghtknFail = (code: number, stderr: string): AuthGhtknOutcome => ({
+  code,
+  stdout: "",
+  stderr,
+  timedOut: false,
+});
+
+export const ghtknTimeout = (): AuthGhtknOutcome => ({
+  code: null,
+  stdout: "",
+  stderr: "",
+  timedOut: true,
+});
+
+export const ghtknMissing = (): AuthGhtknOutcome => ({
+  code: null,
+  stdout: "",
+  stderr: "",
+  spawnError: "ENOENT",
   timedOut: false,
 });
 

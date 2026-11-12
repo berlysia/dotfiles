@@ -37,6 +37,8 @@ const edges: Record<string, readonly string[]> = {
     "../agent-collection/origin",
     "../agent-collection/routes",
     "../agent-collection/auth",
+    // plan-1: ghtkn profile の実 token 取得（process 起動）は共通層の I/O module が持つ。
+    "../agent-collection/ghtkn",
   ],
   refresh: [
     "flush",
@@ -166,6 +168,8 @@ const collectionEdges: Record<string, readonly string[]> = {
   config: ["origin", "paths", "types"],
   routes: ["config", "origin", "types"],
   auth: ["origin", "types"],
+  // ghtkn の起動は I/O module に閉じる。runner の型だけを auth から借りる。
+  ghtkn: ["auth"],
   events: ["types", "../repo-key"],
   "catalog-format": ["events", "origin", "paths", "types", "../repo-key"],
   reducer: ["catalog-format", "events", "origin", "types"],

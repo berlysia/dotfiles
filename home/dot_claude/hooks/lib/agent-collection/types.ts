@@ -51,11 +51,27 @@ export type TokenEnvAuthProfile = {
   tokenEnv: string;
 };
 
+/**
+ * ローカルの ghtkn（GitHub App user token を持つ agent）から token を取る profile。
+ * token は設定に置かない。host は github.com だけを受理する。
+ */
+export type GhtknAuthProfile = {
+  kind: "ghtkn";
+  host: string;
+  expectedLogin: string;
+};
+
 export type LegacyPersonalFeedbackProfile = {
   kind: "legacy-personal-feedback";
 };
 
-export type AuthProfile = TokenEnvAuthProfile | LegacyPersonalFeedbackProfile;
+export type AuthProfile =
+  | TokenEnvAuthProfile
+  | GhtknAuthProfile
+  | LegacyPersonalFeedbackProfile;
+
+/** token を解決できる profile（legacy は gh-auth wrapper に任せるので含めない）。 */
+export type TokenAuthProfile = TokenEnvAuthProfile | GhtknAuthProfile;
 
 export type Destination = {
   id: string;
