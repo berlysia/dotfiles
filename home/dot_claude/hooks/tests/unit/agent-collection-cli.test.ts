@@ -10,7 +10,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { runShareCli, type ShareCliDeps } from "../../cli/learnings-share.ts";
+import {
+  processAdoptedText,
+  runShareCli,
+  type ShareCliDeps,
+} from "../../cli/learnings-share.ts";
 import { runLearningsCli } from "../../cli/learnings.ts";
 import { serializeLearningsFile } from "../../lib/agent-learnings/core/learnings-file.ts";
 import type { RunGit } from "../../lib/run-git.ts";
@@ -46,14 +50,25 @@ const CONFIG = {
   routes: [{ sourceOwner: "github.com/acme", destination: "company" }],
 };
 
-const git: RunGit = (args, cwd) => {
-  if (args[0] === "config")
-    return { ok: true, stdout: "https://github.com/acme/app.git" };
-  if (args[0] === "rev-parse") return { ok: true, stdout: `${cwd}/.git` };
-  // store の確定 blob（移行の材料）。entry 0 件のファイルを返す。
-  if (args.includes("show")) return { ok: true, stdout: EMPTY_STORE_FILE };
-  return { ok: false, status: 128 };
-};
+// storeFile: HEAD に repo の学びのファイルがあるか（present）、無いか（absent）、
+// 一覧そのものが読めないか（unreadable）。
+const gitWith =
+  (storeFile: "present" | "absent" | "unreadable"): RunGit =>
+  (args, cwd) => {
+    if (args[0] === "config")
+      return { ok: true, stdout: "https://github.com/acme/app.git" };
+    if (args[0] === "rev-parse") return { ok: true, stdout: `${cwd}/.git` };
+    const path = args[args.length - 1] ?? "";
+    // 学びのファイルの有無だけを答える（履歴の読み取りは store が git でないので失敗のまま）。
+    if (args.includes("ls-tree") && path.startsWith("repos/")) {
+      if (storeFile === "unreadable") return { ok: false, status: 128 };
+      return { ok: true, stdout: storeFile === "present" ? `${path}\n` : "" };
+    }
+    // store の確定 blob（移行の材料）。entry 0 件のファイルを返す。
+    if (args.includes("show")) return { ok: true, stdout: EMPTY_STORE_FILE };
+    return { ok: false, status: 128 };
+  };
+const git = gitWith("present");
 
 type Env = { root: string; home: string; repo: string; store: string };
 
@@ -121,6 +136,23 @@ describe("share cli", () => {
       ok(apply.stderr.includes("人が明示"));
     }));
 
+  it("migrate は学びのファイルが無い repo を 0 件として扱い、一覧を読めない store は読めないと言う", () =>
+    withEnv(async (env) => {
+      // ファイルが無い: 学びの読み込みは 0 件で進み、次の履歴の段で止まる。
+      const absent = await runShareCli(["migrate"], {
+        ...depsOf(env, true),
+        runGit: gitWith("absent"),
+      });
+      ok(!absent.stderr.includes("確定した学びを読めない"), absent.stderr);
+      ok(absent.stderr.includes("履歴"), absent.stderr);
+      const unreadable = await runShareCli(["migrate"], {
+        ...depsOf(env, true),
+        runGit: gitWith("unreadable"),
+      });
+      strictEqual(unreadable.exitCode, 1);
+      ok(unreadable.stderr.includes("確定した学びを読めない"));
+    }));
+
   it("共有への変更は sandbox からは保留し、宛先つき ID をローカル変更にしない", () =>
     withEnv(async (env) => {
       const reference = "company:L-000000000001";
@@ -183,4 +215,31 @@ describe("share cli", () => {
       strictEqual(merge.exitCode, 2);
       ok(merge.stderr.includes("共有 cache"));
     }));
+});
+
+describe("share process の採用結果の表示", () => {
+  it("上限で次回に回した event があれば、残りの件数と次の一手を出す", () => {
+    const text = processAdoptedText("personal", {
+      receipts: Array.from({ length: 98 }),
+      deferred: Array.from({ length: 2 }),
+      skipped: Array.from({ length: 72 }),
+    });
+    strictEqual(
+      text,
+      "採用した: personal +100 receipts（deferred 2）\n" +
+        "  残り 72 件: 1 回の上限（100 件）に達したので次回に回した\n" +
+        "  next: 同じ --machine で share process をもう一度実行する\n",
+    );
+  });
+
+  it("残りが無ければ採用の行だけを出す", () => {
+    strictEqual(
+      processAdoptedText("personal", {
+        receipts: Array.from({ length: 72 }),
+        deferred: [],
+        skipped: [],
+      }),
+      "採用した: personal +72 receipts（deferred 0）\n",
+    );
+  });
 });
