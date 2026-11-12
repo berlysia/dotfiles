@@ -75,6 +75,55 @@ const fakeGit: RunGit = (args, cwd) => {
 
 describe("collection status", () => {
   it(
+    "unset/false/true keeps source routing separate from communication status",
+    withHome(async ({ home, repo, store }) => {
+      const baseConfig = { ...HOME_CONFIG, learningsEnabled: undefined };
+      for (const enabled of [undefined, false, true]) {
+        writeFileSync(
+          join(home, ".config/agent-collection/config.json"),
+          JSON.stringify({
+            ...baseConfig,
+            ...(enabled === undefined ? {} : { learningsEnabled: enabled }),
+          }),
+        );
+        const result = await runShareCli(["status", "--json"], {
+          home,
+          cwd: repo,
+          store,
+          now: new Date("2026-11-12T00:00:00Z"),
+          runGit: fakeGit,
+          human: false,
+        });
+        strictEqual(result.exitCode, 0, result.stderr);
+        const view = JSON.parse(result.stdout) as {
+          learningsEnabled: boolean;
+          route: { kind: string; reason?: string };
+        };
+        strictEqual(view.learningsEnabled, enabled === true);
+        strictEqual(
+          view.route.kind,
+          enabled === true ? "routed" : "local-only",
+        );
+        if (enabled !== true) strictEqual(view.route.reason, "disabled");
+        const rendered = await runShareCli(["status"], {
+          home,
+          cwd: repo,
+          store,
+          now: new Date("2026-11-12T00:00:00Z"),
+          runGit: fakeGit,
+          human: false,
+        });
+        ok(
+          rendered.stdout.includes(
+            enabled === true ? "学びの通信: 有効" : "学びの通信: 無効",
+          ),
+          rendered.stdout,
+        );
+        ok(!existsSync(machineIdPath(store)));
+      }
+    }),
+  );
+  it(
     "routed source と宛先・learningsEnabled を出し、machine ID を作らない",
     withHome(async ({ home, repo, store }) => {
       const decision = {

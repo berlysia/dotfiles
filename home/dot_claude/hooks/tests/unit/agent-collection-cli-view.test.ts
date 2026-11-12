@@ -185,6 +185,10 @@ it("ordinary show suppresses same-origin local copies, including tombstones", as
     strictEqual(result.exitCode, 0);
     ok(!result.stdout.includes("old-local-sentinel"), result.stdout);
     strictEqual(result.stdout.includes("shared-sentinel"), !tombstone);
+    const grep = await runLearningsCli(["show", "--grep=sentinel"], deps);
+    strictEqual(grep.exitCode, 0, grep.stderr);
+    ok(!grep.stdout.includes("old-local-sentinel"), grep.stdout);
+    strictEqual(grep.stdout.includes("shared-sentinel"), !tombstone);
   }
 });
 it("qualified alias lookup resolves canonical ID; triggers match exact command", async () => {
