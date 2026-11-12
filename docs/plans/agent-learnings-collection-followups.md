@@ -24,7 +24,6 @@
 
 - [ ] 会社の学びと feedback の宛先: repo、private であること、書き込み権限を持つ actor、認証 profile。設定するまで、会社の学びは送らない。
 - [ ] 保存先を変更したときの扱い: destination ID を変えるか、同じ ID で repo を変えて旧状態を保留するか。
-- [ ] checkout の無い repo の学びの移行。BIXBITE の `github.com/berlysia/cpk`（2 件）は移していない。BIXBITE に checkout が無く、移行は repo の checkout で実行する作りだからである。CITRINE の checkout（`~/workspace/CPK`）は、CITRINE の store に学びが無いので 0 件である。
 - [ ] origin の無い学び（BIXBITE の `local-llm-dashboard`、15 件）は保留のままである。送らない方針を続けるかを決める。
 
 ## 測り続けること
@@ -96,3 +95,9 @@ ghtkn agent がロックされていても、token の取得は `ghtkn get` を�
 - 両端末で、相手の端末で書いた学びが `show --destination=personal` と `show --grep` に出た。宛先のある repo の注入は、ローカルの repo 節の代わりに共有の有効ビューを出した。
 - 両端末にある torifune の学び（各 6 件）は、見出しの重複なく 12 件になった。
 - 2 回目の `migrate` の dry-run は、10 repo すべてで候補 0 件だった。
+
+### 2026-11-13 cpk の追加移行
+
+- 初回運用で見落とした BIXBITE の `~/workspace/CPK` で、cpk の 2 件を移行して送った。送信は 9.16 s、process は 2 件の採用で 12.5 s だった。
+- 送信の前に、BIXBITE の ghtkn agent がロックされていた。send は `credentials-locked` と `next: ghk unlock mine` を出して止まり、解除の後に送れた。
+- 共有の entry は 174 件になり、両端末の `show --destination=personal` に cpk の 2 件が出た。
