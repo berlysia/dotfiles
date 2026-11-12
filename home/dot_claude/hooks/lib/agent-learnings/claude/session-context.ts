@@ -6,6 +6,7 @@ import { loadRedactList } from "../../redact-secrets.ts";
 import { drainInbox } from "../core/inbox.ts";
 import type { RunGit } from "../../run-git.ts";
 import {
+  activeEntries,
   COMMON_KEY,
   CURRENT_FORMAT,
   timestampOf,
@@ -132,8 +133,10 @@ export async function buildSessionLearningsContext(input: {
 
   // 開始時は `on` が無い学びと `session` の学びだけ（show --on=session と同じ関数）。
   // 外れた分は場面だけを持つ学び（無効な `on` は絞りに残る）で、件数だけを知らせる
-  const sessionOnly = (file: LearningsFile | null) => {
-    if (file === null) return { file: null, dropped: 0 };
+  // 期限切れは索引にも「他に N 件」の件数にも数えない（activeEntries を先に通す）
+  const sessionOnly = (source: LearningsFile | null) => {
+    if (source === null) return { file: null, dropped: 0 };
+    const file = activeEntries(source, input.now);
     const entries = filterByTrigger(file.entries, file.key, SESSION);
     return {
       file: { ...file, entries },

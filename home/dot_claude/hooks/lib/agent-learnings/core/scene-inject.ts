@@ -10,7 +10,13 @@ import {
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { isSafeSessionId } from "../../session-id.ts";
 import type { RunGit } from "../../run-git.ts";
-import { COMMON_KEY, getExtra, type LearningEntry } from "./learnings-file.ts";
+import {
+  COMMON_KEY,
+  getExtra,
+  isExpired,
+  untilStateOf,
+  type LearningEntry,
+} from "./learnings-file.ts";
 import { recordInjections } from "./metrics-log.ts";
 import { renderSituation } from "./render.ts";
 import { resolveRepoKey } from "../../repo-key.ts";
@@ -81,11 +87,20 @@ const toLocalEntry = (entry: LearningEntry): EffectiveLocalEntry => ({
   src: getExtra(entry, "src") ?? null,
   why: getExtra(entry, "why") ?? null,
   repos: entry.repos,
+  ...(untilStateOf(entry).kind === "none"
+    ? {}
+    : {
+        until:
+          untilStateOf(entry).kind === "valid"
+            ? (getExtra(entry, "until") ?? "")
+            : "",
+      }),
 });
 
 const toLearningEntry = (viewEntry: EffectiveViewEntry): LearningEntry => {
   const { entry } = viewEntry;
   const extra: Array<[string, string]> = [];
+  if (entry.until !== undefined) extra.push(["until", entry.until]);
   if (entry.on !== null) extra.push(["on", entry.on]);
   if (entry.src !== null) extra.push(["src", entry.src]);
   if (entry.why !== null) extra.push(["why", entry.why]);
@@ -248,9 +263,11 @@ export type InjectSceneInput = {
 const injectionCandidates = (
   injection: EffectiveInjection,
   situations: readonly Situation[],
+  now: Date,
 ): Candidate[] => {
   const candidates: Candidate[] = [];
   for (const item of [...injection.repo, ...injection.common]) {
+    if (isExpired(item.entry, now)) continue;
     for (const situation of situations) {
       const trigger = matchTriggers(item.entry, item.fileKey, situation);
       if (trigger === null) continue;
@@ -375,7 +392,7 @@ export function injectScene(input: InjectSceneInput): string | null {
       ? input.effective({ repoKey: repo.repoKey, cwd: input.cwd })
       : localInjection(store, repo.repoKey);
     if (injection === null) return null;
-    const candidates = injectionCandidates(injection, situations);
+    const candidates = injectionCandidates(injection, situations, input.now);
     if (candidates.length === 0) return null;
 
     const injected = readInjected(stateDir, sessionId);

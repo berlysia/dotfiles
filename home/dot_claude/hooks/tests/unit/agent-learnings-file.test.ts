@@ -1,7 +1,12 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { describe, it } from "node:test";
 import {
+  activeEntries,
+  expiredEntries,
   formatSrc,
+  isExpired,
+  isValidUntilDate,
+  untilStateOf,
   parseLearningsFile,
   parseSrc,
   serializeLearningsFile,
@@ -214,5 +219,122 @@ describe("parseLearningsFile", () => {
     const parsed = parseLearningsFile(SAMPLE.replace("format: 2", "format: 3"));
     ok(parsed.ok);
     strictEqual(parsed.value.readOnly, true);
+  });
+});
+
+const withExtra = (extra: Array<[string, string]>) => ({
+  id: "L-000000000001",
+  title: "t",
+  body: "b",
+  seen: 1,
+  repos: [],
+  updated: "2026-10-01T00:00:00Z",
+  extra,
+});
+// ローカル時刻で作る（期限はローカルの日付で判定する）
+const localAt = (y: number, m: number, d: number, h = 0, min = 0) =>
+  new Date(y, m - 1, d, h, min, 0);
+
+describe("isExpired", () => {
+  const until = withExtra([["until", "2026-11-30"]]);
+  it("is not expired on the until day, even at 23:30 local time", () => {
+    strictEqual(isExpired(until, localAt(2026, 11, 30, 0, 0)), false);
+    strictEqual(isExpired(until, localAt(2026, 11, 30, 23, 30)), false);
+  });
+  it("is expired from the next local day", () => {
+    strictEqual(isExpired(until, localAt(2026, 12, 1, 0, 0)), true);
+  });
+  it("never expires an entry without until", () => {
+    strictEqual(isExpired(withExtra([]), localAt(2099, 1, 1)), false);
+  });
+  it("treats malformed, empty and non-existent dates as expired", () => {
+    for (const value of [
+      "2026-13-40",
+      "",
+      "2026-02-30",
+      "tomorrow",
+      "2026-1-1",
+    ])
+      strictEqual(
+        isExpired(withExtra([["until", value]]), localAt(2026, 1, 1)),
+        true,
+        value,
+      );
+  });
+  it("treats duplicate until keys as expired in either order", () => {
+    const now = localAt(2026, 11, 12);
+    for (const pair of [
+      [
+        ["until", "2026-12-31"],
+        ["until", "2026-01-01"],
+      ],
+      [
+        ["until", "2026-01-01"],
+        ["until", "2026-12-31"],
+      ],
+      [
+        ["until", "2026-12-31"],
+        ["until", "2026-12-31"],
+      ],
+    ] as Array<Array<[string, string]>>)
+      strictEqual(isExpired(withExtra(pair), now), true);
+  });
+  it("treats an invalid now as expired for entries with until only", () => {
+    const bad = new Date(Number.NaN);
+    strictEqual(isExpired(until, bad), true);
+    strictEqual(isExpired(withExtra([]), bad), false);
+  });
+  it("classifies until states", () => {
+    deepStrictEqual(untilStateOf(withExtra([])), { kind: "none" });
+    deepStrictEqual(untilStateOf(until), { kind: "valid", date: "2026-11-30" });
+    deepStrictEqual(untilStateOf(withExtra([["until", "x"]])), {
+      kind: "invalid",
+    });
+    strictEqual(isValidUntilDate("2028-02-29"), true);
+    strictEqual(isValidUntilDate("2027-02-29"), false);
+  });
+});
+
+describe("activeEntries", () => {
+  const file = (entries: ReturnType<typeof withExtra>[]): LearningsFile => ({
+    format: 2,
+    key: "common",
+    readOnly: false,
+    entries,
+  });
+  it("drops expired entries and keeps the rest in order", () => {
+    const keep = { ...withExtra([]), id: "L-000000000002" };
+    const live = {
+      ...withExtra([["until", "2026-11-30"]]),
+      id: "L-000000000003",
+    };
+    const dead = {
+      ...withExtra([["until", "2026-11-01"]]),
+      id: "L-000000000004",
+    };
+    const f = file([keep, dead, live]);
+    const now = localAt(2026, 11, 12);
+    deepStrictEqual(
+      activeEntries(f, now).entries.map((e) => e.id),
+      ["L-000000000002", "L-000000000003"],
+    );
+    deepStrictEqual(
+      expiredEntries(f, now).map((e) => e.id),
+      ["L-000000000004"],
+    );
+    strictEqual(f.entries.length, 3);
+  });
+});
+
+describe("until round trip", () => {
+  it("keeps until through parse and serialize, at format 2", () => {
+    const text = SAMPLE.replace(
+      "extra: kept",
+      "extra: kept; until: 2026-11-30",
+    );
+    const parsed = parseLearningsFile(text);
+    ok(parsed.ok);
+    strictEqual(parsed.value.format, 2);
+    strictEqual(serializeLearningsFile(parsed.value), text);
   });
 });

@@ -342,6 +342,34 @@ function eventOf(pending: { text: string }): {
 }
 
 describe("失敗地点ごとの復旧", () => {
+  it("migration keeps until-bearing local entries out of the shared payload", async () => {
+    const world = makeWorld();
+    const store = await initialize(world.homeA, world.sourceA, MACHINE_A);
+    const added = await runLearningsCli(
+      [
+        "add",
+        "--title=temporary-only",
+        `--body=${SENTINEL}`,
+        "--until=2999-01-01",
+      ],
+      cliDeps(world.homeA, world.sourceA, false),
+    );
+    strictEqual(added.exitCode, 0, added.stderr);
+    const deps = shareDeps(world, world.homeA, world.sourceA, { human: true });
+    for (const args of [["migrate"], ["migrate", "--apply"]]) {
+      const result = await runShareCli(args, deps);
+      strictEqual(result.exitCode, 0, result.stderr);
+      ok(result.stdout.includes("候補 0 件"), result.stdout);
+    }
+    strictEqual(pendingEvents(world.homeA).length, 0);
+    strictEqual(filesIn(join(store, "collection-journal")).length, 0);
+    ok(
+      readFileSync(
+        join(store, "repos", keyToFileName(PERSONAL_REPO)),
+        "utf8",
+      ).includes(SENTINEL),
+    );
+  });
   it("commit 後・outbox 書込前: 同じ event ID で再構成する", async () => {
     const world = makeWorld();
     const storeA = await initialize(world.homeA, world.sourceA, MACHINE_A);

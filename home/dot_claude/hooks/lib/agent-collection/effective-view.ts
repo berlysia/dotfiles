@@ -43,6 +43,8 @@ import {
 
 /** learnings 実装から注入される、ローカル 1 件の素の値。 */
 export type EffectiveLocalEntry = {
+  /** ローカルの期限だけを保持。共有 event/catalog の形式には含めない。 */
+  until?: string;
   id: string;
   title: string;
   body: string;

@@ -425,3 +425,49 @@ it("runDistill reports the cost the SDK gave", async () => {
   );
   deepStrictEqual(r, { ok: true, raw: "x", costUsd: 0.07 });
 });
+
+it("prepareCommonPrompt leaves expired entries out of the text and the proposal targets but keeps their revisions", () => {
+  const mk = (id: string, title: string, extra: Array<[string, string]>) => ({
+    id,
+    title,
+    body: `body of ${title}`,
+    seen: 1,
+    repos: [],
+    updated: "2026-01-01",
+    extra,
+  });
+  const live = mk("L-0123456789ab", "live title", []);
+  const gone = mk("L-0123456789ac", "expired title", [["until", "2026-01-01"]]);
+  const common = {
+    format: 2,
+    key: "common",
+    readOnly: false,
+    entries: [live, gone],
+  };
+  const first = prepareCommonPrompt(common, null, "2026-06-01T00:00:00.000Z");
+  strictEqual(first.text.includes("expired title"), false);
+  strictEqual(first.text.includes("body of expired title"), false);
+  strictEqual(first.text.includes("live title"), true);
+  strictEqual(first.revisions.has(gone.id), true);
+  const record = {
+    v: 1 as const,
+    kind: "propose" as const,
+    id: "P-0123456789ab" as const,
+    target: gone.id,
+    rev: first.revisions.get(gone.id) ?? "",
+    title: "proposal title",
+    body: "proposal body",
+    fact: "fact",
+    session: "session",
+    reader: "worker" as const,
+    repoKey: null,
+    at: "2026-01-01T00:00:00.000Z",
+  };
+  const second = prepareCommonPrompt(
+    common,
+    [record],
+    "2026-06-01T00:00:00.000Z",
+  );
+  strictEqual(second.targets.size, 0);
+  strictEqual(second.text.includes("proposal title"), false);
+});

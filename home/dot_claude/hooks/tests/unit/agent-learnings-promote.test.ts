@@ -405,6 +405,22 @@ describe("promoteManually", () => {
       ...over,
     });
   };
+  it("carries until onto the new common entry when a human promotes", () => {
+    const r = manual({
+      repoFile: file(B, [
+        entry(2, {
+          title: "t",
+          body: "b",
+          repos: [B],
+          extra: [["until", "2026-12-01"]],
+        }),
+      ]),
+    });
+    ok(r.ok);
+    deepStrictEqual(r.value.common.entries[0]?.extra, [
+      ["until", "2026-12-01"],
+    ]);
+  });
   it("moves the entry keeping seen and repos", () => {
     const r = manual();
     ok(r.ok);
@@ -596,6 +612,44 @@ describe("promotion and on", () => {
     strictEqual(r.value.appliedCount, 0);
     deepStrictEqual(r.value.skippedIds, [Y2.id]);
     strictEqual(r.value.repoFile.entries.length, 1);
+  });
+  it("applyPromotes skips a pair when either entry has until, so expiry never turns into a permanent common entry", () => {
+    const withUntil = {
+      ...X,
+      extra: [["until", "2026-12-01"]] as Array<[string, string]>,
+    };
+    const r = applyPromotes(
+      input({
+        others: new Map([[A, file(A, [withUntil])]]),
+        shownCandidateIds: new Set([X.id]),
+      }),
+    );
+    ok(r.ok);
+    strictEqual(r.value.appliedCount, 0);
+    strictEqual(r.value.common.entries.length, 0);
+    ok(r.value.commitLines.includes(`skip promote ${X.id}: has until`));
+    const own = {
+      ...Y,
+      extra: [["until", "2026-12-01"]] as Array<[string, string]>,
+    };
+    const r2 = applyPromotes(input({ repoFile: file(B, [own]) }));
+    ok(r2.ok);
+    strictEqual(r2.value.appliedCount, 0);
+    ok(r2.value.commitLines.includes(`skip promote ${Y.id}: has until`));
+  });
+  it("buildCandidates leaves out entries that carry until", () => {
+    const withUntil = entry(9, {
+      title: "until entry",
+      extra: [["until", "2026-12-01"]],
+    });
+    const c = buildCandidates({
+      repoKey: B,
+      others: new Map([[A, file(A, [X, withUntil])]]),
+      noPromote: open_,
+    });
+    ok(c.ids.has(X.id));
+    ok(!c.ids.has(withUntil.id));
+    ok(!c.text.includes("until entry"));
   });
   it("applyPromotes still rejects the whole response for an invalid op next to a skip", () => {
     const X2 = onEntry(7, "cmd:git commit", { title: X.title, body: X.body });

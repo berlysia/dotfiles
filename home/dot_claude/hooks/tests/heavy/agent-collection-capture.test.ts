@@ -178,6 +178,77 @@ const makeEntry = (n: number, body = `body ${n}`): LearningEntry => ({
   extra: [],
 });
 
+describe("capture: entries with until are never sent", () => {
+  it("add --until creates no journal transaction, while a plain add does and a later until adds none", () =>
+    withEnv(async (deps) => {
+      writeCollectorConfig(deps.home);
+      await runLearningsCli(["init"], deps);
+      const storeDir = store(deps);
+      const timed = await runLearningsCli(
+        ["add", "--title=timed", "--body=until を使う", "--until=2999-01-01"],
+        deps,
+      );
+      strictEqual(timed.exitCode, 0, timed.stderr);
+      strictEqual(journalEntries(storeDir).length, 0);
+      strictEqual(committedJournalPaths(storeDir).length, 0);
+
+      // 同じ設定の同期が有効であること（until が無い add は journal を作る）
+      const plain = await runLearningsCli(
+        ["add", "--title=plain", "--body=plain を使う"],
+        deps,
+      );
+      strictEqual(plain.exitCode, 0, plain.stderr);
+      const entries = journalEntries(storeDir);
+      strictEqual(entries.length, 1);
+      strictEqual(entries[0]?.operation, "add");
+
+      // 後から until を付けても、新しい送信は作らない
+      const timedLater = await runLearningsCli(
+        ["until", plain.stdout.trim(), "2999-01-01"],
+        deps,
+      );
+      strictEqual(timedLater.exitCode, 0, timedLater.stderr);
+      strictEqual(journalEntries(storeDir).length, 1);
+    }));
+  it("captureRepoLearningsChange drops every operation on an until entry and keeps the others in the same call", () =>
+    withEnv(async (deps) => {
+      writeCollectorConfig(deps.home);
+      await runLearningsCli(["init"], deps);
+      const storeDir = store(deps);
+      const timed: LearningEntry = {
+        ...makeEntry(1),
+        extra: [["until", "2999-01-01"]],
+      };
+      const plain = makeEntry(2);
+      for (const operation of ["add", "update", "remove"] as const) {
+        const r = captureRepoLearningsChange({
+          store: storeDir,
+          home: deps.home,
+          repoKey: REPO_KEY,
+          runGit: deps.runGit,
+          mutations: [{ entry: timed, operation }],
+        });
+        ok(r.ok);
+        strictEqual(r.transactionIds.length, 0, operation);
+      }
+      strictEqual(journalEntries(storeDir).length, 0);
+      const mixed = captureRepoLearningsChange({
+        store: storeDir,
+        home: deps.home,
+        repoKey: REPO_KEY,
+        runGit: deps.runGit,
+        mutations: [
+          { entry: timed, operation: "add" },
+          { entry: plain, operation: "add" },
+        ],
+      });
+      ok(mixed.ok);
+      const sent = journalEntries(storeDir);
+      strictEqual(sent.length, 1);
+      strictEqual(sent[0]?.localId, plain.id);
+    }));
+});
+
 describe("capture: CLI writers", () => {
   it("a failed commit repeats the same transaction and never duplicates the event", () =>
     withEnv(async (deps) => {

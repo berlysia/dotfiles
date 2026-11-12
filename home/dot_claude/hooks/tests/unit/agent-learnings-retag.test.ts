@@ -234,4 +234,20 @@ describe("countRetagLines", () => {
       { retag: 1, untag: 1 },
     );
   });
+  it("keeps until through a retag and an untag", () => {
+    const e: LearningEntry = {
+      ...entry(1, "cmd:git commit"),
+      extra: [
+        ["on", "cmd:git commit"],
+        ["until", "2026-11-30"],
+      ],
+    };
+    deepStrictEqual(retagEntry(e, trigs("cmd:git push")).entry.extra, [
+      ["on", "cmd:git push"],
+      ["until", "2026-11-30"],
+    ]);
+    deepStrictEqual(retagEntry(e, trigs()).entry.extra, [
+      ["until", "2026-11-30"],
+    ]);
+  });
 });

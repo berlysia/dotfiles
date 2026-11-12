@@ -29,7 +29,10 @@ import {
   type InjectSceneInput,
 } from "../../lib/agent-learnings/core/scene-inject.ts";
 import { readInjected } from "../../lib/agent-learnings/core/scene-state.ts";
-import { cmdSituations } from "../../lib/agent-learnings/core/scene.ts";
+import {
+  cmdSituations,
+  pathSituation,
+} from "../../lib/agent-learnings/core/scene.ts";
 import { sceneStateDir } from "../../lib/agent-learnings/core/scene-state.ts";
 import {
   defaultStoreDir,
@@ -197,6 +200,49 @@ describe("injectScene", () => {
       const { home, store } = setup([entry(1, "cmd:git commit")]);
       ok(injectScene(input(home, store, { cwd: home })));
     });
+  });
+});
+
+describe("injectScene with until", () => {
+  // now は 2026-10-22 前後（時差で日付が動いても 10-01 と 11-30 は境界に触れない）
+  const dated = (n: number, on: string, until: string): LearningEntry => ({
+    ...entry(n, on),
+    extra: [
+      ["on", on],
+      ["until", until],
+    ],
+  });
+  it("injects an entry before its until and not after it (cmd: trigger)", () => {
+    const live = setup([dated(1, "cmd:git commit", "2026-11-30")]);
+    mkdirSync(join(live.home, "projects/r"), { recursive: true });
+    ok(injectScene(input(live.home, live.store))?.includes("title 1"));
+    const dead = setup([dated(1, "cmd:git commit", "2026-10-01")]);
+    mkdirSync(join(dead.home, "projects/r"), { recursive: true });
+    strictEqual(injectScene(input(dead.home, dead.store)), null);
+  });
+  it("does not inject an expired entry for a path: trigger", () => {
+    const situations = (toplevel: string) => {
+      const found = pathSituation({
+        cwd: toplevel,
+        toplevel,
+        filePath: "src/a.ts",
+      });
+      return found === null ? [] : [found];
+    };
+    const live = setup([dated(1, "path:src/", "2026-11-30")]);
+    mkdirSync(join(live.home, "projects/r"), { recursive: true });
+    ok(injectScene(input(live.home, live.store, { situations })));
+    const dead = setup([dated(1, "path:src/", "2026-10-01")]);
+    mkdirSync(join(dead.home, "projects/r"), { recursive: true });
+    strictEqual(
+      injectScene(input(dead.home, dead.store, { situations })),
+      null,
+    );
+  });
+  it("does not inject an entry whose until is malformed", () => {
+    const bad = setup([dated(1, "cmd:git commit", "2026-13-40")]);
+    mkdirSync(join(bad.home, "projects/r"), { recursive: true });
+    strictEqual(injectScene(input(bad.home, bad.store)), null);
   });
 });
 
