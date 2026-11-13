@@ -108,4 +108,6 @@ apply は未掲載のスキルを追記するだけで、行を消さない。
 - [x] ja-check
 - [x] ja-notation
 - [x] usage-budget
+- [x] chrome-extensions
+- [x] modern-web-guidance
 - [x] visual-explainer
