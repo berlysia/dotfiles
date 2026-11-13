@@ -30,3 +30,13 @@
   - 物にたとえる語と評価の名詞で締める型は、逆瀬川の Qiita の集計（[記事](https://nyosegawa.com/posts/qiita-writing-before-after-ai/)）から来ている。どちらも、AI 以前に比べて急増した語から選んだ。この集計は、AI が書いた記事の増加と人の書き方の変化を区別していない。`japanese-tech-writing` の SKILL.md は、すでにこの2つを文章の規範として持っている。
   - 同じ報告は、通説から作った語の規則のうち 4 つが人の文への誤検知だったと書いている。
 - **再開の入口**: 型ごとに、AI 以前の人の文（Qiita 2019〜2021 の記事など）で誤検知しないかを測ってから加える。構成の型は、検査器に LLM の判定を持ち込むかどうかの設計判断を含むので、spec から Document Workflow を通す。
+
+## check の出力を候補だけにした作業の残り
+
+check が置き換え先を出さず、候補と次の手順だけを返すようにした作業（commit 0291e4f7）で、範囲の外に回したことである。
+
+- **リンク先の URL を字数に数える**: `long-sentence` は、Markdown のリンクの URL を今も 1 文の字数に入れる。長い URL を含む短い文が候補になる。直すなら `home/dot_local/share/japanese-check/markdown.ts` で、リンクの表示の文字だけを数える
+- **`tests/check-skill-refs/run.sh` を手元で確かめていない**: macOS の bash 3.2 では動かなかった。スキルの参照を変えたので、CI の結果で確かめる
+- **macOS で落ちる heavy のテスト**: `home/dot_claude/hooks/tests/heavy/` の 17 本は、この作業の前から macOS で落ちる。japanese-check と gate の 2 ファイル（51 本）は通る
+- **全体の実行で 1 回落ちたテスト**: `tests/ope-op-select.test.mjs:392` が `bun run test` の全体の実行で 1 回落ち、単独では通った。時間に左右されるテストだと推測している。japanese-check とは別の領域である
+- **実機の受領証が古くなる**: 作業中に、6 文書の受領証を作業ツリー版の CLI で `~/.local/state/japanese-check` に書いた。`chezmoi apply` で配置した check は中身が変わっているので、これらを含む既存の受領証はすべて古くなる。該当の文書は、次に編集するときに check をやり直す
