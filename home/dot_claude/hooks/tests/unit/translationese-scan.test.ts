@@ -3,7 +3,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -17,15 +16,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import hook, {
   deps,
-  toNewShape,
-  WORD_LIST_RELATIVE_PATH,
+  loadList,
 } from "../../implementations/translationese-scan.ts";
-import {
-  compileEntries,
-  findHits,
-  selectEntries,
-  validateWordList,
-} from "../../../../dot_local/share/japanese-check/words.ts";
+import { seenDeps } from "../../lib/translationese-scan/seen.ts";
 import {
   createPostToolUseContextFor,
   EnvironmentHelper,
@@ -33,10 +26,6 @@ import {
 } from "../support/test-helpers.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "../../../../..");
-const REPO_LIST = join(
-  REPO_ROOT,
-  ".skills/ja-notation/references/translationese-words.json",
-);
 const DATA_LIST = join(
   REPO_ROOT,
   "home/dot_local/share/japanese-check/data/words.json",
@@ -46,34 +35,54 @@ const HOOK_PATH = join(
   "../../implementations/translationese-scan.ts",
 );
 
-const repoList: unknown = JSON.parse(readFileSync(REPO_LIST, "utf-8"));
+const dataEntries = (
+  JSON.parse(readFileSync(DATA_LIST, "utf-8")) as {
+    entries: Record<string, unknown>[];
+  }
+).entries;
+const warnEntry = (word: string): Record<string, unknown> => {
+  const found = dataEntries.find((e) => e.word === word);
+  ok(found, word);
+  return found;
+};
 
-function listFile(home: string): string {
-  return join(home, WORD_LIST_RELATIVE_PATH);
-}
-
-function installList(home: string, content: string | null): void {
-  const target = listFile(home);
-  mkdirSync(join(target, ".."), { recursive: true });
-  if (content === null) copyFileSync(REPO_LIST, target);
-  else writeFileSync(target, content);
-}
-
+const originalListPath = deps.wordListPath;
 const env = new EnvironmentHelper();
 let home: string;
 let work: string;
+let stateHome: string;
+
+/** The list file the hook reads in this test (outside HOME). */
+function listPath(): string {
+  return join(work, "words.json");
+}
+
+/** Points the hook at a list with this content (or at no file for null). */
+function useList(content: string | null): void {
+  if (content !== null) writeFileSync(listPath(), content);
+  else rmSync(listPath(), { force: true });
+  deps.wordListPath = listPath;
+}
+
+function listOf(entries: unknown[]): string {
+  return JSON.stringify({ schema: 3, entries });
+}
 
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), "tscan-home-")));
   work = realpathSync(mkdtempSync(join(tmpdir(), "tscan-work-")));
+  stateHome = realpathSync(mkdtempSync(join(tmpdir(), "tscan-state-")));
   env.set("HOME", home);
-  installList(home, null);
+  env.set("XDG_STATE_HOME", stateHome);
 });
 
 afterEach(() => {
   env.restore();
+  deps.wordListPath = originalListPath;
+  seenDeps.write = null;
   rmSync(home, { recursive: true, force: true });
   rmSync(work, { recursive: true, force: true });
+  rmSync(stateHome, { recursive: true, force: true });
 });
 
 async function run(
@@ -106,300 +115,32 @@ const edit = (file_path: string, new_string: string) =>
   run("Edit", { file_path, old_string: "x", new_string });
 const bash = (command: string) => run("Bash", { command });
 
-function loadOldList(raw: unknown) {
-  const validated = validateWordList(toNewShape(raw));
-  ok(validated.ok, JSON.stringify(validated));
-  const selected = selectEntries(validated.entries, {
-    kind: "named-translationese",
-    action: "fix",
-    match: "regex",
-  });
-  const { compiled, notices } = compileEntries(selected);
-  return { entries: validated.entries, compiled, notices, parse: validated };
-}
-
-describe("translationese-words.json (old list)", () => {
-  const loaded = loadOldList(repoList);
-
-  it("is an array whose every entry satisfies the field rules", () => {
-    deepStrictEqual(loaded.parse.notices, []);
-    deepStrictEqual(loaded.notices, []);
-    ok(Array.isArray(repoList));
-    strictEqual(loaded.compiled.length, (repoList as unknown[]).length);
-    for (const raw of repoList as Record<string, unknown>[]) {
-      ok(typeof raw.pattern === "string" && raw.pattern.length <= 100);
-      for (const a of (raw.allow as string[] | undefined) ?? []) {
-        ok(a.length <= 100);
-      }
-    }
-  });
-
-  it("each example hits its own entry and nothing is allowed away", () => {
-    for (const [i, raw] of (
-      repoList as { word: string; examples: string[] }[]
-    ).entries()) {
-      const entry = loaded.compiled[i];
-      ok(entry);
-      for (const example of raw.examples) {
-        ok(
-          findHits(example, [entry]).total > 0,
-          `${raw.word}: ${example} should hit`,
-        );
-      }
-    }
-  });
-
-  it("no nonExample hits any entry", () => {
-    for (const raw of repoList as { word: string; nonExamples?: string[] }[]) {
-      for (const text of raw.nonExamples ?? []) {
-        strictEqual(
-          findHits(text, loaded.compiled).total,
-          0,
-          `${raw.word}: ${text} should not hit`,
-        );
-      }
-    }
-  });
-
-  it("every entry has at least one nonExample, including 肌で, 道具立て and 手触り", () => {
-    for (const raw of repoList as { word: string; nonExamples?: string[] }[]) {
-      ok(
-        Array.isArray(raw.nonExamples) && raw.nonExamples.length >= 1,
-        `${raw.word}: nonExamples is empty`,
-      );
-    }
-    const added: Record<string, string> = {
-      肌で: "肌の手入れをする",
-      道具立て: "道具をそろえる",
-      手触り: "手で触れて確かめる",
-    };
-    for (const [word, text] of Object.entries(added)) {
-      const raw = (repoList as { word: string; nonExamples?: string[] }[]).find(
-        (r) => r.word === word,
-      );
-      ok(raw?.nonExamples?.includes(text), `${word}: ${text} is missing`);
-      strictEqual(findHits(text, loaded.compiled).total, 0, text);
-    }
-  });
-
-  it("no example, nonExample or fix hits another entry", () => {
-    strictEqual(loaded.compiled.length, loaded.entries.length);
-    for (const [i, e] of loaded.entries.entries()) {
-      const fields = {
-        examples: e.examples,
-        nonExamples: e.nonExamples,
-        fix: [e.fix],
-      };
-      for (const [field, texts] of Object.entries(fields)) {
-        for (const text of texts) {
-          for (const [j, o] of loaded.compiled.entries()) {
-            if (j === i) continue;
-            strictEqual(
-              findHits(text, [o]).total,
-              0,
-              `${e.word}.${field}: 「${text}」 hits ${o.word}`,
-            );
-          }
-        }
-      }
-    }
-  });
-
-  it("rejects quantified groups at load time, naming the quantifier", () => {
-    const base = {
-      word: "w",
-      origin: "o",
-      english: "e",
-      fix: "f",
-      examples: ["あ"],
-      nonExamples: ["い"],
-    };
-    const result = loadOldList(
-      ["(a|aa)+", "(a+)+", "(?:x*)*", "(ab){2,}"].map((pattern) => ({
-        ...base,
-        pattern,
-      })),
-    );
-    strictEqual(result.compiled.length, 0);
-    strictEqual(result.notices.length, 4);
-    for (const notice of result.notices) ok(notice.includes("量指定"), notice);
-  });
-
-  it("matches the named entries of data/words.json field by field (add named words to both lists until the switch)", () => {
-    // Review entries live only in data/words.json; the old list has none.
-    const data = JSON.parse(readFileSync(DATA_LIST, "utf-8")) as {
-      entries: Record<string, unknown>[];
-    };
-    data.entries = data.entries.filter(
-      (e) => e.kind === "named-translationese",
-    );
-    const fields = [
-      "word",
-      "kind",
-      "action",
-      "match",
-      "origin",
-      "pattern",
-      "english",
-      "fix",
-      "allow",
-      "examples",
-      "nonExamples",
-    ];
-    const pick = (e: Record<string, unknown>) =>
-      JSON.parse(
-        JSON.stringify(Object.fromEntries(fields.map((f) => [f, e[f]]))),
-      );
-    const converted = (
-      toNewShape(repoList) as { entries: Record<string, unknown>[] }
-    ).entries;
-    strictEqual(
-      data.entries.length,
-      converted.length,
-      "旧の一覧と data/words.json の両方に足す",
-    );
-    for (const [i, e] of converted.entries()) {
-      deepStrictEqual(
-        pick(data.entries[i] ?? {}),
-        pick(e),
-        `項目 ${i + 1}: 旧の一覧と data/words.json の両方に足す`,
-      );
-    }
-  });
-});
-
-// The matcher before words.ts: allow matches are found without overlap.
-function oldExcerpts(pattern: string, allow: string[], text: string): string[] {
-  const ranges = (src: string) =>
-    [...text.matchAll(new RegExp(src, "g"))].map((m) => ({
-      start: m.index,
-      end: m.index + m[0].length,
-    }));
-  const allowed = allow.flatMap(ranges);
-  return ranges(pattern)
-    .filter((r) => !allowed.some((a) => a.start < r.end && r.start < a.end))
-    .map((r) => text.slice(Math.max(0, r.start - 15), r.end + 15));
-}
-
-function allStrings(alphabet: string[], maxLen: number): string[] {
-  let layer = [""];
-  const out: string[] = [];
-  for (let len = 1; len <= maxLen; len++) {
-    layer = layer.flatMap((s) => alphabet.map((c) => s + c));
-    out.push(...layer);
-  }
-  return out;
-}
-
-describe("old matcher vs words.ts findHits", () => {
-  const rawEntries = repoList as {
-    word: string;
-    pattern: string;
-    allow?: string[];
-    examples: string[];
-    nonExamples: string[];
-  }[];
-  const loaded = loadOldList(repoList);
-
-  it("核: the rewritten pattern + allow agrees with the old lookaround pattern on all strings up to length 6", () => {
-    const i = rawEntries.findIndex((e) => e.word === "核");
-    const entry = loaded.compiled[i];
-    ok(entry);
-    const oldPattern = "(?<![一-龠々])核(?![一-龠々])";
-    for (const text of allStrings(["核", "中", "々", "、", "a"], 6)) {
-      // a Japanese char is needed for the line to be scanned at all
-      const line = `あ${text}`;
-      deepStrictEqual(
-        findHits(line, [entry]).hits.map((h) => h.excerpt),
-        oldExcerpts(oldPattern, [], line),
-        text,
-      );
-    }
-  });
-
-  it("核 hits and misses on sentences", () => {
-    const entry = loaded.compiled[rawEntries.findIndex((e) => e.word === "核")];
-    ok(entry);
-    for (const t of [
-      "この節の核は型の絞り込み",
-      "核となる考え方",
-      "設計の核を決める",
-    ]) {
-      ok(findHits(t, [entry]).total > 0, t);
-    }
-    for (const t of ["核心に触れる", "中核の機能", "原子核", "核家族"]) {
-      strictEqual(findHits(t, [entry]).total, 0, t);
-    }
-  });
-
-  it("the four allow words agree with the old non-overlapping matcher", () => {
-    // exhaustive up to length 4, then a seeded sample of lengths 5-6
-    let seed = 12345;
-    const next = () => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      return seed;
-    };
-    for (const word of ["握る", "編む", "仕掛け", "届く"]) {
-      const i = rawEntries.findIndex((e) => e.word === word);
-      const raw = rawEntries[i];
-      const entry = loaded.compiled[i];
-      ok(raw && entry);
-      const alphabet = [
-        ...new Set(
-          [raw.pattern, ...(raw.allow ?? [])]
-            .join("")
-            .replace(/[()|[\]]/g, "")
-            .split(""),
-        ),
-      ];
-      // 届く's allow lists many nouns, so its alphabet is ~80 chars and length 4
-      // would be ~40M strings; the seeded sample below still covers lengths 5-6
-      const texts = [
-        ...raw.examples,
-        ...raw.nonExamples,
-        ...allStrings(alphabet, alphabet.length > 16 ? 2 : 4),
-      ];
-      for (let n = 0; n < 20000; n++) {
-        let t = "";
-        const len = 5 + (next() % 2);
-        for (let k = 0; k < len; k++) t += alphabet[next() % alphabet.length];
-        texts.push(t);
-      }
-      const diffs: string[] = [];
-      for (const text of texts) {
-        const line = `あ${text}`;
-        const a = findHits(line, [entry]).hits.map((h) => h.excerpt);
-        const b = oldExcerpts(raw.pattern, raw.allow ?? [], line);
-        if (JSON.stringify(a) !== JSON.stringify(b)) diffs.push(text);
-      }
-      deepStrictEqual(diffs.slice(0, 5), [], `${word}: new hits differ`);
-    }
-  });
-});
-
 describe("home/dot_claude/CLAUDE.md", () => {
-  it("names the list path the hook reads, and the list exists in the repo", () => {
+  it("names the list the hook reads, and that list is in the repo", () => {
     const claudeMd = readFileSync(
       join(REPO_ROOT, "home/dot_claude/CLAUDE.md"),
       "utf-8",
     );
-    ok(claudeMd.includes(`~/${WORD_LIST_RELATIVE_PATH}`));
-    ok(
-      claudeMd.includes(
-        "~/.claude/skills/ja-notation/references/translationese-words.json",
-      ),
-    );
-    readFileSync(REPO_LIST, "utf-8");
+    ok(claudeMd.includes("~/.local/share/japanese-check/data/words.json"));
+    ok(!claudeMd.includes("translationese-words.json"));
+    readFileSync(DATA_LIST, "utf-8");
   });
 });
 
 describe("Write / Edit", () => {
-  it("warns on a named word with its fix", async () => {
+  it("warns on a named word with its place, without a replacement or the English", async () => {
     const out = await write("/repo/README.md", "型を道具立てとして使う");
     ok(out);
-    ok(out.includes("道具立て"));
-    ok(out.includes("道具"));
     ok(out.includes("指示ではない"));
+    ok(out.includes("- 道具立て「型を道具立てとして使う」"), out);
+    ok(!out.includes("→"), out);
+    ok(!out.includes("元の英語"), out);
+    ok(
+      out.includes(
+        "直すかどうかは文脈で決める。直し方に迷うときは ja-notation を読む。",
+      ),
+      out,
+    );
   });
 
   it("warns on 当たる used for a detection", async () => {
@@ -478,11 +219,25 @@ describe("Write / Edit", () => {
     );
   });
 
-  it("reports at most 10 lines and counts the rest", async () => {
-    const out = await write("/repo/README.md", "道具立て、".repeat(12));
+  it("reports at most 10 word lines and counts the rest", async () => {
+    // One example of each of 12 warn entries: 12 different words.
+    const body = dataEntries
+      .filter((e) => e.tier === "warn")
+      .slice(0, 12)
+      .map((e) => (e.examples as string[])[0])
+      .join("。\n");
+    const out = await write("/repo/README.md", body);
     ok(out);
     strictEqual(out.split("\n").filter((l) => l.startsWith("- ")).length, 10);
-    ok(out.includes("ほか 2 件"));
+    ok(out.includes("ほか 2 件"), out);
+  });
+
+  it("merges the hits of one word into one line with the count of the rest", async () => {
+    const out = await write("/repo/README.md", "道具立て、".repeat(3));
+    ok(out);
+    const hitLines = out.split("\n").filter((l) => l.startsWith("- "));
+    strictEqual(hitLines.length, 1);
+    ok(hitLines[0]?.endsWith("（ほか 2 か所）"), hitLines[0]);
   });
 
   it("keeps each excerpt on one line inside 「」 and neutralises control characters", async () => {
@@ -494,17 +249,10 @@ describe("Write / Edit", () => {
     const hitLines = lines.filter((l) => l.startsWith("- 道具立て"));
     strictEqual(hitLines.length, 1);
     strictEqual(lines.length, 3);
-    const m = /^- 道具立て「(.*)」 → /.exec(hitLines[0] ?? "");
+    const m = /^- 道具立て「(.*)」$/.exec(hitLines[0] ?? "");
     ok(m);
     const inner = m[1] ?? "";
     ok(!/[「」\u2028\u200b]/.test(inner));
-  });
-
-  it("ends each hit line with the entry's english after the fix", async () => {
-    const out = await write("/repo/README.md", "道具立てをそろえる");
-    ok(out);
-    const hitLine = out.split("\n").find((l) => l.startsWith("- 道具立て"));
-    ok(hitLine?.endsWith("（元の英語: setup / toolkit）"), hitLine);
   });
 });
 
@@ -577,9 +325,15 @@ describe("apply_patch (Codex)", () => {
     [`*** Add File: ${path}`, ...lines.map((l) => `+${l}`)].join("\n");
 
   it("warns for an added .md line, with LF and CRLF", async () => {
-    const patch = patchOf(addMd("docs/a.md", "この節の核は型の絞り込み"));
-    ok((await apply(patch))?.includes("核"));
-    ok((await apply(patch.replaceAll("\n", "\r\n")))?.includes("核"));
+    // Two files: the same word in the same file is reported once.
+    const patch = (path: string) =>
+      patchOf(addMd(path, "この節の核は型の絞り込み"));
+    ok((await apply(patch("docs/a.md")))?.includes("核"));
+    ok(
+      (await apply(patch("docs/b.md").replaceAll("\n", "\r\n")))?.includes(
+        "核",
+      ),
+    );
   });
 
   it("skips .tmp paths at any depth and matches the extension case-insensitively", async () => {
@@ -650,11 +404,7 @@ describe("apply_patch (Codex)", () => {
     for (const c of ["\u001b", "\u202e", "\u2028"]) ok(!out.includes(c));
     const hitLine =
       out.split("\n").find((l) => l.startsWith("- 道具立て")) ?? "";
-    ok(
-      !/[「」]/.test(
-        hitLine.replace(/^- 道具立て「/, "").replace(/」 → .*$/, ""),
-      ),
-    );
+    ok(!/[「」]/.test(hitLine.replace(/^- 道具立て「/, "").replace(/」$/, "")));
   });
 
   it("does nothing when command is not a string", async () => {
@@ -663,16 +413,19 @@ describe("apply_patch (Codex)", () => {
   });
 
   it("collects hits of every section and caps the report at 10", async () => {
-    const hits = "道具立て、".repeat(5);
+    const examples = dataEntries
+      .filter((e) => e.tier === "warn")
+      .slice(0, 12)
+      .map((e) => (e.examples as string[])[0] ?? "");
     const patch = patchOf(
-      addMd("docs/a.md", hits),
-      addMd("docs/b.md", hits),
-      addMd("docs/c.md", hits),
+      addMd("docs/a.md", ...examples.slice(0, 4)),
+      addMd("docs/b.md", ...examples.slice(4, 8)),
+      addMd("docs/c.md", ...examples.slice(8, 12)),
     );
     const out = await apply(patch);
     ok(out);
     strictEqual(out.split("\n").filter((l) => l.startsWith("- ")).length, 10);
-    ok(out.includes("ほか 5 件"));
+    ok(out.includes("ほか 2 件"), out);
   });
 
   it("gives every section scan the same deadline", async () => {
@@ -736,7 +489,7 @@ describe("apply_patch (Codex)", () => {
 
 describe("word list problems", () => {
   it("says the list is missing, with the fix, only for in-scope tools", async () => {
-    rmSync(listFile(home));
+    useList(null);
     const out = await write("/repo/README.md", "本文");
     ok(out?.includes("一覧が無い"));
     ok(out?.includes("chezmoi apply"));
@@ -745,18 +498,15 @@ describe("word list problems", () => {
   });
 
   it("says the list is unreadable when the JSON is broken", async () => {
-    installList(home, "{ not json");
+    useList("{ not json");
     ok((await write("/repo/README.md", "本文"))?.includes("一覧を読めない"));
-    installList(home, '{"a":1}');
+    useList('{"a":1}');
     ok((await write("/repo/README.md", "本文"))?.includes("一覧を読めない"));
   });
 
   it("skips only the invalid entry and always says so", async () => {
-    const good = (repoList as Record<string, unknown>[])[4];
-    installList(
-      home,
-      JSON.stringify([{ ...good, word: "bad", pattern: "(" }, good]),
-    );
+    const good = warnEntry("道具立て");
+    useList(listOf([{ ...good, word: "bad", pattern: "(" }, good]));
     const hit = await write("/repo/README.md", "道具立てを使う");
     ok(hit?.includes("道具立て"));
     ok(hit?.includes("項目 1 を飛ばした"));
@@ -767,19 +517,17 @@ describe("word list problems", () => {
 });
 
 describe("hook selection and failure modes", () => {
-  const good = () =>
-    (repoList as Record<string, unknown>[])[4] as Record<string, unknown>;
-  const extra = (e: Record<string, unknown>) =>
-    JSON.stringify([...(repoList as unknown[]), e]);
+  const good = () => warnEntry("道具立て");
+  const extra = (e: Record<string, unknown>) => listOf([...dataEntries, e]);
 
   it("ignores a review entry (kind: slop) even when its word is in the text", async () => {
-    installList(
-      home,
+    useList(
       extra({
         ...good(),
         word: "ふわっと",
         kind: "slop",
         action: "review",
+        tier: "candidate",
         pattern: "ふわっと",
         english: undefined,
         examples: ["ふわっと"],
@@ -790,13 +538,13 @@ describe("hook selection and failure modes", () => {
   });
 
   it("does not compile review entries, so a broken review pattern gives no notice", async () => {
-    installList(
-      home,
+    useList(
       extra({
         ...good(),
         word: "壊れ",
         kind: "slop",
         action: "review",
+        tier: "candidate",
         pattern: "(",
       }),
     );
@@ -851,20 +599,16 @@ describe("hook selection and failure modes", () => {
   });
 
   it("neutralises a control or bidi char in word and skips that entry", async () => {
-    installList(
-      home,
-      extra({ ...good(), word: "bad\u202eword", pattern: "ばっど" }),
-    );
+    useList(extra({ ...good(), word: "bad\u202eword", pattern: "ばっど" }));
     const out = await write("/repo/README.md", "ばっどな文");
-    ok(out?.includes(`項目 ${(repoList as unknown[]).length + 1} を飛ばした`));
+    ok(out?.includes(`項目 ${dataEntries.length + 1} を飛ばした`));
     ok(!out?.includes("- ばっど"));
     ok(!out?.includes("\u202e"));
   });
 
   it("skips an entry whose english has a bidi char, so it never reaches the hit line", async () => {
     const rlo = String.fromCharCode(0x202e);
-    installList(
-      home,
+    useList(
       extra({
         ...good(),
         word: "ばっど",
@@ -873,21 +617,21 @@ describe("hook selection and failure modes", () => {
       }),
     );
     const out = await write("/repo/README.md", "ばっどな文");
-    ok(out?.includes(`項目 ${(repoList as unknown[]).length + 1} を飛ばした`));
+    ok(out?.includes(`項目 ${dataEntries.length + 1} を飛ばした`));
     ok(!out?.includes("- ばっど"));
     ok(!out?.includes(rlo));
   });
 
   it("uses the not-a-regular-file / oversized / symlink notices without throwing", async () => {
-    const target = listFile(home);
-    rmSync(target);
+    useList(null);
+    const target = listPath();
     mkdirSync(target);
     ok((await write("/repo/README.md", "本文"))?.includes("全体を使わない"));
     rmSync(target, { recursive: true });
     execFileSync("mkfifo", [target]);
     ok((await write("/repo/README.md", "本文"))?.includes("全体を使わない"));
     rmSync(target);
-    symlinkSync(REPO_LIST, target);
+    symlinkSync(DATA_LIST, target);
     ok((await write("/repo/README.md", "本文"))?.includes("全体を使わない"));
     rmSync(target);
     writeFileSync(target, `[${" ".repeat(300 * 1024)}]`);
@@ -895,7 +639,7 @@ describe("hook selection and failure modes", () => {
   });
 
   it("separates a missing list from an unreadable one", async () => {
-    rmSync(listFile(home));
+    useList(null);
     ok((await write("/repo/README.md", "本文"))?.includes("一覧が無い"));
   });
 });
@@ -905,14 +649,17 @@ describe("translationese-scan.ts as a process", () => {
     return spawnSync("bun", [HOOK_PATH], {
       input: stdin,
       encoding: "utf-8",
-      env: { PATH: process.env.PATH ?? "", HOME: homeDir },
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: homeDir,
+        XDG_STATE_HOME: join(homeDir, "state"),
+      },
     });
   }
 
   it("prints the warning for a Write containing a named word", () => {
     const procHome = realpathSync(mkdtempSync(join(tmpdir(), "tscan-proc-")));
     try {
-      installList(procHome, null);
       const input = {
         session_id: "proc1",
         transcript_path: join(procHome, "t.jsonl"),
@@ -937,14 +684,17 @@ describe("translationese-scan.ts as a process", () => {
   it("prints the warning for a Codex apply_patch, LF and CRLF", () => {
     const procHome = realpathSync(mkdtempSync(join(tmpdir(), "tscan-proc-")));
     try {
-      installList(procHome, null);
-      const patch = [
-        "*** Begin Patch",
-        "*** Add File: docs/a.md",
-        "+この節の核は型の絞り込み",
-        "*** End Patch",
-      ].join("\n");
-      for (const command of [patch, patch.replaceAll("\n", "\r\n")]) {
+      const patch = (path: string) =>
+        [
+          "*** Begin Patch",
+          `*** Add File: ${path}`,
+          "+この節の核は型の絞り込み",
+          "*** End Patch",
+        ].join("\n");
+      for (const command of [
+        patch("docs/a.md"),
+        patch("docs/b.md").replaceAll("\n", "\r\n"),
+      ]) {
         const input = {
           session_id: "proc2",
           transcript_path: join(procHome, "t.jsonl"),
@@ -977,6 +727,7 @@ describe("review entries in the new list", () => {
       kind: "named-translationese",
       action: "fix",
       match: "regex",
+      tier: "warn",
       origin: "o",
       english: "e",
       fix: "直す。",
@@ -984,16 +735,16 @@ describe("review entries in the new list", () => {
       nonExamples: ["い"],
       ...overrides,
     });
-    installList(
-      home,
+    useList(
       JSON.stringify({
-        schema: 2,
+        schema: 3,
         entries: [
           entry({ word: "道具立て", pattern: "道具立て" }),
           entry({
             word: "既定では",
             kind: "slop",
             action: "review",
+            tier: "candidate",
             pattern: "既定では",
             english: undefined,
           }),
@@ -1008,5 +759,72 @@ describe("review entries in the new list", () => {
     strictEqual(out.split("\n").filter((l) => l.startsWith("- ")).length, 1);
     ok(out.includes("道具立て"));
     ok(!out.includes("既定では"));
+  });
+});
+
+describe("the words the hook reads (tier: warn)", () => {
+  it("compiles the 35 warn entries and no candidate or off entry", async () => {
+    const loaded = await loadList(DATA_LIST);
+    ok(typeof loaded !== "string", String(loaded));
+    strictEqual(loaded.compiled.length, 35);
+    deepStrictEqual(loaded.notices, []);
+    const warn = new Set(
+      dataEntries.filter((e) => e.tier === "warn").map((e) => e.word),
+    );
+    for (const entry of loaded.compiled) ok(warn.has(entry.word), entry.word);
+    ok(loaded.compiled.some((entry) => entry.word === "握る"));
+  });
+
+  it("says nothing for a text of a candidate word and an off word only", async () => {
+    strictEqual(
+      await write("/repo/README.md", "入口を一つにする。処理が走る。"),
+      null,
+    );
+  });
+});
+
+describe("the list the hook reads (japanese-check data/words.json)", () => {
+  const OLD_PATH =
+    ".claude/skills/ja-notation/references/translationese-words.json";
+
+  it("warns from the list at the deps path, with nothing in HOME", async () => {
+    useList(readFileSync(DATA_LIST, "utf-8"));
+    ok(
+      (await write("/repo/README.md", "型を道具立てとして使う"))?.includes(
+        "道具立て",
+      ),
+    );
+  });
+
+  it("does not fall back to the old list in HOME when the list is missing", async () => {
+    const old = join(home, OLD_PATH);
+    mkdirSync(join(old, ".."), { recursive: true });
+    writeFileSync(
+      old,
+      JSON.stringify([{ ...warnEntry("道具立て"), tier: undefined }]),
+    );
+    useList(null);
+    const out = await write("/repo/README.md", "型を道具立てとして使う");
+    ok(out);
+    deepStrictEqual(out.split("\n").length, 1, out);
+    ok(out.includes("一覧が無い"), out);
+    ok(!out.includes("- 道具立て"), out);
+  });
+
+  it("warns about nothing when one entry has no tier", async () => {
+    const { tier: _, ...noTier } = warnEntry("握る");
+    useList(listOf(dataEntries.map((e) => (e.word === "握る" ? noTier : e))));
+    const out = await write("/repo/README.md", "型を道具立てとして使う");
+    ok(out);
+    strictEqual(out.split("\n").length, 1, out);
+    ok(out.includes("一覧を読めない"), out);
+  });
+
+  it("warns about nothing for a schema 2 list", async () => {
+    useList(JSON.stringify({ schema: 2, entries: dataEntries }));
+    const out = await write("/repo/README.md", "型を道具立てとして使う");
+    ok(out);
+    strictEqual(out.split("\n").length, 1, out);
+    ok(out.includes("一覧を読めない"), out);
   });
 });

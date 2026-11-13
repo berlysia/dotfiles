@@ -1,0 +1,12 @@
+{
+  "commit": "a2715efff20c3c2670368cd21e07d49c20717050",
+  "recordedOn": "2026-11-13",
+  "sampling": {
+    "method": "random per rule, up to 20 judgements per rule",
+    "seed": 20261113,
+    "stratifiedByWord": false
+  },
+  "judge": {
+    "count": 1
+  }
+}

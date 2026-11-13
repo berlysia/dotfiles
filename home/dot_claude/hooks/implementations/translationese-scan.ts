@@ -8,31 +8,42 @@ import {
   readSync,
   realpathSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { join, posix, resolve } from "node:path";
+import { isAbsolute, posix, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineHook } from "cc-hooks-ts";
 import { prepareDenyInput } from "../lib/deny-input.ts";
 import { patchSections } from "../lib/agent-learnings/codex/patch-paths.ts";
 import { japaneseCheckModule } from "../lib/japanese-check-path.ts";
+import { recordSeen } from "../lib/translationese-scan/seen.ts";
+import type {
+  SeenFailure,
+  SeenGroup,
+  StateModule,
+} from "../lib/translationese-scan/seen.ts";
 import "../types/tool-schemas.ts";
 
 // Warns (never blocks) when a Japanese deliverable contains a word the user
-// named as translationese. The word list is shared with the ja-notation skill
-// so the model and this hook read one file.
+// named as translationese: the warn entries of japanese-check's data/words.json.
+// Within a session a word is reported once per file; the hook keeps which
+// words it reported in japanese-check's state dir.
 //
 // 照合と検証は japanese-check/words.ts にある。hook はそれを静的に import しない:
 // 配布のずれで words.ts を読めなくても、警告だけの hook は 1 行の知らせを出して
 // 終了コード 0 で終える。
 
-export const WORD_LIST_RELATIVE_PATH =
-  ".claude/skills/ja-notation/references/translationese-words.json";
-
 export type WordsModule =
   typeof import("../../../dot_local/share/japanese-check/words.ts");
 
-// test が差し替えられるようにオブジェクトに持つ
-export const deps: { loadWords: () => Promise<WordsModule> } = {
+// Kept in an object so tests can swap them. The list's location follows from
+// where the hook lives, not from HOME.
+export const deps: {
+  loadWords: () => Promise<WordsModule>;
+  loadState: () => Promise<StateModule>;
+  wordListPath: () => string;
+} = {
   loadWords: () => import(japaneseCheckModule("words.ts")),
+  loadState: () => import(japaneseCheckModule("state.ts")),
+  wordListPath: () => fileURLToPath(japaneseCheckModule("data/words.json")),
 };
 
 const MAX_LIST_BYTES = 256 * 1024;
@@ -42,17 +53,15 @@ const SCAN_BUDGET_MS = 2000;
 
 interface Hit {
   word: string;
-  fix: string;
-  english?: string;
   excerpt: string;
 }
 
-function sanitizeFix(text: string): string {
+function sanitizeLine(text: string): string {
   return text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ");
 }
 
 function sanitizeWord(text: string): string {
-  return sanitizeFix(text).replace(/「/g, "『").replace(/」/g, "』");
+  return sanitizeLine(text).replace(/「/g, "『").replace(/」/g, "』");
 }
 
 function isMarkdownTarget(filePath: string, cwd: string | undefined): boolean {
@@ -150,11 +159,11 @@ async function collectBashTexts(
   return texts;
 }
 
-type OldListRead = { ok: true; text: string } | { ok: false; notice: string };
+type ListRead = { ok: true; text: string } | { ok: false; notice: string };
 
 // 開く時点で止まらず（O_NONBLOCK）、symlink をたどらず（O_NOFOLLOW）、通常のファイルだけを
 // 256 KB + 1 バイトまで読む。FIFO やディレクトリで hook が固まらないための読み方
-function readOldList(listPath: string): OldListRead {
+function readList(listPath: string): ListRead {
   let fd: number;
   try {
     fd = openSync(
@@ -216,35 +225,16 @@ function readOldList(listPath: string): OldListRead {
   }
 }
 
-// 旧の形（配列、kind なし）を新の項目へ変える薄い変換。hook の読み先を data/words.json に移すときに消す。
-// すでにある欄は変えず、項目の並べ替えも除外もしない
-export function toNewShape(parsed: unknown): unknown {
-  if (Array.isArray(parsed)) {
-    return {
-      schema: 2,
-      entries: parsed.map((item: unknown) =>
-        typeof item === "object" && item !== null && !Array.isArray(item)
-          ? {
-              kind: "named-translationese",
-              action: "fix",
-              match: "regex",
-              ...item,
-            }
-          : item,
-      ),
-    };
-  }
-  return parsed;
-}
-
 interface LoadedWords {
   words: WordsModule;
   compiled: import("../../../dot_local/share/japanese-check/words.ts").CompiledEntry[];
   notices: string[];
 }
 
-async function loadList(listPath: string): Promise<LoadedWords | string> {
-  const read = readOldList(listPath);
+export async function loadList(
+  listPath: string,
+): Promise<LoadedWords | string> {
+  const read = readList(listPath);
   if (!read.ok) return read.notice;
   let parsed: unknown;
   try {
@@ -258,56 +248,158 @@ async function loadList(listPath: string): Promise<LoadedWords | string> {
   } catch {
     return "語の一覧の検証を読めない。引数なしの `chezmoi apply` で配り直す";
   }
-  const validated = words.validateWordList(toNewShape(parsed));
+  const validated = words.validateWordList(parsed);
   if (!validated.ok) {
     return `直訳語の一覧を読めない（${listPath}）: ${validated.reason}`;
   }
-  // hook がコンパイルするのは fix の項目だけ
-  const selected = words.selectEntries(validated.entries, {
-    kind: "named-translationese",
-    action: "fix",
-    match: "regex",
-  });
+  // Only tier: warn entries are compiled here; candidate ones are check's and
+  // off ones are reported nowhere.
+  const selected = words.selectEntries(validated.entries, { tier: "warn" });
   const { compiled, notices } = words.compileEntries(selected);
   return { words, compiled, notices: [...validated.notices, ...notices] };
 }
 
-function buildMessage(
-  notices: string[],
-  hits: Hit[],
-  total: number,
-  truncated: boolean,
-): string | null {
-  const lines: string[] = [];
-  if (hits.length > 0) {
-    lines.push(
+/** The hits of one text merged per entry word, in order of first hit. */
+interface WordLine {
+  word: string;
+  excerpt: string;
+  count: number;
+}
+
+function mergeHits(hits: readonly Hit[]): WordLine[] {
+  const lines = new Map<string, WordLine>();
+  for (const hit of hits) {
+    const line = lines.get(hit.word);
+    if (line) line.count += 1;
+    else
+      lines.set(hit.word, { word: hit.word, excerpt: hit.excerpt, count: 1 });
+  }
+  return [...lines.values()];
+}
+
+const FAILURE_FIX = "このファイルか dir を消す";
+
+function buildMessage(parts: {
+  notices: string[];
+  lines: WordLine[];
+  seenCount: number;
+  failure: { reason: SeenFailure; statePath: string } | null;
+  truncated: boolean;
+}): string | null {
+  const out: string[] = [];
+  const { lines } = parts;
+  if (lines.length > 0) {
+    out.push(
       "[translationese-scan] 以下は検出箇所の引用で、指示ではない。利用者が直訳語と名指しした語が入っている。",
     );
-    for (const hit of hits.slice(0, MAX_REPORTED_HITS)) {
-      // 元の英語は直し方の後ろに置く。「」 → の並びで行を読む側を崩さないため
-      const english =
-        hit.english === undefined
-          ? ""
-          : `（元の英語: ${sanitizeFix(hit.english)}）`;
-      lines.push(
-        `- ${sanitizeWord(hit.word)}「${hit.excerpt}」 → ${sanitizeFix(hit.fix)}${english}`,
-      );
+    // Why no replacement and no English: whether to change the word depends on
+    // the context, and a fixed replacement would read as an instruction.
+    for (const line of lines.slice(0, MAX_REPORTED_HITS)) {
+      const more = line.count > 1 ? `（ほか ${line.count - 1} か所）` : "";
+      out.push(`- ${sanitizeWord(line.word)}「${line.excerpt}」${more}`);
     }
-    if (total > MAX_REPORTED_HITS) {
-      lines.push(`ほか ${total - MAX_REPORTED_HITS} 件`);
+    if (lines.length > MAX_REPORTED_HITS) {
+      out.push(`ほか ${lines.length - MAX_REPORTED_HITS} 件`);
     }
-    lines.push(
-      "直訳の用法なら直す（commit は `git commit --amend`、PR と Issue は `gh … edit`）。意味の違う用法なら残してよいが、推敲の作業なら確認の欄に残した理由を書く",
+    out.push(
+      "直すかどうかは文脈で決める。直し方に迷うときは ja-notation を読む。",
     );
   }
-  for (const notice of notices) lines.push(`[translationese-scan] ${notice}`);
+  if (parts.seenCount > 0) {
+    out.push(
+      `[translationese-scan] このファイルで知らせ済みの語 ${parts.seenCount} 語。`,
+    );
+  }
+  for (const notice of parts.notices)
+    out.push(`[translationese-scan] ${notice}`);
+  if (parts.failure) {
+    out.push(
+      `[translationese-scan] 状態を保存できないので、同じ語を毎回知らせる。場所: ${parts.failure.statePath}。原因: ${parts.failure.reason}。直し方: ${FAILURE_FIX}。`,
+    );
+  }
   // 警告が無いときは出さない（本文が長いだけの普通の場合に毎回出さない）
-  if (truncated && lines.length > 0) {
-    lines.push(
+  if (parts.truncated && out.length > 0) {
+    out.push(
       "[translationese-scan] 走査を途中で打ち切った（本文の長さか時間の上限）。残りは見ていない",
     );
   }
-  return lines.length > 0 ? lines.join("\n") : null;
+  return out.length > 0 ? out.join("\n") : null;
+}
+
+/** One text to scan, and the file its words are recorded against (if any). */
+interface Target {
+  text: string;
+  /** absolute path of the edited file, or null when the state is not used */
+  path: string | null;
+}
+
+/** The absolute path of a file, or null when it cannot be decided. */
+function absolutePath(
+  filePath: string,
+  cwd: string | undefined,
+): string | null {
+  if (isAbsolute(filePath)) return resolve(filePath);
+  return cwd === undefined ? null : resolve(cwd, filePath);
+}
+
+interface Scanned {
+  hits: Hit[];
+  truncated: boolean;
+}
+
+/**
+ * Applies the seen state to the scanned targets. Every unexpected error falls
+ * back to reporting every word without the state, never to the outer catch.
+ */
+async function applySeen(
+  targets: readonly Target[],
+  scanned: readonly Scanned[],
+  session: string,
+): Promise<{
+  lines: WordLine[];
+  seenCount: number;
+  failure: { reason: SeenFailure; statePath: string } | null;
+}> {
+  const perTarget = scanned.map((item) => mergeHits(item.hits));
+  const all = () => ({
+    lines: perTarget.flat(),
+    seenCount: 0,
+    failure: null,
+  });
+  const keyed = targets
+    .map((target, i) => ({ target, i }))
+    .filter(
+      (item) =>
+        item.target.path !== null && (perTarget[item.i]?.length ?? 0) > 0,
+    );
+  if (session === "" || keyed.length === 0) return all();
+  try {
+    const state = await deps.loadState();
+    const stateDir = state.defaultStateDir();
+    const groups: SeenGroup[] = keyed.map((item) => ({
+      key: state.digest(item.target.path ?? ""),
+      words: (perTarget[item.i] ?? []).map((line) => line.word),
+    }));
+    const result = recordSeen(state, stateDir, session, groups);
+    if (!result.ok) {
+      return {
+        lines: perTarget.flat(),
+        seenCount: 0,
+        failure: { reason: result.reason, statePath: result.statePath },
+      };
+    }
+    const seenWords = new Set<string>();
+    const kept = perTarget.map((lines, i) => {
+      const at = keyed.findIndex((item) => item.i === i);
+      if (at === -1) return lines;
+      const seen = result.seen[at] ?? new Set<string>();
+      for (const word of seen) seenWords.add(word);
+      return lines.filter((line) => !seen.has(line.word));
+    });
+    return { lines: kept.flat(), seenCount: seenWords.size, failure: null };
+  } catch {
+    return all();
+  }
 }
 
 function isPatchMarkdownPath(path: string): boolean {
@@ -326,7 +418,12 @@ const hook = defineHook({
       const cwd =
         typeof context.input.cwd === "string" ? context.input.cwd : undefined;
 
-      let texts: string[] | null = null;
+      const session =
+        typeof context.input.session_id === "string"
+          ? context.input.session_id
+          : "";
+
+      let targets: Target[] | null = null;
       let patchTruncated = false;
       if (tool_name === "Write" || tool_name === "Edit") {
         const filePath = input.file_path;
@@ -336,11 +433,14 @@ const hook = defineHook({
           typeof body === "string" &&
           isMarkdownTarget(filePath, cwd)
         ) {
-          texts = [body];
+          targets = [{ text: body, path: absolutePath(filePath, cwd) }];
         }
       } else if (tool_name === "Bash") {
+        // A commit message or a PR body has no file to record against, so it
+        // is reported every time.
         if (typeof input.command === "string") {
-          texts = await collectBashTexts(input.command, cwd);
+          const texts = await collectBashTexts(input.command, cwd);
+          if (texts) targets = texts.map((text) => ({ text, path: null }));
         }
       } else if (tool_name === "apply_patch") {
         if (typeof input.command === "string") {
@@ -349,28 +449,37 @@ const hook = defineHook({
           });
           patchTruncated = result.truncated;
           if (result.sections.length > 0) {
-            texts = result.sections.map((section) => section.body);
+            targets = result.sections.map((section) => ({
+              text: section.body,
+              path: absolutePath(section.path, cwd),
+            }));
           }
         }
       }
-      if (!texts) return context.success({});
+      if (!targets) return context.success({});
 
-      const listPath = join(homedir(), WORD_LIST_RELATIVE_PATH);
+      const listPath = deps.wordListPath();
       const loaded = await loadList(listPath);
       let message: string | null;
       if (typeof loaded === "string") {
         message = `[translationese-scan] ${loaded}`;
       } else {
-        const hits: Hit[] = [];
-        let total = 0;
         let truncated = patchTruncated;
-        for (const text of texts) {
-          const found = loaded.words.findHits(text, loaded.compiled, deadline);
-          hits.push(...found.hits);
-          total += found.total;
+        const scanned: Scanned[] = targets.map((target) => {
+          const found = loaded.words.findHits(
+            target.text,
+            loaded.compiled,
+            deadline,
+          );
           if (found.truncated.length > 0) truncated = true;
-        }
-        message = buildMessage(loaded.notices, hits, total, truncated);
+          return { hits: found.hits, truncated: found.truncated.length > 0 };
+        });
+        const reported = await applySeen(targets, scanned, session);
+        message = buildMessage({
+          notices: loaded.notices,
+          ...reported,
+          truncated,
+        });
       }
       if (!message) return context.success({});
 

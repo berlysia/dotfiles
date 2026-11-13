@@ -49,6 +49,7 @@ export function rawEntry(overrides: Record<string, unknown>) {
   return {
     word: "w",
     action: "review",
+    tier: "candidate",
     origin: "test",
     fix: "確かめる。",
     examples: ["あ"],

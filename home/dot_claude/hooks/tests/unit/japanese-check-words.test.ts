@@ -11,6 +11,7 @@ import {
   parseWordList,
   selectEntries,
   validateWordList,
+  WORD_LIST_SCHEMA,
   type WordEntry,
 } from "../../../../dot_local/share/japanese-check/words.ts";
 
@@ -24,8 +25,12 @@ interface Raw {
   [key: string]: unknown;
 }
 
+// The tier follows the action unless an override names it, so an entry made
+// for another field's test stays a valid (action, tier) pair.
 function base(overrides: Raw = {}): Raw {
+  const action = overrides.action ?? "fix";
   return {
+    tier: action === "review" ? "candidate" : "warn",
     word: "w",
     kind: "named-translationese",
     action: "fix",
@@ -41,7 +46,7 @@ function base(overrides: Raw = {}): Raw {
 }
 
 function list(entries: unknown[]): string {
-  return JSON.stringify({ schema: 2, entries });
+  return JSON.stringify({ schema: WORD_LIST_SCHEMA, entries });
 }
 
 function loadAll(entries: unknown[]) {
@@ -138,6 +143,151 @@ describe("data/words.json", () => {
   });
 });
 
+const OFF_WORDS = [
+  "動作の動詞（拾う・通る・足す）",
+  "走る",
+  "経路",
+  "検査",
+  "照合",
+];
+
+describe("data/words.json tiers", () => {
+  const parsed = parseWordList(WORDS_JSON);
+
+  it("is schema 3 and reads 161 entries without notices: warn 35, candidate 121, off 5", () => {
+    strictEqual(JSON.parse(WORDS_JSON).schema, 3);
+    strictEqual(WORD_LIST_SCHEMA, 3);
+    ok(parsed.ok, JSON.stringify(parsed));
+    deepStrictEqual(parsed.notices, []);
+    strictEqual(parsed.entries.length, 161);
+    const count = (tier: "warn" | "candidate" | "off") =>
+      selectEntries(parsed.entries, { tier }).length;
+    strictEqual(count("warn"), 35);
+    strictEqual(count("candidate"), 121);
+    strictEqual(count("off"), 5);
+  });
+
+  it("selects exactly the five off entries by tier", () => {
+    ok(parsed.ok);
+    deepStrictEqual(
+      selectEntries(parsed.entries, { tier: "off" })
+        .map((e) => e.word)
+        .sort(),
+      [...OFF_WORDS].sort(),
+    );
+  });
+
+  it("splits the action verbs into an off half and a candidate half", () => {
+    ok(parsed.ok);
+    const byWord = new Map(parsed.entries.map((e) => [e.word, e]));
+    const off = byWord.get("動作の動詞（拾う・通る・足す）");
+    const kept = byWord.get("動作の動詞（引く・効く・響く）");
+    strictEqual(off?.tier, "off");
+    deepStrictEqual(off?.lemmas, ["拾う", "通る", "足す"]);
+    strictEqual(kept?.tier, "candidate");
+    deepStrictEqual(kept?.lemmas, ["引く", "効く", "響く"]);
+    strictEqual(
+      byWord.get("場所の名詞（入口・入り口・受け口・口）")?.tier,
+      "candidate",
+    );
+  });
+
+  const named = () => {
+    ok(parsed.ok);
+    return compileEntries(selectEntries(parsed.entries, { action: "fix" }))
+      .compiled;
+  };
+  const fixWords = (text: string) =>
+    findHits(text, named()).hits.map((hit) => hit.word);
+
+  it("does not read 検査を失敗させる as losing the check", () => {
+    deepStrictEqual(fixWords("master の検査を失敗させる可能性がある"), []);
+    deepStrictEqual(fixWords("検査を失った"), ["失う（固定・照合を）"]);
+  });
+
+  it("does not read 組ごとに数える as counting as", () => {
+    deepStrictEqual(fixWords("subagent の組ごとに数える"), []);
+    deepStrictEqual(fixWords("障害として数える"), ["数える（として扱う）"]);
+  });
+});
+
+describe("tier validation", () => {
+  const review = (overrides: Raw = {}) =>
+    base({ kind: "slop", action: "review", word: "r", ...overrides });
+
+  it("rejects the whole list when one entry has no tier, naming its position", () => {
+    const { tier: _, ...noTier } = base({ word: "b" });
+    const result = validateWordList({
+      schema: WORD_LIST_SCHEMA,
+      entries: [base({ word: "a" }), noTier, base({ word: "c" })],
+    });
+    strictEqual(result.ok, false);
+    ok(!result.ok && result.reason.includes("項目 2"), JSON.stringify(result));
+    ok(!result.ok && result.reason.includes("tier"), JSON.stringify(result));
+    ok(!("entries" in result));
+  });
+
+  it("still only skips an entry with a broken pattern when every tier is valid", () => {
+    const result = parseWordList(
+      list([base({ word: "a" }), base({ word: "b", pattern: "(" })]),
+    );
+    ok(result.ok);
+    const compiled = compileEntries(result.entries);
+    strictEqual(compiled.compiled.length, 1);
+    strictEqual(compiled.notices.length, 1);
+    ok(compiled.notices[0]?.includes("項目 2"));
+  });
+
+  it("rejects a schema 2 list for its schema", () => {
+    const result = validateWordList({ schema: 2, entries: [base()] });
+    strictEqual(result.ok, false);
+    ok(!result.ok && result.reason.includes("schema"));
+  });
+
+  it("rejects a tier that is not one of the three", () => {
+    for (const tier of [42, "warning"]) {
+      const result = validateWordList({
+        schema: WORD_LIST_SCHEMA,
+        entries: [base({ tier })],
+      });
+      strictEqual(result.ok, false, String(tier));
+      ok(!result.ok && result.reason.includes("tier"));
+    }
+  });
+
+  it("rejects fix with candidate and review with warn", () => {
+    for (const entry of [
+      base({ tier: "candidate" }),
+      review({ tier: "warn" }),
+    ]) {
+      const result = validateWordList({
+        schema: WORD_LIST_SCHEMA,
+        entries: [entry],
+      });
+      strictEqual(result.ok, false, JSON.stringify(entry));
+      ok(!result.ok && result.reason.includes("項目 1"));
+    }
+  });
+
+  it("accepts the four allowed (action, tier) pairs", () => {
+    const result = validateWordList({
+      schema: WORD_LIST_SCHEMA,
+      entries: [
+        base({ word: "a", tier: "warn" }),
+        base({ word: "b", tier: "off" }),
+        review({ word: "c", tier: "candidate" }),
+        review({ word: "d", tier: "off" }),
+      ],
+    });
+    ok(result.ok, JSON.stringify(result));
+    deepStrictEqual(result.notices, []);
+    deepStrictEqual(
+      result.entries.map((e) => e.tier),
+      ["warn", "off", "candidate", "off"],
+    );
+  });
+});
+
 describe("boundaries", () => {
   it("pattern and allow: 100 chars pass, 101 are skipped", () => {
     const p100 = "あ".repeat(100);
@@ -219,10 +369,13 @@ describe("boundaries", () => {
 
   it("256 KB: exactly passes, one byte more is unusable", () => {
     const shell = list([base({ fix: "" })]);
-    const empty = Buffer.byteLength(JSON.stringify({ schema: 2, entries: [] }));
+    const empty = Buffer.byteLength(
+      JSON.stringify({ schema: WORD_LIST_SCHEMA, entries: [] }),
+    );
     // pad with whitespace inside the JSON to hit the byte count exactly
     const pad = (bytes: number) =>
-      JSON.stringify({ schema: 2, entries: [] }) + " ".repeat(bytes - empty);
+      JSON.stringify({ schema: WORD_LIST_SCHEMA, entries: [] }) +
+      " ".repeat(bytes - empty);
     strictEqual(Buffer.byteLength(pad(256 * 1024)), 256 * 1024);
     ok(parseWordList(pad(256 * 1024)).ok);
     strictEqual(parseWordList(pad(256 * 1024 + 1)).ok, false);
@@ -376,7 +529,7 @@ describe("nominal and reason fields", () => {
       Array.from({ length: count }, (_, i) => `語${from + i}`);
     const make = (total: number) =>
       validateWordList({
-        schema: 2,
+        schema: WORD_LIST_SCHEMA,
         entries: [
           verb({ nominal: true, lemmas: lemmas(0, 10) }),
           verb({ nominal: true, lemmas: lemmas(10, total - 10) }),
@@ -391,7 +544,7 @@ describe("nominal and reason fields", () => {
   it("does not count the lemmas of entries without nominal", () => {
     ok(
       validateWordList({
-        schema: 2,
+        schema: WORD_LIST_SCHEMA,
         entries: [
           verb({
             nominal: true,
@@ -492,7 +645,7 @@ describe("unusable lists", () => {
     const deep = `${"[".repeat(10_000)}${"]".repeat(10_000)}`;
     strictEqual(parseWordList(deep).ok, false);
     strictEqual(
-      validateWordList(JSON.parse('{"schema":2,"entries":[]}')).ok,
+      validateWordList({ schema: WORD_LIST_SCHEMA, entries: [] }).ok,
       true,
     );
   });
@@ -627,12 +780,15 @@ describe("sentence conditions", () => {
     const entries = Array.from({ length: 500 }, () =>
       base({ sentenceRequires: ["検査", "確認", "参照"] }),
     );
-    ok(validateWordList({ schema: 2, entries }).ok);
+    ok(validateWordList({ schema: WORD_LIST_SCHEMA, entries }).ok);
     entries[0] = base({
       sentenceRequires: ["検査", "確認", "参照"],
       sentenceExcludes: ["出版"],
     });
-    strictEqual(validateWordList({ schema: 2, entries }).ok, false);
+    strictEqual(
+      validateWordList({ schema: WORD_LIST_SCHEMA, entries }).ok,
+      false,
+    );
   });
 
   it("preserves old checker hashes and hashes sentence fields", () => {
@@ -650,12 +806,14 @@ describe("sentence conditions", () => {
       }).hash;
     strictEqual(
       hash(base()),
-      "e6a4413dc3d617e1f29f8ae5fd08994399d86937ce5d9dec365bd71612308cf4",
+      "3945e770ec992099b6c5de64a84af9e37f91f9a0bf9a58fb19e9dfbba92f62b1",
     );
     ok(
       hash(base({ sentenceRequires: ["検査"] })) !==
         hash(base({ sentenceRequires: ["確認"] })),
     );
+    // The tier decides where a hit is reported, so it is part of the hash.
+    ok(hash(base({ tier: "warn" })) !== hash(base({ tier: "off" })));
   });
 
   it("matches each hit within its own line and sentence", () => {

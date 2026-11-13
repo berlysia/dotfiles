@@ -39,6 +39,7 @@ import {
 } from "../../../../dot_local/share/japanese-check/cli.ts";
 import {
   CANDIDATE_QUESTIONS,
+  RULE_TIERS,
   UNTRUSTED_NOTE,
 } from "../../../../dot_local/share/japanese-check/analyze.ts";
 import type { Verification } from "../../../../dot_local/share/japanese-check/receipts.ts";
@@ -63,6 +64,7 @@ import {
 } from "../../../../dot_local/share/japanese-check/profiles.ts";
 import {
   HASHED_WORD_FIELDS,
+  parseWordList,
   UNHASHED_WORD_FIELDS,
   WORD_FIELDS,
   WORD_LIST_SCHEMA,
@@ -93,7 +95,11 @@ import {
   needsRuntime,
   runtimeEnv,
 } from "../support/japanese-check-runtime.ts";
-import { rawEntry, shippedReview } from "../support/japanese-check-words.ts";
+import {
+  rawEntry,
+  SHIPPED_WORD_LIST,
+  shippedReview,
+} from "../support/japanese-check-words.ts";
 
 describe("Japanese prose extraction", () => {
   it("excludes frontmatter, fenced/indented code, comments, inline code and link destinations", () => {
@@ -603,7 +609,7 @@ describe("lindera-backed Japanese review", () => {
         ),
       );
       const findings = calques(
-        proseLines("# API の入口\nデータを拾った。\n`拾った`"),
+        proseLines("# API の入口\n線を引いた。\n`引いた`"),
         tokenize,
         shippedReview(["calque"]),
       );
@@ -611,7 +617,7 @@ describe("lindera-backed Japanese review", () => {
         findings.some((item) => item.text === "入口" && item.line === 1),
       );
       assert.ok(
-        findings.some((item) => item.text === "拾っ" && item.line === 2),
+        findings.some((item) => item.text === "引い" && item.line === 2),
       );
       assert.ok(findings.every((item) => item.line !== 3));
     },
@@ -791,7 +797,7 @@ describe("Japanese checker CLI", () => {
     needsRuntime,
     async () => {
       const file = join(dir, "candidate.md");
-      const content = "データを拾った。\n";
+      const content = "線を引いた。\n";
       const stateDir = join(dir, "candidate-state");
       writeFileSync(file, content);
       const output = mock.method(console, "log", () => {});
@@ -1462,6 +1468,7 @@ describe("checker version", () => {
       "kind",
       "action",
       "match",
+      "tier",
       "pattern",
       "lemmas",
       "pos",
@@ -1761,9 +1768,14 @@ describe("the calque entries of the shipped list", needsRuntime, () => {
   const tokenizer = createTestTokenizer();
 
   it("hold the verbs and nouns calques() used to hard-code", () => {
+    // Whatever their tier: an off entry still holds its lemmas.
+    const parsed = parseWordList(readFileSync(SHIPPED_WORD_LIST, "utf8"));
+    assert.ok(parsed.ok);
     const lemmas = new Set(
-      shippedReview(["calque"]).flatMap((entry) =>
-        entry.match === "lemma" ? entry.lemmas : [],
+      parsed.entries.flatMap((entry) =>
+        entry.kind === "calque" && entry.match === "lemma"
+          ? (entry.lemmas ?? [])
+          : [],
       ),
     );
     assert.deepEqual(
@@ -1855,6 +1867,7 @@ describe("check output: candidates, next and notices", () => {
       entries: WORDS.map((word) =>
         rawEntry({
           word,
+          tier: "candidate",
           kind: "jargon",
           match: "regex",
           pattern: word,
@@ -1917,6 +1930,90 @@ describe("check output: candidates, next and notices", () => {
     (report.verification as Verification | null)?.status;
   const noSessions = (stateDir: string) =>
     assert.throws(() => readdirSync(join(stateDir, "sessions")));
+
+  describe("rule tiers", () => {
+    const offTiers = {
+      ...RULE_TIERS,
+      "nominalized-action": "off" as const,
+    };
+    async function runWith(
+      args: string[],
+      stateDir: string,
+      ruleTiers?: typeof RULE_TIERS,
+    ): Promise<unknown> {
+      const output = mock.method(console, "log", () => {});
+      try {
+        await main(args, {
+          stateDir,
+          analyzer: fake,
+          wordListPath: wordList,
+          receipts: complete,
+          ...(ruleTiers ? { ruleTiers } : {}),
+        });
+        return JSON.parse(String(output.mock.calls[0]?.arguments[0]));
+      } finally {
+        output.mock.restore();
+      }
+    }
+    const rulesOf = (items: Array<{ ruleId?: string; rule?: string }>) =>
+      items.map((item) => item.ruleId ?? item.rule);
+
+    it("leaves an off rule out of check's candidates, and keeps it in when the tier is back", async () => {
+      const off = fresh(HIT);
+      const offReport = (await runWith(
+        ["check", off.file],
+        off.stateDir,
+        offTiers,
+      )) as { candidates: Array<{ ruleId: string }>; kept: unknown[] };
+      assert.ok(!rulesOf(offReport.candidates).includes("nominalized-action"));
+      assert.deepEqual(offReport.kept, []);
+      const back = fresh(HIT);
+      const backReport = (await runWith(
+        ["check", back.file],
+        back.stateDir,
+      )) as {
+        candidates: Array<{ ruleId: string }>;
+      };
+      assert.ok(rulesOf(backReport.candidates).includes("nominalized-action"));
+    });
+
+    it("leaves an off rule out of the lint command too", async () => {
+      const d = fresh(HIT);
+      const offFindings = (await runWith(
+        ["lint", d.file],
+        d.stateDir,
+        offTiers,
+      )) as Array<{ rule: string }>;
+      assert.deepEqual(rulesOf(offFindings), []);
+      const onFindings = (await runWith(
+        ["lint", d.file],
+        d.stateDir,
+      )) as Array<{
+        rule: string;
+      }>;
+      assert.deepEqual(rulesOf(onFindings), ["nominalized-action"]);
+    });
+
+    it("names every rule but the four word-list rules, all candidate for now", () => {
+      assert.deepEqual(
+        Object.keys(RULE_TIERS).sort(),
+        Object.keys(CANDIDATE_QUESTIONS)
+          .filter(
+            (rule) =>
+              ![
+                "translation-candidate",
+                "word-jargon",
+                "word-metaphor-verb",
+                "word-slop",
+              ].includes(rule),
+          )
+          .sort(),
+      );
+      assert.ok(
+        Object.values(RULE_TIERS).every((tier) => tier === "candidate"),
+      );
+    });
+  });
 
   describe("the shape (T1)", () => {
     it("prints exactly the twelve fields without --profile and --with", async () => {

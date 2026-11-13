@@ -190,6 +190,57 @@ export function lint(
 
 export type ReviewKind = Exclude<WordKind, "named-translationese">;
 
+/** The lint rules other than the four word-list rules, whose entries carry their own tier. */
+export type LintRuleName =
+  | "nominalized-action"
+  | "indirect-assertion"
+  | "staged-negation"
+  | "redundant-capability"
+  | "noun-chain"
+  | "kanji-chain"
+  | "long-sentence"
+  | "repeated-ending"
+  | "opaque-compound"
+  | "vague-action"
+  | "stock-boundary"
+  | "table-cell-length";
+export type RuleTier = "candidate" | "off";
+export type RuleTiers = Readonly<Record<LintRuleName, RuleTier>>;
+
+/**
+ * Whether check and lint report a rule at all. off drops the rule's hits
+ * before anything counts them; a profile flag cannot bring an off rule back.
+ * Why a constant and not a data file: no rule has a sample of 10 judgements
+ * yet (tests/ja-corpus), so every value is candidate and a change is a code
+ * review either way.
+ */
+export const RULE_TIERS: RuleTiers = {
+  "nominalized-action": "candidate",
+  "indirect-assertion": "candidate",
+  "staged-negation": "candidate",
+  "redundant-capability": "candidate",
+  "noun-chain": "candidate",
+  "kanji-chain": "candidate",
+  "long-sentence": "candidate",
+  "repeated-ending": "candidate",
+  "opaque-compound": "candidate",
+  "vague-action": "candidate",
+  "stock-boundary": "candidate",
+  "table-cell-length": "candidate",
+};
+
+function isOffRule(rule: string, tiers: RuleTiers): boolean {
+  return Object.hasOwn(tiers, rule) && tiers[rule as LintRuleName] === "off";
+}
+
+/** Drops the findings of the rules whose tier is off. */
+export function dropOffRules<T extends { rule: string }>(
+  findings: readonly T[],
+  tiers: RuleTiers = RULE_TIERS,
+): T[] {
+  return findings.filter((finding) => !isOffRule(finding.rule, tiers));
+}
+
 /**
  * One `action: review` entry of the word list, in list order. A lemma entry is
  * matched against the analyzer's tokens, a regex entry against the prose line.
@@ -242,10 +293,13 @@ export function buildReviewEntries(entries: WordEntry[]): {
   const notices: string[] = [];
   for (const kind of REVIEW_KINDS) {
     for (const match of REVIEW_MATCHES) {
+      // Only candidate entries reach check; off and warn ones are never
+      // reported here (a warn entry is the hook's).
       const selected = selectEntries(entries, {
         kind,
         action: "review",
         match,
+        tier: "candidate",
       });
       if (match === "lemma") {
         for (const item of selected) {
@@ -782,20 +836,29 @@ export function check(
   // Which structure checks run. cli.ts builds it from a profile row; without
   // it the two checks do not run, so the gate's plain check is unchanged.
   blocks?: BlockFlags,
+  // Test seam: the rule tiers in place of RULE_TIERS.
+  ruleTiers: RuleTiers = RULE_TIERS,
 ): CheckReport {
   const lines = proseLines(markdown);
   const masks = proseMasks(markdown);
   const matched = reviewCandidates(lines, tokenize, review);
-  const hits: Hit[] = [
-    ...lint(lines, genre, masks),
-    ...phraseFindings(lines, masks, tokenize),
-    ...(blocks ? blockFindings(blockLines(markdown), blocks) : []),
-    ...matched.findings,
+  const hits: Hit[] = dropOffRules(
+    [
+      ...lint(lines, genre, masks),
+      ...phraseFindings(lines, masks, tokenize),
+      ...(blocks ? blockFindings(blockLines(markdown), blocks) : []),
+      ...matched.findings,
+    ],
+    ruleTiers,
+  );
+  // A marker for a rule that did not run in this check (a block rule left out
+  // by the profile, or an off rule) has nothing to match; it must not become a
+  // "no candidate" problem, or a document checked without --profile would
+  // count it as a candidate.
+  const inactive = [
+    ...inactiveBlockRules(blocks),
+    ...Object.keys(ruleTiers).filter((rule) => isOffRule(rule, ruleTiers)),
   ];
-  // A marker for a rule that did not run in this check has nothing to
-  // match; it must not become a "no candidate" problem, or a document
-  // checked without --profile would count it as a candidate.
-  const inactive = inactiveBlockRules(blocks);
   const comments = keepComments(markdown).filter((comment) => {
     const marker = parseMarker(comment.body);
     return !(marker?.ok && inactive.includes(marker.rule));

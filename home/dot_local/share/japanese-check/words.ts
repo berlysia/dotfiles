@@ -11,7 +11,7 @@
 // analyze.ts が `LemmaClass` の欄へ代入するので、並びがずれれば型検査で落ちる。
 type LemmaClass = "noun" | "verb" | "adjective" | "adjectivalNoun";
 
-export const WORD_LIST_SCHEMA = 2;
+export const WORD_LIST_SCHEMA = 3;
 export const MAX_LIST_BYTES = 256 * 1024;
 export const MAX_ENTRIES = 500;
 export const MAX_REGEXES = 2000;
@@ -50,6 +50,16 @@ export const WORD_KINDS = [
 ] as const;
 export const WORD_ACTIONS = ["fix", "review"] as const;
 export const WORD_MATCHES = ["regex", "lemma"] as const;
+export const WORD_TIERS = ["warn", "candidate", "off"] as const;
+
+// The only (action, tier) pairs a list may hold. warn: the hook reports it;
+// candidate: check reports it; off: nothing reports it.
+const TIERS_BY_ACTION: Readonly<
+  Record<(typeof WORD_ACTIONS)[number], readonly (typeof WORD_TIERS)[number][]>
+> = {
+  fix: ["warn", "off"],
+  review: ["candidate", "off"],
+};
 
 // 検証が読む欄。照合の結果に使う欄は検査器のハッシュに入れ、使わない欄は入れない
 // （入れないものは、壊して検証が項目を飛ばすようになってもハッシュが動かない）。
@@ -58,6 +68,7 @@ export const WORD_FIELDS = [
   "kind",
   "action",
   "match",
+  "tier",
   "pattern",
   "lemmas",
   "pos",
@@ -79,6 +90,7 @@ export const HASHED_WORD_FIELDS = [
   "kind",
   "action",
   "match",
+  "tier",
   "pattern",
   "lemmas",
   "pos",
@@ -101,6 +113,7 @@ export const UNHASHED_WORD_FIELDS = [
 export type WordKind = (typeof WORD_KINDS)[number];
 export type WordAction = (typeof WORD_ACTIONS)[number];
 export type WordMatch = (typeof WORD_MATCHES)[number];
+export type WordTier = (typeof WORD_TIERS)[number];
 
 /** 形の検証を通した項目。`index` は入力の配列の 1 始まりの位置 */
 export interface WordEntry {
@@ -109,6 +122,7 @@ export interface WordEntry {
   kind: WordKind;
   action: WordAction;
   match: WordMatch;
+  tier: WordTier;
   origin: string;
   fix: string;
   english?: string;
@@ -235,12 +249,25 @@ function includes<T extends string>(
   );
 }
 
+// A tier problem rejects the whole list, unlike the other fields: an entry the
+// hook should warn about, skipped with a notice, would silently stop warning.
+function checkTier(raw: unknown): string | null {
+  if (!isRecord(raw)) return null;
+  if (!("tier" in raw)) return "tier が無い";
+  if (!includes(WORD_TIERS, raw.tier)) return "tier が未知";
+  if (!includes(WORD_ACTIONS, raw.action)) return null;
+  if (!TIERS_BY_ACTION[raw.action].includes(raw.tier))
+    return `action: ${raw.action} は tier: ${raw.tier} を持てない`;
+  return null;
+}
+
 function checkEntry(raw: unknown, index: number): WordEntry | string {
   if (!isRecord(raw)) return "オブジェクトではない";
-  const { kind, action, match } = raw;
+  const { kind, action, match, tier } = raw;
   if (!includes(WORD_KINDS, kind)) return "kind が未知";
   if (!includes(WORD_ACTIONS, action)) return "action が未知";
   if (!includes(WORD_MATCHES, match)) return "match が未知";
+  if (!includes(WORD_TIERS, tier)) return "tier が未知";
   if (action === "fix" && kind !== "named-translationese") {
     return `kind: ${kind} は action: fix を持てない`;
   }
@@ -279,6 +306,7 @@ function checkEntry(raw: unknown, index: number): WordEntry | string {
     kind,
     action,
     match,
+    tier,
     origin: raw.origin as string,
     fix: raw.fix as string,
     examples: raw.examples as string[],
@@ -363,6 +391,10 @@ export function validateWordList(value: unknown): WordListResult {
   if (value.entries.length > MAX_ENTRIES) {
     return { ok: false, reason: `項目が ${MAX_ENTRIES} を超える` };
   }
+  for (const [i, raw] of value.entries.entries()) {
+    const problem = checkTier(raw);
+    if (problem) return { ok: false, reason: `項目 ${i + 1} の ${problem}` };
+  }
   const entries: WordEntry[] = [];
   const notices: string[] = [];
   let regexCount = 0;
@@ -412,15 +444,22 @@ export function parseWordList(text: string): WordListResult {
   return validateWordList(value);
 }
 
+/** Entries meeting every given condition; an omitted condition matches all. */
 export function selectEntries(
   entries: WordEntry[],
-  conditions: { kind: WordKind; action: WordAction; match: WordMatch },
+  conditions: {
+    kind?: WordKind;
+    action?: WordAction;
+    match?: WordMatch;
+    tier?: WordTier;
+  },
 ): WordEntry[] {
   return entries.filter(
     (e) =>
-      e.kind === conditions.kind &&
-      e.action === conditions.action &&
-      e.match === conditions.match,
+      (conditions.kind === undefined || e.kind === conditions.kind) &&
+      (conditions.action === undefined || e.action === conditions.action) &&
+      (conditions.match === undefined || e.match === conditions.match) &&
+      (conditions.tier === undefined || e.tier === conditions.tier),
   );
 }
 

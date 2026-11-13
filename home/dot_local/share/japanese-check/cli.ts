@@ -5,13 +5,14 @@ import {
   buildReviewEntries,
   calques,
   check,
+  dropOffRules,
   lint,
   newFacts,
   outline,
   terms,
   UNTRUSTED_NOTE,
 } from "./analyze.ts";
-import type { AnalyzerIdentity, ReviewEntry } from "./analyze.ts";
+import type { AnalyzerIdentity, ReviewEntry, RuleTiers } from "./analyze.ts";
 import { AnalyzerOutputError, makeTokenizer } from "./contract.ts";
 import {
   checkDependencies,
@@ -365,6 +366,8 @@ export async function main(
     // parts a receipt is hashed against.
     analyzer?: { tokenize: Tokenizer; analyzer: AnalyzerIdentity };
     receipts?: ReceiptOptions;
+    // Test seam: the rule tiers in place of RULE_TIERS, for check and lint.
+    ruleTiers?: RuleTiers;
   } = {},
 ): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
@@ -443,7 +446,10 @@ export async function main(
   if (command === "outline") result = outline(lines);
   else if (command === "paragraphs") result = paragraphs(lines);
   else if (command === "lint")
-    result = lint(lines, genre, proseMasks(markdown));
+    result = dropOffRules(
+      lint(lines, genre, proseMasks(markdown)),
+      options.ruleTiers,
+    );
   else {
     const { tokenize, analyzer } =
       options.analyzer ??
@@ -466,6 +472,7 @@ export async function main(
         effectiveGenre,
         original,
         blocks,
+        options.ruleTiers,
       );
       if (problems.length > 0)
         report.limitations.push(

@@ -1,6 +1,6 @@
 ---
 name: ja-notation
-description: 日本語の文章を直す、書き起こすときに、AI らしい定型句、中身のない評価語、成り立たない比喩を拾う共通の一覧と、その直し方の欄の読み方、一覧に無い追加の項目、規則どうしがぶつかったときの優先の順を決める共通の判断。tanteki、yomiyasu、japanese-tech-writing から参照される役割スキルで、単独では使わない。入口のスキルが読むか、利用者がこの名前で頼んだときだけ読む。例外として、作文が主のタスクで、このスキルを読む入口（tanteki、yomiyasu、japanese-tech-writing）を使わないときは、グローバルの規則が着手時に読む。直訳語の一覧（references/translationese-words.json）は hook が照合するので、先に読まない。
+description: 日本語の文章を直す、書き起こすときに、AI らしい定型句、中身のない評価語、成り立たない比喩を拾う共通の一覧と、その直し方の欄の読み方、一覧に無い追加の項目、規則どうしがぶつかったときの優先の順を決める共通の判断。tanteki、yomiyasu、japanese-tech-writing から参照される役割スキルで、単独では使わない。入口のスキルが読むか、利用者がこの名前で頼んだときだけ読む。例外として、作文が主のタスクで、このスキルを読む入口（tanteki、yomiyasu、japanese-tech-writing）を使わないときは、グローバルの規則が着手時に読む。直訳語の一覧（japanese-check の data/words.json）は hook が照合するので、先に読まない。
 disable-model-invocation: true
 ---
 
@@ -138,7 +138,7 @@ AI らしい定型句、中身のない評価語、成り立たない比喩を�
 - 検出範囲を広げる案を利用者に選んでもらう前に、影響する箇所の数を測る。
 - 利用者が使う表現やスキル内で定義された用語まで警告しないかを、一覧への追加前に実際の用例で確かめる。
 
-利用者が直訳語だと名指しした語は、このスキルの dir の `references/translationese-words.json` に一覧として持つ。この一覧は、名指しされた語が再び出るのを防ぐためのもので、まだ誰も指摘していない直訳語を見つける道具ではない。一覧に無い語は、前の節の型の目印で拾う。二つは並べて使う。
+利用者が直訳語だと名指しした語は、japanese-check の語の一覧 `~/.local/share/japanese-check/data/words.json`（リポジトリでは `home/dot_local/share/japanese-check/data/words.json`）に、`kind: named-translationese`、`action: fix`、`tier: warn` の項目として持つ。hook はこの項目だけを照合し、語と場所を知らせる。同じファイルの同じ語は、セッションの中で 1 回だけ知らせる。この一覧は、名指しされた語が再び出るのを防ぐためのもので、まだ誰も指摘していない直訳語を見つける道具ではない。一覧に無い語は、前の節の型の目印で拾う。二つは並べて使う。
 
 各項目の欄は次のとおり。
 
@@ -166,8 +166,8 @@ AI らしい定型句、中身のない評価語、成り立たない比喩を�
 - `examples` と `nonExamples` は実際の判定関数で検査し、例外の境界も含める。並び順を調べるテストは固定の添字や総件数に頼らず、一覧から位置を求める。在庫数そのものを守るテストとは分ける。
 - 定着用語として残すときは、その文書での定義や用法を理由に記録する。一覧に無い構文も前の節で点検し、置換先は原文と前後にある情報に限る。
 - `pattern` と `allow` は、フラグを付けず 100 字以内にする。量指定は 1 つのパターンに 1 つまでにする。lazy の形と `{n,}` は使わず、量指定を付けたグループも含めない。先読み・後読み・後方参照・`\b`・`^`・`$`・`\p` も使わない。
-- hook の読み先が `data/words.json` に移るまでは、名指しの直訳語（`kind: named-translationese`）を 2 つの一覧の両方に足す。旧の `references/translationese-words.json` と、`~/.local/share/japanese-check/data/words.json`（配布先の名前）である。片方だけだと新旧の一致の test が落ちる。`action: review` の項目（検査器の `calques` が候補にする語）は、`data/words.json` だけに置く。旧の一覧には足さない。
-- 足したら、リポジトリで hook の unit test（translationese-scan のテスト）を走らせる。制約の最終判定はテストの結果に従う。この節は、その要約である。
+- `action: review` の項目（検査器が候補にする語）は `tier: candidate` にする。`tier: off` の項目は、hook も検査器も出さない。
+- 足したら、リポジトリで hook と語の一覧の unit test（translationese-scan と japanese-check-words のテスト）を走らせる。制約の最終判定はテストの結果に従う。この節は、その要約である。
 - 辞書と検査器は同じ配布経路と版でそろえる。段階移行中は新旧の共通フィールドが一致することをテストし、検査器だけ新しく辞書が古い状態を防ぐ。
 
 ## 優先の順
