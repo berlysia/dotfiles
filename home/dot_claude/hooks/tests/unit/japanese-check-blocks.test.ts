@@ -521,16 +521,21 @@ describe("check with --profile through the CLI", () => {
     );
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout) as {
-      findings: { rule: string }[];
+      candidates: { ruleId: string; count: number }[];
       kept: unknown[];
       keepIssues: { problem: string }[];
       verification: { receipt?: { candidates?: number } } | null;
     };
   }
+  // The hits of one rule, summed over its candidates (a rule outside the word
+  // list has at most one).
   const count = (
-    report: { findings: { rule: string }[] },
+    report: { candidates: { ruleId: string; count: number }[] },
     rule: string,
-  ): number => report.findings.filter((item) => item.rule === rule).length;
+  ): number =>
+    report.candidates
+      .filter((item) => item.ruleId === rule)
+      .reduce((sum, item) => sum + item.count, 0);
   const DOC = `PR #12\n\n| h |\n| --- |\n| ${"あ".repeat(61)} |\n`;
 
   it("turns the two checks on by the profile row", needsRuntime, () => {

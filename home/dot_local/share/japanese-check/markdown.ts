@@ -66,6 +66,9 @@ export interface ProseMask {
   raw: string;
   quote: boolean;
   ranges: MaskRange[];
+  // The inline code spans (backticks included) among the ranges. A length
+  // check counts each as one character instead of its blanked width.
+  code: Array<{ start: number; end: number }>;
 }
 
 // One entry per line of proseLines(), in the same order. Offsets are UTF-16
@@ -114,12 +117,14 @@ function blankMatches(
   pattern: RegExp,
   marks: Uint8Array,
   mark: number,
+  spans?: Array<{ start: number; end: number }>,
 ): string {
   let result = "";
   let last = 0;
   for (const found of text.matchAll(pattern)) {
     const start = found.index;
     const end = start + found[0].length;
+    spans?.push({ start, end });
     result += text.slice(last, start) + blank(found[0]);
     last = end;
     for (let at = start; at < end; at++) if (marks[at] === 0) marks[at] = mark;
@@ -299,11 +304,13 @@ function scan(markdown: string): {
     // An opening run is capped at 32 backticks. Why not `+: on a long run the
     // regex retries every shorter length to the end of the line, which is
     // quadratic; a run of 33 or more backticks does not occur in prose.
+    const code: Array<{ start: number; end: number }> = [];
     text = blankMatches(
       text,
       /(`{1,32})([^`]|(?!\1)`)*?\1/gu,
       marks,
       MARK_BARRIER,
+      code,
     );
     text = blankSpans(text, imageSpans(text), marks, MARK_BARRIER);
     text = blankSpans(text, closedSpans(text, "](", ")"), marks, MARK_LINK);
@@ -332,7 +339,13 @@ function scan(markdown: string): {
       blank,
     );
     result.push({ line: index + 1, text, kind });
-    masks.push({ line: index + 1, raw, quote, ranges: rangesOf(marks) });
+    masks.push({
+      line: index + 1,
+      raw,
+      quote,
+      ranges: rangesOf(marks),
+      code,
+    });
   }
   return { lines: result, comments, masks, blocks };
 }

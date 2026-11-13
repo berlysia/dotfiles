@@ -432,26 +432,22 @@ describe("phrase checks (opaque-compound, vague-action)", () => {
     assert.deepEqual([...rules].sort(), ["opaque-compound", "vague-action"]);
   });
 
-  it(
-    "orders check() findings after lint() by line and column",
-    needsRuntime,
-    async () => {
-      const result = check(
-        "業務効率化基盤を作る。\n適切に対応する。",
-        await tokenizer,
-        [],
-        { name: "t", version: "0", dictionary: "t" } as never,
-      );
-      const phrases = result.findings.filter(
-        (item) =>
-          item.rule === "opaque-compound" || item.rule === "vague-action",
-      );
-      assert.deepEqual(
-        phrases.map((item) => item.line),
-        [1, 2],
-      );
-    },
-  );
+  it("orders check() candidates by line", needsRuntime, async () => {
+    const result = check(
+      "業務効率化基盤を作る。\n適切に対応する。",
+      await tokenizer,
+      [],
+      { name: "t", version: "0", dictionary: "t" } as never,
+    );
+    const phrases = result.candidates.filter(
+      (item) =>
+        item.ruleId === "opaque-compound" || item.ruleId === "vague-action",
+    );
+    assert.deepEqual(
+      phrases.map((item) => item.line),
+      [1, 2],
+    );
+  });
 });
 
 describe("phraseFindings over a fake analyzer", () => {

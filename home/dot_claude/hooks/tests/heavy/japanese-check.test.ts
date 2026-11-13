@@ -64,9 +64,9 @@ describe("check --profile", () => {
     }
   }
   const flagged = (report: Record<string, unknown>) =>
-    Array.isArray(report.findings) &&
-    report.findings.some(
-      (item: { rule?: string }) => item.rule === "long-sentence",
+    Array.isArray(report.candidates) &&
+    report.candidates.some(
+      (item: { ruleId?: string }) => item.ruleId === "long-sentence",
     );
 
   it(
@@ -465,8 +465,7 @@ describe("review entries from the word list", needsRuntime, () => {
       try {
         await main(args, { stateDir, wordListPath });
         return JSON.parse(String(output.mock.calls[0]?.arguments[0])) as {
-          findings: unknown[];
-          calques: Array<{ rule: string; text: string }>;
+          candidates: Array<{ ruleId: string; excerpt: string }>;
           kept: unknown[];
           keepIssues: unknown[];
           limitations: string[];
@@ -491,7 +490,8 @@ describe("review entries from the word list", needsRuntime, () => {
         "ロバストな設計 <!-- ja-check-keep word-jargon -- ロバスト 定義済みの用語 -->\n",
       );
       const report = await run(["check", d.file], d.stateDir, words);
-      assert.equal(report.calques.length, 1);
+      // A kept hit leaves the candidates and is reported in kept only.
+      assert.deepEqual(report.candidates, []);
       assert.equal(report.kept.length, 1);
       assert.deepEqual(report.keepIssues, []);
       assert.equal(report.verification?.status, "ready");
@@ -563,7 +563,11 @@ describe("review entries from the word list", needsRuntime, () => {
         listOf(jargonLemma, rawEntry({ kind: "unknown" })),
       );
       const report = await run(["check", d.file], d.stateDir, words);
-      assert.equal(report.calques.length, 1);
+      assert.equal(
+        report.candidates.filter((item) => item.ruleId === "word-jargon")
+          .length,
+        1,
+      );
       assert.equal(report.verification, null);
       assert.ok(
         report.limitations.some((line) =>
@@ -584,8 +588,12 @@ describe("keep markers", () => {
     `<!-- ${KEEP} ${rule} -- ${text} ${reason} -->`;
 
   interface Report {
-    findings: Array<{ rule: string; line: number; text: string }>;
-    calques: Array<{ rule: string; line: number; text: string }>;
+    candidates: Array<{
+      ruleId: string;
+      line: number;
+      excerpt: string;
+      count: number;
+    }>;
     newFacts: unknown[] | null;
     kept: Array<{ rule: string; line: number; text: string; reason: string }>;
     keepIssues: Array<{ line: number; problem: string }>;
@@ -626,7 +634,7 @@ describe("keep markers", () => {
         const kept = await checked(
           `数を足す。${mark("translation-candidate", "足す")}\n`,
         );
-        assert.equal(kept.report.calques.length, 1);
+        assert.deepEqual(kept.report.candidates, []);
         assert.deepEqual(kept.report.kept, [
           {
             rule: "translation-candidate",
@@ -785,7 +793,12 @@ describe("keep markers", () => {
         const { report } = await checked(
           `数を足して、データを拾う。${mark("translation-candidate", "足し")}\n`,
         );
-        assert.equal(report.calques.length, 2);
+        assert.equal(
+          report.candidates.filter(
+            (item) => item.ruleId === "translation-candidate",
+          ).length,
+          1,
+        );
         assert.deepEqual(
           report.kept.map((item) => item.text),
           ["足し"],
@@ -803,8 +816,9 @@ describe("keep markers", () => {
           `${sentence}${mark("long-sentence", '"あ い"', "定義文")}\n`,
         );
         assert.ok(
-          report.findings.some((item) => item.rule === "long-sentence"),
+          !report.candidates.some((item) => item.ruleId === "long-sentence"),
         );
+        assert.equal(report.kept[0]?.rule, "long-sentence");
         assert.equal(report.kept.length, 1);
         assert.equal(report.kept[0]?.reason, "定義文");
         assert.equal(candidates(report), 0);
@@ -937,7 +951,7 @@ describe("keep markers", () => {
         const { report } = await checked(
           `${mark("translation-candidate", "足す")} 数を足す。\n`,
         );
-        assert.deepEqual(report.calques, []);
+        assert.deepEqual(report.candidates, []);
         assert.deepEqual(report.kept, []);
         assert.equal(report.keepIssues.length, 1);
       },
@@ -962,7 +976,7 @@ describe("keep markers", () => {
         const { report } = await checked("数を足す。\n");
         assert.deepEqual(report.kept, []);
         assert.deepEqual(report.keepIssues, []);
-        assert.equal(report.calques.length, 1);
+        assert.equal(report.candidates.length, 1);
         assert.equal(candidates(report), 1);
       },
     );

@@ -87,7 +87,7 @@ function attributeBashWrites(
   if (!snapshot || !after?.ok) {
     if (hasMark(session, ATTRIBUTION_SKIPPED_MARK, stateDir)) return null;
     writeMark(session, ATTRIBUTION_SKIPPED_MARK, true, stateDir);
-    return "[japanese-document-gate] この Bash 呼び出しで書かれた日本語文書を特定できませんでした（呼び出しの識別子か git の一覧が得られない）。Bash で日本語文書を書いたなら、japanese-check track <文書> --session <session_id> で追跡に加えてください。この知らせはセッションに 1 回だけ出ます。";
+    return `[japanese-document-gate] この Bash 呼び出しで書かれた日本語文書を特定できませんでした（呼び出しの識別子か git の一覧が得られない）。Bash で日本語文書を書いたなら、japanese-check track <文書> --session ${sanitizeForDisplay(session)} で追跡に加えてください。この知らせはセッションに 1 回だけ出ます。`;
   }
   for (const file of new Set([...after.paths, ...Object.keys(snapshot)])) {
     if (!autoTrackable(file, cwd)) continue;

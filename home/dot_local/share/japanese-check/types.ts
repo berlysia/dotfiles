@@ -18,3 +18,16 @@ export interface Finding {
   text: string;
   reason: string;
 }
+
+// One entry of check's `candidates`: the hits of one rule (and, for a word of
+// the word list, one word) merged into one item. Only `excerpt` carries text of
+// the document; `word` is the list's own word, never the document's spelling.
+export interface Candidate {
+  ruleId: string;
+  word?: string;
+  line: number;
+  excerpt: string;
+  question: string;
+  count: number;
+  lines?: number[];
+}
