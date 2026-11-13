@@ -7,6 +7,8 @@
 - 2026-11-03 [このファイルを消す条件](flaky-hook-tests.md)
 - 2026-11-13 [Codex の委譲先の順序と Terra の effort を見直す](delegation-ledger-followups.md)
 - 2026-11-13 [#760 を配置した後の実機での確認](delegation-ledger-followups.md)
+- 2026-11-20 [マージ後の確認](ci-cost-followups.md#マージ後の確認)
+- 2026-11-20 [claude-autofix の secret を決める](ci-cost-followups.md#claude-autofix-の-secret-を決める)
 - 2026-11-24 [Claude の評価が増えたかを確かめる](agent-learnings-injection-quality.md)
 - 2026-11-24 [配備の後の確認（2026-11-24 以降）](agent-learnings-injection-quality.md)
 - 2026-12-06 [4 週間後の点検](agent-learnings-common-voting-followups.md)

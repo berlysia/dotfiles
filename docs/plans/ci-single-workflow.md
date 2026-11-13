@@ -16,7 +16,7 @@ status-check の起動が PR の 1 commit あたり 1 回になる。ADR-0075 �
 ## 着手の前に決めること
 
 - paths 判定の方法（第三者の action を入れるか、`git diff` を自前で書くか）
-- auto-fix-dependencies の起動条件の作り直し。今は「CI Status Check」の完了で起動している。auto-fix は autonomous-lane の charter メンバーなので、C1 から C3 との整合を確かめる
+- auto-fix を再開する場合の起動条件。`auto-fix-dependencies.yml` は停止中である。再開するなら起動条件から設計し直し、autonomous-lane の charter と C1 から C3 との整合を確かめる
 - ruleset の必須 check の context を何にするか
 
 ## 見直す条件
