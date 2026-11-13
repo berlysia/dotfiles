@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import {
   chmodSync,
@@ -17,9 +18,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   APPROVAL_VALUE_RE,
+  approvalRetryLine,
   consumeApproval as consumeApprovalOnPlatform,
 } from "../home/dot_local/share/gh-auth/lib/approval.ts";
-import { issueApproval } from "../home/dot_claude/hooks/implementations/gh-approval-mark.ts";
+import {
+  issueApproval,
+  needsApproval,
+} from "../home/dot_claude/hooks/implementations/gh-approval-mark.ts";
 
 const consumeApproval = (value: string, env: NodeJS.ProcessEnv, now: Date) =>
   consumeApprovalOnPlatform(value, env, now, "linux");
@@ -201,4 +206,43 @@ test("hook and wrapper keep equal approval value regex source text", () => {
 
   assert.ok(valueLine(approvalSource));
   assert.equal(valueLine(approvalSource), valueLine(hookSource));
+});
+
+test("approval guidance states the hook's same-command requirement", () => {
+  const line = approvalRetryLine(["pr", "create"]);
+  assert.match(line, /Claude Code.*Bash/);
+  assert.match(line, /GH_APPROVED=.*gh.*same command string/);
+  assert.match(line, /scripts.*aliases.*do not trigger/);
+  assert.ok(line.includes("GH_APPROVED=1 gh 'pr' 'create'"));
+  const example = /rerun it as `([\s\S]*?)`/.exec(line)?.[1];
+  assert.ok(example);
+  assert.equal(needsApproval(example), true);
+});
+
+test("approval retry preserves the source and quotes each shell argument", () => {
+  const args = [
+    "api",
+    "graphql",
+    "-f",
+    "a;touch /tmp/x",
+    "$(id)",
+    "it's",
+    "line1\nline2",
+  ];
+  const line = approvalRetryLine(args, "org");
+  const example = /rerun it as `([\s\S]*?)`/.exec(line)?.[1];
+  assert.equal(
+    example,
+    "GH_APPROVED=1 GH_AUTH_SOURCE=org gh 'api' 'graphql' '-f' 'a;touch /tmp/x' '$(id)' 'it'\\''s' 'line1\nline2'",
+  );
+  assert.equal(needsApproval(example), true);
+  const syntax = spawnSync("sh", ["-n"], { input: example, encoding: "utf8" });
+  assert.equal(syntax.status, 0, syntax.stderr);
+  const parsed = spawnSync(
+    "sh",
+    ["-c", `gh() { printf '%s\\0' "$@"; }; ${example}`],
+    { encoding: "utf8" },
+  );
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.equal(parsed.stdout, `${args.join("\0")}\0`);
 });

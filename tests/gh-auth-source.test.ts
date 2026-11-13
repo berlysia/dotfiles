@@ -30,7 +30,7 @@ test("source selection follows the routing table", async (t) => {
     {
       args: ["repo", "view", "cli/cli"],
       remote: "dwango",
-      expected: "pat",
+      expected: "ghtkn",
     },
     { args: ["pr", "view", "1"], remote: "dwango", expected: "org" },
     {
@@ -54,8 +54,7 @@ test("source selection follows the routing table", async (t) => {
       args: ["api", "repos/cli/cli"],
       remote: "berlysia",
       issued: true,
-      // split read with no used org: the approval value only gates writes.
-      expected: "ghtkn",
+      expected: "org",
     },
     {
       args: ["api", "repos/cli/cli"],
@@ -67,7 +66,7 @@ test("source selection follows the routing table", async (t) => {
       [
         ["dwango", "org"],
         [null, "org"],
-        ["berlysia", "pat"],
+        ["berlysia", "org"],
       ] as const
     ).map(([remote, expected]) => ({
       args: ["pr", "view", "1", "-R", "dwango/x"],
@@ -121,6 +120,7 @@ test("source selection follows the routing table", async (t) => {
       () => {
         const owner = resolveOwner({
           args: row.args,
+          access: classify(row.args),
           env: {},
           remote: row.remote ? { host: "github.com", owner: row.remote } : null,
           usedOrgs: ["dwango"],
@@ -140,4 +140,218 @@ test("source selection follows the routing table", async (t) => {
         );
       },
     );
+});
+
+test("private reach warnings are part of the source decision", async (t) => {
+  const rows: Array<{
+    args: string[];
+    source: string;
+    warning?: RegExp;
+    usedOrgs?: string[];
+    remote?: "unreadable";
+    requested?: "mine";
+  }> = [
+    {
+      args: ["search", "code", "foo", "--owner", "acme", "--owner", "other"],
+      source: "pat",
+      warning: /PAT.*acme.*other/,
+    },
+    {
+      args: ["search", "issues", "x"],
+      source: "ghtkn",
+      warning: /App token.*search/,
+    },
+    {
+      args: ["api", "search/issues?q=x"],
+      source: "ghtkn",
+      warning: /App token.*search/,
+    },
+    {
+      args: ["api", "-X", "GET", "search/issues", "-f", "q=x"],
+      source: "ghtkn",
+      warning: /App token.*search/,
+    },
+    { args: ["search", "issues", "x"], source: "ghtkn", usedOrgs: [] },
+    { args: ["search", "issues", "x", "--owner", "other"], source: "ghtkn" },
+    { args: ["search", "repos", "org:acme"], source: "org" },
+    {
+      args: [
+        "api",
+        "graphql",
+        "-f",
+        'query={repository(owner:"acme",name:"x"){name}}',
+      ],
+      source: "ghtkn",
+      warning: /App token.*acme.*GraphQL/,
+    },
+    {
+      args: [
+        "api",
+        "graphql",
+        "-f",
+        "query=query($o:String!){organization(login:$o){name}}",
+        "-F",
+        "o=acme",
+      ],
+      source: "ghtkn",
+      warning: /App token.*acme.*GraphQL/,
+    },
+    {
+      args: ["pr", "list"],
+      source: "ghtkn",
+      remote: "unreadable",
+      warning: /remote.*could not be read/,
+    },
+    { args: ["pr", "list"], source: "ghtkn" },
+    { args: ["api", "user"], source: "ghtkn", remote: "unreadable" },
+    {
+      args: ["api", "graphql", "-f", "query={viewer{login}}"],
+      source: "ghtkn",
+    },
+    { args: ["api", "user"], source: "ghtkn" },
+    { args: ["search", "issues", "x"], source: "ghtkn", requested: "mine" },
+    {
+      args: ["pr", "list", "-R", "acme/x"],
+      source: "org",
+      remote: "unreadable",
+    },
+  ];
+  for (const row of rows)
+    await t.test(
+      `${row.args.join(" ")} / ${row.remote ?? "none"} / ${row.requested ?? "auto"}`,
+      () => {
+        const access = classify(row.args);
+        const owner = resolveOwner({
+          args: row.args,
+          access,
+          env: {},
+          remote: row.remote ? { kind: row.remote } : null,
+          usedOrgs: row.usedOrgs ?? ["acme"],
+        });
+        if (owner.kind === "other-host") throw new Error("unexpected host");
+        const decision = selectSource({
+          owner,
+          access,
+          human: false,
+          approved: false,
+          humanAsked: false,
+          deliveryPolicyMerge: false,
+          requested: row.requested,
+        });
+        assert.equal("source" in decision && decision.source, row.source);
+        assert.equal(decision.warnings.length, row.warning ? 1 : 0);
+        if (row.warning) {
+          assert.match(decision.warnings[0] ?? "", row.warning);
+          assert.match(decision.warnings[0] ?? "", /^gh-auth: /);
+          assert.doesNotMatch(decision.warnings[0] ?? "", /[\r\n]/);
+          assert.match(decision.warnings[0] ?? "", /GH_AUTH_SOURCE=org/);
+        }
+      },
+    );
+});
+
+test("split reads and explicit source requests", async (t) => {
+  const rows: Array<{
+    args: string[];
+    expected: string;
+    requested?: "mine" | "pat" | "org";
+    approved?: boolean;
+    human?: boolean;
+    humanAsked?: boolean;
+    warning?: RegExp;
+  }> = [
+    {
+      args: ["search", "code", "foo", "--owner", "acme", "--owner", "berlysia"],
+      expected: "org",
+    },
+    {
+      args: ["search", "code", "foo", "--owner", "acme", "--owner", "other"],
+      expected: "pat",
+    },
+    {
+      args: [
+        "search",
+        "code",
+        "foo",
+        "--owner",
+        "berlysia",
+        "--owner",
+        "other",
+      ],
+      expected: "ghtkn",
+    },
+    {
+      args: ["issue", "create", "--repo", "acme/x", "--repo", "berlysia/y"],
+      expected: "approval",
+    },
+    ...(["mine", "pat", "org"] as const).map((requested) => ({
+      args: ["issue", "create", "-R", "acme/x", "-t", "x"],
+      expected: "approval",
+      requested,
+      warning: /GH_AUTH_SOURCE.*writes/,
+    })),
+    {
+      args: ["issue", "create", "-R", "other/y", "-t", "x"],
+      expected: "pat",
+      requested: "org",
+      warning: /GH_AUTH_SOURCE.*writes/,
+    },
+    {
+      args: ["myalias", "--help"],
+      expected: "approval",
+      requested: "org",
+      warning: /aliases.*extensions/,
+    },
+    {
+      args: ["api", "graphql", "-f", "query={viewer{login}}"],
+      expected: "approval",
+      requested: "org",
+    },
+    {
+      args: ["api", "graphql", "-f", "query={viewer{login}}"],
+      expected: "org",
+      requested: "org",
+      approved: true,
+    },
+    {
+      args: ["api", "graphql", "-f", "query={viewer{login}}"],
+      expected: "org",
+      requested: "org",
+      human: true,
+      humanAsked: true,
+    },
+    { args: ["api", "repos/acme/x"], expected: "org", requested: "org" },
+    { args: ["api", "user"], expected: "pat", requested: "pat" },
+    {
+      args: ["pr", "list", "-R", "acme/x"],
+      expected: "ghtkn",
+      requested: "mine",
+    },
+  ];
+  for (const row of rows)
+    await t.test(`${row.requested ?? "auto"} ${row.args.join(" ")}`, () => {
+      const access = classify(row.args);
+      const owner = resolveOwner({
+        args: row.args,
+        access,
+        env: {},
+        remote: null,
+        usedOrgs: ["acme"],
+      });
+      if (owner.kind === "other-host") throw new Error("unexpected host");
+      const decision = selectSource({
+        owner,
+        access,
+        human: row.human ?? false,
+        approved: row.approved ?? false,
+        humanAsked: row.humanAsked ?? false,
+        deliveryPolicyMerge: false,
+        requested: row.requested,
+      });
+      assert.equal(
+        "source" in decision ? decision.source : decision.stop,
+        row.expected,
+      );
+      if (row.warning) assert.match(decision.warnings.join("\n"), row.warning);
+    });
 });

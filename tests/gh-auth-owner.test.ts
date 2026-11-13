@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { classify } from "../home/dot_local/share/gh-auth/lib/classify.ts";
 import {
   parseRemoteUrl,
+  readRemote,
   resolveOwner,
   type OwnerResult,
   type Remote,
@@ -40,9 +42,8 @@ const cases: OwnerCase[] = [
     name: "repo target that conflicts with the cwd remote",
     args: ["repo", "view", "w3c/y"],
     remote: { host: "github.com", owner: "dwango" },
-    expected: "undetermined",
-    cause: "split",
-    remoteIsSelf: false,
+    expected: "other",
+    owner: "w3c",
   },
   {
     name: "api user outside a repository",
@@ -146,9 +147,8 @@ const cases: OwnerCase[] = [
     name: "an explicit URL that conflicts with the cwd remote is undetermined",
     args: ["pr", "view", "https://github.com/w3c/y/pull/1"],
     remote: { host: "github.com", owner: "berlysia" },
-    expected: "undetermined",
-    cause: "split",
-    remoteIsSelf: true,
+    expected: "other",
+    owner: "w3c",
   },
   {
     name: "a fork uses its upstream owner",
@@ -161,9 +161,8 @@ const cases: OwnerCase[] = [
     name: "repo flag that conflicts with the cwd remote is undetermined",
     args: ["pr", "list", "-R", "dwango/x"],
     remote: { host: "github.com", owner: "berlysia" },
-    expected: "undetermined",
-    cause: "split",
-    remoteIsSelf: true,
+    expected: "used-org",
+    owner: "dwango",
   },
   {
     name: "GH_REPO supplies a used org target outside a repository",
@@ -297,6 +296,7 @@ test("T1 owner cases", async (t) => {
     await t.test(row.name, () => {
       const result = resolveOwner({
         args: row.args,
+        access: classify(row.args),
         env: row.env ?? {},
         remote: row.remote,
         usedOrgs: USED_ORGS,
@@ -339,9 +339,9 @@ test("parseRemoteUrl accepts scp, ssh and https URLs and normalizes case", () =>
 
 test("split reports used org involvement", async (t) => {
   const rows: Array<[string[], string | null, boolean | null]> = [
-    [["repo", "view", "cli/cli"], "dwango", true],
-    [["repo", "view", "cli/cli"], "berlysia", false],
-    [["pr", "view", "1", "-R", "dwango/x"], "berlysia", true],
+    [["repo", "view", "cli/cli"], "dwango", null],
+    [["repo", "view", "cli/cli"], "berlysia", null],
+    [["pr", "view", "1", "-R", "dwango/x"], "berlysia", null],
     [["pr", "view", "1", "-R", "dwango/x"], "dwango", null],
     [["api", "repos/a/b", "--repo", "c/d"], null, false],
     [["pr", "list", "--repo", "dwango/x", "--repo", "c/d"], null, true],
@@ -350,11 +350,13 @@ test("split reports used org involvement", async (t) => {
     await t.test(`${args.join(" ")} / ${owner}`, () => {
       const result = resolveOwner({
         args,
+        access: classify(args),
         env: {},
         remote: owner ? { host: "github.com", owner } : null,
         usedOrgs: USED_ORGS,
       });
-      if (usedOrg === null) assert.equal(result.kind, "used-org");
+      if (usedOrg === null)
+        assert.equal(result.kind, args[0] === "repo" ? "other" : "used-org");
       else {
         assert.equal(result.kind, "undetermined");
         if (result.kind === "undetermined") {
@@ -363,4 +365,303 @@ test("split reports used org involvement", async (t) => {
         }
       }
     });
+});
+
+test("read reach owners and search qualifiers", async (t) => {
+  const rows: Array<[string[], string, (string | null)?, NodeJS.ProcessEnv?]> =
+    [
+      [
+        ["search", "code", "foo", "--owner", "acme", "--owner", "berlysia"],
+        "split",
+      ],
+      [
+        ["search", "code", "foo", "--owner", "ACME", "--owner", "berlysia"],
+        "split",
+      ],
+      [["search", "code", "foo", "--owner", "acme"], "used-org", "other"],
+      [["pr", "list", "-R", "acme/x"], "used-org", "berlysia"],
+      [["repo", "list", "acme"], "used-org", "other"],
+      [["api", "repos/acme/x"], "used-org", "other"],
+      [["issue", "create", "-R", "cli/cli", "-t", "x"], "split", "berlysia"],
+      [["issue", "create", "-R", "acme/x", "-t", "x"], "split", "other"],
+      [["pr", "list"], "used-org", "acme"],
+      [["pr", "list"], "used-org", "other", { GH_REPO: "acme/x" }],
+      [
+        ["search", "code", "foo", "--owner", "acme", "--owner", "berlysia"],
+        "split",
+        "other",
+      ],
+      ...[
+        "org:acme OR foo",
+        "org:acme OR org:other",
+        "(org:acme foo)",
+        "org:acme OR org:berlysia",
+      ].map((q): [string[], string] => [["search", "code", q], "no-target"]),
+      [
+        ["api", "-X", "GET", "search/code", "-f", "q=org:acme OR foo"],
+        "no-target",
+      ],
+      [["search", "code", "https://github.com/acme/x"], "no-target"],
+      [["pr", "view", "https://github.com/acme/x/pull/1"], "used-org"],
+      [
+        ["issue", "list", "--search", "https://github.com/acme/x"],
+        "other",
+        "other",
+      ],
+      [["repo", "list", "--topic", "acme"], "no-target"],
+      ...[
+        "org:acme%20OR%20repo:other/x",
+        "org:acme+OR+foo",
+        "%28org:acme%20foo%29",
+        "org:acme%ZZ",
+      ].map((q): [string[], string] => [
+        ["api", `search/code?q=${q}`],
+        "no-target",
+      ]),
+      [["api", "search/code?q=org%3Aacme+foo"], "used-org"],
+      [
+        ["search", "code", "foo", "--owner", "acme", "--owner", "other"],
+        "split",
+      ],
+      [["search", "repos", "org:acme"], "used-org"],
+      [["search", "code", "org:other foo", "--owner", "acme"], "split"],
+      [["api", "search/code?q=org:acme+foo"], "used-org"],
+      [["api", "search/code", "-f", "q=org:acme+foo"], "used-org"],
+      [["api", "search/code", "-F", "q=org:acme+foo"], "used-org"],
+      [["api", "search/code", "--raw-field=q=org:acme"], "used-org"],
+      [["api", "search/code", "-f", "q=org:other", "-f", "q2=x"], "other"],
+      [["search", "issues", "bug -org:acme"], "no-target"],
+      [["api", "search/issues?q=bug+-org:acme"], "no-target"],
+      [["api", "search/issues", "-f", "q=-org:acme"], "no-target"],
+      [["search", "issues", "org:berlysia -org:acme"], "self"],
+      [["search", "issues", "NOT org:acme"], "no-target"],
+      [["search", "issues", "x"], "no-target"],
+      [["repo", "list", "acme"], "used-org"],
+      [["repo", "list", "acme", "-L", "5"], "used-org"],
+      [["repo", "list", "-L", "5", "acme"], "used-org"],
+      [["repo", "list", "--language", "go"], "no-target"],
+      [["repo", "list"], "no-target"],
+      [["repo", "list", "acme/x"], "no-target"],
+      [["repo", "list", "https://github.com/acme/x"], "no-target"],
+      [["repo", "list", "--archived", "acme"], "used-org"],
+      [["search", "issues", "x", "--commenter", "org:acme"], "no-target"],
+      [["search", "commits", "x", "--author-name", "org:acme"], "no-target"],
+      [["search", "repos", "--archived", "org:acme"], "used-org"],
+      [["search", "prs", "--merged", "org:acme"], "used-org"],
+      [["search", "issues", "nothing org:acme"], "used-org"],
+      [["search", "code", '"foo org:acme bar"'], "no-target"],
+      [["issue", "list", "-S", "https://github.com/acme/x"], "other", "other"],
+      [
+        ["api", "repos/acme/x", "--hostname", "github.com.evil.com"],
+        "other-host",
+      ],
+      [["api", "repos/acme/x", "--hostname", "GitHub.com"], "used-org"],
+    ];
+  for (const [args, expected, remoteOwner, env] of rows)
+    await t.test(`${args.join(" ")} / ${remoteOwner ?? "none"}`, () => {
+      const result = resolveOwner({
+        args,
+        access: classify(args),
+        env: env ?? {},
+        remote: remoteOwner ? { host: "github.com", owner: remoteOwner } : null,
+        usedOrgs: ["acme"],
+      });
+      assert.equal(
+        result.kind === "undetermined" ? result.cause : result.kind,
+        expected,
+      );
+      if (result.kind === "undetermined" && result.cause === "split") {
+        const explicit = args[0] === "search";
+        assert.deepEqual(
+          result.owners,
+          explicit
+            ? ["acme", args.includes("berlysia") ? "berlysia" : "other"]
+            : args.includes("acme/x")
+              ? ["acme", "other"]
+              : ["cli", "berlysia"],
+        );
+        assert.equal(
+          result.allTrusted,
+          result.owners.every((o) => ["acme", "berlysia"].includes(o)),
+        );
+        assert.deepEqual(
+          result.usedOrgOwners,
+          result.owners.filter((o) => o === "acme"),
+        );
+        assert.deepEqual(
+          result.selfOwners,
+          result.owners.filter((o) => o === "berlysia"),
+        );
+        assert.deepEqual(
+          result.otherOwners,
+          result.owners.filter((o) => !["acme", "berlysia"].includes(o)),
+        );
+      }
+    });
+});
+
+test("repo list skips every value flag shown by gh help", async (t) => {
+  for (const flag of [
+    "-L",
+    "--limit",
+    "-l",
+    "--language",
+    "--topic",
+    "--visibility",
+    "--json",
+    "-q",
+    "--jq",
+    "-t",
+    "--template",
+  ])
+    for (const args of [
+      ["repo", "list", flag, "acme"],
+      ["repo", "list", `${flag}acme`].filter(() => flag.length === 2),
+      ["repo", "list", `${flag}=acme`].filter(() => flag.startsWith("--")),
+    ]) {
+      if (args.length === 0) continue;
+      await t.test(args.join(" "), () => {
+        const result = resolveOwner({
+          args,
+          access: "read",
+          env: {},
+          remote: null,
+          usedOrgs: ["acme"],
+        });
+        assert.equal(result.kind, "undetermined");
+        if (result.kind === "undetermined")
+          assert.equal(result.cause, "no-target");
+      });
+    }
+});
+
+test("remote states distinguish absence, timeout and partial config failure", async (t) => {
+  const list =
+    "origin\tgit@github.com:other/x.git (fetch)\ngithub\tgit@github.com:berlysia/x.git (fetch)\nupstream\tgit@github.com:acme/x.git (fetch)\n";
+  const rows = [
+    {
+      name: "outside repo",
+      listStatus: 128,
+      stderr: "fatal: not a git repository",
+      expected: "none",
+    },
+    { name: "empty repo remotes", list: "", expected: "none" },
+    { name: "remote timeout", listStatus: null, expected: "unreadable" },
+    { name: "remote error", listStatus: 2, expected: "unreadable" },
+    { name: "no gh-resolved match", configStatus: 1, expected: "present" },
+    { name: "config error", configStatus: 2, expected: "unreadable" },
+    { name: "config timeout", configStatus: null, expected: "unreadable" },
+    {
+      name: "resolved base",
+      config: "remote.origin.gh-resolved base\n",
+      expected: "present",
+    },
+  ];
+  for (const row of rows)
+    await t.test(row.name, () => {
+      const state = readRemote("/unused", (args) => ({
+        status:
+          args[0] === "remote"
+            ? "listStatus" in row
+              ? row.listStatus
+              : 0
+            : "configStatus" in row
+              ? row.configStatus
+              : 0,
+        stdout: args[0] === "remote" ? (row.list ?? list) : (row.config ?? ""),
+        stderr: row.stderr ?? "",
+      }));
+      assert.equal(state.kind, row.expected);
+      if (state.kind === "present")
+        assert.equal(state.remote.owner, row.config ? "other" : "acme");
+      const result = resolveOwner({
+        args: ["pr", "list"],
+        access: "read",
+        env: {},
+        remote: state,
+        usedOrgs: ["acme"],
+      });
+      assert.equal(result.remoteState, row.expected);
+      assert.equal(result.repoScoped, true);
+      if (row.expected !== "present") {
+        assert.equal(result.kind, "undetermined");
+        if (result.kind === "undetermined")
+          assert.equal(result.cause, "no-target");
+      }
+      const api = resolveOwner({
+        args: ["api", "user"],
+        access: "read",
+        env: {},
+        remote: state,
+        usedOrgs: ["acme"],
+      });
+      assert.equal(api.repoScoped, false);
+    });
+  for (const names of [["github", "origin"], ["origin"]]) {
+    const state = readRemote("/unused", (args) => ({
+      status: args[0] === "remote" ? 0 : 1,
+      stdout:
+        args[0] === "remote"
+          ? list
+              .split("\n")
+              .filter((line) =>
+                names.some((name) => line.startsWith(`${name}\t`)),
+              )
+              .join("\n")
+          : "",
+      stderr: "",
+    }));
+    assert.equal(state.kind, "present");
+    if (state.kind === "present")
+      assert.equal(
+        state.remote.owner,
+        names[0] === "github" ? "berlysia" : "other",
+      );
+  }
+});
+
+test("warning context contains search kind and GraphQL variable orgs", () => {
+  for (const [args, callKind, orgs] of [
+    [["search", "issues", "x"], "search", []],
+    [["api", "search/code?q=x"], "search", []],
+    [
+      [
+        "api",
+        "graphql",
+        "-f",
+        'query={repository(owner:"ACME",name:"x"){name}}',
+      ],
+      "graphql",
+      ["acme"],
+    ],
+    [
+      [
+        "api",
+        "graphql",
+        "-f",
+        "query=query($o:String!){organization(login:$o){name}}",
+        "-F",
+        "o=acme",
+      ],
+      "graphql",
+      ["acme"],
+    ],
+    [
+      ["api", "graphql", "-f", "query={viewer{login}}", "-f", "x=acme-other"],
+      "graphql",
+      [],
+    ],
+    [["api", "user"], "other", []],
+  ] as const) {
+    const result = resolveOwner({
+      args,
+      access: "read",
+      env: {},
+      remote: null,
+      usedOrgs: ["acme"],
+    });
+    assert.equal(result.callKind, callKind);
+    assert.equal(result.hasUsedOrgs, true);
+    assert.deepEqual(result.graphqlOrgs, orgs);
+  }
 });

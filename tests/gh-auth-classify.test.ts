@@ -153,7 +153,7 @@ const cases: Array<{
   {
     name: "foreign --hostname still classifies command access",
     args: ["api", "user", "--hostname", "example.com"],
-    expected: "write",
+    expected: "read",
   },
   {
     name: "foreign remote still classifies command access",
@@ -206,6 +206,37 @@ test("explicit API methods and field safety", async (t) => {
     ],
     [["api", "-X", "GET", "-X", "GET", "user"], "read"],
     [["api", "user", "--method"], "write"],
+  ];
+  for (const [args, expected] of rows)
+    await t.test(args.join(" "), () => assert.equal(classify(args), expected));
+});
+
+test("read reach classification guards", async (t) => {
+  const rows: Array<[string[], "read" | "write"]> = [
+    [["api", "repos/acme/x", "--hostname", "github.com"], "read"],
+    [["api", "repos/acme/x", "--hostname=github.com"], "read"],
+    [
+      ["api", "repos/acme/x", "--hostname", "github.com", "-X", "POST"],
+      "write",
+    ],
+    [["issue", "create", "-R", "acme/x", "-t", "--help", "-b", "y"], "write"],
+    [["issue", "create", "-R", "acme/x", "-t", "-h"], "write"],
+    [["pr", "list", "--help"], "read"],
+    [["pr", "list", "--web", "--help"], "write"],
+    [["--help"], "read"],
+    [["issue", "create", "--help"], "read"],
+    [["copilot", "--", "-p", "x"], "write"],
+    [["copilot", "suggest", "x"], "write"],
+    [["copilot", "--help"], "write"],
+    [["agent-task", "create", "x"], "write"],
+    [["agent-task", "--", "x"], "write"],
+    [["agent-task", "list"], "read"],
+    [["agent-task", "view", "1"], "read"],
+    [["agent-task", "--help"], "read"],
+    [["myalias", "--help"], "write"],
+    [["myalias", "-h"], "write"],
+    [["myext", "x", "--help"], "write"],
+    [["pr", "--", "list"], "write"],
   ];
   for (const [args, expected] of rows)
     await t.test(args.join(" "), () => assert.equal(classify(args), expected));
