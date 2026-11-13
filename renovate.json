@@ -3,6 +3,7 @@
   "extends": ["github>berlysia/renovate-config"],
   "prHourlyLimit": 0,
   "schedule": ["* * * * 1"],
+  "rebaseWhen": "conflicted",
   "automergeStrategy": "merge-commit",
   "customManagers": [
     {
