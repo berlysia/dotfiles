@@ -20,14 +20,12 @@ import {
   SPEC_NORMALIZERS,
 } from "./document-hash.ts";
 import {
-  type ExtensionApprover,
   formatExtensionLogLine,
   sanitizeExtensionReason,
 } from "./round-extension-log.ts";
 import { isProseOnlyChange } from "./workflow-files.ts";
 import {
   type AutoReviewMarker,
-  lastPassMarkerRound,
   parseLatestAutoReviewMarker,
   STRICT_PLAN_STATUS,
 } from "./workflow-marker.ts";
@@ -60,31 +58,6 @@ export interface ReviewerRule {
 export const MAX_ADDITIONAL_REVIEWERS = 3;
 
 /**
- * Rounds allowed per review cycle before `workflow-cli round` refuses and the
- * model must present the Executive Summary and ask the human for direction
- * (spec K1). A cycle resets at the last `verdict=pass` marker
- * (`lastPassMarkerRound`), so approval starts a fresh budget. Shared by
- * `cli/workflow.ts` (the refusal) and this module's own round-budget notice
- * in `buildRecommendation` so the two never quote different numbers.
- */
-export const ROUND_BUDGET = 3;
-
-/**
- * Upper bound of rounds per cycle that may be continued on the operator's own
- * judgment (`--self-extend`). Past it, only a `review-reframer` consultation
- * (or the human) may continue.
- */
-export const ROUND_SELF_CAP = 6;
-
-/**
- * Upper bound of rounds per cycle that may be continued on the reframer's
- * recommendation (`--reframer-extend`). 9 is a design value that keeps the
- * 3-round stride of `ROUND_BUDGET`; it is not derived from convergence data.
- * Past it only the human's `--extend` continues.
- */
-export const ROUND_REFRAMER_CAP = 9;
-
-/**
  * Agent name of the problem-reframing consultant. It is a name, never a model:
  * the model is chosen in the agent definition's frontmatter so swapping it
  * touches one line. Deliberately absent from every reviewer roster — it is not
@@ -92,13 +65,8 @@ export const ROUND_REFRAMER_CAP = 9;
  */
 export const REFRAMER_AGENT = "review-reframer";
 
-export type RoundBudgetPhase =
-  | "open"
-  | "self-extendable"
-  | "reframer-review"
-  | "human-only";
+export type RoundBudgetPhase = "open" | "human-only";
 
-export type { ExtensionApprover };
 export { formatExtensionLogLine, sanitizeExtensionReason };
 
 /**
@@ -107,40 +75,11 @@ export { formatExtensionLogLine, sanitizeExtensionReason };
  * one function so they can never disagree about where a cap sits.
  */
 export function getRoundBudgetPhase(roundsInCycle: number): RoundBudgetPhase {
-  if (roundsInCycle < ROUND_BUDGET) return "open";
-  if (roundsInCycle < ROUND_SELF_CAP) return "self-extendable";
-  if (roundsInCycle < ROUND_REFRAMER_CAP) return "reframer-review";
-  return "human-only";
+  return roundsInCycle === 0 ? "open" : "human-only";
 }
 
-const EXTENSION_PERMISSIONS: Record<
-  RoundBudgetPhase,
-  ReadonlySet<ExtensionApprover>
-> = {
-  open: new Set(["human", "self", "reframer"]),
-  "self-extendable": new Set(["human", "self"]),
-  "reframer-review": new Set(["human", "reframer"]),
-  "human-only": new Set(["human"]),
-};
-
-/** The phase x approver permission table; the CLI holds no copy of it. */
-export function isExtensionAllowed(
-  phase: RoundBudgetPhase,
-  approver: ExtensionApprover,
-): boolean {
-  return EXTENSION_PERMISSIONS[phase].has(approver);
-}
-
-/**
- * Rounds used in the current review cycle: headings present minus the round
- * of the last pass marker. An anomalous `round=` above the heading count
- * clamps to 0 (open side) rather than refusing on bad data.
- */
 export function getRoundsInCycle(content: string): number {
-  return Math.max(
-    0,
-    countReviewerOutputsRounds(content) - lastPassMarkerRound(content),
-  );
+  return countReviewerOutputsRounds(content);
 }
 
 export function bareSlug(subagentType: string): string {
@@ -149,102 +88,16 @@ export function bareSlug(subagentType: string): string {
 }
 
 export function formatRoundBudgetHeadline(
-  phase: Exclude<RoundBudgetPhase, "open">,
+  _phase: Exclude<RoundBudgetPhase, "open">,
 ): string {
-  switch (phase) {
-    case "self-extendable":
-      return `Round budget reached (${ROUND_BUDGET})`;
-    case "reframer-review":
-      return `Round self cap reached (${ROUND_SELF_CAP})`;
-    case "human-only":
-      return `Round reframer cap reached (${ROUND_REFRAMER_CAP})`;
-  }
+  return "One review round completed";
 }
 
-export function getReframerReviewFileName(docName: string): string {
-  return `reframer-review.${docName}`;
-}
-
-/**
- * Operator instructions for each capped phase. Shared by the CLI refusal and
- * the recommendation notice; `docName` is needed because the reframer's record
- * file is named after the document.
- */
 export function formatRoundBudgetGuidance(
-  phase: Exclude<RoundBudgetPhase, "open">,
+  _phase: Exclude<RoundBudgetPhase, "open">,
   docName: string,
 ): string {
-  switch (phase) {
-    case "self-extendable":
-      return [
-        "Continue on your own judgment; the human is not asked at this stage. Record why with a cause:",
-        "landing = the remaining findings can be fixed without changing Key Decisions or the Alternatives section; not-narrowing = the findings are not narrower than the previous round's (fewer non-pass reviewers, or more localized findings rather than a recurrence); blocker = the latest verdict is blocker; kd-changed = Key Decisions or the Alternatives section changed since the last round (use with --full).",
-        "The CLI checks blocker against the latest verdict and kd-changed against the sections; landing and not-narrowing are taken as you state them.",
-        "If the latest non-pass findings point at a sentence or mechanism added in the previous round, consider removing it, or moving it to impl-notes, before adding more.",
-        `Run \`workflow-cli round ${docName} --self-extend --cause <landing|kd-changed|blocker|not-narrowing> --reason "non-pass N→M; remaining: <summary>"\` (up to Round ${ROUND_SELF_CAP}).`,
-        `Only if the human has told you to continue, \`workflow-cli round ${docName} --extend --reason "<their instruction>"\` also works.`,
-      ].join(" ");
-    case "reframer-review": {
-      const recordFile = getReframerReviewFileName(docName);
-      return [
-        `If the record file ${recordFile} has no Reframer Review section for this cycle, launch the reframer with the Agent tool (subagent_type: ${REFRAMER_AGENT}), passing the document path and a summary of the non-pass findings of every round (which ones persisted or recurred). If it cannot be launched, say so in Open Questions and ask the human; do not substitute another agent. If the record file already has this cycle's section, do not relaunch.`,
-        "The reframer returns a cause hypothesis and one recommendation among: (a) continue with the current framing, (b) reframe the problem (/scope-guard decomposition, spec + plan-N split, or redefining goal / constraints / Key Decisions), (c) go to approval with the known unresolved findings stated, (d) withdraw.",
-        `Append its result to ${recordFile} as a \`## Reframer Review (Round N)\` section with one-line fields agent / recommendation / rejected / hypothesis / plan (N = latest stamped round; no \`## \` lines in the body).`,
-        `If the recommendation is exactly (a), continue with \`workflow-cli round ${docName} --reframer-extend --reason "reframer: (a) <landing outlook>; rejected: <why (b)-(d) were rejected>"\` (up to Round ${ROUND_REFRAMER_CAP}) and put the extension counts, the record file path and the section summary in the Executive Summary.`,
-        `If it is (b), (c) or (d), put the result in the Executive Summary's Open Questions and wait for the human (the adoption of (b) is the human's decision). Only if the human tells you to continue, run \`workflow-cli round ${docName} --extend --reason "<their instruction>"\`.`,
-      ].join(" ");
-    }
-    case "human-only":
-      return [
-        `Put the Reframer Review section of ${getReframerReviewFileName(docName)} and the Round ${ROUND_SELF_CAP + 1}-${ROUND_REFRAMER_CAP} progress in the Executive Summary and ask the human for direction. Do not relaunch the reframer.`,
-        `Only if the human tells you to continue, run \`workflow-cli round ${docName} --extend --reason "<their instruction>"\`.`,
-      ].join(" ");
-  }
-}
-
-/**
- * Last `## Reframer Review (Round N)` section of a reframer record file.
- * `- agent:` / `- recommendation:` are read only at line start and must occur
- * exactly once in the section, so a recommendation cannot be smuggled in from
- * another field's body. Exact-value judgment is left to the caller.
- */
-export function parseLatestReframerReview(
-  content: string,
-): { round: number; agent: string; recommendation: string } | null {
-  const lines = content.split("\n");
-  let start = -1;
-  let roundText = "";
-  for (let i = 0; i < lines.length; i++) {
-    const heading = /^## Reframer Review \(Round (.*)\)\s*$/.exec(
-      lines[i] ?? "",
-    );
-    if (heading) {
-      start = i;
-      roundText = heading[1] ?? "";
-    }
-  }
-  if (start === -1 || !/^\d+$/.test(roundText)) return null;
-
-  const agents: string[] = [];
-  const recommendations: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("## ")) break;
-    const agent = /^- agent:(.*)$/.exec(line);
-    if (agent) agents.push((agent[1] ?? "").trim());
-    const recommendation = /^- recommendation:(.*)$/.exec(line);
-    if (recommendation) recommendations.push((recommendation[1] ?? "").trim());
-  }
-  const agent = agents[0];
-  const recommendation = recommendations[0];
-  if (
-    agents.length !== 1 ||
-    recommendations.length !== 1 ||
-    agent === undefined ||
-    recommendation === undefined
-  ) {
-    return null;
-  }
-  return { round: Number.parseInt(roundText, 10), agent, recommendation };
+  return `Address findings and stamp. If another review is needed, ask the human to run \`workflow-cli round ${docName} --extend --reason "<their instruction>"\`.`;
 }
 
 /**
@@ -793,10 +646,8 @@ export function buildRecommendation(
     "Do NOT present review results to the user before completing the intent alignment triage.",
   );
 
-  // The staged notice speaks only once the newest round is stamped: right
-  // after `round` inserts an empty skeleton, the previous round's stale result
-  // must not prompt a reframer consultation. A marker without `round=`
-  // (legacy) counts as stamped.
+  // Do not give guidance for a stale result while the newest round is unstamped.
+  // A legacy marker without `round=` counts as stamped.
   const marker = parseLatestAutoReviewMarker(planContent);
   const markerRound = latestMarkerRound(planContent);
   const newestRoundStamped = markerRound === null || markerRound === roundCount;

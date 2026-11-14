@@ -263,6 +263,18 @@ describe("selectReviewers", () => {
 });
 
 describe("buildRecommendation with dynamic reviewers", () => {
+  it("asks the human for another review after the first stamped round", () => {
+    const text = buildRecommendation(
+      "/tmp/plan.md",
+      null,
+      "## Reviewer Outputs (Round 1)\n\n<!-- auto-review: verdict=needs-work; hash=1; round=1 -->\n",
+    );
+    ok(text.includes("One review round completed"));
+    ok(text.includes("--extend --reason"));
+    ok(!text.includes("--self-extend"));
+    ok(!text.includes("--reframer-extend"));
+  });
+
   it("always includes logic-validator, scope-justification-reviewer, decision-quality-reviewer, and greenfield-perspective-reviewer", () => {
     const result = buildRecommendation(
       "/tmp/plan.md",

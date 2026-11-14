@@ -18,25 +18,18 @@ import {
   canSkip,
   type CacheState,
   computeDocumentHash,
-  type ExtensionApprover,
   formatExtensionLogLine,
   formatRoundBudgetGuidance,
   formatRoundBudgetHeadline,
-  getReframerReviewFileName,
   getRoundBudgetPhase,
   getRoundsInCycle,
   isCompleteAndChanged,
-  isExtensionAllowed,
   isRecordedAgentSlug,
-  parseLatestReframerReview,
   PLAN_REVIEWERS,
   planRoundReviewers,
   readDocCache,
   REFRAMER_AGENT,
   REVIEWER_CATALOG,
-  ROUND_BUDGET,
-  ROUND_REFRAMER_CAP,
-  ROUND_SELF_CAP,
   type RoundBudgetPhase,
   sanitizeExtensionReason,
   scanPlaceholders,
@@ -550,13 +543,8 @@ const roundsN = (n: number) =>
 describe("workflow-review-core: getRoundBudgetPhase", () => {
   const table: Array<[number, RoundBudgetPhase]> = [
     [0, "open"],
-    [ROUND_BUDGET - 1, "open"],
-    [ROUND_BUDGET, "self-extendable"],
-    [ROUND_SELF_CAP - 1, "self-extendable"],
-    [ROUND_SELF_CAP, "reframer-review"],
-    [ROUND_REFRAMER_CAP - 1, "reframer-review"],
-    [ROUND_REFRAMER_CAP, "human-only"],
-    [12, "human-only"],
+    [1, "human-only"],
+    [9, "human-only"],
   ];
   for (const [rounds, phase] of table) {
     it(`${rounds} rounds in cycle -> ${phase}`, () => {
@@ -565,49 +553,25 @@ describe("workflow-review-core: getRoundBudgetPhase", () => {
   }
 });
 
-describe("workflow-review-core: isExtensionAllowed", () => {
-  const phases: RoundBudgetPhase[] = [
-    "open",
-    "self-extendable",
-    "reframer-review",
-    "human-only",
-  ];
-  const approvers: ExtensionApprover[] = ["human", "self", "reframer"];
-  const allowed: Record<RoundBudgetPhase, ExtensionApprover[]> = {
-    open: ["human", "self", "reframer"],
-    "self-extendable": ["human", "self"],
-    "reframer-review": ["human", "reframer"],
-    "human-only": ["human"],
-  };
-  for (const phase of phases) {
-    for (const approver of approvers) {
-      const expected = allowed[phase].includes(approver);
-      it(`${phase} x ${approver} -> ${expected}`, () => {
-        strictEqual(isExtensionAllowed(phase, approver), expected);
-      });
-    }
-  }
-});
-
 describe("workflow-review-core: getRoundsInCycle", () => {
   it("counts every round when there is no pass marker", () => {
     strictEqual(getRoundsInCycle(roundsN(4)), 4);
   });
-  it("counts from the last pass marker's round=", () => {
+  it("counts all headings after a pass marker", () => {
     const content = `${roundsN(9)}\n<!-- auto-review: verdict=pass; hash=1; round=3 -->\n`;
-    strictEqual(getRoundsInCycle(content), 6);
+    strictEqual(getRoundsInCycle(content), 9);
   });
   it("treats a pass marker without round= as cycle start 0", () => {
     const content = `${roundsN(3)}\n<!-- auto-review: verdict=pass; hash=1 -->\n`;
     strictEqual(getRoundsInCycle(content), 3);
   });
-  it("is 0 right after a pass at the current round", () => {
+  it("keeps the count after a pass at the current round", () => {
     const content = `${roundsN(3)}\n<!-- auto-review: verdict=pass; hash=1; round=3 -->\n`;
-    strictEqual(getRoundsInCycle(content), 0);
+    strictEqual(getRoundsInCycle(content), 3);
   });
-  it("clamps an anomalous round= above the heading count to 0", () => {
+  it("ignores a marker round above the heading count", () => {
     const content = `${roundsN(2)}\n<!-- auto-review: verdict=pass; hash=1; round=5 -->\n`;
-    strictEqual(getRoundsInCycle(content), 0);
+    strictEqual(getRoundsInCycle(content), 2);
   });
 });
 
@@ -629,84 +593,15 @@ describe("workflow-review-core: bareSlug / isRecordedAgentSlug", () => {
 });
 
 describe("workflow-review-core: round budget wording", () => {
-  it("formatRoundBudgetHeadline names the cap reached", () => {
-    strictEqual(
-      formatRoundBudgetHeadline("self-extendable"),
-      `Round budget reached (${ROUND_BUDGET})`,
-    );
-    strictEqual(
-      formatRoundBudgetHeadline("reframer-review"),
-      `Round self cap reached (${ROUND_SELF_CAP})`,
-    );
+  it("directs another review to the human", () => {
     strictEqual(
       formatRoundBudgetHeadline("human-only"),
-      `Round reframer cap reached (${ROUND_REFRAMER_CAP})`,
+      "One review round completed",
     );
-  });
-
-  it("self-extendable guidance tells the operator to self-extend with a cause, without asking the human", () => {
-    const text = formatRoundBudgetGuidance("self-extendable", "plan.md");
-    ok(text.includes("--self-extend --cause"));
-    for (const cause of ["landing", "kd-changed", "blocker", "not-narrowing"]) {
-      ok(text.includes(cause), `missing: ${cause}`);
-    }
-    ok(text.includes("--reason"));
-    ok(!text.includes("ask the human"));
-    ok(!text.includes("--reframer-extend"));
-  });
-
-  it("self-extendable guidance asks whether the previous round's additions drew the findings", () => {
-    const text = formatRoundBudgetGuidance("self-extendable", "plan.md");
-    ok(text.includes("before adding more"));
-    ok(text.includes("impl-notes"));
-    for (const phase of ["reframer-review", "human-only"] as const) {
-      ok(
-        !formatRoundBudgetGuidance(phase, "plan.md").includes(
-          "before adding more",
-        ),
-        `unexpected in ${phase}`,
-      );
-    }
-  });
-
-  it("reframer-review guidance tells the operator how to consult and record", () => {
-    const text = formatRoundBudgetGuidance("reframer-review", "plan.md");
-    for (const needle of [
-      `subagent_type: ${REFRAMER_AGENT}`,
-      "reframer-review.plan.md",
-      "(a)",
-      "(b)",
-      "(c)",
-      "(d)",
-      "/scope-guard",
-      "--reframer-extend --reason",
-      "--extend --reason",
-      String(ROUND_REFRAMER_CAP),
-      "do not relaunch",
-    ]) {
-      ok(text.includes(needle), `missing: ${needle}`);
-    }
-    ok(!text.includes("--self-extend"));
-    ok(!text.includes("model"));
-  });
-
-  it("human-only guidance leaves continuation to --extend", () => {
     const text = formatRoundBudgetGuidance("human-only", "plan.md");
+    ok(text.includes("stamp"));
     ok(text.includes("--extend --reason"));
     ok(!text.includes("--self-extend"));
-    ok(!text.includes("--reframer-extend"));
-  });
-
-  it("never names a concrete model", () => {
-    const phases = [
-      "self-extendable",
-      "reframer-review",
-      "human-only",
-    ] as const;
-    for (const phase of phases) {
-      const text = `${formatRoundBudgetHeadline(phase)}\n${formatRoundBudgetGuidance(phase, "plan.md")}`;
-      ok(!/fable|opus|sonnet/i.test(text), `${phase} names a model`);
-    }
   });
 });
 
@@ -752,72 +647,6 @@ describe("workflow-review-core: extension log helpers", () => {
   });
 });
 
-describe("workflow-review-core: reframer review record", () => {
-  it("getReframerReviewFileName prefixes the document name", () => {
-    strictEqual(
-      getReframerReviewFileName("plan.md"),
-      "reframer-review.plan.md",
-    );
-    strictEqual(
-      getReframerReviewFileName("plan-2.md"),
-      "reframer-review.plan-2.md",
-    );
-  });
-
-  const section = (round: string, agent: string, rec: string) =>
-    `## Reframer Review (Round ${round})\n- agent: ${agent}\n- recommendation: ${rec}\n- rejected: r\n`;
-
-  it("returns the last section", () => {
-    const content = `${section("6", "review-reframer", "(a)")}\n${section("7", "review-reframer", "(b)")}`;
-    deepStrictEqual(parseLatestReframerReview(content), {
-      round: 7,
-      agent: "review-reframer",
-      recommendation: "(b)",
-    });
-  });
-  it("trims values but leaves trailing text for the caller to judge", () => {
-    const content = section("6", "  review-reframer ", " (a) 続行 ");
-    deepStrictEqual(parseLatestReframerReview(content), {
-      round: 6,
-      agent: "review-reframer",
-      recommendation: "(a) 続行",
-    });
-  });
-  it("returns null without a section or with a non-numeric round", () => {
-    strictEqual(parseLatestReframerReview("nothing here\n"), null);
-    strictEqual(
-      parseLatestReframerReview(section("x", "review-reframer", "(a)")),
-      null,
-    );
-  });
-  it("ends a section at the next ## line", () => {
-    const content = `${section("6", "review-reframer", "(a)")}## Other\n- recommendation: (b)\n`;
-    strictEqual(parseLatestReframerReview(content)?.recommendation, "(a)");
-  });
-  it("returns null when agent or recommendation is missing", () => {
-    strictEqual(
-      parseLatestReframerReview(
-        "## Reframer Review (Round 6)\n- recommendation: (a)\n",
-      ),
-      null,
-    );
-    strictEqual(
-      parseLatestReframerReview(
-        "## Reframer Review (Round 6)\n- agent: review-reframer\n",
-      ),
-      null,
-    );
-  });
-  it("returns null when recommendation appears twice in a section", () => {
-    const content = `${section("6", "review-reframer", "(b)")}- recommendation: (a)\n`;
-    strictEqual(parseLatestReframerReview(content), null);
-  });
-  it("returns null when the agent line exists only in an earlier section", () => {
-    const content = `${section("6", "review-reframer", "(a)")}\n## Reframer Review (Round 7)\n- recommendation: (a)\n`;
-    strictEqual(parseLatestReframerReview(content), null);
-  });
-});
-
 describe("workflow-review-core: reframer agent definition", () => {
   const agentFile = join(
     dirname(fileURLToPath(import.meta.url)),
@@ -845,50 +674,41 @@ describe("workflow-review-core: staged round budget notice", () => {
     `<!-- auto-review: verdict=needs-work; hash=1; round=${round} -->\n`;
   const pass = (round: number) =>
     `<!-- auto-review: verdict=pass; hash=0; round=${round} -->\n`;
-  const headlines = [
-    "Round budget reached",
-    "Round self cap reached",
-    "Round reframer cap reached",
-  ];
+  const headlines = ["One review round completed"];
 
-  it("is silent below the budget", () => {
+  it("requires human extension after two rounds", () => {
     const text = notice(`## Goal\nx\n${roundsN(2)}\n${nw(2)}`);
-    for (const h of headlines) ok(!text.includes(h));
+    ok(text.includes("--extend --reason"));
   });
   for (const n of [3, 5]) {
-    it(`rounds(${n}) offers a self extension`, () => {
+    it(`rounds(${n}) requires human extension`, () => {
       const text = notice(`## Goal\nx\n${roundsN(n)}\n${nw(n)}`);
-      ok(text.includes(`Round budget reached (${ROUND_BUDGET})`));
-      ok(text.includes("--self-extend --cause"));
-      ok(!text.includes("ask the human"));
-      ok(!text.includes("Round self cap reached"));
+      ok(text.includes("--extend --reason"));
+      ok(!text.includes("--self-extend"));
     });
   }
   for (const n of [6, 8]) {
-    it(`rounds(${n}) points at the reframer`, () => {
+    it(`rounds(${n}) requires human extension`, () => {
       const text = notice(`## Goal\nx\n${roundsN(n)}\n${nw(n)}`);
-      ok(text.includes(`Round self cap reached (${ROUND_SELF_CAP})`));
-      ok(text.includes("review-reframer"));
-      ok(text.includes("--reframer-extend"));
+      ok(text.includes("--extend --reason"));
       ok(!text.includes("--self-extend"));
     });
   }
   for (const n of [9, 10]) {
     it(`rounds(${n}) is human-only`, () => {
       const text = notice(`## Goal\nx\n${roundsN(n)}\n${nw(n)}`);
-      ok(text.includes(`Round reframer cap reached (${ROUND_REFRAMER_CAP})`));
+      ok(text.includes("One review round completed"));
       ok(text.includes("--extend --reason"));
       ok(!text.includes("--reframer-extend"));
     });
   }
-  it("uses the in-cycle count after a pass (6 in cycle)", () => {
+  it("requires human extension after a pass (nine headings)", () => {
     const text = notice(`${roundsN(9)}\n${pass(3)}${nw(9)}`);
-    ok(text.includes("Round self cap reached"));
+    ok(text.includes("--extend --reason"));
   });
-  it("uses the in-cycle count after a pass (3 in cycle)", () => {
+  it("requires human extension after a pass (six headings)", () => {
     const text = notice(`${roundsN(6)}\n${pass(3)}${nw(6)}`);
-    ok(text.includes("Round budget reached"));
-    ok(!text.includes("Round self cap reached"));
+    ok(text.includes("--extend --reason"));
   });
 
   it("stays silent while the newest round is only a skeleton", () => {
@@ -896,12 +716,12 @@ describe("workflow-review-core: staged round budget notice", () => {
     for (const h of headlines) ok(!text.includes(h));
   });
   it("speaks once the newest round is stamped", () => {
-    ok(notice(`${roundsN(6)}\n${nw(6)}`).includes("Round self cap reached"));
+    ok(notice(`${roundsN(6)}\n${nw(6)}`).includes("--extend --reason"));
   });
   it("treats a marker without round= as stamped", () => {
     const text = notice(
       `${roundsN(6)}\n<!-- auto-review: verdict=needs-work; hash=1 -->\n`,
     );
-    ok(text.includes("Round self cap reached"));
+    ok(text.includes("--extend --reason"));
   });
 });

@@ -36,12 +36,7 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
-import {
-  appendDesignBaseline,
-  computeDecisionSectionsHash,
-  decideRoundExtension,
-  readDesignBaseline,
-} from "../lib/design-baseline.ts";
+import { computeReviewHash } from "../lib/document-hash.ts";
 import { expandTilde } from "../lib/path-utils.ts";
 import {
   formatExtensionTally,
@@ -73,7 +68,6 @@ import { isStrictlyUnderProjectSubdir } from "../lib/workflow-fs.ts";
 import {
   parseLatestAutoReviewMarker,
   lastPassMarkerRound,
-  latestMarkerAfterLastPass,
 } from "../lib/workflow-marker.ts";
 import {
   getWorkflowDocumentType,
@@ -85,23 +79,13 @@ import {
   computeDesignHash,
   computeDocumentHash,
   countReviewerOutputsRounds,
-  type ExtensionApprover,
   formatExtensionLogLine,
-  formatRoundBudgetGuidance,
-  formatRoundBudgetHeadline,
-  getReframerReviewFileName,
   getRoundBudgetPhase,
   getRoundsInCycle,
-  isExtensionAllowed,
   isRecordedAgentSlug,
   PLAN_NORMALIZERS,
-  parseLatestReframerReview,
   planRoundReviewers,
-  REFRAMER_AGENT,
   APPROVAL_SUMMARY_RULE_LINES,
-  ROUND_BUDGET,
-  ROUND_REFRAMER_CAP,
-  ROUND_SELF_CAP,
   type RoundReviewerPlan,
   reviewersForDocumentType,
   sanitizeExtensionReason,
@@ -356,7 +340,7 @@ reset is not a way out when stuck; use status and this help to find the next ste
 commands:
   status                      show the workflow state of the session
   dir                         print the workflow dir (wfDir=...)
-  round <doc>                 insert a review round skeleton
+  round <doc>                 insert the document's one review round; human-requested extensions use --extend --reason
   stamp <doc>                 record the round verdict and hash
   triage <doc>                record the intent alignment triage result
   ask-approval                print the approval question text
@@ -368,7 +352,7 @@ flags:
   --full                      round: a full round (Key Decisions changed)
   --verdict <pass|needs-work|blocker>   stamp: the round verdict
   --reviewers <a+b>           stamp: the reviewers that ran
-  --self-extend --cause <v>   round: extend the round budget on your own
+  --extend --reason "<why>"   round: extend after the human requests another review
   --adopted <N>               triage: findings adopted
   --excluded <M>              triage: findings excluded
   --plan <P>                  triage: findings to decide in the plan
@@ -770,12 +754,6 @@ function appendRoundBaseline(wfDir: string, round: number, now: Date): void {
   }
 }
 
-const EXTENSION_NOTES: Record<ExtensionApprover, string> = {
-  human: `extended beyond round budget (${ROUND_BUDGET})`,
-  self: `self-extended beyond round budget (${ROUND_BUDGET}); self cap ${ROUND_SELF_CAP}`,
-  reframer: `reframer-extended beyond self cap (${ROUND_SELF_CAP}); reframer cap ${ROUND_REFRAMER_CAP}`,
-};
-
 function isBareMarkdownName(name: string): boolean {
   return name.endsWith(".md") && name.length > ".md".length;
 }
@@ -797,67 +775,6 @@ function provenanceLines(wfDir: string, source: string, wrote: string): string {
   return `wfDir=${wfDir}\nsource=${source}\nwrote=${wrote}\n`;
 }
 
-/**
- * Why a `--reframer-extend` is not backed, or null when it is. The claim that
- * the reframer recommended continuing rests on two artifacts: the record file
- * section the main loop wrote, and the ledger line the launch hook wrote. The
- * section must be the cycle's single consultation (round = cycle start + self
- * cap), so appending a later section cannot redo it. Neither artifact proves
- * the recommendation was truthfully transcribed (an accepted limitation).
- */
-function checkReframerBacking(
-  wfDir: string,
-  docName: string,
-  docContent: string,
-  deps: RunWorkflowCliDeps,
-): string | null {
-  const recordName = getReframerReviewFileName(docName);
-  const recordPath = resolve(wfDir, recordName);
-  if (!existsSync(recordPath)) {
-    return `reframer record file ${recordName} not found; consult ${REFRAMER_AGENT} and record its result first`;
-  }
-  const review = parseLatestReframerReview(readFileSync(recordPath, "utf-8"));
-  if (review === null) {
-    return `${recordName} has no valid "Reframer Review (Round N)" section (the last section needs exactly one "- agent:" and one "- recommendation:" line)`;
-  }
-  const expectedRound = lastPassMarkerRound(docContent) + ROUND_SELF_CAP;
-  if (review.round !== expectedRound) {
-    return `the Reframer Review section is for round ${review.round}, but this cycle's consultation must be round ${expectedRound}`;
-  }
-  if (review.agent !== REFRAMER_AGENT) {
-    return `"- agent:" in ${recordName} must be exactly ${REFRAMER_AGENT} (found "${review.agent}")`;
-  }
-  if (review.recommendation !== "(a)") {
-    return `"- recommendation:" in ${recordName} must be exactly (a) to continue (found "${review.recommendation}"); other recommendations go to the human`;
-  }
-  const baseline = readRoundBaselineTime(wfDir, review.round);
-  if (baseline === null) {
-    return `baseline missing for round ${review.round}, so the ${REFRAMER_AGENT} launch cannot be verified`;
-  }
-  const ledgerPath = deps.ledgerPath ?? resolve(wfDir, "reviewer-runs.log");
-  if (deps.codexSession) {
-    try {
-      const backed = readCodexRuns(wfDir).some(
-        (row) =>
-          row.session === deps.sessionId &&
-          row.doc === resolve(wfDir, docName) &&
-          row.round === review.round &&
-          row.at >= baseline &&
-          row.reviewer === REFRAMER_AGENT,
-      );
-      return backed
-        ? null
-        : `no scoped Codex ${REFRAMER_AGENT} run for round ${review.round}; complete it and run workflow-cli sync ${docName}`;
-    } catch (error) {
-      return `cannot read Codex reframer evidence: ${String(error)}`;
-    }
-  }
-  if (!readLedgerSlugsAtOrAfter(ledgerPath, baseline).has(REFRAMER_AGENT)) {
-    return `no ${REFRAMER_AGENT} run recorded since the round ${review.round} baseline; launch it with the Agent tool`;
-  }
-  return null;
-}
-
 function cmdRound(
   args: string[],
   deps: RunWorkflowCliDeps,
@@ -866,6 +783,13 @@ function cmdRound(
   const docName = positional[0];
   if (!docName) {
     return err("round requires a document name (plan-N.md or spec.md)");
+  }
+  if (
+    ["self-extend", "reframer-extend", "cause"].some((flag) => flag in flags)
+  ) {
+    return err(
+      '--self-extend, --reframer-extend and --cause were removed; use --extend --reason "<reason>"',
+    );
   }
   const nameError = bareDocumentNameError(docName);
   if (nameError) return err(nameError);
@@ -896,70 +820,18 @@ function cmdRound(
     );
   }
 
-  const requested: ExtensionApprover[] = [];
-  if (flags["extend"] === "true") requested.push("human");
-  if (flags["self-extend"] === "true") requested.push("self");
-  if (flags["reframer-extend"] === "true") requested.push("reframer");
-  if (requested.length > 1) {
+  if (currentRound > 0 && flags["extend"] !== "true") {
     return err(
-      "use only one of --extend, --self-extend, --reframer-extend (who approved the extension would be ambiguous)",
+      `refusing: ${docName}: address findings and stamp; if another review is needed, ask the user to run round ${docName} --extend --reason "<reason>"`,
     );
   }
-  const approver = requested[0] ?? null;
+
+  const extending = flags["extend"] === "true";
   const full = flags["full"] === "true";
-  if (approver === "reframer" && full) {
-    return err(
-      "--reframer-extend cannot be combined with --full: changing Key Decisions is outside the reframer mandate; ask the human for --extend",
-    );
-  }
-
-  // A cycle resets at the last verdict=pass marker (approval), so re-review
-  // after approval gets a fresh budget while unstamped `round` calls keep
-  // counting against it (spec K1).
   const phase = getRoundBudgetPhase(getRoundsInCycle(oldContent));
-  // Hash once: the comparison and the baseline append must see the same value.
-  const decisionHash =
-    documentType === "plan-numbered"
-      ? null
-      : computeDecisionSectionsHash(oldContent);
-  const decision = decideRoundExtension({
-    documentType,
-    stage:
-      phase === "open"
-        ? "within-budget"
-        : phase === "self-extendable"
-          ? "self-extendable"
-          : "beyond",
-    approver,
-    cause: flags["cause"],
-    full,
-    latestVerdict: latestMarkerAfterLastPass(oldContent)?.verdict ?? null,
-    baseline: readDesignBaseline(wfDir, docName),
-    currentHash: decisionHash,
-  });
-  if (!decision.ok) {
-    return err(`refusing: ${docName}: ${decision.message}`);
-  }
-
   const reason = sanitizeExtensionReason(flags["reason"] ?? "");
-  if (approver !== null && reason === "") {
-    return err(
-      `--${approver === "human" ? "extend" : `${approver}-extend`} requires --reason "<why>"`,
-    );
-  }
-
-  if (phase !== "open") {
-    if (approver === null || !isExtensionAllowed(phase, approver)) {
-      return err(
-        `refusing: ${docName}: ${formatRoundBudgetHeadline(phase)} since the last pass. ${formatRoundBudgetGuidance(phase, docName)}`,
-      );
-    }
-    if (approver === "reframer") {
-      const backing = checkReframerBacking(wfDir, docName, oldContent, deps);
-      if (backing !== null) {
-        return err(`refusing: ${docName}: --reframer-extend: ${backing}`);
-      }
-    }
+  if (extending && reason === "") {
+    return err('--extend requires --reason "<why>"');
   }
 
   const roundPlan: RoundReviewerPlan = full
@@ -1003,27 +875,18 @@ function cmdRound(
   // Below the budget an extension flag is unnecessary, so nothing is logged
   // or announced: the log stays a record of actual overruns.
   let extensionNote = "";
-  if (phase !== "open" && approver !== null) {
+  if (phase !== "open" && extending) {
     try {
       appendFileSync(
         resolve(wfDir, "round-extensions.log"),
-        `${formatExtensionLogLine({ at: deps.now, doc: docName, round: nextRound, approver, reason, cause: decision.cause })}\n`,
+        `${formatExtensionLogLine({ at: deps.now, doc: docName, round: nextRound, approver: "human", reason })}\n`,
       );
     } catch {
       warnings.push(
         "could not write round-extensions.log (延長の記録を書けなかった): the extension count shown at approval will be one short. The gate and approval are not affected.",
       );
     }
-    extensionNote = `${EXTENSION_NOTES[approver]}\n`;
-  }
-  if (decisionHash !== null) {
-    try {
-      appendDesignBaseline(wfDir, docName, nextRound, decisionHash);
-    } catch {
-      warnings.push(
-        `could not write .design-baseline (baseline を書けなかった): the next round's kd-changed check may be off. Deleting this document's line in ${resolve(wfDir, ".design-baseline")} returns it to the no-record state.`,
-      );
-    }
+    extensionNote = "extended at human request\n";
   }
 
   const summary =
@@ -1123,6 +986,7 @@ function buildMarkerLine(fields: {
   verdict: string;
   hash: string;
   designHash: string;
+  reviewHash: string;
   round: number;
   parentSpecHash: string | null;
   at: string;
@@ -1132,6 +996,7 @@ function buildMarkerLine(fields: {
     `verdict=${fields.verdict}`,
     `hash=${fields.hash}`,
     `design-hash=${fields.designHash}`,
+    `review-hash=${fields.reviewHash}`,
     `round=${fields.round}`,
   ];
   if (fields.parentSpecHash !== null) {
@@ -1176,6 +1041,25 @@ function cmdStamp(
     return err(
       `no "## Reviewer Outputs (Round N)" section found in ${docName}; run \`workflow-cli round ${docName}\` first`,
     );
+  }
+
+  const reviewHash = computeReviewHash(oldContent);
+  const roundMarkers = [...oldContent.matchAll(REVIEW_MARKER_REGEX)]
+    .map((m) => m[0])
+    .filter((marker) => {
+      const field = /(?:auto-review:|;)\s*round=(\d+)(?:;|\s*-->)/.exec(marker);
+      return field !== null && Number(field[1]) === currentRound;
+    });
+  const lastRoundMarker = roundMarkers.at(-1);
+  if (lastRoundMarker !== undefined) {
+    const priorHash = /(?:auto-review:|;)\s*review-hash=([^;\s]+)/.exec(
+      lastRoundMarker,
+    )?.[1];
+    if (priorHash !== reviewHash) {
+      return err(
+        `design sections changed or the prior review hash is missing; ask the user to run round ${docName} --extend --reason "<reason>"`,
+      );
+    }
   }
 
   const triagePlan = latestTriagePlan(oldContent, currentRound);
@@ -1274,6 +1158,7 @@ function cmdStamp(
     verdict,
     hash,
     designHash,
+    reviewHash,
     round: currentRound,
     parentSpecHash,
     at: deps.now.toISOString(),
