@@ -2,15 +2,6 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^Bash$",
-        "hooks": [{
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
-          "timeout": 10,
-          "statusMessage": "Japanese documents: record changes and check publication"
-        }]
-      },
-      {
         "matcher": "^(Bash|apply_patch)$",
         "hooks": [
           {
@@ -24,15 +15,6 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(Bash|apply_patch|Write|Edit|MultiEdit)$",
-        "hooks": [{
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
-          "timeout": 10,
-          "statusMessage": "Japanese documents: detect unchecked changes"
-        }]
-      },
-      {
         "matcher": "^(Bash|apply_patch|Write|Edit)$",
         "hooks": [{
           "type": "command",
@@ -40,14 +22,6 @@
           "timeout": 5
         }]
       }
-    ],
-    "Stop": [{
-      "hooks": [{
-        "type": "command",
-        "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/japanese-document-gate.ts",
-        "timeout": 10,
-        "statusMessage": "Japanese documents: verify current checks and decisions"
-      }]
-    }]
+    ]
   }
 }
