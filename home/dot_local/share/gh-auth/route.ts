@@ -186,6 +186,19 @@ async function main(): Promise<never> {
   step("unset", "GH_APPROVED");
   step("unset", "GH_AUTH_CALLER");
   step("unset", "GH_AUTH_SELF_DIR");
+  step("unset", "GH_AUTH_SOURCE");
+  const requested = env.GH_AUTH_SOURCE || undefined;
+  if (
+    requested !== undefined &&
+    requested !== "mine" &&
+    requested !== "pat" &&
+    requested !== "org"
+  ) {
+    stop(
+      113,
+      `gh-auth: invalid GH_AUTH_SOURCE ${JSON.stringify(requested)}; expected mine, pat, or org`,
+    );
+  }
 
   const human = isHuman(env);
   // A value from the hook is used up even when the call turns out not to need
@@ -197,7 +210,8 @@ async function main(): Promise<never> {
       humanAsked = true;
     } else {
       issued = consumeApproval(approvalRaw, env).ok;
-      if (!issued && !human) stop(EXIT_APPROVAL, approvalRetryLine(args));
+      if (!issued && !human)
+        stop(EXIT_APPROVAL, approvalRetryLine(args, requested));
     }
   }
 
@@ -223,8 +237,10 @@ async function main(): Promise<never> {
     );
   }
 
+  const access = classify(args);
   const owner = resolveOwner({
     args,
+    access,
     env,
     remote: readRemote(),
     usedOrgs: orgs.orgs,
@@ -234,7 +250,6 @@ async function main(): Promise<never> {
     finish();
   }
 
-  const access = classify(args);
   const approved = issued;
   const confirmHuman = (what: string) => {
     if (!askYesNo(`gh-auth: use the broad OAuth token for ${what}?`)) {
@@ -257,11 +272,13 @@ async function main(): Promise<never> {
     approved,
     humanAsked,
     deliveryPolicyMerge,
+    requested,
   });
+  for (const warning of decision.warnings) say(warning);
   let source: Source;
   if ("source" in decision) source = decision.source;
   else if (decision.stop === "approval") {
-    stop(EXIT_APPROVAL, approvalRetryLine(args));
+    stop(EXIT_APPROVAL, approvalRetryLine(args, requested));
   } else {
     const what =
       owner.kind === "other"

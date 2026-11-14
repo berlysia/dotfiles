@@ -8,10 +8,11 @@ This directory contains common shell configuration files that are shared between
 - `test_suite.sh` is the testing and health check system. `core/` holds its engine (8 test categories), reporter, and validators, and `adapters/` holds the environment-specific adapters.
 - `executable_doctor` is deployed as `doctor`, a thin wrapper around `test_suite.sh` that supplies default arguments.
 
-- `human.sh` is read only by human shells. Besides aliases, it runs three start-up checks that print only when something needs attention:
+- `human.sh` is read only by human shells. Besides aliases, it runs four start-up checks that print only when something needs attention:
   - `wslg_health.sh` warns when WSLg's compositor keeps crashing, which hides the keyring unlock dialog.
   - `keyring_health.sh` warns when the Secret Service does not answer within `KEYRING_HEALTH_TIMEOUT` seconds (default 1). It stays silent where there is no keyring.
   - `gh_auth_unlock.sh` reports the gh credential agents' status when `~/.config/gh-auth/config.json` sets `promptOnShellStart` to true; it does not prompt for input. The key keeps its old name so deployed configs need no migration.
+  - `ssh_route_status.sh` (WSL only) reports when the ssh-agent that git authenticates with holds no key, is stopped or does not answer within `SSH_ROUTE_STATUS_TIMEOUT` seconds (default 1). It uses the same `promptOnShellStart` switch, and stays silent over SSH when a forwarded agent holds a listed key.
 - Update checks (chezmoi and mise releases, dotfiles commits behind the remote) never make shell start wait. `updates/_common.sh` prints the results cached under `~/.cache/shell-updates/` and starts one detached `updates/worker.sh` for the checks whose interval (24 h, 24 h, 1 h) has passed; results appear at the next shell start.
 - Over SSH into WSL, `init.sh` keeps a forwarded agent (`ssh -A`) instead of the Windows 1Password bridge, and records the bridge socket in `SHELL_SSH_AGENT_BRIDGE` when it uses the bridge. A shell on the bridge over SSH skips the automatic dotfiles fetch, because its 1Password approval would appear on the Windows screen where nobody is.
 

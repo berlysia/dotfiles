@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
+import type { Access } from "./classify.ts";
 
 // Which owner a gh call targets (spec K1, R5). Explicit targets are read
-// first; the cwd remote is still read, and when both name an owner and they
-// differ the call is "undetermined" so it gets the narrowest token (the
-// default PAT). A host other than github.com wins over everything: the
+// first; only writes keep a conflicting cwd remote in the owner set.
+// A host other than github.com wins over everything: the
 // managed tokens are github.com tokens and must not leave for another host.
 
 export const GITHUB_HOST = "github.com";
@@ -69,25 +69,44 @@ const REPO_SCOPED: ReadonlySet<string> = new Set([
 ]);
 
 export type Remote = { host: string; owner: string };
+export type RemoteState =
+  | { kind: "present"; remote: Remote }
+  | { kind: "none" }
+  | { kind: "unreadable" };
 
-export type OwnerResult =
-  | { kind: "other-host"; host: string }
-  | { kind: "self"; owner: string }
-  | { kind: "used-org"; owner: string }
-  | { kind: "other"; owner: string }
-  | {
-      kind: "undetermined";
-      // no-target: nothing names a target (`gh api user`, `gh api graphql`,
-      //   `gh search`); split: the targets disagree (explicit vs remote, or
-      //   several owners); unreadable: the target cannot be read (alias,
-      //   extension, a malformed --repo/--owner/GH_REPO, an odd api path).
-      cause: "no-target" | "split" | "unreadable";
-      reason: string;
-      // The cwd remote is the user's own repository on github.com. Used only
-      // to pick the App token for no-target reads (spec K11).
-      remoteIsSelf: boolean;
-      usedOrgInvolved?: boolean;
-    };
+type OwnerContext = {
+  callKind: "search" | "graphql" | "other";
+  hasUsedOrgs: boolean;
+  graphqlOrgs: string[];
+  repoScoped: boolean;
+  remoteState: RemoteState["kind"];
+};
+
+export type OwnerResult = OwnerContext &
+  (
+    | { kind: "other-host"; host: string }
+    | { kind: "self"; owner: string }
+    | { kind: "used-org"; owner: string }
+    | { kind: "other"; owner: string }
+    | {
+        kind: "undetermined";
+        // no-target: nothing names a target (`gh api user`, `gh api graphql`,
+        //   `gh search`); split: the targets disagree (explicit vs remote, or
+        //   several owners); unreadable: the target cannot be read (alias,
+        //   extension, a malformed --repo/--owner/GH_REPO, an odd api path).
+        cause: "no-target" | "split" | "unreadable";
+        reason: string;
+        // The cwd remote is the user's own repository on github.com. Used only
+        // to pick the App token for no-target reads (spec K11).
+        remoteIsSelf: boolean;
+        usedOrgInvolved?: boolean;
+        owners?: string[];
+        selfOwners?: string[];
+        usedOrgOwners?: string[];
+        otherOwners?: string[];
+        allTrusted?: boolean;
+      }
+  );
 
 type Target = { host: string; owner: string };
 
@@ -225,15 +244,192 @@ function apiTarget(path: string | null): ApiTarget {
 export type OwnerInput = {
   args: readonly string[];
   env: NodeJS.ProcessEnv;
-  remote: Remote | null;
+  remote: Remote | null | RemoteState;
+  access: Access;
   usedOrgs: readonly string[];
   selfOwners?: readonly string[];
 };
 
+const POSITIONAL_VALUE_FLAGS = new Set([
+  "-R",
+  "--repo",
+  "--owner",
+  "--hostname",
+  "-L",
+  "--limit",
+  "-l",
+  "--language",
+  "--topic",
+  "--visibility",
+  "--json",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--search",
+  "-S",
+  "--title",
+  "-b",
+  "--body",
+  "--body-file",
+  "--head",
+  "-H",
+  "--base",
+  "-B",
+  "--author",
+  "--assignee",
+  "--label",
+  "--sort",
+  "--order",
+  "--match",
+  "--filename",
+  "--extension",
+  "--size",
+  "--license",
+  "--created",
+  "--updated",
+  "--closed",
+  "--committer",
+  "--include-forks",
+  "--state",
+]);
+
+const SEARCH_VALUE_FLAGS = new Set([
+  "--app",
+  "--commenter",
+  "--comments",
+  "--interactions",
+  "--involves",
+  "--mentions",
+  "--milestone",
+  "--project",
+  "--reactions",
+  "--search-type",
+  "--team-mentions",
+  "--followers",
+  "--forks",
+  "--good-first-issues",
+  "--help-wanted-issues",
+  "--number-topics",
+  "--stars",
+  "--author-date",
+  "--author-email",
+  "--author-name",
+  "--committer-date",
+  "--committer-email",
+  "--committer-name",
+  "--hash",
+  "--parent",
+  "--tree",
+  "--checks",
+  "--merged-at",
+  "--review",
+  "--review-requested",
+  "--reviewed-by",
+]);
+
+function positionals(args: readonly string[]): string[] {
+  const values: string[] = [];
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i] ?? "";
+    if (a === "--") {
+      values.push(...args.slice(i + 1));
+      break;
+    }
+    if (a.startsWith("-")) {
+      if (
+        POSITIONAL_VALUE_FLAGS.has(a) ||
+        (args[0] === "search" && SEARCH_VALUE_FLAGS.has(a))
+      )
+        i++;
+      continue;
+    }
+    values.push(a);
+  }
+  return values;
+}
+
+function queryOwners(query: string): string[] {
+  // Boolean branches and uncertain quoting cannot establish a narrow target.
+  if (/\bOR\b|[()"]/.test(query)) return [];
+  const tokens = query.split(/\s+/);
+  const owners: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] ?? "";
+    const prev = tokens[i - 1] ?? "";
+    if (/^'?NOT'?$/i.test(prev)) continue;
+    const m =
+      /^(org|user):([A-Za-z0-9-]+)$|^repo:([A-Za-z0-9-]+)\/[A-Za-z0-9._-]+$/.exec(
+        token,
+      );
+    const owner = m?.[2] ?? m?.[3];
+    if (owner && OWNER_RE.test(owner)) owners.push(owner.toLowerCase());
+  }
+  return owners;
+}
+
+function searchQueries(args: readonly string[], path: string | null): string[] {
+  if (args[0] === "search") return [positionals(args).slice(1).join(" ")];
+  if (!/^\/*search\//.test(path ?? "")) return [];
+  const queries: string[] = [];
+  for (const pair of (path?.split("?")[1] ?? "").split("&")) {
+    const eq = pair.indexOf("=");
+    try {
+      if (decodeURIComponent(pair.slice(0, eq).replaceAll("+", " ")) === "q")
+        queries.push(
+          decodeURIComponent(pair.slice(eq + 1).replaceAll("+", " ")),
+        );
+    } catch {
+      // Malformed URL encodings provide no evidence for broader credentials.
+      continue;
+    }
+  }
+  for (const field of [
+    ...flagValues(args, "raw-field", "f"),
+    ...flagValues(args, "field", "F"),
+  ])
+    if (field.startsWith("q="))
+      queries.push(field.slice(2).replaceAll("+", " "));
+  return queries;
+}
+
 export function resolveOwner(input: OwnerInput): OwnerResult {
-  const { args, env, remote } = input;
+  const { args, env } = input;
+  const state: RemoteState =
+    input.remote === null
+      ? { kind: "none" }
+      : "kind" in input.remote
+        ? input.remote
+        : { kind: "present", remote: input.remote };
+  const remote = state.kind === "present" ? state.remote : null;
   const selfOwners = input.selfOwners ?? SELF_OWNERS;
   const top = args[0] ?? "";
+  const path = top === "api" ? apiPath(args) : null;
+  const apiInfo = top === "api" ? apiTarget(path) : null;
+  const repoScoped =
+    REPO_SCOPED.has(top) || (top === "api" && apiInfo?.kind === "placeholder");
+  const callKind =
+    top === "search" || /^\/*search\//.test(path ?? "")
+      ? "search"
+      : path?.replace(/^\/+/, "") === "graphql"
+        ? "graphql"
+        : "other";
+  const context: OwnerContext = {
+    callKind,
+    hasUsedOrgs: input.usedOrgs.length > 0,
+    graphqlOrgs:
+      callKind === "graphql"
+        ? input.usedOrgs.filter(
+            (org) =>
+              OWNER_RE.test(org) &&
+              args.some((arg) =>
+                new RegExp(`(^|[^a-z0-9-])${org}([^a-z0-9-]|$)`, "i").test(arg),
+              ),
+          )
+        : [],
+    repoScoped,
+    remoteState: state.kind,
+  };
   const remoteIsSelf =
     remote !== null &&
     remote.host === GITHUB_HOST &&
@@ -242,7 +438,8 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
     cause: "no-target" | "split" | "unreadable",
     reason: string,
     usedOrgInvolved?: boolean,
-  ): OwnerResult => ({
+  ): Extract<OwnerResult, { kind: "undetermined" }> => ({
+    ...context,
     kind: "undetermined",
     cause,
     reason,
@@ -269,29 +466,29 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
     explicit.push({ host: GITHUB_HOST, owner: v.toLowerCase() });
   }
 
-  let apiInfo: ApiTarget | null = null;
   if (top === "api") {
-    apiInfo = apiTarget(apiPath(args));
-    if (apiInfo.kind === "owner") explicit.push(apiInfo.target);
-  } else {
-    for (const a of args.slice(1)) {
-      if (a === "--") break;
+    if (apiInfo?.kind === "owner") explicit.push(apiInfo.target);
+  } else if (["pr", "issue", "repo", "browse"].includes(top)) {
+    const positional = positionals(args);
+    const target = positional[top === "browse" ? 0 : 1];
+    if (top === "repo" && positional[0] === "list") {
+      if (target && OWNER_RE.test(target))
+        explicit.push({ host: GITHUB_HOST, owner: target.toLowerCase() });
+    } else if (target) {
+      const a = target;
       const url = parseUrlArg(a);
       if (url) {
         explicit.push(url);
-        continue;
-      }
-      // Bare OWNER/REPO positionals only for `gh repo`, where they name the
-      // target; elsewhere a slash-word is too often a branch or a title.
-      if (top === "repo" && !a.startsWith("-")) {
+      } else if (top === "repo" && !a.startsWith("-")) {
         const t = parseRepoArg(a);
         if (t) explicit.push(t);
       }
     }
   }
 
-  const repoScoped =
-    REPO_SCOPED.has(top) || (top === "api" && apiInfo?.kind === "placeholder");
+  for (const query of searchQueries(args, path))
+    for (const owner of queryOwners(query))
+      explicit.push({ host: GITHUB_HOST, owner });
   if (repoScoped && env.GH_REPO) {
     const t = parseRepoArg(env.GH_REPO);
     if (t) explicit.push(t);
@@ -301,7 +498,8 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   for (const t of explicit) hosts.push(t.host);
   if (remote && repoScoped) hosts.push(remote.host);
   const foreign = hosts.find((h) => h !== GITHUB_HOST);
-  if (foreign !== undefined) return { kind: "other-host", host: foreign };
+  if (foreign !== undefined)
+    return { ...context, kind: "other-host", host: foreign };
 
   if (!BUILTIN_COMMANDS.has(top)) {
     return undetermined("unreadable", "alias or extension");
@@ -311,57 +509,93 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   }
 
   const owners = [...new Set(explicit.map((t) => t.owner))];
-  const usedOrgInvolved = [...owners, ...(remote ? [remote.owner] : [])].some(
-    (owner) => input.usedOrgs.includes(owner),
-  );
+  // Writes retain the old split even when gh would ignore the cwd remote.
+  if (
+    input.access !== "read" &&
+    owners.length > 0 &&
+    remote &&
+    !owners.includes(remote.owner)
+  )
+    owners.push(remote.owner);
+  const split = (): OwnerResult => {
+    const self = owners.filter((o) => selfOwners.includes(o));
+    const orgs = owners.filter((o) => input.usedOrgs.includes(o));
+    const others = owners.filter(
+      (o) => !selfOwners.includes(o) && !input.usedOrgs.includes(o),
+    );
+    return {
+      ...undetermined("split", "several owners", orgs.length > 0),
+      owners,
+      selfOwners: self,
+      usedOrgOwners: orgs,
+      otherOwners: others,
+      allTrusted: others.length === 0,
+    };
+  };
   if (owners.length > 1) {
-    return undetermined("split", "several owners", usedOrgInvolved);
+    return split();
   }
   let owner: string | null = owners[0] ?? null;
-  if (owner !== null) {
-    if (remote && remote.owner !== owner) {
-      return undetermined(
-        "split",
-        "explicit target and remote differ",
-        usedOrgInvolved,
-      );
-    }
-  } else if (repoScoped && remote) {
+  if (owner === null && repoScoped && remote) {
     owner = remote.owner;
   }
   if (owner === null) return undetermined("no-target", "no target");
-  if (selfOwners.includes(owner)) return { kind: "self", owner };
-  if (input.usedOrgs.includes(owner)) return { kind: "used-org", owner };
-  return { kind: "other", owner };
+  if (selfOwners.includes(owner)) return { ...context, kind: "self", owner };
+  if (input.usedOrgs.includes(owner))
+    return { ...context, kind: "used-org", owner };
+  return { ...context, kind: "other", owner };
 }
 
 // The remote gh would use: the gh-resolved base, then upstream, github,
-// origin. null outside a repository or when none of them parses.
-export function readRemote(cwd: string = process.cwd()): Remote | null {
-  const git = (...a: string[]) => {
-    const r = spawnSync("git", a, { cwd, encoding: "utf8", timeout: 2_000 });
-    return r.status === 0 ? r.stdout : null;
-  };
-  const list = git("remote", "-v");
-  if (list === null) return null;
+// origin. An unavailable remote must not silently look like an absent one.
+type GitReply = { status: number | null; stdout: string; stderr: string };
+type RemoteGit = (args: string[], cwd: string) => GitReply;
+
+export function readRemote(
+  cwd: string = process.cwd(),
+  git: RemoteGit = (args, dir) =>
+    spawnSync("git", args, {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 2_000,
+      env: { ...process.env, LC_ALL: "C" },
+    }),
+): RemoteState {
+  const list = git(["remote", "-v"], cwd);
+  if (list.status !== 0)
+    return {
+      kind:
+        list.status !== null && /not a git repository/.test(list.stderr)
+          ? "none"
+          : "unreadable",
+    };
   const urls = new Map<string, string>();
-  for (const line of list.split("\n")) {
+  for (const line of list.stdout.split("\n")) {
     const m = /^(\S+)\t(\S+) \(fetch\)$/.exec(line);
     if (m?.[1] && m[2]) urls.set(m[1], m[2]);
   }
-  if (urls.size === 0) return null;
-  const resolved = git("config", "--get-regexp", "^remote\\..*\\.gh-resolved$");
+  if (urls.size === 0) return { kind: "none" };
+  const resolved = git(
+    ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
+    cwd,
+  );
+  if (resolved.status !== 0 && resolved.status !== 1)
+    return { kind: "unreadable" };
   const order: string[] = [];
-  for (const line of (resolved ?? "").split("\n")) {
+  for (const line of resolved.stdout.split("\n")) {
     const m = /^remote\.(.+)\.gh-resolved base$/.exec(line.trim());
     if (m?.[1]) order.push(m[1]);
   }
   order.push("upstream", "github", "origin");
   for (const name of order) {
     const url = urls.get(name);
-    if (url) return parseRemoteUrl(url);
+    if (url) {
+      const remote = parseRemoteUrl(url);
+      return remote ? { kind: "present", remote } : { kind: "none" };
+    }
   }
   // gh falls back to the first remote when none of the usual names exist.
   const first = [...urls.values()][0];
-  return first ? parseRemoteUrl(first) : null;
+  const remote = first ? parseRemoteUrl(first) : null;
+  return remote ? { kind: "present", remote } : { kind: "none" };
 }

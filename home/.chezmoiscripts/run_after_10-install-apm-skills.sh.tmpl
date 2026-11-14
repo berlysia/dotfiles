@@ -140,8 +140,35 @@ if [ ! -f "$LOCK_FILE" ]; then
 fi
 
 log "Installing APM skills (apm install -g)..."
+{{ if eq (includeTemplate "is-wsl" .) "true" -}}
+# WSL: apm runs git with its own GIT_SSH_COMMAND (`ssh -o BatchMode=yes`),
+# which replaces core.sshCommand, so git-ssh-route never runs and ssh asks
+# whatever SSH_AUTH_SOCK points at. That is the bridge to the Windows
+# 1Password, which cannot answer under BatchMode, and the clone ends with
+# "Permission denied (publickey)". While the fixed agent of ssh-route holds a
+# key, point this one command at it: the agent git authenticates with anyway.
+# Without a key the environment stays as it is (a forwarded agent may still
+# work), and a failure names `sshk unlock`.
+route_sock="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/ssh-route/agent.sock}"
+route_holds_key=0
+if [ -n "$route_sock" ] && command -v ssh-add &> /dev/null && command -v timeout &> /dev/null &&
+    SSH_AUTH_SOCK="$route_sock" timeout 2 ssh-add -l &> /dev/null; then
+    route_holds_key=1
+fi
+if [ "$route_holds_key" = "1" ]; then
+    SSH_AUTH_SOCK="$route_sock" apm install -g 2>&1
+    install_rc=$?
+else
+    apm install -g 2>&1
+    install_rc=$?
+    if [ "$install_rc" -ne 0 ]; then
+        log "ssh-route: no key in the agent; if a clone failed with 'Permission denied (publickey)', run: sshk unlock, then: chezmoi apply" "WARNING"
+    fi
+fi
+{{ else -}}
 apm install -g 2>&1
 install_rc=$?
+{{ end -}}
 
 if [ "$install_rc" -eq 0 ] && [ -f "$LOCK_FILE" ]; then
     log "APM skills are installed" "SUCCESS"

@@ -107,6 +107,24 @@ WSL では、`ssh-add -L` が Windows 側のエージェントの鍵を出す。
 
 鍵が無いときの失敗は 1 秒ほどで起き、待たない。Windows の前でも、エージェントの鍵が要る接続先では、認証の前に `sshk unlock` が要る。dotfiles の remote は SSH なので、`chezmoi update` も unlock まで失敗する。
 
+## シェルの起動時の案内
+
+人が開いたシェルは、起動時に固定ソケットの状態を見る。鍵が載っていれば何も出さない。次のときだけ、stderr に 1 行出す。
+
+- `ssh-route: agent=no-key (unlock: sshk unlock)`: 鍵が無い（期限切れを含む）
+- `ssh-route: agent=stopped (systemctl --user start ssh-route-agent) (unlock: sshk unlock)`: エージェントに繋がらない
+- `ssh-route: agent=no-answer (unlock: sshk unlock)`: エージェントが 1 秒以内に答えない
+
+案内を出す条件は ghk の案内と同じで、`~/.config/gh-auth/config.json` の `promptOnShellStart` が true のときである。AI のセッションと、端末につながっていないシェルでは出さない。SSH で入ったシェルでは、転送されたエージェントが一覧の鍵を持っていれば出さない。そのとき git は固定ソケットを使わないからである。
+
+## 外部スキルの導入（APM）
+
+`chezmoi apply` が実行する `apm install -g` は、git を自前の `GIT_SSH_COMMAND` で動かすので、`git-ssh-route` を通らない。そのままでは認証が Windows の 1Password への橋に出て、`Permission denied (publickey)` で失敗する。
+
+WSL の導入スクリプトは、固定ソケットに鍵が載っているときだけ、`apm install -g` の `SSH_AUTH_SOCK` を固定ソケットに向ける。鍵が載っていないときは `SSH_AUTH_SOCK` を変えない。その状態で導入に失敗すると、`sshk unlock` を打ってから `chezmoi apply` をやり直す案内を出す。
+
+`apm install -g` を手で打つときは、この切り替えが効かない。`sshk unlock` の後に `chezmoi apply` を使う。
+
 ## SSH 接続中の署名
 
 - SSH 接続中（`SSH_CONNECTION` がある）の署名は、転送されたエージェントが署名の鍵を持つときだけ成功する。持たなければ、終了コード 1 で止まる。Windows へは回さない。止まったときは、`ssh -A` などで転送つきで再接続するか、Windows の前で開いたシェルから署名する

@@ -1,21 +1,18 @@
-# reviewer-codex-run が同じ値の判定の行を失敗にする
+# reviewer-codex-run が失敗したとき、本文が出力に残らない
 
-判定の行が 2 つ以上あると、値がすべて同じでも `multiple-verdicts` で失敗になる。片付いたら、このファイルを消す。
+`reviewer-codex-run.ts` は、回答の検証に失敗すると `reviewed-by: codex failed` と `reason:` の 2 行だけを返す。Codex が書いた本文は出力に含まれない。片付いたら、このファイルを消す。
 
 ## 状態
 
-不具合・未修正。出どころ: dotfiles-feedback 20261030T050223Z-afa386a3ca0e。
+未着手。出どころ: dotfiles-feedback 20261030T050223Z-afa386a3ca0e。
 
 ## 分かっていること
 
-- 2026-10-30 の plan-1 の Round 7 で、Codex の reviewer 4 名がすべて `reason: multiple-verdicts`、終了コード 1 で終わった。
-- メインループの brief が「1 行目に verdict を書く」と求めたので、Codex は本文の頭と末尾に同じ判定を書いた。4 回書いた回もある。値はどの回も同じだった。
-- 本文には指摘と判定がそろっていた。haiku の中継が末尾を返したので、メインループは中身を使えた。台帳には失敗として残った。
-- 判定は `home/dot_claude/scripts/reviewer-codex-run.ts` の `verdicts.length > 1` で、値を比べていない（2026-10-30 にコードで確かめた）。
-- テストは `verdict: blocker` と `verdict: pass` のように値が違う組を `multiple-verdicts` としている。同じ値の組の扱いを決めたテストは、確かめた 2 行には無い。
+- 2026-10-30 の plan-1 の Round 7 で、Codex の reviewer 4 名が `reason: multiple-verdicts` で終わった。本文には指摘と判定がそろっていた。
+- このときは haiku の中継が本文の末尾を返したので、メインループは中身を使えた。中継が返さなければ、指摘は失われていた。
+- 同じ値の判定の行が複数あっても成功にする修正は済んでいる。値が食い違う回答と、判定の行で終わらない回答は、今も失敗になる。
 
 ## 再開するときの手順
 
-1. 判定の行がすべて同じ値なら、その値を採って成功にする。値が食い違うときだけ失敗にする。
-2. 失敗のときも、本文の末尾を決まった区切りで出力に含める。今は中継が本文を返すかどうかで、結果が残るかが決まる。
-3. brief が判定の書式を指定していたら起動前に警告するかは、1 の後で要否を決める。
+1. 失敗のときも、本文の末尾を決まった区切りで標準出力に含める。
+2. 標準出力の形が変わるので、reviewer 定義の中継の指示と、標準出力を読む側を先に確かめる。読む側は `reviewer-run.ts`、`reviewer-run-recorder`、delegation の capture である。

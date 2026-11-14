@@ -39,3 +39,6 @@ esac
 
 # shellcheck source=/dev/null
 [ -f "$SHELL_COMMON/gh_auth_unlock.sh" ] && . "$SHELL_COMMON/gh_auth_unlock.sh"
+
+# shellcheck source=/dev/null
+[ -f "$SHELL_COMMON/ssh_route_status.sh" ] && . "$SHELL_COMMON/ssh_route_status.sh"

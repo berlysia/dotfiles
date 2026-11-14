@@ -214,6 +214,7 @@ const SSH_ROUTE_SOURCES = [
   "dot_local/share/gh-auth/lib/onepassword.ts",
   "dot_config/private_ssh-route/create_private_keys",
   "dot_config/systemd/user/ssh-route-agent.service",
+  "dot_shell_common/ssh_route_status.sh",
   ".chezmoiscripts/run_after_enable-ssh-route-agent.sh.tmpl",
 ];
 
@@ -272,6 +273,7 @@ const ROUTE_TARGETS = [
   ".local/share/ssh-route/lib/route.sh",
   ".config/ssh-route/keys",
   ".config/systemd/user/ssh-route-agent.service",
+  ".shell_common/ssh_route_status.sh",
 ];
 
 describe("deploying ssh-route", opts, () => {

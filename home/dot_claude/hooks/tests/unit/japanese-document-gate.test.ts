@@ -90,6 +90,43 @@ describe("Japanese document receipts and completion gate", () => {
     return { file, stateDir, content, session, deps, input };
   }
 
+  it("gives the steps on the first block and one line when the same documents block again", () => {
+    const f = fixture();
+    gate(f.input("PostToolUse"), f.deps);
+    const first = String(gate(f.input("Stop"), f.deps)?.reason);
+    const second = String(gate(f.input("Stop"), f.deps)?.reason);
+
+    assert.ok(first.includes(`japanese-check check --brief '${f.file}'`));
+    assert.ok(first.includes("review <文書> --hash <hash> --reason <理由>"));
+    // The hash comes from check, and the session id is not needed to act.
+    assert.ok(!first.includes("hash="));
+    assert.ok(!first.includes(f.session));
+    assert.ok(!first.includes("--artifact"));
+    assert.ok(first.length - f.file.length * 2 < 260, String(first.length));
+
+    assert.equal(second.split("\n").length, 1);
+    assert.ok(second.includes(`japanese-check check --brief '${f.file}'`));
+    assert.ok(second.length < first.length / 2);
+
+    // A different pending set is news again.
+    writeFileSync(f.file, "書き直した説明です。\n");
+    const third = String(gate(f.input("Stop"), f.deps)?.reason);
+    assert.ok(third.includes("review <文書>"));
+  });
+
+  it("mentions --artifact only when a Word, PDF or slide file is pending", () => {
+    const f = fixture();
+    const artifact = join(root, "report.pdf");
+    writeFileSync(artifact, "抽出前の本体");
+    const deps: GateDeps = {
+      ...f.deps,
+      verify: (file) => ({ status: "missing", hash: "-", receipt: null }),
+    };
+    track(artifact, f.session, f.stateDir);
+    const reason = String(gate(f.input("Stop"), deps)?.reason);
+    assert.ok(reason.includes("check --artifact <元ファイル>"));
+  });
+
   it(
     "registers an edited Japanese document and prevents completion until a full check",
     needsRuntime,

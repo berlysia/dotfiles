@@ -59,6 +59,7 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 .local/share/ssh-route
 .config/ssh-route
 .config/systemd/user/ssh-route-agent.service
+.shell_common/ssh_route_status.sh
 {{ end }}
 
 # wsl-lag-snapshot (reads Windows counters through powershell.exe): WSL only.

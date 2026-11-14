@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { runtimeDir } from "./platform.ts";
+import type { AuthSource } from "./source.ts";
 
 // The one-time approval value (spec K6). The PreToolUse hook
 // `gh-approval-mark.ts` issues it and this module uses it up. Both sides keep
@@ -98,6 +99,13 @@ export function consumeApproval(
 // The line shown when an AI's call lacks a valid value.
 export const APPROVAL_REQUIRED_TAG = "gh-auth: approval-required";
 
-export function approvalRetryLine(args: readonly string[]): string {
-  return `${APPROVAL_REQUIRED_TAG}: this gh call needs the user's approval; rerun it as \`GH_APPROVED=1 gh ${args.join(" ")}\` through Claude Code's Bash so the approval hook asks the user`;
+export function approvalRetryLine(
+  args: readonly string[],
+  requested?: AuthSource,
+): string {
+  const source = requested ? ` GH_AUTH_SOURCE=${requested}` : "";
+  const quoted = args
+    .map((arg) => `'${arg.replaceAll("'", "'\\''")}'`)
+    .join(" ");
+  return `${APPROVAL_REQUIRED_TAG}: this gh call needs the user's approval; rerun it as \`GH_APPROVED=1${source} gh ${quoted}\` through Claude Code's Bash. The hook requires GH_APPROVED= and the word gh in the same command string; gh calls inside scripts or aliases do not trigger it`;
 }
