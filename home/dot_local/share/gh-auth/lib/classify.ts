@@ -40,7 +40,7 @@ const LEADING_VALUE_FLAGS = new Set(["-R", "--repo"]);
 function subcommand(args: readonly string[]): string | null {
   for (let i = 1; i < args.length; i++) {
     const a = args[i] ?? "";
-    if (a === "--") return null;
+    if (a === "--") return "--";
     if (a.startsWith("-")) {
       if (LEADING_VALUE_FLAGS.has(a)) i++;
       continue;
@@ -122,6 +122,7 @@ function apiFlags(args: readonly string[]): {
 }
 
 const API_READ_FLAGS = new Set([
+  "--hostname",
   "--paginate",
   "--jq",
   "--template",
@@ -170,10 +171,19 @@ export function classifyApi(args: readonly string[]): Access {
 
 export function classify(args: readonly string[]): Access {
   if (args.length === 0) return "read";
-  if (args.includes("--help") || args.includes("-h")) return "read";
   const top = args[0] ?? "";
-  if (top === "--version") return "read";
+  if (top === "--version" || top === "--help" || top === "-h") return "read";
   if (!BUILTIN_COMMANDS.has(top)) return "write";
+  if (top === "copilot") return "write";
+  // A help-shaped flag can be a value, so ambiguous positions stay writes.
+  if (
+    args.some(
+      (a, i) =>
+        (a === "--help" || a === "-h") && !(args[i - 1] ?? "").startsWith("-"),
+    )
+  )
+    return "read";
+  if (args.includes("--help") || args.includes("-h")) return "write";
   if (top === "auth") return "write";
   if (top === "api") return classifyApi(args);
   if (READ_TOPS.has(top)) return "read";
