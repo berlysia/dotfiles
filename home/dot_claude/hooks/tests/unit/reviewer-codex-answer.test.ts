@@ -34,7 +34,7 @@ it("validates the answer before printing it", async () => {
     await reject("no-verdict");
     await writeFile(file, prefix + "verdict: pass\nverdict: blocker");
     await reject("multiple-verdicts");
-    const answer = "Findings\nverdict: pass";
+    const answer = "verdict: pass\nFindings\nverdict: pass";
     await writeFile(file, prefix + answer);
     deepStrictEqual(
       await readReviewerAnswer(args, async () => {

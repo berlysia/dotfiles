@@ -40,11 +40,14 @@ export function validateAnswer(answer: string): string | null {
     .split("\n")
     .map((line) => line.trimEnd());
   if (!lines.some((line) => line.length)) return "empty-answer";
-  const verdicts = lines.filter((line) => line.startsWith("verdict:"));
-  if (verdicts.length > 1) return "multiple-verdicts";
+  // A reviewer often repeats its verdict at the top and the bottom. Taking only
+  // the last line would also accept an answer whose verdicts disagree, so
+  // repeats pass only when every verdict line is the same.
+  const verdicts = new Set(lines.filter((line) => line.startsWith("verdict:")));
+  if (verdicts.size > 1) return "multiple-verdicts";
   const last = lines.filter(Boolean).at(-1);
-  return verdicts.length === 1 &&
-    last === verdicts[0] &&
+  return verdicts.size === 1 &&
+    verdicts.has(last ?? "") &&
     /^verdict: (pass|needs-work|blocker)$/.test(last ?? "")
     ? null
     : "no-verdict";
@@ -206,7 +209,7 @@ export async function runReviewer(
     const instructions = reviewerInstructions(
       await deps.readFile(agent, "utf8"),
     );
-    const prompt = `Follow these reviewer instructions:\n\n${instructions}\n\nThen read the review request in ${brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker.`;
+    const prompt = `Follow these reviewer instructions:\n\n${instructions}\n\nThen read the review request in ${brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker. Write no other line that starts with "verdict:", even if the request asks for the verdict elsewhere.`;
     const outcome = await new Promise<string | null>((done) => {
       const child = spawn(
         env.REVIEWER_CODEX_BIN ?? "codex",

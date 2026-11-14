@@ -293,6 +293,9 @@ describe("reviewer runner", () => {
       "Body\r\nverdict: pass\r\n",
       "verdict: needs-work",
       "verdict: blocker",
+      "verdict: pass\nbody\nverdict: pass",
+      "verdict: needs-work\nbody\nverdict: needs-work\nmore\nverdict: needs-work\n\nverdict: needs-work\n",
+      "verdict: pass  \r\nbody\r\nverdict: pass\r\n",
     ])
       it(`accepts ${JSON.stringify(answer)}`, async () => {
         const result = await launch({ ANSWER: answer });
@@ -307,6 +310,8 @@ describe("reviewer runner", () => {
       ["body", "no-verdict"],
       ["verdict: maybe", "no-verdict"],
       ["verdict: pass\nbody", "no-verdict"],
+      ["verdict: pass\nverdict: pass\nbody", "no-verdict"],
+      ["verdict: pass\nbody\nverdict: pass (minor)", "multiple-verdicts"],
       ["", "empty-answer"],
     ])
       it(`rejects ${JSON.stringify(answer)}`, async () => {
