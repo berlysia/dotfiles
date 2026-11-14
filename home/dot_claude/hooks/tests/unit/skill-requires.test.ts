@@ -365,9 +365,17 @@ describe("skill declarations in the repository", () => {
 
   it("has the directories the pr-description declaration names", () => {
     const dirsInSkills = readdirSync(skillsDir);
-    for (const name of ["tanteki", "japanese-tech-writing", "koncise"]) {
+    for (const name of ["ja-core"]) {
       ok(dirsInSkills.includes(name), name);
     }
+  });
+
+  it("makes pr-description require only ja-core", () => {
+    const declaration = readDeclarations(skillsDir).declarations.find(
+      (d) => d.skill === "pr-description",
+    );
+    ok(declaration, "pr-description declaration");
+    deepStrictEqual(declaration.requires, ["ja-core"]);
   });
 });
 

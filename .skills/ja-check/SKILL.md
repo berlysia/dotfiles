@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 ## 対象と範囲
 
-- 常時規則から、人が読む日本語文書の必須検査として [人が読む文書の必須検査](references/human-documents.md) を直接読む場合もある。この経路はスキルの起動条件と独立し、tanteki／yomiyasu を使わない文書にも TS 製の check を実行する。
+- 常時規則は、人が読む日本語文書を書く前に `ja-core` を読ませ、提出する本文に TS 製の check を実行させる。[人が読む文書の必須検査](references/human-documents.md) は、その手順に迷ったとき、または check の次にやることが指したときに直接読む。この経路はスキルの起動条件と独立し、tanteki／yomiyasu を使わない文書にも check を実行する。
 - tanteki と yomiyasu は、単独で使うときも読む。
 - koncise と japanese-tech-writing は、入口を重ねて使い、自分が最後の入口で、重ねた入口に tanteki か yomiyasu が含まれるときだけ読む。
 - 入口を重ねるときは、最後の入口だけがこの検査の段を行う。途中の入口は検査を走らせない。重ね方の決まりは `ja-structure` にある。
