@@ -80,6 +80,39 @@ describe("ja-core card", () => {
     );
   });
 
+  // A sentence rewritten alone stays unreadable when the reader cannot tell why
+  // it follows the one before (tests/ja-eval/results/2026-11-14-writer-questions.md).
+  it("has the writer decide what each sentence is to the one before it", () => {
+    const sentences = splitSentences(readCard().body);
+    assert.ok(
+      sentences.some(
+        (sentence) =>
+          sentence.includes("前の文") && sentence.includes("決める"),
+      ),
+      "a sentence tells the writer to decide the relation to 前の文",
+    );
+    assert.ok(
+      sentences.some(
+        (sentence) =>
+          sentence.includes("関係") && sentence.includes("段落を分ける"),
+      ),
+      "a sentence sends an unrelated sentence to another paragraph",
+    );
+    // The two shapes the user could read: say what the fact tells the reader,
+    // or move it to where the reader uses it.
+    assert.ok(
+      sentences.some((sentence) => sentence.includes("何が分かるか")),
+      "a sentence asks what the fact tells the reader",
+    );
+    assert.ok(
+      sentences.some(
+        (sentence) =>
+          sentence.includes("使う場面") && sentence.includes("移す"),
+      ),
+      "a sentence moves the fact to where the reader uses it",
+    );
+  });
+
   it("forbids changing facts, numbers, negations and conditions in one sentence", () => {
     const sentences = splitSentences(readCard().body);
     assert.ok(
