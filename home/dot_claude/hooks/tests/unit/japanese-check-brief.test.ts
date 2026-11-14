@@ -136,7 +136,7 @@ describe("japanese-check check --brief as a process", () => {
     needsRuntime,
     () => {
       const file = join(dir, "candidate.md");
-      writeFileSync(file, "データを拾った。\n");
+      writeFileSync(file, "設計が壊れた。\n");
       const stateDir = join(dir, "state");
       const run = (...args: string[]) =>
         spawnSync(process.execPath, [cli, ...args], {
@@ -151,7 +151,7 @@ describe("japanese-check check --brief as a process", () => {
         /^needs-review hash=[0-9a-f]{64} 候補 [1-9]/u,
       );
       assert.ok(
-        lines.some((line) => /^L1 \S+「拾う?/u.test(line)),
+        lines.some((line) => /^L1 \S+「壊れる?/u.test(line)),
         short.stdout,
       );
       assert.ok(!short.stdout.includes("outline"));

@@ -40,6 +40,7 @@ export const CHECKER_VERSION_FILES = [
   "receipts.ts",
   "safe-read.ts",
   "secrets.ts",
+  "sentences.ts",
   "state.ts",
   "tracking.ts",
   "types.ts",

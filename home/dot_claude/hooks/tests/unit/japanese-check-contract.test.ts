@@ -591,7 +591,7 @@ describe("nominalized-verb layer over a fake adapter", () => {
     };
     const report = check("見落としがある\n\n見落とした\n", split, review, info);
     assert.deepEqual(
-      report.calques.map((f) => f.line),
+      report.candidates.map((c) => c.line),
       [3],
     );
     assert.ok(
@@ -613,7 +613,7 @@ describe("nominalized-verb layer over a fake adapter", () => {
       reviewFrom([verbEntry("見落とす", ["見落とす"], { nominal: true })]),
       info,
     );
-    assert.deepEqual(report.calques, []);
+    assert.deepEqual(report.candidates, []);
     assert.equal(
       report.limitations.filter((item) => item.includes("連用形を作れなかった"))
         .length,
@@ -634,5 +634,160 @@ describe("nominalized-verb layer over a fake adapter", () => {
     ]);
     assert.equal(found2.length, 1);
     assert.equal(found2[0]?.rule, "word-metaphor-verb");
+  });
+});
+
+describe("check() candidates (schema 2)", () => {
+  // No tokens: only lint() and the regex entries of the list can hit, so these
+  // tests need neither lindera nor the dictionary.
+  const none = makeTokenizer(() => []);
+  const info = { engine: "fake", version: "0", dictionary: "fake" };
+  const WORDS = [
+    "アカ",
+    "アキ",
+    "アク",
+    "アケ",
+    "アコ",
+    "アサ",
+    "アシ",
+    "アス",
+    "アセ",
+    "アソ",
+    "アタ",
+    "アチ",
+    "アツ",
+    "アテ",
+    "アト",
+  ];
+  const wordEntry = (word: string, fix = "確かめる。") =>
+    rawEntry({
+      word,
+      kind: "jargon",
+      match: "regex",
+      pattern: word,
+      fix,
+      examples: [`${word}を見る`],
+      nonExamples: ["ンン"],
+    });
+  const run = (markdown: string, words: readonly string[] = WORDS) =>
+    check(markdown, none, reviewFrom(words.map((w) => wordEntry(w))), info);
+
+  it("reports no candidate and none of the old fields for a document without hits", () => {
+    const report = run("本文です。\n");
+    assert.equal(report.schemaVersion, 2);
+    assert.deepEqual(report.candidates, []);
+    assert.equal(report.overflow, 0);
+    for (const key of ["findings", "calques", "outline", "terms", "paragraphs"])
+      assert.ok(!(key in report), key);
+  });
+
+  it("fills the list with exactly 12 groups after merging a repeated word", () => {
+    const lines = WORDS.slice(0, 12).map((w) => `${w}を見る。`);
+    lines[3] = `${WORDS[3]}を見て、${WORDS[3]}を書く。`;
+    const report = run(lines.join("\n\n"));
+    assert.equal(report.candidates.length, 12);
+    assert.equal(report.overflow, 0);
+    assert.equal(report.candidates[3]?.count, 2);
+  });
+
+  it("keeps the first 12 groups by line and counts the rest in overflow", () => {
+    const report = run(WORDS.map((w) => `${w}を見る。`).join("\n\n"));
+    assert.equal(report.candidates.length, 12);
+    assert.equal(report.overflow, 3);
+    assert.deepEqual(
+      report.candidates.map((c) => c.word),
+      WORDS.slice(0, 12),
+    );
+    const lines = report.candidates.map((c) => c.line);
+    assert.deepEqual(
+      lines,
+      [...lines].sort((a, b) => a - b),
+    );
+  });
+
+  it("separates two words of the same rule by word, each quoting its own hit", () => {
+    const report = run("アカを見る。\n\nアキを書く。\n", ["アカ", "アキ"]);
+    assert.equal(report.candidates.length, 2);
+    const [first, second] = report.candidates;
+    assert.equal(first?.ruleId, second?.ruleId);
+    assert.notEqual(first?.word, second?.word);
+    assert.ok(first?.excerpt.includes("アカ"));
+    assert.ok(second?.excerpt.includes("アキ"));
+  });
+
+  it("cuts the excerpt of a 200-character sentence around a hit at character 150", () => {
+    const sentence = `${"あ".repeat(149)}アカ${"い".repeat(48)}。`;
+    assert.equal([...sentence].length, 200);
+    const [candidate] = run(`${sentence}\n`, ["アカ"]).candidates.filter(
+      (c) => c.word === "アカ",
+    );
+    assert.ok(candidate);
+    assert.ok(candidate.excerpt.includes("アカ"), candidate.excerpt);
+    const inner = candidate.excerpt.slice(1, -1);
+    assert.ok([...inner].length <= 80, String([...inner].length));
+  });
+
+  it("merges a word on five lines into one candidate with five lines", () => {
+    const report = run(
+      Array.from({ length: 5 }, () => "アカを見る。").join("\n\n"),
+      ["アカ"],
+    );
+    assert.equal(report.candidates.length, 1);
+    const [candidate] = report.candidates;
+    assert.equal(candidate?.count, 5);
+    assert.deepEqual(candidate?.lines, [1, 3, 5, 7, 9]);
+    assert.equal(candidate?.line, 1);
+  });
+
+  it("lists only the first five lines of a word on seven lines", () => {
+    const report = run(
+      Array.from({ length: 7 }, () => "アカを見る。").join("\n\n"),
+      ["アカ"],
+    );
+    const [candidate] = report.candidates;
+    assert.equal(candidate?.count, 7);
+    assert.deepEqual(candidate?.lines, [1, 3, 5, 7, 9]);
+  });
+
+  it("omits lines for a single hit", () => {
+    const [candidate] = run("アカを見る。\n", ["アカ"]).candidates;
+    assert.equal(candidate?.count, 1);
+    assert.ok(!(candidate && "lines" in candidate));
+  });
+
+  it("never carries the list's replacement guidance", () => {
+    const fix = "代わりに具体的な動詞ズズズを使う。";
+    const report = check(
+      "アカを見る。\n",
+      none,
+      reviewFrom([wordEntry("アカ", fix)]),
+      info,
+    );
+    assert.equal(report.candidates.length, 1);
+    assert.ok(!JSON.stringify(report).includes("ズズズ"));
+  });
+
+  it("asks a fixed question per rule, never the reason text", () => {
+    const report = run(`${"あ".repeat(120)}。\nアカを見る。\n`, ["アカ"]);
+    for (const candidate of report.candidates) {
+      assert.ok(candidate.question.length > 0);
+      assert.ok(!candidate.question.includes("字を超える文"));
+    }
+  });
+
+  it("quotes the hit with 「」 and turns brackets inside it into 『』", () => {
+    const report = run("彼は「アカ」と言った。\n", ["アカ"]);
+    const excerpt = report.candidates[0]?.excerpt ?? "";
+    assert.ok(excerpt.startsWith("「") && excerpt.endsWith("」"), excerpt);
+    const inner = excerpt.slice(1, -1);
+    assert.ok(!inner.includes("「") && !inner.includes("」"), inner);
+    assert.ok(inner.includes("『アカ』"), inner);
+  });
+
+  it("counts every hit before merging in pending (the receipt count)", () => {
+    const text = "アカを見る。\n\nアカを書く。\n\nアキを読む。\n";
+    const report = run(text, ["アカ", "アキ"]);
+    assert.equal(report.candidates.length, 2);
+    assert.equal(report.pending, 3);
   });
 });

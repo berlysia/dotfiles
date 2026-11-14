@@ -5,12 +5,14 @@ import {
   buildReviewEntries,
   calques,
   check,
+  dropOffRules,
   lint,
   newFacts,
   outline,
   terms,
+  UNTRUSTED_NOTE,
 } from "./analyze.ts";
-import type { AnalyzerIdentity, ReviewEntry } from "./analyze.ts";
+import type { AnalyzerIdentity, ReviewEntry, RuleTiers } from "./analyze.ts";
 import { AnalyzerOutputError, makeTokenizer } from "./contract.ts";
 import {
   checkDependencies,
@@ -19,21 +21,19 @@ import {
   runtimeDirState,
 } from "./deps.ts";
 import type { DependencyGroup } from "./deps.ts";
-import { inactiveBlockRules } from "./blocks.ts";
 import type { BlockFlags } from "./blocks.ts";
-import { matchKeeps, parseMarker } from "./keep.ts";
+import { paragraphs, proseLines, proseMasks } from "./markdown.ts";
 import type { KeepIssue } from "./keep.ts";
-import { keepComments, paragraphs, proseLines } from "./markdown.ts";
 import { describeResolved, loadProfiles, resolveModules } from "./profiles.ts";
 import { recordCheck, recordDecision, verify } from "./receipts.ts";
-import type { Verification } from "./receipts.ts";
+import type { ReceiptOptions, Verification } from "./receipts.ts";
 import { readFileBounded } from "./safe-read.ts";
 import { MAX_SECRETS_BYTES, scanSecrets } from "./secrets.ts";
 import { defaultStateDir, digest, StateDirError } from "./state.ts";
 import { track } from "./tracking.ts";
 import { MAX_LIST_BYTES, parseWordList } from "./words.ts";
 import { GENRES, READERS } from "./types.ts";
-import type { Finding, Genre, Reader } from "./types.ts";
+import type { Candidate, Finding, Genre, Reader } from "./types.ts";
 
 // The adapter is imported only on the paths that need it (see loadTokenizer), so
 // the type is taken from analyze.ts instead of importing it here.
@@ -60,7 +60,30 @@ const commands = new Set([
   "secrets",
 ]);
 const usage =
-  "Usage: japanese-check <check|lint|calques|outline|terms|paragraphs|newfacts|verify|review|defer|exclude|track|secrets> <file> [--source original.md] [--genre tech|business|essay] [--profile ID [--reader adhd]] [--artifact document.pdf] [--hash SHA256 --reason TEXT] [--session ID] [--no-record] [--brief]";
+  "Usage: japanese-check <check|lint|calques|outline|terms|paragraphs|newfacts|verify|review|defer|exclude|track|secrets> <file> [--source original.md] [--genre tech|business|essay] [--profile ID [--reader adhd]] [--with outline,terms,paragraphs] [--artifact document.pdf] [--hash SHA256 --reason TEXT] [--session ID] [--no-record] [--brief]";
+
+// The fields that carry the document's own text. check prints them only when
+// asked with --with; the commands of the same names print them alone.
+export const WITH_FIELDS = ["outline", "terms", "paragraphs"] as const;
+export type WithField = (typeof WITH_FIELDS)[number];
+
+// Only the characters a field name can have are echoed: the value came from
+// the command line and may hold anything.
+function shownValue(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]/gu, "?").slice(0, 32);
+}
+
+function parseWith(value: string): WithField[] {
+  const names = value.split(",");
+  const unknown = names.filter(
+    (name) => !(WITH_FIELDS as readonly string[]).includes(name),
+  );
+  if (unknown.length > 0)
+    throw new CliError(
+      `不明な引数があります（--with ${unknown.map(shownValue).join(",")}）。--with に使えるのは ${WITH_FIELDS.join(",")} です。`,
+    );
+  return WITH_FIELDS.filter((name) => names.includes(name));
+}
 
 export function parseArguments(args: string[]) {
   const [command, ...rest] = args;
@@ -70,6 +93,7 @@ export function parseArguments(args: string[]) {
   let genre: Genre | undefined;
   let profile: string | undefined;
   let reader: Reader | undefined;
+  let withFields: WithField[] | undefined;
   const extra: Record<string, string> = {};
   let noRecord = false;
   let briefOutput = false;
@@ -119,6 +143,13 @@ export function parseArguments(args: string[]) {
           throw new CliError("--reader の値が不正です。");
         reader = value as Reader;
       }
+    } else if (arg === "--with") {
+      const value = rest[++i];
+      if (!value || value.startsWith("--"))
+        throw new CliError("--with の値が必要です。");
+      if (withFields !== undefined)
+        throw new CliError("--with は1回だけ指定してください。");
+      withFields = parseWith(value);
     } else if (arg.startsWith("--") || file !== undefined) {
       throw new CliError("不明な引数があります。");
     } else file = arg;
@@ -134,6 +165,8 @@ export function parseArguments(args: string[]) {
     throw new CliError("--profile/--reader は check で使います。");
   if (reader !== undefined && profile === undefined)
     throw new CliError("--reader には --profile が必要です。");
+  if (withFields !== undefined && command !== "check")
+    throw new CliError("--with は check で使います。");
   if (source && resolve(source) === resolve(file))
     throw new CliError("原文と最終稿は別ファイルにしてください。");
   if ((noRecord || extra["--artifact"]) && command !== "check")
@@ -165,7 +198,77 @@ export function parseArguments(args: string[]) {
     briefOutput,
     profile,
     reader,
+    with: withFields ?? [],
   };
+}
+
+export const NEXT = {
+  wordListUnreadable:
+    "語の一覧を読めず、受領証を作っていない。limitations の欄に出た問題を直してから check をやり直す。",
+  noRecord:
+    "この check は受領証を作っていない。候補があれば直し、--no-record を外して check をやり直す。",
+  checkerIncomplete:
+    "検査器の部品が欠けている。chezmoi apply を実行してから check をやり直す。",
+  outdated: "受領証が今の文書か検査器と合っていない。check をやり直す。",
+  verify: "verify を実行する。",
+  review:
+    "candidates、newFacts、keepIssues を読み直し、直すか、残す理由を review で記録する。",
+  overwritten:
+    "この check の後に、受領証が draft か excluded に書き換えられた。その指定が意図したものなら、何もしない。違うなら check をやり直す。",
+} as const;
+
+/**
+ * The one operation that passes next, read from this check's own receipt
+ * state only. `wordListFailed` says why verification is null: a word list
+ * that could not be read, or else --no-record.
+ */
+export function decideNext(
+  verification: Verification | null,
+  wordListFailed: boolean,
+): string {
+  if (verification === null)
+    return wordListFailed ? NEXT.wordListUnreadable : NEXT.noRecord;
+  const incomplete = verification.checkerIncomplete === true;
+  const { status } = verification;
+  switch (status) {
+    // The gate never holds a draft or an excluded document for missing parts,
+    // so these two come before the incomplete checker.
+    case "draft":
+    case "excluded":
+      return NEXT.overwritten;
+    case "stale":
+    case "missing":
+      return incomplete ? NEXT.checkerIncomplete : NEXT.outdated;
+    case "ready":
+      return incomplete ? NEXT.checkerIncomplete : NEXT.verify;
+    case "needs-review":
+      return incomplete ? NEXT.checkerIncomplete : NEXT.review;
+    default: {
+      const unhandled: never = status;
+      return unhandled;
+    }
+  }
+}
+
+export const NOTICES = {
+  notCompared:
+    "原文との比較はしていない。改稿なら --source に原文を渡してやり直す。",
+  notTracked:
+    "この check は文書を追跡の一覧に入れていない。チャットで納品する本文など、hook が自動で追跡しない文書は、hook が示したセッション ID で track <文書> --session <ID> を実行する。",
+  overflow: (count: number) =>
+    `候補が ${count} 件、一覧に入っていない。直してから check をやり直す。`,
+} as const;
+
+export function buildNotices(state: {
+  compared: boolean;
+  tracked: boolean;
+  overflow: number;
+}): string[] {
+  return [
+    ...(state.compared ? [] : [NOTICES.notCompared]),
+    ...(state.tracked ? [] : [NOTICES.notTracked]),
+    ...(state.overflow > 0 ? [NOTICES.overflow(state.overflow)] : []),
+  ];
 }
 
 function selectProfile(id: string, reader: Reader | undefined) {
@@ -333,12 +436,41 @@ export function brief(input: BriefInput): string {
   return out.join("\n");
 }
 
+// check's candidates are already merged per rule (and per word), so each is
+// spread back into one entry per hit for brief: `count` entries on the lines
+// it lists, which keeps brief's total equal to the hits. The list's own word
+// stands for a word candidate, and the excerpt, without check's quotes, for
+// any other; the question takes the place of the reason.
+export function briefFindings(candidates: readonly Candidate[]): Finding[] {
+  return candidates.flatMap((candidate) => {
+    const lines = candidate.lines ?? [candidate.line];
+    const text =
+      candidate.word ?? candidate.excerpt.replace(/^「([\s\S]*)」$/u, "$1");
+    return Array.from({ length: Math.max(candidate.count, 1) }, (_, index) => ({
+      rule: candidate.ruleId,
+      line: lines[Math.min(index, lines.length - 1)] ?? candidate.line,
+      column: 1,
+      text,
+      reason: candidate.question,
+    }));
+  });
+}
+
 const defaultWordListPath = () =>
   join(dirname(fileURLToPath(import.meta.url)), "data/words.json");
 
 export async function main(
   args: string[],
-  options: { stateDir?: string; wordListPath?: string } = {},
+  options: {
+    stateDir?: string;
+    wordListPath?: string;
+    // Test seams: an analyzer in place of the shipped one, and the checker
+    // parts a receipt is hashed against.
+    analyzer?: { tokenize: Tokenizer; analyzer: AnalyzerIdentity };
+    receipts?: ReceiptOptions;
+    // Test seam: the rule tiers in place of RULE_TIERS, for check and lint.
+    ruleTiers?: RuleTiers;
+  } = {},
 ): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
     console.log(usage);
@@ -354,6 +486,7 @@ export async function main(
     briefOutput,
     profile,
     reader,
+    with: withFields,
   } = parseArguments(args);
   if (command === "secrets") {
     // No dependency, no state: the scan runs before anything is copied or recorded.
@@ -384,8 +517,9 @@ export async function main(
               ? "draft"
               : "excluded",
           stateDir,
+          options.receipts,
         )
-      : verify(file, stateDir);
+      : verify(file, stateDir, options.receipts);
     console.log(JSON.stringify(result, null, 2));
     if (
       command === "verify" &&
@@ -414,11 +548,15 @@ export async function main(
   let result: unknown;
   if (command === "outline") result = outline(lines);
   else if (command === "paragraphs") result = paragraphs(lines);
-  else if (command === "lint") result = lint(lines, genre);
-  else {
-    const { tokenize, analyzer } = await loadTokenizer(
-      selected ? ["analyzer", "grammar"] : ["analyzer"],
+  else if (command === "lint")
+    result = dropOffRules(
+      lint(lines, genre, proseMasks(markdown)),
+      options.ruleTiers,
     );
+  else {
+    const { tokenize, analyzer } =
+      options.analyzer ??
+      (await loadTokenizer(selected ? ["analyzer", "grammar"] : ["analyzer"]));
     const { review, problems } = loadReview(
       options.wordListPath ?? defaultWordListPath(),
     );
@@ -437,50 +575,23 @@ export async function main(
         effectiveGenre,
         original,
         blocks,
+        options.ruleTiers,
       );
       if (problems.length > 0)
         report.limitations.push(
           `語の一覧を読めなかった（${problems.join("、")}）。読めた項目だけで照合した。`,
         );
-      // A marker for a rule that did not run in this check has nothing to
-      // match; it must not become a "no candidate" problem, or a document
-      // checked without --profile would count it as a candidate.
-      const inactive = inactiveBlockRules(blocks);
-      const comments = keepComments(markdown).filter((comment) => {
-        const marker = parseMarker(comment.body);
-        return !(marker?.ok && inactive.includes(marker.rule));
-      });
-      const keeps = matchKeeps(comments, [
-        ...report.findings,
-        ...report.calques,
-      ]);
-      const keepOutput = { kept: keeps.kept, keepIssues: keeps.keepIssues };
-      const profileOutput = selected
-        ? { profile: { id: selected.id, ...(reader ? { reader } : {}) } }
-        : {};
-      if (noRecord || problems.length > 0)
-        result = {
-          ...report,
-          ...keepOutput,
-          ...profileOutput,
-          verification: null,
-        };
-      else {
+      let verification: Verification | null = null;
+      let tracked = false;
+      if (!noRecord && problems.length === 0) {
         // A receipt is minted only by a completed full check, never by lint.
         if (digest(readFileSync(file, "utf8")) !== digest(markdown))
           throw new CliError("検査中に本文が変更されました。");
-        const verification = recordCheck({
+        verification = recordCheck({
           file: target,
           expectedHash: targetHash,
           body: markdown,
-          // newFacts cannot be kept: whether a new fact stays is a per-document
-          // call against the original.
-          candidates:
-            [...report.findings, ...report.calques].filter(
-              (item) => !keeps.keptCandidates.has(item),
-            ).length +
-            (report.newFacts?.length ?? 0) +
-            keeps.keepIssues.length,
+          candidates: report.pending,
           stateDir,
           comparisonHash: original === undefined ? null : digest(original),
           profile: selected
@@ -492,26 +603,60 @@ export async function main(
                 ),
               }
             : undefined,
+          ...options.receipts,
         });
-        if (extra["--session"]) track(target, extra["--session"], stateDir);
-        result = { ...report, ...keepOutput, ...profileOutput, verification };
+        if (extra["--session"]) {
+          track(target, extra["--session"], stateDir);
+          tracked = true;
+        }
       }
+      const asked = {
+        ...(withFields.includes("outline") ? { outline: outline(lines) } : {}),
+        ...(withFields.includes("terms")
+          ? { terms: terms(lines, tokenize) }
+          : {}),
+        ...(withFields.includes("paragraphs")
+          ? { paragraphs: paragraphs(lines) }
+          : {}),
+      };
+      result = {
+        schemaVersion: report.schemaVersion,
+        analyzer: report.analyzer,
+        candidates: report.candidates,
+        overflow: report.overflow,
+        newFacts: report.newFacts,
+        next: decideNext(verification, problems.length > 0),
+        notices: buildNotices({
+          compared: original !== undefined,
+          tracked,
+          overflow: report.overflow,
+        }),
+        untrusted: UNTRUSTED_NOTE,
+        limitations: report.limitations,
+        verification,
+        kept: report.kept,
+        keepIssues: report.keepIssues,
+        ...(selected
+          ? { profile: { id: selected.id, ...(reader ? { reader } : {}) } }
+          : {}),
+        ...asked,
+      };
       if (briefOutput) {
-        const verification = (result as { verification: Verification | null })
-          .verification;
         console.log(
           brief({
-            candidates: [...report.findings, ...report.calques].filter(
-              (item) => !keeps.keptCandidates.has(item),
-            ),
-            keepIssues: keeps.keepIssues,
+            candidates: briefFindings(report.candidates),
+            keepIssues: report.keepIssues,
             newFacts: report.newFacts?.length ?? 0,
-            notes:
-              problems.length > 0
+            notes: [
+              ...(problems.length > 0
                 ? [
                     `語の一覧を読めなかった（${problems.join("、")}）。読めた項目だけで照合した。`,
                   ]
-                : [],
+                : []),
+              ...(report.overflow > 0
+                ? [NOTICES.overflow(report.overflow)]
+                : []),
+            ],
             verification,
           }),
         );

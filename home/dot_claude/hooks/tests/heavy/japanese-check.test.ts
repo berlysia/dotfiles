@@ -64,9 +64,9 @@ describe("check --profile", () => {
     }
   }
   const flagged = (report: Record<string, unknown>) =>
-    Array.isArray(report.findings) &&
-    report.findings.some(
-      (item: { rule?: string }) => item.rule === "long-sentence",
+    Array.isArray(report.candidates) &&
+    report.candidates.some(
+      (item: { ruleId?: string }) => item.ruleId === "long-sentence",
     );
 
   it(
@@ -160,7 +160,7 @@ describe("receipt profile fields", () => {
   );
   after(() => rmSync(dir, { recursive: true, force: true }));
   let number = 0;
-  const content = "データを拾った。\n";
+  const content = "線を引いた。\n";
 
   function fresh() {
     const key = ++number;
@@ -338,6 +338,7 @@ describe("review entries from the word list", needsRuntime, () => {
   after(() => rmSync(dir, { recursive: true, force: true }));
 
   const jargonLemma = rawEntry({
+    tier: "candidate",
     word: "ロバスト",
     kind: "jargon",
     match: "lemma",
@@ -345,12 +346,14 @@ describe("review entries from the word list", needsRuntime, () => {
     pos: "adjectivalNoun",
   });
   const slopRegex = rawEntry({
+    tier: "candidate",
     word: "既定では",
     kind: "slop",
     match: "regex",
     pattern: "既定では",
   });
   const calqueLemma = rawEntry({
+    tier: "candidate",
     word: "ロバスト（直訳）",
     kind: "calque",
     match: "lemma",
@@ -359,6 +362,7 @@ describe("review entries from the word list", needsRuntime, () => {
     english: "robust",
   });
   const jargonRegex = rawEntry({
+    tier: "candidate",
     word: "ロバスト（語）",
     kind: "jargon",
     match: "regex",
@@ -387,6 +391,7 @@ describe("review entries from the word list", needsRuntime, () => {
 
   it("maps each kind to its rule", async () => {
     const verb = rawEntry({
+      tier: "candidate",
       word: "寄り添う",
       kind: "metaphor-verb",
       match: "lemma",
@@ -394,6 +399,7 @@ describe("review entries from the word list", needsRuntime, () => {
       pos: "verb",
     });
     const calqueDesign = rawEntry({
+      tier: "candidate",
       word: "設計",
       kind: "calque",
       match: "lemma",
@@ -465,8 +471,7 @@ describe("review entries from the word list", needsRuntime, () => {
       try {
         await main(args, { stateDir, wordListPath });
         return JSON.parse(String(output.mock.calls[0]?.arguments[0])) as {
-          findings: unknown[];
-          calques: Array<{ rule: string; text: string }>;
+          candidates: Array<{ ruleId: string; excerpt: string }>;
           kept: unknown[];
           keepIssues: unknown[];
           limitations: string[];
@@ -491,7 +496,8 @@ describe("review entries from the word list", needsRuntime, () => {
         "ロバストな設計 <!-- ja-check-keep word-jargon -- ロバスト 定義済みの用語 -->\n",
       );
       const report = await run(["check", d.file], d.stateDir, words);
-      assert.equal(report.calques.length, 1);
+      // A kept hit leaves the candidates and is reported in kept only.
+      assert.deepEqual(report.candidates, []);
       assert.equal(report.kept.length, 1);
       assert.deepEqual(report.keepIssues, []);
       assert.equal(report.verification?.status, "ready");
@@ -560,10 +566,14 @@ describe("review entries from the word list", needsRuntime, () => {
     it("matches with the entries that passed and records nothing when one entry fails", async () => {
       const d = doc("ロバストな設計\n");
       const words = listFile(
-        listOf(jargonLemma, rawEntry({ kind: "unknown" })),
+        listOf(jargonLemma, rawEntry({ kind: "unknown", tier: "candidate" })),
       );
       const report = await run(["check", d.file], d.stateDir, words);
-      assert.equal(report.calques.length, 1);
+      assert.equal(
+        report.candidates.filter((item) => item.ruleId === "word-jargon")
+          .length,
+        1,
+      );
       assert.equal(report.verification, null);
       assert.ok(
         report.limitations.some((line) =>
@@ -584,8 +594,12 @@ describe("keep markers", () => {
     `<!-- ${KEEP} ${rule} -- ${text} ${reason} -->`;
 
   interface Report {
-    findings: Array<{ rule: string; line: number; text: string }>;
-    calques: Array<{ rule: string; line: number; text: string }>;
+    candidates: Array<{
+      ruleId: string;
+      line: number;
+      excerpt: string;
+      count: number;
+    }>;
     newFacts: unknown[] | null;
     kept: Array<{ rule: string; line: number; text: string; reason: string }>;
     keepIssues: Array<{ line: number; problem: string }>;
@@ -621,17 +635,17 @@ describe("keep markers", () => {
       "moves a matched candidate to kept and lowers the count by one",
       needsRuntime,
       async () => {
-        const plain = await checked("数を足す。\n");
+        const plain = await checked("線を引く。\n");
         assert.equal(candidates(plain.report), 1);
         const kept = await checked(
-          `数を足す。${mark("translation-candidate", "足す")}\n`,
+          `線を引く。${mark("translation-candidate", "引く")}\n`,
         );
-        assert.equal(kept.report.calques.length, 1);
+        assert.deepEqual(kept.report.candidates, []);
         assert.deepEqual(kept.report.kept, [
           {
             rule: "translation-candidate",
             line: 1,
-            text: "足す",
+            text: "引く",
             reason: "字義どおり",
           },
         ]);
@@ -646,7 +660,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const { report } = await checked(
-          `数を足す。\n${mark("translation-candidate", "足す")}\n`,
+          `線を引く。\n${mark("translation-candidate", "引く")}\n`,
         );
         assert.deepEqual(report.kept, []);
         assert.equal(report.keepIssues.length, 1);
@@ -664,12 +678,12 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         for (const body of [
-          `${KEEP} translation-candidate -- 足す`,
-          `${KEEP} translation-candidate 足す -- 字義どおり`,
+          `${KEEP} translation-candidate -- 引く`,
+          `${KEEP} translation-candidate 引く -- 字義どおり`,
           `${KEEP}`,
           `${KEEP} translation-candidate -- ""  理由`,
         ]) {
-          const { report } = await checked(`数を足す。<!-- ${body} -->\n`);
+          const { report } = await checked(`線を引く。<!-- ${body} -->\n`);
           assert.deepEqual(report.kept, [], body);
           assert.equal(report.keepIssues.length, 1, body);
           assert.equal(candidates(report), 2, body);
@@ -687,22 +701,22 @@ describe("keep markers", () => {
       const cases: Array<[string, string]> = [
         [`${KEEP}`, "規則が書かれていない"],
         [`${KEEP}   `, "規則が書かれていない"],
-        [`${KEEP} -- 足す 理由`, "規則が書かれていない"],
-        [`${KEEP} ${R} long-sentence -- 足す x`, "`--` の前は規則 1 語だけ"],
-        [`${KEEP} ${R} 足す -- 字義どおり`, "`--` の前は規則 1 語だけ"],
+        [`${KEEP} -- 引く 理由`, "規則が書かれていない"],
+        [`${KEEP} ${R} long-sentence -- 引く x`, "`--` の前は規則 1 語だけ"],
+        [`${KEEP} ${R} 引く -- 字義どおり`, "`--` の前は規則 1 語だけ"],
         [`${KEEP} ${R}`, "`--` が無い"],
-        [`${KEEP} ${R} 足す 字義どおり`, "`--` が無い"],
+        [`${KEEP} ${R} 引く 字義どおり`, "`--` が無い"],
         [`${KEEP} ${R} --`, "対象の文字列が書かれていない"],
         [`${KEEP} ${R} --   `, "対象の文字列が書かれていない"],
         [`${KEEP} ${R} -- "" 字義どおり`, "対象の文字列が書かれていない"],
         [`${KEEP} ${R} -- "  " 字義どおり`, "対象の文字列が書かれていない"],
         [`${KEEP} ${R} -- "型の 関係 字義どおり`, "引用が閉じていない"],
-        [`${KEEP} ${R} -- "足す"字義どおり`, "引用の後ろに空白が無い"],
-        [`${KEEP} ${R} -- 足す`, "理由が無い"],
-        [`${KEEP} ${R} -- 足す   `, "理由が無い"],
+        [`${KEEP} ${R} -- "引く"字義どおり`, "引用の後ろに空白が無い"],
+        [`${KEEP} ${R} -- 引く`, "理由が無い"],
+        [`${KEEP} ${R} -- 引く   `, "理由が無い"],
         [`${KEEP} ${R} -- "型の 関係"`, "理由が無い"],
         // A full-width space is an ordinary character, not a separator.
-        [`${KEEP} ${R} -- 足す\u3000字義どおり`, "理由が無い"],
+        [`${KEEP} ${R} -- 引く\u3000字義どおり`, "理由が無い"],
       ];
       for (const [body, expected] of cases)
         assert.equal(problem(body), expected, body);
@@ -715,21 +729,21 @@ describe("keep markers", () => {
         return [parsed.rule, parsed.text, parsed.reason];
       };
       const R = "translation-candidate";
-      assert.deepEqual(read(`${KEEP} ${R} -- 足す 字義どおり`), [
+      assert.deepEqual(read(`${KEEP} ${R} -- 引く 字義どおり`), [
         R,
-        "足す",
+        "引く",
         "字義どおり",
       ]);
       // Later -- belong to the reason.
-      assert.deepEqual(read(`${KEEP} ${R} -- 足す 字義どおり -- 補足`), [
+      assert.deepEqual(read(`${KEEP} ${R} -- 引く 字義どおり -- 補足`), [
         R,
-        "足す",
+        "引く",
         "字義どおり -- 補足",
       ]);
       // Several spaces and tabs around the words read like one.
-      assert.deepEqual(read(`  ${KEEP}  \t ${R}   --  足す  理由 `), [
+      assert.deepEqual(read(`  ${KEEP}  \t ${R}   --  引く  理由 `), [
         R,
-        "足す",
+        "引く",
         "理由",
       ]);
       // Spaces inside quotes and inside the reason are kept.
@@ -739,20 +753,20 @@ describe("keep markers", () => {
         "字義  どおり",
       ]);
       // A reason may start with a quote; it is not interpreted.
-      assert.deepEqual(read(`${KEEP} ${R} -- 足す "字義どおり"`), [
+      assert.deepEqual(read(`${KEEP} ${R} -- 引く "字義どおり"`), [
         R,
-        "足す",
+        "引く",
         '"字義どおり"',
       ]);
-      assert.deepEqual(read(`${KEEP} ${R} -- 足す ref-1 note="字義どおり"`), [
+      assert.deepEqual(read(`${KEEP} ${R} -- 引く ref-1 note="字義どおり"`), [
         R,
-        "足す",
+        "引く",
         'ref-1 note="字義どおり"',
       ]);
       // A full-width space stays inside the unquoted text.
-      assert.deepEqual(read(`${KEEP} ${R} -- 足す\u3000す 理由`), [
+      assert.deepEqual(read(`${KEEP} ${R} -- 引く\u3000す 理由`), [
         R,
-        "足す\u3000す",
+        "引く\u3000す",
         "理由",
       ]);
     });
@@ -770,7 +784,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const { report } = await checked(
-          `数を足す。${mark("long-sentence", "足す", "x")}\n`,
+          `線を引く。${mark("long-sentence", "引く", "x")}\n`,
         );
         assert.deepEqual(report.kept, []);
         assert.equal(report.keepIssues.length, 1);
@@ -783,12 +797,17 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const { report } = await checked(
-          `数を足して、データを拾う。${mark("translation-candidate", "足し")}\n`,
+          `線を引いて、音が響く。${mark("translation-candidate", "引い")}\n`,
         );
-        assert.equal(report.calques.length, 2);
+        assert.equal(
+          report.candidates.filter(
+            (item) => item.ruleId === "translation-candidate",
+          ).length,
+          1,
+        );
         assert.deepEqual(
           report.kept.map((item) => item.text),
-          ["足し"],
+          ["引い"],
         );
         assert.equal(candidates(report), 1);
       },
@@ -803,8 +822,9 @@ describe("keep markers", () => {
           `${sentence}${mark("long-sentence", '"あ い"', "定義文")}\n`,
         );
         assert.ok(
-          report.findings.some((item) => item.rule === "long-sentence"),
+          !report.candidates.some((item) => item.ruleId === "long-sentence"),
         );
+        assert.equal(report.kept[0]?.rule, "long-sentence");
         assert.equal(report.kept.length, 1);
         assert.equal(report.kept[0]?.reason, "定義文");
         assert.equal(candidates(report), 0);
@@ -816,7 +836,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const { report } = await checked(
-          `数を足す。${mark("translation-candidate", ".*")}\n`,
+          `線を引く。${mark("translation-candidate", ".*")}\n`,
         );
         assert.deepEqual(report.kept, []);
         assert.equal(report.keepIssues.length, 1);
@@ -827,7 +847,7 @@ describe("keep markers", () => {
     it("takes an opaque reason as it is", needsRuntime, async () => {
       const reason = 'ref-1 note="字義どおり"';
       const { report } = await checked(
-        `数を足す。${mark("translation-candidate", "足す", reason)}\n`,
+        `線を引く。${mark("translation-candidate", "引く", reason)}\n`,
       );
       assert.equal(report.kept[0]?.reason, reason);
     });
@@ -837,7 +857,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const { report } = await checked(
-          `数を足す。${mark("translation-candidate", "足す", "`foo` の用語")}\n`,
+          `線を引く。${mark("translation-candidate", "引く", "`foo` の用語")}\n`,
         );
         assert.equal(report.kept[0]?.reason, "`foo` の用語");
         assert.deepEqual(report.keepIssues, []);
@@ -849,7 +869,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const { report } = await checked(
-          `数を足す。${mark("translation-candidate", "足す")} <!-- 続く\n${mark("translation-candidate", "足す")}\n終わり -->\n`,
+          `線を引く。${mark("translation-candidate", "引く")} <!-- 続く\n${mark("translation-candidate", "引く")}\n終わり -->\n`,
         );
         assert.equal(report.kept.length, 1);
         assert.deepEqual(report.keepIssues, []);
@@ -860,7 +880,7 @@ describe("keep markers", () => {
       "ignores examples in a fence, inline code, indented code and frontmatter",
       needsRuntime,
       async () => {
-        const example = mark("translation-candidate", "足す");
+        const example = mark("translation-candidate", "引く");
         const { report } = await checked(
           [
             "---",
@@ -884,9 +904,9 @@ describe("keep markers", () => {
       "reads the real marker when an inline code example shares the line",
       needsRuntime,
       async () => {
-        const real = mark("translation-candidate", "足す");
+        const real = mark("translation-candidate", "引く");
         const { report } = await checked(
-          `例 \`${mark("long-sentence", "x")}\` を足す。${real}\n`,
+          `例 \`${mark("long-sentence", "x")}\` を引く。${real}\n`,
         );
         assert.equal(report.kept.length, 1);
         assert.deepEqual(report.keepIssues, []);
@@ -895,7 +915,7 @@ describe("keep markers", () => {
 
     it("keeps a candidate on a list item line", needsRuntime, async () => {
       const { report } = await checked(
-        `- 数を足す。${mark("translation-candidate", "足す")}\n`,
+        `- 線を引く。${mark("translation-candidate", "引く")}\n`,
       );
       assert.equal(report.kept.length, 1);
       assert.equal(candidates(report), 0);
@@ -920,7 +940,7 @@ describe("keep markers", () => {
 
     it("turns a note-only line into an issue", needsRuntime, async () => {
       const { report } = await checked(
-        `${mark("translation-candidate", "足す")}\n`,
+        `${mark("translation-candidate", "引く")}\n`,
       );
       assert.equal(report.keepIssues.length, 1);
       assert.match(
@@ -935,9 +955,9 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const { report } = await checked(
-          `${mark("translation-candidate", "足す")} 数を足す。\n`,
+          `${mark("translation-candidate", "引く")} 線を引く。\n`,
         );
-        assert.deepEqual(report.calques, []);
+        assert.deepEqual(report.candidates, []);
         assert.deepEqual(report.kept, []);
         assert.equal(report.keepIssues.length, 1);
       },
@@ -948,7 +968,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const { report } = await checked(
-          `数を足す。 <!-- 始まり\n数を足す。${mark("translation-candidate", "足す")}\n終わり -->\n`,
+          `線を引く。 <!-- 始まり\n線を引く。${mark("translation-candidate", "引く")}\n終わり -->\n`,
         );
         assert.deepEqual(report.kept, []);
         assert.deepEqual(report.keepIssues, []);
@@ -959,10 +979,10 @@ describe("keep markers", () => {
       "leaves kept and keepIssues empty and the count unchanged without markers",
       needsRuntime,
       async () => {
-        const { report } = await checked("数を足す。\n");
+        const { report } = await checked("線を引く。\n");
         assert.deepEqual(report.kept, []);
         assert.deepEqual(report.keepIssues, []);
-        assert.equal(report.calques.length, 1);
+        assert.equal(report.candidates.length, 1);
         assert.equal(candidates(report), 1);
       },
     );
@@ -972,7 +992,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const doc = fresh(
-          `数を足す。${mark("translation-candidate", "足す")}\n`,
+          `線を引く。${mark("translation-candidate", "引く")}\n`,
         );
         const report = await run(
           ["check", doc.file, "--no-record"],
@@ -988,7 +1008,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const doc = fresh(
-          `数を足す。${mark("translation-candidate", "足す")}\n`,
+          `線を引く。${mark("translation-candidate", "引く")}\n`,
         );
         const calquesReport = await run(["calques", doc.file], doc.stateDir);
         assert.ok(Array.isArray(calquesReport));
@@ -1001,13 +1021,13 @@ describe("keep markers", () => {
   describe("keeping a judgement in the document", () => {
     it("stays ready after another line is edited", needsRuntime, async () => {
       const doc = fresh(
-        `数を足す。${mark("translation-candidate", "足す")}\n\n別の段落。\n`,
+        `線を引く。${mark("translation-candidate", "引く")}\n\n別の段落。\n`,
       );
       const first = await run(["check", doc.file], doc.stateDir);
       assert.equal(first.verification?.status, "ready");
       writeFileSync(
         doc.file,
-        `数を足す。${mark("translation-candidate", "足す")}\n\n書き換えた別の段落。\n`,
+        `線を引く。${mark("translation-candidate", "引く")}\n\n書き換えた別の段落。\n`,
       );
       const second = await run(["check", doc.file], doc.stateDir);
       assert.equal(second.verification?.status, "ready");
@@ -1015,7 +1035,7 @@ describe("keep markers", () => {
     });
 
     it("is ready in an empty state directory", needsRuntime, async () => {
-      const doc = fresh(`数を足す。${mark("translation-candidate", "足す")}\n`);
+      const doc = fresh(`線を引く。${mark("translation-candidate", "引く")}\n`);
       const empty = join(dir, `empty-state-${++number}`);
       const report = await run(["check", doc.file], empty);
       assert.equal(report.verification?.status, "ready");
@@ -1026,7 +1046,7 @@ describe("keep markers", () => {
       needsRuntime,
       async () => {
         const doc = fresh(
-          `数を足す。${mark("translation-candidate", "足す")}\nデータを拾う。\n`,
+          `線を引く。${mark("translation-candidate", "引く")}\n音が響く。\n`,
         );
         const report = await run(["check", doc.file], doc.stateDir);
         assert.equal(report.verification?.status, "needs-review");
@@ -1035,7 +1055,7 @@ describe("keep markers", () => {
     );
 
     it("shows kept when the CLI runs as a process", needsRuntime, () => {
-      const doc = fresh(`数を足す。${mark("translation-candidate", "足す")}\n`);
+      const doc = fresh(`線を引く。${mark("translation-candidate", "引く")}\n`);
       const cli = fileURLToPath(
         new URL(
           "../../../../dot_local/share/japanese-check/cli.ts",
@@ -1050,7 +1070,7 @@ describe("keep markers", () => {
       assert.equal(result.status, 0, result.stderr);
       const report = JSON.parse(result.stdout) as Report;
       assert.equal(report.kept.length, 1);
-      assert.equal(report.kept[0]?.text, "足す");
+      assert.equal(report.kept[0]?.text, "引く");
       assert.deepEqual(report.keepIssues, []);
     });
   });

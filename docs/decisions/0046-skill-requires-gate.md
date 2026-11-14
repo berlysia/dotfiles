@@ -4,6 +4,8 @@
 
 accepted (2026-10-23)
 
+ADR-0089 で、pr-description が読み込みを求めるスキルを ja-core の 1 つに変えた。gate の仕組みは変わらない。
+
 ## Context
 
 pr-description は「執筆前に `tanteki`・`japanese-tech-writing`・`koncise` の各 skill を読み込む」と指示している。2026-10-23、モデルは PR #369 と #370 の本文を書くときに pr-description を読み込んだが、3 つのスキルはどれも読み込まなかった。transcript の Skill の呼び出しは pr-description だけだった。
