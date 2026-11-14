@@ -27,11 +27,10 @@ description: Document Workflow の成果物を調査・計画・レビュー・�
 5. **自動レビュー**: Claude Code は `plan-review-automation` の推奨、Codex は `workflow-cli round` の reviewer 骨格と下記の層別集合を使い、harness に合うツールで独立レビューを実行する。
    - **5.1 Reviewer Outputs（必須）**: 各 reviewer の verdict + 主指摘 1-2 文を `## Reviewer Outputs (Round N)` に書く。長文の逐語引用はしない。
    - **帳簿は `workflow-cli` が書く**: `round` → Codex は reviewer ごとに `review-request` → reviewer → Codex は `sync` → step 6 の triage → `stamp`。引数は CLI の `next:` と `--help` に従い、hash は手で転記しない。詰まったら `workflow-cli status` と `workflow-cli --help`。
-   - **5.2 Round 2 以降は差分**: 前 round の非 pass reviewer + `logic-validator` だけ再実行。Key Decisions / 白紙案を変えたら `round <doc> --full`。全員 pass で軽微指摘のみなら反映後に `stamp --verdict pass`、新 round は起こさない。
-   - **5.3 予算**: pass 後 3 round で素の `round` は拒否される。3〜5 周目の延長は人間に聞かず `--self-extend --cause <値>` で行う。`ask-approval` の延長行を Executive Summary に写し、Round 7 以降は Risks にも書く。詳細は reference skill「ラウンド予算」。
-   - **5.4 委譲先**: 起動前に round ごとに `delegation route --harness <claude|codex> --kind review --size <S|M|L>` を 1 回引く。Claude から Codex へは `executor: codex`（Agent は `model: "haiku"`）、Codex 自身は native collaboration を使う。規模、モデル指定、記録は `/document-workflow-reference`「reviewer の委譲先を route で決める」。
-6. **インテント整合性トリアージ（必須、round ごと）**: `/intent-alignment-triage` で、元のオーダーの本義を歪めてスコープを縮める指摘（divergent）を除外し、残りを「計画で決める」「実装で拾う」に分けて `workflow-cli triage` で記録する。トリアージ前にレビュー結果をユーザーへ提示しない。
-   - triage の後、各レビュアーを `delegation record <id> --kind review --size <S|M|L> --verdict <…> --triage-excluded <N>` で記録する（5.4 の skill 節）。
+   - **5.2 レビューは 1 文書 1 round**: 計画で決める指摘を文書に反映してから、`stamp --verdict pass` を 1 回だけ打つ。stamp の後に設計の節を直すと、再 stamp は拒否される。もう一度レビューが要るときは利用者に頼み、`round <doc> --extend --reason` を使う。
+   - **5.3 委譲先**: 起動前に round ごとに `delegation route --harness <claude|codex> --kind review --size <S|M|L>` を 1 回引く。Claude から Codex へは `executor: codex`（Agent は `model: "haiku"`）、Codex 自身は native collaboration を使う。規模、モデル指定、記録は `/document-workflow-reference`「reviewer の委譲先を route で決める」。
+6. **インテント整合性トリアージ（必須）**: `/intent-alignment-triage` で、元のオーダーの本義を歪めてスコープを縮める指摘（divergent）を除外し、残りを「計画で決める」「テストを書く」「実装で拾う」に分けて `workflow-cli triage` で記録する。利用者の判断が無いと反映できない指摘は、stamp の前に聞く。トリアージ前にレビュー結果をユーザーへ提示しない。
+   - triage の後、各レビュアーを `delegation record <id> --kind review --size <S|M|L> --verdict <…> --triage-excluded <N>` で記録する（5.3 の skill 節）。
 7. **承認**: Executive Summary の直後に `workflow-cli ask-approval` の出力を提示する。Claude Code はそのまま AskUserQuestion に渡す。Codex は文書名と hash を含む出力をチャットに示し、利用者が `approve <文書名>` と返した後に `workflow-cli sync <doc>` → `status` で記録を確かめる。提示後に本文が変わったら承認を取り直す。承認発話を代筆しない。
 8. **実装**: 三状態 + hash 一致がそろってから着手する。**着手前にオフロード判定を 1 行宣言する**（`model-offloading` skill）。
 
@@ -71,6 +70,7 @@ description: Document Workflow の成果物を調査・計画・レビュー・�
 
 - **Scope**（最大 5 件）/ **Key Decisions**（採用と却下した代替案）/ **Risks / Unknowns**
 - **Review Status**: verdict / reviewers / hash（auto-review marker から）
+- **Reviewer の verdict**: reviewer ごとの verdict。pass でない reviewer がいれば、指摘を反映した後の版を reviewer が見ていないことも書く
 - **Open Questions**
 - **Next Action**: Claude Code は続く承認の質問で文書を選ぶ。Codex は提示された文書名で `approve <文書名>` と返す。議論や追加修正があるときは承認せず、その内容をチャットで伝える
 

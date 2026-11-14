@@ -263,6 +263,50 @@ describe("selectReviewers", () => {
 });
 
 describe("buildRecommendation with dynamic reviewers", () => {
+  it("uses one-round guidance after a plan update", () => {
+    const text = buildRecommendation(
+      "/tmp/plan-1.md",
+      null,
+      "## Reviewer Outputs (Round 1)\n\n### logic-validator\n- verdict: pass\n",
+    );
+    ok(!text.includes("Carried from"));
+    ok(!text.includes("--full"));
+    ok(text.includes("--extend"));
+    ok(!text.includes("Review Status: pass|needs-work|blocker"));
+    const pointer = buildRecommendation(
+      "/tmp/plan-1.md",
+      null,
+      "## Reviewer Outputs (Round 1)\n",
+      { fullTextEmittedForRound: 1 },
+    );
+    ok(pointer.includes("--extend"));
+    ok(!pointer.includes("--full"));
+  });
+
+  it("includes all four standing reviewers on a first spec update", () => {
+    const text = buildRecommendation("/tmp/spec.md", null, "# Spec\n");
+    for (const name of [
+      "logic-validator",
+      "scope-justification-reviewer",
+      "decision-quality-reviewer",
+      "greenfield-perspective-reviewer",
+    ])
+      ok(text.includes(name), name);
+    ok(text.includes("Reviewer briefs:"));
+  });
+
+  it("asks the human for another review after the first stamped round", () => {
+    const text = buildRecommendation(
+      "/tmp/plan.md",
+      null,
+      "## Reviewer Outputs (Round 1)\n\n<!-- auto-review: verdict=needs-work; hash=1; round=1 -->\n",
+    );
+    ok(text.includes("One review round completed"));
+    ok(text.includes("--extend --reason"));
+    ok(!text.includes("--self-extend"));
+    ok(!text.includes("--reframer-extend"));
+  });
+
   it("always includes logic-validator, scope-justification-reviewer, decision-quality-reviewer, and greenfield-perspective-reviewer", () => {
     const result = buildRecommendation(
       "/tmp/plan.md",
@@ -425,6 +469,7 @@ describe("buildSummaryReminder", () => {
     "Key Decisions",
     "Risks / Unknowns",
     "Review Status",
+    "Reviewer の verdict",
     "Open Questions",
     "Next Action",
   ];

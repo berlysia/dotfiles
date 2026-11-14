@@ -52,6 +52,13 @@ function extractSectionBody(content: string, heading: string): string | null {
   return body.join("\n").trimEnd();
 }
 
+const stripReviewMarkers: Normalizer = (c) =>
+  c.replace(REVIEW_MARKER_REGEX, "");
+const stripIntentTriageMarkers: Normalizer = (c) =>
+  c.replace(INTENT_TRIAGE_MARKER_REGEX, "");
+const normalizeCheckboxes: Normalizer = (c) =>
+  c.replace(/^(\s*- )\[x\]/gm, "$1[ ]");
+
 /**
  * Canonical normalizers for spec.md / single-layer plan.md (and plan-N.md;
  * `PLAN_NORMALIZERS` is an alias). Strips bookkeeping that must not perturb
@@ -61,17 +68,24 @@ function extractSectionBody(content: string, heading: string): string | null {
  * checkbox completion so status/progress flips do not change the hash.
  */
 const SPEC_NORMALIZERS: ReadonlyArray<Normalizer> = [
-  (c) => c.replace(REVIEW_MARKER_REGEX, ""),
-  (c) => c.replace(INTENT_TRIAGE_MARKER_REGEX, ""),
+  stripReviewMarkers,
+  stripIntentTriageMarkers,
   (c) => stripReviewerOutputsSections(c),
   (c) => c.replace(/^(- Approval Status:)\s*.*$/m, "$1"),
-  (c) => c.replace(/^(\s*- )\[x\]/gm, "$1[ ]"),
+  normalizeCheckboxes,
   (c) => c.trimEnd(),
 ];
 
 const PLAN_NORMALIZERS: ReadonlyArray<Normalizer> = SPEC_NORMALIZERS;
 
 const DESIGN_SECTION_HEADINGS = ["Files", "Key Decisions", "Scope", "Tasks"];
+const REVIEW_SECTION_HEADINGS = [
+  "Key Decisions",
+  "Alternative Approaches (Greenfield View)",
+  "Files",
+  "Scope",
+  "Tasks",
+];
 
 function applyNormalizers(
   content: string,
@@ -109,11 +123,18 @@ function computeDesignHash(content: string): string | null {
   if (parts.length === 0) {
     return null;
   }
-  const normalized = parts
-    .join("\n")
-    .replace(/^(\s*- )\[x\]/gm, "$1[ ]")
-    .trimEnd();
+  const normalized = normalizeCheckboxes(parts.join("\n")).trimEnd();
   return hashText(normalized);
+}
+
+/** Hash the sections protected against re-stamping after a review. */
+function computeReviewHash(content: string): string {
+  const withoutMarkers = stripIntentTriageMarkers(stripReviewMarkers(content));
+  const sections = REVIEW_SECTION_HEADINGS.map(
+    (heading) =>
+      `## ${heading}\n${extractSectionBody(withoutMarkers, heading) ?? ""}`,
+  ).join("\n");
+  return hashText(normalizeCheckboxes(sections));
 }
 
 /**
@@ -140,6 +161,7 @@ export {
   applyNormalizers,
   computeDocumentHash,
   computeDesignHash,
+  computeReviewHash,
   stripReviewerOutputsSections,
   extractSectionBody,
   countReviewerOutputsRounds,

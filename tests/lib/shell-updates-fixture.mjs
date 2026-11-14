@@ -36,8 +36,16 @@ export function fixture(t) {
     'echo "2026.1.1 linux"; echo "mise WARN  mise version 2026.10.24 available" >&2',
     join(root, ".local/bin"),
   );
+  // A run started over SSH with the agent bridge inherits these three, and the code
+  // under test then skips the dotfiles check. Tests that want the bridge set them again.
+  const {
+    SSH_CONNECTION: _sshConnection,
+    SSH_AUTH_SOCK: _sshAuthSock,
+    SHELL_SSH_AGENT_BRIDGE: _sshAgentBridge,
+    ...inherited
+  } = process.env;
   const env = {
-    ...process.env,
+    ...inherited,
     HOME: root,
     XDG_CACHE_HOME: join(root, "cache"),
     PATH: `${bin}:/usr/bin:/bin`,

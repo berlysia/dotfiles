@@ -35,16 +35,11 @@ import {
   listApprovalCandidates,
   readWorkflowState,
 } from "../../lib/workflow-gate.ts";
-import { computeDecisionSectionsHash } from "../../lib/design-baseline.ts";
+import { computeReviewHash } from "../../lib/document-hash.ts";
 import { resolveWorkflowPaths } from "../../lib/workflow-paths.ts";
 import {
   APPROVAL_SUMMARY_RULE_LINES,
-  formatRoundBudgetHeadline,
-  ROUND_BUDGET,
-  ROUND_REFRAMER_CAP,
-  ROUND_SELF_CAP,
   countReviewerOutputsRounds,
-  type RoundBudgetPhase,
 } from "../../lib/workflow-review-core.ts";
 import {
   approvedWorkflowRepo,
@@ -77,7 +72,7 @@ function seedWorkflow(options: Parameters<typeof seedWorkflowFixture>[0]) {
     const path = join(result.wf, options.doc);
     writeFileSync(
       path,
-      `${readFileSync(path, "utf8")}\n<!-- auto-review: verdict=needs-work; hash=fixture; round=${options.round}; at=${NOW.toISOString()} -->\n`,
+      `${readFileSync(path, "utf8")}\n<!-- auto-review: verdict=needs-work; hash=fixture; review-hash=${computeReviewHash(readFileSync(path, "utf8"))}; round=${options.round}; at=${NOW.toISOString()} -->\n`,
     );
   }
   return result;
@@ -192,7 +187,7 @@ describe("workflow-cli: stamp", () => {
     assert.equal(r.exitCode, 0, r.stderr);
     assert.match(
       readFileSync(join(wf, "plan-1.md"), "utf-8"),
-      /<!-- auto-review: verdict=pass; hash=[0-9a-f]{64}; design-hash=[^;]+; round=2;/,
+      /<!-- auto-review: verdict=pass; hash=[0-9a-f]{64}; design-hash=[^;]+; review-hash=[^;]+; round=2;/,
     );
   });
 
@@ -299,13 +294,16 @@ describe("workflow-cli: round", () => {
       round: 1,
       ledgerSlugs: [],
     });
-    const r = runWorkflowCli(["round", "plan-1.md"], {
-      cwd: wf,
-      wfDir: wf,
-      sessionId: "test-ses",
-      wfDirSource: "derived",
-      now: NOW,
-    });
+    const r = runWorkflowCli(
+      ["round", "plan-1.md", "--extend", "--reason", "re-review"],
+      {
+        cwd: wf,
+        wfDir: wf,
+        sessionId: "test-ses",
+        wfDirSource: "derived",
+        now: NOW,
+      },
+    );
     assert.equal(r.exitCode, 0, r.stderr);
     const doc = readFileSync(join(wf, "plan-1.md"), "utf-8");
     assert.match(doc, /## Reviewer Outputs \(Round 2\)/);
@@ -322,7 +320,7 @@ describe("workflow-cli: round", () => {
     now: NOW,
   });
 
-  it("refuses a 4th round in the same review cycle", () => {
+  it("refuses a fourth round without human extension", () => {
     const { wf } = seedWorkflow({
       doc: "plan-1.md",
       round: 3,
@@ -330,29 +328,26 @@ describe("workflow-cli: round", () => {
     });
     const r = runWorkflowCli(["round", "plan-1.md"], ROUND_DEPS(wf));
     assert.equal(r.exitCode, 1);
-    assert.ok(r.stderr.includes(formatRoundBudgetHeadline("self-extendable")));
     assert.match(r.stderr, /--extend --reason/);
-    assert.match(r.stderr, /--self-extend --cause/);
-    assert.doesNotMatch(r.stderr, /ask the human/);
-    assert.doesNotMatch(
-      readFileSync(join(wf, "plan-1.md"), "utf-8"),
-      /Round 4/,
-    );
+    assert.match(r.stderr, /stamp/);
+    assert.doesNotMatch(readFileSync(join(wf, "plan-1.md"), "utf8"), /Round 4/);
   });
 
-  it("allows round 3 (2 rounds so far in the cycle)", () => {
+  it("allows round 3 with human extension", () => {
     const { wf } = seedWorkflow({
       doc: "plan-1.md",
       round: 2,
       ledgerSlugs: [],
     });
-    assert.equal(
-      runWorkflowCli(["round", "plan-1.md"], ROUND_DEPS(wf)).exitCode,
-      0,
+    const r = runWorkflowCli(
+      ["round", "plan-1.md", "--extend", "--reason", "re-review"],
+      ROUND_DEPS(wf),
     );
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(readFileSync(join(wf, "plan-1.md"), "utf8"), /Round 3/);
   });
 
-  it("starts a fresh budget after a pass marker with round=", () => {
+  it("a changed pass still requires human extension", () => {
     const { wf } = seedWorkflow({
       doc: "plan-1.md",
       round: 3,
@@ -361,12 +356,18 @@ describe("workflow-cli: round", () => {
     const p = join(wf, "plan-1.md");
     writeFileSync(
       p,
-      `${readFileSync(p, "utf-8")}\n<!-- auto-review: verdict=pass; hash=x; design-hash=y; round=3; at=z; reviewers=a -->\n`,
+      `${readFileSync(p, "utf8")}\n<!-- auto-review: verdict=pass; hash=x; design-hash=y; round=3; at=z; reviewers=a -->\n`,
     );
-    assert.equal(
-      runWorkflowCli(["round", "plan-1.md"], ROUND_DEPS(wf)).exitCode,
-      0,
+    const before = readFileSync(p, "utf8");
+    const r = runWorkflowCli(["round", "plan-1.md"], ROUND_DEPS(wf));
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /--extend/);
+    assert.equal(readFileSync(p, "utf8"), before);
+    const extended = runWorkflowCli(
+      ["round", "plan-1.md", "--extend", "--reason", "re-review"],
+      ROUND_DEPS(wf),
     );
+    assert.equal(extended.exitCode, 0, extended.stderr);
   });
 
   it("--extend without --reason is refused", () => {
@@ -401,7 +402,7 @@ describe("workflow-cli: round", () => {
       ROUND_DEPS(wf),
     );
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(r.stdout, /^extended beyond round budget \(3\)$/m);
+    assert.match(r.stdout, /^extended at human request$/m);
     assert.doesNotMatch(r.stdout, /self-extended|reframer-extended/);
     assert.match(
       readFileSync(join(wf, "plan-1.md"), "utf-8"),
@@ -419,7 +420,6 @@ const PLAN = "plan-1.md";
 /** Fixed times keep the `at >= baseline` string comparison independent of the clock. */
 const BASELINE_AT = "2000-01-01T00:00:00.000Z";
 const LAUNCH_AT = "2000-01-01T01:00:00.000Z";
-const EARLIER_AT = "1999-12-31T23:00:00.000Z";
 
 const deps = (wf: string) => ({
   cwd: wf,
@@ -431,8 +431,6 @@ const deps = (wf: string) => ({
 
 const runRound = (wf: string, ...args: string[]) =>
   runWorkflowCli(["round", PLAN, ...args], deps(wf));
-
-const SELF_LANDING = ["--self-extend", "--cause", "landing"] as const;
 
 const readDoc = (wf: string) => readFileSync(join(wf, PLAN), "utf-8");
 const readLog = (wf: string) => {
@@ -501,331 +499,52 @@ function seedReframed(seed: ReframedSeed): string {
   return wf;
 }
 
-type Call = "plain" | "self" | "reframer" | "human";
-const CALL_ARGS: Record<Call, string[]> = {
-  plain: [],
-  self: ["--self-extend", "--cause", "landing", "--reason", "x"],
-  reframer: ["--reframer-extend", "--reason", "x"],
-  human: ["--extend", "--reason", "x"],
-};
-const APPROVER_OF: Record<Call, string | null> = {
-  plain: null,
-  self: "self",
-  reframer: "reframer",
-  human: "human",
-};
-
-describe("workflow-cli: staged round budget matrix", () => {
-  const cases: Array<[number, RoundBudgetPhase, Record<Call, boolean>]> = [
-    [2, "open", { plain: true, self: true, reframer: true, human: true }],
-    [
-      3,
-      "self-extendable",
-      { plain: false, self: true, reframer: false, human: true },
-    ],
-    [
-      5,
-      "self-extendable",
-      { plain: false, self: true, reframer: false, human: true },
-    ],
-    [
-      6,
-      "reframer-review",
-      { plain: false, self: false, reframer: true, human: true },
-    ],
-    [
-      8,
-      "reframer-review",
-      { plain: false, self: false, reframer: true, human: true },
-    ],
-    [
-      9,
-      "human-only",
-      { plain: false, self: false, reframer: false, human: true },
-    ],
-  ];
-  for (const [round, phase, expected] of cases) {
-    for (const call of ["plain", "self", "reframer", "human"] as const) {
-      const allowed = expected[call];
-      it(`round=${round} (${phase}) ${call} -> ${allowed ? "allowed" : "refused"}`, () => {
-        // The reframer's consultation is at Round ROUND_SELF_CAP of the cycle,
-        // so a backed `--reframer-extend` at round 8 still cites Round 6.
-        const wf = seedReframed({
-          round,
-          sectionRound:
-            phase === "reframer-review" ? ROUND_SELF_CAP : undefined,
-        });
-        const r = runRound(wf, ...CALL_ARGS[call]);
-        const log = readLog(wf);
-        if (allowed) {
-          assert.equal(r.exitCode, 0, r.stderr);
-          assert.match(
-            readDoc(wf),
-            new RegExp(`## Reviewer Outputs \\(Round ${round + 1}\\)`),
-          );
-          if (phase === "open") {
-            assert.equal(log, "");
-            assert.doesNotMatch(r.stdout, /extended beyond/);
-          } else {
-            const approver = APPROVER_OF[call];
-            const cause = call === "self" ? "landing" : "-";
-            assert.match(
-              log.trimEnd().split("\n").at(-1) ?? "",
-              new RegExp(`\\t${round + 1}\\t${approver}\\tx\\t${cause}$`),
-            );
-          }
-        } else {
-          assert.equal(r.exitCode, 1);
-          assert.doesNotMatch(readDoc(wf), new RegExp(`Round ${round + 1}\\)`));
-          assert.ok(
-            r.stderr.includes(
-              formatRoundBudgetHeadline(
-                phase as Exclude<RoundBudgetPhase, "open">,
-              ),
-            ),
-            r.stderr,
-          );
-        }
-      });
-    }
+describe("workflow-cli: round extension matrix", () => {
+  for (const round of [2, 3, 5, 6, 8, 9]) {
+    it(`round=${round} plain is refused`, () => {
+      const wf = seedReframed({ round });
+      const before = readDoc(wf);
+      const result = runRound(wf);
+      assert.equal(result.exitCode, 1);
+      assert.match(result.stderr, /--extend/);
+      assert.match(result.stderr, /stamp/);
+      assert.equal(readDoc(wf), before);
+      assert.equal(readLog(wf), "");
+    });
+    it(`round=${round} human is allowed and recorded`, () => {
+      const wf = seedReframed({ round });
+      const result = runRound(wf, "--extend", "--reason", "x");
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.match(
+        readDoc(wf),
+        new RegExp(`## Reviewer Outputs \\(Round ${round + 1}\\)`),
+      );
+      assert.match(
+        readLog(wf),
+        new RegExp(`\\t${round + 1}\\thuman\\tx\\t-$`, "m"),
+      );
+    });
   }
 });
 
 describe("workflow-cli: extension wording and logging", () => {
-  it("self extension names the budget and self cap, logs `self`", () => {
-    const wf = seedReframed({ round: ROUND_BUDGET });
-    const reason = "non-pass 2→1; remaining: x";
-    const r = runRound(
-      wf,
-      "--self-extend",
-      "--cause",
-      "not-narrowing",
-      "--reason",
-      reason,
-    );
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.ok(
-      r.stdout.includes(
-        `self-extended beyond round budget (${ROUND_BUDGET}); self cap ${ROUND_SELF_CAP}`,
-      ),
-    );
-    assert.doesNotMatch(r.stdout, /^extended beyond/m);
-    assert.match(
-      readLog(wf),
-      new RegExp(
-        `^\\d{4}-\\d{2}-\\d{2}T.*\\tplan-1\\.md\\t4\\tself\\t${reason}\\tnot-narrowing$`,
-        "m",
-      ),
-    );
-  });
-
-  it("reframer extension names the self cap and reframer cap, logs `reframer`", () => {
-    const wf = seedReframed({
-      round: ROUND_SELF_CAP,
-      sectionRound: ROUND_SELF_CAP,
-    });
-    const reason = "reframer: (a) x; rejected: y";
-    const r = runRound(wf, "--reframer-extend", "--reason", reason);
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.ok(
-      r.stdout.includes(
-        `reframer-extended beyond self cap (${ROUND_SELF_CAP}); reframer cap ${ROUND_REFRAMER_CAP}`,
-      ),
-    );
-    assert.match(
-      readLog(wf),
-      /\t7\treframer\treframer: \(a\) x; rejected: y\t-$/m,
-    );
-  });
-
-  it("a plain round at the self cap points at the reframer and its record file", () => {
-    const wf = seedReframed({ round: ROUND_SELF_CAP });
-    const r = runRound(wf);
-    assert.equal(r.exitCode, 1);
-    assert.ok(r.stderr.includes(`Round self cap reached (${ROUND_SELF_CAP})`));
-    assert.ok(r.stderr.includes("review-reframer"));
-    assert.ok(r.stderr.includes("reframer-review.plan-1.md"));
-  });
-
   it("flattens a multi-line reason into one 6-column log line", () => {
-    const wf = seedReframed({ round: ROUND_BUDGET });
-    const r = runRound(wf, ...SELF_LANDING, "--reason", "a\tb\nc");
+    const wf = seedReframed({ round: 3 });
+    const r = runRound(wf, "--extend", "--reason", "a\tb\nc");
     assert.equal(r.exitCode, 0, r.stderr);
     const lines = readLog(wf).trimEnd().split("\n");
     assert.equal(lines.length, 1);
-    assert.match(lines[0] ?? "", /\t4\tself\ta b c\tlanding$/);
+    assert.match(lines[0] ?? "", /\t4\thuman\ta b c\t-$/);
     assert.equal((lines[0] ?? "").split("\t").length, 6);
   });
 
   it("keeps the log to 6 columns for NEL, CRLF and tab inside the reason", () => {
-    const wf = seedReframed({ round: ROUND_BUDGET });
-    const r = runRound(
-      wf,
-      ...SELF_LANDING,
-      "--reason",
-      "a\u0085b\r\nc\td\u2028e",
-    );
+    const wf = seedReframed({ round: 3 });
+    const r = runRound(wf, "--extend", "--reason", "a\u0085b\r\nc\td\u2028e");
     assert.equal(r.exitCode, 0, r.stderr);
     const lines = readLog(wf).trimEnd().split("\n");
     assert.equal(lines.length, 1);
     assert.equal((lines[0] ?? "").split("\t").length, 6);
-  });
-});
-
-describe("workflow-cli: --reframer-extend backing checks", () => {
-  const expectRefusal = (wf: string, pattern: RegExp) => {
-    const r = runRound(wf, "--reframer-extend", "--reason", "x");
-    assert.equal(r.exitCode, 1, r.stdout);
-    assert.match(r.stderr, pattern);
-    assert.doesNotMatch(readDoc(wf), /Round 7\)/);
-    assert.equal(readLog(wf), "");
-  };
-
-  it("refuses without a record file", () => {
-    expectRefusal(seedReframed({ round: 6 }), /reframer-review\.plan-1\.md/);
-  });
-  it("refuses a record file without a section", () => {
-    expectRefusal(
-      seedReframed({ round: 6, sections: "nothing\n" }),
-      /Reframer Review/,
-    );
-  });
-  it("refuses recommendation (b)", () => {
-    expectRefusal(
-      seedReframed({
-        round: 6,
-        sections: reframerSection(6, { recommendation: "(b)" }),
-      }),
-      /recommendation/,
-    );
-  });
-  it("refuses recommendation with trailing text", () => {
-    expectRefusal(
-      seedReframed({
-        round: 6,
-        sections: reframerSection(6, { recommendation: "(a) 続行" }),
-      }),
-      /recommendation/,
-    );
-  });
-  it("refuses another agent name", () => {
-    expectRefusal(
-      seedReframed({
-        round: 6,
-        sections: reframerSection(6, { agent: "general-purpose" }),
-      }),
-      /review-reframer/,
-    );
-  });
-  it("refuses a section before or after the cycle's consultation round", () => {
-    expectRefusal(seedReframed({ round: 6, sectionRound: 5 }), /round/);
-    expectRefusal(seedReframed({ round: 6, sectionRound: 7 }), /round/);
-  });
-  it("judges by the last section, so a later section cannot redo the consultation", () => {
-    expectRefusal(
-      seedReframed({
-        round: 6,
-        sections: `${reframerSection(6)}\n${reframerSection(7)}`,
-        baselineRound: 6,
-      }),
-      /round/,
-    );
-  });
-  it("refuses when the consultation round has no baseline", () => {
-    expectRefusal(
-      seedReframed({ round: 6, sectionRound: 6, baselineRound: null }),
-      /baseline missing/,
-    );
-  });
-  it("refuses when no reframer launch was recorded", () => {
-    expectRefusal(
-      seedReframed({ round: 6, sectionRound: 6, launchAt: null }),
-      /no review-reframer run recorded/,
-    );
-  });
-  it("refuses a launch recorded before the baseline", () => {
-    expectRefusal(
-      seedReframed({ round: 6, sectionRound: 6, launchAt: EARLIER_AT }),
-      /no review-reframer run recorded/,
-    );
-  });
-  it("counts a namespaced launch (ledger is compared by bare slug)", () => {
-    const wf = seedWorkflow({
-      doc: PLAN,
-      round: 6,
-      ledgerSlugs: [],
-      omitBaseline: true,
-      extraBaselines: [{ round: 6, at: BASELINE_AT }],
-      ledgerEntries: [{ slug: "plugin:review-reframer", at: LAUNCH_AT }],
-    }).wf;
-    writeFileSync(join(wf, "reframer-review.plan-1.md"), reframerSection(6));
-    assert.equal(
-      runRound(wf, "--reframer-extend", "--reason", "x").exitCode,
-      0,
-    );
-  });
-});
-
-describe("workflow-cli: cycle resets and the per-cycle consultation round", () => {
-  it("a pass at the current round starts a fresh open cycle", () => {
-    const wf = seedReframed({ round: 3, passRound: 3 });
-    assert.equal(runRound(wf).exitCode, 0);
-  });
-  it("3 rounds in cycle: --self-extend works after a pass", () => {
-    const wf = seedReframed({ round: 6, passRound: 3 });
-    const r = runRound(wf, ...SELF_LANDING, "--reason", "x");
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(readLog(wf), /\t7\tself\tx\tlanding$/m);
-  });
-  it("5 rounds in cycle: --self-extend works after a pass", () => {
-    const wf = seedReframed({ round: 8, passRound: 3 });
-    const r = runRound(wf, ...SELF_LANDING, "--reason", "x");
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(readLog(wf), /\t9\tself\tx\tlanding$/m);
-  });
-  it("6 in cycle: self is refused, a reframer extension citing round pass+6 works", () => {
-    const wf = seedReframed({ round: 9, passRound: 3, sectionRound: 9 });
-    const self = runRound(wf, ...SELF_LANDING, "--reason", "x");
-    assert.equal(self.exitCode, 1);
-    assert.ok(
-      self.stderr.includes(`Round self cap reached (${ROUND_SELF_CAP})`),
-    );
-    const r = runRound(wf, "--reframer-extend", "--reason", "x");
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(readLog(wf), /\t10\treframer\tx\t-$/m);
-  });
-  it("6 in cycle: a section from the previous cycle's entry round is refused", () => {
-    const wf = seedReframed({
-      round: 9,
-      passRound: 3,
-      sectionRound: 6,
-      baselineRound: 6,
-    });
-    const r = runRound(wf, "--reframer-extend", "--reason", "x");
-    assert.equal(r.exitCode, 1);
-  });
-  it("8 in cycle: reframer extension still works, 9 in cycle is human-only", () => {
-    const at8 = seedReframed({ round: 11, passRound: 3, sectionRound: 9 });
-    assert.equal(
-      runRound(at8, "--reframer-extend", "--reason", "x").exitCode,
-      0,
-    );
-    const at9 = seedReframed({ round: 12, passRound: 3, sectionRound: 9 });
-    const r = runRound(at9, "--reframer-extend", "--reason", "x");
-    assert.equal(r.exitCode, 1);
-    assert.ok(
-      r.stderr.includes(`Round reframer cap reached (${ROUND_REFRAMER_CAP})`),
-    );
-  });
-  it("a pass marker without round= leaves 3 rounds in cycle (plain refused)", () => {
-    const wf = seedReframed({ round: 3 });
-    writeFileSync(
-      join(wf, PLAN),
-      `${readDoc(wf)}\n<!-- auto-review: verdict=pass; hash=x -->\n`,
-    );
-    const r = runRound(wf);
-    assert.equal(r.exitCode, 1);
-    assert.ok(r.stderr.includes(`Round budget reached (${ROUND_BUDGET})`));
   });
 });
 
@@ -845,53 +564,6 @@ describe("workflow-cli: argument validation for round", () => {
     assert.match(r.stderr, /document not found/);
     assert.doesNotMatch(r.stderr, /document name/);
   });
-  it("rejects two or more extension flags", () => {
-    const wf = seedReframed({ round: 3 });
-    for (const flags of [
-      ["--extend", "--self-extend"],
-      ["--extend", "--reframer-extend"],
-      ["--self-extend", "--reframer-extend"],
-    ]) {
-      const r = runRound(wf, ...flags, "--reason", "x");
-      assert.equal(r.exitCode, 1, flags.join(" "));
-      assert.match(
-        r.stderr,
-        /use only one of --extend, --self-extend, --reframer-extend/,
-      );
-    }
-  });
-  it("checks the flag count before --full", () => {
-    const wf = seedReframed({ round: 3 });
-    const r = runRound(
-      wf,
-      "--self-extend",
-      "--extend",
-      "--full",
-      "--reason",
-      "x",
-    );
-    assert.match(r.stderr, /use only one of/);
-  });
-  it("refuses --self-extend --full on plan-N.md (no decision sections) and --reframer-extend with --full", () => {
-    const self = runRound(
-      seedReframed({ round: 3 }),
-      ...SELF_LANDING,
-      "--full",
-      "--reason",
-      "x",
-    );
-    assert.equal(self.exitCode, 1);
-    assert.match(self.stderr, /--full/);
-    const reframer = runRound(
-      seedReframed({ round: 6, sectionRound: 6 }),
-      "--reframer-extend",
-      "--full",
-      "--reason",
-      "x",
-    );
-    assert.equal(reframer.exitCode, 1);
-    assert.match(reframer.stderr, /cannot be combined with --full/);
-  });
   it("lets the human's --extend combine with --full", () => {
     const wf = seedReframed({ round: 3 });
     assert.equal(
@@ -899,39 +571,13 @@ describe("workflow-cli: argument validation for round", () => {
       0,
     );
   });
-  it("fixes the order of checks: flag count, cause and --full, reason, then phase", () => {
-    const wf3 = seedReframed({ round: 3 });
-    assert.match(
-      runRound(wf3, "--self-extend", "--extend").stderr,
-      /use only one of/,
-    );
-    assert.match(runRound(wf3, "--self-extend", "--full").stderr, /--cause/);
-    assert.match(runRound(wf3, ...SELF_LANDING, "--full").stderr, /--full/);
-    for (const round of [2, 9]) {
-      const wf = seedReframed({ round });
-      assert.match(
-        runRound(wf, ...SELF_LANDING, "--full", "--reason", "x").stderr,
-        /--full/,
-      );
-    }
-    assert.match(
-      runRound(seedReframed({ round: 9 }), "--reframer-extend").stderr,
-      /--reason/,
-    );
-    // phase allows the call; the missing record is what refuses it
-    assert.match(
-      runRound(seedReframed({ round: 6 }), "--reframer-extend", "--reason", "x")
-        .stderr,
-      /reframer-review\.plan-1\.md/,
-    );
-  });
-  it("refuses empty or whitespace-only reasons on every extension flag", () => {
+  it("refuses empty or whitespace-only reasons for human extension", () => {
     const wf = seedReframed({ round: 3 });
     const attempts: string[][] = [
-      [...SELF_LANDING],
-      [...SELF_LANDING, "--reason", "   "],
+      ["--extend"],
       ["--extend", "--reason", "   "],
-      [...SELF_LANDING, "--reason", "\n"],
+      ["--extend", "--reason", "   "],
+      ["--extend", "--reason", "\n"],
     ];
     for (const args of attempts) {
       const r = runRound(wf, ...args);
@@ -941,333 +587,47 @@ describe("workflow-cli: argument validation for round", () => {
   });
 });
 
-const KD_OLD = "- K1: original decision";
-const KD_NEW = "- K1: changed decision";
+describe("workflow-cli: previously stamped rounds", () => {
+  it("a pass at the current round still requires human extension", () => {
+    const wf = seedReframed({ round: 3, passRound: 3 });
+    const r = runRound(wf);
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /--extend/);
+    assert.equal(runRound(wf, "--extend", "--reason", "re-review").exitCode, 0);
+  });
 
-const roundHeadings = (rounds: number) =>
-  Array.from(
-    { length: rounds },
-    (_, i) => `## Reviewer Outputs (Round ${i + 1})\n`,
-  ).join("\n");
-
-const reviewMarker = (verdict: string, round: number) =>
-  `<!-- auto-review: verdict=${verdict}; hash=x; round=${round}; at=z; reviewers=a -->`;
-
-const decisionDoc = (kd: string, rounds: number, markers: string[] = []) =>
-  [
-    "## Key Decisions",
-    kd,
-    "",
-    "## Alternative Approaches (Greenfield View)",
-    "- alt",
-    "",
-    roundHeadings(rounds),
-    "## Approval",
-    "- Plan Status: complete",
-    "- Review Status: pending",
-    "- Approval Status: pending",
-    "",
-    ...markers,
-    "",
-  ].join("\n");
-
-const hashOf = (doc: string) => {
-  const hash = computeDecisionSectionsHash(doc);
-  assert.ok(hash !== null);
-  return hash;
-};
-
-const SPEC = "spec.md";
-
-/** A spec.md whose cycle has `rounds` rounds; baseline names the KD text recorded at the last round. */
-function seedSpec(options: {
-  rounds: number;
-  kd?: string;
-  markers?: string[];
-  baselineKd?: string | null;
-  doc?: string;
-}): string {
-  const wf = realpathSync(mkdtempSync(join(tmpdir(), "workflow-cause-")));
-  const doc = options.doc ?? SPEC;
-  const content = decisionDoc(
-    options.kd ?? KD_OLD,
-    options.rounds,
-    options.markers?.length
-      ? options.markers
-      : [reviewMarker("needs-work", options.rounds)],
-  );
-  writeFileSync(join(wf, doc), content);
-  if (options.baselineKd !== null && options.baselineKd !== undefined) {
+  it("a pass marker without round does not allow a plain round", () => {
+    const wf = seedReframed({ round: 3 });
     writeFileSync(
-      join(wf, ".design-baseline"),
-      `${doc}\t${options.rounds}\t${hashOf(decisionDoc(options.baselineKd, 0))}\n`,
+      join(wf, PLAN),
+      `${readDoc(wf)}\n<!-- auto-review: verdict=pass; hash=x -->\n`,
     );
-  }
-  return wf;
-}
-
-const runSpec = (wf: string, ...args: string[]) =>
-  runWorkflowCli(["round", SPEC, ...args], deps(wf));
-const baselineLines = (wf: string) => {
-  const p = join(wf, ".design-baseline");
-  return existsSync(p)
-    ? readFileSync(p, "utf-8").trimEnd().split("\n").filter(Boolean)
-    : [];
-};
-const NEEDS_WORK = [reviewMarker("needs-work", 3)];
-
-describe("workflow-cli: round --cause", () => {
-  it("accepts a landing self-extension and records cause and baseline", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: KD_OLD });
-    const r = runSpec(wf, ...SELF_LANDING, "--reason", "x");
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(readLog(wf), /\tspec\.md\t4\tself\tx\tlanding$/m);
-    const lines = baselineLines(wf);
-    assert.equal(lines.length, 2);
-    assert.match(
-      lines.at(-1) ?? "",
-      new RegExp(`^spec\\.md\t4\t${hashOf(decisionDoc(KD_OLD, 0))}$`),
-    );
-  });
-
-  it("refuses a bare round in the self stage with guidance that never says to ask the human", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: KD_OLD });
-    const r = runSpec(wf);
+    const r = runRound(wf);
     assert.equal(r.exitCode, 1);
-    assert.doesNotMatch(r.stderr, /ask the human/);
-    assert.match(r.stderr, /--self-extend --cause/);
+    assert.match(r.stderr, /--extend/);
+    assert.doesNotMatch(readDoc(wf), /Round 4/);
   });
 
-  it("recovers from the pre-change invocation: refuses with the four causes and writes nothing", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: KD_OLD });
-    const before = baselineLines(wf).length;
-    const r = runSpec(wf, "--self-extend", "--reason", "x");
-    assert.equal(r.exitCode, 1);
-    assert.match(r.stderr, /--cause/);
-    for (const cause of ["landing", "kd-changed", "blocker", "not-narrowing"]) {
-      assert.ok(r.stderr.includes(cause), cause);
-    }
-    assert.match(r.stderr, /--reason/);
-    assert.equal(readLog(wf), "");
-    assert.equal(baselineLines(wf).length, before);
-    assert.doesNotMatch(readFileSync(join(wf, SPEC), "utf-8"), /Round 4/);
-  });
-
-  it("refuses an unknown cause", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: KD_OLD });
-    const r = runSpec(wf, "--self-extend", "--cause", "foo", "--reason", "x");
-    assert.equal(r.exitCode, 1);
-    assert.match(r.stderr, /foo/);
-  });
-
-  it("refuses --extend and --reframer-extend that carry --cause", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: KD_OLD });
-    for (const flag of ["--extend", "--reframer-extend"]) {
-      const r = runSpec(wf, flag, "--cause", "landing", "--reason", "x");
-      assert.equal(r.exitCode, 1, flag);
-      assert.match(r.stderr, /--cause/);
-    }
-    assert.equal(readLog(wf), "");
-  });
-
-  it("refuses a landing cause when the latest verdict is blocker, writing nothing", () => {
-    const wf = seedSpec({
-      rounds: 3,
-      markers: [reviewMarker("blocker", 3)],
-      baselineKd: KD_OLD,
-    });
-    const r = runSpec(wf, ...SELF_LANDING, "--reason", "x");
-    assert.equal(r.exitCode, 1);
-    assert.match(r.stderr, /blocker/);
-    assert.equal(readLog(wf), "");
-    assert.equal(baselineLines(wf).length, 1);
-  });
-
-  it("accepts blocker with --full when the decision sections also changed", () => {
-    const wf = seedSpec({
-      rounds: 3,
-      kd: KD_NEW,
-      markers: [reviewMarker("blocker", 3)],
-      baselineKd: KD_OLD,
-    });
-    const r = runSpec(
-      wf,
-      "--self-extend",
-      "--cause",
-      "blocker",
-      "--full",
-      "--reason",
-      "x",
-    );
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(readLog(wf), /\tblocker$/m);
-  });
-
-  it("accepts kd-changed with --full and moves the baseline to the new hash", () => {
-    const wf = seedSpec({
-      rounds: 3,
-      kd: KD_NEW,
-      markers: NEEDS_WORK,
-      baselineKd: KD_OLD,
-    });
-    const r = runSpec(
-      wf,
-      "--self-extend",
-      "--cause",
-      "kd-changed",
-      "--full",
-      "--reason",
-      "x",
-    );
+  it("an extended round records the unchanged round-baseline format", () => {
+    const wf = seedReframed({ round: 1 });
+    const r = runRound(wf, "--extend", "--reason", "re-review");
     assert.equal(r.exitCode, 0, r.stderr);
     assert.match(
-      baselineLines(wf).at(-1) ?? "",
-      new RegExp(`\\t${hashOf(decisionDoc(KD_NEW, 0))}$`),
-    );
-    assert.match(readFileSync(join(wf, SPEC), "utf-8"), /Round 4/);
-  });
-
-  it("refuses landing after the decision sections changed, leaving the baseline alone", () => {
-    const wf = seedSpec({
-      rounds: 3,
-      kd: KD_NEW,
-      markers: NEEDS_WORK,
-      baselineKd: KD_OLD,
-    });
-    const r = runSpec(wf, ...SELF_LANDING, "--reason", "x");
-    assert.equal(r.exitCode, 1);
-    assert.match(r.stderr, /kd-changed/);
-    assert.equal(baselineLines(wf).length, 1);
-    assert.equal(readLog(wf), "");
-  });
-
-  it("refuses kd-changed when only whitespace changed", () => {
-    const wf = seedSpec({
-      rounds: 3,
-      kd: `${KD_OLD}   \n\n`,
-      markers: NEEDS_WORK,
-      baselineKd: KD_OLD,
-    });
-    const r = runSpec(
-      wf,
-      "--self-extend",
-      "--cause",
-      "kd-changed",
-      "--reason",
-      "x",
-    );
-    assert.equal(r.exitCode, 1);
-  });
-
-  it("with no baseline line, accepts kd-changed --full as a claim and starts the baseline", () => {
-    const wf = seedSpec({
-      rounds: 3,
-      kd: KD_NEW,
-      markers: NEEDS_WORK,
-      baselineKd: null,
-    });
-    const r = runSpec(
-      wf,
-      "--self-extend",
-      "--cause",
-      "kd-changed",
-      "--full",
-      "--reason",
-      "x",
-    );
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(baselineLines(wf).length, 1);
-  });
-
-  it("an unreadable baseline line refuses kd-changed with the recovery steps, but landing passes", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: null });
-    writeFileSync(join(wf, ".design-baseline"), "spec.md\tbroken\n");
-    const refused = runSpec(
-      wf,
-      "--self-extend",
-      "--cause",
-      "kd-changed",
-      "--reason",
-      "x",
-    );
-    assert.equal(refused.exitCode, 1);
-    assert.match(refused.stderr, /\.design-baseline/);
-    assert.match(refused.stderr, /delete/);
-    assert.equal(runSpec(wf, ...SELF_LANDING, "--reason", "x").exitCode, 0);
-  });
-
-  it("a bare round inside the budget records a baseline line and an unchanged .round-baseline format", () => {
-    const wf = seedSpec({ rounds: 1, baselineKd: null });
-    const r = runSpec(wf);
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(baselineLines(wf).length, 1);
-    assert.match(
-      readFileSync(join(wf, ".round-baseline"), "utf-8"),
+      readFileSync(join(wf, ".round-baseline"), "utf8"),
       /^2\t\d{4}-/m,
     );
-    assert.equal(readLog(wf), "");
+    assert.match(readLog(wf), /\t2\thuman\tre-review\t-$/m);
   });
+});
 
-  it("--self-extend --cause inside the budget validates the cause but writes no extension row", () => {
-    const wf = seedSpec({ rounds: 1, baselineKd: KD_OLD });
-    assert.equal(runSpec(wf, ...SELF_LANDING, "--reason", "x").exitCode, 0);
-    assert.equal(readLog(wf), "");
-    const bad = runSpec(wf, "--self-extend", "--cause", "foo", "--reason", "x");
-    assert.equal(bad.exitCode, 1);
-  });
-
-  it("--extend and --reframer-extend writes a baseline line (spec.md)", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: KD_OLD });
-    assert.equal(runSpec(wf, "--extend", "--reason", "x").exitCode, 0);
-    assert.equal(baselineLines(wf).length, 2);
-    assert.match(readLog(wf), /\thuman\tx\t-$/m);
-  });
-
-  it("never writes .design-baseline for plan-N.md, on any path", () => {
-    const wf = seedReframed({ round: 3 });
-    assert.equal(runRound(wf, "--extend", "--reason", "x").exitCode, 0);
-    const within = seedReframed({ round: 1 });
-    assert.equal(runRound(within).exitCode, 0);
-    const self = seedReframed({ round: 3 });
-    assert.equal(runRound(self, ...SELF_LANDING, "--reason", "x").exitCode, 0);
-    const reframer = seedReframed({ round: 6, sectionRound: 6 });
-    assert.equal(
-      runRound(reframer, "--reframer-extend", "--reason", "x").exitCode,
-      0,
-    );
-    for (const dir of [wf, within, self, reframer]) {
-      assert.equal(existsSync(join(dir, ".design-baseline")), false);
-    }
-  });
-
-  it("a failing baseline write keeps the round and explains the recovery on stderr", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: null });
-    mkdirSync(join(wf, ".design-baseline"));
-    const r = runSpec(wf, ...SELF_LANDING, "--reason", "x");
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(r.stderr, /\.design-baseline/);
-    assert.match(r.stderr, /kd-changed/);
-    assert.match(readFileSync(join(wf, SPEC), "utf-8"), /Round 4/);
-  });
-
+describe("workflow-cli: extension log failure", () => {
   it("a failing extension-log write keeps the round and says the count will be one short", () => {
-    const wf = seedSpec({ rounds: 3, markers: NEEDS_WORK, baselineKd: KD_OLD });
+    const wf = seedReframed({ round: 3 });
     mkdirSync(join(wf, "round-extensions.log"));
-    const r = runSpec(wf, ...SELF_LANDING, "--reason", "x");
+    const r = runRound(wf, "--extend", "--reason", "x");
     assert.equal(r.exitCode, 0, r.stderr);
     assert.match(r.stderr, /round-extensions\.log|延長の記録|extension/);
-    assert.match(readFileSync(join(wf, SPEC), "utf-8"), /Round 4/);
-  });
-
-  it("a rejected round after an accepted one leaves the baseline lines as they were", () => {
-    const wf = seedSpec({
-      rounds: 3,
-      kd: KD_NEW,
-      markers: NEEDS_WORK,
-      baselineKd: KD_OLD,
-    });
-    runSpec(wf, ...SELF_LANDING, "--reason", "x");
-    assert.equal(baselineLines(wf).length, 1);
+    assert.match(readDoc(wf), /Round 4/);
   });
 });
 
@@ -1353,13 +713,16 @@ describe("workflow-cli: delta re-review (K6)", () => {
   it("round skeleton lists re-run reviewers and prefills carried passes", () => {
     const { wf } = seedWorkflow({ doc: "plan.md", round: 0, ledgerSlugs: [] });
     writeSpecAfterRound1(wf, false);
-    const r = runWorkflowCli(["round", "spec.md"], {
-      cwd: wf,
-      wfDir: wf,
-      sessionId: "test-ses",
-      wfDirSource: "derived",
-      now: NOW,
-    });
+    const r = runWorkflowCli(
+      ["round", "spec.md", "--extend", "--reason", "re-review"],
+      {
+        cwd: wf,
+        wfDir: wf,
+        sessionId: "test-ses",
+        wfDirSource: "derived",
+        now: NOW,
+      },
+    );
     assert.equal(r.exitCode, 0, r.stderr);
     const doc = readFileSync(join(wf, "spec.md"), "utf-8");
     const round2 = doc.slice(doc.indexOf("## Reviewer Outputs (Round 2)"));
@@ -1378,13 +741,16 @@ describe("workflow-cli: delta re-review (K6)", () => {
   it("round --full lists every mandatory reviewer unfilled", () => {
     const { wf } = seedWorkflow({ doc: "plan.md", round: 0, ledgerSlugs: [] });
     writeSpecAfterRound1(wf, false);
-    const r = runWorkflowCli(["round", "spec.md", "--full"], {
-      cwd: wf,
-      wfDir: wf,
-      sessionId: "test-ses",
-      wfDirSource: "derived",
-      now: NOW,
-    });
+    const r = runWorkflowCli(
+      ["round", "spec.md", "--extend", "--reason", "re-review", "--full"],
+      {
+        cwd: wf,
+        wfDir: wf,
+        sessionId: "test-ses",
+        wfDirSource: "derived",
+        now: NOW,
+      },
+    );
     assert.equal(r.exitCode, 0, r.stderr);
     const doc = readFileSync(join(wf, "spec.md"), "utf-8");
     assert.doesNotMatch(doc, /carried from Round 1/);
@@ -2036,59 +1402,6 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
     );
   });
 
-  it("uses scoped Codex reframer evidence for a budget extension", () => {
-    const wf = seedReframed({ round: 6, sectionRound: 6 });
-    const deps = {
-      cwd: wf,
-      wfDir: wf,
-      wfDirSource: "derived" as const,
-      sessionId: "codex-session",
-      now: NOW,
-      codexSession: {
-        sessionId: "codex-session",
-        root: wf,
-        rolloutPath: join(wf, "parent.jsonl"),
-        codexHome: wf,
-      },
-    };
-    const extend = () =>
-      runWorkflowCli(
-        [
-          "round",
-          PLAN,
-          "--reframer-extend",
-          "--reason",
-          "reframer found a smaller fix",
-        ],
-        deps,
-      );
-    // Claude's already seeded reframer launch cannot satisfy Codex.
-    assert.equal(extend().exitCode, 1);
-    const evidence = {
-      session: deps.sessionId,
-      doc: join(wf, "another-plan.md"),
-      round: 6,
-      reviewer: "review-reframer",
-      at: LAUNCH_AT,
-      callId: "reframer-call",
-    };
-    writeFileSync(
-      join(wf, "reviewer-runs.codex.jsonl"),
-      `${JSON.stringify(evidence)}\n`,
-    );
-    assert.equal(extend().exitCode, 1);
-    writeFileSync(
-      join(wf, "reviewer-runs.codex.jsonl"),
-      `${JSON.stringify({ ...evidence, doc: join(wf, PLAN) })}\n`,
-    );
-    const result = extend();
-    assert.equal(result.exitCode, 0, result.stderr);
-    assert.match(
-      readFileSync(join(wf, PLAN), "utf8"),
-      /Reviewer Outputs \(Round 7\)/,
-    );
-  });
-
   it("rejects approval after an edit and ignores pre-request or conditional approval", () => {
     for (const scenario of ["edited", "early", "conditional"]) {
       const { wf, deps, approve } = codexApprovalFixture();
@@ -2413,7 +1726,7 @@ describe("workflow-cli: output provenance (spec K5)", () => {
         "stamp",
         "plan-1.md",
         "--verdict",
-        "needs-work",
+        "pass",
         "--reviewers",
         "logic-validator+scope-justification-reviewer",
       ],
@@ -3565,15 +2878,11 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
     );
     assert.match(
       r.stdout,
-      /next: workflow-cli stamp plan-1\.md --verdict.*判断/,
+      /next: workflow-cli stamp plan-1\.md --verdict pass/,
     );
     assert.equal(
       computeWorkflowRepoPlanHash(before),
       computeWorkflowRepoPlanHash(f.read()),
-    );
-    assert.equal(
-      computeDecisionSectionsHash(before),
-      computeDecisionSectionsHash(f.read()),
     );
     assert.equal(wouldTouchApprovalStatus(before, f.read()), false);
   });
@@ -3635,8 +2944,8 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
     [0, "blocker", 1],
     [0, "pass", 0],
     [2, "pass", 0],
-    [1, "needs-work", 0],
-    [1, "blocker", 0],
+    [1, "needs-work", 1],
+    [1, "blocker", 1],
   ] as const) {
     it(`stamp plan=${plan}, verdict=${verdict} exits ${expected}`, () => {
       const f = fixture();
@@ -3647,10 +2956,8 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
       if (expected === 1) {
         assert.equal(f.read(), before);
         assert.match(r.stderr, /workflow-cli stamp --help/);
-        if (verdict === "blocker") {
-          assert.doesNotMatch(r.stderr, /--verdict pass/);
-          assert.match(r.stderr, /triage.*分類/);
-        } else assert.match(r.stderr, /--verdict pass/);
+        assert.match(r.stderr, /--verdict pass/);
+        assert.match(r.stderr, /利用者/);
       }
     });
   }
@@ -3663,13 +2970,13 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
     assert.equal(f.stamp("needs-work").exitCode, 1);
     assert.equal(f.read(), before);
     seedTriage(f.wf, DOC, 1);
-    assert.equal(f.stamp("needs-work").exitCode, 0);
+    assert.equal(f.stamp("pass").exitCode, 0);
   });
 
   it("rejects an unstamped round before extension flags and budget checks", () => {
     const f = fixture();
     const before = f.read();
-    const r = f.cli("round", DOC, "--extend", "--self-extend");
+    const r = f.cli("round", DOC, "--extend");
     assert.equal(r.exitCode, 1);
     assert.match(r.stderr, /triage.*stamp/);
     assert.equal(f.read(), before);
@@ -3691,12 +2998,15 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
     seedTriage(f.wf, DOC, 0);
     assert.equal(f.stamp().exitCode, 0);
     const before = f.read();
-    const r = f.cli("round", DOC, "--extend", "--self-extend");
+    const r = f.cli("round", DOC, "--extend");
     assert.equal(r.exitCode, 1);
     assert.match(r.stderr, /ask-approval/);
     assert.equal(f.read(), before);
     writeFileSync(f.path, `${before}\nchanged requirement\n`);
-    assert.equal(f.cli("round", DOC).exitCode, 0);
+    assert.equal(
+      f.cli("round", DOC, "--extend", "--reason", "changed document").exitCode,
+      0,
+    );
   });
 });
 
@@ -3767,10 +3077,6 @@ describe("workflow-cli: next action and impl-notes (T1)", () => {
     assert.match(f.next(), /workflow-cli triage plan.md/);
     assert.equal(f.triage().exitCode, 0);
     assert.match(f.next(), /workflow-cli stamp plan.md/);
-    assert.equal(f.stamp("needs-work").exitCode, 0);
-    assert.match(f.next(), /fix.*workflow-cli round plan.md/);
-    assert.equal(f.stamp("blocker").exitCode, 0);
-    assert.match(f.next(), /workflow-cli round plan.md/);
     assert.equal(f.stamp("pass").exitCode, 0);
     assert.match(f.next(), /workflow-cli ask-approval/);
     const passed = readFileSync(f.path, "utf8");
@@ -3878,7 +3184,7 @@ describe("workflow-cli: help contract (T1)", () => {
       "目的そのものを果たさない",
       "負数",
       "承認前",
-      "plan=0 なら pass",
+      "反映してから pass",
       "workflow-cli stamp",
       "verdict: failed",
     ])
@@ -3892,9 +3198,9 @@ describe("workflow-cli: help contract (T1)", () => {
       "先に workflow-cli triage",
       "今の round",
       "triage marker",
-      "plan=0",
-      "needs-work / blocker",
-      "分類を見直す",
+      "件数を問わない",
+      "--verdict pass",
+      "利用者",
       "ask-approval",
     ])
       assert.ok(text.includes(term), term);
