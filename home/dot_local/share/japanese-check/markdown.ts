@@ -66,6 +66,15 @@ export interface ProseMask {
   raw: string;
   quote: boolean;
   ranges: MaskRange[];
+  // The inline code spans (backticks included) among the ranges. A length
+  // check counts each as one character instead of its blanked width.
+  code: Array<{ start: number; end: number }>;
+  // The `](...)` part of each link. A length check counts none of it: the
+  // reader sees only the link text.
+  destinations: Array<{ start: number; end: number }>;
+  // Each image, bare URL and `<...>`, counted as one character like a code
+  // span. A `<...>` around a URL holds the URL's span too.
+  embeds: Array<{ start: number; end: number }>;
 }
 
 // One entry per line of proseLines(), in the same order. Offsets are UTF-16
@@ -114,12 +123,14 @@ function blankMatches(
   pattern: RegExp,
   marks: Uint8Array,
   mark: number,
+  spans?: Array<{ start: number; end: number }>,
 ): string {
   let result = "";
   let last = 0;
   for (const found of text.matchAll(pattern)) {
     const start = found.index;
     const end = start + found[0].length;
+    spans?.push({ start, end });
     result += text.slice(last, start) + blank(found[0]);
     last = end;
     for (let at = start; at < end; at++) if (marks[at] === 0) marks[at] = mark;
@@ -168,10 +179,12 @@ function blankSpans(
   spans: Span[],
   marks: Uint8Array,
   mark: number,
+  record?: Array<{ start: number; end: number }>,
 ): string {
   let result = "";
   let last = 0;
   for (const [start, end] of spans) {
+    record?.push({ start, end });
     result += text.slice(last, start) + blank(text.slice(start, end));
     last = end;
     for (let at = start; at < end; at++) if (marks[at] === 0) marks[at] = mark;
@@ -299,14 +312,24 @@ function scan(markdown: string): {
     // An opening run is capped at 32 backticks. Why not `+: on a long run the
     // regex retries every shorter length to the end of the line, which is
     // quadratic; a run of 33 or more backticks does not occur in prose.
+    const code: Array<{ start: number; end: number }> = [];
     text = blankMatches(
       text,
       /(`{1,32})([^`]|(?!\1)`)*?\1/gu,
       marks,
       MARK_BARRIER,
+      code,
     );
-    text = blankSpans(text, imageSpans(text), marks, MARK_BARRIER);
-    text = blankSpans(text, closedSpans(text, "](", ")"), marks, MARK_LINK);
+    const destinations: Array<{ start: number; end: number }> = [];
+    const embeds: Array<{ start: number; end: number }> = [];
+    text = blankSpans(text, imageSpans(text), marks, MARK_BARRIER, embeds);
+    text = blankSpans(
+      text,
+      closedSpans(text, "](", ")"),
+      marks,
+      MARK_LINK,
+      destinations,
+    );
     // A bare URL ends at the first non-ASCII character: Japanese prose often
     // follows it with no space, as in "（https://…）。以下は…".
     text = blankMatches(
@@ -314,8 +337,15 @@ function scan(markdown: string): {
       /https?:\/\/[^\s<>)\u{80}-\u{10FFFF}]*/gu,
       marks,
       MARK_BARRIER,
+      embeds,
     );
-    text = blankSpans(text, closedSpans(text, "<", ">"), marks, MARK_BARRIER);
+    text = blankSpans(
+      text,
+      closedSpans(text, "<", ">"),
+      marks,
+      MARK_BARRIER,
+      embeds,
+    );
     if (!text.trim() || /^\s*\|?\s*:?-{3,}/u.test(text)) continue;
     const kind: LineKind = /^ {0,3}#{1,6}\s/u.test(text)
       ? "heading"
@@ -332,7 +362,15 @@ function scan(markdown: string): {
       blank,
     );
     result.push({ line: index + 1, text, kind });
-    masks.push({ line: index + 1, raw, quote, ranges: rangesOf(marks) });
+    masks.push({
+      line: index + 1,
+      raw,
+      quote,
+      ranges: rangesOf(marks),
+      code,
+      destinations,
+      embeds,
+    });
   }
   return { lines: result, comments, masks, blocks };
 }

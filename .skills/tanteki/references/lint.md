@@ -3,7 +3,7 @@
 日本語の表現や文書の形式を機械的に検査します。内容が正しいかどうかは、執筆者が別に確認します。検査は 2 つの道具に分かれます。
 
 - `textlint-global`: 第三者の `preset-japanese` だけを走らせます。助詞の重複や二重否定など、日本語の文法上の問題を見ます
-- japanese-check の `check --profile <種類>`: 作業進捗の混入と表のセルの長さを、`findings` の候補として出します。ルール名は `stock-boundary` と `table-cell-length` です
+- japanese-check の `check --profile <種類>`: 作業進捗の混入と表のセルの長さを、`candidates` の候補として出します。候補の `ruleId` は `stock-boundary` と `table-cell-length` です
 
 ## コマンドを実行する
 
@@ -33,11 +33,11 @@ japanese-check check --profile design /absolute/path/to/design.md
 
 `stock-boundary` は、種類が `design` か `reference` のときに動きます。作業進捗、チェックボックス、PR番号、PR・Issue・Jira の URL が対象です。`table-cell-length` は、`design`、`reference`、`procedure`、`report` のときに動きます。
 
-`check` は、形態素解析の結果から次の 2 つも `findings` として出します。名詞を重ねた分かりにくい名詞句（`opaque-compound`）と、程度や指示語だけで動作を述べる曖昧な表現（`vague-action`）です。
+`check` は、形態素解析の結果から次の 2 つも `candidates` に出します。名詞を重ねた分かりにくい名詞句（`opaque-compound`）と、程度や指示語だけで動作を述べる曖昧な表現（`vague-action`）です。
 
 ## 日本語の文型と検出範囲
 
-文型の検査は japanese-check の `check` が持ちます。`適切に対応しました` のような曖昧な動作や、`業務の効率化の基盤` のような名詞の連なりは、`check` の `findings` に `vague-action`、`opaque-compound` として出ます。`textlint-global` は、助詞の重複や二重否定など、preset-japanese の検査だけを行います。
+文型の検査は japanese-check の `check` が持ちます。`適切に対応しました` のような曖昧な動作や、`業務の効率化の基盤` のような名詞の連なりは、`check` の `candidates` に `ruleId` が `vague-action`、`opaque-compound` の候補として出ます。`textlint-global` は、助詞の重複や二重否定など、preset-japanese の検査だけを行います。
 
 文脈に合う言葉かどうかは執筆者が判断します。検査で扱っていない表現や、離れた語同士の修飾関係、文脈に合う訳語かどうかも、執筆者が確認します。未知の問題を見つけたら、同じ構造の言い換えと、それに似た正しい用例をテストに加え、検出漏れと誤検出の両方を確認します。
 

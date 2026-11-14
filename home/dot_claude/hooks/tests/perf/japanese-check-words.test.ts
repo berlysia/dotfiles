@@ -20,6 +20,7 @@ import {
   compileEntries,
   findHits,
   parseWordList,
+  WORD_LIST_SCHEMA,
 } from "../../../../dot_local/share/japanese-check/words.ts";
 
 const WORDS_JSON = readFileSync(
@@ -49,6 +50,7 @@ function syntheticList() {
     kind: "named-translationese",
     action: "fix",
     match: "regex",
+    tier: "warn",
     origin: "o",
     pattern: `あ${i % 10}い+`,
     english: "e",
@@ -58,7 +60,9 @@ function syntheticList() {
     nonExamples: ["い"],
   }));
   // 500 x (1 + 3) = 2,000 regexes: exactly the limit
-  const parsed = parseWordList(JSON.stringify({ schema: 2, entries }));
+  const parsed = parseWordList(
+    JSON.stringify({ schema: WORD_LIST_SCHEMA, entries }),
+  );
   ok(parsed.ok);
   return compileEntries(parsed.entries).compiled;
 }
@@ -79,13 +83,14 @@ describe("words.ts time bounds", () => {
   it("dense sentence conditions return within the deadline + 500 ms", () => {
     const parsed = parseWordList(
       JSON.stringify({
-        schema: 2,
+        schema: WORD_LIST_SCHEMA,
         entries: [
           {
             word: "印",
             kind: "named-translationese",
             action: "fix",
             match: "regex",
+            tier: "warn",
             origin: "o",
             pattern: "印",
             english: "e",

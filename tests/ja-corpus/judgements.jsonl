@@ -1,0 +1,115 @@
+{"path":"docs/decisions/0079-unit-test-time-budget.md","line":106,"column":65,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"b"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":102,"column":44,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"c"}
+{"path":"docs/agent-vm.md","line":136,"column":87,"rule":"word-jargon","word":"経路","surface":"経路","verdict":"b"}
+{"path":"docs/decisions/0086-agent-collection-inbox-listing.md","line":13,"column":5,"rule":"word-jargon","word":"部品","surface":"部品","verdict":"c"}
+{"path":"docs/decisions/0086-agent-collection-inbox-listing.md","line":28,"column":42,"rule":"word-jargon","word":"経路","surface":"経路","verdict":"b"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":49,"column":3,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"a"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":3,"column":8,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"b"}
+{"path":"docs/agent-vm.md","line":201,"column":38,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"c"}
+{"path":"docs/decisions/0082-yomiyasu-upstream-ideas-only.md","line":35,"column":59,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"b"}
+{"path":"docs/decisions/0079-unit-test-time-budget.md","line":78,"column":66,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"a"}
+{"path":"docs/decisions/0082-yomiyasu-upstream-ideas-only.md","line":47,"column":8,"rule":"word-jargon","word":"道具","surface":"道具","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":16,"column":47,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"b"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":126,"column":16,"rule":"word-jargon","word":"実測","surface":"実測","verdict":"b"}
+{"path":"docs/agent-vm.md","line":228,"column":51,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"c"}
+{"path":"docs/decisions/0079-unit-test-time-budget.md","line":22,"column":43,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"a"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":93,"column":65,"rule":"word-jargon","word":"道具","surface":"道具","verdict":"b"}
+{"path":"docs/codex-config.md","line":53,"column":89,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"b"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":12,"column":10,"rule":"word-jargon","word":"検査","surface":"検査","verdict":"c"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":117,"column":144,"rule":"word-jargon","word":"経路","surface":"経路","verdict":"b"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":55,"column":3,"rule":"word-jargon","word":"照合","surface":"照合","verdict":"c"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":21,"column":16,"rule":"long-sentence","word":null,"surface":"(1) tr","verdict":"c"}
+{"path":"docs/agent-vm.md","line":276,"column":76,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"通る","verdict":"b"}
+{"path":"docs/decisions/0076-agent-learnings-common-voting.md","line":32,"column":27,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"足し","verdict":"b"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":64,"column":9,"rule":"translation-candidate","word":"場所の名詞（入口・入り口・受け口・口）","surface":"入口","verdict":"a"}
+{"path":"docs/decisions/0079-unit-test-time-budget.md","line":66,"column":36,"rule":"translation-candidate","word":"動作の動詞（引く・効く・響く）","surface":"効く","verdict":"c"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":55,"column":37,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"足す","verdict":"b"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":93,"column":51,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"拾う","verdict":"b"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":87,"column":24,"rule":"translation-candidate","word":"場所の名詞（入口・入り口・受け口・口）","surface":"入口","verdict":"a"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":34,"column":16,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"拾う","verdict":"b"}
+{"path":"docs/decisions/0082-yomiyasu-upstream-ideas-only.md","line":53,"column":61,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"足す","verdict":"b"}
+{"path":"docs/decisions/0081-ai-usage-muse-via-torifune.md","line":61,"column":44,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"通る","verdict":"b"}
+{"path":"docs/decisions/0084-agent-learnings-expiry.md","line":62,"column":67,"rule":"translation-candidate","word":"動作の動詞（引く・効く・響く）","surface":"効く","verdict":"c"}
+{"path":"docs/agent-vm.md","line":266,"column":104,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"通る","verdict":"b"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":132,"column":28,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"足し","verdict":"b"}
+{"path":"docs/decisions/0082-yomiyasu-upstream-ideas-only.md","line":61,"column":78,"rule":"translation-candidate","word":"場所の名詞（入口・入り口・受け口・口）","surface":"入口","verdict":"a"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":54,"column":3,"rule":"translation-candidate","word":"場所の名詞（入口・入り口・受け口・口）","surface":"入口","verdict":"a"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":21,"column":257,"rule":"translation-candidate","word":"場所の名詞（入口・入り口・受け口・口）","surface":"入口","verdict":"c"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":135,"column":46,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"足す","verdict":"b"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":87,"column":72,"rule":"translation-candidate","word":"場所の名詞（入口・入り口・受け口・口）","surface":"入口","verdict":"a"}
+{"path":"docs/decisions/0078-triage-routes-details-to-implementation.md","line":132,"column":57,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"足す","verdict":"b"}
+{"path":"docs/decisions/0086-agent-collection-inbox-listing.md","line":20,"column":28,"rule":"translation-candidate","word":"動作の動詞（拾う・通る・足す）","surface":"足す","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":32,"column":61,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":33,"column":32,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/agent-vm.md","line":183,"column":77,"rule":"word-metaphor-verb","word":"効き","surface":"効き","verdict":"c"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":3,"column":121,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/decisions/0073-repeat-failure-hook.md","line":3,"column":149,"rule":"word-metaphor-verb","word":"突き合わせる","surface":"突き合わせ","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":63,"column":91,"rule":"word-metaphor-verb","word":"走る","surface":"走る","verdict":"b"}
+{"path":"docs/agent-vm.md","line":228,"column":64,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":30,"column":62,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/decisions/0073-repeat-failure-hook.md","line":32,"column":29,"rule":"word-metaphor-verb","word":"突き合わせる","surface":"突き合わせ","verdict":"b"}
+{"path":"docs/decisions/0074-offload-sandbox-shell.md","line":97,"column":36,"rule":"word-metaphor-verb","word":"混ざる","surface":"混ざり","verdict":"b"}
+{"path":"docs/decisions/0080-agent-learnings-memory-layers.md","line":56,"column":49,"rule":"word-metaphor-verb","word":"疑う","surface":"疑い","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":26,"column":51,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":26,"column":112,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/agent-vm.md","line":172,"column":4,"rule":"word-metaphor-verb","word":"疑う","surface":"疑わ","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":24,"column":24,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/decisions/0075-ci-cost-reduction.md","line":20,"column":59,"rule":"word-metaphor-verb","word":"走る","surface":"走ら","verdict":"b"}
+{"path":"docs/agent-vm.md","line":253,"column":15,"rule":"word-metaphor-verb","word":"疑う","surface":"疑い","verdict":"b"}
+{"path":"docs/decisions/0076-agent-learnings-common-voting.md","line":78,"column":28,"rule":"word-metaphor-verb","word":"見落とす","surface":"見落とし","verdict":"b"}
+{"path":"docs/decisions/0082-yomiyasu-upstream-ideas-only.md","line":53,"column":23,"rule":"word-metaphor-verb","word":"見落とす","surface":"見落とし","verdict":"b"}
+{"path":"docs/agent-vm.md","line":81,"column":45,"rule":"word-metaphor-verb","word":"突き合わせる","surface":"突き合わせ","verdict":"b"}
+{"path":"docs/agent-vm.md","line":107,"column":243,"rule":"noun-chain","word":null,"surface":"下の表の最後の","verdict":"b"}
+{"path":"docs/agent-vm.md","line":294,"column":129,"rule":"noun-chain","word":null,"surface":"同名のアプリの間の","verdict":"c"}
+{"path":"docs/agent-vm.md","line":129,"column":69,"rule":"staged-negation","word":null,"surface":"ではなく","verdict":"b"}
+{"path":"docs/decisions/0087-renovate-rebase-and-autofix-stop.md","line":57,"column":128,"rule":"translationese-scan","word":"失う（固定・照合を）","surface":"検査を失","verdict":"b"}
+{"path":"docs/decisions/0081-ai-usage-muse-via-torifune.md","line":61,"column":10,"rule":"translationese-scan","word":"届く","surface":"届く","verdict":"b"}
+{"path":"docs/decisions/0073-repeat-failure-hook.md","line":35,"column":32,"rule":"translationese-scan","word":"数える（として扱う）","surface":"に数える","verdict":"b"}
+{"path":"docs/agent-vm.md","line":68,"column":124,"rule":"translationese-scan","word":"届く","surface":"届かない","verdict":"b"}
+{"path":"docs/agent-vm.md","line":80,"column":206,"rule":"translationese-scan","word":"届く","surface":"届く","verdict":"c"}
+{"path":"docs/agent-vm.md","line":86,"column":126,"rule":"translationese-scan","word":"版（バージョン）","surface":"版を上げ","verdict":"c"}
+{"path":"docs/agent-vm.md","line":237,"column":81,"rule":"translationese-scan","word":"配る（ファイル・ランタイムを）","surface":"配られ","verdict":"c"}
+{"path":"docs/agent-vm.md","line":238,"column":112,"rule":"translationese-scan","word":"配る（ファイル・ランタイムを）","surface":"配られ","verdict":"c"}
+{"path":"docs/agent-vm.md","line":271,"column":72,"rule":"translationese-scan","word":"届く","surface":"届く","verdict":"b"}
+{"path":"docs/agent-vm.md","line":293,"column":85,"rule":"translationese-scan","word":"届く","surface":"届く","verdict":"b"}
+{"path":"docs/agent-vm.md","line":294,"column":124,"rule":"translationese-scan","word":"届く","surface":"届く","verdict":"c"}
+{"path":".skills/japanese-tech-writing/SKILL.md","line":107,"column":31,"rule":"symbol-join","word":null,"surface":"扱う／探求","verdict":"b"}
+{"path":"docs/decisions/0005-always-on-reviewers-ssot.md","line":22,"column":31,"rule":"symbol-join","word":null,"surface":"手書き + マーカー","verdict":"a"}
+{"path":"docs/decisions/0012-berlysia-writing-hub-skill.md","line":13,"column":63,"rule":"symbol-join","word":null,"surface":"設計 → 執筆","verdict":"b"}
+{"path":".skills/ja-doc-profile/SKILL.md","line":91,"column":94,"rule":"symbol-join","word":null,"surface":"マップ → 種類","verdict":"b"}
+{"path":".skills/claude-action-bootstrap/SKILL.md","line":8,"column":137,"rule":"symbol-join","word":null,"surface":"置換 + ハード","verdict":"a"}
+{"path":"docs/decisions/0051-japanese-analyzer-word-contract.md","line":34,"column":98,"rule":"symbol-join","word":null,"surface":"見落とす → 見落とし","verdict":"b"}
+{"path":"home/dot_claude/rules/model-offloading.md","line":80,"column":149,"rule":"symbol-join","word":null,"surface":"承認→実装","verdict":"b"}
+{"path":"docs/decisions/0012-berlysia-writing-hub-skill.md","line":27,"column":54,"rule":"symbol-join","word":null,"surface":"言い換え / 最終","verdict":"b"}
+{"path":".skills/ja-doc-profile/SKILL.md","line":87,"column":14,"rule":"symbol-join","word":null,"surface":"操作/利用","verdict":"b"}
+{"path":"docs/decisions/0032-plan-granularity-proportional-verification.md","line":24,"column":105,"rule":"symbol-join","word":null,"surface":"入力 → 期待","verdict":"b"}
+{"path":".skills/document-workflow-reference/SKILL.md","line":25,"column":148,"rule":"symbol-join","word":null,"surface":"値 / チェック","verdict":"b"}
+{"path":"docs/decisions/0057-route-lookahead-and-surplus.md","line":40,"column":25,"rule":"symbol-join","word":null,"surface":"率 + 速","verdict":"b"}
+{"path":"home/dot_claude/rules/workflow.md","line":81,"column":34,"rule":"symbol-join","word":null,"surface":"案 / 白紙","verdict":"c"}
+{"path":".skills/chezmoi-operations/SKILL.md","line":95,"column":83,"rule":"symbol-join","word":null,"surface":"インストール/削除","verdict":"b"}
+{"path":"home/dot_claude/rules/workflow.md","line":89,"column":69,"rule":"symbol-join","word":null,"surface":"操作 → 期待","verdict":"b"}
+{"path":".skills/imozuru/SKILL.md","line":81,"column":72,"rule":"symbol-join","word":null,"surface":"事典 → 教科","verdict":"b"}
+{"path":".skills/yomiyasu/SKILL.md","line":23,"column":96,"rule":"symbol-join","word":null,"surface":"見る → 試し","verdict":"b"}
+{"path":"docs/decisions/0006-document-workflow-two-layer.md","line":75,"column":29,"rule":"symbol-join","word":null,"surface":"ゲート / 一","verdict":"c"}
+{"path":".skills/execute-plan/SKILL.md","line":27,"column":72,"rule":"symbol-join","word":null,"surface":"ロジック→永続","verdict":"b"}
+{"path":".skills/execute-plan/SKILL.md","line":27,"column":80,"rule":"symbol-join","word":null,"surface":"渡し→永続","verdict":"b"}
+{"path":"docs/plans/message-times-followups.md","line":7,"column":305,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0023-workflow-identity.md","line":81,"column":123,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0042-agent-learnings-scene-injection.md","line":45,"column":133,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0042-agent-learnings-scene-injection.md","line":46,"column":130,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0055-delegation-ledger.md","line":89,"column":88,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0033-claude-worktrees-under-git-dir.md","line":28,"column":130,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":".skills/test-design/SKILL.md","line":77,"column":148,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"c"}
+{"path":"docs/plans/heavy-setup-only-git-tests.md","line":5,"column":116,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0041-usage-line-mod.md","line":57,"column":222,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0036-japanese-writing-skills-roles-and-entries.md","line":47,"column":71,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0033-claude-worktrees-under-git-dir.md","line":52,"column":105,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/agent-vm.md","line":235,"column":188,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0032-agent-learnings-store.md","line":59,"column":59,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0055-delegation-ledger.md","line":88,"column":59,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0041-usage-line-mod.md","line":56,"column":139,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0008-document-workflow-feedback.md","line":7,"column":85,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":".skills/test-design/SKILL.md","line":66,"column":162,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":".skills/dotfiles-feedback/SKILL.md","line":29,"column":41,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0023-workflow-identity.md","line":32,"column":327,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0020-boundary-deny-rephrase.md","line":77,"column":190,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"c"}

@@ -682,12 +682,12 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
   after(() => rmSync(root, { recursive: true, force: true }));
   let number = 0;
 
-  function setup() {
+  function setup(fixedSession?: string) {
     const key = String(++number);
     const dir = join(root, `case-${key}`);
     mkdirSync(dir);
     const stateDir = join(dir, "state");
-    const session = `session-${key}`;
+    const session = fixedSession ?? `session-${key}`;
     let candidates: Candidates = { ok: true, paths: [] };
     const deps: GateDeps = {
       stateDir,
@@ -876,6 +876,21 @@ describe("japanese-document-gate recovery, attribution, exclusion and publicatio
       assert.equal(gate(s.bash("PreToolUse", undefined), s.deps), null);
       assert.equal(gate(s.bash("PostToolUse", undefined), s.deps), null);
       assert.deepEqual(s.trackedPaths(), []);
+    });
+
+    it("names this session's ID in the notice, and track with it adds the document to that session only", () => {
+      const s = setup("sess-A");
+      const a = s.document("a.md");
+      s.setCandidates({ ok: true, paths: [a] });
+      gate(s.bash("PreToolUse", undefined), s.deps);
+      const text = JSON.stringify(
+        gate(s.bash("PostToolUse", undefined), s.deps),
+      );
+      assert.match(text, /--session sess-A/u);
+      assert.ok(!text.includes("<session_id>"));
+      track(a, "sess-A", s.stateDir);
+      assert.deepEqual(tracked("sess-A", s.stateDir).paths, [a]);
+      assert.deepEqual(tracked("sess-B", s.stateDir).paths, []);
     });
 
     it("does not track when the Pre listing failed", () => {

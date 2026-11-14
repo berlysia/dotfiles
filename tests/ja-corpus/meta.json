@@ -1,0 +1,23 @@
+{
+  "commit": "a2715efff20c3c2670368cd21e07d49c20717050",
+  "recordedOn": "2026-11-13",
+  "sampling": {
+    "method": "random per rule, up to 20 judgements per rule",
+    "seed": 20261113,
+    "stratifiedByWord": false
+  },
+  "ruleSamples": [
+    {
+      "recordedOn": "2026-11-14",
+      "rules": ["symbol-join", "reason-fragment"],
+      "method": "hits of the implemented rule on the wide document set, shuffled, up to 2 per document, the first 20",
+      "script": "tests/ja-corpus/sample-rule.mjs",
+      "seed": 20261114,
+      "perDocument": 2,
+      "size": 20
+    }
+  ],
+  "judge": {
+    "count": 1
+  }
+}

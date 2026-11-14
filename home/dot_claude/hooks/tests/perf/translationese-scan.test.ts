@@ -3,7 +3,6 @@
 import { ok, strictEqual } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,30 +13,27 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import {
-  toNewShape,
-  WORD_LIST_RELATIVE_PATH,
-} from "../../implementations/translationese-scan.ts";
+import { loadList } from "../../implementations/translationese-scan.ts";
 import {
   compileEntries,
   findHits,
-  validateWordList,
+  parseWordList,
+  selectEntries,
 } from "../../../../dot_local/share/japanese-check/words.ts";
 
-const REPO_LIST = join(
+const DATA_LIST = join(
   import.meta.dirname,
-  "../../../../../.skills/ja-notation/references/translationese-words.json",
+  "../../../../dot_local/share/japanese-check/data/words.json",
 );
 const HOOK_PATH = join(
   import.meta.dirname,
   "../../implementations/translationese-scan.ts",
 );
-const rawList = JSON.parse(readFileSync(REPO_LIST, "utf-8")) as {
-  word: string;
-}[];
-const validated = validateWordList(toNewShape(rawList));
-ok(validated.ok);
-const { compiled } = compileEntries(validated.entries);
+// The entries the hook scans with: tier warn.
+const parsed = parseWordList(readFileSync(DATA_LIST, "utf-8"));
+ok(parsed.ok);
+const rawList = selectEntries(parsed.entries, { tier: "warn" });
+const { compiled } = compileEntries(rawList);
 
 function elapsedMs(fn: () => void): number {
   const started = performance.now();
@@ -72,10 +68,7 @@ describe("translationese-scan time bounds", () => {
 describe("translationese-scan as a process, worst-case inputs", () => {
   function setup() {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "tscan-perf-")));
-    const target = join(home, WORD_LIST_RELATIVE_PATH);
-    mkdirSync(join(target, ".."), { recursive: true });
-    copyFileSync(REPO_LIST, target);
-    return { home, target };
+    return { home };
   }
 
   function spawnHook(input: unknown, home: string) {
@@ -83,7 +76,11 @@ describe("translationese-scan as a process, worst-case inputs", () => {
     const result = spawnSync("bun", [HOOK_PATH], {
       input: JSON.stringify(input),
       encoding: "utf-8",
-      env: { PATH: process.env.PATH ?? "", HOME: home },
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: home,
+        XDG_STATE_HOME: join(home, "state"),
+      },
       timeout: 10_000,
     });
     return { result, ms: performance.now() - started };
@@ -158,30 +155,27 @@ describe("translationese-scan as a process, worst-case inputs", () => {
     }
   });
 
-  it("a FIFO, a directory or a symlink at the list path is refused within 1 s of work", () => {
+  // The hook reads the list from where it lives, so a hostile file at the list
+  // path is tried through loadList, the function the process runs.
+  it("a FIFO, a directory or a symlink at the list path is refused within 1 s", async () => {
     for (const make of ["fifo", "dir", "symlink"] as const) {
-      const { home, target } = setup();
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "tscan-perf-list-")));
+      const target = join(dir, "words.json");
       try {
-        rmSync(target);
         if (make === "fifo") execFileSync("mkfifo", [target]);
         else if (make === "dir") mkdirSync(target);
-        else symlinkSync(REPO_LIST, target);
-        const { result, ms } = spawnHook(
-          hookInput(home, "Write", {
-            file_path: "docs/a.md",
-            content: "道具立てを使う",
-          }),
-          home,
-        );
-        strictEqual(result.status, 0, result.stderr);
+        else symlinkSync(DATA_LIST, target);
+        const started = performance.now();
+        const loaded = await loadList(target);
+        const ms = performance.now() - started;
         ok(
-          result.stdout.includes("全体を使わない"),
-          `${make}: ${result.stdout}`,
+          typeof loaded === "string" && loaded.includes("全体を使わない"),
+          `${make}: ${String(loaded)}`,
         );
         console.error(`${make}: ${ms.toFixed(0)} ms`);
-        ok(ms < 4000, `${make}: ${ms} ms`);
+        ok(ms < 1000, `${make}: ${ms} ms`);
       } finally {
-        rmSync(home, { recursive: true, force: true });
+        rmSync(dir, { recursive: true, force: true });
       }
     }
   });

@@ -44,6 +44,13 @@ const ledger = JSON.parse(
 const parsed = parseWordList(readFileSync(SHIPPED_WORD_LIST, "utf8"));
 assert.ok(parsed.ok);
 const built = buildReviewEntries(parsed.entries);
+// Every review entry whatever its tier: off means "not reported", not "cannot
+// match", so the examples of an off entry must still hit from that entry.
+const allReview = buildReviewEntries(
+  parsed.entries.map((e) =>
+    e.action === "review" ? { ...e, tier: "candidate" as const } : e,
+  ),
+);
 const reviewWords = new Set(
   parsed.entries.filter((e) => e.action === "review").map((e) => e.word),
 );
@@ -134,7 +141,7 @@ describe("review entries of data/words.json", needsRuntime, () => {
   const withSource = parsed.entries.filter((e) => e.action === "review");
 
   function only(word: string): ReviewEntry {
-    const found = built.review.find((entry) => entry.word === word);
+    const found = allReview.review.find((entry) => entry.word === word);
     assert.ok(found, word);
     return found;
   }
@@ -144,7 +151,32 @@ describe("review entries of data/words.json", needsRuntime, () => {
   it("compiles without notices", () => {
     assert.deepEqual(parsed.notices, []);
     assert.deepEqual(built.notices, []);
-    assert.equal(built.review.length, withSource.length);
+    assert.deepEqual(allReview.notices, []);
+    assert.equal(allReview.review.length, withSource.length);
+    assert.equal(
+      built.review.length,
+      withSource.filter((e) => e.tier === "candidate").length,
+    );
+  });
+
+  it("keeps the off entries out of the review entries check uses", () => {
+    const off = withSource.filter((e) => e.tier === "off").map((e) => e.word);
+    assert.deepEqual(
+      off.sort(),
+      ["動作の動詞（拾う・通る・足す）", "検査", "照合", "経路", "走る"].sort(),
+    );
+    for (const word of off)
+      assert.ok(!built.review.some((entry) => entry.word === word), word);
+  });
+
+  it("still matches each off entry's examples from that entry alone", async () => {
+    for (const entry of withSource.filter((e) => e.tier === "off")) {
+      for (const example of entry.examples)
+        assert.ok(
+          (await hits(example, [only(entry.word)])).length > 0,
+          `${entry.word}: ${example}`,
+        );
+    }
   });
 
   it("reports every example from its own entry", async () => {
@@ -257,5 +289,39 @@ describe("review entries of data/words.json", needsRuntime, () => {
       const entry = reviewEntries.find((e) => e.word === word);
       assert.ok(entry?.reason, word);
     }
+  });
+});
+
+describe("where check() reports each tier", needsRuntime, () => {
+  const tokenizer = createTestTokenizer();
+  const analyzer = { engine: "t", version: "0", dictionary: "t" };
+  const report = async (text: string) =>
+    check(text, await tokenizer, built.review, analyzer);
+
+  it("reports nothing for a sentence of off words only, and counts nothing for the receipt", async () => {
+    const result = await report("この処理はテストを足す。経路を照合する。\n");
+    assert.deepEqual(result.candidates, []);
+    assert.equal(result.pending, 0);
+  });
+
+  it("reports 入口 as one translation-candidate", async () => {
+    const result = await report("入口を一つにする。\n");
+    assert.deepEqual(
+      result.candidates.map((item) => item.ruleId),
+      ["translation-candidate"],
+    );
+  });
+
+  it("reports 引く and 効く from the candidate half of the action verbs", async () => {
+    const result = await report("引くと効く。\n");
+    assert.deepEqual(
+      result.candidates.map((item) => [item.ruleId, item.word]),
+      [["translation-candidate", "動作の動詞（引く・効く・響く）"]],
+    );
+  });
+
+  it("does not report a warn word (the hook's) as a candidate", async () => {
+    const result = await report("型の関係を握る。\n");
+    assert.deepEqual(result.candidates, []);
   });
 });
