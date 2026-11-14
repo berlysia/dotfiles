@@ -1,0 +1,52 @@
+# shellcheck shell=sh
+# Report at shell start when the ssh-agent that git authenticates with (the
+# fixed socket of ssh-route) holds no key, is stopped or does not answer.
+# Silent while it holds a key. Same switch and same human-shell conditions as
+# gh_auth_unlock.sh: "promptOnShellStart": true in ~/.config/gh-auth/config.json,
+# no AI agent, a terminal on stdin.
+# Asks the agent with ssh-add directly, not through `sshk status`: starting bun
+# would cost every shell start more than the one local socket query does.
+# Read from human.sh; defines no functions of its own.
+
+# shellcheck source=/dev/null
+[ -f "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh" ] && . "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh"
+_ssh_route_config="$HOME/.config/gh-auth/config.json"
+if [ -r "$_ssh_route_config" ] &&
+  grep -Eq '"promptOnShellStart"[[:space:]]*:[[:space:]]*true' "$_ssh_route_config" &&
+  [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ] &&
+  [ -t 0 ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && command -v ssh-add >/dev/null 2>&1 &&
+  command -v time_limit_available >/dev/null 2>&1 && time_limit_available; then
+  # A subshell, not a prefix assignment: time_limit is a shell function, and a
+  # prefix assignment on a function call stays in the calling shell in some
+  # shells. The human shell's own SSH_AUTH_SOCK (the 1Password bridge or a
+  # forwarded agent) must not change here.
+  (
+    SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/ssh-route/agent.sock"
+    export SSH_AUTH_SOCK
+    time_limit "${SSH_ROUTE_STATUS_TIMEOUT:-1}" ssh-add -l >/dev/null 2>&1
+  )
+  case $? in
+    1) _ssh_route_notice='agent=no-key' ;;
+    2) _ssh_route_notice='agent=stopped (systemctl --user start ssh-route-agent)' ;;
+    124) _ssh_route_notice='agent=no-answer' ;;
+    # 0 holds a key. Anything else (ssh-add could not run) says nothing about
+    # the agent, so nothing is reported.
+    *) _ssh_route_notice= ;;
+  esac
+  # Over SSH, git-ssh-route authenticates with a forwarded agent that holds a
+  # listed key and never asks the fixed agent: telling the user to unlock would
+  # be wrong. route.sh is bash, so the same two tests run in a bash child, and
+  # only when there is something to report.
+  _ssh_route_lib="$HOME/.local/share/ssh-route/lib/route.sh"
+  if [ -n "$_ssh_route_notice" ] && [ -n "${SSH_CONNECTION:-}" ] && [ -r "$_ssh_route_lib" ] &&
+    command -v bash >/dev/null 2>&1 &&
+    SSH_ROUTE_AGENT_TIMEOUT="${SSH_ROUTE_STATUS_TIMEOUT:-1}" bash -c \
+      '. "$1" && route_is_forwarded_agent && route_agent_holds_listed_key' _ "$_ssh_route_lib" 2>/dev/null; then
+    _ssh_route_notice=
+  fi
+  if [ -n "$_ssh_route_notice" ]; then
+    printf 'ssh-route: %s (unlock: sshk unlock)\n' "$_ssh_route_notice" >&2
+  fi
+  unset _ssh_route_notice _ssh_route_lib
+fi
+unset _ssh_route_config
