@@ -10,6 +10,11 @@ import {
   proseMasks,
 } from "./markdown.ts";
 import { phraseFindings } from "./phrases.ts";
+import {
+  SENTENCE_END_MARKS,
+  sentenceFindings,
+  splitSentences,
+} from "./sentences.ts";
 import type { ProseLine, ProseMask } from "./markdown.ts";
 import {
   isNoun,
@@ -55,29 +60,60 @@ function finding(
 // left in the prose) and is not measured by long-sentence.
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
+/** A blanked range of a line and how many characters long-sentence counts for it. */
+interface CountedSpan {
+  start: number;
+  end: number;
+  counts: 0 | 1;
+}
+
+/**
+ * The blanked ranges of one line that long-sentence counts by their own
+ * measure: a code span, an image, a bare URL and a `<...>` as one character, a
+ * link destination as none. Ordered by start; a range inside another (a URL in
+ * `<...>`, code in a link destination) is dropped, and a range that overlaps
+ * the one before it starts where that one ends, so no character is taken off
+ * twice.
+ */
+function countedSpans(mask: ProseMask): CountedSpan[] {
+  const all: CountedSpan[] = [
+    ...mask.code.map((span) => ({ ...span, counts: 1 as const })),
+    ...mask.embeds.map((span) => ({ ...span, counts: 1 as const })),
+    ...mask.destinations.map((span) => ({ ...span, counts: 0 as const })),
+  ].sort((a, b) => a.start - b.start || b.end - a.end);
+  const result: CountedSpan[] = [];
+  let reach = 0;
+  for (const span of all) {
+    if (span.end <= reach) continue;
+    result.push({ ...span, start: Math.max(span.start, reach) });
+    reach = span.end;
+  }
+  return result;
+}
+
 /**
  * The length long-sentence compares with its limit: the characters of the
- * trimmed sentence, with each inline code span that touches the sentence
- * counted as one character instead of its width. `start` and `length` give the
- * untrimmed match in the line, so a span trimmed off the sentence's start still
- * counts as one.
+ * trimmed sentence, with each counted span (countedSpans) that touches the
+ * sentence counted by its own measure instead of its width. `start` and
+ * `length` give the untrimmed match in the line, so a span trimmed off the
+ * sentence's start still counts.
  */
 function sentenceLength(
   sentence: string,
   trimmedStart: number,
   start: number,
   length: number,
-  code: ReadonlyArray<{ start: number; end: number }>,
+  spans: readonly CountedSpan[],
 ): number {
   let size = [...sentence].length;
   const end = start + length;
   const trimmedEnd = trimmedStart + sentence.length;
-  for (const span of code) {
+  for (const span of spans) {
     if (span.end <= start || span.start >= end) continue;
     // The blanked span is spaces, one UTF-16 unit per character.
     const inside =
       Math.min(span.end, trimmedEnd) - Math.max(span.start, trimmedStart);
-    size += 1 - Math.max(0, inside);
+    size += span.counts - Math.max(0, inside);
   }
   return size;
 }
@@ -85,12 +121,12 @@ function sentenceLength(
 export function lint(
   lines: ProseLine[],
   genre?: Genre,
-  // proseMasks() of the same markdown. Without it a code span counts at its
-  // blanked width.
+  // proseMasks() of the same markdown. Without it a code span, a link
+  // destination, an image and a URL count at their blanked width.
   masks?: readonly ProseMask[],
 ): Finding[] {
-  const codeByLine = new Map(
-    (masks ?? []).map((mask) => [mask.line, mask.code] as const),
+  const spansByLine = new Map(
+    (masks ?? []).map((mask) => [mask.line, countedSpans(mask)] as const),
   );
   const result: Finding[] = [];
   const patterns: Array<[string, RegExp, string]> = [
@@ -147,7 +183,7 @@ export function lint(
           trimmedStart,
           match.index,
           match[0].length,
-          codeByLine.get(row.line) ?? [],
+          spansByLine.get(row.line) ?? [],
         ) > limit
       ) {
         result.push(
@@ -203,16 +239,18 @@ export type LintRuleName =
   | "opaque-compound"
   | "vague-action"
   | "stock-boundary"
-  | "table-cell-length";
+  | "table-cell-length"
+  | "symbol-join"
+  | "reason-fragment";
 export type RuleTier = "candidate" | "off";
 export type RuleTiers = Readonly<Record<LintRuleName, RuleTier>>;
 
 /**
  * Whether check and lint report a rule at all. off drops the rule's hits
  * before anything counts them; a profile flag cannot bring an off rule back.
- * Why a constant and not a data file: no rule has a sample of 10 judgements
- * yet (tests/ja-corpus), so every value is candidate and a change is a code
- * review either way.
+ * Why a constant and not a data file: a tier changes only on the judgements
+ * of tests/ja-corpus, and a change is a code review either way. The two
+ * sentence rules start off until their sample passes that gate.
  */
 export const RULE_TIERS: RuleTiers = {
   "nominalized-action": "candidate",
@@ -227,6 +265,8 @@ export const RULE_TIERS: RuleTiers = {
   "vague-action": "candidate",
   "stock-boundary": "candidate",
   "table-cell-length": "candidate",
+  "symbol-join": "off",
+  "reason-fragment": "off",
 };
 
 function isOffRule(rule: string, tiers: RuleTiers): boolean {
@@ -503,46 +543,6 @@ export function calques(
   );
 }
 
-const SENTENCE_END_MARKS = new Set(["。", "！", "？", "!", "?"]);
-const OPENING_BRACKETS = new Set(["「", "『", "（"]);
-const CLOSING_BRACKETS = new Set(["」", "』", "）"]);
-
-// One forward pass over a paragraph. The per-line regex used by `long-sentence`
-// is not reused: it cuts "はい。」" into "はい。" and "」", so `last` would
-// become a lone closing bracket. Sentences are sliced out of the original string
-// by index and trimmed with String.prototype.trim only; a trailing-whitespace
-// regex such as /\s+$/ is quadratic on long runs of spaces.
-export function splitSentences(text: string): string[] {
-  const sentences: string[] = [];
-  let start = 0;
-  let offset = 0;
-  let depth = 0;
-  // True after a depth-0 end mark, while closers and further end marks are
-  // still being absorbed into the sentence that mark ended.
-  let absorbing = false;
-  const cutAt = (end: number) => {
-    const sentence = text.slice(start, end).trim();
-    if (sentence !== "") sentences.push(sentence);
-    start = end;
-  };
-  for (const char of text) {
-    if (absorbing) {
-      if (CLOSING_BRACKETS.has(char) || SENTENCE_END_MARKS.has(char)) {
-        offset += char.length;
-        continue;
-      }
-      cutAt(offset);
-      absorbing = false;
-    }
-    if (OPENING_BRACKETS.has(char)) depth += 1;
-    else if (CLOSING_BRACKETS.has(char)) depth = Math.max(0, depth - 1);
-    else if (SENTENCE_END_MARKS.has(char) && depth === 0) absorbing = true;
-    offset += char.length;
-  }
-  cutAt(text.length);
-  return sentences;
-}
-
 // Split by `kind` so that headings, list items and table rows keep the plain
 // {line, kind, text} shape: an always-present `last: null` there would look like
 // "a paragraph with one sentence". The type only constrains this file (the CLI
@@ -686,6 +686,9 @@ export const CANDIDATE_QUESTIONS: Readonly<Record<string, string>> = {
   "vague-action": "この動詞は、読み手が具体的に何をするかを取れるか。",
   "stock-boundary": "この項目は、文書でなく作業の追跡に置くものではないか。",
   "table-cell-length": "この表のセルは、読み手が表として読める長さか。",
+  "symbol-join":
+    "記号でつないだ語の関係（順序、並列、言い換え）は、文にしなくても読み手に伝わるか。",
+  "reason-fragment": "この文は、何の理由かを読み手が前の文から取れるか。",
   "translation-candidate": "この語は、日本語として読み手が意味を取れるか。",
   "word-jargon": "この語は、読み手が説明なしで意味を取れるか。",
   "word-metaphor-verb":
@@ -846,6 +849,7 @@ export function check(
     [
       ...lint(lines, genre, masks),
       ...phraseFindings(lines, masks, tokenize),
+      ...sentenceFindings(lines, masks, tokenize),
       ...(blocks ? blockFindings(blockLines(markdown), blocks) : []),
       ...matched.findings,
     ],

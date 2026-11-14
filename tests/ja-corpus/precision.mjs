@@ -172,6 +172,29 @@ export function findDrift(judgements, readDocument) {
   return drift;
 }
 
+/**
+ * The keys (path, rule, word, line, column) that more than one judgement
+ * holds, whatever their verdicts: one entry per key, with its rows. A detection
+ * judged twice changes the sample and its precision.
+ */
+export function findDuplicates(judgements) {
+  const byKey = new Map();
+  for (const row of judgements) {
+    const key = JSON.stringify([
+      row.path,
+      row.rule,
+      row.word,
+      row.line,
+      row.column,
+    ]);
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(row);
+  }
+  return [...byKey.values()]
+    .filter((rows) => rows.length > 1)
+    .map((rows) => ({ key: rows[0], rows }));
+}
+
 function gitShow(commit, path) {
   try {
     return execFileSync("git", ["-C", REPO_ROOT, "show", `${commit}:${path}`], {
@@ -201,8 +224,15 @@ function main(command) {
     const drift = findDrift(judgements, (path) => gitShow(commit, path));
     for (const row of drift)
       console.log(`drift: ${row.path}:${row.line}:${row.column} ${row.rule}`);
-    console.log(`checked ${judgements.length}, drift ${drift.length}`);
-    if (drift.length > 0) process.exitCode = 1;
+    const duplicates = findDuplicates(judgements);
+    for (const { key, rows } of duplicates)
+      console.log(
+        `duplicate: ${key.path}:${key.line}:${key.column} ${key.rule} ${key.word ?? "-"} (${rows.length} rows)`,
+      );
+    console.log(
+      `checked ${judgements.length}, drift ${drift.length}, duplicates ${duplicates.length}`,
+    );
+    if (drift.length > 0 || duplicates.length > 0) process.exitCode = 1;
     return;
   }
   console.error("usage: precision.mjs report|verify");

@@ -24,10 +24,10 @@ import {
   lint,
   newFacts,
   outline,
-  splitSentences,
   terms,
 } from "../../../../dot_local/share/japanese-check/analyze.ts";
 import type { OutlineEntry } from "../../../../dot_local/share/japanese-check/analyze.ts";
+import { splitSentences } from "../../../../dot_local/share/japanese-check/sentences.ts";
 import { splitSentencesReference } from "../support/split-sentences-reference.ts";
 import {
   buildNotices,
@@ -530,6 +530,45 @@ describe("long-sentence length", () => {
     // A code span at the start of the sentence counts too, although the
     // blanked text there is trimmed away.
     assert.equal(longs(`${code(20)}${"い".repeat(100)}。`).length, 1);
+  });
+
+  // "N characters of Japanese" below includes the closing 。, as in the tests
+  // above: 99 of them plus a range counted as one make 100, the limit.
+  const destination = `https://example.com/${"x".repeat(60)}`;
+  const link = `[ADR-0013](${destination})`;
+
+  it("does not count a link destination", () => {
+    assert.equal(`(${destination})`.length, 82);
+    assert.deepEqual(longs(`${"あ".repeat(59)}${link}。`), []);
+    assert.equal(longs(`${"あ".repeat(100)}${link}。`).length, 1);
+  });
+
+  it("counts the text of a link", () => {
+    assert.equal(
+      longs(`${"あ".repeat(94)}[${"い".repeat(10)}](${destination})。`).length,
+      1,
+    );
+  });
+
+  it("counts a bare URL as one character", () => {
+    const url = `https://example.com/${"x".repeat(40)}`;
+    assert.equal(url.length, 60);
+    assert.deepEqual(longs(`${"あ".repeat(98)}${url}。`), []);
+    assert.equal(longs(`${"あ".repeat(99)}${url}。`).length, 1);
+  });
+
+  it("counts an image and an autolink as one character each", () => {
+    assert.deepEqual(
+      longs(`${"あ".repeat(98)}![図](images/${"x".repeat(60)}.png)。`),
+      [],
+    );
+    assert.deepEqual(longs(`${"あ".repeat(98)}<${destination}>。`), []);
+    assert.equal(longs(`${"あ".repeat(99)}<${destination}>。`).length, 1);
+  });
+
+  it("still counts an inline code span as one character", () => {
+    assert.deepEqual(longs(`${"あ".repeat(98)}${code(30)}。`), []);
+    assert.equal(longs(`${"あ".repeat(99)}${code(30)}。`).length, 1);
   });
 
   it("reports none of the measured miscounts (precision.md samples)", () => {
@@ -1994,7 +2033,7 @@ describe("check output: candidates, next and notices", () => {
       assert.deepEqual(rulesOf(onFindings), ["nominalized-action"]);
     });
 
-    it("names every rule but the four word-list rules, all candidate for now", () => {
+    it("names every rule but the four word-list rules, off for the two sentence rules only", () => {
       assert.deepEqual(
         Object.keys(RULE_TIERS).sort(),
         Object.keys(CANDIDATE_QUESTIONS)
@@ -2009,8 +2048,13 @@ describe("check output: candidates, next and notices", () => {
           )
           .sort(),
       );
-      assert.ok(
-        Object.values(RULE_TIERS).every((tier) => tier === "candidate"),
+      assert.deepEqual(
+        Object.keys(RULE_TIERS)
+          .filter(
+            (rule) => RULE_TIERS[rule as keyof typeof RULE_TIERS] === "off",
+          )
+          .sort(),
+        ["reason-fragment", "symbol-join"],
       );
     });
   });
@@ -2503,6 +2547,8 @@ describe("the rule table of the ja-check skill", () => {
       "vague-action",
       "stock-boundary",
       "table-cell-length",
+      "symbol-join",
+      "reason-fragment",
       "translation-candidate",
       "word-jargon",
       "word-metaphor-verb",

@@ -1,10 +1,8 @@
 // Upper bounds only. Behaviour is covered in unit/japanese-check.test.ts.
 import { deepStrictEqual, ok } from "node:assert";
 import { describe, it } from "node:test";
-import {
-  outline,
-  splitSentences,
-} from "../../../../dot_local/share/japanese-check/analyze.ts";
+import { outline } from "../../../../dot_local/share/japanese-check/analyze.ts";
+import { splitSentences } from "../../../../dot_local/share/japanese-check/sentences.ts";
 import { proseLines } from "../../../../dot_local/share/japanese-check/markdown.ts";
 
 interface Shape {

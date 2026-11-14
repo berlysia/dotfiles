@@ -73,3 +73,43 @@
 {"path":"docs/agent-vm.md","line":271,"column":72,"rule":"translationese-scan","word":"届く","surface":"届く","verdict":"b"}
 {"path":"docs/agent-vm.md","line":293,"column":85,"rule":"translationese-scan","word":"届く","surface":"届く","verdict":"b"}
 {"path":"docs/agent-vm.md","line":294,"column":124,"rule":"translationese-scan","word":"届く","surface":"届く","verdict":"c"}
+{"path":".skills/japanese-tech-writing/SKILL.md","line":107,"column":31,"rule":"symbol-join","word":null,"surface":"扱う／探求","verdict":"b"}
+{"path":"docs/decisions/0005-always-on-reviewers-ssot.md","line":22,"column":31,"rule":"symbol-join","word":null,"surface":"手書き + マーカー","verdict":"a"}
+{"path":"docs/decisions/0012-berlysia-writing-hub-skill.md","line":13,"column":63,"rule":"symbol-join","word":null,"surface":"設計 → 執筆","verdict":"b"}
+{"path":".skills/ja-doc-profile/SKILL.md","line":91,"column":94,"rule":"symbol-join","word":null,"surface":"マップ → 種類","verdict":"b"}
+{"path":".skills/claude-action-bootstrap/SKILL.md","line":8,"column":137,"rule":"symbol-join","word":null,"surface":"置換 + ハード","verdict":"a"}
+{"path":"docs/decisions/0051-japanese-analyzer-word-contract.md","line":34,"column":98,"rule":"symbol-join","word":null,"surface":"見落とす → 見落とし","verdict":"b"}
+{"path":"home/dot_claude/rules/model-offloading.md","line":80,"column":149,"rule":"symbol-join","word":null,"surface":"承認→実装","verdict":"b"}
+{"path":"docs/decisions/0012-berlysia-writing-hub-skill.md","line":27,"column":54,"rule":"symbol-join","word":null,"surface":"言い換え / 最終","verdict":"b"}
+{"path":".skills/ja-doc-profile/SKILL.md","line":87,"column":14,"rule":"symbol-join","word":null,"surface":"操作/利用","verdict":"b"}
+{"path":"docs/decisions/0032-plan-granularity-proportional-verification.md","line":24,"column":105,"rule":"symbol-join","word":null,"surface":"入力 → 期待","verdict":"b"}
+{"path":".skills/document-workflow-reference/SKILL.md","line":25,"column":148,"rule":"symbol-join","word":null,"surface":"値 / チェック","verdict":"b"}
+{"path":"docs/decisions/0057-route-lookahead-and-surplus.md","line":40,"column":25,"rule":"symbol-join","word":null,"surface":"率 + 速","verdict":"b"}
+{"path":"home/dot_claude/rules/workflow.md","line":81,"column":34,"rule":"symbol-join","word":null,"surface":"案 / 白紙","verdict":"c"}
+{"path":".skills/chezmoi-operations/SKILL.md","line":95,"column":83,"rule":"symbol-join","word":null,"surface":"インストール/削除","verdict":"b"}
+{"path":"home/dot_claude/rules/workflow.md","line":89,"column":69,"rule":"symbol-join","word":null,"surface":"操作 → 期待","verdict":"b"}
+{"path":".skills/imozuru/SKILL.md","line":81,"column":72,"rule":"symbol-join","word":null,"surface":"事典 → 教科","verdict":"b"}
+{"path":".skills/yomiyasu/SKILL.md","line":23,"column":96,"rule":"symbol-join","word":null,"surface":"見る → 試し","verdict":"b"}
+{"path":"docs/decisions/0006-document-workflow-two-layer.md","line":75,"column":29,"rule":"symbol-join","word":null,"surface":"ゲート / 一","verdict":"c"}
+{"path":".skills/execute-plan/SKILL.md","line":27,"column":72,"rule":"symbol-join","word":null,"surface":"ロジック→永続","verdict":"b"}
+{"path":".skills/execute-plan/SKILL.md","line":27,"column":80,"rule":"symbol-join","word":null,"surface":"渡し→永続","verdict":"b"}
+{"path":"docs/plans/message-times-followups.md","line":7,"column":305,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0023-workflow-identity.md","line":81,"column":123,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0042-agent-learnings-scene-injection.md","line":45,"column":133,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0042-agent-learnings-scene-injection.md","line":46,"column":130,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0055-delegation-ledger.md","line":89,"column":88,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0033-claude-worktrees-under-git-dir.md","line":28,"column":130,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":".skills/test-design/SKILL.md","line":77,"column":148,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"c"}
+{"path":"docs/plans/heavy-setup-only-git-tests.md","line":5,"column":116,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0041-usage-line-mod.md","line":57,"column":222,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0036-japanese-writing-skills-roles-and-entries.md","line":47,"column":71,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0033-claude-worktrees-under-git-dir.md","line":52,"column":105,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/agent-vm.md","line":235,"column":188,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0032-agent-learnings-store.md","line":59,"column":59,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0055-delegation-ledger.md","line":88,"column":59,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0041-usage-line-mod.md","line":56,"column":139,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0008-document-workflow-feedback.md","line":7,"column":85,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":".skills/test-design/SKILL.md","line":66,"column":162,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":".skills/dotfiles-feedback/SKILL.md","line":29,"column":41,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0023-workflow-identity.md","line":32,"column":327,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"b"}
+{"path":"docs/decisions/0020-boundary-deny-rephrase.md","line":77,"column":190,"rule":"reason-fragment","word":null,"surface":"ため","verdict":"c"}

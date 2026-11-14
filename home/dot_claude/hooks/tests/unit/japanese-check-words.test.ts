@@ -806,7 +806,7 @@ describe("sentence conditions", () => {
       }).hash;
     strictEqual(
       hash(base()),
-      "3945e770ec992099b6c5de64a84af9e37f91f9a0bf9a58fb19e9dfbba92f62b1",
+      "b1240fb645cf7703b61efac80bfe057b70db740307bb6e6ece36c3577f660521",
     );
     ok(
       hash(base({ sentenceRequires: ["検査"] })) !==

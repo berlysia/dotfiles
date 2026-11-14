@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildReport,
+  findDuplicates,
   judge,
   readJudgements,
   readWordTiers,
@@ -34,7 +35,7 @@ const sample = (word: string, a: number, n: number): Row[] =>
   }));
 
 describe("tests/ja-corpus judgements", () => {
-  it("has no violation, and ok for exactly the three items measured off", () => {
+  it("has no violation, and ok for exactly the five items measured off", () => {
     const report = buildReport({ judgements, words });
     assert.deepEqual(report.violations, []);
     assert.deepEqual(report.unknown, []);
@@ -43,7 +44,13 @@ describe("tests/ja-corpus judgements", () => {
         .filter((item: { judgement: string }) => item.judgement === "ok")
         .map((item: { name: string }) => item.name)
         .sort(),
-      ["動作の動詞（拾う・通る・足す）", "検査", "走る"].sort(),
+      [
+        "reason-fragment",
+        "symbol-join",
+        "動作の動詞（拾う・通る・足す）",
+        "検査",
+        "走る",
+      ].sort(),
     );
   });
 
@@ -108,5 +115,34 @@ describe("judge", () => {
     });
     assert.deepEqual(report.items, []);
     assert.ok(report.summary.unjudged >= 1);
+  });
+});
+
+describe("findDuplicates", () => {
+  const row = (extra: Partial<Row> = {}): Row => ({
+    path: "docs/x.md",
+    line: 3,
+    column: 5,
+    rule: "symbol-join",
+    word: null,
+    surface: "x",
+    verdict: "a",
+    ...extra,
+  });
+
+  it("returns one duplicate for two rows of the same key and verdict", () => {
+    assert.equal(findDuplicates([row(), row()]).length, 1);
+  });
+
+  it("returns one duplicate for two rows of the same key and other verdicts", () => {
+    assert.equal(findDuplicates([row(), row({ verdict: "b" })]).length, 1);
+  });
+
+  it("returns none for two rows that differ only in line", () => {
+    assert.deepEqual(findDuplicates([row(), row({ line: 4 })]), []);
+  });
+
+  it("finds none in the record", () => {
+    assert.deepEqual(findDuplicates(judgements), []);
   });
 });
