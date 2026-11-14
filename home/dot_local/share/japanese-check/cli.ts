@@ -23,6 +23,7 @@ import {
 import type { DependencyGroup } from "./deps.ts";
 import type { BlockFlags } from "./blocks.ts";
 import { paragraphs, proseLines, proseMasks } from "./markdown.ts";
+import type { KeepIssue } from "./keep.ts";
 import { describeResolved, loadProfiles, resolveModules } from "./profiles.ts";
 import { recordCheck, recordDecision, verify } from "./receipts.ts";
 import type { ReceiptOptions, Verification } from "./receipts.ts";
@@ -32,7 +33,7 @@ import { defaultStateDir, digest, StateDirError } from "./state.ts";
 import { track } from "./tracking.ts";
 import { MAX_LIST_BYTES, parseWordList } from "./words.ts";
 import { GENRES, READERS } from "./types.ts";
-import type { Genre, Reader } from "./types.ts";
+import type { Candidate, Finding, Genre, Reader } from "./types.ts";
 
 // The adapter is imported only on the paths that need it (see loadTokenizer), so
 // the type is taken from analyze.ts instead of importing it here.
@@ -59,7 +60,7 @@ const commands = new Set([
   "secrets",
 ]);
 const usage =
-  "Usage: japanese-check <check|lint|calques|outline|terms|paragraphs|newfacts|verify|review|defer|exclude|track|secrets> <file> [--source original.md] [--genre tech|business|essay] [--profile ID [--reader adhd]] [--with outline,terms,paragraphs] [--artifact document.pdf] [--hash SHA256 --reason TEXT] [--session ID] [--no-record]";
+  "Usage: japanese-check <check|lint|calques|outline|terms|paragraphs|newfacts|verify|review|defer|exclude|track|secrets> <file> [--source original.md] [--genre tech|business|essay] [--profile ID [--reader adhd]] [--with outline,terms,paragraphs] [--artifact document.pdf] [--hash SHA256 --reason TEXT] [--session ID] [--no-record] [--brief]";
 
 // The fields that carry the document's own text. check prints them only when
 // asked with --with; the commands of the same names print them alone.
@@ -95,6 +96,7 @@ export function parseArguments(args: string[]) {
   let withFields: WithField[] | undefined;
   const extra: Record<string, string> = {};
   let noRecord = false;
+  let briefOutput = false;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === undefined) continue;
@@ -102,6 +104,8 @@ export function parseArguments(args: string[]) {
       if (noRecord)
         throw new CliError("--no-record は1回だけ指定してください。");
       noRecord = true;
+    } else if (arg === "--brief") {
+      briefOutput = true;
     } else if (
       ["--artifact", "--hash", "--reason", "--session"].includes(arg)
     ) {
@@ -167,6 +171,8 @@ export function parseArguments(args: string[]) {
     throw new CliError("原文と最終稿は別ファイルにしてください。");
   if ((noRecord || extra["--artifact"]) && command !== "check")
     throw new CliError("--no-record/--artifact は check で使います。");
+  if (briefOutput && command !== "check")
+    throw new CliError("--brief は check で使います。");
   const decision = ["review", "defer", "exclude"].includes(command);
   if (
     decision &&
@@ -189,6 +195,7 @@ export function parseArguments(args: string[]) {
     genre,
     extra,
     noRecord,
+    briefOutput,
     profile,
     reader,
     with: withFields ?? [],
@@ -354,6 +361,101 @@ function loadReview(path: string): {
   };
 }
 
+// Kept in this file: a new .ts here joins CHECKER_VERSION_FILES, and the
+// output format is not part of what a receipt vouches for.
+export interface BriefInput {
+  // Candidates still awaiting a decision: kept ones are already left out.
+  candidates: Finding[];
+  keepIssues: KeepIssue[];
+  newFacts: number;
+  // Problems of this run only (a word list that could not be read). The
+  // report's standing limitations describe the checker and never change.
+  notes: string[];
+  verification: { status: string; hash: string } | null;
+}
+
+const EXCERPT = 40;
+const LINES_SHOWN = 8;
+
+// The full report quotes whole sentences and table rows; a line number and
+// the head of the text are enough to find the place in a file the reader
+// already has.
+function excerpt(text: string): string {
+  const flat = text.replace(/\s+/gu, " ").trim();
+  const chars = [...flat];
+  return chars.length > EXCERPT ? `${chars.slice(0, EXCERPT).join("")}…` : flat;
+}
+
+function lineList(lines: number[]): string {
+  const unique = [...new Set(lines)].sort((a, b) => a - b);
+  const shown = unique.slice(0, LINES_SHOWN).map((line) => `L${line}`);
+  if (unique.length > LINES_SHOWN)
+    shown.push(`ほか ${unique.length - LINES_SHOWN} 行`);
+  return shown.join(",");
+}
+
+// Why not JSON: the reader is a model that reads every character. The same
+// rule's reason repeats on every candidate in the report, so it is printed
+// once per rule here, and the same word on many lines becomes one line.
+export function brief(input: BriefInput): string {
+  const { candidates, keepIssues, newFacts, notes, verification } = input;
+  const total = candidates.length + keepIssues.length + newFacts;
+  const head = verification
+    ? `${verification.status} hash=${verification.hash} 候補 ${total}`
+    : `記録なし 候補 ${total}`;
+  const out = [head];
+
+  const groups = new Map<
+    string,
+    { rule: string; text: string; lines: number[] }
+  >();
+  const reasons = new Map<string, string>();
+  for (const item of candidates) {
+    const text = excerpt(item.text);
+    const key = `${item.rule}\u0000${text}`;
+    const group = groups.get(key) ?? { rule: item.rule, text, lines: [] };
+    group.lines.push(item.line);
+    groups.set(key, group);
+    if (!reasons.has(item.rule)) reasons.set(item.rule, item.reason);
+  }
+  for (const group of groups.values())
+    out.push(`${lineList(group.lines)} ${group.rule}「${group.text}」`);
+  for (const issue of keepIssues)
+    out.push(`L${issue.line} keep-marker ${excerpt(issue.problem)}`);
+  if (newFacts > 0)
+    out.push(
+      `new-facts ${newFacts} 件（原文に無い語。--brief を外した出力の newFacts で確かめる）`,
+    );
+  if (reasons.size > 0) {
+    out.push(
+      "規則（同じ規則の候補は同じ見方で確かめる。語を含む説明は最初の 1 件のもの）:",
+    );
+    for (const [rule, reason] of reasons) out.push(`- ${rule}: ${reason}`);
+  }
+  for (const note of notes) out.push(`注意: ${note}`);
+  return out.join("\n");
+}
+
+// check's candidates are already merged per rule (and per word), so each is
+// spread back into one entry per hit for brief: `count` entries on the lines
+// it lists, which keeps brief's total equal to the hits. The list's own word
+// stands for a word candidate, and the excerpt, without check's quotes, for
+// any other; the question takes the place of the reason.
+export function briefFindings(candidates: readonly Candidate[]): Finding[] {
+  return candidates.flatMap((candidate) => {
+    const lines = candidate.lines ?? [candidate.line];
+    const text =
+      candidate.word ?? candidate.excerpt.replace(/^「([\s\S]*)」$/u, "$1");
+    return Array.from({ length: Math.max(candidate.count, 1) }, (_, index) => ({
+      rule: candidate.ruleId,
+      line: lines[Math.min(index, lines.length - 1)] ?? candidate.line,
+      column: 1,
+      text,
+      reason: candidate.question,
+    }));
+  });
+}
+
 const defaultWordListPath = () =>
   join(dirname(fileURLToPath(import.meta.url)), "data/words.json");
 
@@ -381,6 +483,7 @@ export async function main(
     genre,
     extra,
     noRecord,
+    briefOutput,
     profile,
     reader,
     with: withFields,
@@ -538,6 +641,27 @@ export async function main(
           : {}),
         ...asked,
       };
+      if (briefOutput) {
+        console.log(
+          brief({
+            candidates: briefFindings(report.candidates),
+            keepIssues: report.keepIssues,
+            newFacts: report.newFacts?.length ?? 0,
+            notes: [
+              ...(problems.length > 0
+                ? [
+                    `語の一覧を読めなかった（${problems.join("、")}）。読めた項目だけで照合した。`,
+                  ]
+                : []),
+              ...(report.overflow > 0
+                ? [NOTICES.overflow(report.overflow)]
+                : []),
+            ],
+            verification,
+          }),
+        );
+        return;
+      }
     } else if (command === "calques") {
       if (problems.length > 0)
         console.error(`語の一覧を読めなかった（${problems.join("、")}）。`);

@@ -93,8 +93,8 @@ commit `c0fc0512`、`11ce75a1`、`0eb08ab7` で、日本語の文書を書く前
 - **hook の知らせが執筆役に届いたかを記録していない**: 評価の記録には、直訳語の hook の知らせが執筆役ごとに届いたかどうかが残っていない。知らせを直したと報告したのは、japanese-tech-writing の遅らせる群の 1 本だけである。片付けるには、執筆役の報告に、知らせの有無を書かせる
 - **`bun run test` が 207 秒かかる**: この作業の終わりに 1 回実行すると、実時間は 207.44 秒だった（9,993 件、fail 0）。この作業の前の時間は測っていないので、この作業で増えた分は分からない。片付けるには、3 回実行して中央値を取り、遅いファイルを調べる
 - **配置が古いまま動く**: merge しただけでは、`~/.claude` の下は変わらない。本体の checkout の master を進めて `chezmoi apply` するまで、常時規則と札と check は古い版のまま動く
-- **最初に読むスキルの本体を縮めるかを決めていない**: tanteki、yomiyasu、koncise、japanese-tech-writing の SKILL.md 本体の長さは、この作業では変えていない。ADR-0088 は、縮めるかどうかを決めないと書いた。縮めるかどうかは、スキルごとの効果を測ってから、別の Document Workflow の spec で決める
-- **textlint-global と yomiyasu の Python scripts を japanese-check にまとめるかを決めていない**: 検査の道具は、japanese-check、textlint-global、yomiyasu の Python scripts の 3 つに分かれたままである。ADR-0088 は、まとめるかどうかを決めないと書いた。文の形を見る規則が適合率 50% の条件を満たした後に、別の Document Workflow の spec で決める
+- **最初に読むスキルの本体を縮めるかを決めていない**: tanteki、yomiyasu、koncise、japanese-tech-writing の SKILL.md 本体の長さは、この作業では変えていない。ADR-0089 は、縮めるかどうかを決めないと書いた。縮めるかどうかは、スキルごとの効果を測ってから、別の Document Workflow の spec で決める
+- **textlint-global と yomiyasu の Python scripts を japanese-check にまとめるかを決めていない**: 検査の道具は、japanese-check、textlint-global、yomiyasu の Python scripts の 3 つに分かれたままである。ADR-0089 は、まとめるかどうかを決めないと書いた。文の形を見る規則が適合率 50% の条件を満たした後に、別の Document Workflow の spec で決める
 
 ## 書いた本人に問いを返す規則を試した作業の残り
 

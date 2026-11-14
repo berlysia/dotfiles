@@ -4,7 +4,7 @@
 
 accepted (2026-10-23)
 
-ADR-0088 で、pr-description が読み込みを求めるスキルを ja-core の 1 つに変えた。gate の仕組みは変わらない。
+ADR-0089 で、pr-description が読み込みを求めるスキルを ja-core の 1 つに変えた。gate の仕組みは変わらない。
 
 ## Context
 
