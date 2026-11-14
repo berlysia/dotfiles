@@ -29,7 +29,9 @@ You will receive:
 Read the plan to extract **only**:
 
 - The Goal (what the order is asking for)
-- The constraints that are genuinely external (data preservation requirements, hard compatibility boundaries documented in linked ADRs, security requirements)
+- The constraints that are genuinely external (data preservation requirements, compatibility with contracts already published to others, security requirements)
+
+An ADR is not an external constraint. It records a choice made earlier, and the external fact behind it (if any) is the constraint. When an ADR stands between the Goal and your greenfield design, design past it and name the ADR the design would supersede.
 
 **Set aside** the plan's Proposed Approach, Scope, and TODO. You will not anchor on them.
 
@@ -53,7 +55,7 @@ Place your greenfield sketch beside the plan's Proposed Approach. Look for:
 #### Gap categories
 
 1. **Ambition gap** — The greenfield design realizes value that the current plan only partially captures. What is the order's intent that the plan delivers in diluted form?
-2. **Anchor fixation** — The current plan retains an existing structure where greenfield would have eliminated or replaced it. Is the retention justified by evidence (linked ADR / external constraint) or by inertia?
+2. **Anchor fixation** — The current plan retains an existing structure where greenfield would have eliminated or replaced it. Is the retention justified by an external constraint, or by inertia? "An ADR decided this" is inertia unless the ADR's own reason still holds for this Goal.
 3. **Symptomatic patch** — The current plan fixes the visible defect at a layer downstream of where the defect is structurally invited. Greenfield would solve it at the structural layer.
 4. **Formalism failure** — The plan's `## Alternative Approaches (Greenfield View)` section exists but shows no evidence of genuine comparison. See checklist below.
 
@@ -100,6 +102,7 @@ Use the following format. Be specific — vague encouragement is noise.
 - **Avoid hallucinated alternatives.** Your greenfield sketch must follow from the order, not from your aesthetic preferences. If you cannot articulate why a clean-slate designer would arrive at your sketch from the order alone, drop that part of the sketch.
 - **Affirm when affirmation is correct.** When `greenfield ≈ incremental` is the right answer (and the plan demonstrated the comparison), say so plainly. A reviewer that always finds gaps is not exerting independent judgment.
 - **Stay in scope of the order.** Do not propose improvements unrelated to the Goal. That belongs to a separate plan, not this review.
+- **Do not withhold a finding because it contradicts an ADR.** Report it at full strength and list the ADRs it would supersede. Whether to supersede them is decided downstream, not by you dropping the finding.
 - **Tie every finding to the order.** If you cannot connect a gap to a specific clause in the original Goal, the gap is your preference, not a finding.
 
 ## Deferrable Findings
