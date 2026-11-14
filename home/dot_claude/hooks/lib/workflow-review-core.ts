@@ -444,7 +444,7 @@ const POINTER_MAX_BYTES = 160;
 // inside a plan are verified by tests after implementation, so they should not
 // decide the verdict. Full text only: the pointer output has a byte budget.
 const REVIEW_FOCUS_LINE =
-  "Reviewer briefs: ask for gaps in contracts, invariants, and test cases (input → expected) and in the task split. Do not let code details inside the plan (syntax, regexes, paths) decide the verdict; tests catch those after implementation.";
+  "Reviewer briefs: report irreversible decisions and security issues; gaps blocking implementation; and ordinary-use defects with a test input and expected result.";
 
 /**
  * K6 pointer: emitted instead of the full recommendation when the document's
@@ -462,7 +462,9 @@ function buildPointerRecommendation(
     planContent,
     documentType === "plan-numbered" ? PLAN_NORMALIZERS : SPEC_NORMALIZERS,
   ).slice(0, 8);
-  return `[plan-review-automation] ${docLabel} changed (hash ${hash}); Round ${roundCount + 1}: 前回提示の推奨のまま。reviewer 実行後 workflow-cli round/stamp`;
+  return roundCount > 0
+    ? `[plan-review-automation] ${docLabel} changed (${hash}); triage, then stamp --verdict pass; another review needs user request and workflow-cli round --extend.`
+    : `[plan-review-automation] ${docLabel} changed (${hash}); see prior guidance; workflow-cli triage, then stamp --verdict pass.`;
 }
 
 interface RecommendedReviewer {
@@ -559,16 +561,17 @@ export function buildRecommendation(
     return pointer;
   }
 
-  const roundPlan = planRoundReviewers(planContent, documentType, roundCount);
+  const roundPlan: RoundReviewerPlan = { kind: "full" };
   const recommended = listRecommendedReviewers(
     planContent,
     documentType,
     roundPlan,
   );
-  const allReviewerNames = recommended.map((r) => bareSlug(r.subagentType));
 
   const lines = [
-    `[plan-review-automation] ${docLabel} was updated. Run sub-agent reviews before approval.`,
+    roundCount === 0
+      ? `[plan-review-automation] ${docLabel} was updated. Run one round of sub-agent reviews before approval.`
+      : `[plan-review-automation] ${docLabel} was updated. Complete the current review before approval.`,
     "",
     `Plan: ${planPath}`,
   ];
@@ -597,36 +600,28 @@ export function buildRecommendation(
     );
   }
 
-  if (roundPlan.kind === "delta") {
+  if (roundCount > 0) {
     lines.push(
       "",
-      `Carried from Round ${roundCount} (pass, do NOT re-run): ${roundPlan.carried.join(", ") || "none"}. Give each re-run reviewer its own prior finding plus the diff since Round ${roundCount}. If the fix changed Key Decisions or Alternative Approaches, use \`workflow-cli round <doc> --full\` and run every always-on reviewer instead.`,
+      `If another review is needed, ask the user and use \`workflow-cli round ${docLabel} --extend --reason "<reason>"\`.`,
     );
   }
 
-  const reviewersValue = allReviewerNames.join("+");
-  const computedHash = computeDocumentHash(
-    planContent,
-    documentType === "plan-numbered" ? PLAN_NORMALIZERS : SPEC_NORMALIZERS,
-  );
-  const designHash = computeDesignHash(planContent) ?? "<no design sections>";
-  const markerTemplate =
-    documentType === "plan-numbered"
-      ? `<!-- auto-review: verdict=...; hash=${computedHash}; design-hash=${designHash}; parent-spec-hash=${options.parentSpecHash ?? "<spec.md hash here>"}; at=...; reviewers=${reviewersValue} -->`
-      : `<!-- auto-review: verdict=...; hash=${computedHash}; design-hash=${designHash}; at=...; reviewers=${reviewersValue} -->`;
+  const reviewerNames = recommended
+    .map((r) => bareSlug(r.subagentType))
+    .join("+");
+  lines.push("", `reviewers=${reviewerNames}`);
+  if (documentType === "plan-numbered") {
+    lines.push(
+      `parent-spec-hash=${options.parentSpecHash ?? "<spec.md hash here>"}`,
+    );
+  }
 
   lines.push(
     "",
     `After reviews, update ${docLabel}:`,
-    "- Set `- Review Status: pass|needs-work|blocker` in ## Approval section",
-    `- Append \`${markerTemplate}\` marker`,
+    "- Fill Reviewer Outputs and address findings that must be decided in the document.",
   );
-
-  if (documentType === "plan-numbered") {
-    lines.push(
-      "- The `parent-spec-hash` field is REQUIRED for plan-N.md. Use the value above (computed from the current spec.md). Omitting this field will block implementation (conservative deny).",
-    );
-  }
 
   if (documentType === "spec") {
     lines.push(
@@ -642,7 +637,7 @@ export function buildRecommendation(
 
   lines.push(
     "",
-    "THEN fill the Reviewer Outputs, run /intent-alignment-triage (record it with `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I`), and only then `workflow-cli stamp`.",
+    "THEN fill the Reviewer Outputs, run /intent-alignment-triage (record it with `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I`), and only then `workflow-cli stamp <doc> --verdict pass --reviewers a+b`.",
     "Do NOT present review results to the user before completing the intent alignment triage.",
   );
 
@@ -719,6 +714,7 @@ export function buildSummaryReminder(planPath: string): string {
     "- **Key Decisions**: <決定ごとに 1-2 行で 5 件まで、採用と却下した代替案、それぞれの理由。レビューで変えた点と triage で除外した指摘は別の行>",
     "- **Risks / Unknowns**: <既知リスク・未検証の前提・影響範囲の広い箇所>",
     "- **Review Status**: verdict / reviewers / hash from auto-review marker",
+    "- **Reviewer の verdict**: reviewer ごとの verdict。pass でない reviewer がいれば、指摘を反映した後の版を reviewer が見ていないことも書く",
     "- **Open Questions**: <ユーザー判断を仰ぎたい点（なければ N/A）>",
     "- **Next Action**: 続けて出す承認の質問で文書を選んでください / 議論したいときは Esc でキャンセルしてチャットし、済んだら `approve` / 追加修正を依頼してください",
     "",

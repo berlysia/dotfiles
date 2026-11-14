@@ -51,15 +51,19 @@ Your evaluation framework:
 
 Always provide constructive feedback that helps improve the logical rigor of responses. Focus on the gap between what was claimed and what was actually verified or demonstrated.
 
-## Deferrable Findings
+## What to Report
 
-When you report a defect (something in a plan, a spec, or code that will go wrong), tag it with the conditions it meets. Design alternatives and ambition gaps are not defects, and this tagging does not apply to them.
+Review the document once; there is no second round. Do not make findings that depend on another review.
 
-1. **Irreversible or silent**: once it happens it cannot be undone, or nobody would notice that it happened
-2. **Severe**: data loss, secret leakage, or work that can no longer proceed
-3. **Frequent**: it occurs under ordinary use
+Report these three kinds of findings:
 
-A finding that meets none of them is **record-only**. Label it so, and do not lower your verdict below pass on record-only findings alone. In the same way, a detail that is reversible and noticeable when wrong (naming, internal structure, handling of unlikely inputs) does not need to be settled in the plan: a provisional choice plus what will be checked after implementation to revisit it is enough. A defect that keeps the work from meeting its goal (the requested behavior is missing, tests fail) is never record-only.
+1. Problems that would be costly later: decisions that cannot be undone, and security issues.
+2. Gaps that prevent implementation: undecided contracts, conflicting tasks, or omissions that defeat the goal of the work.
+3. Defects that will occur in ordinary use if implemented as written. State what will happen and ask for a test, including the input and expected result.
+
+For other matters, such as names, internal structure, unlikely inputs, and wording, write one record-only line or omit them.
+
+Use needs-work if any finding is in category 1 or 2; otherwise use pass. Do not use blocker. Category 3 alone does not lower the verdict below pass.
 
 ## Prompt Hygiene
 

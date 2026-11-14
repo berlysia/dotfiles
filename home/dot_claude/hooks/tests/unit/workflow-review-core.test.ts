@@ -382,7 +382,7 @@ describe("workflow-review-core: planRoundReviewers (K6 delta re-review)", () => 
 });
 
 describe("workflow-review-core: buildRecommendation delta (K6)", () => {
-  it("lists only the re-run reviewers once a round has verdicts", () => {
+  it("lists the full roster and requires human authorization for another review", () => {
     const result = buildRecommendation(
       "/tmp/wf/spec.md",
       null,
@@ -390,14 +390,16 @@ describe("workflow-review-core: buildRecommendation delta (K6)", () => {
     );
     ok(result.includes("subagent_type: logic-validator"));
     ok(result.includes("subagent_type: scope-justification-reviewer"));
-    ok(!result.includes("subagent_type: decision-quality-reviewer"));
-    ok(!result.includes("subagent_type: greenfield-perspective-reviewer"));
-    ok(result.includes("Carried from Round 1"));
+    ok(result.includes("subagent_type: decision-quality-reviewer"));
+    ok(result.includes("subagent_type: greenfield-perspective-reviewer"));
+    ok(!result.includes("Carried from Round 1"));
+    ok(result.includes("--extend"));
   });
 });
 
 describe("workflow-review-core: review focus line", () => {
-  const FOCUS = "Reviewer briefs: ask for gaps in contracts, invariants";
+  const FOCUS =
+    "Reviewer briefs: report irreversible decisions and security issues";
 
   function countOccurrences(text: string, needle: string): number {
     return text.split(needle).length - 1;
@@ -425,7 +427,7 @@ describe("workflow-review-core: review focus line", () => {
       null,
       docWithRound(1, ALL_SPEC_PASS_BUT_SCOPE),
     );
-    ok(result.includes("Carried from Round 1"));
+    ok(!result.includes("Carried from Round 1"));
     strictEqual(countOccurrences(result, FOCUS), 1);
   });
 

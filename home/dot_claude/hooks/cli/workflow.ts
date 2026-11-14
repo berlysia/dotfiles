@@ -329,11 +329,11 @@ flow:
   2. reviewer: run the reviewers and fill every - verdict: line; Codex uses review-request then sync
   3. impl-notes: write implementation findings to <wfDir>/impl-notes.md under ## <doc> Round R
   4. triage: workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I
-  5. stamp: workflow-cli stamp <doc> --verdict <pass|needs-work|blocker> --reviewers a+b
+  5. stamp: workflow-cli stamp <doc> --verdict pass --reviewers a+b
   6. ask-approval: workflow-cli ask-approval; obtain human approval (Codex: sync <doc>)
   7. 実装: read the approved plan and pending impl-notes, then implement within the plan's scope
 
-classification: intent-alignment-triage skill; plan=0 なら pass (blocker requires reclassification).
+classification: intent-alignment-triage skill; 反映後に pass で stamp。
 details: workflow-cli triage --help / workflow-cli stamp --help
 reset is not a way out when stuck; use status and this help to find the next step.
 
@@ -350,7 +350,7 @@ commands:
 
 flags:
   --full                      round: a full round (Key Decisions changed)
-  --verdict <pass|needs-work|blocker>   stamp: the round verdict
+  --verdict pass   stamp: the round verdict
   --reviewers <a+b>           stamp: the reviewers that ran
   --extend --reason "<why>"   round: extend after the human requests another review
   --adopted <N>               triage: findings adopted
@@ -366,7 +366,7 @@ const CLASSIFICATION_HELP = `分類: intent-alignment-triage skill。採用し�
 計画で決める: 元に戻せない、または起きても気づけない / 深刻度が高い（データの損失、秘密の漏えい、作業が進められなくなる） / 通常の使い方で頻繁に起きる / 作業の目的そのものを果たさない。
 例（計画で決める）: 承認前の triage 記録でも stamp が通り、未分類の指摘のまま承認へ進む。
 例（実装で拾う）: 負数の引数を拒否するテストが無い。
-plan=0 なら pass。blocker は深刻度の条件にあたるので triage の分類を見直す。
+計画で決める指摘を反映してから pass で stamp。
 `;
 
 const TRIAGE_HELP = `usage: workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I
@@ -376,16 +376,16 @@ Reviewer Outputs が無い、今の round に空の - verdict: 行がある、�
 失敗した reviewer は - verdict: failed (<理由>) と書く。
 I > 0 なら <wfDir>/impl-notes.md の ## <doc> Round R に未処理の - [ ] が I 行以上必要。
 1 行の例: - [ ] reviewer: 指摘。仮の決定: 対応。確かめ方: テスト。
-次は workflow-cli stamp <doc> --verdict <pass|needs-work|blocker> --reviewers a+b。
+次は workflow-cli stamp <doc> --verdict pass --reviewers a+b。
 ${CLASSIFICATION_HELP}`;
 
-const STAMP_HELP = `usage: workflow-cli stamp <doc> --verdict <pass|needs-work|blocker> --reviewers a+b
+const STAMP_HELP = `usage: workflow-cli stamp <doc> --verdict pass --reviewers a+b
 round → reviewer → impl-notes → triage → stamp → ask-approval の順。
 先に workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I を実行する。
 今の round の triage marker が無ければ拒否する（旧形式・pending は数えない）。
-plan=0 の needs-work / blocker も拒否する。needs-work は --verdict pass で stamp する。
-blocker は triage の分類を見直す。pass は plan の件数を問わない。
-reviewer の起動証跡も必要。pass の後は workflow-cli ask-approval、non-pass の後は修正して workflow-cli round <doc>。
+計画で決める指摘を反映してから --verdict pass で stamp する。
+利用者の判断が必要な指摘は stamp の前に利用者に聞く。pass は plan の件数を問わない。
+reviewer の起動証跡も必要。stamp の後は workflow-cli ask-approval。
 ${CLASSIFICATION_HELP}`;
 
 /**
@@ -571,7 +571,7 @@ function workflowNextAction(
   if (plan === null)
     return `workflow-cli triage ${docName} --adopted N --excluded M --plan P --impl I`;
   if (!hasRoundStamp(content, round))
-    return `workflow-cli stamp ${docName} --verdict ${plan === 0 ? "pass" : "<pass|needs-work|blocker>"} --reviewers a+b`;
+    return `workflow-cli stamp ${docName} --verdict pass --reviewers a+b`;
   const marker = parseLatestAutoReviewMarker(content);
   const hash = computeDocumentHash(
     content,
@@ -1020,7 +1020,12 @@ function cmdStamp(
   const stampNameError = bareDocumentNameError(docName);
   if (stampNameError) return err(stampNameError);
   if (!verdict || !VALID_VERDICTS.has(verdict)) {
-    return err("stamp requires --verdict <pass|needs-work|blocker>");
+    return err("stamp requires --verdict pass");
+  }
+  if (verdict !== "pass") {
+    return err(
+      "計画で決める指摘を反映してから --verdict pass で stamp する。利用者の判断が必要なら stamp せずに利用者に聞く。",
+    );
   }
   if (!reviewersFlag) {
     return err("stamp requires --reviewers a+b+c");
@@ -1066,13 +1071,6 @@ function cmdStamp(
   if (triagePlan === null) {
     return err(
       `round ${currentRound} has no current triage marker; run workflow-cli triage ${docName} --adopted N --excluded M --plan P --impl I (old-format and pending markers do not count)`,
-    );
-  }
-  if (triagePlan === 0 && verdict !== "pass") {
-    return err(
-      verdict === "blocker"
-        ? "blocker の指摘は深刻度の条件にあたるので、triage の分類を見直す。計画で決める指摘が 0 件のまま blocker では stamp できない。"
-        : `計画で決める指摘が 0 件なので workflow-cli stamp ${docName} --verdict pass --reviewers ${reviewersFlag} で stamp し、実装で拾う指摘は impl-notes.md へ。`,
     );
   }
 
@@ -1656,7 +1654,7 @@ function cmdTriage(
 
   writeFileSync(docPath, newContent);
   return ok(
-    `appended intent-triage marker to ${docName}\nnext: workflow-cli stamp ${docName} --verdict ${Number(plan) === 0 ? "pass" : "<pass|needs-work|blocker> (判断に応じて選ぶ)"} --reviewers a+b\n${provenanceLines(wfDir, source, docPath)}`,
+    `appended intent-triage marker to ${docName}\nnext: workflow-cli stamp ${docName} --verdict pass --reviewers a+b\n${provenanceLines(wfDir, source, docPath)}`,
     warning,
   );
 }

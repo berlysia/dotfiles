@@ -227,6 +227,77 @@ describe("legacy compatibility", () => {
   });
 });
 
+describe("stamp requires triage", () => {
+  it("refuses stamp without triage, then accepts it after triage", () => {
+    const reviewers = ["logic-validator", "scope-justification-reviewer"];
+    const { wf, ledger } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 1,
+      ledgerSlugs: reviewers,
+    });
+    const docPath = join(wf, "plan-1.md");
+    writeFileSync(
+      docPath,
+      readFileSync(docPath, "utf8").replaceAll(
+        "- verdict: ",
+        "- verdict: pass",
+      ),
+    );
+    const deps = {
+      cwd: wf,
+      wfDir: wf,
+      sessionId: "test-ses",
+      wfDirSource: "derived" as const,
+      now,
+      ledgerPath: ledger,
+    };
+    const stamp = () =>
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          reviewers.join("+"),
+        ],
+        deps,
+      );
+    const before = readFileSync(join(wf, "plan-1.md"), "utf8");
+    const refused = stamp();
+    assert.equal(refused.exitCode, 1);
+    assert.match(refused.stderr, /triage/);
+    assert.equal(readFileSync(join(wf, "plan-1.md"), "utf8"), before);
+    const triage = runWorkflowCli(
+      [
+        "triage",
+        "plan-1.md",
+        "--adopted",
+        "1",
+        "--excluded",
+        "0",
+        "--plan",
+        "1",
+        "--impl",
+        "0",
+      ],
+      deps,
+    );
+    assert.equal(triage.exitCode, 0, triage.stderr);
+    assert.match(triage.stdout, /next:.*--verdict pass/);
+    assert.doesNotMatch(
+      triage.stdout.split("\n").find((line) => line.startsWith("next:")) ?? "",
+      /needs-work/,
+    );
+    const accepted = stamp();
+    assert.equal(accepted.exitCode, 0, accepted.stderr);
+    assert.match(
+      readFileSync(join(wf, "plan-1.md"), "utf8"),
+      /Review Status: pass/,
+    );
+  });
+});
+
 describe("re-stamping review sections", () => {
   function fixture(doc: "spec.md" | "plan-1.md" = "spec.md") {
     const reviewers =

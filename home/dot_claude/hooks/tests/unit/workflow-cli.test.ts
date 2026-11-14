@@ -1726,7 +1726,7 @@ describe("workflow-cli: output provenance (spec K5)", () => {
         "stamp",
         "plan-1.md",
         "--verdict",
-        "needs-work",
+        "pass",
         "--reviewers",
         "logic-validator+scope-justification-reviewer",
       ],
@@ -2878,7 +2878,7 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
     );
     assert.match(
       r.stdout,
-      /next: workflow-cli stamp plan-1\.md --verdict.*判断/,
+      /next: workflow-cli stamp plan-1\.md --verdict pass/,
     );
     assert.equal(
       computeWorkflowRepoPlanHash(before),
@@ -2944,8 +2944,8 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
     [0, "blocker", 1],
     [0, "pass", 0],
     [2, "pass", 0],
-    [1, "needs-work", 0],
-    [1, "blocker", 0],
+    [1, "needs-work", 1],
+    [1, "blocker", 1],
   ] as const) {
     it(`stamp plan=${plan}, verdict=${verdict} exits ${expected}`, () => {
       const f = fixture();
@@ -2956,10 +2956,8 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
       if (expected === 1) {
         assert.equal(f.read(), before);
         assert.match(r.stderr, /workflow-cli stamp --help/);
-        if (verdict === "blocker") {
-          assert.doesNotMatch(r.stderr, /--verdict pass/);
-          assert.match(r.stderr, /triage.*分類/);
-        } else assert.match(r.stderr, /--verdict pass/);
+        assert.match(r.stderr, /--verdict pass/);
+        assert.match(r.stderr, /利用者/);
       }
     });
   }
@@ -2972,7 +2970,7 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
     assert.equal(f.stamp("needs-work").exitCode, 1);
     assert.equal(f.read(), before);
     seedTriage(f.wf, DOC, 1);
-    assert.equal(f.stamp("needs-work").exitCode, 0);
+    assert.equal(f.stamp("pass").exitCode, 0);
   });
 
   it("rejects an unstamped round before extension flags and budget checks", () => {
@@ -3079,10 +3077,6 @@ describe("workflow-cli: next action and impl-notes (T1)", () => {
     assert.match(f.next(), /workflow-cli triage plan.md/);
     assert.equal(f.triage().exitCode, 0);
     assert.match(f.next(), /workflow-cli stamp plan.md/);
-    assert.equal(f.stamp("needs-work").exitCode, 0);
-    assert.match(f.next(), /fix.*workflow-cli round plan.md/);
-    assert.equal(f.stamp("blocker").exitCode, 0);
-    assert.match(f.next(), /workflow-cli round plan.md/);
     assert.equal(f.stamp("pass").exitCode, 0);
     assert.match(f.next(), /workflow-cli ask-approval/);
     const passed = readFileSync(f.path, "utf8");
@@ -3190,7 +3184,7 @@ describe("workflow-cli: help contract (T1)", () => {
       "目的そのものを果たさない",
       "負数",
       "承認前",
-      "plan=0 なら pass",
+      "反映してから pass",
       "workflow-cli stamp",
       "verdict: failed",
     ])
@@ -3204,9 +3198,9 @@ describe("workflow-cli: help contract (T1)", () => {
       "先に workflow-cli triage",
       "今の round",
       "triage marker",
-      "plan=0",
-      "needs-work / blocker",
-      "分類を見直す",
+      "件数を問わない",
+      "--verdict pass",
+      "利用者",
       "ask-approval",
     ])
       assert.ok(text.includes(term), term);
