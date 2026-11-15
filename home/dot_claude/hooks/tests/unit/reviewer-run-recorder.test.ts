@@ -65,7 +65,7 @@ describe("reviewer-run-recorder.ts", () => {
     "review-reframer",
     "some-plugin:review-reframer",
   ]) {
-    it(`records a ${subagentType} launch as one ledger line`, async () => {
+    it(`ignores a ${subagentType} launch`, async () => {
       envHelper.set("DOCUMENT_WORKFLOW_DIR", TEST_WORKFLOW_DIR);
       const repo = createWorkflowRepo(pendingWorkflowRepo());
       envHelper.set("CLAUDE_TEST_CWD", repo);
@@ -74,15 +74,10 @@ describe("reviewer-run-recorder.ts", () => {
       });
       await invokeRun(hook, ctx);
       ctx.assertSuccess({});
-      const lines = readFileSync(
-        join(repo, TEST_WORKFLOW_DIR, "reviewer-runs.log"),
-        "utf-8",
-      )
-        .split("\n")
-        .filter((l) => l.length > 0);
-      assert.equal(lines.length, 1);
-      // column 2 keeps the value as launched (normalized only at lookup time)
-      assert.equal(lines[0]?.split("\t")[1], subagentType);
+      assert.equal(
+        existsSync(join(repo, TEST_WORKFLOW_DIR, "reviewer-runs.log")),
+        false,
+      );
       envHelper.restore();
     });
   }

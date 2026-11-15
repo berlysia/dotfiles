@@ -17,13 +17,14 @@ CLI の三状態・hash・承認台帳は両 harness で使う。`Agent`、`AskU
 各成果物は 3 つの状態を満たすと実装可能になる:
 
 - **Plan Status**: `draft` → `complete`（モデルが書く）
-- **Review Status**: `pass` / `needs-work` / `blocker`（`workflow-cli stamp` が厳密形で書く。手で転記しない）
+- **Review Status**: `pass`（`workflow-cli stamp` が厳密形で書く。手で転記しない。stamp が受け付ける verdict は pass だけである）
 - **Approval Status**: `pending` → `approved`（**人間のみ**。Claude は質問または発話を hook が記録する。Codex は提示後の利用者の明示承認を `sync` が照合して記録する。下記「承認の記録」）
 
-hash は 3 種あり、いずれも `workflow-cli` が計算して marker に書く（モデルは転記しない）:
+hash は次のとおりで、いずれも `workflow-cli` が計算して marker に書く（モデルは転記しない）:
 
 - **auto-review hash**: 成果物全体の正規化 hash。marker の `hash=` と実ファイルの照合に使う。正規化は marker / intent-triage marker / Reviewer Outputs セクション / Approval Status 値 / チェックボックス状態を除外するので、これらの編集では hash は動かない。**Review Status の値は除外しない**ので needs-work → pass で hash が動く（stamp は Review Status を書いた後の内容で hash を計算するので整合する）。
-- **design-hash**: Key Decisions / Files / Scope / Tasks セクションだけの hash。prescribed-fix carry-forward 判定に使う。
+- **design-hash**: Key Decisions / Files / Scope / Tasks セクションだけの hash。marker に記録する。
+- **review-hash**: Key Decisions / Alternative Approaches / Files / Scope / Tasks の hash。同じ round の再 stamp を通すかの判定に使う（「レビューは 1 round」）。
 - **parent-spec-hash**: plan-N.md が指す spec.md の hash。K7 連鎖検証に使う。
 
 ## 承認の記録
@@ -114,15 +115,11 @@ guard の deny は診断を返す: どの条件（Plan/Review/Approval/marker ve
 
 同じセッションのまま承認を経ずに抜ける経路は、wfDir 直下の research.md と plan.md の**両方**を外すこと（一方が残ると armed のまま。Claude の `/clear` は会話文脈を失う代わりに新しい wfDir になる）。`workflow-cli reset` が直下を `archive/<日時>/` へ退避する。モデルは dry-run の出力（承認状態・対象・7 日の注記）を Claude Code では AskUserQuestion、Codex ではチャットで示し、利用者の承諾後に出力どおりの `workflow-cli reset --confirm <トークン>` を実行する。守りの主は退避による可逆性で、トークンは確認の質問と一覧を結びつけるだけであり、同意の証明ではない。`followups/` にファイルがあると拒否される。`DOCUMENT_WORKFLOW_WARN_ONLY=1` は脱出ではなく guard 全体の無効化なので使わない。手順と機構メモは [references/escape.md](references/escape.md)。
 
-## prescribed-fix carry-forward（再レビュー省略）
+## prescribed-fix carry-forward（案内の抑止）
 
-needs-work 指摘の反映後、次の 3 条件の AND 成立時のみ再レビューを省略して直前 verdict を carry-forward する:
+`plan-review-automation` は、次の 2 つがそろった編集では、レビューの案内を出さない（`canCarryForwardVerdict`）。最新の marker の verdict が pass である。design-hash が、直近の needs-work の marker の design-hash から変わっていない。どちらかが欠ければ案内を出す（no-skip）。
 
-- (a) 指摘が文言精度クラス（No Placeholders 禁則違反の修正等）
-- (b) reviewer が verbatim 置換を指定している
-- (c) `{Key Decisions, Files/Scope, Tasks}` の design-hash が直近 `verdict=needs-work` marker の design-hash から不変
-
-**責務分離**: (a)(b) は reviewer/人間が運用で成立させる条件で、hook は (c) だけを機械検証する（`canCarryForwardVerdict`）。1 条件でも欠ければ全再レビュー。design-hash の無い marker は (c) 不成立扱い。section-scoped design-hash 機構が未デプロイなら no-skip stance（再レビューは走らせるが省略はしない）に縮退する。「diff を目視」での (c) 判定は禁止。
+stamp が受け付ける verdict が pass だけになった後は、新しい needs-work の marker は書かれない。この判定が働くのは、その変更の前に needs-work で stamp された文書だけである。再 stamp を通すかどうかは、この判定ではなく review-hash で決まる（「レビューは 1 round」）。
 
 ## mechanical-lane（4 条件 AND）
 
@@ -171,37 +168,41 @@ hash 正規化を変えると承認済みの進行中成果物が deny される
 `workflow-cli` は marker / Review Status / Reviewer Outputs 骨格 / intent-triage marker を書く。
 
 - `workflow-cli status [<path>] [--wf-dir <dir>]`: 引数なしは主文書（plan.md / spec.md）の gate 診断と tripwire 状態。二層モードでは plan-N.md ごとに `plan: plan-N.md ✓`、委任で通っていれば `plan: plan-N.md ✓ (delegated)`、または最初に満たしていない条件を添えた `plan: plan-N.md ✗ <条件>` の行も出す（`parent-spec-hash` の不一致を含む）。委任の条件から外れた plan は `✗ Approval Status (delegation: <理由>)` になる。`delegation: active` / `delegation: none` の行で、委任が有効かどうかも出す。`<path>` を渡すと、そのファイルへの Write / Edit に guard が下す判定（近道で対象外、許可している文書名、off-plan、止まるなら診断）を表示する。`<path>` は CLI を実行した dir 基準。Bash のように対象が複数あるときの集合の扱いは表示しない。承認の記録がある文書ごとに `approval via: <doc> via=<utterance|ask|unknown>` の行も出す。
-- `workflow-cli round <doc> [--full] [--extend|--self-extend --cause <landing|kd-changed|blocker|not-narrowing>|--reframer-extend --reason "<text>"]`: `## Reviewer Outputs (Round N)` 骨格を marker 直前に挿入し、`.round-baseline` に round 番号と時刻を、設計の節（Key Decisions と Alternative Approaches）を持つ文書では `.design-baseline` にその節の hash を記録する。Round 2 以降は下記「差分再レビュー」の集合だけを空欄で並べ、carried reviewer は `- verdict: pass (carried from Round N-1)` で埋める。`--full` は必須 reviewer 全員の空欄骨格にする。`<doc>` は wfDir 直下のファイル名（パス区切りを含まない `.md`）に限る。下記「ラウンド予算」を超える round は拒否する。
-- `workflow-cli stamp <doc> --verdict <pass|needs-work|blocker> --reviewers a+b`: Round N セクションと reviewer 実行証跡（`reviewer-runs.log`）を確認し、揃っていれば厳密形の Review Status と marker を書く。marker には `round=N` を書く（marker は hash 計算前に除去されるので hash は動かない）。証跡が無ければ非 0。
-- `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I`: round 番号つきの intent-triage marker を書く。stamp の前に打ち、`stamp` は今の round の marker を要求して、「計画で決める」（P）が 0 件の needs-work を拒否する。`round` も、未 stamp のときと、pass の後に文書が変わっていないときは拒否する。引数・拒否の条件・順序は `workflow-cli triage --help`、`stamp --help`、引数なしの `--help` を正とし、ここには写さない。
+- `workflow-cli round <doc> [--extend --reason "<text>" [--full]]`: `## Reviewer Outputs (Round N)` 骨格を marker 直前に挿入し、`.round-baseline` に round 番号と時刻を記録する。文書に round が 1 つでもあれば、`--extend --reason` が要る（「レビューは 1 round」）。
+- `workflow-cli stamp <doc> --verdict pass --reviewers a+b`: 今の round の triage の記録、reviewer の実行証跡（`reviewer-runs.log`）、`review-hash`、実行層の文書ではテストの証跡を確かめ、揃っていれば厳密形の Review Status と marker を書く。marker には `hash`、`design-hash`、`review-hash`、`round=N`、plan-N.md では `parent-spec-hash` が入る。
+- `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I`: round 番号つきの intent-triage marker を書く。stamp の前に打つ。`--plan` には計画で決める指摘と、実行層のテストケースに足した指摘を、`--impl` には `impl-notes.md` に書いた指摘を数える。
 - `workflow-cli review-request <doc> --reviewer <slug> [--target <既存 agent>] [--wf-dir <dir>]`: Codex の起動前登録。文書・round・session・baseline・nonce を記録し、新規起動用の `task_name` または再レビュー用の `target` と `message_prefix` を返す。登録は実行済みの記録ではなく、後の sync が実際の起動と完了を照合するためのもの。各登録は順次行う。
 - `workflow-cli sync <doc> [--wf-dir <dir>]`: Codex の実 session の rollout を照合し、現文書・現 round の完了レビュー証跡と、提示後の利用者の明示承認を取り込む。既存証跡の再取り込みは重複記録を増やさない。任意の transcript を指定したり、reviewer 名だけを自己申告して通したりはできない。証跡不足や未知の形式ではその条件を通さず、診断する。
+- `workflow-test-evidence <doc> [--wf-dir <dir>] (-- <command> | --none --reason "<text>")`: `workflow-cli` とは別の実行ファイル。テストの実行、またはテスト無しの理由を `test-evidence.log` に記録する（「テストの証跡」）。
 - `workflow-cli ask-approval [--wf-dir <dir>]`: 承認待ち（Plan complete・Review pass・hash 一致・未承認）の文書を先頭 3 件まで選ぶ。Claude は `{"questions":[...]}` を標準出力に出すので、そのまま AskUserQuestion に渡す。Codex は文書名・hash と明示承認の説明を出し、提示する版を記録する。利用者の返答後に `sync <doc>` で取り込む。承認待ちが 0 件なら非 0。Claude の候補に spec.md があり、委任できる Scope の行があるときは質問が 2 つになる（上記「委任」）。委任で通っている plan-N.md は候補に出ない。
 
 Approval 行をモデルが直接変える操作は拒否し、`sync` の照合済み承認だけが記録処理を通じて更新する。wfDir は `--wf-dir`（`isStrictlyUnderProjectSubdir` で検証し、`.tmp/sessions` の外なら既定 dir に切り替えず非 0）か、harness ごとの開始 root と実 session から導出する（起動時 pin があればそれ）。`--wf-dir` が session の dir と違えば警告する。`workflow-cli dir` は wfDir と決定元を出す。Codex の識別に失敗したときに Claude の環境変数を代入して代用しない。
 
-## 差分再レビュー（Round 2 以降）
+## レビューは 1 round
+
+1 つの文書のレビューは 1 round で終える。round を重ねると、前の round の修正で足した文が次の round の指摘の対象になり、指摘が減らなかったからである。
 
 - レビュー依頼には、利用者が決めた採否と反映先を黙って変更していないかの確認を含める。
-- 指摘には重要度を付け、複数のレビュアーが挙げた同じ問題をまとめてから、修正の順序を決める。
+- 指摘の採否は元の依頼と決定範囲で判断し、依頼を縮める提案も範囲外へ広げる提案もそのまま採らない。plan のレビューは spec の決定を前提に実物との整合を確かめる。
+- reviewer が報告する指摘は 3 種類である。後で痛みが大きいもの（戻せない決定、セキュリティの問題）、実装へ進むのに足りないもの、通常の使い方で起きる欠陥（入力と期待結果を添えたテストとして受ける）。
 
-指摘の採否は元の依頼と決定範囲で判断し、依頼を縮める提案も範囲外へ広げる提案もそのまま採らない。plan のレビューは spec の決定を前提に実物との整合を確かめる。設計を変えた場合は `round --full` で全員に戻し、差分の周では修正の確認と回帰に範囲を絞る。
+**round の数え方**: 文書にある `## Reviewer Outputs (Round N)` の見出しの総数で数える。見出しが無ければ素の `round` が Round 1 を挿す。1 つでもあれば、素の `round` は拒否される。
 
-`planRoundReviewers`（`~/.claude/hooks/lib/workflow-review-core.ts`）が前 round セクションの `### <slug>` / `- verdict:` を読み、次 round の reviewer を決める。推奨テキスト・`round` の骨格・`stamp` の要求集合はすべてこの結果を使うので食い違わない。
+**もう一度レビューが要るとき**: 利用者に理由を添えて頼む。利用者が認めたら `workflow-cli round <doc> --extend --reason "<理由>"` を使う。このときの reviewer は、前の round の verdict から決まる。`logic-validator`、verdict が `pass` で始まらない reviewer、前の round に現れない必須の reviewer を再実行し、残りは引き継ぐ。`--full` を付けると全員を再実行する。延長は `round-extensions.log` に記録され、`status` と `ask-approval` が回数を出す。
 
-- **再実行（rerun）**: `logic-validator`（回帰の見張り、常に）+ verdict が `pass` で始まらない reviewer + 前 round に現れない必須 reviewer。前 round で needs-work だった内容選定 reviewer も推奨と骨格には入るが、stamp が起動証跡を要求するのは必須 reviewer の分だけ（差分 round が full round より厳しくならないようにするため）。
-- **引き継ぎ（carried）**: verdict が `pass` で始まる残りの reviewer。骨格に carried 行として書かれ、次の round でも pass として連鎖する。
-- **全員に戻る（full）条件**: 前 round セクションが無い / 空欄の verdict がある / `blocker` がある / `round --full`。曖昧なときは集合を小さくしない側に倒す。
+**stamp は反映の後に 1 回**: 計画で決める指摘を文書に反映してから、`stamp --verdict pass` を打つ。stamp は、設計を書く節（Key Decisions、Alternative Approaches、Files、Scope、Tasks）の hash を marker の `review-hash` に書く。同じ round の 2 回目以降の stamp は、今の文書から計算した値が `review-hash` と同じときだけ通る。設計の節を直した後の再 stamp と、`review-hash` の無い古い marker の後の再 stamp は拒否され、`--extend` の round が要る。設計の節のほか（Risks、テストケースの追記など）を直しただけなら、再 stamp できる。
 
-stamp は Round N の要求集合を Round N-1 の verdict から再計算する。`--full` で全員を回した場合は上位集合になるので、そのまま通る。全員 pass 後に軽微指摘を反映して stamp しても、stamp は反映後の内容で hash を計算するので guard の hash 一致は成立する。
+## テストの証跡
 
-## ラウンド予算
+実行層の文書（plan-N.md、単層の plan.md）の stamp は、テストを実際に流した記録を求める。設計層の spec.md には求めない。
 
-収束は非 pass の人数だけで判断しない。差分の周では人数が減りやすいため、残る指摘が設計の問題から局所的な修正へ狭まったか、同じ種類の欠陥が続いていないかを延長理由に書く。自己延長の条件を満たさない設計変更、依頼の範囲やゴールの変更、現状での承認、取り下げは利用者の判断へ戻す。利用者が指定した停止条件を「あと少し」で延ばさない。
-
-周のラウンド数 = 現在の `## Reviewer Outputs (Round N)` 数 − 最後の `verdict=pass` marker の `round=` 値（pass marker が無い、または `round=` の無い旧 marker しか無ければ 0。差が負なら 0）。承認後の再レビュー（parent-spec-hash のずれによる plan-N.md の再承認など）は新しい周として予算を持つ。stamp を挟まない `round` の連打は周のラウンド数を増やすだけ。
-
-周のラウンド数が 3 以上で素の `round` は拒否される。3〜5 は人間に聞かず `--self-extend --cause <値>` で延長でき（cause のうち `blocker` と `kd-changed` は CLI が確かめる）、6 以上は `review-reframer` の判断、9 以上は人間の指示でだけ延長できる。承認の質問を出すときと `status` で、今の周の延長の回数が承認者別・cause 別に出る。拒否時の案内が次の手を示す。延長の条件、reframer の起動と記録、裏付け検査、log 形式、受容した限界、再評価トリガーは [references/round-budget.md](references/round-budget.md) にある。Round 3 を超えて延長するとき、reframer を呼ぶときに読む。
+- **記録する**: `workflow-test-evidence <doc> -- <command>`。渡したコマンドを shell を介さずに実行し、終了コードと出力の末尾を `<wfDir>/test-evidence.log` に書く。記録を書いたら、コマンドが落ちていても、この実行ファイルの終了コードは 0 である。
+- **テストの置き場**: 承認前のテストは scratchpad に書く。承認前にリポジトリへ書くことは guard が拒否する。
+- **証跡として認められる記録**: git の管理下に無い、テストらしい名前のファイル（`*.test.*`、`*.spec.*`、`test_*`、`*_test.*`、または `test`・`tests`・`__tests__`・`spec` のディレクトリの下）を引数に持つ実行が、0 でない終了コードで終わった記録。追跡されているテストファイルや、作業ツリーの中のディレクトリが引数に含まれる実行は認められない。元から落ちているテストや不安定なテストは証跡にならない。
+- **テストを書けない計画**: 文書だけを直す計画などは、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。
+- **本文を直したら流し直す**: 記録は本文の hash に結び付く。指摘を反映し終えてから記録する。
+- **承認の質問に出る**: `ask-approval` は、選択肢の説明文に記録の要約（`test: exit=<n> <コマンド>` か `NO TEST: <理由>`）を入れる。コマンド、終了コード、出力の末尾の全体は標準エラーに出るので、Executive Summary に写す。
+- **保護**: `test-evidence.log` への Write、Edit、MultiEdit は guard が拒否する。このログを書くのは `workflow-test-evidence` だけである。
 
 ## 記録の移し方
 

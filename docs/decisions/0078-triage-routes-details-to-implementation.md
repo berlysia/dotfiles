@@ -6,6 +6,8 @@
 
 accepted (2026-11-09)
 
+K1 と K2 の一部は、ADR-0090 が改めた（2026-11-15）。K1 の「通常の使い方で頻繁に起きる」は、計画で決める条件から外れ、テストケースとして受ける。K2 の needs-work と blocker の stamp は無くなり、stamp が受け付ける verdict は pass だけである。K3（`impl-notes.md`）と triage の件数の記録は、この ADR のままである。「再評価の条件」は、ADR-0090 が引き継いだ。
+
 ## Context
 
 新規にした理由: ADR-0015（帳簿を CLI に書かせる）は、`workflow-cli triage` が triage の記録を書くことまでを決めた。指摘をどう分けるかと、その記録で stamp を止めるかは扱っていない。ADR-0043（round 予算の自己延長）は、予算を超えた round の延長の仕方を決め、round が増える原因の指摘の扱いは扱っていない。

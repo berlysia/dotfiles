@@ -41,7 +41,7 @@ Before executing `ExitPlanMode`:
 
 ### 1. Auto-Review via plan-review-automation (Required)
 
-手順は `~/.claude/rules/workflow.md` の共通フロー 5 に従う。層ごとの常駐レビュアーと守備範囲:
+手順は `~/.claude/rules/workflow.md` の共通フロー 5 に従う。レビューは 1 文書 1 round で、reviewer が報告する指摘は 3 種類である。後で痛みが大きいもの（戻せない決定、セキュリティの問題）、実装へ進むのに足りないもの、通常の使い方で起きる欠陥（入力と期待結果を添えたテストとして受ける）。層ごとの常駐レビュアーと守備範囲:
 
 #### spec 層（spec.md、単層の plan.md）
 
@@ -63,7 +63,7 @@ Before executing `ExitPlanMode`:
 
 <!-- ssot:plan-reviewers:end -->
 
-plan 層では設計判断が spec 層で決着している前提なので、`decision-quality-reviewer` / `greenfield-perspective-reviewer` は常駐させず、内容に応じて再選定する。追加レビュアー（最大 3 名）は hook が本文のキーワードから選んで推奨する。再レビューを省略できる条件は `/document-workflow-reference`「prescribed-fix carry-forward」にある。
+plan 層では設計判断が spec 層で決着している前提なので、`decision-quality-reviewer` / `greenfield-perspective-reviewer` は常駐させず、内容に応じて再選定する。追加レビュアー（最大 3 名）は hook が本文のキーワードから選んで推奨する。もう一度レビューが要るときの手順は `/document-workflow-reference`「レビューは 1 round」にある。
 
 ### 2. External Perspective Review (Optional)
 

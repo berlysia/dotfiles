@@ -58,4 +58,4 @@ Document Workflow の文書を減らす作業の中で、この食い違いが�
 ## References
 
 - 経緯: `docs/decisions/0015-document-workflow-operator-ergonomics.md`（ラウンド予算）
-- 現行の基準: `.skills/document-workflow-reference/references/round-budget.md`
+- 現行の基準: `.skills/document-workflow-reference/SKILL.md` の「レビューは 1 round」の節。以前に挙げていた `references/round-budget.md` は、ADR-0090 がラウンド予算の段をなくしたときに消した（2026-11-15）

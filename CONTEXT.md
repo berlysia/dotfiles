@@ -36,11 +36,14 @@ ADR: `docs/decisions/0010-context-md-mechanism.md`
 - **三状態承認**: 各成果物は `Plan Status` (draft/complete) + `Review Status` (pending/pass/needs-work/blocker) + `Approval Status` (pending/approved、人間のみ) の三状態を満たすと実装可能
 - **hash 機構**:
   - `auto-review hash`: 成果物全体のハッシュ (marker と実ファイルの照合)
-  - `design-hash`: Key Decisions / Files / Scope / Tasks セクションのみのハッシュ (carry-forward 判定)
+  - `design-hash`: Key Decisions / Files / Scope / Tasks セクションのみのハッシュ
+  - `review-hash`: Key Decisions / Alternative Approaches / Files / Scope / Tasks のハッシュ。同じ round の再 stamp を通すかの判定に使う (ADR-0090)
   - `parent-spec-hash`: plan-N.md が指す spec.md のハッシュ (K7 連鎖検証)
 - **K7 連鎖検証**: `document-workflow-guard` hook が実装系書き込み時に (a) spec.md 三状態 + hash 一致、(b) 対象ファイルが属する plan-N.md 三状態 + hash 一致、(c) plan-N.md の parent-spec-hash と現 spec.md hash 一致、を検証。いずれか欠けると conservative deny
 - **off-plan-writes 緩和**: 実装フェーズで Files セクション外への書き込みが、spec + plan の三状態 + hash 一致を満たしていれば deny ではなく warn + `<wfDir>/off-plan-writes.log` に降格
-- **carry-forward (prescribed-fix)**: (a) 文言精度クラスの修正 + (b) reviewer verbatim 指定 + (c) section-scoped design-hash 不変、の 3 条件 AND 成立時のみ再レビュー省略
+- **レビューは 1 round (ADR-0090)**: 1 文書のレビューは 1 round。次の round を起こせるのは、人が認めた `round --extend --reason` だけ。stamp は指摘を反映した後に pass で 1 回打つ
+- **3 つの行き先**: 採用した指摘を「計画で決める」（戻せない決定、セキュリティの問題、目的を果たさないもの）、「テストを書く」（通常の使い方で頻繁に起きる欠陥）、「実装で拾う」（それ以外。`impl-notes.md`）に分ける
+- **テストの証跡**: 実行層の文書の stamp の前提。`workflow-test-evidence` が、新しく書いたテストが落ちた記録か、理由つきのテスト無しの記録を `test-evidence.log` に書く
 - **Reviewer Outputs (Round N)**: workflow.md 5.1 で MANDATORY、各 reviewer の verdict + 主指摘 1-2 文を auto-review marker 直前に追記
 - **intent triage**: workflow.md step 6 で MANDATORY、divergent (本義を歪める指摘) を除外。「未実装機能のリスク対策」「dominant axis を勝手に変える」「先回り対応」が divergent の典型パターン
 - **常時必須レビュアー (層別)**:

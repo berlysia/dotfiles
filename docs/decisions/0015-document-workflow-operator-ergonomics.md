@@ -8,6 +8,8 @@ accepted (2026-09-10)
 
 Decision 9 の自己延長段（周の round 数 3〜5）で着地の見込みが無いときに人間に聞く経路は、ADR-0043 が改めた（人間に聞かず、理由の種類を記録して延長する）。
 
+Decision 9 の全体（ラウンド予算の段、自己延長、reframer による延長）は、ADR-0090 が置き換えた（2026-11-15）。レビューは 1 文書 1 round で、次の round を起こせるのは人が認めた `--extend` だけである。
+
 ## Context
 
 Opus 5 を Document Workflow の下で動かすと、計画フェーズが総ターンの 70〜98% を占め、レビューが収束せず、必須 step が抜け、ゲートが閉じたまま固着するか逆に素通りする、という報告が続いた。2026-09-10 に `~/.claude/projects/**/*.jsonl` 1,075 セッションを横断計測し、Opus 5 main loop でワークフローが実働した 26 セッションを Fable 5 の 2 セッションと比較した。観測された失敗は 8 パターンに分かれる（`git show 52dc6fd447:docs/plans/document-workflow-overhaul/research.md` §2）。

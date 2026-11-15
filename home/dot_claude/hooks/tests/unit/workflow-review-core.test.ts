@@ -1,13 +1,7 @@
 #!/usr/bin/env node --test
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-  realpathSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -28,7 +22,6 @@ import {
   PLAN_REVIEWERS,
   planRoundReviewers,
   readDocCache,
-  REFRAMER_AGENT,
   REVIEWER_CATALOG,
   type RoundBudgetPhase,
   sanitizeExtensionReason,
@@ -582,13 +575,14 @@ describe("workflow-review-core: bareSlug / isRecordedAgentSlug", () => {
     strictEqual(bareSlug("a:b:review-reframer"), "review-reframer");
     strictEqual(bareSlug("logic-validator"), "logic-validator");
   });
-  it("records reviewers and the reframer, with or without a namespace", () => {
+  it("records reviewers, with or without a namespace", () => {
     ok(isRecordedAgentSlug("logic-validator"));
-    ok(isRecordedAgentSlug("review-reframer"));
-    ok(isRecordedAgentSlug("x:review-reframer"));
+    ok(isRecordedAgentSlug("x:logic-validator"));
   });
   it("does not record other agents", () => {
     ok(!isRecordedAgentSlug("general-purpose"));
+    ok(!isRecordedAgentSlug("review-reframer"));
+    ok(!isRecordedAgentSlug("x:review-reframer"));
     ok(!isRecordedAgentSlug("review-reframer-x"));
     ok(!isRecordedAgentSlug(""));
   });
@@ -646,26 +640,6 @@ describe("workflow-review-core: extension log helpers", () => {
         `${at.toISOString()}\tplan.md\t4\t${approver}\tr\t-`,
       );
     }
-  });
-});
-
-describe("workflow-review-core: reframer agent definition", () => {
-  const agentFile = join(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../../agents/review-reframer.md",
-  );
-  it("frontmatter name matches REFRAMER_AGENT", () => {
-    const frontmatter = readFileSync(agentFile, "utf-8").split("---")[1] ?? "";
-    const name = /^name:\s*(\S+)\s*$/m.exec(frontmatter)?.[1];
-    strictEqual(name, REFRAMER_AGENT);
-  });
-  it("is not part of any reviewer roster", () => {
-    const rosterSlugs = [
-      ...SPEC_REVIEWERS.map((r) => r.slug as string),
-      ...PLAN_REVIEWERS.map((r) => r.slug as string),
-      ...REVIEWER_CATALOG.map((r) => r.subagentType),
-    ];
-    ok(!rosterSlugs.includes(REFRAMER_AGENT));
   });
 });
 

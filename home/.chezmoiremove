@@ -9,6 +9,7 @@
 .claude/lib/claude-companion-detector.ts
 .claude/hooks/implementations/validate-plan-guard.ts
 .claude/agents/change-conservatism-reviewer.md
+.claude/agents/review-reframer.md
 .claude/RTK.md
 .codex/RTK.md
 .claude/hooks/rtk-rewrite.sh

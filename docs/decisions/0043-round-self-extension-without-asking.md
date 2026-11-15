@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted (2026-10-23)
+superseded by ADR-0090 (2026-11-15)
+
+accepted (2026-10-23)。ADR-0090 が、レビューを 1 文書 1 round にし、自己延長の段をなくした。
 
 ## Context
 
