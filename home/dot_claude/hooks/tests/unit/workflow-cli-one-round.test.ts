@@ -8,9 +8,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { runWorkflowCli } from "../../cli/workflow.ts";
+import { runWorkflowCli as runWorkflowCliOriginal } from "../../cli/workflow.ts";
+import { existsSync } from "node:fs";
+import { appendEvidence } from "../../lib/test-evidence.ts";
 import { getRoundBudgetPhase } from "../../lib/workflow-review-core.ts";
-import { computeDocumentHash } from "../../lib/document-hash.ts";
+import {
+  computeDocumentHash,
+  computeStampHash,
+} from "../../lib/document-hash.ts";
 import { evaluateTarget } from "../../lib/workflow-gate.ts";
 import { mkdirSync } from "node:fs";
 import {
@@ -23,6 +28,29 @@ import {
 } from "../support/test-helpers.ts";
 
 const now = new Date("2026-11-14T15:00:00.000Z");
+function runWorkflowCli(
+  ...args: Parameters<typeof runWorkflowCliOriginal>
+): ReturnType<typeof runWorkflowCliOriginal> {
+  const [argv, deps] = args;
+  const doc = argv[1];
+  if (
+    argv[0] === "stamp" &&
+    doc &&
+    /^plan(?:-\d+)?\.md$/.test(doc) &&
+    existsSync(join(deps.wfDir, doc))
+  ) {
+    const verdict = argv[argv.indexOf("--verdict") + 1] ?? "pass";
+    const hash = computeStampHash(
+      readFileSync(join(deps.wfDir, doc), "utf8"),
+      verdict,
+    );
+    if (hash)
+      appendEvidence(deps.wfDir, doc, hash, "none", null, {
+        reason: "existing test fixture",
+      });
+  }
+  return runWorkflowCliOriginal(...args);
+}
 const stamped = [
   "## Reviewer Outputs (Round 1)",
   "",

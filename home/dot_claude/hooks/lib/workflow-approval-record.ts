@@ -27,6 +27,7 @@ import {
   MAX_DOCS_PER_QUESTION,
   appendApproval,
   buildApprovalQuestions,
+  withEvidence,
   deepEqualIgnoringKeyOrder,
   describeAnswerShape,
   describeApprovalWorkflow,
@@ -271,11 +272,14 @@ export function verifyAndRecordApprovalAnswer(
   let rebuilt: ApprovalQuestion[];
   try {
     rebuilt = buildApprovalQuestions(
-      docNames.map((name) => ({
-        name,
-        hash: hashes.get(name) ?? "",
-        title: readiness.get(name)?.title ?? null,
-      })),
+      withEvidence(
+        wfDir,
+        docNames.map((name) => ({
+          name,
+          hash: hashes.get(name) ?? "",
+          title: readiness.get(name)?.title ?? null,
+        })),
+      ),
       describeApprovalWorkflow(wfDir),
       offer ?? undefined,
     );

@@ -1608,7 +1608,7 @@ describe("document-workflow-guard.ts approval writes (spec K9)", () => {
   }
 
   async function run(
-    tool: "Write" | "Edit" | "MultiEdit",
+    tool: "Write" | "Edit" | "MultiEdit" | "Bash",
     input: Record<string, unknown>,
   ) {
     const ctx = createPreToolUseContextFor(hook, tool, input);
@@ -1683,6 +1683,42 @@ describe("document-workflow-guard.ts approval writes (spec K9)", () => {
     ]) {
       (await run("Write", { file_path: path, content: "{}\n" })).assertDeny();
     }
+  });
+
+  it("denies tool writes to test-evidence.log in any session and letter case", async () => {
+    const { repo, wf } = repoWith(approvedWorkflowRepo());
+    for (const path of [
+      join(wf, "test-evidence.log"),
+      join(wf, "TEST-EVIDENCE.LOG"),
+      join(repo, ".tmp", "sessions", "otherses", "test-evidence.log"),
+      join(repo, ".tmp", "sessions", "a", "b", "test-evidence.log"),
+      join(repo, ".TMP", "SESSIONS", "otherses", "test-evidence.log"),
+    ]) {
+      for (const tool of ["Write", "Edit", "MultiEdit"] as const) {
+        const context = await run(tool, {
+          file_path: path,
+          content: "{}\n",
+          old_string: "x",
+          new_string: "y",
+          edits: [],
+        });
+        context.assertDeny();
+        const reason =
+          context.jsonCalls[0].hookSpecificOutput.permissionDecisionReason;
+        ok(reason.includes("test-evidence.log"));
+        ok(reason.includes("workflow-test-evidence"));
+      }
+    }
+  });
+
+  it("allows the workflow-test-evidence command", async () => {
+    repoWith(approvedWorkflowRepo());
+    (
+      await run("Bash", {
+        command:
+          "workflow-test-evidence plan-1.md -- node --test /tmp/x.test.ts",
+      })
+    ).assertSuccess({});
   });
 
   it("judges a document path written with different letter case the same way", async () => {

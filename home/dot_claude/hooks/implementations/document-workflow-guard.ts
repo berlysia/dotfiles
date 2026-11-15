@@ -1273,6 +1273,12 @@ function judgeApprovalWrite(
     return `${APPROVALS_LOG} is written only by approval-recorder (the user says 承認 / approve in the conversation) and approval-answer-recorder (the user answers the AskUserQuestion that \`workflow-cli ask-approval\` generates); tool writes to any session's ledger are refused.`;
   }
   if (
+    basename(realTarget).toLowerCase() === "test-evidence.log" &&
+    isUnder(realTarget, realSessions)
+  ) {
+    return "test-evidence.log is written only by the workflow-test-evidence executable; tool writes to any session's ledger are refused.";
+  }
+  if (
     basename(realTarget).toLowerCase() === DELEGATION_USES_LOG &&
     isUnder(realTarget, realSessions)
   ) {

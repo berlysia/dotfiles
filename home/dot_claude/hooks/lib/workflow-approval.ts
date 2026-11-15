@@ -24,6 +24,71 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { sanitizeForDisplay } from "./sanitize-display.ts";
+import { readEvidence, type EvidenceRecord } from "./test-evidence.ts";
+
+export function evidenceBasis(
+  wfDir: string,
+  doc: string,
+  hash: string,
+): EvidenceRecord | undefined {
+  const records = readEvidence(wfDir).filter(
+    (r) => r.doc === doc && r.hash === hash,
+  );
+  return (
+    records.findLast(
+      (r) =>
+        r.kind === "run" &&
+        r.exit !== 0 &&
+        r.data.fresh.length > 0 &&
+        r.data.trackedTests.length === 0,
+    ) ?? records.findLast((r) => r.kind === "none")
+  );
+}
+
+export function evidenceSummary(record: EvidenceRecord): string {
+  const value =
+    record.kind === "run" ? record.data.argv.join(" ") : record.data.reason;
+  const safe = sanitizeEvidenceText(value)
+    .replace(/[「」]/g, '"')
+    .replace(/hash=/g, "hash:");
+  const summary =
+    record.kind === "run"
+      ? `test: exit=${record.exit} ${safe}`
+      : `NO TEST: ${safe}`;
+  const chars = Array.from(summary);
+  return chars.length > 80 ? `${chars.slice(0, 80).join("")}…` : summary;
+}
+
+export function sanitizeEvidenceText(value: string): string {
+  // Keep the display sanitizer's per-call limit from truncating evidence early.
+  const chars = Array.from(value);
+  const parts: string[] = [];
+  for (let i = 0; i < chars.length; i += 100)
+    parts.push(sanitizeForDisplay(chars.slice(i, i + 100).join("")));
+  return parts.join("");
+}
+
+export function withEvidence<T extends ApprovalDoc>(
+  wfDir: string,
+  docs: readonly T[],
+): (T & { evidence?: string })[] {
+  return docs.map((doc) => {
+    const basis = evidenceBasis(wfDir, doc.name, doc.hash);
+    // A sequence number distinguishes repeated or identically truncated records.
+    const records = basis ? readEvidence(wfDir) : [];
+    const index = basis
+      ? records.findLastIndex(
+          (r) => JSON.stringify(r) === JSON.stringify(basis),
+        )
+      : -1;
+    return basis
+      ? {
+          ...doc,
+          evidence: `[evidence ${index + 1}] ${evidenceSummary(basis)}`,
+        }
+      : doc;
+  });
+}
 
 export const APPROVALS_LOG = "approvals.log";
 
@@ -203,6 +268,7 @@ export interface ApprovalDoc {
   hash: string;
   /** The document's H1 (see extractDocumentTitle), or null when it has none. */
   title: string | null;
+  evidence?: string;
 }
 
 /**
@@ -367,11 +433,11 @@ export function buildApprovalQuestions(
     header: APPROVAL_HEADER,
     multiSelect: true,
     options: [
-      ...docs.map(({ name, hash, title }) => ({
+      ...docs.map(({ name, hash, title, evidence }) => ({
         label: name,
         description: `${HASH_PREFIX}${hash.slice(0, HASH_PREFIX_LENGTH)}${
           title === null ? "" : ` 「${title}」`
-        }`,
+        }${evidence === undefined ? "" : ` ${evidence}`}`,
       })),
       { label: DECLINE_LABEL, description: DECLINE_DESCRIPTION },
     ],

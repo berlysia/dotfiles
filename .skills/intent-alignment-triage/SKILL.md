@@ -131,7 +131,10 @@ reviewer の結果を Reviewer Outputs に書いた後、次の順で進める�
 3. `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I` で記録する
    - `--plan` には、計画で決める指摘と、実行層のテストケースに足した指摘を数える
    - `--impl` には、impl-notes.md に書いた指摘を数える
-4. `workflow-cli stamp <doc> --verdict pass --reviewers a+b` で stamp する
+4. 実行層の文書（plan-N.md、単層の plan.md）では、テストの証跡を残す。指摘を反映し終えた本文に対して行う。記録は本文の hash に結び付くので、記録の後に本文を直したら流し直す
+   - テスト計画を scratchpad に実際のテストとして書き、`workflow-test-evidence <doc> -- <command>` で落ちることを記録する。証跡に数えられるのは、git の管理下に無い、新しく書いたテストファイルが落ちた記録だけである
+   - テストを書けない計画（文書だけを直す計画など）は、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。理由は承認の質問に出る
+5. `workflow-cli stamp <doc> --verdict pass --reviewers a+b` で stamp する
 
 stamp の後に設計の節（Key Decisions、Alternative Approaches、Files、Scope、Tasks）を直すと、再 stamp は拒否される。直すことは stamp の前に済ませる。
 

@@ -19,7 +19,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   resolveCliDeps,
-  runWorkflowCli,
+  runWorkflowCli as runWorkflowCliOriginal,
   workflowHelpText,
   wouldTouchApprovalStatus,
 } from "../../cli/workflow.ts";
@@ -35,7 +35,11 @@ import {
   listApprovalCandidates,
   readWorkflowState,
 } from "../../lib/workflow-gate.ts";
-import { computeReviewHash } from "../../lib/document-hash.ts";
+import {
+  computeReviewHash,
+  computeStampHash,
+} from "../../lib/document-hash.ts";
+import { appendEvidence } from "../../lib/test-evidence.ts";
 import { resolveWorkflowPaths } from "../../lib/workflow-paths.ts";
 import {
   APPROVAL_SUMMARY_RULE_LINES,
@@ -54,6 +58,30 @@ import {
 } from "../support/test-helpers.ts";
 
 const NOW = new Date("2026-09-10T05:00:00.000Z");
+
+function runWorkflowCli(
+  ...args: Parameters<typeof runWorkflowCliOriginal>
+): ReturnType<typeof runWorkflowCliOriginal> {
+  const [argv, deps] = args;
+  const doc = argv[1];
+  if (
+    argv[0] === "stamp" &&
+    doc &&
+    /^plan(?:-\d+)?\.md$/.test(doc) &&
+    existsSync(join(deps.wfDir, doc))
+  ) {
+    const verdict = argv[argv.indexOf("--verdict") + 1] ?? "pass";
+    const hash = computeStampHash(
+      readFileSync(join(deps.wfDir, doc), "utf8"),
+      verdict,
+    );
+    if (hash)
+      appendEvidence(deps.wfDir, doc, hash, "none", null, {
+        reason: "existing test fixture",
+      });
+  }
+  return runWorkflowCliOriginal(...args);
+}
 
 function seedTriage(wf: string, doc: string, plan = 1): void {
   const path = join(wf, doc);

@@ -1,7 +1,13 @@
 #!/usr/bin/env node --test
 
-import { deepStrictEqual, strictEqual } from "node:assert";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert";
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
   decideStatic,
@@ -12,6 +18,39 @@ import {
 } from "../../implementations/permission-auto-approve.ts";
 import type { PermissionRequestInput } from "../../lib/structured-llm-evaluator.ts";
 import { ConsoleCapture, EnvironmentHelper } from "../support/test-helpers.ts";
+
+describe("workflow-test-evidence permission boundary", () => {
+  const commands = [
+    "workflow-test-evidence plan-1.md -- node --test /tmp/x.test.ts",
+    "workflow-test-evidence plan-1.md -- rm -rf /tmp/x",
+    "workflow-test-evidence plan-1.md --none --reason x",
+  ];
+
+  for (const command of commands) {
+    it(`does not statically allow: ${command}`, async () => {
+      const result = await decideStatic({
+        session_id: "test-session",
+        tool_name: "Bash",
+        tool_input: { command },
+      });
+      notStrictEqual(result.behavior, "allow");
+      if (command === commands[0]) strictEqual(result.behavior, "uncertain");
+    });
+  }
+
+  it("has no workflow-test-evidence allow rule", () => {
+    const settings = JSON.parse(
+      readFileSync(
+        new URL("../../../.settings.permissions.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { allow: string[] };
+    strictEqual(
+      settings.allow.some((rule) => rule.includes("workflow-test-evidence")),
+      false,
+    );
+  });
+});
 
 describe("permission-auto-approve.ts hook behavior", () => {
   let consoleCapture: ConsoleCapture;
