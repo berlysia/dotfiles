@@ -34,6 +34,7 @@ Commands on PATH after deployment
   AI usage       ai-usage, claude-usage, codex-usage, cursor-usage
                  Provider credentials are needed for live account queries.
   Workflow       workflow-cli, workflow-band-preview, delivery-policy,
+                 workflow-test-evidence,
                  delegation, due-notice, hook-timing, agent-learnings
   Sessions       claude-sessions, claude-task-list-id
   Remote         rc-sync, claude-rc-launch (configured remote-control services;

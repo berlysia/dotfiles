@@ -36,7 +36,7 @@ import {
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
-import { computeReviewHash } from "../lib/document-hash.ts";
+import { computeReviewHash, computeStampHash } from "../lib/document-hash.ts";
 import { expandTilde } from "../lib/path-utils.ts";
 import {
   formatExtensionTally,
@@ -45,11 +45,15 @@ import {
 } from "../lib/round-extension-log.ts";
 import { getProjectRoot } from "../lib/project-root.ts";
 import { sanitizeForDisplay } from "../lib/sanitize-display.ts";
+import { readEvidence } from "../lib/test-evidence.ts";
 import {
   buildApprovalQuestions,
   describeApprovalWorkflow,
   MAX_DOCS_PER_QUESTION,
   readLatestApprovals,
+  evidenceBasis,
+  sanitizeEvidenceText,
+  withEvidence,
 } from "../lib/workflow-approval.ts";
 import {
   classifyExemption,
@@ -334,6 +338,7 @@ flow:
   7. 実装: read the approved plan and pending impl-notes, then implement within the plan's scope
 
 classification: intent-alignment-triage skill; 反映後に pass で stamp。
+Execution-layer plans require evidence recorded with workflow-test-evidence before stamp.
 details: workflow-cli triage --help / workflow-cli stamp --help
 reset is not a way out when stuck; use status and this help to find the next step.
 
@@ -386,6 +391,7 @@ round → reviewer → impl-notes → triage → stamp → ask-approval の順�
 計画で決める指摘を反映してから --verdict pass で stamp する。
 利用者の判断が必要な指摘は stamp の前に利用者に聞く。pass は plan の件数を問わない。
 reviewer の起動証跡も必要。stamp の後は workflow-cli ask-approval。
+実行層の plan は workflow-test-evidence でテストの証跡を記録する。
 ${CLASSIFICATION_HELP}`;
 
 /**
@@ -439,7 +445,7 @@ function parseArgs(args: string[]): ParsedArgs {
  * a target (a smoke test once inserted a round into an approved spec by
  * falling back).
  */
-function resolveTargetWfDir(
+export function resolveTargetWfDir(
   flags: Record<string, string>,
   deps: RunWorkflowCliDeps,
 ):
@@ -601,6 +607,20 @@ function cmdStatus(
   const targetArg = positional[0];
   const docLabel = twoLayer ? "spec.md" : "plan.md";
   const lines: string[] = [];
+  if (existsSync(wfDir)) {
+    for (const name of readdirSync(wfDir)
+      .filter(
+        (n) =>
+          /^plan(?:-\d+)?\.md$/.test(n) &&
+          lstatSync(resolve(wfDir, n)).isFile(),
+      )
+      .sort()) {
+      const hash = computeStampHash(readFileSync(resolve(wfDir, name), "utf8"));
+      lines.push(
+        `test evidence: ${name} ${hash && evidenceBasis(wfDir, name, hash) ? "present" : "missing"}`,
+      );
+    }
+  }
   if (targetArg) {
     // The decision the guard makes for a write to this path (#209-2): its
     // shortcuts first, then the gate. The path is relative to where the CLI
@@ -1149,8 +1169,14 @@ function cmdStamp(
     return err(`no "- Review Status:" line found in ${docName}`);
   }
 
-  const normalizers = normalizersFor(documentType);
-  const hash = computeDocumentHash(withStatus, normalizers);
+  const hash = computeStampHash(oldContent, verdict);
+  if (hash === null)
+    return err(`no "- Review Status:" line found in ${docName}`);
+  if (documentType !== "spec" && !evidenceBasis(wfDir, docName, hash)) {
+    return err(
+      `test evidence missing for ${docName}; write a new test in scratchpad and run workflow-test-evidence ${docName} -- <command> or, when tests cannot be written, workflow-test-evidence ${docName} --none --reason "<reason>"`,
+    );
+  }
   const designHash = computeDesignHash(withStatus) ?? "<no design sections>";
   const markerLine = buildMarkerLine({
     verdict,
@@ -1669,6 +1695,37 @@ function cmdTriage(
  * the question from the current files and rejects a response that differs, so
  * a document edited after this call is never recorded at the old hash.
  */
+function evidenceDetails(wfDir: string, doc: string, hash: string): string[] {
+  const records = readEvidence(wfDir).filter(
+    (r) => r.doc === doc && r.hash === hash,
+  );
+  const basis = evidenceBasis(wfDir, doc, hash);
+  if (!basis) return [];
+  const lines = [`test evidence: ${doc}`];
+  if (basis.kind === "none") {
+    lines.push(`NO TEST: ${sanitizeEvidenceText(basis.data.reason)}`);
+  } else {
+    const command = sanitizeEvidenceText(basis.data.argv.join(" "));
+    const chars = Array.from(command);
+    lines.push(
+      `command: ${chars.slice(0, 1000).join("")}${chars.length > 1000 ? `… (${chars.length - 1000} characters omitted)` : ""}`,
+      `exit: ${basis.exit}`,
+      "output tail:",
+    );
+    lines.push(
+      ...basis.data.tail
+        .split("\n")
+        .map((line) => `| ${sanitizeEvidenceText(line)}`),
+    );
+  }
+  const index = records.findLastIndex(
+    (r) => JSON.stringify(r) === JSON.stringify(basis),
+  );
+  if (records.slice(index + 1).some((r) => r.kind === "run" && r.exit === 0))
+    lines.push("a newer passing test record exists");
+  return lines;
+}
+
 function cmdAskApproval(
   args: string[],
   deps: RunWorkflowCliDeps,
@@ -1687,7 +1744,7 @@ function cmdAskApproval(
   if (ready.length === 0) {
     return err("no documents are waiting for approval");
   }
-  const asked = ready.slice(0, MAX_DOCS_PER_QUESTION);
+  const asked = withEvidence(wfDir, ready.slice(0, MAX_DOCS_PER_QUESTION));
   if (deps.codexSession) {
     try {
       const request: CodexApprovalRequest = {
@@ -1714,6 +1771,9 @@ function cmdAskApproval(
             const line = extensionCountLine(wfDir, name);
             return line ? [line] : [];
           }),
+          ...asked.flatMap(({ name, hash }) =>
+            evidenceDetails(wfDir, name, hash),
+          ),
           ...APPROVAL_SUMMARY_RULE_LINES,
           ...(warning ? [warning] : []),
         ].join("\n")}\n`,
@@ -1732,9 +1792,10 @@ function cmdAskApproval(
     );
   }
   // stderr only: stdout is the exact question the approval recorder matches.
-  for (const { name } of asked) {
+  for (const { name, hash } of asked) {
     const countLine = extensionCountLine(wfDir, name);
     if (countLine !== null) notes.push(countLine);
+    notes.push(...evidenceDetails(wfDir, name, hash));
   }
   const offer = asked.some(({ name }) => name === "spec.md")
     ? resolveDelegationOffer(wfDir, deps.cwd)

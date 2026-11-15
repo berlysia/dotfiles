@@ -21,7 +21,9 @@ import {
   describeApprovalWorkflow,
   DELEGATION_QUESTION_TEXT,
   buildApprovalQuestions,
+  withEvidence,
 } from "../../lib/workflow-approval.ts";
+import { appendEvidence } from "../../lib/test-evidence.ts";
 import { deriveDefaultWorkflowDir } from "../../lib/workflow-paths.ts";
 import {
   buildPlanContent,
@@ -94,6 +96,52 @@ describe("approval-answer-recorder (spec K2/K3)", () => {
     existsSync(join(wf, APPROVALS_LOG))
       ? readFileSync(join(wf, APPROVALS_LOG), "utf-8")
       : "";
+
+  it("records the document and hash from an evidence-bearing question", async () => {
+    appendEvidence(wf, "plan-1.md", plan1Hash, "none", null, {
+      reason: "documentation only",
+    });
+    const questions = buildApprovalQuestions(
+      withEvidence(wf, [{ name: "plan-1.md", hash: plan1Hash, title: null }]),
+      describeApprovalWorkflow(wf),
+    );
+    assert.match(
+      questions[0]?.options[0]?.description ?? "",
+      /NO TEST: documentation only/,
+    );
+    await fire({ questions, answers: { [questionKey()]: "plan-1.md" } });
+    assert.match(
+      logText(),
+      new RegExp(`"doc":"plan-1.md","hash":"${plan1Hash}"`),
+    );
+  });
+
+  it("rejects an old question after an identical new basis, then records a fresh answer", async () => {
+    const data = {
+      argv: ["node", "new.test.ts"],
+      tail: "fail",
+      fresh: ["new.test.ts"],
+      trackedTests: [],
+    };
+    appendEvidence(wf, "plan-1.md", plan1Hash, "run", 1, data);
+    const question = () =>
+      buildApprovalQuestions(
+        withEvidence(wf, [{ name: "plan-1.md", hash: plan1Hash, title: null }]),
+        describeApprovalWorkflow(wf),
+      );
+    const old = question();
+    appendEvidence(wf, "plan-1.md", plan1Hash, "run", 1, data);
+    await fire({ questions: old, answers: { [questionKey()]: "plan-1.md" } });
+    assert.equal(logText(), "");
+    await fire({
+      questions: question(),
+      answers: { [questionKey()]: "plan-1.md" },
+    });
+    assert.match(
+      logText(),
+      new RegExp(`"doc":"plan-1.md","hash":"${plan1Hash}"`),
+    );
+  });
 
   async function fire(
     response: unknown,

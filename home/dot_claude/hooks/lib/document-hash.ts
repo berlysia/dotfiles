@@ -106,6 +106,17 @@ function computeDocumentHash(
   return hashText(applyNormalizers(content, normalizers));
 }
 
+export function computeStampHash(
+  content: string,
+  verdict = "pass",
+): string | null {
+  const pattern = /^\s*-?\s*Review Status:.*$/m;
+  if (!pattern.test(content)) return null;
+  return computeDocumentHash(
+    content.replace(pattern, `- Review Status: ${verdict}`),
+  );
+}
+
 /**
  * Section-scoped design hash over only the design sections
  * ({Files, Key Decisions, Scope, Tasks}). Returns `null` when no design
