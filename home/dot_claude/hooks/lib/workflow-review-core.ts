@@ -57,14 +57,6 @@ export interface ReviewerRule {
 
 export const MAX_ADDITIONAL_REVIEWERS = 3;
 
-/**
- * Agent name of the problem-reframing consultant. It is a name, never a model:
- * the model is chosen in the agent definition's frontmatter so swapping it
- * touches one line. Deliberately absent from every reviewer roster — it is not
- * a reviewer — but its launches are ledgered (`isRecordedAgentSlug`).
- */
-export const REFRAMER_AGENT = "review-reframer";
-
 export type RoundBudgetPhase = "open" | "human-only";
 
 export { formatExtensionLogLine, sanitizeExtensionReason };
@@ -298,11 +290,11 @@ export const REVIEWER_SLUGS: ReadonlySet<string> = new Set([
 
 /**
  * Whether an Agent launch is written to the reviewer ledger: a reviewer from
- * the rosters, or the reframer. One definition of "what the ledger records".
+ * the rosters. One definition of "what the ledger records".
  */
 export function isRecordedAgentSlug(subagentType: string): boolean {
   const slug = bareSlug(subagentType);
-  return REVIEWER_SLUGS.has(slug) || slug === REFRAMER_AGENT;
+  return REVIEWER_SLUGS.has(slug);
 }
 
 const PLAN_STATUS_COMPLETE_REGEX = /^- Plan Status:\s*complete\s*$/m;

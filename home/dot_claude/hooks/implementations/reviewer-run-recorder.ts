@@ -6,7 +6,7 @@
  * so `stamp` can refuse to write a verdict when the model claims reviews
  * happened but the Agent tool was never invoked with that subagent_type.
  *
- * Only reviewer-named subagents and the reframer are recorded
+ * Only reviewer-named subagents are recorded
  * (`isRecordedAgentSlug`, derived from the same rosters
  * `workflow-review-core.ts` uses — no third copy of the reviewer set, spec K5
  * architecture-strategist finding). Explore / general-purpose / any other
