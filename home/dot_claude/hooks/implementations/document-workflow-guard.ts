@@ -1278,6 +1278,14 @@ function judgeApprovalWrite(
   ) {
     return "test-evidence.log is written only by the workflow-test-evidence executable; tool writes to any session's ledger are refused.";
   }
+  // `workflow-cli stamp` reads these as proof that the reviewers ran.
+  const reviewerLedger = [
+    "reviewer-runs.log",
+    "reviewer-runs.codex.jsonl",
+  ].find((name) => basename(realTarget).toLowerCase() === name);
+  if (reviewerLedger && isUnder(realTarget, realSessions)) {
+    return `${reviewerLedger} is written only by reviewer-run-recorder and workflow-cli when a reviewer actually runs; tool writes to any session's ledger are refused.`;
+  }
   if (
     basename(realTarget).toLowerCase() === DELEGATION_USES_LOG &&
     isUnder(realTarget, realSessions)

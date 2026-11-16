@@ -129,6 +129,23 @@ ADR-0028 で、承認の質問に 2 問目を足した。利用者が spec.md �
 - **受け入れた差**: 題と作業ツリー名は model が書ける。内容で承認へ誘うことや、全角の `ｈａｓｈ＝` を囲みの中に書くことは防げない。結合文字の連続も除かない。何を承認するかを保証するのは本文の hash で、題と識別は見分けるための補助である。stdout の題は model も読むが、model の役割は質問を加工せずに渡すことだけで、加工すれば recorder が記録しない。委任の質問の `description` が spec の Scope の行を射影せずに補間しているのは、この改訂より前からの面で、変えていない。
 - **未検証**: 任意の日本語の題を含む文字列が `tool_response.questions` にそのまま戻るか（正規化・trim・長さの上限）。CLI の `CLAUDE_CODE_SESSION_ID` と hook 入力の `session_id` が一致するか。外れると recorder は質問の不一致として記録せず、`approve <文書名>` で記録できる。配備後の確認は `docs/plans/workflow-guard-followups.md` の課題 N にある。
 
+### 改訂（2026-11-17）: 台帳への Bash の書き込みは止めない
+
+guard は、workflow dir の台帳への Write / Edit / MultiEdit を拒否する。Bash による書き込み（`echo ... >> approvals.log` など）は拒否しない。delivery-policy の台帳（`docs/decisions/0046-delivery-policy-ledger.md`）と同じ、パスを含む Bash を拒否する規則を当てるかを検討し、当てないと決めた。
+
+- **決定**:
+  - `approvals.log`、`test-evidence.log`、`delegation-uses.log`、reviewer の実行の台帳への Bash の書き込みは、guard で拒否しない。
+  - reviewer の実行の台帳（`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）を、Write / Edit / MultiEdit の拒否の対象に足す。`workflow-cli stamp` が reviewer を実行した証跡として読むのに、対象から漏れていた。
+- **理由**:
+  - delivery-policy の規則は、コマンドの文字列に台帳のパスが含まれるかだけを見る。変数や glob でパスを組み立てた書き込みと、`cd` した後の書き込みは捕まえない。同じ方式を当てても、同じ抜け道が残る。
+  - 台帳のファイル名だけで拒否すると、この repo で名前を検索する Bash（`git grep approvals.log`）や、名前を含む commit メッセージと PR の本文も拒否される。
+  - 台帳を偽って得られるのは、実装の着手までである。変更は commit と PR に現れ、merge の前に利用者が見る。delivery-policy の台帳は、偽ると merge や push まで進むので、扱いを分ける。
+- **却下した案**:
+  - 台帳のファイル名を含む Bash をすべて拒否する案は、通常の作業を巻き込むので採らなかった。
+  - `.tmp/sessions` と台帳のファイル名の両方を含む Bash だけを拒否する案は、巻き込みは減るが、`cd` した後の書き込みを捕まえないので採らなかった。
+- **受け入れた差**: model が Bash で台帳に行を書けば、利用者の承認、テストの実行、reviewer の実行のどれも、行わずに記録だけを作れる。guard の拒否の文面は、台帳を書くのが recorder と CLI だけであることを伝える。それを読んだうえで Bash に書き換える操作は、防がない。
+- **再評価の条件**: Bash で台帳に書いた記録が、session の記録か台帳の点検で 1 件でも見つかったら、決め直す。
+
 ## References
 
 - 設計の全文: `git show 52dc6fd447:docs/plans/workflow-identity/`（research / spec / plan-1〜5。レビューの記録を含む）
