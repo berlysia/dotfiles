@@ -138,8 +138,13 @@ EXISTING_PLUGINS=$(jq '.enabledPlugins // {}' "$TARGET_FILE")
 #   アプリ内で切り替えた設定が apply のたびに黙って消えるため、テンプレートが
 #   宣言していないキーは残す。副作用として、base からキーを削除しても
 #   デプロイ済みファイルからは自動削除されない (手動削除が必要)。
+# - skillOverrides: merged key by key (existing keys + template keys, template
+#   wins on conflict). The app writes its own entries here at runtime, so a
+#   whole-object replace would drop them; the template only adds names.
 jq --argjson template "$TEMPLATE_CONTENT" --argjson plugins "$EXISTING_PLUGINS" '
-    . + $template + {"enabledPlugins": $plugins}
+    ((.skillOverrides // {}) + ($template.skillOverrides // {})) as $overrides
+    | . + $template + {"enabledPlugins": $plugins}
+    | if ($overrides | length) > 0 then .skillOverrides = $overrides else . end
 ' "$TARGET_FILE" > "$TEMP_FILE"
 
 # Check if there are actual changes
