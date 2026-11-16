@@ -50,3 +50,5 @@ dependencies:
     # Pinned to the commit whose SKILL.md and references/ were read (no scripts). Only the skill directory is installed;
     # the FT Visual Vocabulary (MIT) notice stays in the plugin's LICENSES/ upstream. To update: read the upstream diff, then replace the hash
     - u-ichi/agent-plugins/plugins/figure-docs/skills/figure-docs#3a1a791bdb6dca62d963df7dd2fbaf9b6e52d6f2
+    # Pinned to the commit whose SKILL.md was read (single file, no scripts; MIT, Jane Street). To update: read the upstream diff, then replace the hash
+    - janestreet/agent_skills/socratic-tutor#7c6715c29548a3b39d4a9545c698ee4fd17a7213
