@@ -67,7 +67,7 @@ ADR-0078 の再評価は、2026-09-28 から 11-12 の文書を数えた。レ�
 
 ### 決定しないこと
 
-- Bash による `test-evidence.log` への書き込みを拒否するかは決めない。`docs/plans/approvals-log-bash-writes.md` で、承認の台帳とまとめて決める。
+- Bash による `test-evidence.log` への書き込みを拒否するかは、この ADR では決めない。承認の台帳とまとめて、`docs/decisions/0023-workflow-identity.md` の 2026-11-17 の改訂で、拒否しないと決めた。
 - 実装が終わった後に、テストが通った記録を完了の条件として求めるかは決めない。記録はできる。求めるかは、`workflow-test-evidence` を使った結果を見てから、この ADR の改訂で決める。
 - 記録する出力の行数、値を切る長さ、要約の長さは決めない。`workflow-test-evidence` と `workflow-cli` の実装で決める。
 - reviewer の brief の文面は決めない。`document-workflow-reference` skill と、文書を更新したときに出る案内で決める。
@@ -108,6 +108,6 @@ ADR-0078 の再評価は、2026-09-28 から 11-12 の文書を数えた。レ�
 - `docs/decisions/0043-round-self-extension-without-asking.md`（この ADR が置き換えた）
 - `docs/decisions/0078-triage-routes-details-to-implementation.md`（K1 と K2 の一部を、この ADR が改めた。この ADR の根拠は、その再評価の記録である）
 - `docs/decisions/0005-always-on-reviewers-ssot.md`（常駐の reviewer の顔ぶれ）
-- `docs/plans/approvals-log-bash-writes.md`
+- `docs/decisions/0023-workflow-identity.md`（2026-11-17 の改訂。台帳への Bash の書き込みの扱い）
 - `.skills/document-workflow-reference/SKILL.md`
 - `.skills/intent-alignment-triage/SKILL.md`
