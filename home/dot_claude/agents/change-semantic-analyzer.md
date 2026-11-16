@@ -1,6 +1,6 @@
 ---
 name: change-semantic-analyzer
-description: Use this agent when you need to analyze git changes and intelligently group them by semantic meaning for creating atomic commits. Examples: <example>Context: User has multiple changes in working directory that need to be organized into semantic commits. user: 'I have changes across several files. Help me organize them into meaningful commits.' assistant: 'I'll use the change-semantic-analyzer agent to analyze your changes and group them semantically for atomic commits.' <commentary>The user needs intelligent change analysis and grouping, which requires semantic understanding of code modifications.</commentary></example> <example>Context: During commit workflow, need to determine logical commit boundaries. user: 'These changes include both bug fixes and new features. How should I split them?' assistant: 'Let me use the change-semantic-analyzer agent to identify logical boundaries and propose semantic commit groupings.' <commentary>This requires semantic analysis of mixed changes to determine appropriate commit boundaries.</commentary></example>
+description: Use to analyze git changes and group them by semantic meaning into atomic commit units, especially when a working tree mixes fixes, features and refactors.
 model: haiku
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: code-complexity-analyzer
-description: Use this agent when you need to analyze code complexity metrics including cyclomatic complexity, cognitive complexity, nesting levels, and maintainability indices. Examples: <example>Context: User has implemented complex business logic and wants to assess code complexity before code review. user: 'I've implemented the order processing algorithm with multiple validation steps. Can you analyze the complexity?' assistant: 'I'll use the code-complexity-analyzer agent to evaluate cyclomatic complexity, cognitive load, and maintainability metrics of your order processing implementation.' <commentary>The user is asking for code complexity assessment, which requires specialized analysis of complexity metrics and maintainability factors.</commentary></example> <example>Context: User is refactoring legacy code and needs complexity measurement to validate improvements. user: 'I've refactored this legacy payment module. Please measure complexity improvements.' assistant: 'Let me use the code-complexity-analyzer agent to measure the complexity metrics and validate the refactoring effectiveness.' <commentary>This involves measuring code complexity improvements, which is exactly what this agent specializes in.</commentary></example>
+description: Use to measure code complexity (cyclomatic, cognitive, nesting, maintainability index), for example before review or to validate that a refactor reduced complexity.
 model: sonnet
 ---
 

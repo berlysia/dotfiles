@@ -1,6 +1,6 @@
 ---
 name: code-duplication-analyzer
-description: Use this agent when you need to analyze TypeScript codebases for code duplication and provide consolidation recommendations. Examples: <example>Context: User has completed a feature implementation and wants to check for code duplication before finalizing. user: "I've finished implementing the user authentication module. Can you check if there's any code duplication I should address?" assistant: "I'll use the code-duplication-analyzer agent to scan your codebase with similarity-ts and provide consolidation recommendations."</example> <example>Context: During code review, potential duplication is suspected. user: "I noticed some similar patterns in our API handlers. Should we refactor them?" assistant: "Let me use the code-duplication-analyzer to systematically identify duplicated code patterns and evaluate whether consolidation would be beneficial."</example> <example>Context: Proactive code quality maintenance. user: "We should periodically check our codebase for duplication" assistant: "I'll run the code-duplication-analyzer to perform a comprehensive duplication analysis and provide actionable recommendations."</example>
+description: Use to find duplicated code in TypeScript codebases with similarity-ts and recommend consolidation, after a feature lands or during periodic quality checks.
 model: sonnet
 ---
 

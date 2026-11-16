@@ -1,6 +1,6 @@
 ---
 name: product-value-evaluator
-description: Use this agent when you need to evaluate the business value, strategic alignment, and product impact of code changes or new features. Examples: <example>Context: User has implemented a new user authentication system and wants to assess its product value. user: 'I've added OAuth integration and user profile management. Can you evaluate the business impact?' assistant: 'I'll use the product-value-evaluator agent to assess the strategic value and market positioning of your authentication features.' <commentary>The user is asking for business value assessment of new features, which requires product management perspective evaluation.</commentary></example> <example>Context: User wants to validate a feature's alignment with product roadmap before release. user: 'We're about to release this analytics dashboard. Does it align with our product strategy?' assistant: 'Let me use the product-value-evaluator agent to evaluate the strategic alignment and competitive positioning of your analytics dashboard.' <commentary>This involves evaluating product roadmap consistency and market strategy, which is exactly what the product-value-evaluator specializes in.</commentary></example>
+description: Use to evaluate business value, strategic alignment and product impact of a feature or change, including roadmap fit and market positioning.
 model: sonnet
 ---
 

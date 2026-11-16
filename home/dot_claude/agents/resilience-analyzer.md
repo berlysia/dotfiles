@@ -1,6 +1,6 @@
 ---
 name: resilience-analyzer
-description: Use this agent when you need to evaluate system resilience and fault tolerance in code. Examples: <example>Context: User has implemented a new API client with external service calls and wants to ensure it handles failures gracefully. user: 'I've added a new payment service integration. Can you check if it's resilient to failures?' assistant: 'I'll use the resilience-analyzer agent to evaluate the fault tolerance design of your payment service integration.' <commentary>Since the user is asking about resilience evaluation of new code, use the resilience-analyzer agent to assess timeout/retry patterns, circuit breakers, and failure handling.</commentary></example> <example>Context: User is refactoring a critical system component and wants to ensure reliability isn't compromised. user: 'I've refactored our order processing pipeline. Please verify the resilience patterns are still intact.' assistant: 'Let me analyze the refactored order processing pipeline using the resilience-analyzer agent to ensure fault tolerance hasn't been compromised.' <commentary>The user needs resilience evaluation after refactoring critical code, so use the resilience-analyzer agent to verify fault tolerance patterns.</commentary></example>
+description: Use to evaluate fault tolerance of code, covering timeouts, retries, circuit breakers and failure handling, for example for external service calls.
 model: sonnet
 ---
 

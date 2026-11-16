@@ -1,6 +1,6 @@
 ---
 name: observability-evaluator
-description: Use this agent when you need to evaluate observability requirements in code changes, new implementations, or system modifications. Examples: <example>Context: User has implemented a new microservice with logging and metrics. user: "I've just finished implementing a new payment processing service. Here's the code with logging and monitoring setup." assistant: "I'll use the observability-evaluator agent to analyze your implementation for observability coverage and compliance." <commentary>Since the user has implemented new code with observability components, use the observability-evaluator to assess logging, metrics, tracing, and alerting completeness.</commentary></example> <example>Context: User is reviewing observability setup before production deployment. user: "Can you check if our observability setup meets production requirements before we deploy?" assistant: "I'll analyze your observability implementation using the observability-evaluator agent to ensure production readiness." <commentary>The user needs observability assessment for production readiness, so use the observability-evaluator to verify comprehensive monitoring coverage.</commentary></example>
+description: Use to evaluate observability of code changes, covering logging, metrics, tracing and alerting completeness, for example before a production release.
 model: sonnet
 ---
 
