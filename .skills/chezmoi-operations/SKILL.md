@@ -90,8 +90,7 @@ description: chezmoi で apply や status を実行するとき、配置する�
   - `enabledPlugins` は `claude plugin` CLI が管理、settings.json 更新時に保持
 
 - **~/.claude.json自動管理**: `package.json` の dependencies からバージョン読み取り → jq マージ
-  - **管理対象MCP**: @mizchi/readability, chrome-devtools-mcp, @playwright/mcp, @upstash/context7-mcp, @drawio/mcp
-
+  - **管理対象MCP**: @mizchi/readability, chrome-devtools-mcp, @playwright/mcp, @upstash/context7-mcp
 - **プラグイン管理**: `home/.chezmoidata/claude_plugins.yaml` で宣言管理 → `chezmoi apply` で自動インストール/削除
 - **グローバル textlint**: `home/dot_config/textlint/`（package.json + `.textlintrc.json`）→ `~/.config/textlint/`。`run_after_10-install-textlint-deps.sh.tmpl` が apply 末尾で `bun install --frozen-lockfile --ignore-scripts`（`bun.lock` を追跡）。走らせるのは第三者の `preset-japanese` だけで、tanteki の独自ルール 2 本は japanese-check の `check --profile` にある。`~/.local/bin/textlint-global` ラッパがどこからでも同 config で実行（`--text "..."` / `-` で stdin）。rule 追加は package.json と `.textlintrc.json` を編集 → `chezmoi apply`
 - **formal-check のランタイム**: `home/dot_config/formal-check/`（package.json + bun.lock の z3-solver）→ `~/.config/formal-check/`。`run_after_10-install-formal-check-deps.sh.tmpl` が `bun install --frozen-lockfile --ignore-scripts` を走らせ、成功時に `.install-state` を書く。`tla2tools.jar` は `home/.chezmoiexternal.toml.tmpl` の external。状態の読み手は `.skills/formal-check/scripts/lib/runtime.mjs`

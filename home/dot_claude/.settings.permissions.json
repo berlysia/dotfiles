@@ -211,8 +211,6 @@
     "WebSearch",
     "Edit(~/.claude/plans/**)",
     "EnterPlanMode",
-    "mcp__drawio__*",
-
     "mcp__chrome-devtools__*",
     "mcp__context7__get-library-docs",
     "mcp__context7__resolve-library-id",
