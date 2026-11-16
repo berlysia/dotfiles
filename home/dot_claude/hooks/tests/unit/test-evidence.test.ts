@@ -129,6 +129,67 @@ it("classifies tracked, untracked, directories, aliases and ignores git environm
   }
 });
 
+it("treats hyphen and underscore separators alike in test file names", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { recordRun } = await import("../../lib/test-evidence.ts");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "evidence-names-")));
+  const originalPath = process.env.PATH;
+  process.env.PATH = process.env.CLAUDE_TEST_ORIGINAL_PATH ?? originalPath;
+  try {
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    git("init", "-q");
+    const untrackedTests = [
+      "a-test.mjs",
+      "test-b.mjs",
+      "c_test.mjs",
+      "test_d.mjs",
+      "e-spec.mjs",
+      "f_spec.mjs",
+    ];
+    const trackedTests = ["g-test.mjs", "test-h.mjs", "i-spec.mjs"];
+    // No separator before or after "test": not test file names.
+    const others = ["contest.mjs", "latest.mjs", "testing.mjs", "inspec.mjs"];
+    for (const file of [...untrackedTests, ...trackedTests, ...others])
+      writeFileSync(join(dir, file), "");
+    git("add", ...trackedTests);
+    assert.equal(
+      await recordRun(
+        dir,
+        "plan.md",
+        "a".repeat(64),
+        [
+          process.execPath,
+          "-e",
+          "console.log('x')",
+          ...[...untrackedTests, ...trackedTests, ...others].map((s) =>
+            join(dir, s),
+          ),
+        ],
+        { output: () => {}, error: () => {} },
+      ),
+      0,
+    );
+    const record = readEvidence(dir)[0];
+    assert.equal(record?.kind, "run");
+    if (record?.kind === "run") {
+      assert.deepEqual(
+        record.data.fresh,
+        untrackedTests.map((s) => join(dir, s)),
+      );
+      assert.deepEqual(
+        record.data.trackedTests,
+        trackedTests.map((s) => join(dir, s)),
+      );
+    }
+  } finally {
+    process.env.PATH = originalPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("refuses missing files, empty output, missing commands, and timeouts", async () => {
   const { recordRun } = await import("../../lib/test-evidence.ts");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "evidence-errors-")));
