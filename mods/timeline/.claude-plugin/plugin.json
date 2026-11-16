@@ -1,0 +1,6 @@
+{
+  "name": "timeline",
+  "version": "0.1.0",
+  "description": "A pane showing agent and background shell activity over time.",
+  "types": "./types/index.d.ts"
+}
