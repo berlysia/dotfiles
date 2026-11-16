@@ -1,6 +1,6 @@
 ---
 name: refine-skill
-description: Analyze and refine existing Claude Code Skills for conciseness and effectiveness. Use when asked to "review", "refine", "improve", "optimize" Skills, or when user mentions "skill quality", "skill refinement", "too verbose", "skill doesn't trigger", "description quality", or wants to make a Skill more concise. Do NOT use for creating new skills from scratch (use skill-creator instead).
+description: Use when asked to review, refine, or shorten an existing Claude Code Skill, or when a skill is too verbose or does not trigger. Not for creating a new skill (use skill-creator).
 context: fork
 ---
 

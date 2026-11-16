@@ -1,6 +1,6 @@
 ---
 name: update-auto-approve
-description: Analyze PermissionRequest decision logs and improve auto-approve configuration across all layers. Covers settings.json patterns, static rule engine, LLM evaluator prompt, and tests. Use when asked to "update auto-approve", "improve permissions", "reduce unnecessary asks", or "optimize permission rules".
+description: Use when asked to update auto-approve or reduce unnecessary permission asks, by analyzing PermissionRequest decision logs and improving the settings, rule engine, evaluator prompt, and tests.
 ---
 
 # Update Auto-Approve Workflow

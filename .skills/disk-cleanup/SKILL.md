@@ -1,6 +1,7 @@
 ---
 name: disk-cleanup
 description: macOS のディスクの空きが足りないときに、消してよいものを探して消す。容量が足りない、ディスクを空けたい、と頼まれたときに使う。特定のファイルを 1 つ消すだけの依頼や、repo の中の生成物の整理には使わない。
+disable-model-invocation: true
 ---
 
 # ディスクの空きを作る

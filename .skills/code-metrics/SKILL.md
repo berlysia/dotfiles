@@ -1,6 +1,7 @@
 ---
 name: code-metrics
 description: 実待ち時間、コード量、コメント量、複雑度、命名を同じ条件で数値化するとき、性能テストや退行通知を設計するときに使う。計測を伴わない一般的なコードレビューには使わない。
+disable-model-invocation: true
 ---
 
 # コードと待ち時間の計測
