@@ -112,3 +112,4 @@ apply は未掲載のスキルを追記するだけで、行を消さない。
 - [x] chrome-extensions
 - [x] modern-web-guidance
 - [x] visual-explainer
+- [x] figure-docs
