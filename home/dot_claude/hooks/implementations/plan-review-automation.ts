@@ -5,7 +5,6 @@ import { basename, dirname, resolve } from "node:path";
 import { defineHook } from "cc-hooks-ts";
 import {
   applyNormalizers,
-  computeDesignHash,
   computeDocumentHash,
   type Normalizer,
   PLAN_NORMALIZERS,
@@ -48,7 +47,6 @@ const TARGET_TOOL_NAMES = new Set([
   "MultiEdit",
   "NotebookEdit",
 ]);
-const REVIEW_MARKER_REGEX = /<!--\s*auto-review:[^>]*-->/g;
 
 const hook = defineHook({
   trigger: { PostToolUse: true },
@@ -110,21 +108,6 @@ const hook = defineHook({
           },
         });
       }
-      return context.success({});
-    }
-
-    // Prescribed-fix carry-forward (K7 c): not skippable by full-content hash,
-    // but the prior verdict was pass and the section-scoped design-hash is
-    // unchanged from the most recent needs-work baseline → the edit was a
-    // prescribed wording fix that did not move design sections. Do not
-    // re-recommend reviews (the prior pass verdict carries forward).
-    if (
-      existingMarker?.verdict === "pass" &&
-      canCarryForwardVerdict({
-        currentDesignHash: computeDesignHash(planContent),
-        baselineDesignHash: findNeedsWorkBaselineDesignHash(planContent),
-      })
-    ) {
       return context.success({});
     }
 
@@ -247,63 +230,6 @@ function normalizersForDocumentType(
 // also carries `parentSpecHash`, which this hook does not read.
 const extractLatestReviewMarker: (content: string) => AutoReviewMarker | null =
   parseLatestAutoReviewMarker;
-
-/**
- * K7 (c) carry-forward gate. Returns true only when both the current and the
- * baseline design-hash are present and equal. Either being `null` (no design
- * sections, or the baseline needs-work marker lacked the field) forces a full
- * re-review — same conservative policy as a missing parent-spec-hash.
- *
- * Note: K7 conditions (a) wording-precision class and (b) reviewer verbatim
- * are NOT machine-decided here; they are upheld by the workflow.md
- * "prescribed-fix carry-forward" protocol. This hook only machine-verifies (c).
- */
-export function canCarryForwardVerdict(input: {
-  currentDesignHash: string | null;
-  baselineDesignHash: string | null;
-}): boolean {
-  if (input.currentDesignHash === null || input.baselineDesignHash === null) {
-    return false;
-  }
-  return input.currentDesignHash === input.baselineDesignHash;
-}
-
-/**
- * Scan all auto-review markers and return the `design-hash` recorded in the
- * most recent `verdict=needs-work` marker. Returns `null` when no needs-work
- * marker exists or it lacks a non-empty design-hash field (conservative;
- * routes `canCarryForwardVerdict` into its fail-safe branch).
- */
-function findNeedsWorkBaselineDesignHash(content: string): string | null {
-  const matches = content.match(REVIEW_MARKER_REGEX);
-  if (!matches) {
-    return null;
-  }
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const marker = matches[i];
-    if (!marker) {
-      continue;
-    }
-    let verdict = "";
-    let designHash: string | null = null;
-    for (const part of marker.matchAll(/([a-zA-Z][a-zA-Z0-9-]*)=([^;]+)/g)) {
-      const key = part[1]?.trim();
-      const value = part[2]?.trim();
-      if (!key || !value) {
-        continue;
-      }
-      if (key === "verdict") {
-        verdict = value;
-      } else if (key === "design-hash") {
-        designHash = value;
-      }
-    }
-    if (verdict === "needs-work") {
-      return designHash && designHash.length > 0 ? designHash : null;
-    }
-  }
-  return null;
-}
 
 export {
   ALWAYS_ON_REVIEWERS,

@@ -12,7 +12,6 @@ import {
   SPEC_NORMALIZERS,
   stripReviewerOutputsSections,
 } from "../../lib/document-hash.ts";
-import { canCarryForwardVerdict } from "../../implementations/plan-review-automation.ts";
 
 describe("document-hash shared module — base normalizers", () => {
   it("strips auto-review marker, blanks Approval value, resets checkbox, trimEnd", () => {
@@ -243,60 +242,7 @@ describe("parity & design-hash drift (保守性 ISO)", () => {
   });
 });
 
-describe("K7: prescribed-fix carry-forward (design-hash baseline)", () => {
-  it("carry-forward when current design-hash equals baseline needs-work design-hash", () => {
-    strictEqual(
-      canCarryForwardVerdict({
-        currentDesignHash: "AAA",
-        baselineDesignHash: "AAA",
-      }),
-      true,
-    );
-  });
-  it("re-review when design-hash differs from baseline (c not satisfied → AND fails)", () => {
-    strictEqual(
-      canCarryForwardVerdict({
-        currentDesignHash: "BBB",
-        baselineDesignHash: "AAA",
-      }),
-      false,
-    );
-  });
-  it("re-review when baseline design-hash is absent (conservative, parent-spec-hash 欠落と同方針)", () => {
-    strictEqual(
-      canCarryForwardVerdict({
-        currentDesignHash: "AAA",
-        baselineDesignHash: null,
-      }),
-      false,
-    );
-  });
-  it("re-review when current design-hash is null (no design sections → never carry-forward)", () => {
-    strictEqual(
-      canCarryForwardVerdict({
-        currentDesignHash: null,
-        baselineDesignHash: "AAA",
-      }),
-      false,
-    );
-  });
-});
-
-describe("S2 doc: prescribed-fix convergence rule presence", () => {
-  // The detailed mechanism moved from the always-loaded workflow.md operator
-  // guide into the document-workflow-reference skill (spec K8). The invariant
-  // — the rule is documented and discoverable — is preserved; only its
-  // location changed, so these assertions read the reference skill.
-  const referenceSkill = () =>
-    readFileSync(
-      fileURLToPath(
-        new URL(
-          "../../../../../.skills/document-workflow-reference/SKILL.md",
-          import.meta.url,
-        ),
-      ),
-      "utf-8",
-    );
+describe("S3 migration runbook presence", () => {
   // The S3 migration runbook is only read when the hash normalizer changes,
   // so it lives in the skill's references/ next to SKILL.md.
   const s3MigrationDoc = () =>
@@ -309,16 +255,6 @@ describe("S2 doc: prescribed-fix convergence rule presence", () => {
       ),
       "utf-8",
     );
-
-  it("reference skill states the 3-condition AND and no-skip fallback", () => {
-    const wf = referenceSkill();
-    ok(wf.includes("prescribed-fix"));
-    ok(wf.includes("design-hash"));
-    ok(
-      wf.includes("no-skip") ||
-        wf.includes("再レビューは走らせるが省略はしない"),
-    );
-  });
 
   it("reference skill's S3 migration doc includes review-cache invalidation and parity verify", () => {
     const wf = s3MigrationDoc();

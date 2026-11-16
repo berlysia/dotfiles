@@ -115,12 +115,6 @@ guard の deny は診断を返す: どの条件（Plan/Review/Approval/marker ve
 
 同じセッションのまま承認を経ずに抜ける経路は、wfDir 直下の research.md と plan.md の**両方**を外すこと（一方が残ると armed のまま。Claude の `/clear` は会話文脈を失う代わりに新しい wfDir になる）。`workflow-cli reset` が直下を `archive/<日時>/` へ退避する。モデルは dry-run の出力（承認状態・対象・7 日の注記）を Claude Code では AskUserQuestion、Codex ではチャットで示し、利用者の承諾後に出力どおりの `workflow-cli reset --confirm <トークン>` を実行する。守りの主は退避による可逆性で、トークンは確認の質問と一覧を結びつけるだけであり、同意の証明ではない。`followups/` にファイルがあると拒否される。`DOCUMENT_WORKFLOW_WARN_ONLY=1` は脱出ではなく guard 全体の無効化なので使わない。手順と機構メモは [references/escape.md](references/escape.md)。
 
-## prescribed-fix carry-forward（案内の抑止）
-
-`plan-review-automation` は、次の 2 つがそろった編集では、レビューの案内を出さない（`canCarryForwardVerdict`）。最新の marker の verdict が pass である。design-hash が、直近の needs-work の marker の design-hash から変わっていない。どちらかが欠ければ案内を出す（no-skip）。
-
-stamp が受け付ける verdict が pass だけになった後は、新しい needs-work の marker は書かれない。この判定が働くのは、その変更の前に needs-work で stamp された文書だけである。再 stamp を通すかどうかは、この判定ではなく review-hash で決まる（「レビューは 1 round」）。
-
 ## mechanical-lane（4 条件 AND）
 
 以下 **4 条件すべて（AND）** が成立する変更のみ mechanical-lane として plan.md-only 単層に routing する。1 条件でも非該当なら二層 row に fallback（no-fallback 例外なし）。
@@ -198,7 +192,7 @@ Approval 行をモデルが直接変える操作は拒否し、`sync` の照合�
 
 - **記録する**: `workflow-test-evidence <doc> -- <command>`。渡したコマンドを shell を介さずに実行し、終了コードと出力の末尾を `<wfDir>/test-evidence.log` に書く。記録を書いたら、コマンドが落ちていても、この実行ファイルの終了コードは 0 である。
 - **テストの置き場**: 承認前のテストは scratchpad に書く。承認前にリポジトリへ書くことは guard が拒否する。
-- **証跡として認められる記録**: git の管理下に無い、テストらしい名前のファイル（`*.test.*`、`*.spec.*`、`test_*`、`*_test.*`、または `test`・`tests`・`__tests__`・`spec` のディレクトリの下）を引数に持つ実行が、0 でない終了コードで終わった記録。追跡されているテストファイルや、作業ツリーの中のディレクトリが引数に含まれる実行は認められない。元から落ちているテストや不安定なテストは証跡にならない。
+- **証跡として認められる記録**: git の管理下に無い、テストらしい名前のファイル（`*.test.*`、`*.spec.*`、`test_*`、`*_test.*`、`*_spec.*`、`_` を `-` に替えた `test-*`・`*-test.*`・`*-spec.*`、または `test`・`tests`・`__tests__`・`spec` のディレクトリの下）を引数に持つ実行が、0 でない終了コードで終わった記録。追跡されているテストファイルや、作業ツリーの中のディレクトリが引数に含まれる実行は認められない。元から落ちているテストや不安定なテストは証跡にならない。
 - **テストを書けない計画**: 文書だけを直す計画などは、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。
 - **本文を直したら流し直す**: 記録は本文の hash に結び付く。指摘を反映し終えてから記録する。
 - **承認の質問に出る**: `ask-approval` は、選択肢の説明文に記録の要約（`test: exit=<n> <コマンド>` か `NO TEST: <理由>`）を入れる。コマンド、終了コード、出力の末尾の全体は標準エラーに出るので、Executive Summary に写す。

@@ -159,7 +159,7 @@ function testName(path: string): boolean {
       .split(sep)
       .slice(0, -1)
       .some((part) => ["test", "tests", "__tests__", "spec"].includes(part)) ||
-    /^(?:test_.*|.*_test\..*|.*\.test\..*|.*\.spec\..*)$/.test(basename(path))
+    /^(?:test[_-].*|.*[._-](?:test|spec)\..*)$/.test(basename(path))
   );
 }
 
