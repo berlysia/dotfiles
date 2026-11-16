@@ -1711,6 +1711,32 @@ describe("document-workflow-guard.ts approval writes (spec K9)", () => {
     }
   });
 
+  it("denies tool writes to the reviewer run ledgers in any session and letter case", async () => {
+    const { repo, wf } = repoWith(approvedWorkflowRepo());
+    for (const name of ["reviewer-runs.log", "reviewer-runs.codex.jsonl"]) {
+      for (const path of [
+        join(wf, name),
+        join(wf, name.toUpperCase()),
+        join(repo, ".tmp", "sessions", "otherses", name),
+      ]) {
+        for (const tool of ["Write", "Edit", "MultiEdit"] as const) {
+          const context = await run(tool, {
+            file_path: path,
+            content: "x\n",
+            old_string: "x",
+            new_string: "y",
+            edits: [],
+          });
+          context.assertDeny();
+          const reason =
+            context.jsonCalls[0].hookSpecificOutput.permissionDecisionReason;
+          ok(reason.includes(name));
+          ok(reason.includes("reviewer"));
+        }
+      }
+    }
+  });
+
   it("allows the workflow-test-evidence command", async () => {
     repoWith(approvedWorkflowRepo());
     (
