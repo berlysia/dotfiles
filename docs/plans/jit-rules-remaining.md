@@ -1,21 +1,8 @@
-# 常時読み込む指示を減らす作業の残り（plan-2 から plan-4）
+# 常時読み込む指示を減らす作業の残り（plan-3 と plan-4）
 
-毎セッション読み込む指示（CLAUDE.md 2 本と rules 9 本）のうち、場面でしか使わない規則を skill へ移し、場面が来たときに読ませる作業の続きである。plan-1 で、移す先の skill と、読ませる hook（skill-guide-gate と skill-guide-after）を作った。仕組みと受け入れた限界は ADR-0061 にある。rules と CLAUDE.md の文は、まだ消していない。
+毎セッション読み込む指示（CLAUDE.md 2 本と rules 9 本）のうち、場面でしか使わない規則を skill へ移し、場面が来たときに読ませる作業の続きである。plan-1 で、移す先の skill と、読ませる hook（skill-guide-gate と skill-guide-after）を作った。仕組みと受け入れた限界は ADR-0061 にある。plan-2（rules から移した文を消す）は済んだ。残りは `context-reduction-followups.md` にある。
 
 設計の文書（spec.md、plan-1.md、research.md）は、作業した worktree の `.tmp/sessions/5fa3f827/` にある。この置き場は 7 日で GC される。それより後に続けるときは、ADR-0061 とこのファイルから組み立て直す。
-
-## plan-2: rules と CLAUDE.md から移した文を消す
-
-- 1 つの規則を 1 か所にだけ書く。skill へ移した文を rules と CLAUDE.md から消す
-- 安全の床は消さない。床の一覧は ADR-0061 の K3 にある。消す前に、床の表を実物の文と照らし直す
-- rule を指している skill の参照を書き直す。rule のパスを指す参照が残っていないことを grep のテストで確かめる
-- workflow の文書に `paths:` を付け、document-workflow-operator skill を読ませる
-- 消す前に、各規則がどの commit で入ったかを `git log -S` か blame で調べ、その commit の本文で理由を確かめる。2026-02-08 に `.chezmoiroot` へ移す前の履歴は、`--follow` を付けないと出てこない
-- `harness-guide-intake.md` の 3 から引き継いだ 3 本を扱う
-  - `context-md.md`: context-md skill と、SessionStart で読むよう促す hook（ADR-0061 K8）がある。ほかの移した規則と同じく、本文を消す
-  - `autonomous-lane.md`: CI の自律レーンの workflow を書き換えるときにだけ要る。`.github/workflows/**` を指す `paths:` を付ける。ADR-0011 の K3 は、この憲章を CLAUDE.md の一覧に載せて毎回読み込むよう決めているので、ADR を書いて K3 を改める
-  - `typescript-new-project.md`: 要るのは新しく TS プロジェクトを作るときで、ファイルのパスでは場面を捉えられない。`package.json` に `paths:` を付けると、既存のプロジェクトを触るたびに読み込まれる。skill へ移し、description で読ませる
-- CLAUDE.md の見出し「Rules (auto-loaded by path match)」を実態に合わせて直す。今は `paths:` を持たない規則も、毎回読み込まれている
 
 ## plan-3: resume-incomplete-work とターン終端規則を外す
 
