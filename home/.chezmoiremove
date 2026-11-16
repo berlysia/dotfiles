@@ -76,3 +76,5 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .shell_common/updates/dotfiles.sh
 
 .local/bin/claude-rc-sync
+
+.claude/rules/typescript-new-project.md

@@ -1,3 +1,8 @@
+---
+paths:
+  - ".github/workflows/**"
+---
+
 # Autonomous Lane Charter（自律 push レーン憲章）
 
 ## 位置づけ

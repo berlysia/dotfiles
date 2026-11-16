@@ -22,16 +22,16 @@ package manager はプロジェクトの設定（lockfile / `packageManager` フ
 - **Dev server**: `PORTLESS_PORT` が設定されているとき（agent-vm）は `portless run <dev コマンド>` で起動し、表示された URL を使う。ポートを自分で選ばない。`portless` が失敗するときは、ほかのポートで起動し直さずに報告する
 - **Temp files**: `${projectRoot}/.tmp` (gitignored)
 
-## Rules (auto-loaded by path match)
+## Rules (`@` lines load at launch)
+
+以下の `@` 行は起動時に読み込む。`paths:` を持つ規則（`adr.md`、`autonomous-lane.md`）はここに載せず、一致するファイルを読んだときに読み込まれる。新しい TypeScript プロジェクトの標準は `typescript-new-project` skill にある。
 
 - `@~/.claude/rules/workflow.md` — Task routing, Document Workflow, Scope Guard, completion protocol
 - `@~/.claude/rules/code-quality.md` — Naming, comments, error handling, testing, security, architecture
 - `@~/.claude/rules/developer-experience.md` — Tool selection, decisions, knowledge management, commit standards
 - `@~/.claude/rules/debugging.md` — Emergency checklist, root cause analysis, 5 Whys
-- `@~/.claude/rules/typescript-new-project.md` — New TS project tooling standards
 - `@~/.claude/rules/external-review.md` — Logic validation, external review, claude-code-guide usage
 - `@~/.claude/rules/context-md.md` — Per-project CONTEXT.md mechanism (読む順、@path lazy 解決、degraded mode)
-- `@~/.claude/rules/autonomous-lane.md` — Autonomous push lane charter（CI/cron 専用、C1 型ホワイトリスト / C2 出力=PR / C3 設計面非接触）
 - `@~/.claude/rules/model-offloading.md` — plan big, execute small: Opus 以上のセッションで下位モデル subagent へオフロードする指針
 
 ## Per-Project Context
