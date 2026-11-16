@@ -19,6 +19,7 @@ for name in ${MOD_NAMES[@]+"${MOD_NAMES[@]}"}; do
   # tsconfig.json into every mod it loads, so --delete leaves them for a running session.
   rsync -a --delete --no-links --chmod=go-w \
     --exclude="*.test.ts" \
+    --exclude="*.test.tsx" \
     --exclude="/.claude-plugin/types/" \
     --exclude="/tsconfig.json" \
     "$MODS_SOURCE/$name/" "$CLAUDE_MODS/$name/"
