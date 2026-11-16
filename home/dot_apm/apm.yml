@@ -47,3 +47,6 @@ dependencies:
     # Pinned to the commit whose SKILL.md and kit/ were read. Also deploys 10 slash commands (/compare, /plan-review, ...) to ~/.claude/commands.
     # kit/render.mjs imports ../plan/, so the whole plugins/visual-explainer directory is the unit. To update: read the upstream diff, then replace the hash
     - nicobailon/visual-explainer/plugins/visual-explainer#9d5f880b7e8e0a9a80c890b8e1bb6918b68481ad
+    # Pinned to the commit whose SKILL.md and references/ were read (no scripts). Only the skill directory is installed;
+    # the FT Visual Vocabulary (MIT) notice stays in the plugin's LICENSES/ upstream. To update: read the upstream diff, then replace the hash
+    - u-ichi/agent-plugins/plugins/figure-docs/skills/figure-docs#3a1a791bdb6dca62d963df7dd2fbaf9b6e52d6f2
