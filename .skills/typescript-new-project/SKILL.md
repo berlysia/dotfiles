@@ -1,3 +1,8 @@
+---
+name: typescript-new-project
+description: Use when creating a new TypeScript project, to choose its tooling (compiler, package manager, linter, formatter, bundler, test runner) and tsconfig options. Do not use for working in an existing project, which keeps its established tooling.
+---
+
 # TypeScript Project Standards
 
 **Note**: These are recommended standards for new TypeScript projects. For existing projects, respect the project's established tooling choices.

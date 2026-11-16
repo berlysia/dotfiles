@@ -14,7 +14,7 @@ read-before: ["Bash(git commit)"]
 
 - Keep moves separate from behavior changes so each commit passes checks and its description stands alone. Stage the next group only after the preceding commit succeeds.
 - Require commit signing only when the repository's policy or local Git configuration requires it; do not bypass that requirement without permission.
-- Check document formatting even when hooks omit it.
+- Stage intended files individually to exclude generated caches, and check document formatting even when hooks omit it.
 
 - Conventional Commit format: `<type>(<scope>): <description>`
 - Types: feat, fix, refactor, test, docs, chore, perf, style, build, ci
