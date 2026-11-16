@@ -567,7 +567,9 @@ test("a fresh lock keeps torifune from being started and the stored reply is ret
 
 test("a lock older than 3 timeouts plus 30 seconds is taken over", async (t) => {
   const box = sandbox(t);
-  const small = { ...opts, timeoutMs: 1000 };
+  // The stale limit is 3 * timeoutMs + 30 s = 45 s here. A shorter timeout
+  // would do for the arithmetic, but it is also the limit for each real
+  // child process below, and 1 s was exceeded under load.
   const lock = join(box.museDir, "lock");
   setSteps(box, {
     "session create": { stdout: '{"id":"s1"}\n' },
@@ -575,16 +577,16 @@ test("a lock older than 3 timeouts plus 30 seconds is taken over", async (t) => 
   });
   writeFileSync(
     lock,
-    JSON.stringify({ pid: 1, token: "x", createdAt: NOW - 33_000 }),
+    JSON.stringify({ pid: 1, token: "x", createdAt: NOW - 45_000 }),
   );
-  const fresh = await run(box, NOW, small);
+  const fresh = await run(box, NOW);
   assert.equal(fresh.busy, true);
   assert.deepEqual(keys(box), []);
   writeFileSync(
     lock,
-    JSON.stringify({ pid: 1, token: "x", createdAt: NOW - 33_001 }),
+    JSON.stringify({ pid: 1, token: "x", createdAt: NOW - 45_001 }),
   );
-  const taken = await run(box, NOW, small);
+  const taken = await run(box, NOW);
   assert.equal(taken.busy, undefined);
   assert.deepEqual(keys(box), ["session create", "send"]);
   assert.ok(!existsSync(lock));

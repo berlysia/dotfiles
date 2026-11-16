@@ -52,4 +52,3 @@
   - 「automatic choice (OPE_OP unset or empty)」: 11,759 ms かかった
   - 「a hanging op.exe --version is cut off by the limit and op is used」: 2,121 ms かかった
   - 全体実行の負荷は load 15〜20 だった。単独で 3 回流すと、3 回とも 59 件通った。時間の上限を超えたのか、別の理由かは確かめていない
-- `tests/ai-usage-muse.test.mjs` の「a lock older than 3 timeouts plus 30 seconds is taken over」: 2026-11-15 に、commit の hook の全体実行で 1 回落ちた（`torifune send timeout`、4224 ms）。差分は Document Workflow の CLI と hook だけの branch だった。このときの load average は 17 だった。直後に単独で 3 回流すと、3 回とも 54 件通った。やり直した全体実行でも通った。
