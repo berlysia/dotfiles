@@ -20,7 +20,6 @@ READABILITY_VER=$(jq -r '.dependencies["@mizchi/readability"] // empty' "$HOOKS_
 CHROME_DEVTOOLS_VER=$(jq -r '.dependencies["chrome-devtools-mcp"] // empty' "$PACKAGE_JSON")
 PLAYWRIGHT_VER=$(jq -r '.dependencies["@playwright/mcp"] // empty' "$PACKAGE_JSON")
 CONTEXT7_VER=$(jq -r '.dependencies["@upstash/context7-mcp"] // empty' "$PACKAGE_JSON")
-DRAWIO_VER=$(jq -r '.dependencies["@drawio/mcp"] // empty' "$PACKAGE_JSON")
 
 # Generate new content from versions
 # MCP shared mode: {{ .mcp.shared_mode }}
@@ -36,10 +35,6 @@ TEMPLATE_CONTENT=$(cat << EOF
       "type": "sse",
       "url": "http://localhost:18102/sse"
     },
-    "drawio": {
-      "type": "sse",
-      "url": "http://localhost:18103/sse"
-    },
 {{- else }}
     "readability": {
       "type": "stdio",
@@ -52,11 +47,6 @@ TEMPLATE_CONTENT=$(cat << EOF
       "command": "bunx",
       "args": ["@upstash/context7-mcp@${CONTEXT7_VER}"],
       "env": {}
-    },
-    "drawio": {
-      "type": "stdio",
-      "command": "bunx",
-      "args": ["@drawio/mcp@${DRAWIO_VER}"]
     },
 {{- end }}
     "chrome-devtools": {
@@ -119,7 +109,7 @@ cp "$TARGET_FILE" "$BACKUP_FILE"
 # - All other fields: preserve existing values
 jq --slurpfile template <(echo "$TEMPLATE_CONTENT") '
     . * $template[0] |
-    .mcpServers = (((.mcpServers // {}) | del(.vibe_kanban)) + ($template[0].mcpServers // {})) |
+    .mcpServers = (((.mcpServers // {}) | del(.vibe_kanban, .drawio)) + ($template[0].mcpServers // {})) |
     .installMethod = $template[0].installMethod |
     .preferredNotifChannel = $template[0].preferredNotifChannel |
     .defaultMode = $template[0].defaultMode
