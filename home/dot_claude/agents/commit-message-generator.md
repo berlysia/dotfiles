@@ -1,6 +1,6 @@
 ---
 name: commit-message-generator
-description: Use this agent when you need to generate semantic, meaningful git commit messages following conventional commit standards. Examples: <example>Context: User has staged changes and needs an appropriate commit message. user: 'I've staged authentication fixes. Generate a commit message.' assistant: 'I'll use the commit-message-generator agent to analyze the staged changes and create a semantic commit message following Angular conventions.' <commentary>The user needs a commit message that follows project conventions and accurately reflects the staged changes.</commentary></example> <example>Context: During commit workflow, need to generate message for specific change group. user: 'Generate commit message for the JWT implementation changes.' assistant: 'Let me use the commit-message-generator agent to create an appropriate commit message for these authentication changes.' <commentary>This requires analysis of specific changes and generation of semantic commit message with proper type, scope, and description.</commentary></example>
+description: Use to write a conventional-commit message for staged changes or a specific change group, with the right type, scope and description.
 model: haiku
 ---
 

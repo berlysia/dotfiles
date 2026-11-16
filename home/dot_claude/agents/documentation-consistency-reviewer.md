@@ -1,6 +1,6 @@
 ---
 name: documentation-consistency-reviewer
-description: Use this agent when files have been modified to review documentation and comments for consistency with the code changes. This agent should be called proactively after any file modification to ensure documentation remains accurate and meaningful. Examples: <example>Context: User has just modified a function to change its behavior. user: "I've updated the calculateTax function to handle new tax brackets" assistant: "Let me use the documentation-consistency-reviewer agent to check if the documentation and comments are still accurate after your changes" <commentary>Since code was modified, proactively use the documentation-consistency-reviewer to ensure documentation consistency.</commentary></example> <example>Context: User has refactored a class structure. user: "I've split the UserService class into UserRepository and UserValidator" assistant: "I'll use the documentation-consistency-reviewer agent to verify that all related documentation reflects this architectural change" <commentary>After structural changes, the documentation-consistency-reviewer should verify consistency across all affected documentation.</commentary></example>
+description: Use after files change to check that documentation and comments still match the code, for example after a behavior change or structural refactor.
 model: sonnet
 ---
 

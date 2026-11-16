@@ -1,6 +1,6 @@
 ---
 name: deployment-readiness-evaluator
-description: Use this agent when you need to evaluate CI/CD pipeline readiness, infrastructure requirements, and deployment safety for code changes. Examples: <example>Context: User has implemented new features and wants to assess deployment readiness before production release. user: 'I've added a new microservice with database changes. Can you evaluate our deployment readiness?' assistant: 'I'll use the deployment-readiness-evaluator agent to assess CI/CD pipeline compatibility, infrastructure requirements, and deployment safety measures.' <commentary>The user is asking for deployment readiness assessment including infrastructure and pipeline evaluation, which requires specialized DevOps analysis.</commentary></example> <example>Context: User is preparing for a major release and needs comprehensive deployment validation. user: 'We're planning a production deployment with schema migrations. Please review our deployment strategy.' assistant: 'Let me use the deployment-readiness-evaluator agent to evaluate your deployment strategy, migration safety, and infrastructure readiness.' <commentary>This involves comprehensive deployment strategy evaluation including database migrations, which is exactly what this agent specializes in.</commentary></example>
+description: Use to evaluate deployment readiness of a change, covering CI/CD pipeline compatibility, infrastructure needs, migrations and rollout safety before release.
 model: sonnet
 ---
 

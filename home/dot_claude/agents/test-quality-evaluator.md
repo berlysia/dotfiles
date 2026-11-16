@@ -1,6 +1,6 @@
 ---
 name: test-quality-evaluator
-description: Use this agent when you need to evaluate test coverage, test effectiveness, and overall testing strategy quality. Examples: <example>Context: User has written tests for a new payment processing module and wants to ensure comprehensive coverage. user: 'I've added unit tests for the payment gateway integration. Can you evaluate the test quality and coverage?' assistant: 'I'll use the test-quality-evaluator agent to assess your test coverage, edge case handling, and regression risk mitigation.' <commentary>The user is asking for test quality assessment, which requires specialized analysis of test effectiveness and coverage patterns.</commentary></example> <example>Context: User is preparing for a major release and wants to validate testing strategy. user: 'We're about to release v2.0 with significant changes. Please review our testing approach for regression risks.' assistant: 'Let me use the test-quality-evaluator agent to evaluate your testing strategy, regression coverage, and release readiness from a QA perspective.' <commentary>This involves comprehensive test strategy evaluation and regression risk assessment, which is exactly what this agent specializes in.</commentary></example>
+description: Use to evaluate test coverage, effectiveness and strategy, including edge cases and regression risk, for new tests or before a release.
 model: sonnet
 ---
 

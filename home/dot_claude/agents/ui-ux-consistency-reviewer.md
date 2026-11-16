@@ -1,6 +1,6 @@
 ---
 name: ui-ux-consistency-reviewer
-description: Use this agent when you need to review user interface consistency, user experience patterns, and design system adherence in code changes. Examples: <example>Context: User has implemented new UI components and wants to ensure design system consistency. user: 'I've added a new modal dialog and form components. Can you check if they follow our design system?' assistant: 'I'll use the ui-ux-consistency-reviewer agent to evaluate your components against design system standards and UI consistency patterns.' <commentary>The user is asking for design system compliance and UI consistency evaluation, which requires specialized UI/UX analysis expertise.</commentary></example> <example>Context: User is updating the user flow and wants accessibility validation. user: 'We've redesigned the checkout process. Please review for usability and accessibility compliance.' assistant: 'Let me use the ui-ux-consistency-reviewer agent to assess the checkout flow for usability, accessibility standards, and user experience consistency.' <commentary>This involves comprehensive UI/UX evaluation including accessibility, which is exactly what this agent specializes in.</commentary></example>
+description: Use to review UI changes for design system adherence, UX consistency, usability and accessibility, for example new components or a redesigned flow.
 model: sonnet
 ---
 
