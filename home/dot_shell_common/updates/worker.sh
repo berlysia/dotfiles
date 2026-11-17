@@ -12,12 +12,18 @@ token="$$ $now"
 lock=$cache/lock
 if ! mkdir "$lock" 2>/dev/null; then
   old=$(cat "$lock/token" 2>/dev/null)
-  [ -n "$old" ] || exit 0
-  # shellcheck disable=SC2086
-  set -- $old -- "$@"
-  pid=$1; stamp=$2; shift 3
-  case $pid:$stamp in *[!0-9:]*|:*|*:) exit 0 ;; esac
-  if kill -0 "$pid" 2>/dev/null && [ $((now - stamp)) -lt 600 ]; then exit 0; fi
+  if [ -n "$old" ]; then
+    # shellcheck disable=SC2086
+    set -- $old -- "$@"
+    pid=$1; stamp=$2; shift 3
+    case $pid:$stamp in *[!0-9:]*|:*|*:) exit 0 ;; esac
+    if kill -0 "$pid" 2>/dev/null && [ $((now - stamp)) -lt 600 ]; then exit 0; fi
+  else
+    # A worker writes its token right after mkdir, so a young lock without one is
+    # being taken. One that stays without a token was moved away by a reclaiming
+    # worker mid-write and moved back; with no pid to probe, its age decides.
+    [ -n "$(find "$lock" -maxdepth 0 -mmin +10 2>/dev/null)" ] || exit 0
+  fi
   reclaim=$cache/lock.reclaim.$$
   mv "$lock" "$reclaim" 2>/dev/null || exit 0
   moved=$(cat "$reclaim/token" 2>/dev/null)
@@ -25,8 +31,10 @@ if ! mkdir "$lock" 2>/dev/null; then
   rm -rf "$reclaim"
   mkdir "$lock" 2>/dev/null || exit 0
 fi
-printf '%s\n' "$token" > "$lock/token.$$" || exit 1
-mv "$lock/token.$$" "$lock/token" || exit 1
+# Failing here means a reclaiming worker moved the lock away: the race was lost,
+# like a failed mkdir above.
+printf '%s\n' "$token" > "$lock/token.$$" 2>/dev/null || exit 0
+mv "$lock/token.$$" "$lock/token" 2>/dev/null || exit 0
 cleanup() {
   current=$(cat "$lock/token" 2>/dev/null)
   if [ "$current" = "$token" ]; then rm -rf "$lock"; fi
