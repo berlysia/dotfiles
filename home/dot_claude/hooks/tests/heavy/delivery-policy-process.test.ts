@@ -847,8 +847,12 @@ describe(
         encoding: "utf8",
       });
       assert.equal(r.status, 32, `${r.stdout}${r.stderr}`);
+      assert.match(
+        r.stdout.split("\n")[0] ?? "",
+        /^delivery-policy: note: read the delivery-policy skill/,
+      );
       assert.equal(
-        r.stdout.trim(),
+        r.stdout.trim().split("\n").at(-1),
         `delivery-policy: 32: git push --no-follow-tags --recurse-submodules=no https://github.com/${FAKE_REPO}.git ${sha}:refs/heads/main`,
       );
     });

@@ -317,6 +317,46 @@ describe("delivery-policy CLI", () => {
     );
   });
 
+  it("prints a skill-reading note before the result line of 13, 31 and 33, never after it", async () => {
+    const NOTE = /^delivery-policy: note: read the delivery-policy skill/;
+    const notes = () =>
+      out
+        .trimEnd()
+        .split("\n")
+        .filter((l) => NOTE.test(l));
+    record("merge");
+    world.mergeStatus = 111;
+    world.mergeStderr = "gh-auth: locked";
+    assert.equal(await run("merge", "5"), 13);
+    assert.equal(notes().length, 1);
+    assert.match(lastLine() ?? "", /^delivery-policy: 13: /);
+
+    out = "";
+    world.mergeStatus = 0;
+    world.files = [".github/workflows/ci.yml"];
+    world.checkRuns = [
+      { name: "status-check", status: "COMPLETED", conclusion: "FAILURE" },
+    ];
+    assert.equal(await run("merge", "5"), 33);
+    assert.equal(notes().length, 1);
+    assert.match(lastLine() ?? "", /^delivery-policy: 33: /);
+    assert.ok(out.indexOf("note:") < out.indexOf("delivery-policy: 33:"));
+
+    out = "";
+    world.checkRuns = [
+      { name: "status-check", status: "COMPLETED", conclusion: "SUCCESS" },
+    ];
+    assert.equal(await run("merge", "5"), 31);
+    assert.equal(notes().length, 1);
+    assert.match(lastLine() ?? "", /^delivery-policy: 31: /);
+  });
+
+  it("prints no skill-reading note for a plain show", async () => {
+    record("merge");
+    assert.equal(await run("show"), 0);
+    assert.doesNotMatch(out, /note: read the delivery-policy skill/);
+  });
+
   it("wait-unlock retries a closed agent until gh succeeds", async () => {
     let attempts = 0;
     const custom = deps();
