@@ -9,6 +9,7 @@ import {
   symlinkSync,
   statSync,
   readdirSync,
+  utimesSync,
 } from "node:fs";
 import { join } from "node:path";
 import { fixture, withoutTimeout } from "./lib/shell-updates-fixture.mjs";
@@ -88,6 +89,32 @@ test("live and empty locks are respected; stale locks are reclaimed", (t) => {
   );
   assert.equal(f.run("chezmoi").status, 0);
   assert.ok(existsSync(join(f.cache, "chezmoi.checked")));
+});
+
+test("a lock left without a token is reclaimed once it is old", (t) => {
+  const f = fixture(t);
+  const lock = join(f.cache, "lock");
+  mkdirSync(lock);
+  // What a worker leaves when another worker moved its lock away between the
+  // token write and the rename, then moved it back.
+  writeFileSync(join(lock, "token.123"), "123 456\n");
+  const old = Date.now() / 1000 - 660;
+  utimesSync(lock, old, old);
+  const result = f.run("chezmoi");
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(f.cache, "chezmoi.checked")));
+  assert.equal(existsSync(lock), false);
+});
+
+test("a worker that cannot record its token exits 0 without checking", (t) => {
+  const f = fixture(t);
+  f.command(
+    "mv",
+    'case "$1" in */lock/token.*) exit 1 ;; esac; exec /usr/bin/mv "$@"',
+  );
+  const result = f.run("chezmoi");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(join(f.cache, "chezmoi.checked")), false);
 });
 
 test("worker reclaims dead and old live locks", (t) => {

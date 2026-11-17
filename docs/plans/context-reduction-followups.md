@@ -17,5 +17,4 @@
 - `sdk-cli`（remote-control の橋渡し）で起動したときに増える約 22〜29k トークンの大半は、dotfiles の外にある。占めるのは、claude-code-remote の MCP ツール（alwaysLoad）と、SDK モードの組み込みツールである。dotfiles から減らせるものは、見つかっていない。
 - `delivery-policy` を、読んでから動かす gate の対象にするかは決めていない。対象にするなら、ADR-0061 の K4 の改訂が要る。今は、CLI が終了コード 13、31、32、33 の結果行の前に、skill を読む案内を出す。
 - プロジェクト単位の MCP の有効化。agent-vm の前提（ADR-0018）を変えるので、別の作業にする。
-- `tests/shell-updates-signals.test.mjs` が、全体の実行で 1 度だけ落ちた。再実行では通った。原因は調べていない。
 - skill を外した効果は、一覧に出る件数で確かめる想定だった。`claude -p` の出力に skill の一覧が無いので、確かめていない。新規セッションの最初の system-reminder にある `- name:` の行を数えれば確かめられる。
