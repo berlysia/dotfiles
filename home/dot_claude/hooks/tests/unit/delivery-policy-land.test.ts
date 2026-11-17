@@ -187,6 +187,17 @@ describe("delivery-policy land", () => {
     assert.doesNotMatch(lastLine(), /--force|\+/);
   });
 
+  it("exit 32 prints a skill-reading note before the push line", async () => {
+    assert.equal(await land(), 32);
+    const lines = out.trimEnd().split("\n");
+    assert.match(lines.at(-1) ?? "", /^delivery-policy: 32: git push /);
+    assert.ok(
+      lines.some((l) =>
+        /^delivery-policy: note: read the delivery-policy skill/.test(l),
+      ),
+    );
+  });
+
   it("the result line pins the push to the one ref", async () => {
     await land();
     assert.match(lastLine(), /--no-follow-tags/);
@@ -414,7 +425,7 @@ describe("delivery-policy land", () => {
       assert.equal(await land(), 32);
       const lines = out.trimEnd().split("\n");
       assert.match(
-        lines.at(-2) ?? "",
+        lines.at(-3) ?? "",
         /^delivery-policy: note: the classic branch protection could not be read .*rejects the push/,
       );
       assert.match(lines.at(-1) ?? "", /^delivery-policy: 32: git push /);
@@ -422,7 +433,7 @@ describe("delivery-policy land", () => {
 
     it("a 404 that says Branch not protected prints no note", async () => {
       assert.equal(await land(), 32);
-      assert.doesNotMatch(out, /delivery-policy: note:/);
+      assert.doesNotMatch(out, /delivery-policy: note: the classic/);
     });
   });
 
@@ -608,6 +619,7 @@ describe("delivery-policy land", () => {
     // a default branch name cannot hold control characters (step 7), so the
     // URL is the only free text; it cannot either. The line is one line.
     await land();
-    assert.equal(out.trimEnd().split("\n").length, 1);
+    // the skill note line plus the result line
+    assert.equal(out.trimEnd().split("\n").length, 2);
   });
 });

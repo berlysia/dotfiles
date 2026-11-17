@@ -89,6 +89,16 @@ const GH_AUTH_CLOSED_EXIT = 111;
 const GH_APPROVAL_REQUIRED_TAG = "gh-auth: approval-required";
 const GH_AUTH_MERGE_CALLER = "delivery-policy-merge";
 
+/**
+ * Printed on its own line before the result line of the exits whose next step
+ * is in the delivery-policy skill (13, 31, 32, 33). It is not a result line
+ * (no number after "delivery-policy:"), and it comes first because callers
+ * read the LAST `delivery-policy: N:` line.
+ */
+const SKILL_NOTE_LINE =
+  "delivery-policy: note: read the delivery-policy skill (~/.claude/skills/delivery-policy/SKILL.md) before acting on the result line below";
+const SKILL_NOTE_EXITS: ReadonlySet<number> = new Set([13, 31, 32, 33]);
+
 const PER_CALL_TIMEOUT_MS = 10_000;
 // How long one (repo, PR, head sha) may keep asking to be run again.
 const TOTAL_WAIT_BUDGET_MS = 20 * 60_000;
@@ -978,6 +988,7 @@ async function runLand(
 ): Promise<number> {
   const say = (line: string) => deps.out(`${sanitizeLine(line)}\n`);
   const finish = (code: number, reason: string) => {
+    if (SKILL_NOTE_EXITS.has(code)) say(SKILL_NOTE_LINE);
     say(`delivery-policy: ${code}: ${reason}`);
     return code;
   };
@@ -1172,6 +1183,7 @@ async function runLoop(
       (code === 12 || code === 30 || code === 33 || code === 40)
         ? `${reason}; ${CLASSIC_HIDDEN_NOTE}`
         : reason;
+    if (SKILL_NOTE_EXITS.has(code)) say(SKILL_NOTE_LINE);
     say(`delivery-policy: ${code}: ${noted}`);
     return code;
   };
@@ -1567,6 +1579,7 @@ export async function runDeliveryPolicyCli(
     }
   } catch (error) {
     if (!(error instanceof GhAuthClosedError)) throw error;
+    deps.out(`${SKILL_NOTE_LINE}\n`);
     deps.out(
       `delivery-policy: 13: gh-auth closed: ${sanitizeLine(error.message)}\n`,
     );
