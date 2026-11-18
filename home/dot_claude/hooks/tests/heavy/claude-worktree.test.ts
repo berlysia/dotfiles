@@ -98,6 +98,17 @@ function listedPaths(repo: Repo): string[] {
     .map((line) => line.slice("worktree ".length));
 }
 
+function snapshotRefs(repo: Repo, name: string): string[] {
+  return git(
+    repo.dir,
+    "for-each-ref",
+    "--format=%(refname)",
+    `refs/claude-worktree/worktree-${name}/`,
+  )
+    .split("\n")
+    .filter(Boolean);
+}
+
 describe("createWorktree: placement and base", () => {
   it("C09: branches from origin/HEAD into ~/worktrees/<repo>/worktree-<name>", () => {
     const repo = createRepo(temp, { origin: true, localAhead: true });
@@ -782,7 +793,7 @@ describe("createWorktree: resume matrix", () => {
     for (const file of ["a.txt", "b.txt"])
       assert.equal(
         readFileSync(join(path, file), "utf8"),
-        git(path, "show", `HEAD:${file}`) + "\n",
+        `${git(path, "show", `HEAD:${file}`)}\n`,
       );
     assert.equal(existsSync(join(admin, "locked")), false);
     assert.equal(existsSync(join(admin, "index.lock")), false);
@@ -1208,6 +1219,168 @@ function commitIn(dir: string, file: string): void {
   git(dir, "commit", "-q", "-m", `add ${file}`);
 }
 
+describe("removeWorktree: snapshots", () => {
+  it("S05: a prunable registration with a remaining directory is not reported as removed", () => {
+    const repo = createRepo(temp);
+    const path = makeWorktree(repo, "prunable-directory");
+    writeFileSync(join(path, "notes.txt"), "keep\n");
+    rmSync(join(path, ".git"));
+    expectRemoveFail(remove(repo, path), "path-remains");
+    assert.equal(readFileSync(join(path, "notes.txt"), "utf8"), "keep\n");
+    assert.equal(branchExists(repo, "worktree-prunable-directory"), true);
+  });
+  it("S01: tracked edits and untracked notes are saved, but ignored secrets are excluded", () => {
+    const repo = createRepo(temp);
+    appendFileSync(join(repo.commonDir, "info", "exclude"), "\n.env\n");
+    const path = makeWorktree(repo, "snapshot");
+    writeFileSync(join(path, "a.txt"), "edited\n");
+    writeFileSync(join(path, "notes.txt"), "notes\n");
+    writeFileSync(join(path, ".env"), "PRIVATE=1\n");
+    const parent = git(path, "rev-parse", "HEAD");
+    expectRemoved(remove(repo, path));
+    const refs = snapshotRefs(repo, "snapshot");
+    assert.equal(refs.length, 1);
+    assert.match(refs[0] ?? "", /\/\d{8}T\d{6}Z$/);
+    assert.equal(git(repo.dir, "show", `${refs[0]}:a.txt`), "edited");
+    assert.equal(git(repo.dir, "show", `${refs[0]}:notes.txt`), "notes");
+    assert.equal(git(repo.dir, "rev-parse", `${refs[0]}^`), parent);
+    assert.equal(
+      git(repo.dir, "ls-tree", "-r", "--name-only", refs[0] ?? "").includes(
+        ".env",
+      ),
+      false,
+    );
+    assert.equal(existsSync(path), false);
+    assert.equal(branchExists(repo, "worktree-snapshot"), true);
+    assert.equal(
+      git(
+        repo.dir,
+        "config",
+        "--get",
+        "branch.worktree-snapshot.claudeWorktree",
+      ),
+      "true",
+    );
+  });
+
+  for (const command of ["commit-tree", "update-ref"] as const) {
+    it(`S02: ${command} failure preserves the checkout, files, real index and refs`, () => {
+      const repo = createRepo(temp);
+      const path = makeWorktree(repo, "save-failure");
+      writeFileSync(join(path, "a.txt"), "staged\n");
+      git(path, "add", "a.txt");
+      writeFileSync(join(path, "a.txt"), "unstaged\n");
+      writeFileSync(join(path, "notes.txt"), "notes\n");
+      const index = join(
+        readFileSync(join(path, ".git"), "utf8").trim().slice(8),
+        "index",
+      );
+      const before = readFileSync(index);
+      const tip = git(repo.dir, "rev-parse", "worktree-save-failure");
+      const { deps } = interceptGit([
+        {
+          match: (call) =>
+            command === "commit-tree"
+              ? call.args.includes("commit-tree")
+              : call.args[0] === "update-ref" && call.args[1] !== "-d",
+          replace: GIT_FAILURE,
+        },
+      ]);
+      const result = expectRemoveFail(remove(repo, path, deps), "kept-work");
+      assert.equal(result.detail, "snapshot-failed");
+      assert.match(result.message, /injected failure/);
+      assert.equal(readFileSync(join(path, "a.txt"), "utf8"), "unstaged\n");
+      assert.equal(readFileSync(join(path, "notes.txt"), "utf8"), "notes\n");
+      assert.deepEqual(readFileSync(index), before);
+      assert.equal(git(repo.dir, "rev-parse", "worktree-save-failure"), tip);
+      assert.equal(
+        git(
+          repo.dir,
+          "config",
+          "--get",
+          "branch.worktree-save-failure.claudeWorktree",
+        ),
+        "true",
+      );
+      assert.deepEqual(snapshotRefs(repo, "save-failure"), []);
+      assert.ok(listedPaths(repo).includes(path));
+    });
+  }
+
+  it("S03: a snapshot ref collision uses a suffix and never overwrites the existing ref", () => {
+    const repo = createRepo(temp);
+    const path = makeWorktree(repo, "collision");
+    writeFileSync(join(path, "notes.txt"), "saved\n");
+    const occupied = "refs/claude-worktree/worktree-collision/20261118T101500Z";
+    const { deps, calls } = interceptGit(
+      [
+        {
+          match: (call) =>
+            call.args[0] === "update-ref" && call.args[1] === occupied,
+          before: () => {
+            git(repo.dir, "update-ref", occupied, repo.baseSha);
+          },
+        },
+      ],
+      { now: () => Date.parse("2026-11-18T10:15:00Z") },
+    );
+    expectRemoved(remove(repo, path, deps));
+    assert.equal(git(repo.dir, "rev-parse", occupied), repo.baseSha);
+    const saved = snapshotRefs(repo, "collision").filter(
+      (ref) => ref !== occupied,
+    );
+    assert.equal(saved.length, 1);
+    assert.match(saved[0] ?? "", /20261118T101500Z-1$/);
+    assert.equal(git(repo.dir, "show", `${saved[0]}:notes.txt`), "saved");
+    const publications = calls.filter(
+      (call) => call.args[0] === "update-ref" && call.args[1] !== "-d",
+    );
+    assert.ok(publications.length >= 2);
+    for (const call of publications)
+      assert.equal(call.args.at(-1), "0".repeat(repo.baseSha.length));
+  });
+
+  it("S04: only the temporary index is passed through the hardened git environment", () => {
+    const repo = createRepo(temp);
+    const path = makeWorktree(repo, "private-index");
+    writeFileSync(join(path, "a.txt"), "staged\n");
+    git(path, "add", "a.txt");
+    writeFileSync(join(path, "a.txt"), "unstaged\n");
+    const index = join(
+      readFileSync(join(path, ".git"), "utf8").trim().slice(8),
+      "index",
+    );
+    const before = readFileSync(index);
+    const { deps, calls } = interceptGit([
+      {
+        match: ["worktree", "remove"],
+        before: () => assert.deepEqual(readFileSync(index), before),
+      },
+    ]);
+    const savedEnv = process.env.GIT_INDEX_FILE;
+    const ambient = join(temp.make("cwt-ambient-index-"), "index");
+    writeFileSync(ambient, "never write here\n");
+    process.env.GIT_INDEX_FILE = ambient;
+    try {
+      expectRemoved(remove(repo, path, deps));
+    } finally {
+      if (savedEnv === undefined) delete process.env.GIT_INDEX_FILE;
+      else process.env.GIT_INDEX_FILE = savedEnv;
+    }
+    assert.equal(readFileSync(ambient, "utf8"), "never write here\n");
+    const scoped = calls.filter((call) => call.indexFile !== undefined);
+    assert.ok(scoped.length >= 3);
+    for (const call of scoped) {
+      assert.notEqual(call.indexFile, index);
+      assert.notEqual(call.indexFile, ambient);
+      assert.equal(existsSync(call.indexFile ?? ""), false);
+    }
+    const ref = snapshotRefs(repo, "private-index")[0];
+    assert.ok(ref);
+    assert.equal(git(repo.dir, "show", `${ref}:a.txt`), "unstaged");
+  });
+});
+
 // Moves a branch tip to a new commit without going through the code under test.
 function moveTip(repo: Repo, branch: string): void {
   const moved = git(
@@ -1253,6 +1426,8 @@ describe("removeWorktree: preservation matrix", () => {
     const mark = git(
       repo.dir,
       "config",
+      "--default",
+      "missing",
       "--get",
       `branch.worktree-${name}.claudeWorktree`,
     );
@@ -1266,6 +1441,8 @@ describe("removeWorktree: preservation matrix", () => {
       git(
         repo.dir,
         "config",
+        "--default",
+        "missing",
         "--get",
         `branch.worktree-${name}.claudeWorktree`,
       ),
@@ -1278,13 +1455,27 @@ describe("removeWorktree: preservation matrix", () => {
   }
 
   for (const mode of ["tracked", "untracked"] as const) {
-    it(`K01: ${mode} changes keep the checkout and ownership`, () => {
+    it(`K01: ${mode} changes are snapshotted before removing the checkout`, () => {
       const repo = createRepo(temp);
       const path = makeWorktree(repo, mode);
       const file = mode === "tracked" ? "a.txt" : "notes.txt";
       writeFileSync(join(path, file), "preserve\n");
-      assertKept(repo, mode, path, "has-changes");
-      assert.equal(readFileSync(join(path, file), "utf8"), "preserve\n");
+      const parent = git(path, "rev-parse", "HEAD");
+      expectRemoved(remove(repo, path));
+      const refs = snapshotRefs(repo, mode);
+      assert.equal(refs.length, 1);
+      assert.equal(git(repo.dir, "show", `${refs[0]}:${file}`), "preserve");
+      assert.equal(git(repo.dir, "rev-parse", `${refs[0]}^`), parent);
+      assert.equal(existsSync(path), false);
+      assert.equal(
+        git(
+          repo.dir,
+          "config",
+          "--get",
+          `branch.worktree-${mode}.claudeWorktree`,
+        ),
+        "true",
+      );
     });
   }
 
@@ -1295,7 +1486,7 @@ describe("removeWorktree: preservation matrix", () => {
     ".entire/x",
     "build/output",
   ]) {
-    it(`K02: ignored ${file} is preserved`, () => {
+    it(`K02: ignored ${file} is removed without a snapshot`, () => {
       const repo = createRepo(temp);
       appendFileSync(
         join(repo.commonDir, "info", "exclude"),
@@ -1304,10 +1495,38 @@ describe("removeWorktree: preservation matrix", () => {
       const path = makeWorktree(repo, "ignored");
       mkdirSync(join(path, file, ".."), { recursive: true });
       writeFileSync(join(path, file), "A=1\n");
-      assertKept(repo, "ignored", path, "has-ignored");
-      assert.equal(readFileSync(join(path, file), "utf8"), "A=1\n");
+      expectRemoved(remove(repo, path));
+      assert.equal(existsSync(path), false);
+      assert.deepEqual(snapshotRefs(repo, "ignored"), []);
+      assert.equal(branchExists(repo, "worktree-ignored"), true);
+      assert.equal(
+        git(
+          repo.dir,
+          "config",
+          "--get",
+          "branch.worktree-ignored.claudeWorktree",
+        ),
+        "true",
+      );
     });
   }
+
+  it("K06: an unmarked branch with work keeps its entire checkout", () => {
+    const repo = createRepo(temp);
+    const path = makeWorktree(repo, "unowned-work");
+    commitIn(path, "committed.txt");
+    writeFileSync(join(path, "notes.txt"), "keep\n");
+    git(
+      repo.dir,
+      "config",
+      "--unset-all",
+      "branch.worktree-unowned-work.claudeWorktree",
+    );
+    assertKept(repo, "unowned-work", path, "unowned");
+    assert.deepEqual(snapshotRefs(repo, "unowned-work"), []);
+    assert.equal(expectOk(create(repo, "unowned-work")).path, path);
+    assert.equal(readFileSync(join(path, "notes.txt"), "utf8"), "keep\n");
+  });
 
   it("K03: a shared .tmp symlink is disposable while its target survives", () => {
     const repo = createRepo(temp);
@@ -1417,6 +1636,33 @@ describe("removeWorktree: preservation matrix", () => {
     });
     assert.equal(readFileSync(join(path, ".env"), "utf8"), "A=1\n");
   });
+
+  it("K07: SubagentStop still removes only node_modules and the shared .tmp link", () => {
+    const repo = createRepo(temp);
+    appendFileSync(
+      join(repo.commonDir, "info", "exclude"),
+      "\nnode_modules/\n.tmp\n",
+    );
+    mkdirSync(join(repo.dir, ".tmp"));
+    writeFileSync(join(repo.dir, ".tmp", "plan.md"), "shared\n");
+    const path = makeAgentWorktree(repo);
+    mkdirSync(join(path, "node_modules"));
+    writeFileSync(join(path, "node_modules", "dependency"), "cache\n");
+    symlinkSync(join(repo.dir, ".tmp"), join(path, ".tmp"));
+    const { deps, calls } = interceptGit();
+    assert.deepEqual(cleanup(repo, AGENT, deps), { action: "removed" });
+    assert.equal(existsSync(path), false);
+    assert.equal(
+      readFileSync(join(repo.dir, ".tmp", "plan.md"), "utf8"),
+      "shared\n",
+    );
+    assert.equal(
+      calls.some(
+        (call) => call.args[1] === "remove" && call.args.includes("--force"),
+      ),
+      false,
+    );
+  });
 });
 
 describe("removeWorktree: K4 judgement and branch handling", () => {
@@ -1444,72 +1690,101 @@ describe("removeWorktree: K4 judgement and branch handling", () => {
     );
   });
 
-  it("C29: a commit keeps the whole worktree with tip-moved", () => {
+  it("C29: commits-only removal keeps the branch and the next create reattaches its tip", () => {
     const repo = createRepo(temp);
     const path = makeWorktree(repo, "worked");
     commitIn(path, "w.txt");
-    const result = expectRemoveFail(remove(repo, path), "kept-work");
-    assert.equal(result.detail, "tip-moved");
-    assert.equal(existsSync(path), true);
-    assert.equal(branchExists(repo, "worktree-worked"), true);
+    const tip = git(path, "rev-parse", "HEAD");
+    const { deps, calls } = interceptGit();
+    expectRemoved(remove(repo, path, deps));
+    assert.equal(existsSync(path), false);
+    assert.equal(git(repo.dir, "rev-parse", "worktree-worked"), tip);
+    assert.equal(
+      git(repo.dir, "config", "--get", "branch.worktree-worked.claudeWorktree"),
+      "true",
+    );
+    assert.deepEqual(snapshotRefs(repo, "worked"), []);
+    assert.ok(
+      calls.some(
+        (call) => call.args.join(" ") === `worktree remove --force -- ${path}`,
+      ),
+    );
+    const again = expectOk(create(repo, "worked"));
+    assert.equal(again.path, path);
+    assert.equal(again.reused, true);
+    assert.equal(git(path, "rev-parse", "HEAD"), tip);
+    assert.equal(readFileSync(join(path, "w.txt"), "utf8"), "w.txt\n");
   });
 
-  it("C30: a branch reset back to its creation commit is still work", () => {
+  it("C30: a reset branch is removed but its branch and ownership remain", () => {
     const repo = createRepo(temp);
     const path = makeWorktree(repo, "reset");
     commitIn(path, "w.txt");
     git(path, "reset", "-q", "--hard", "HEAD~1");
-    const result = expectRemoveFail(remove(repo, path), "kept-work");
-    assert.equal(result.detail, "reflog-not-single-creation");
-    assert.equal(existsSync(path), true);
+    expectRemoved(remove(repo, path));
+    assert.equal(existsSync(path), false);
     assert.equal(branchExists(repo, "worktree-reset"), true);
+    assert.equal(
+      git(repo.dir, "config", "--get", "branch.worktree-reset.claudeWorktree"),
+      "true",
+    );
   });
 
-  it("C30: a worktree created with reflogs disabled keeps its branch", () => {
+  it("C30: a branch with disabled reflogs is removed but its branch remains", () => {
     const repo = createRepo(temp);
     git(repo.dir, "config", "core.logAllRefUpdates", "false");
     const path = makeWorktree(repo, "nolog");
-    const result = expectRemoveFail(remove(repo, path), "kept-work");
-    assert.equal(result.detail, "reflog-not-single-creation");
-    assert.equal(existsSync(path), true);
+    expectRemoved(remove(repo, path));
+    assert.equal(existsSync(path), false);
     assert.equal(branchExists(repo, "worktree-nolog"), true);
   });
 
-  it("C31: detached HEAD with a commit is unexpected-head and nothing is removed", () => {
+  it("C31: a detached commit is preserved as the snapshot parent", () => {
     const repo = createRepo(temp);
     const path = makeWorktree(repo, "detached");
     git(path, "checkout", "-q", "--detach");
     commitIn(path, "d.txt");
-    assert.equal(
-      expectRemoveFail(remove(repo, path), "kept-work").detail,
-      "unexpected-head",
-    );
-    assert.equal(existsSync(path), true);
+    const tip = git(path, "rev-parse", "HEAD");
+    expectRemoved(remove(repo, path));
+    const refs = snapshotRefs(repo, "detached");
+    assert.equal(refs.length, 1);
+    assert.equal(git(repo.dir, "rev-parse", `${refs[0]}^`), tip);
+    assert.equal(git(repo.dir, "show", `${refs[0]}:d.txt`), "d.txt");
+    assert.equal(existsSync(path), false);
     assert.equal(branchExists(repo, "worktree-detached"), true);
   });
 
-  it("C31: another branch checked out in the worktree is unexpected-head", () => {
+  it("C31: switched HEAD and untracked work are saved above the other branch tip", () => {
     const repo = createRepo(temp);
     const path = makeWorktree(repo, "switched");
-    git(path, "checkout", "-q", "-b", "other-work");
+    git(path, "checkout", "-q", "-b", "feat/x");
     commitIn(path, "o.txt");
-    assert.equal(
-      expectRemoveFail(remove(repo, path), "kept-work").detail,
-      "unexpected-head",
-    );
-    assert.equal(existsSync(path), true);
-    assert.equal(branchExists(repo, "other-work"), true);
+    writeFileSync(join(path, "notes.txt"), "notes\n");
+    const tip = git(path, "rev-parse", "HEAD");
+    expectRemoved(remove(repo, path));
+    const refs = snapshotRefs(repo, "switched");
+    assert.equal(refs.length, 1);
+    assert.equal(git(repo.dir, "rev-parse", `${refs[0]}^`), tip);
+    assert.equal(git(repo.dir, "rev-parse", "feat/x"), tip);
+    assert.equal(git(repo.dir, "show", `${refs[0]}:notes.txt`), "notes");
+    assert.equal(existsSync(path), false);
+    assert.equal(branchExists(repo, "worktree-switched"), true);
   });
 
-  it("C31: a branch that disagrees with the directory name is unexpected-head", () => {
+  it("C31: a clean different HEAD is still saved in a snapshot", () => {
     const repo = createRepo(temp);
     const path = makeWorktree(repo, "mismatch");
     git(path, "checkout", "-q", "-B", "worktree-other");
+    const tip = git(path, "rev-parse", "HEAD");
+    expectRemoved(remove(repo, path));
+    const refs = snapshotRefs(repo, "mismatch");
+    assert.equal(refs.length, 1);
+    assert.equal(git(repo.dir, "rev-parse", `${refs[0]}^`), tip);
     assert.equal(
-      expectRemoveFail(remove(repo, path), "kept-work").detail,
-      "unexpected-head",
+      git(repo.dir, "rev-parse", `${refs[0]}^{tree}`),
+      git(repo.dir, "rev-parse", `${tip}^{tree}`),
     );
-    assert.equal(existsSync(path), true);
+    assert.equal(existsSync(path), false);
     assert.equal(branchExists(repo, "worktree-mismatch"), true);
   });
 
@@ -1815,12 +2090,15 @@ describe("removeWorktree: prunable, failures and the deadline", () => {
       writeFileSync(join(sub, "f.txt"), "f\n");
       try {
         chmodSync(sub, 0o555);
-        expectRemoveFail(remove(repo, path), "kept-work");
+        expectRemoveFail(remove(repo, path), "path-remains");
       } finally {
         chmodSync(sub, 0o755);
       }
       assert.ok(existsSync(path));
       assert.equal(branchExists(repo, "worktree-rodir"), true);
+      const refs = snapshotRefs(repo, "rodir");
+      assert.equal(refs.length, 1);
+      assert.equal(git(repo.dir, "show", `${refs[0]}:sub/f.txt`), "f");
     },
   );
 });

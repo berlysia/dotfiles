@@ -219,9 +219,21 @@ function handleRemove(
       ]);
     }
     const lines: string[] = [];
+    if (result.snapshot) {
+      const { ref, recovery, log } = result.snapshot;
+      return finish(0, [
+        `worktree snapshot ${ref}; restore: ${recovery.argv.map(quoteShell).join(" ")}; history: ${log.argv.map(quoteShell).join(" ")}`,
+      ]);
+    }
     if (result.keptBranch) {
       const { name, reason } = result.keptBranch;
-      lines.push(`kept branch ${name}: ${reason}`);
+      const resumable =
+        reason === "tip-moved" ||
+        reason === "reflog-not-single-creation" ||
+        reason === "has-ignored";
+      lines.push(
+        `kept branch ${name}: ${reason}${resumable ? "; next create re-attaches it" : ""}`,
+      );
       if (reason === "prunable" || reason === "remove-incomplete") {
         lines.push("to drop the stale registration, run: git worktree prune");
       }

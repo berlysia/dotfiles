@@ -163,6 +163,7 @@ export type RecordedCall = {
   cwd: string;
   kind: GitKind;
   timeoutMs: number;
+  indexFile?: string;
 };
 
 export type InterceptRule = {

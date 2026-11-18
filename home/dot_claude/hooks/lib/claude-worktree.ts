@@ -3,14 +3,17 @@ import {
   constants,
   existsSync,
   lstatSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   readdirSync,
   rmdirSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import {
   basename,
   dirname,
@@ -684,7 +687,15 @@ export type KeptReason =
   | "remove-incomplete"
   | "cas-missed"
   | "unowned"
+  | "snapshot"
+  | "has-ignored"
   | "ownership-cleanup-failed";
+
+export type WorktreeSnapshot = {
+  ref: string;
+  recovery: Recovery;
+  log: Recovery;
+};
 
 export type RemoveResult =
   // ok: true <=> worktree_path does not exist after the call. `removed` says
@@ -693,6 +704,7 @@ export type RemoveResult =
       ok: true;
       removed: boolean;
       keptBranch?: { name: string; reason: KeptReason };
+      snapshot?: WorktreeSnapshot;
     }
   | {
       ok: false;
@@ -704,7 +716,12 @@ export type RemoveResult =
         | "path-remains";
       message: string;
     }
-  | { ok: false; reason: "kept-work"; detail: WorkDetail; message: string };
+  | {
+      ok: false;
+      reason: "kept-work";
+      detail: WorkDetail | "snapshot-failed";
+      message: string;
+    };
 
 export type SubagentCleanupResult =
   | { action: "none" }
@@ -1013,9 +1030,8 @@ function isWorkDone(
   return { kind: "done", tip: tip.stdout };
 }
 
-// WorktreeRemove (K5): remove a "removable" worktree, and its branch only when
-// K4 says nothing new was done. Order: location -> registration -> HEAD -> K4
-// -> clean and ignored-file checks -> non-forced remove -> path check -> owned CAS delete.
+// WorktreeRemove preserves work in the branch or a snapshot before removing
+// its owned checkout. Only an untouched checkout loses its branch and mark.
 export function removeWorktree(
   input: { worktreePath: string; cwd: string },
   deps: Deps = defaultDeps(),
@@ -1081,40 +1097,110 @@ export function removeWorktree(
   const branchName = managedBranchName(repo, canonical) ?? basename(canonical);
   const ref = `refs/heads/${branchName}`;
   // 3. Registered but the directory is gone: leave registration and branch.
-  if (registered.prunable || !exists) {
+  if (!exists) {
     return {
       ok: true,
       removed: false,
       keptBranch: { name: branchName, reason: "prunable" },
     };
   }
+  if (registered.prunable)
+    return fail(
+      "path-remains",
+      `${worktreePath} is registered as prunable but its directory still exists`,
+    );
 
   const unsafePath = verifyManagedPath(repo, registered.path);
   if (unsafePath)
     return fail("outside-managed-dirs", `${unsafePath}; leaving it alone`);
+  const kept = (
+    detail: WorkDetail | "snapshot-failed",
+    message = `${worktreePath} has work (${detail}); leaving it alone`,
+  ): RemoveResult => ({ ok: false, reason: "kept-work", detail, message });
+  const owned = git(
+    ["config", "--bool", "--get", `branch.${branchName}.claudeWorktree`],
+    "read",
+    repo.main.path,
+  );
+  if (!owned.ok && owned.timedOut)
+    return fail("path-remains", "git config timed out");
+  if (!owned.ok || owned.stdout !== "true") return kept("unowned");
   const head = readHeadRef(git, registered.path);
   if (!head.ok) return fail("path-remains", head.message);
   const judgement = judgeCheckout(git, repo, registered.path, ref, head.ref);
   if (judgement.kind === "failed")
     return fail("path-remains", judgement.message);
-  if (judgement.kind !== "done") {
-    const detail =
-      judgement.kind === "unexpected-head"
-        ? "unexpected-head"
-        : judgement.reason;
-    return {
-      ok: false,
-      reason: "kept-work",
-      detail,
-      message: `${worktreePath} has work (${detail}); leaving it alone`,
-    };
+  if (judgement.kind === "has-work" && judgement.reason === "unowned")
+    return kept("unowned");
+  let snapshot: WorktreeSnapshot | undefined;
+  const noWork = judgement.kind === "done";
+  let keptReason: KeptReason =
+    judgement.kind === "has-work" && judgement.reason === "has-ignored"
+      ? "has-ignored"
+      : judgement.kind === "has-work" &&
+          judgement.reason === "reflog-not-single-creation"
+        ? "reflog-not-single-creation"
+        : "tip-moved";
+  if (!noWork) {
+    const status = git(
+      ["status", "--porcelain", "--untracked-files=all", "-z"],
+      "read",
+      registered.path,
+    );
+    if (!status.ok)
+      return fail(
+        "path-remains",
+        `cannot inspect checkout: ${status.stderr.trim()}`,
+      );
+    const parent = git(
+      ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
+      "read",
+      registered.path,
+    );
+    if (!parent.ok || !SHA_PATTERN.test(parent.stdout))
+      return kept(
+        "snapshot-failed",
+        `cannot resolve snapshot parent: ${parent.ok ? parent.stdout : parent.stderr.trim()}`,
+      );
+    let snapshotNeeded = head.ref !== ref || status.stdout !== "";
+    if (!snapshotNeeded) {
+      const tip = git(
+        ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+        "read",
+        repo.main.path,
+      );
+      if (!tip.ok)
+        return fail(
+          "path-remains",
+          `cannot inspect branch tip: ${tip.stderr.trim()}`,
+        );
+      snapshotNeeded = tip.stdout !== parent.stdout;
+    }
+    if (snapshotNeeded) {
+      const saved = saveWorktreeSnapshot(
+        git,
+        deps,
+        repo,
+        registered.path,
+        branchName,
+        parent.stdout,
+      );
+      if (!saved.ok) return kept("snapshot-failed", saved.message);
+      snapshot = saved.snapshot;
+      keptReason = "snapshot";
+    }
   }
 
-  // Git rechecks cleanliness immediately before removing the checkout.
   const { result: removal } = removeCheckout(
     { git, deps, startedAt, repo },
     registered.path,
-    ["worktree", "remove", "--", registered.path],
+    [
+      "worktree",
+      "remove",
+      ...(noWork ? [] : ["--force"]),
+      "--",
+      registered.path,
+    ],
   );
   // 6. Trust the filesystem, not the exit code.
   if (!removal.ok) {
@@ -1128,6 +1214,7 @@ export function removeWorktree(
       ok: true,
       removed: true,
       keptBranch: { name: branchName, reason: "remove-incomplete" },
+      ...(snapshot ? { snapshot } : {}),
     };
   }
   if (pathMayExist(registered.path))
@@ -1135,6 +1222,13 @@ export function removeWorktree(
       "path-remains",
       `git worktree remove left ${registered.path} on disk`,
     );
+  if (judgement.kind !== "done")
+    return {
+      ok: true,
+      removed: true,
+      keptBranch: { name: branchName, reason: keptReason },
+      ...(snapshot ? { snapshot } : {}),
+    };
   const deletion = deleteBranchIfUntouched(
     git,
     repo.main.path,
@@ -1148,6 +1242,108 @@ export function removeWorktree(
         removed: true,
         keptBranch: { name: branchName, reason: deletion },
       };
+}
+
+function saveWorktreeSnapshot(
+  git: Git,
+  deps: Deps,
+  repo: RepoContext,
+  path: string,
+  branch: string,
+  parent: string,
+): { ok: true; snapshot: WorktreeSnapshot } | { ok: false; message: string } {
+  let temp: string | undefined;
+  try {
+    temp = realpathSync(
+      mkdtempSync(join(tmpdir(), "claude-worktree-snapshot-")),
+    );
+    const indexFile = join(temp, "index");
+    for (const args of [
+      ["read-tree", parent],
+      ["add", "--all", "--", "."],
+    ]) {
+      const result = git(args, "branch", path, indexFile);
+      if (!result.ok)
+        return {
+          ok: false,
+          message: `cannot prepare snapshot index: ${result.stderr.trim()}`,
+        };
+    }
+    const tree = git(["write-tree"], "branch", path, indexFile);
+    if (!tree.ok || !SHA_PATTERN.test(tree.stdout))
+      return {
+        ok: false,
+        message: `cannot write snapshot tree: ${tree.ok ? tree.stdout : tree.stderr.trim()}`,
+      };
+    const commit = git(
+      [
+        "-c",
+        "user.name=Claude Worktree",
+        "-c",
+        "user.email=claude-worktree@localhost",
+        "commit-tree",
+        tree.stdout,
+        "-p",
+        parent,
+        "-m",
+        `Claude worktree snapshot: ${branch}`,
+      ],
+      "branch",
+      path,
+    );
+    if (!commit.ok || !SHA_PATTERN.test(commit.stdout))
+      return {
+        ok: false,
+        message: `cannot commit snapshot: ${commit.ok ? commit.stdout : commit.stderr.trim()}`,
+      };
+    const timestamp = new Date(deps.now())
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace(/\.\d{3}Z$/, "Z");
+    const base = `refs/claude-worktree/${branch}/${timestamp}`;
+    for (let suffix = 0; ; suffix++) {
+      const ref = suffix === 0 ? base : `${base}-${suffix}`;
+      const published = git(
+        ["update-ref", ref, commit.stdout, "0".repeat(parent.length)],
+        "update-ref",
+        repo.main.path,
+      );
+      if (published.ok)
+        return {
+          ok: true,
+          snapshot: {
+            ref,
+            recovery: {
+              argv: ["git", "-C", repo.main.path, "checkout", ref, "--", "."],
+              cwd: repo.main.path,
+            },
+            log: {
+              argv: ["git", "-C", repo.main.path, "log", ref],
+              cwd: repo.main.path,
+            },
+          },
+        };
+      if (published.timedOut)
+        return {
+          ok: false,
+          message: `cannot publish snapshot: ${published.stderr.trim()}`,
+        };
+      const exists = git(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", ref],
+        "read",
+        repo.main.path,
+      );
+      if (!exists.ok)
+        return {
+          ok: false,
+          message: `cannot publish snapshot: ${published.stderr.trim()}`,
+        };
+    }
+  } catch (error) {
+    return { ok: false, message: `snapshot creation failed: ${String(error)}` };
+  } finally {
+    if (temp !== undefined) rmSync(temp, { recursive: true, force: true });
+  }
 }
 
 function deleteBranchIfUntouched(

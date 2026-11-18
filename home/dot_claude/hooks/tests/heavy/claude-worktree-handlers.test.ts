@@ -315,16 +315,79 @@ describe("structured create failures", () => {
     assert.equal(record.message, message);
   });
 
-  it("F05: Remove kept is one line, empty stdout and exit 1", () => {
-    const repo = createRepo(temp);
-    const path = makeWorktree(repo, "kept-output");
-    writeFileSync(join(path, "notes.txt"), "keep\n");
+  for (const command of ["commit-tree", "update-ref"] as const) {
+    it(`F05: failed ${command} leaves work with a one-line snapshot-failed result`, () => {
+      const repo = createRepo(temp);
+      const path = makeWorktree(repo, "kept-output");
+      writeFileSync(join(path, "notes.txt"), "keep\n");
+      const { deps } = interceptGit([
+        {
+          match: (call) =>
+            command === "commit-tree"
+              ? call.args.includes("commit-tree")
+              : call.args[0] === "update-ref" && call.args[1] !== "-d",
+          replace: GIT_FAILURE,
+        },
+      ]);
+      const result = handleWorktreeCleanup(removeInput(repo, path), deps);
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.stdout, "");
+      assert.equal(lineCount(result.stderr), 1);
+      assert.match(result.stderr, /^worktree kept \(snapshot-failed\): /);
+      assert.match(result.stderr, /git-worktree-cleanup/);
+      assert.equal(readFileSync(join(path, "notes.txt"), "utf8"), "keep\n");
+    });
+  }
+
+  it("F06: snapshot output gives a shell-safe restore command and git log command", () => {
+    const base = temp.make("cwh-snapshot-command-");
+    const dir = join(base, "parent'; touch pwned #", "snapshot-repo");
+    mkdirSync(dir, { recursive: true });
+    git(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, "add", "a.txt");
+    git(dir, "commit", "-qm", "base");
+    const repo: Repo = {
+      dir,
+      commonDir: join(dir, ".git"),
+      baseSha: git(dir, "rev-parse", "HEAD"),
+      originSha: null,
+    };
+    const path = makeWorktree(repo, "restore-output");
+    writeFileSync(join(path, "a.txt"), "edited\n");
+    writeFileSync(join(path, "notes.txt"), "notes\n");
     const result = handleWorktreeCleanup(removeInput(repo, path));
-    assert.equal(result.exitCode, 1);
+    assert.equal(result.exitCode, 0, result.stderr);
     assert.equal(result.stdout, "");
     assert.equal(lineCount(result.stderr), 1);
-    assert.match(result.stderr, /^worktree kept \(has-changes\): /);
-    assert.match(result.stderr, /git-worktree-cleanup/);
+    assert.match(
+      result.stderr,
+      /refs\/claude-worktree\/worktree-restore-output\//,
+    );
+    const restore = result.stderr
+      .trimEnd()
+      .split("; restore: ")[1]
+      ?.split("; history: ")[0];
+    const history = result.stderr.trimEnd().split("; history: ")[1];
+    assert.ok(restore && history, result.stderr);
+    const restored = spawnSync("bash", ["-c", restore], {
+      cwd: base,
+      env: process.env,
+      encoding: "utf8",
+    });
+    assert.equal(restored.status, 0, restored.stderr);
+    const logged = spawnSync("bash", ["-c", history], {
+      cwd: base,
+      env: process.env,
+      encoding: "utf8",
+    });
+    assert.equal(logged.status, 0, logged.stderr);
+    assert.notEqual(logged.stdout, "");
+    assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "edited\n");
+    assert.equal(readFileSync(join(dir, "notes.txt"), "utf8"), "notes\n");
+    assert.equal(existsSync(path), false);
+    assert.equal(existsSync(join(base, "pwned")), false);
+    assert.equal(existsSync(join(dir, "pwned")), false);
   });
 });
 
@@ -574,10 +637,13 @@ describe("handleWorktreeCleanup: WorktreeRemove", () => {
     git(worked, "add", "--", "w.txt");
     git(worked, "commit", "-q", "-m", "w");
     const kept = handleWorktreeCleanup(removeInput(repo, worked));
-    assert.equal(kept.exitCode, 1);
+    assert.equal(kept.exitCode, 0);
     assert.equal(lineCount(kept.stderr), 1);
-    assert.match(kept.stderr, /^worktree kept \(tip-moved\): /);
-    assert.ok(existsSync(worked));
+    assert.match(
+      kept.stderr,
+      /kept branch worktree-worked.*next create.*re-attach/,
+    );
+    assert.equal(existsSync(worked), false);
 
     const moved = makeWorktree(repo, "moved");
     const tipMoved = interceptGit([
@@ -590,9 +656,12 @@ describe("handleWorktreeCleanup: WorktreeRemove", () => {
       removeInput(repo, moved),
       tipMoved.deps,
     );
-    assert.equal(movedResult.exitCode, 1);
-    assert.match(movedResult.stderr, /^worktree kept \(tip-moved\): /);
-    assert.ok(existsSync(moved));
+    assert.equal(movedResult.exitCode, 0);
+    assert.match(
+      movedResult.stderr,
+      /kept branch worktree-moved.*next create.*re-attach/,
+    );
+    assert.equal(existsSync(moved), false);
 
     const stale = makeWorktree(repo, "stale");
     // Removing the directory behind git's back makes the registration prunable.

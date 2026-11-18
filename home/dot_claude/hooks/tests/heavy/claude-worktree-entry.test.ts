@@ -142,8 +142,12 @@ describe(
             writeFileSync(join(path, "a.txt"), `commit ${cycle}\n`);
             git(path, "add", "a.txt");
             git(path, "commit", "-qm", `work ${cycle}`);
-          } else if (mode === "switch" && cycle === 0) {
-            git(path, "switch", "-c", "feat/x");
+          } else if (mode === "switch") {
+            if (cycle === 0) git(path, "switch", "-c", "feat/x");
+            else git(path, "switch", "feat/x");
+            writeFileSync(join(path, "a.txt"), `switch ${cycle}\n`);
+            git(path, "add", "a.txt");
+            git(path, "commit", "-qm", `switch work ${cycle}`);
           } else if (mode === "tracked")
             writeFileSync(join(path, "a.txt"), `edit ${cycle}\n`);
           else if (mode === "untracked")
@@ -151,6 +155,16 @@ describe(
           else if (mode === "ignored")
             writeFileSync(join(path, ".env"), `A=${cycle}\n`);
           const before = snapshot();
+          const refs = () =>
+            git(
+              repo.dir,
+              "for-each-ref",
+              "--format=%(refname)",
+              `refs/claude-worktree/worktree-${name}/`,
+            )
+              .split("\n")
+              .filter(Boolean);
+          const previousRefs = refs();
           const removed = runBun(
             cleanupEntry,
             JSON.stringify({
@@ -162,19 +176,44 @@ describe(
           );
           assert.equal(
             removed.status,
-            mode === "none" ? 0 : 1,
+            0,
             `${mode}/${cycle}: ${removed.stderr}`,
           );
           assert.equal(removed.stdout, "");
-          assert.equal(existsSync(path), mode !== "none", `${mode}/${cycle}`);
+          assert.equal(existsSync(path), false, `${mode}/${cycle}`);
+          const saved = refs().filter((ref) => !previousRefs.includes(ref));
+          if (mode === "switch" || mode === "tracked" || mode === "untracked") {
+            assert.equal(saved.length, 1, `${mode}/${cycle}: one snapshot`);
+            const ref = saved[0] ?? "";
+            assert.equal(git(repo.dir, "rev-parse", `${ref}^`), before.tip);
+            for (const file of ["a.txt", "notes.txt"]) {
+              const content = before.files.find((row) => row[0] === file)?.[1];
+              if (content !== null && content !== undefined)
+                assert.equal(
+                  git(repo.dir, "show", `${ref}:${file}`),
+                  content.trimEnd(),
+                );
+            }
+            if (mode === "switch")
+              assert.equal(git(repo.dir, "rev-parse", "feat/x"), before.tip);
+          } else {
+            assert.deepEqual(saved, []);
+          }
           const again = runBun(createEntry, payload, env);
           assert.equal(again.status, 0, `${mode}/${cycle}: ${again.stderr}`);
           assert.equal(again.stdout, first.stdout);
-          assert.deepEqual(
-            snapshot(),
-            before,
-            `${mode}/${cycle}: work preserved`,
+          if (mode === "none" || mode === "commit")
+            assert.deepEqual(
+              snapshot(),
+              before,
+              `${mode}/${cycle}: committed work preserved`,
+            );
+          assert.equal(
+            git(path, "symbolic-ref", "HEAD"),
+            `refs/heads/worktree-${name}`,
           );
+          if (mode === "ignored")
+            assert.equal(existsSync(join(path, ".env")), false);
         }
       });
     }

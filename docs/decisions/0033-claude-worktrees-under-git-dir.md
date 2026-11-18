@@ -123,15 +123,24 @@ D2 の「再利用は同じ置き場・同じブランチで登録済みのと�
 
 **中断した add**: `git worktree add` をプロセスグループごと kill すると（WSL のハング、hook 自身の締め切り）、target は登録済み・`locked initializing`・checkout の途中で残る。git 2.43.0 で 2〜200 ms の 7 回とも、この形になった。未登録で中身のあるディレクトリは残らなかった。lock が add の時間の上限より新しければ、並行する add とみなして締め切りまで待つ。古ければその場で直す。ディレクトリが `.git` だけか無ければ外して作り直す。ファイルがあれば、`read-tree HEAD` と `-f` なしの `checkout-index -a` で欠けたファイルだけを足す。どちらの場合もファイルは消さない。
 
-**片付け**: `WorktreeRemove` と `SubagentStop` は同じ判定を使う。消すのは、次がすべて成り立つときだけである。
+**片付け**: worktree の状態ごとに、処遇を「消す」「退避して消す」「ほっとく」のどれか 1 つに決める。「作業なし」は、HEAD が自分のブランチで、D3 を満たし、`git status` に変更も未追跡のファイルも無く、ignored が `node_modules` と本体を指す `.tmp` の symlink だけであることを指す。
 
-- HEAD が自分のブランチである。
-- ブランチに所有の印がある。印の無いブランチの worktree を消すと、ブランチだけが残り、次の作成が `branch-exists` で止まるので、作業が無くても丸ごと残す（実装の後に見つけ、利用者が選んだ）。この変更より前に作られた worktree は、自動では消えない。
-- D3 を満たす。
-- `git status` に変更も未追跡のファイルも無い。
-- ignored が `node_modules` と、本体を指す `.tmp` の symlink だけである。
+| worktree の状態                                                   | `WorktreeRemove`                 | `SubagentStop` |
+| ----------------------------------------------------------------- | -------------------------------- | -------------- |
+| ブランチに所有の印が無い                                          | ほっとく                         | ほっとく       |
+| 作業なし                                                          | 消す。ブランチと印も消す         | 消す           |
+| commit だけ                                                       | 消す。ブランチと印は残す         | ほっとく       |
+| 未 commit の変更、未追跡のファイル、別ブランチか detached の HEAD | 退避して消す。ブランチと印は残す | ほっとく       |
+| `.env` などの ignored のファイルだけ                              | 消す。退避しない                 | ほっとく       |
+| 退避の作成に失敗した                                              | ほっとく                         | ―              |
 
-消すときは `--force` を付けない。どれかが外れたら何も消さずに exit 1 にする。公式 docs は、exit 0 を「消えた」、0 以外を「残った」と扱い、remote-control の片付けでは端末に `worktree removal failed, kept: <path>` と出る。`.env` などの ignored も作業として残す。新しい worktree にも ignored の `node_modules` と `.tmp` の symlink があるので、ignored を全部「作業」とすると何も消せない。残った worktree は `git-worktree-cleanup` で片付ける。対話の `claude --worktree` で利用者が「remove」を選んでも、作業があれば残る。hook の入力からは、利用者が選んだのか聞かれなかったのかを区別できない。
+`WorktreeRemove` は、対話の `claude --worktree` を終えるときに、利用者が「remove」を選んでも呼ばれる。初めの案は作業があれば残すものだったが、それでは利用者が自分で削除を選んでも worktree が消えず、利用者が認めなかった。hook の入力からは、利用者が選んだ削除か、聞かれない片付け（remote-control、ExitWorktree）かを区別できない。そこで、どちらでも消し、聞かれない片付けで作業を失わないよう、消す前に退避する。
+
+退避は、HEAD を親にして、tracked の変更と未追跡のファイルを入れた commit で、`refs/claude-worktree/<ブランチ名>/<UTC の時刻>` に置く。HEAD が別ブランチや detached でも、その commit は退避の親から辿れる。ignored のファイルは、秘密を git の object に書かないよう退避しない。commit はブランチに残り、印もあるので、次の作成が付け直して再開できる。
+
+印の無いブランチの worktree を消すと、ブランチだけが残り、次の作成が `branch-exists` で止まる。そこで作業の有無にかかわらず残す（実装の後に見つけ、利用者が選んだ）。この変更より前に作られた worktree は、利用者が「remove」を選んでも残り、`git-worktree-cleanup` で片付ける。
+
+残すときは exit 1 にする。公式 docs は、exit 0 を「消えた」、0 以外を「残った」と扱い、remote-control の片付けでは端末に `worktree removal failed, kept: <path>` と出る。`SubagentStop` は利用者の選択ではないので、作業がある限り残す。
 
 **失敗の出力**: 作成のすべての失敗は、stderr に 2 行を出す。1 行目は人が読む文で、shell 用に引用した戻し方のコマンドを付ける。2 行目は `worktree-create-failure: ` に続く JSON で、`{"v":1,"reason","message","recovery":{"argv":[…],"cwd":…}|null,"path"}` の形である。remote-control の側からは debug ログでしか見えないので、grep できる形にした。`recovery` を文字列でなく argv にしたのは、パスに shell の記号が入っても、写して実行したときに別の命令が動かないようにするためである。
 
