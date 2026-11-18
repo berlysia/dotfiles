@@ -507,16 +507,13 @@ describe("handleWorktreeCleanup: WorktreeRemove", () => {
     const path = join(repo.commonDir, "worktree", name);
     mkdirSync(join(repo.commonDir, "worktree"), { recursive: true });
     git(repo.dir, "worktree", "add", "-q", "-b", name, path);
+    git(repo.dir, "config", `branch.${name}.claudeWorktree`, "true");
     assert.equal(path, `${repo.commonDir}/worktree/${name}`);
 
     const result = handleWorktreeCleanup(removeInput(repo, path));
-    assert.deepEqual(result, {
-      stdout: "",
-      stderr: "kept branch worktree-legacy-remove: unowned\n",
-      exitCode: 0,
-    });
+    assert.deepEqual(result, { stdout: "", stderr: "", exitCode: 0 });
     assert.equal(existsSync(path), false);
-    assert.notEqual(git(repo.dir, "branch", "--list", name), "");
+    assert.equal(git(repo.dir, "branch", "--list", name), "");
   });
 
   it("C54: removes a removable worktree and exits 0 with nothing on stdout", () => {
@@ -649,15 +646,12 @@ describe("handleWorktreeCleanup: SubagentStop", () => {
     const path = join(repo.commonDir, "worktree", name);
     mkdirSync(join(repo.commonDir, "worktree"), { recursive: true });
     git(repo.dir, "worktree", "add", "-q", "-b", name, path);
+    git(repo.dir, "config", `branch.${name}.claudeWorktree`, "true");
 
     const result = handleWorktreeCleanup(stopInput(repo, AGENT));
-    assert.deepEqual(result, {
-      stdout: "",
-      stderr: `kept branch ${name}: unowned\n`,
-      exitCode: 0,
-    });
+    assert.deepEqual(result, { stdout: "", stderr: "", exitCode: 0 });
     assert.equal(existsSync(path), false);
-    assert.notEqual(git(repo.dir, "branch", "--list", name), "");
+    assert.equal(git(repo.dir, "branch", "--list", name), "");
   });
 
   it("C56: a non-string or missing agent_id, or a missing cwd, exits 0 with one stderr line", () => {

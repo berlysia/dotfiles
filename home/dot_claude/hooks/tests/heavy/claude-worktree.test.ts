@@ -1361,14 +1361,49 @@ describe("removeWorktree: preservation matrix", () => {
     assert.equal(branchExists(repo, "worktree-owned-clean"), false);
   });
 
-  it("K06: a human branch loses only its clean checkout", () => {
+  it("K06: a clean checkout of an unmarked branch is kept whole, so the next create can reuse it", () => {
     const repo = createRepo(temp);
     const path = worktreePath(repo, "worktree-human");
     assert.equal(reserveMarker(repo.commonDir, testHome, path).kind, "ok-same");
     git(repo.dir, "worktree", "add", "-b", "worktree-human", path);
-    expectRemoved(remove(repo, path));
-    assert.equal(existsSync(path), false);
+    assert.deepEqual(remove(repo, path), {
+      ok: false,
+      reason: "kept-work",
+      detail: "unowned",
+      message: `${path} has work (unowned); leaving it alone`,
+    });
+    assert.equal(existsSync(path), true);
     assert.equal(branchExists(repo, "worktree-human"), true);
+    assert.equal(expectOk(create(repo, "human")).path, path);
+  });
+
+  it("K06: a hook worktree created before ownership marks survives create -> remove -> create", () => {
+    const repo = createRepo(temp);
+    const first = expectOk(create(repo, "premark"));
+    git(
+      repo.dir,
+      "config",
+      "--unset",
+      "branch.worktree-premark.claudeWorktree",
+    );
+    assert.equal(remove(repo, first.path).ok, false);
+    assert.equal(expectOk(create(repo, "premark")).path, first.path);
+  });
+
+  it("K06: SubagentStop keeps a clean checkout of an unmarked branch", () => {
+    const repo = createRepo(temp);
+    const path = makeAgentWorktree(repo);
+    git(
+      repo.dir,
+      "config",
+      "--unset",
+      `branch.worktree-agent-${AGENT}.claudeWorktree`,
+    );
+    assert.deepEqual(cleanup(repo, AGENT), {
+      action: "kept",
+      detail: "unowned",
+    });
+    assert.equal(existsSync(path), true);
   });
 
   it("K07: SubagentStop preserves ignored .env with the shared predicate", () => {
@@ -1629,8 +1664,11 @@ describe("removeWorktree: what may be removed", () => {
       assert.equal(branchExists(repo, branch), true, branch);
     }
 
-    const removedLegacy = expectRemoved(remove(repo, legacy));
-    assert.equal(removedLegacy.removed, true);
+    // The legacy path is accepted as managed; its unmarked branch keeps it whole.
+    const keptLegacy = remove(repo, legacy);
+    assert.equal(keptLegacy.ok, false, JSON.stringify(keptLegacy));
+    if (!keptLegacy.ok) assert.equal(keptLegacy.reason, "kept-work");
+    assert.equal(existsSync(legacy), true);
     assert.equal(branchExists(repo, "feat/x"), true);
     const removedCurrent = expectRemoved(remove(repo, current));
     assert.equal(removedCurrent.removed, true);

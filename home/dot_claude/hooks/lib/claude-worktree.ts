@@ -722,6 +722,7 @@ export type SubagentCleanupResult =
         | "tip-moved"
         | "has-changes"
         | "has-ignored"
+        | "unowned"
         | "remove-failed"
         | "git-failed";
       // Why git was not run or the helper refused, when that is more than the detail says.
@@ -944,7 +945,8 @@ type WorkDetail =
   | "reflog-not-single-creation"
   | "tip-moved"
   | "has-changes"
-  | "has-ignored";
+  | "has-ignored"
+  | "unowned";
 
 type WorkJudgement =
   | { kind: "done"; tip: string }
@@ -1174,6 +1176,22 @@ function judgeCheckout(
 ): WorkJudgement {
   const work = isWorkDone(git, repo.main.path, ref, headRef);
   if (work.kind !== "done") return work;
+  // Removing the checkout of an unmarked branch would leave a branch that the
+  // next create refuses to adopt, so the session could never resume.
+  const owned = git(
+    [
+      "config",
+      "--bool",
+      "--get",
+      `branch.${ref.slice("refs/heads/".length)}.claudeWorktree`,
+    ],
+    "read",
+    repo.main.path,
+  );
+  if (!owned.ok && owned.timedOut)
+    return { kind: "failed", message: "git config timed out" };
+  if (!owned.ok || owned.stdout !== "true")
+    return { kind: "has-work", reason: "unowned" };
   const status = git(
     ["status", "--porcelain", "--untracked-files=all", "-z"],
     "read",
