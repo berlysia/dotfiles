@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, describe, it } from "node:test";
@@ -51,6 +60,145 @@ describe(
   "worktree entries as processes",
   { skip: !hasBun && "bun is not on PATH" },
   () => {
+    it("P03: a stdin read exception uses the same two-line KD3 failure", () => {
+      const inputDir = temp.make("cwt-entry-stdin-dir-");
+      const fd = openSync(inputDir, "r");
+      try {
+        const result = spawnSync("bun", [createEntry], {
+          stdio: [fd, "pipe", "pipe"],
+          encoding: "utf8",
+          env: { ...process.env, HOME: testHome },
+          timeout: 5000,
+        });
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stdout, "");
+        const lines = result.stderr.trimEnd().split("\n");
+        assert.equal(lines.length, 2, result.stderr);
+        assert.match(
+          lines[0] ?? "",
+          /^worktree create failed \(git-failed\): /,
+        );
+        assert.ok(lines[1]?.startsWith("worktree-create-failure: "));
+        const record = JSON.parse(
+          (lines[1] ?? "").slice("worktree-create-failure: ".length),
+        ) as {
+          v: number;
+          reason: string;
+          message: string;
+          recovery: null;
+          path: null;
+        };
+        assert.equal(record.v, 1);
+        assert.equal(record.reason, "git-failed");
+        assert.match(record.message, /EISDIR/);
+        assert.equal(record.recovery, null);
+        assert.equal(record.path, null);
+      } finally {
+        closeSync(fd);
+      }
+    });
+
+    for (const mode of [
+      "none",
+      "commit",
+      "switch",
+      "tracked",
+      "untracked",
+      "ignored",
+    ] as const) {
+      it(`P01: ${mode} survives three Create-Remove-Create cycles`, () => {
+        const repo = createRepo(temp);
+        const childHome = temp.make(`cwt-cycle-${mode}-home-`);
+        const env = {
+          ...process.env,
+          HOME: childHome,
+          XDG_CONFIG_HOME: join(childHome, ".config"),
+          AGENT_VM_MARKER: join(childHome, "no-vm-marker"),
+        };
+        const name = `cycle-${mode}`;
+        const path = join(
+          childHome,
+          "worktrees",
+          basename(repo.dir),
+          `worktree-${name}`,
+        );
+        appendFileSync(join(repo.commonDir, "info", "exclude"), "\n.env\n");
+        const payload = createPayload(repo.dir, name);
+        const first = runBun(createEntry, payload, env);
+        assert.equal(first.status, 0, first.stderr);
+        assert.equal(first.stdout, `${path}\n`);
+        const snapshot = () => ({
+          head: git(path, "symbolic-ref", "HEAD"),
+          tip: git(path, "rev-parse", "HEAD"),
+          files: ["a.txt", "notes.txt", ".env"].map((file) => [
+            file,
+            existsSync(join(path, file))
+              ? readFileSync(join(path, file), "utf8")
+              : null,
+          ]),
+        });
+        for (let cycle = 0; cycle < 3; cycle++) {
+          if (mode === "commit") {
+            writeFileSync(join(path, "a.txt"), `commit ${cycle}\n`);
+            git(path, "add", "a.txt");
+            git(path, "commit", "-qm", `work ${cycle}`);
+          } else if (mode === "switch" && cycle === 0) {
+            git(path, "switch", "-c", "feat/x");
+          } else if (mode === "tracked")
+            writeFileSync(join(path, "a.txt"), `edit ${cycle}\n`);
+          else if (mode === "untracked")
+            writeFileSync(join(path, "notes.txt"), `notes ${cycle}\n`);
+          else if (mode === "ignored")
+            writeFileSync(join(path, ".env"), `A=${cycle}\n`);
+          const before = snapshot();
+          const removed = runBun(
+            cleanupEntry,
+            JSON.stringify({
+              hook_event_name: "WorktreeRemove",
+              cwd: repo.dir,
+              worktree_path: path,
+            }),
+            env,
+          );
+          assert.equal(
+            removed.status,
+            mode === "none" ? 0 : 1,
+            `${mode}/${cycle}: ${removed.stderr}`,
+          );
+          assert.equal(removed.stdout, "");
+          assert.equal(existsSync(path), mode !== "none", `${mode}/${cycle}`);
+          const again = runBun(createEntry, payload, env);
+          assert.equal(again.status, 0, `${mode}/${cycle}: ${again.stderr}`);
+          assert.equal(again.stdout, first.stdout);
+          assert.deepEqual(
+            snapshot(),
+            before,
+            `${mode}/${cycle}: work preserved`,
+          );
+        }
+      });
+    }
+
+    it("P02: marker conflict is exactly two stderr lines from the entry process", () => {
+      const repo = createRepo(temp);
+      const other = createRepo(temp);
+      const root = join(testHome, "worktrees", basename(repo.dir));
+      mkdirSync(root, { recursive: true });
+      writeFileSync(join(root, ".common-dir"), `${other.commonDir}\n`);
+      const result = runBun(createEntry, createPayload(repo.dir, "conflict"));
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      const lines = result.stderr.trimEnd().split("\n");
+      assert.equal(lines.length, 2, result.stderr);
+      assert.ok(lines[1]?.startsWith("worktree-create-failure: "));
+      const record = JSON.parse(
+        (lines[1] ?? "").slice("worktree-create-failure: ".length),
+      ) as { v: number; reason: string; recovery: object | null };
+      assert.equal(record.v, 1);
+      assert.equal(record.reason, "path-occupied");
+      assert.ok(record.recovery);
+    });
+
     it("E01: worktree-create prints the path alone on stdout and exits 0", () => {
       const repo = createRepo(temp);
       const result = runBun(

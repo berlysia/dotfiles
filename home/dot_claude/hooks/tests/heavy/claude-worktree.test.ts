@@ -6,11 +6,13 @@ import {
   lstatSync,
   mkdirSync,
   realpathSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
+  utimesSync,
 } from "node:fs";
 import { basename, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -24,7 +26,7 @@ import type {
   RemoveResult,
   SubagentCleanupResult,
 } from "../../lib/claude-worktree.ts";
-import { DEADLINE_MS } from "../../lib/claude-worktree-git.ts";
+import { DEADLINE_MS, KIND_LIMIT_MS } from "../../lib/claude-worktree-git.ts";
 import type { Deps } from "../../lib/claude-worktree-git.ts";
 import { currentRoot } from "../../lib/worktree-locations.ts";
 import { reserveMarker } from "../../lib/worktree-marker.ts";
@@ -277,8 +279,7 @@ describe("createWorktree: occupied placement", () => {
   it("C17: unregistered directory at the target", () => {
     const repo = createRepo(temp);
     mkdirSync(worktreePath(repo, "worktree-occ"), { recursive: true });
-    expectFail(create(repo, "occ"), "path-occupied");
-    assert.equal(branchExists(repo, "worktree-occ"), false);
+    assert.equal(expectOk(create(repo, "occ")).reused, false);
   });
 
   it("C17: broken symlink at the target", () => {
@@ -293,7 +294,12 @@ describe("createWorktree: occupied placement", () => {
     const repo = createRepo(temp);
     const made = expectOk(create(repo, "det"));
     git(made.path, "checkout", "-q", "--detach");
-    expectFail(create(repo, "det"), "path-occupied");
+    const head = git(made.path, "rev-parse", "HEAD");
+    const reused = expectOk(create(repo, "det"));
+    assert.equal(reused.reused, true);
+    assert.equal(reused.path, made.path);
+    assert.equal(reused.warnings.length, 1);
+    assert.equal(git(made.path, "rev-parse", "HEAD"), head);
     assert.ok(existsSync(made.path));
   });
 
@@ -301,17 +307,33 @@ describe("createWorktree: occupied placement", () => {
     const repo = createRepo(temp);
     const made = expectOk(create(repo, "unborn"));
     git(repo.dir, "update-ref", "-d", "refs/heads/worktree-unborn");
-    const result = expectFail(create(repo, "unborn"), "path-occupied");
-    assert.ok(result.message.length > 0);
+    const result = expectOk(create(repo, "unborn"));
+    assert.equal(result.path, made.path);
+    assert.equal(result.reused, true);
+    assert.equal(result.warnings.length, 1);
+    assert.equal(
+      git(made.path, "symbolic-ref", "HEAD"),
+      "refs/heads/worktree-unborn",
+    );
     assert.ok(existsSync(made.path));
   });
 
-  it("C17: prunable registration is left alone and reported", () => {
+  it("C17: prunable registration is reattached without losing commits or unrelated registrations", () => {
     const repo = createRepo(temp);
     const made = expectOk(create(repo, "prun"));
+    commitIn(made.path, "saved.txt");
+    const tip = git(made.path, "rev-parse", "HEAD");
+    const away = addLinkedWorktree(temp, repo, "away");
+    rmSync(away, { recursive: true });
     rmSync(made.path, { recursive: true, force: true });
-    const result = expectFail(create(repo, "prun"), "path-occupied");
-    assert.match(result.message, /git worktree prune/);
+    const result = expectOk(create(repo, "prun"));
+    assert.equal(result.reused, true);
+    assert.equal(git(result.path, "rev-parse", "HEAD"), tip);
+    assert.equal(
+      readFileSync(join(result.path, "saved.txt"), "utf8"),
+      "saved.txt\n",
+    );
+    assert.ok(listedPaths(repo).includes(away));
     assert.ok(listedPaths(repo).includes(made.path));
     assert.equal(branchExists(repo, "worktree-prun"), true);
   });
@@ -319,11 +341,571 @@ describe("createWorktree: occupied placement", () => {
   it("C18: a branch with no worktree is branch-exists and is kept", () => {
     const repo = createRepo(temp);
     git(repo.dir, "branch", "worktree-lonely");
+    moveTip(repo, "worktree-lonely");
     const before = git(repo.dir, "rev-parse", "worktree-lonely");
+    const log = git(repo.dir, "reflog", "show", "worktree-lonely");
     const result = expectFail(create(repo, "lonely"), "branch-exists");
-    assert.match(result.message, /git branch -D worktree-lonely/);
+    assert.deepEqual(result.recovery, {
+      argv: ["git", "config", "branch.worktree-lonely.claudeWorktree", "true"],
+      cwd: repo.dir,
+    });
+    assert.equal(git(repo.dir, "reflog", "show", "worktree-lonely"), log);
     assert.equal(git(repo.dir, "rev-parse", "worktree-lonely"), before);
     assert.equal(existsSync(worktreePath(repo, "worktree-lonely")), false);
+  });
+});
+
+function initializing(
+  repo: Repo,
+  name: string,
+  old = true,
+): { path: string; admin: string } {
+  commitIn(repo.dir, "b.txt");
+  const path = worktreePath(repo, `worktree-${name}`);
+  assert.equal(reserveMarker(repo.commonDir, testHome, path).kind, "ok-same");
+  git(repo.dir, "config", `branch.worktree-${name}.claudeWorktree`, "true");
+  git(
+    repo.dir,
+    "worktree",
+    "add",
+    "--no-checkout",
+    "-b",
+    `worktree-${name}`,
+    path,
+  );
+  git(repo.dir, "worktree", "lock", "--reason", "initializing", path);
+  const admin = readFileSync(join(path, ".git"), "utf8").trim().slice(8);
+  if (old) {
+    const time = new Date(Date.now() - KIND_LIMIT_MS.add - 1000);
+    utimesSync(join(admin, "locked"), time, time);
+  }
+  return { path, admin };
+}
+
+describe("createWorktree: resume matrix", () => {
+  it("R28: stale initializing with a missing directory is unlocked and reattached", () => {
+    const repo = createRepo(temp);
+    const { path, admin } = initializing(repo, "missing-init");
+    const tip = git(repo.dir, "rev-parse", "worktree-missing-init");
+    const log = git(repo.dir, "reflog", "show", "worktree-missing-init");
+    const unrelated = addLinkedWorktree(temp, repo, "unrelated-missing-init");
+    rmSync(unrelated, { recursive: true });
+    rmSync(path, { recursive: true });
+    const { deps, calls } = interceptGit();
+    const result = expectOk(create(repo, "missing-init", deps));
+    assert.equal(result.path, path);
+    assert.equal(result.reused, true);
+    assert.equal(git(path, "rev-parse", "HEAD"), tip);
+    assert.equal(git(repo.dir, "reflog", "show", "worktree-missing-init"), log);
+    assert.equal(readFileSync(join(path, "b.txt"), "utf8"), "b.txt\n");
+    assert.equal(existsSync(join(admin, "locked")), false);
+    assert.ok(listedPaths(repo).includes(unrelated));
+    const unlock = calls.findIndex(
+      (call) => call.args.join(" ") === `worktree unlock -- ${path}`,
+    );
+    const removal = calls.findIndex(
+      (call) =>
+        call.args.join(" ") === `worktree remove --force --force -- ${path}`,
+    );
+    assert.ok(unlock >= 0 && removal > unlock);
+    assert.deepEqual(
+      calls
+        .filter(
+          (call) => call.args[0] === "worktree" && call.args[1] === "remove",
+        )
+        .map((call) => call.args.at(-1)),
+      [path],
+    );
+  });
+
+  for (const command of ["add", "branch"] as const) {
+    it(`R23: persistent ${command} failure stops after at most three attempts`, () => {
+      const repo = createRepo(temp);
+      let clock = 0;
+      const failure = {
+        ...GIT_FAILURE,
+        stderr: `fatal: persistent ${command} failure`,
+      };
+      const { deps, calls } = interceptGit(
+        [
+          {
+            match:
+              command === "add"
+                ? ["worktree", "add"]
+                : ["branch", "--no-track"],
+            replace: failure,
+            times: Infinity,
+          },
+        ],
+        { now: () => clock },
+      );
+      deps.sleep = (ms) => {
+        clock += Math.max(ms, 10_000);
+      };
+      const result = expectFail(
+        create(repo, `persistent-${command}`, deps),
+        "git-failed",
+      );
+      const attempts = calls.filter((call) =>
+        command === "add"
+          ? call.args[0] === "worktree" && call.args[1] === "add"
+          : call.args[0] === "branch",
+      );
+      assert.ok(attempts.length <= 3, `${attempts.length} ${command} attempts`);
+      assert.ok(clock < DEADLINE_MS / 4, `${clock} ms elapsed`);
+      assert.match(result.message, new RegExp(`persistent ${command} failure`));
+    });
+  }
+
+  it("R24: branch and add failures share one attempt limit", () => {
+    const repo = createRepo(temp);
+    let clock = 0;
+    const { deps, calls } = interceptGit(
+      [
+        { match: ["branch", "--no-track"], replace: GIT_FAILURE },
+        {
+          match: ["worktree", "add"],
+          replace: { ...GIT_FAILURE, stderr: "fatal: last add failure" },
+          times: Infinity,
+        },
+      ],
+      { now: () => clock },
+    );
+    deps.sleep = (ms) => {
+      clock += Math.max(ms, 10_000);
+    };
+    const result = expectFail(
+      create(repo, "mixed-failures", deps),
+      "git-failed",
+    );
+    const addAttempts = calls.filter(
+      (call) => call.args[0] === "worktree" && call.args[1] === "add",
+    ).length;
+    assert.ok(
+      1 + addAttempts <= 3,
+      `${1 + addAttempts} failed branch/add attempts`,
+    );
+    assert.ok(clock < DEADLINE_MS / 4, `${clock} ms elapsed`);
+    assert.match(result.message, /last add failure/);
+  });
+
+  it("R25: persistent lookup failures after a failed add are bounded", () => {
+    const repo = createRepo(temp);
+    let clock = 0;
+    let addFailed = false;
+    const { deps, calls } = interceptGit(
+      [
+        {
+          match: ["worktree", "add"],
+          replace: () => {
+            addFailed = true;
+            return GIT_TIMEOUT;
+          },
+        },
+        {
+          match: (call) =>
+            addFailed && call.args[0] === "worktree" && call.args[1] === "list",
+          replace: {
+            ...GIT_FAILURE,
+            stderr: "fatal: lookup stays unavailable",
+          },
+          times: Infinity,
+        },
+      ],
+      { now: () => clock },
+    );
+    deps.sleep = (ms) => {
+      clock += Math.max(ms, 10_000);
+    };
+    const result = expectFail(
+      create(repo, "lookup-failure", deps),
+      "git-failed",
+    );
+    const lookups =
+      calls.filter(
+        (call) => call.args[0] === "worktree" && call.args[1] === "list",
+      ).length - 1;
+    assert.ok(lookups <= 3, `${lookups} failed lookups`);
+    assert.ok(clock < DEADLINE_MS / 4, `${clock} ms elapsed`);
+    assert.match(result.message, /lookup stays unavailable/);
+  });
+
+  it("R26: a config lock that never clears also stops promptly", () => {
+    const repo = createRepo(temp);
+    let clock = 0;
+    const { deps, calls } = interceptGit(
+      [
+        {
+          match: [
+            "config",
+            "branch.worktree-config-stuck.claudeWorktree",
+            "true",
+          ],
+          replace: {
+            ...GIT_FAILURE,
+            stderr:
+              "error: could not lock config file .git/config: File exists",
+          },
+          times: Infinity,
+        },
+      ],
+      { now: () => clock },
+    );
+    deps.sleep = (ms) => {
+      clock += Math.max(ms, 10_000);
+    };
+    const result = expectFail(create(repo, "config-stuck", deps), "git-failed");
+    assert.ok(
+      calls.filter(
+        (call) => call.args[0] === "config" && call.kind === "branch",
+      ).length <= 3,
+    );
+    assert.ok(clock < DEADLINE_MS / 4, `${clock} ms elapsed`);
+    assert.match(result.message, /could not lock config file/);
+  });
+
+  it("R27: a young initializing lock can wait for more than three polls", () => {
+    const repo = createRepo(temp);
+    const { path } = initializing(repo, "long-wait", false);
+    git(path, "read-tree", "HEAD");
+    git(path, "checkout-index", "-a");
+    let clock = Date.now();
+    let sleeps = 0;
+    const { deps } = interceptGit([], { now: () => clock });
+    deps.sleep = (ms) => {
+      clock += ms;
+      if (++sleeps === 5) git(repo.dir, "worktree", "unlock", path);
+    };
+    assert.equal(expectOk(create(repo, "long-wait", deps)).path, path);
+    assert.equal(sleeps, 5);
+  });
+
+  it("R22: a transient list failure after an add timeout is re-evaluated", () => {
+    const repo = createRepo(temp);
+    let addFailed = false;
+    const { deps } = interceptGit([
+      {
+        match: ["worktree", "add"],
+        replace: () => {
+          addFailed = true;
+          return GIT_TIMEOUT;
+        },
+      },
+      {
+        match: (call) =>
+          addFailed && call.args[0] === "worktree" && call.args[1] === "list",
+        replace: GIT_FAILURE,
+      },
+    ]);
+    const result = expectOk(create(repo, "timeout-recheck", deps));
+    assert.equal(result.reused, true);
+    assert.equal(git(result.path, "rev-parse", "HEAD"), repo.baseSha);
+  });
+  it("R21: an unreadable target is never mistaken for a missing registration", () => {
+    const repo = createRepo(temp);
+    const path = expectOk(create(repo, "unreadable")).path;
+    const root = currentRoot(repo.commonDir, testHome).slice(0, -1);
+    renameSync(root, join(temp.make("cwt-unreadable-saved-"), "saved"));
+    symlinkSync(root, root);
+    const { deps, calls } = interceptGit();
+    expectFail(create(repo, "unreadable", deps), "symlinked-dir");
+    assert.ok(listedPaths(repo).includes(path));
+    assert.equal(
+      calls.some(
+        (call) => call.args[0] === "worktree" && call.args[1] === "remove",
+      ),
+      false,
+    );
+  });
+  it("R20: checkout failures other than existing-file refusals remain failures", () => {
+    const repo = createRepo(temp);
+    const { path, admin } = initializing(repo, "checkout-error");
+    writeFileSync(join(path, "a.txt"), "a\n");
+    writeFileSync(join(path, "b.txt"), "b.txt\n");
+    const { deps } = interceptGit([
+      { match: ["checkout-index", "-a"], replace: GIT_FAILURE },
+    ]);
+    const result = expectFail(
+      create(repo, "checkout-error", deps),
+      "git-failed",
+    );
+    assert.match(result.message, /injected failure/);
+    assert.equal(
+      readFileSync(join(admin, "locked"), "utf8").trim(),
+      "initializing",
+    );
+  });
+  it("R18: a repair exception preserves initializing metadata", () => {
+    const repo = createRepo(temp);
+    const { path, admin } = initializing(repo, "repair-throw");
+    writeFileSync(join(path, "a.txt"), "edited\n");
+    const { deps } = interceptGit([
+      {
+        match: ["read-tree", "HEAD"],
+        replace: () => {
+          throw new Error("repair exception");
+        },
+      },
+    ]);
+    expectFail(create(repo, "repair-throw", deps), "git-failed");
+    assert.equal(
+      readFileSync(join(admin, "locked"), "utf8").trim(),
+      "initializing",
+    );
+  });
+  it("R15: interrupted repair stays initializing and the next call completes it", () => {
+    const repo = createRepo(temp);
+    const { path, admin } = initializing(repo, "repair-retry");
+    writeFileSync(join(path, "a.txt"), "edited\n");
+    const { deps } = interceptGit([
+      { match: ["read-tree", "HEAD"], replace: GIT_FAILURE },
+    ]);
+    expectFail(create(repo, "repair-retry", deps), "git-failed");
+    assert.equal(
+      readFileSync(join(admin, "locked"), "utf8").trim(),
+      "initializing",
+    );
+    const resumed = interceptGit([], {
+      now: () => Date.now() + KIND_LIMIT_MS.add + 1000,
+    }).deps;
+    assert.equal(expectOk(create(repo, "repair-retry", resumed)).path, path);
+    assert.equal(readFileSync(join(path, "a.txt"), "utf8"), "edited\n");
+    assert.equal(readFileSync(join(path, "b.txt"), "utf8"), "b.txt\n");
+  });
+
+  it("R16: an empty target behind a symlinked parent is not removed", () => {
+    const repo = createRepo(temp);
+    const outside = temp.make("cwt-empty-outside-");
+    const path = join(outside, "worktree-empty-link");
+    mkdirSync(path);
+    symlinkSync(outside, currentRoot(repo.commonDir, testHome).slice(0, -1));
+    expectFail(create(repo, "empty-link"), "symlinked-dir");
+    assert.equal(existsSync(path), true);
+  });
+  it("R14: a fresh index lock keeps the initializing state for the next call", () => {
+    const repo = createRepo(temp);
+    const { path, admin } = initializing(repo, "index-active");
+    writeFileSync(join(path, "a.txt"), "a\n");
+    writeFileSync(join(admin, "index.lock"), "active");
+    const result = expectFail(create(repo, "index-active"), "path-occupied");
+    assert.ok(result.recovery);
+    assert.equal(
+      readFileSync(join(admin, "locked"), "utf8").trim(),
+      "initializing",
+    );
+    assert.equal(readFileSync(join(admin, "index.lock"), "utf8"), "active");
+  });
+  it("R13: a concurrent config writer is retried before creating the branch", () => {
+    const repo = createRepo(temp);
+    const { deps } = interceptGit([
+      {
+        match: ["config", "branch.worktree-config-race.claudeWorktree", "true"],
+        replace: {
+          ...GIT_FAILURE,
+          stderr: "error: could not lock config file .git/config: File exists",
+        },
+      },
+    ]);
+    expectOk(create(repo, "config-race", deps));
+  });
+  it("R01: switched HEAD is reused unchanged with one warning", () => {
+    const repo = createRepo(temp);
+    const path = expectOk(create(repo, "switch")).path;
+    git(path, "switch", "-c", "feat/x");
+    const head = git(path, "rev-parse", "HEAD");
+    const result = expectOk(create(repo, "switch"));
+    assert.equal(result.path, path);
+    assert.equal(result.reused, true);
+    assert.equal(result.warnings.length, 1);
+    assert.equal(git(path, "symbolic-ref", "HEAD"), "refs/heads/feat/x");
+    assert.equal(git(path, "rev-parse", "HEAD"), head);
+  });
+
+  it("R02: an owned branch with a commit is reattached without moving tip or reflog", () => {
+    const repo = createRepo(temp);
+    git(repo.dir, "branch", "worktree-owned");
+    moveTip(repo, "worktree-owned");
+    git(repo.dir, "config", "branch.worktree-owned.claudeWorktree", "true");
+    const tip = git(repo.dir, "rev-parse", "worktree-owned");
+    const log = git(repo.dir, "reflog", "show", "worktree-owned");
+    const result = expectOk(create(repo, "owned"));
+    assert.equal(result.reused, true);
+    assert.equal(
+      git(result.path, "symbolic-ref", "HEAD"),
+      "refs/heads/worktree-owned",
+    );
+    assert.equal(git(result.path, "rev-parse", "HEAD"), tip);
+    assert.equal(git(repo.dir, "reflog", "show", "worktree-owned"), log);
+  });
+
+  it("R03: a legacy registration is reused at its legacy path", () => {
+    const repo = createRepo(temp);
+    const path = join(repo.commonDir, "worktree", "worktree-legacy");
+    git(repo.dir, "worktree", "add", "-b", "worktree-legacy", path);
+    const result = expectOk(create(repo, "legacy"));
+    assert.equal(result.path, path);
+    assert.equal(result.reused, true);
+  });
+
+  it("R04: an occupied unregistered directory returns recovery and preserves files", () => {
+    const repo = createRepo(temp);
+    const path = worktreePath(repo, "worktree-occupied");
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "notes.txt"), "keep");
+    const result = expectFail(create(repo, "occupied"), "path-occupied");
+    assert.ok(result.recovery);
+    assert.equal(result.path, path);
+    assert.equal(readFileSync(join(path, "notes.txt"), "utf8"), "keep");
+  });
+
+  it("R05: an owned branch checked out outside managed roots is preserved with recovery", () => {
+    const repo = createRepo(temp);
+    const elsewhere = addLinkedWorktree(temp, repo, "worktree-away");
+    git(repo.dir, "config", "branch.worktree-away.claudeWorktree", "true");
+    const log = git(repo.dir, "reflog", "show", "worktree-away");
+    const result = expectFail(create(repo, "away"), "branch-exists");
+    assert.ok(result.recovery);
+    assert.equal(git(repo.dir, "reflog", "show", "worktree-away"), log);
+    assert.equal(git(elsewhere, "rev-parse", "HEAD"), repo.baseSha);
+  });
+
+  it("R06: stale initializing repairs a partial checkout and index lock", () => {
+    const repo = createRepo(temp);
+    const { path, admin } = initializing(repo, "partial-init");
+    writeFileSync(join(path, "a.txt"), "a\n");
+    writeFileSync(join(admin, "index.lock"), "");
+    const old = new Date(Date.now() - KIND_LIMIT_MS.add - 1000);
+    utimesSync(join(admin, "index.lock"), old, old);
+    const { deps, calls } = interceptGit();
+    const result = expectOk(create(repo, "partial-init", deps));
+    assert.equal(result.reused, true);
+    for (const file of ["a.txt", "b.txt"])
+      assert.equal(
+        readFileSync(join(path, file), "utf8"),
+        git(path, "show", `HEAD:${file}`) + "\n",
+      );
+    assert.equal(existsSync(join(admin, "locked")), false);
+    assert.equal(existsSync(join(admin, "index.lock")), false);
+    assert.equal(
+      calls.some(
+        (c) =>
+          c.args.includes("prune") ||
+          (c.args[1] === "add" && c.args.includes("-f")),
+      ),
+      false,
+    );
+    assert.ok(
+      calls.some(
+        (c) => c.args[0] === "checkout-index" && !c.args.includes("-f"),
+      ),
+    );
+  });
+
+  it("R07: stale initializing holding only .git is removed and reattached", () => {
+    const repo = createRepo(temp);
+    const { path } = initializing(repo, "empty-init");
+    assert.deepEqual(readdirSync(path), [".git"]);
+    const { deps, calls } = interceptGit();
+    const result = expectOk(create(repo, "empty-init", deps));
+    assert.equal(result.path, path);
+    assert.equal(readFileSync(join(path, "b.txt"), "utf8"), "b.txt\n");
+    assert.ok(
+      calls.some(
+        (c) =>
+          c.args.join(" ") === `worktree remove --force --force -- ${path}`,
+      ),
+    );
+  });
+
+  it("R08: stale initializing preserves tracked edits and untracked notes and warns with counts", () => {
+    const repo = createRepo(temp);
+    const { path } = initializing(repo, "work-init");
+    writeFileSync(join(path, "a.txt"), "edited\n");
+    writeFileSync(join(path, "notes.txt"), "private\n");
+    const result = expectOk(create(repo, "work-init"));
+    assert.equal(result.reused, true);
+    assert.equal(readFileSync(join(path, "a.txt"), "utf8"), "edited\n");
+    assert.equal(readFileSync(join(path, "notes.txt"), "utf8"), "private\n");
+    assert.equal(readFileSync(join(path, "b.txt"), "utf8"), "b.txt\n");
+    assert.match(result.warnings.join("\n"), /1.*modified.*1.*untracked/);
+  });
+
+  it("R09: fresh initializing waits up to the shared deadline and gives retry recovery", () => {
+    const repo = createRepo(temp);
+    const { path, admin } = initializing(repo, "wait-init", false);
+    let clock = Date.now();
+    let sleeps = 0;
+    const { deps } = interceptGit([], { now: () => clock });
+    Object.assign(deps, {
+      sleep: () => {
+        sleeps++;
+        clock += DEADLINE_MS;
+      },
+    });
+    const result = expectFail(create(repo, "wait-init", deps), "path-occupied");
+    assert.ok(sleeps > 0);
+    assert.ok(result.recovery);
+    assert.equal(existsSync(join(admin, "locked")), true);
+    assert.deepEqual(readdirSync(path), [".git"]);
+  });
+
+  it("R10: initializing lock released while waiting is reused", () => {
+    const repo = createRepo(temp);
+    const { path } = initializing(repo, "released-init", false);
+    git(path, "read-tree", "HEAD");
+    git(path, "checkout-index", "-a");
+    let sleeps = 0;
+    const { deps } = interceptGit();
+    Object.assign(deps, {
+      sleep: () => {
+        sleeps++;
+        git(repo.dir, "worktree", "unlock", path);
+      },
+    });
+    const result = expectOk(create(repo, "released-init", deps));
+    assert.ok(sleeps > 0);
+    assert.equal(result.path, path);
+    assert.equal(result.reused, true);
+  });
+
+  it("R11: two processes reattach one owned branch at the same path", async () => {
+    const repo = createRepo(temp);
+    git(repo.dir, "branch", "worktree-branch-race");
+    git(
+      repo.dir,
+      "config",
+      "branch.worktree-branch-race.claudeWorktree",
+      "true",
+    );
+    const results = await createWorktreesInParallel(temp, [
+      { cwd: repo.dir, name: "branch-race" },
+      { cwd: repo.dir, name: "branch-race" },
+    ]);
+    for (const result of results)
+      assert.equal(
+        expectOk(result).path,
+        worktreePath(repo, "worktree-branch-race"),
+      );
+  });
+
+  it("R12: ownership is recorded before the branch command", () => {
+    const repo = createRepo(temp);
+    const { deps } = interceptGit([
+      {
+        match: ["branch", "--no-track"],
+        before: () =>
+          assert.equal(
+            git(
+              repo.dir,
+              "config",
+              "--get",
+              "branch.worktree-marked.claudeWorktree",
+            ),
+            "true",
+          ),
+      },
+    ]);
+    expectOk(create(repo, "marked", deps));
   });
 });
 
@@ -363,6 +945,17 @@ describe("createWorktree: coexistence", () => {
   });
 });
 
+function deadlineAfterPauses(deps: Deps, pauses = 2): Deps {
+  let clock = 0;
+  return {
+    ...deps,
+    now: () => clock,
+    sleep: () => {
+      clock += DEADLINE_MS / pauses;
+    },
+  };
+}
+
 describe("createWorktree: failure handling", () => {
   it(
     "C22: add failing on an unwritable parent leaves no worktree or branch",
@@ -375,7 +968,9 @@ describe("createWorktree: failure handling", () => {
         reserveMarker(repo.commonDir, testHome, worktreeDir).kind,
         "ok-same",
       );
-      const result = withReadOnlyDir(worktreeDir, () => create(repo, "ro"));
+      const result = withReadOnlyDir(worktreeDir, () =>
+        create(repo, "ro", deadlineAfterPauses(interceptGit().deps)),
+      );
       expectFail(result, "git-failed");
       assert.equal(branchExists(repo, "worktree-ro"), false);
       assert.equal(listedPaths(repo).length, 1);
@@ -387,7 +982,7 @@ describe("createWorktree: failure handling", () => {
     const { deps } = interceptGit([
       { match: ["worktree", "add"], replace: GIT_FAILURE, times: 2 },
     ]);
-    expectFail(create(repo, "rb", deps), "git-failed");
+    expectFail(create(repo, "rb", deadlineAfterPauses(deps)), "git-failed");
     assert.equal(branchExists(repo, "worktree-rb"), false);
   });
 
@@ -420,7 +1015,10 @@ describe("createWorktree: failure handling", () => {
     const { deps, calls } = interceptGit([
       { match: ["worktree", "add"], replace: GIT_FAILURE, times: 5 },
     ]);
-    expectFail(create(repo, "twice-bad", deps), "git-failed");
+    expectFail(
+      create(repo, "twice-bad", deadlineAfterPauses(deps)),
+      "git-failed",
+    );
     assert.equal(
       calls.filter((c) => c.args[0] === "worktree" && c.args[1] === "add")
         .length,
@@ -434,7 +1032,10 @@ describe("createWorktree: failure handling", () => {
     const { deps, calls } = interceptGit([
       { match: ["worktree", "add"], replace: GIT_TIMEOUT, times: 5 },
     ]);
-    expectFail(create(repo, "no-retry", deps), "git-failed");
+    expectFail(
+      create(repo, "no-retry", deadlineAfterPauses(deps, 1)),
+      "git-failed",
+    );
     assert.equal(
       calls.filter((c) => c.args[0] === "worktree" && c.args[1] === "add")
         .length,
@@ -447,12 +1048,15 @@ describe("createWorktree: failure handling", () => {
     const { deps } = interceptGit([
       { match: ["worktree", "add"], replace: GIT_TIMEOUT },
     ]);
-    const result = expectFail(create(repo, "slow", deps), "git-failed");
-    assert.match(result.message, /git branch -D worktree-slow/);
+    const result = expectFail(
+      create(repo, "slow", deadlineAfterPauses(deps, 1)),
+      "git-failed",
+    );
+    assert.deepEqual(result.recovery?.argv, ["claude", "--worktree", "slow"]);
     assert.equal(branchExists(repo, "worktree-slow"), true);
   });
 
-  it("C24: add failing after the tip moved keeps the branch", () => {
+  it("C24: add failing after the tip moved reattaches the branch without rollback", () => {
     const repo = createRepo(temp);
     const { deps } = interceptGit([
       {
@@ -472,8 +1076,9 @@ describe("createWorktree: failure handling", () => {
         replace: GIT_FAILURE,
       },
     ]);
-    const result = expectFail(create(repo, "moved", deps), "git-failed");
-    assert.match(result.message, /git branch -D worktree-moved/);
+    const result = expectOk(create(repo, "moved", deps));
+    assert.equal(result.reused, true);
+    assert.notEqual(git(result.path, "rev-parse", "HEAD"), repo.baseSha);
     assert.equal(branchExists(repo, "worktree-moved"), true);
   });
 
@@ -488,7 +1093,7 @@ describe("createWorktree: failure handling", () => {
         replace: GIT_FAILURE,
       },
     ]);
-    expectFail(create(repo, "taken", deps), "git-failed");
+    expectFail(create(repo, "taken", deps), "branch-exists");
     assert.equal(branchExists(repo, "worktree-taken"), true);
     assert.ok(existsSync(elsewhere));
   });
@@ -520,7 +1125,7 @@ describe("createWorktree: failure handling", () => {
 
 describe("createWorktree: concurrency", () => {
   it(
-    "C25: two parallel creations of one name leave exactly one winner",
+    "C25: two parallel creations of one name both return the same path",
     { timeout: 60_000 },
     async () => {
       const repo = createRepo(temp);
@@ -531,10 +1136,9 @@ describe("createWorktree: concurrency", () => {
       const fresh = results.filter((r) => r.ok && !r.reused);
       assert.equal(fresh.length, 1, JSON.stringify(results));
       for (const result of results) {
-        if (result.ok) continue;
-        assert.ok(
-          ["branch-exists", "path-occupied"].includes(result.reason),
-          JSON.stringify(result),
+        assert.equal(
+          expectOk(result).path,
+          worktreePath(repo, "worktree-race"),
         );
       }
       const winner = fresh[0];
@@ -587,7 +1191,7 @@ function expectRemoved(
 function expectRemoveFail(
   result: RemoveResult,
   reason: Extract<RemoveResult, { ok: false }>["reason"],
-): Extract<RemoveResult, { ok: false }> {
+): Extract<RemoveResult, { ok: false }> & { detail?: string } {
   assert.equal(result.ok, false, JSON.stringify(result));
   if (result.ok) throw new Error("unreachable");
   assert.equal(result.reason, reason, result.message);
@@ -618,6 +1222,168 @@ function moveTip(repo: Repo, branch: string): void {
   git(repo.dir, "update-ref", `refs/heads/${branch}`, moved);
 }
 
+describe("removeWorktree: preservation matrix", () => {
+  it("K08: a successful command that leaves the path cannot delete its branch", () => {
+    const repo = createRepo(temp);
+    const path = makeWorktree(repo, "incomplete-success");
+    const { deps } = interceptGit([
+      { match: ["worktree", "remove"], replace: { ok: true, stdout: "" } },
+    ]);
+    expectRemoveFail(remove(repo, path, deps), "path-remains");
+    assert.equal(existsSync(path), true);
+    assert.equal(branchExists(repo, "worktree-incomplete-success"), true);
+    assert.equal(
+      git(
+        repo.dir,
+        "config",
+        "--get",
+        "branch.worktree-incomplete-success.claudeWorktree",
+      ),
+      "true",
+    );
+  });
+  function assertKept(
+    repo: Repo,
+    name: string,
+    path: string,
+    detail: string,
+  ): void {
+    const tip = git(repo.dir, "rev-parse", `worktree-${name}`);
+    const registrations = listedPaths(repo);
+    const mark = git(
+      repo.dir,
+      "config",
+      "--get",
+      `branch.worktree-${name}.claudeWorktree`,
+    );
+    const { deps, calls } = interceptGit();
+    const result = expectRemoveFail(remove(repo, path, deps), "kept-work");
+    assert.equal(result.detail, detail);
+    assert.equal(existsSync(path), true);
+    assert.equal(git(repo.dir, "rev-parse", `worktree-${name}`), tip);
+    assert.deepEqual(listedPaths(repo), registrations);
+    assert.equal(
+      git(
+        repo.dir,
+        "config",
+        "--get",
+        `branch.worktree-${name}.claudeWorktree`,
+      ),
+      mark,
+    );
+    assert.equal(
+      calls.some((c) => c.kind === "remove" || c.kind === "update-ref"),
+      false,
+    );
+  }
+
+  for (const mode of ["tracked", "untracked"] as const) {
+    it(`K01: ${mode} changes keep the checkout and ownership`, () => {
+      const repo = createRepo(temp);
+      const path = makeWorktree(repo, mode);
+      const file = mode === "tracked" ? "a.txt" : "notes.txt";
+      writeFileSync(join(path, file), "preserve\n");
+      assertKept(repo, mode, path, "has-changes");
+      assert.equal(readFileSync(join(path, file), "utf8"), "preserve\n");
+    });
+  }
+
+  for (const file of [
+    ".env",
+    ".env.local",
+    ".tmp/plan.md",
+    ".entire/x",
+    "build/output",
+  ]) {
+    it(`K02: ignored ${file} is preserved`, () => {
+      const repo = createRepo(temp);
+      appendFileSync(
+        join(repo.commonDir, "info", "exclude"),
+        "\n.env\n.env.local\n.tmp\n.entire\nbuild\n",
+      );
+      const path = makeWorktree(repo, "ignored");
+      mkdirSync(join(path, file, ".."), { recursive: true });
+      writeFileSync(join(path, file), "A=1\n");
+      assertKept(repo, "ignored", path, "has-ignored");
+      assert.equal(readFileSync(join(path, file), "utf8"), "A=1\n");
+    });
+  }
+
+  it("K03: a shared .tmp symlink is disposable while its target survives", () => {
+    const repo = createRepo(temp);
+    appendFileSync(join(repo.commonDir, "info", "exclude"), "\n.tmp\n");
+    mkdirSync(join(repo.dir, ".tmp"));
+    writeFileSync(join(repo.dir, ".tmp", "plan.md"), "shared\n");
+    const path = makeWorktree(repo, "shared-tmp");
+    symlinkSync(join(repo.dir, ".tmp"), join(path, ".tmp"));
+    const { deps, calls } = interceptGit();
+    expectRemoved(remove(repo, path, deps));
+    assert.equal(
+      readFileSync(join(repo.dir, ".tmp", "plan.md"), "utf8"),
+      "shared\n",
+    );
+    assert.equal(
+      calls.some((c) => c.args[1] === "remove" && c.args.includes("--force")),
+      false,
+    );
+  });
+
+  it("K04: only ignored node_modules directories may be discarded at any depth", () => {
+    const repo = createRepo(temp);
+    appendFileSync(
+      join(repo.commonDir, "info", "exclude"),
+      "\nnode_modules/\n",
+    );
+    const path = makeWorktree(repo, "modules");
+    for (const file of ["node_modules/x", "packages/a/node_modules/y"]) {
+      mkdirSync(join(path, file, ".."), { recursive: true });
+      writeFileSync(join(path, file), "dependency\n");
+    }
+    expectRemoved(remove(repo, path));
+    assert.equal(existsSync(path), false);
+  });
+
+  it("K05: owned clean removal deletes the mark as well as the branch", () => {
+    const repo = createRepo(temp);
+    const path = makeWorktree(repo, "owned-clean");
+    expectRemoved(remove(repo, path));
+    assert.equal(
+      git(
+        repo.dir,
+        "config",
+        "--default",
+        "missing",
+        "--get",
+        "branch.worktree-owned-clean.claudeWorktree",
+      ),
+      "missing",
+    );
+    assert.equal(branchExists(repo, "worktree-owned-clean"), false);
+  });
+
+  it("K06: a human branch loses only its clean checkout", () => {
+    const repo = createRepo(temp);
+    const path = worktreePath(repo, "worktree-human");
+    assert.equal(reserveMarker(repo.commonDir, testHome, path).kind, "ok-same");
+    git(repo.dir, "worktree", "add", "-b", "worktree-human", path);
+    expectRemoved(remove(repo, path));
+    assert.equal(existsSync(path), false);
+    assert.equal(branchExists(repo, "worktree-human"), true);
+  });
+
+  it("K07: SubagentStop preserves ignored .env with the shared predicate", () => {
+    const repo = createRepo(temp);
+    appendFileSync(join(repo.commonDir, "info", "exclude"), "\n.env\n");
+    const path = makeAgentWorktree(repo);
+    writeFileSync(join(path, ".env"), "A=1\n");
+    assert.deepEqual(cleanup(repo, AGENT), {
+      action: "kept",
+      detail: "has-ignored",
+    });
+    assert.equal(readFileSync(join(path, ".env"), "utf8"), "A=1\n");
+  });
+});
+
 describe("removeWorktree: K4 judgement and branch handling", () => {
   it("C28: removes an untouched worktree and its branch with a CAS on the old sha", () => {
     const repo = createRepo(temp);
@@ -643,17 +1409,13 @@ describe("removeWorktree: K4 judgement and branch handling", () => {
     );
   });
 
-  it("C29: a commit in the worktree removes the worktree but keeps the branch", () => {
+  it("C29: a commit keeps the whole worktree with tip-moved", () => {
     const repo = createRepo(temp);
     const path = makeWorktree(repo, "worked");
     commitIn(path, "w.txt");
-    const result = expectRemoved(remove(repo, path));
-    assert.equal(result.removed, true);
-    assert.deepEqual(result.keptBranch, {
-      name: "worktree-worked",
-      reason: "reflog-not-single-creation",
-    });
-    assert.equal(existsSync(path), false);
+    const result = expectRemoveFail(remove(repo, path), "kept-work");
+    assert.equal(result.detail, "tip-moved");
+    assert.equal(existsSync(path), true);
     assert.equal(branchExists(repo, "worktree-worked"), true);
   });
 
@@ -662,8 +1424,9 @@ describe("removeWorktree: K4 judgement and branch handling", () => {
     const path = makeWorktree(repo, "reset");
     commitIn(path, "w.txt");
     git(path, "reset", "-q", "--hard", "HEAD~1");
-    const result = expectRemoved(remove(repo, path));
-    assert.equal(result.keptBranch?.reason, "reflog-not-single-creation");
+    const result = expectRemoveFail(remove(repo, path), "kept-work");
+    assert.equal(result.detail, "reflog-not-single-creation");
+    assert.equal(existsSync(path), true);
     assert.equal(branchExists(repo, "worktree-reset"), true);
   });
 
@@ -671,8 +1434,9 @@ describe("removeWorktree: K4 judgement and branch handling", () => {
     const repo = createRepo(temp);
     git(repo.dir, "config", "core.logAllRefUpdates", "false");
     const path = makeWorktree(repo, "nolog");
-    const result = expectRemoved(remove(repo, path));
-    assert.equal(result.keptBranch?.reason, "reflog-not-single-creation");
+    const result = expectRemoveFail(remove(repo, path), "kept-work");
+    assert.equal(result.detail, "reflog-not-single-creation");
+    assert.equal(existsSync(path), true);
     assert.equal(branchExists(repo, "worktree-nolog"), true);
   });
 
@@ -681,7 +1445,10 @@ describe("removeWorktree: K4 judgement and branch handling", () => {
     const path = makeWorktree(repo, "detached");
     git(path, "checkout", "-q", "--detach");
     commitIn(path, "d.txt");
-    expectRemoveFail(remove(repo, path), "unexpected-head");
+    assert.equal(
+      expectRemoveFail(remove(repo, path), "kept-work").detail,
+      "unexpected-head",
+    );
     assert.equal(existsSync(path), true);
     assert.equal(branchExists(repo, "worktree-detached"), true);
   });
@@ -691,7 +1458,10 @@ describe("removeWorktree: K4 judgement and branch handling", () => {
     const path = makeWorktree(repo, "switched");
     git(path, "checkout", "-q", "-b", "other-work");
     commitIn(path, "o.txt");
-    expectRemoveFail(remove(repo, path), "unexpected-head");
+    assert.equal(
+      expectRemoveFail(remove(repo, path), "kept-work").detail,
+      "unexpected-head",
+    );
     assert.equal(existsSync(path), true);
     assert.equal(branchExists(repo, "other-work"), true);
   });
@@ -700,7 +1470,10 @@ describe("removeWorktree: K4 judgement and branch handling", () => {
     const repo = createRepo(temp);
     const path = makeWorktree(repo, "mismatch");
     git(path, "checkout", "-q", "-B", "worktree-other");
-    expectRemoveFail(remove(repo, path), "unexpected-head");
+    assert.equal(
+      expectRemoveFail(remove(repo, path), "kept-work").detail,
+      "unexpected-head",
+    );
     assert.equal(existsSync(path), true);
     assert.equal(branchExists(repo, "worktree-mismatch"), true);
   });
@@ -858,7 +1631,7 @@ describe("removeWorktree: what may be removed", () => {
 
     const removedLegacy = expectRemoved(remove(repo, legacy));
     assert.equal(removedLegacy.removed, true);
-    assert.equal(branchExists(repo, "feat/x"), false);
+    assert.equal(branchExists(repo, "feat/x"), true);
     const removedCurrent = expectRemoved(remove(repo, current));
     assert.equal(removedCurrent.removed, true);
     assert.equal(branchExists(repo, "worktree-current-root"), false);
@@ -1004,7 +1777,7 @@ describe("removeWorktree: prunable, failures and the deadline", () => {
       writeFileSync(join(sub, "f.txt"), "f\n");
       try {
         chmodSync(sub, 0o555);
-        expectRemoveFail(remove(repo, path), "path-remains");
+        expectRemoveFail(remove(repo, path), "kept-work");
       } finally {
         chmodSync(sub, 0o755);
       }
@@ -1095,13 +1868,16 @@ describe("cleanupSubagentWorktree", () => {
     assert.equal(branchExists(repo, `worktree-agent-${AGENT}`), false);
   });
 
-  it("C45: a worktree holding only ignored files is removed", () => {
+  it("C45: arbitrary ignored files keep the worktree", () => {
     const repo = createRepo(temp);
     appendFileSync(join(repo.commonDir, "info", "exclude"), "ignored.txt\n");
     const path = makeAgentWorktree(repo);
     writeFileSync(join(path, "ignored.txt"), "x\n");
-    assert.deepEqual(cleanup(repo, AGENT), { action: "removed" });
-    assert.equal(existsSync(path), false);
+    assert.deepEqual(cleanup(repo, AGENT), {
+      action: "kept",
+      detail: "has-ignored",
+    });
+    assert.equal(existsSync(path), true);
   });
 
   it("C46: an untracked file keeps the worktree (has-changes)", () => {

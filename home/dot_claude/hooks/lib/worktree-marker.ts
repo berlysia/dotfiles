@@ -297,16 +297,12 @@ export function reserveMarker(
   targetPath = currentRoot(commonDir, home),
   options: ReservationOptions = {},
 ): MarkerDecision {
-  const fail = (decision: MarkerDecision): MarkerDecision => {
-    process.stderr.write(`${formatMarkerFailure(decision, commonDir, home)}\n`);
-    return decision;
-  };
   const unsafePath = checkSafeTarget(commonDir, home, targetPath);
-  if (unsafePath) return fail(unsafePath);
+  if (unsafePath) return unsafePath;
 
   const initial = judgeMarker(commonDir, home);
   if (initial.kind === "ok-same") return initial;
-  if (initial.kind !== "ok-new") return fail(initial);
+  if (initial.kind !== "ok-new") return initial;
 
   const root = currentRoot(commonDir, home);
   const markerPath = join(root, ".common-dir");
@@ -314,15 +310,15 @@ export function reserveMarker(
   try {
     ownCommonDir = realpathSync(commonDir);
   } catch {
-    return fail({ kind: "unsafe-path", path: commonDir });
+    return { kind: "unsafe-path", path: commonDir };
   }
   try {
     mkdirSync(root, { recursive: true });
   } catch {
-    return fail({ kind: "reservation-failed" });
+    return { kind: "reservation-failed" };
   }
   const afterMkdirUnsafe = checkSafeTarget(commonDir, home, targetPath);
-  if (afterMkdirUnsafe) return fail(afterMkdirUnsafe);
+  if (afterMkdirUnsafe) return afterMkdirUnsafe;
 
   let tempPath = "";
   let fd: number | null = null;
@@ -330,7 +326,7 @@ export function reserveMarker(
     const suffix =
       options.randomSuffix?.(attempt) ?? randomBytes(8).toString("hex");
     if (!/^[A-Za-z0-9_-]+$/u.test(suffix)) {
-      return fail({ kind: "reservation-failed" });
+      return { kind: "reservation-failed" };
     }
     tempPath = join(root, `${TEMP_PREFIX}${process.pid}.${suffix}`);
     try {
@@ -350,10 +346,10 @@ export function reserveMarker(
       ) {
         continue;
       }
-      return fail({ kind: "reservation-failed" });
+      return { kind: "reservation-failed" };
     }
   }
-  if (fd === null) return fail({ kind: "reservation-failed" });
+  if (fd === null) return { kind: "reservation-failed" };
 
   let result: MarkerDecision = { kind: "reservation-failed" };
   try {
@@ -390,5 +386,5 @@ export function reserveMarker(
     if (fd !== null) closeSync(fd);
     unlinkIfPresent(tempPath);
   }
-  return result.kind === "ok-same" ? result : fail(result);
+  return result;
 }

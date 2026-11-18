@@ -40,6 +40,7 @@ export const PREP_TIMING: PrepTiming = {
 export type Deps = {
   runGit: GitRunner;
   now: () => number;
+  sleep?: (ms: number) => void;
   // Optional seams. Production leaves them out; existing fakes keep working without them.
   timing?: Partial<PrepTiming>;
   // The text of /proc/self/mountinfo; throws when it cannot be read.
@@ -185,7 +186,11 @@ export function runInOwnGroup(
 }
 
 export function defaultDeps(): Deps {
-  return { runGit: defaultRunGit, now: Date.now };
+  return { runGit: defaultRunGit, now: Date.now, sleep: sleepSync };
+}
+
+export function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 // One call to create / remove / cleanup owns one deadline. Every git call goes

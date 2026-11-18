@@ -21,11 +21,15 @@ export const cleanupEntry = join(
   "worktree-cleanup.ts",
 );
 
-export function runBun(entry: string, input: string) {
+export function runBun(
+  entry: string,
+  input: string,
+  env: NodeJS.ProcessEnv = process.env,
+) {
   return spawnSync("bun", [entry], {
     input,
     encoding: "utf8",
-    env: process.env,
+    env,
     timeout: 60_000,
   });
 }

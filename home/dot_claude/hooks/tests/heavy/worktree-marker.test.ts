@@ -274,7 +274,6 @@ describe("worktree marker reservation", () => {
     const childResult = await reserveInChild(state.commonDir, state.home);
     assert.equal(childResult.code, 1);
     assert.doesNotMatch(childResult.stderr, /token=abc/u);
-    assert.equal(childResult.stderr.trimEnd().split("\n").length, 1);
-    assert.match(childResult.stderr, /Stale marker content is invalid/u);
+    assert.equal(childResult.stderr, "");
   });
 });
