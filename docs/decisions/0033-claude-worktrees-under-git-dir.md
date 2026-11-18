@@ -104,6 +104,38 @@ D5 の「install しない」を改める。理由は、`git-worktree-create` �
 - 150 秒の見直し: lockfile 10084 行の repo を新しく clone して `pnpm install --frozen-lockfile` を 3 回実行し、1.40〜1.75 秒だった。pnpm の store に中身がある場合の値で、store が空の場合は測っていない。超える実測が無いので 150 秒のままにする。
 - `wf_` の worktree、Remote Control、VM の実機は未確認である。
 
+### 2026-11-18: 一度の失敗で再開できなくならないようにする
+
+D2 の「再利用は同じ置き場・同じブランチで登録済みのときだけ」と、D4 の「`WorktreeRemove` は `remove --force` で消す」を改める。
+
+きっかけは、remote-control の `--spawn worktree` のセッションが再開できなくなったことである。WSL のハングで remote-control を再起動した後、アプリから開き直せなかった（awai、dotfiles-feedback `20261118T094733Z-8c322c7f1464`）。`WorktreeRemove` は作業がある worktree でもディレクトリを消してブランチだけを残し、次の `WorktreeCreate` はそのブランチで `branch-exists` になった。セッションが worktree の中で別ブランチへ switch していると、`path-occupied` になった。どちらも、hook が自分で作った状態のせいで、同じ name の作成が失敗し続ける。
+
+**所有の印**: hook はブランチを作る直前に `git config branch.worktree-<name>.claudeWorktree true` を書く。印を先に書くので、間で止まっても印の無いブランチは残らない。worktree の無いブランチに付け直すのも、`WorktreeRemove` がブランチを消すのも、印のあるブランチだけである。ブランチを消すときは印も消す。印の無い同名のブランチは人のものとして扱い、作成は `branch-exists` で失敗して、採用のコマンドを出す。名前（`worktree-<name>`）で所有とみなす案は、R10 のとおり人も同じ名前を使えるので採らなかった（利用者の決定）。この変更より前に hook が作り、worktree を失ったブランチには印が無いので、一度だけこの失敗になる。
+
+**作成の判定**: target（current root、無ければ legacy root）の状態ごとに、次のように扱う。
+
+- 登録があれば、HEAD が何でも使い回す。HEAD が自分のブランチでなければ warning を出す。
+- 登録があってディレクトリが無ければ、その 1 件の登録だけを `git worktree remove` で外して判定し直す。
+- 印のあるブランチだけがあれば、`git worktree add` で付け直す。
+- target に空のディレクトリがあれば、消して続ける。
+
+`add -f` と `git worktree prune` は使わない。`add -f` は checkout 中のブランチの拒否まで外し、prune はリポジトリ全体の登録に及ぶ。
+
+**中断した add**: `git worktree add` をプロセスグループごと kill すると（WSL のハング、hook 自身の締め切り）、target は登録済み・`locked initializing`・checkout の途中で残る。git 2.43.0 で 2〜200 ms の 7 回とも、この形になった。未登録で中身のあるディレクトリは残らなかった。lock が add の時間の上限より新しければ、並行する add とみなして締め切りまで待つ。古ければその場で直す。ディレクトリが `.git` だけか無ければ外して作り直す。ファイルがあれば、`read-tree HEAD` と `-f` なしの `checkout-index -a` で欠けたファイルだけを足す。どちらの場合もファイルは消さない。
+
+**片付け**: `WorktreeRemove` と `SubagentStop` は同じ判定を使う。消すのは、次がすべて成り立つときだけである。
+
+- HEAD が自分のブランチである。
+- D3 を満たす。
+- `git status` に変更も未追跡のファイルも無い。
+- ignored が `node_modules` と、本体を指す `.tmp` の symlink だけである。
+
+消すときは `--force` を付けない。どれかが外れたら何も消さずに exit 1 にする。公式 docs は、exit 0 を「消えた」、0 以外を「残った」と扱い、remote-control の片付けでは端末に `worktree removal failed, kept: <path>` と出る。`.env` などの ignored も作業として残す。新しい worktree にも ignored の `node_modules` と `.tmp` の symlink があるので、ignored を全部「作業」とすると何も消せない。残った worktree は `git-worktree-cleanup` で片付ける。対話の `claude --worktree` で利用者が「remove」を選んでも、作業があれば残る。hook の入力からは、利用者が選んだのか聞かれなかったのかを区別できない。
+
+**失敗の出力**: 作成のすべての失敗は、stderr に 2 行を出す。1 行目は人が読む文で、shell 用に引用した戻し方のコマンドを付ける。2 行目は `worktree-create-failure: ` に続く JSON で、`{"v":1,"reason","message","recovery":{"argv":[…],"cwd":…}|null,"path"}` の形である。remote-control の側からは debug ログでしか見えないので、grep できる形にした。`recovery` を文字列でなく argv にしたのは、パスに shell の記号が入っても、写して実行したときに別の命令が動かないようにするためである。
+
+報告された 2 経路だけを直す案は、prunable、旧置き場、中断した add に同じ種類の失敗が残るので採らなかった。
+
 ## References
 
 - `home/dot_claude/rules/developer-experience.md` の Git Worktree Convention

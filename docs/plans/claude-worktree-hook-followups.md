@@ -7,7 +7,8 @@
 - session をアプリで削除して終えると、子プロセスは消えるが `WorktreeRemove` は呼ばれず、worktree とブランチが残る（変更なし・commit なし）。サーバーを再起動しても呼ばれない。
 - 比較: hook 無しの既定（M2）は、session がつながったままサーバーを再起動すると片付く。対話 session（`claude --worktree` を `/exit`）は hook 経由で片付く（T7a-5）。
 - まだ確かめていないこと: session がつながったままサーバーを止めたときに `WorktreeRemove` が呼ばれるか。
-- 当面の対処: 残った `worktree-bridge-*` は、変更が無いことを確かめて `git worktree remove` と `git branch -d`。
+- 当面の対処: 残った `worktree-bridge-*` は `git-worktree-cleanup` で片付ける。2026-11-18 から `WorktreeRemove` は作業のある worktree を丸ごと残す（ADR-0033 の Amendment）ので、残る worktree はこの件の分に、作業ありの分が加わる。
+- 2026-11-18 より前に hook が作り、worktree を失ったまま残った `worktree-bridge-*` のブランチには所有の印が無い。同じ session を再開すると `branch-exists` で止まり、stderr に `git config branch.<name>.claudeWorktree true`（採用のコマンド）が出る。中身を確かめてから実行する。
 - 次にやること: session がつながったままの停止で確かめる。呼ばれないなら、remote-control の session 終了で worktree を片付ける別の手段（例: SessionEnd hook で、自分の bridge worktree を K4 の判定で片付ける）を spec の変更として検討する。
 
 ## R2: workflow agent の worktree が片付かない（未達）
