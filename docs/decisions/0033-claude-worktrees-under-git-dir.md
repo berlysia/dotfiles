@@ -32,8 +32,11 @@ Claude Code は、`WorktreeCreate` hook を定義するとそれで既定の wor
 
 - `git branch` は既存のブランチ名を原子的に拒否する。成功した呼び出しだけがそのブランチを作ったと確定する。
 - `git worktree add` が失敗したら、自分が作ったブランチだけを消す。条件は、どの worktree にも checkout されていないこと、tip が起点の sha のままであること。削除は `update-ref -d <ref> <起点の sha>`（CAS）で行う。
-- 並行する `add` は、別の呼び出しが作りかけの管理用ディレクトリを読んで失敗することがある。自分のブランチを巻き戻せたときに限り 1 回だけやり直す。エラー文言では絞らない。
-- 再利用は「同じ置き場に、同じブランチで登録済み」のときだけ。ブランチだけがある場合は `branch-exists` で失敗し、人のブランチを奪わない。
+- 並行する `add` は、別の呼び出しが作りかけの管理用ディレクトリを読んで失敗することがある。`add` が失敗したら、登録とブランチを読み直して判定し直す。エラー文言では絞らない。`git branch` と `git worktree add` の失敗は、1 回の呼び出しで合わせて 3 回までにする。続く失敗で締め切りの 200 秒まで繰り返さないためである。
+- 所有の印: hook はブランチを作る直前に `git config branch.worktree-<name>.claudeWorktree true` を書く。印を先に書くので、間で止まっても印の無いブランチは残らない。worktree の無いブランチに付け直すのは、印のあるブランチだけである。印の無い同名のブランチは人のものとして扱い、`branch-exists` で失敗して、採用のコマンドを出す。
+- 再利用: target（current root、無ければ legacy root）に登録があれば、HEAD が何でも使い回す。登録があってディレクトリが無ければ、その 1 件の登録だけを `git worktree remove` で外して判定し直す。target に空のディレクトリがあれば消して続ける。`add -f` は checkout 中のブランチの拒否まで外すので使わない。
+- 中断した `add`: プロセスグループごと kill された `add` は、登録済み・`locked initializing`・checkout の途中という状態を残す。lock が `add` の時間の上限より新しければ、並行する `add` とみなして締め切りまで待つ。古ければ、ファイルを消さずに、`read-tree HEAD` と `-f` なしの `checkout-index -a` で欠けたファイルだけを足して使い回す。ディレクトリが `.git` だけか無ければ、外して作り直す。
+- 失敗の出力: stderr に 2 行を出す。1 行目は人が読む文で、shell 用に引用した戻し方のコマンドを付ける。2 行目は `worktree-create-failure: ` に続く JSON（`v`、`reason`、`message`、`recovery`、`path`）である。remote-control の側からは debug ログでしか見えないので、grep できる形にした。`recovery` は argv の配列にして、パスに shell の記号が入っても別の命令が動かないようにした。
 
 ### D3. 「新しい作業が無い」の判定
 
@@ -47,8 +50,22 @@ Claude Code は、`WorktreeCreate` hook を定義するとそれで既定の wor
 
 ### D4. 片付け
 
-- `WorktreeRemove`: 管理下の場所（`<common-dir>/worktree/worktree-*` の直下）で登録済み、かつ HEAD が自分のブランチを指す worktree だけを `git worktree remove --force` で消す。ブランチは D3 を満たすときだけ CAS で消す。存在せず未登録のパスには何もせず exit 0（冪等）。
-- `SubagentStop`: `agent_id` から `worktree-agent-<agent_id>` のブランチを持つ登録を完全一致で探す。D3 を満たし、`git status --porcelain` が空のときだけ、`--force` なしで消す。exit code は常に 0（exit 2 は subagent の停止を妨げる）。
+管理下の場所で登録済みの worktree について、状態ごとに処遇を「消す」「退避して消す」「ほっとく」のどれか 1 つに決める。「作業なし」は、HEAD が自分のブランチで、D3 を満たし、`git status` に変更も未追跡のファイルも無く、ignored が `node_modules` と本体を指す `.tmp` の symlink だけであることを指す。
+
+| worktree の状態                                                   | `WorktreeRemove`                                | `SubagentStop` |
+| ----------------------------------------------------------------- | ----------------------------------------------- | -------------- |
+| ブランチに所有の印が無い                                          | ほっとく                                        | ほっとく       |
+| 作業なし                                                          | `--force` なしで消す。ブランチと印も CAS で消す | 消す           |
+| commit だけ                                                       | 消す。ブランチと印は残す                        | ほっとく       |
+| 未 commit の変更、未追跡のファイル、別ブランチか detached の HEAD | 退避して消す。ブランチと印は残す                | ほっとく       |
+| `.env` などの ignored のファイルだけ                              | 消す。退避しない                                | ほっとく       |
+| 退避の作成に失敗した                                              | ほっとく                                        | ―              |
+
+- `WorktreeRemove` は、対話の `claude --worktree` を終えるときに利用者が「remove」を選んでも呼ばれる。hook の入力からは、利用者が選んだ削除か、聞かれない片付け（remote-control、ExitWorktree）かを区別できない。そこでどちらでも消し、聞かれない片付けで作業を失わないよう、消す前に退避する。
+- 退避は、HEAD を親にして tracked の変更と未追跡のファイルを入れた commit で、`refs/claude-worktree/<ブランチ名>/<UTC の時刻>` に置く。ignored のファイルは、秘密を git の object に書かないよう退避しない。残したブランチは印があるので、次の作成が付け直して再開できる。
+- 印の無いブランチの worktree を消すと、ブランチだけが残り、次の作成が `branch-exists` で止まる。そこで作業の有無にかかわらず残す。
+- 残すときは exit 1 にする。公式 docs は exit 0 を「消えた」、0 以外を「残った」と扱う。存在せず未登録のパスには何もせず exit 0（冪等）。
+- `SubagentStop`: `agent_id` から `worktree-agent-<agent_id>` のブランチを持つ登録を完全一致で探す。利用者の選択ではないので、作業がある限り残す。exit code は常に 0（exit 2 は subagent の停止を妨げる）。
 - hook は `git worktree prune` を呼ばない。prune はリポジトリ全体の prunable な登録を消し、外付けドライブなどで一時的に見えないだけの worktree も巻き込むため。
 
 ### D5. 実装の形
@@ -66,6 +83,9 @@ Claude Code は、`WorktreeCreate` hook を定義するとそれで既定の wor
 - **hook で `git worktree prune` する**: D4 の理由。
 - **hook 導入前の `.claude/worktrees/*` を hook で片付ける**: hook 無しで作られたものは `locked` が付いていて `--force` 1 回では消えず、作成時の reflog も未検証。手で消す（R4）。
 - **lock 失敗だけを狙ったやり直し**: 計画では lock の競合を想定していたが、再現したのは D2 の別の競合だったので、やり直しの条件を文言で絞らない。
+- **名前（`worktree-<name>`）で所有とみなす**: R10 のとおり、人も `git-worktree-create` で同じ名前のブランチを作れるので、人のブランチにセッションが commit を積みうる。
+- **作業がある worktree は `WorktreeRemove` でも丸ごと残す**: 利用者が対話の終了で自分で削除を選んでも消えないので、利用者が認めなかった。
+- **報告された 2 経路（ブランチだけ、別ブランチの HEAD）だけを直す**: prunable、旧置き場、中断した `add` に同じ種類の失敗が残る。
 
 ## Consequences
 
@@ -76,6 +96,7 @@ Claude Code は、`WorktreeCreate` hook を定義するとそれで既定の wor
 - **R9**: 撤去は、`home/dot_claude/.settings.hooks.json.tmpl` から `WorktreeCreate`・`WorktreeRemove`・`SubagentStop` の登録を消して `chezmoi apply` する。残った `.git/worktree/worktree-*` は remote-control の片付けで消えなくなるので手で消す。復旧の手順は上の文書にある。
 - **R10**: `.gitattributes` の filter（smudge / process / clean）は checkout と `git status` で実行されうる。既定の Claude Code も同じ repo で同じ git を呼ぶので、既定より広げない。`core.hooksPath=/dev/null` により `post-checkout` hook は実行されない（既定とは違う）。人が `git-worktree-create worktree-foo` で作った worktree も管理下に入る（`WorktreeRemove` を呼ぶのは Claude Code だけで、自分が作ったパスでしか呼ばない）。
 - 判別できない入力が cleanup の entry に来たら exit 0 にする。
+- **R11**: 所有の印が入る前に作られた worktree は、利用者が削除を選んでも残る。片付けは `git-worktree-cleanup` で行う。その前に worktree を失ったブランチは、再開のときに一度だけ `branch-exists` で止まる。退避の ref は自動では消えない。
 
 ## Amendments
 
@@ -106,45 +127,9 @@ D5 の「install しない」を改める。理由は、`git-worktree-create` �
 
 ### 2026-11-18: 一度の失敗で再開できなくならないようにする
 
-D2 の「再利用は同じ置き場・同じブランチで登録済みのときだけ」と、D4 の「`WorktreeRemove` は `remove --force` で消す」を改める。
-
-きっかけは、remote-control の `--spawn worktree` のセッションが再開できなくなったことである。WSL のハングで remote-control を再起動した後、アプリから開き直せなかった（awai、dotfiles-feedback `20261118T094733Z-8c322c7f1464`）。`WorktreeRemove` は作業がある worktree でもディレクトリを消してブランチだけを残し、次の `WorktreeCreate` はそのブランチで `branch-exists` になった。セッションが worktree の中で別ブランチへ switch していると、`path-occupied` になった。どちらも、hook が自分で作った状態のせいで、同じ name の作成が失敗し続ける。
-
-**所有の印**: hook はブランチを作る直前に `git config branch.worktree-<name>.claudeWorktree true` を書く。印を先に書くので、間で止まっても印の無いブランチは残らない。worktree の無いブランチに付け直すのも、`WorktreeRemove` がブランチを消すのも、印のあるブランチだけである。ブランチを消すときは印も消す。印の無い同名のブランチは人のものとして扱い、作成は `branch-exists` で失敗して、採用のコマンドを出す。名前（`worktree-<name>`）で所有とみなす案は、R10 のとおり人も同じ名前を使えるので採らなかった（利用者の決定）。この変更より前に hook が作り、worktree を失ったブランチには印が無いので、一度だけこの失敗になる。
-
-**作成の判定**: target（current root、無ければ legacy root）の状態ごとに、次のように扱う。
-
-- 登録があれば、HEAD が何でも使い回す。HEAD が自分のブランチでなければ warning を出す。
-- 登録があってディレクトリが無ければ、その 1 件の登録だけを `git worktree remove` で外して判定し直す。
-- 印のあるブランチだけがあれば、`git worktree add` で付け直す。
-- target に空のディレクトリがあれば、消して続ける。
-
-`add -f` と `git worktree prune` は使わない。`add -f` は checkout 中のブランチの拒否まで外し、prune はリポジトリ全体の登録に及ぶ。
-
-**中断した add**: `git worktree add` をプロセスグループごと kill すると（WSL のハング、hook 自身の締め切り）、target は登録済み・`locked initializing`・checkout の途中で残る。git 2.43.0 で 2〜200 ms の 7 回とも、この形になった。未登録で中身のあるディレクトリは残らなかった。lock が add の時間の上限より新しければ、並行する add とみなして締め切りまで待つ。古ければその場で直す。ディレクトリが `.git` だけか無ければ外して作り直す。ファイルがあれば、`read-tree HEAD` と `-f` なしの `checkout-index -a` で欠けたファイルだけを足す。どちらの場合もファイルは消さない。
-
-**片付け**: worktree の状態ごとに、処遇を「消す」「退避して消す」「ほっとく」のどれか 1 つに決める。「作業なし」は、HEAD が自分のブランチで、D3 を満たし、`git status` に変更も未追跡のファイルも無く、ignored が `node_modules` と本体を指す `.tmp` の symlink だけであることを指す。
-
-| worktree の状態                                                   | `WorktreeRemove`                 | `SubagentStop` |
-| ----------------------------------------------------------------- | -------------------------------- | -------------- |
-| ブランチに所有の印が無い                                          | ほっとく                         | ほっとく       |
-| 作業なし                                                          | 消す。ブランチと印も消す         | 消す           |
-| commit だけ                                                       | 消す。ブランチと印は残す         | ほっとく       |
-| 未 commit の変更、未追跡のファイル、別ブランチか detached の HEAD | 退避して消す。ブランチと印は残す | ほっとく       |
-| `.env` などの ignored のファイルだけ                              | 消す。退避しない                 | ほっとく       |
-| 退避の作成に失敗した                                              | ほっとく                         | ―              |
-
-`WorktreeRemove` は、対話の `claude --worktree` を終えるときに、利用者が「remove」を選んでも呼ばれる。初めの案は作業があれば残すものだったが、それでは利用者が自分で削除を選んでも worktree が消えず、利用者が認めなかった。hook の入力からは、利用者が選んだ削除か、聞かれない片付け（remote-control、ExitWorktree）かを区別できない。そこで、どちらでも消し、聞かれない片付けで作業を失わないよう、消す前に退避する。
-
-退避は、HEAD を親にして、tracked の変更と未追跡のファイルを入れた commit で、`refs/claude-worktree/<ブランチ名>/<UTC の時刻>` に置く。HEAD が別ブランチや detached でも、その commit は退避の親から辿れる。ignored のファイルは、秘密を git の object に書かないよう退避しない。commit はブランチに残り、印もあるので、次の作成が付け直して再開できる。
-
-印の無いブランチの worktree を消すと、ブランチだけが残り、次の作成が `branch-exists` で止まる。そこで作業の有無にかかわらず残す（実装の後に見つけ、利用者が選んだ）。この変更より前に作られた worktree は、利用者が「remove」を選んでも残り、`git-worktree-cleanup` で片付ける。
-
-残すときは exit 1 にする。公式 docs は、exit 0 を「消えた」、0 以外を「残った」と扱い、remote-control の片付けでは端末に `worktree removal failed, kept: <path>` と出る。`SubagentStop` は利用者の選択ではないので、作業がある限り残す。
-
-**失敗の出力**: 作成のすべての失敗は、stderr に 2 行を出す。1 行目は人が読む文で、shell 用に引用した戻し方のコマンドを付ける。2 行目は `worktree-create-failure: ` に続く JSON で、`{"v":1,"reason","message","recovery":{"argv":[…],"cwd":…}|null,"path"}` の形である。remote-control の側からは debug ログでしか見えないので、grep できる形にした。`recovery` を文字列でなく argv にしたのは、パスに shell の記号が入っても、写して実行したときに別の命令が動かないようにするためである。
-
-報告された 2 経路だけを直す案は、prunable、旧置き場、中断した add に同じ種類の失敗が残るので採らなかった。
+D2 と D4 を改め、改めた後の決定は D2 と D4 に書いた。きっかけは、WSL のハングで remote-control を再起動した後、`--spawn worktree` のセッションをアプリから開き直せなくなったことである（awai、dotfiles-feedback `20261118T094733Z-8c322c7f1464`）。
+`WorktreeRemove` が作業のある worktree を消してブランチだけを残し、次の作成が `branch-exists` で止まった。別ブランチへ switch した worktree では `path-occupied` で止まった。どちらも hook が自分で作った状態で、同じ name の作成が失敗し続けた。
+所有の印、状態ごとの再利用と修復、削除の処遇と退避は利用者が決めた。中断した `add` の跡は git 2.43.0 で 2〜200 ms の kill を 7 回試し、7 回とも登録済み・`locked initializing` で残った。
 
 ## References
 
