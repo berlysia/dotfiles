@@ -3,10 +3,17 @@ import {
   constants,
   existsSync,
   lstatSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
   statSync,
+  unlinkSync,
+  writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import {
   basename,
   dirname,
@@ -25,6 +32,7 @@ import {
   defaultDeps,
   gitEnv,
   runInOwnGroup,
+  sleepSync,
 } from "./claude-worktree-git.ts";
 import type { Deps, GitResult } from "./claude-worktree-git.ts";
 import {
@@ -54,7 +62,11 @@ export type CreateResult =
         | "branch-exists"
         | "git-failed";
       message: string;
+      recovery: Recovery | null;
+      path: string | null;
     };
+
+export type Recovery = { argv: string[]; cwd: string };
 
 type WorktreeEntry = {
   path: string;
@@ -62,6 +74,7 @@ type WorktreeEntry = {
   branch: string | null;
   bare: boolean;
   prunable: boolean;
+  locked: string | null;
 };
 
 // `git worktree list --porcelain -z`: NUL-terminated fields, an empty field
@@ -84,6 +97,7 @@ function parseWorktreeList(stdout: string): WorktreeEntry[] {
         branch: null,
         bare: false,
         prunable: false,
+        locked: null,
       };
       continue;
     }
@@ -94,6 +108,8 @@ function parseWorktreeList(stdout: string): WorktreeEntry[] {
     else if (field === "bare") current.bare = true;
     else if (field === "prunable" || field.startsWith("prunable "))
       current.prunable = true;
+    else if (field === "locked" || field.startsWith("locked "))
+      current.locked = field.slice("locked".length).trim();
   }
   if (current) entries.push(current);
   return entries;
@@ -104,32 +120,21 @@ const NAME_PATTERN = /^[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9_-])?$/;
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
 const SHA_PATTERN = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const ZERO_SHA_PATTERN = /^0+$/;
+const MAX_FAILED_CREATE_ATTEMPTS = 3;
 
 export function createWorktree(
   input: { name: string; cwd: string },
   deps: Deps = defaultDeps(),
 ): CreateResult {
-  // One deadline covers the first attempt and the retry.
-  return createOnce(input, createGit(deps, deps.now()), true);
-}
-
-type Git = ReturnType<typeof createGit>;
-
-// canRetry: R8. Concurrent `git worktree add` calls can fail while reading each
-// other's half-written admin dir (observed: "failed to read
-// .git/worktrees/<x>/commondir"). When that happens and this call has already
-// rolled back its own branch, redo the whole judgement once (K11).
-function createOnce(
-  input: { name: string; cwd: string },
-  git: Git,
-  canRetry: boolean,
-): CreateResult {
+  const startedAt = deps.now();
+  const git = createGit(deps, startedAt);
+  const { name, cwd } = input;
   const fail = (
     reason: Extract<CreateResult, { ok: false }>["reason"],
     message: string,
-  ): CreateResult => ({ ok: false, reason, message });
-
-  const { name, cwd } = input;
+    path: string | null = null,
+    recovery: Recovery | null = null,
+  ): CreateResult => ({ ok: false, reason, message, path, recovery });
   if (
     typeof name !== "string" ||
     !NAME_PATTERN.test(name) ||
@@ -143,182 +148,360 @@ function createOnce(
   }
   const branch = `worktree-${name}`;
   const ref = `refs/heads/${branch}`;
-
-  // The porcelain list runs once in the caller's cwd (which may be inside a
-  // linked worktree); its first entry is the main worktree. Everything after
-  // runs with the main worktree as cwd (never inside .git, M9).
-  const listed = git(["worktree", "list", "--porcelain", "-z"], "read", cwd);
-  if (!listed.ok) {
-    return listed.timedOut
-      ? fail("git-failed", "git worktree list timed out")
-      : fail("not-git", `not inside a git repository: ${listed.stderr.trim()}`);
-  }
-  const entries = parseWorktreeList(listed.stdout);
-  const main = entries[0];
-  if (!main) return fail("not-git", "git worktree list returned no entries");
-  if (main.bare) {
-    return fail("bare-repo", `bare repository is not supported: ${main.path}`);
-  }
-
-  const refCheck = git(
-    ["check-ref-format", "--branch", branch],
-    "read",
-    main.path,
-  );
-  if (!refCheck.ok) {
-    return refCheck.timedOut
-      ? fail("git-failed", "git check-ref-format timed out")
-      : fail("invalid-name", `${branch} is not a valid branch name`);
-  }
-
-  const commonResult = git(
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    "read",
-    main.path,
-  );
-  if (!commonResult.ok) {
-    return fail(
-      "git-failed",
-      `git rev-parse --git-common-dir failed: ${commonResult.stderr.trim()}`,
+  const retry: Recovery = { argv: ["claude", "--worktree", name], cwd };
+  let lastFailure: Extract<GitResult, { ok: false }> | null = null;
+  let failedAttempts = 0;
+  let failedLookups = 0;
+  let failedConfigWrites = 0;
+  let knownPath: string | null = null;
+  const failedAttempt = (
+    failure: Extract<GitResult, { ok: false }>,
+  ): CreateResult | null => {
+    lastFailure = failure;
+    failedAttempts += 1;
+    return failedAttempts >= MAX_FAILED_CREATE_ATTEMPTS
+      ? fail(
+          "git-failed",
+          `git worktree creation failed after ${failedAttempts} failed branch/add attempts: ${failure.stderr.trim()}`,
+          knownPath,
+          retry,
+        )
+      : null;
+  };
+  const pause = () =>
+    (deps.sleep ?? sleepSync)(
+      Math.min(50, Math.max(0, DEADLINE_MS - (deps.now() - startedAt))),
     );
-  }
-  let commonDir: string;
-  try {
-    commonDir = realpathSync(commonResult.stdout);
-  } catch (error) {
-    return fail(
-      "git-failed",
-      `cannot resolve git common dir: ${String(error)}`,
-    );
-  }
-  if (CONTROL_CHARS.test(commonDir)) {
-    // The path would be printed on a single stdout line (I1).
-    return fail(
-      "git-failed",
-      "git common dir path contains control characters",
-    );
-  }
-
-  const home = process.env.HOME;
-  if (!home) return fail("git-failed", "HOME is not set");
-  let target: string;
-  try {
-    repoName(commonDir);
-    target = join(currentRoot(commonDir, home), branch);
-  } catch {
-    return fail("git-failed", "git common dir is not supported for worktrees");
-  }
-
-  const registered = entries.find((entry) => entry.path === target);
-  if (registered) {
-    if (registered.prunable) {
-      return fail(
-        "path-occupied",
-        `${target} is registered but missing (prunable). Run \`git worktree prune\`, check that ${branch} holds nothing you need, then \`git branch -D ${branch}\``,
-      );
-    }
-    const resolvable =
-      registered.head !== null && !ZERO_SHA_PATTERN.test(registered.head);
-    if (registered.branch === ref && resolvable) {
-      return { ok: true, path: target, reused: true, warnings: [] };
-    }
-    const current =
-      registered.branch ??
-      (registered.head ? `detached ${registered.head}` : "unknown");
-    return fail(
-      "path-occupied",
-      `${target} is registered with HEAD ${current}, not ${ref} at a commit (another call may be creating it, or an earlier creation was interrupted)`,
-    );
-  }
-  try {
-    lstatSync(target);
-    return fail(
-      "path-occupied",
-      `${target} exists but is not a registered worktree`,
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      return fail("git-failed", `cannot inspect ${target}: ${String(error)}`);
-    }
-  }
-
-  // K2: branch from origin/HEAD without fetching; fall back to HEAD.
-  const warnings: string[] = [];
-  let baseSha: string;
-  const originHead = git(
-    [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      "refs/remotes/origin/HEAD^{commit}",
-    ],
-    "read",
-    main.path,
-  );
-  if (originHead.ok) {
-    baseSha = originHead.stdout;
-  } else {
-    if (originHead.timedOut)
-      return fail("git-failed", "git rev-parse timed out");
-    const headCommit = git(
-      ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
-      "read",
-      main.path,
-    );
-    if (!headCommit.ok) {
-      return headCommit.timedOut
-        ? fail("git-failed", "git rev-parse timed out")
-        : fail(
-            "no-base-commit",
-            "neither origin/HEAD nor HEAD resolves to a commit",
-          );
-    }
-    baseSha = headCommit.stdout;
-    const symbolic = git(
-      ["symbolic-ref", "--short", "-q", "HEAD"],
-      "read",
-      main.path,
-    );
-    const where =
-      symbolic.ok && symbolic.stdout !== ""
-        ? symbolic.stdout
-        : baseSha.slice(0, 7);
-    warnings.push(`origin/HEAD not found; branching from HEAD (${where})`);
-  }
-  if (!SHA_PATTERN.test(baseSha)) {
-    return fail(
-      "git-failed",
-      `unexpected base commit from git: ${JSON.stringify(baseSha)}`,
-    );
-  }
-
-  let markerDecision: MarkerDecision;
-  try {
-    markerDecision = reserveMarker(commonDir, home, target);
-  } catch (error) {
-    return fail(
-      "git-failed",
-      `could not reserve worktree location: ${String(error)}`,
-    );
-  }
-  if (markerDecision.kind !== "ok-same") {
-    return fail(
-      markerDecision.kind === "unsafe-path" ? "symlinked-dir" : "path-occupied",
-      formatMarkerFailure(markerDecision, commonDir, home),
-    );
-  }
-
-  // K11-1: creating the branch is the atomic claim on this name.
-  const branchResult = git(
-    ["branch", "--no-track", "--", branch, baseSha],
-    "branch",
-    main.path,
-  );
-  if (!branchResult.ok) {
-    if (branchResult.timedOut) {
+  for (;;) {
+    if (deps.now() - startedAt >= DEADLINE_MS) {
       return fail(
         "git-failed",
-        `git branch timed out; ${branch} may exist (check with \`git branch --list ${branch}\`)`,
+        "worktree creation deadline exceeded",
+        knownPath,
+        retry,
+      );
+    }
+    const lookup = lookupRepo(git, cwd);
+    if (!lookup.ok) {
+      if (lastFailure && ++failedLookups < MAX_FAILED_CREATE_ATTEMPTS) {
+        pause();
+        continue;
+      }
+      return fail(
+        lastFailure
+          ? "git-failed"
+          : lookup.kind === "bare-repo"
+            ? "bare-repo"
+            : lookup.kind === "list-failed"
+              ? "not-git"
+              : "git-failed",
+        lookup.message,
+        knownPath,
+        retry,
+      );
+    }
+    failedLookups = 0;
+    const { repo } = lookup;
+    const { main, entries, commonDir, home } = repo;
+    if (CONTROL_CHARS.test(commonDir))
+      return fail(
+        "git-failed",
+        "git common dir path contains control characters",
+      );
+    const check = git(
+      ["check-ref-format", "--branch", branch],
+      "read",
+      main.path,
+    );
+    if (!check.ok)
+      return fail(
+        check.timedOut ? "git-failed" : "invalid-name",
+        `${branch} is not a valid branch name`,
+      );
+    const target = join(currentRoot(commonDir, home), branch);
+    knownPath = target;
+    const registered =
+      entries.find((entry) => entry.path === target) ??
+      entries.find(
+        (entry) => entry.path === join(legacyRoot(commonDir), branch),
+      );
+    if (registered) {
+      const path = registered.path;
+      knownPath = path;
+      const cleanup: Recovery = {
+        argv: ["git-worktree-cleanup", path],
+        cwd: main.path,
+      };
+      if (registered.locked !== null) {
+        if (registered.locked !== "initializing")
+          return fail(
+            "path-occupied",
+            `${path} is locked: ${registered.locked}`,
+            path,
+            cleanup,
+          );
+        const admin = findWorktreeAdmin(commonDir, path);
+        if (!admin) {
+          if (deps.now() - startedAt >= DEADLINE_MS)
+            return fail(
+              "path-occupied",
+              `${path} is still initializing`,
+              path,
+              retry,
+            );
+          pause();
+          continue;
+        }
+        let lockAge: number;
+        try {
+          lockAge = deps.now() - lstatSync(join(admin, "locked")).mtimeMs;
+        } catch {
+          pause();
+          continue;
+        }
+        if (lockAge < KIND_LIMIT_MS.add) {
+          pause();
+          if (deps.now() - startedAt >= DEADLINE_MS)
+            return fail(
+              "path-occupied",
+              `${path} is still initializing`,
+              path,
+              retry,
+            );
+          continue;
+        }
+        if (!pathMayExist(path)) {
+          const unlocked = git(
+            ["worktree", "unlock", "--", path],
+            "branch",
+            main.path,
+          );
+          if (!unlocked.ok)
+            return fail(
+              "git-failed",
+              `cannot unlock missing interrupted checkout: ${unlocked.stderr.trim()}`,
+              path,
+              cleanup,
+            );
+          const removed = git(
+            ["worktree", "remove", "--force", "--force", "--", path],
+            "remove",
+            main.path,
+          );
+          if (!removed.ok)
+            return fail(
+              "git-failed",
+              `cannot remove missing interrupted checkout registration: ${removed.stderr.trim()}`,
+              path,
+              cleanup,
+            );
+          continue;
+        }
+        const unsafe = verifyManagedPath(repo, path);
+        if (unsafe) return fail("symlinked-dir", unsafe, path, cleanup);
+        if (readdirSync(path).every((file) => file === ".git")) {
+          const removed = git(
+            ["worktree", "remove", "--force", "--force", "--", path],
+            "remove",
+            main.path,
+          );
+          if (!removed.ok)
+            return fail(
+              "git-failed",
+              `cannot remove interrupted empty checkout: ${removed.stderr.trim()}`,
+              path,
+              cleanup,
+            );
+          continue;
+        }
+        const indexLock = join(admin, "index.lock");
+        let staleIndexLock = false;
+        try {
+          const lock = lstatSync(indexLock);
+          if (!lock.isFile() || deps.now() - lock.mtimeMs < KIND_LIMIT_MS.add)
+            return fail(
+              "path-occupied",
+              `${path} has an active index lock`,
+              path,
+              retry,
+            );
+          staleIndexLock = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+            return fail(
+              "git-failed",
+              `cannot inspect index lock: ${String(error)}`,
+              path,
+              retry,
+            );
+        }
+        const unlocked = git(
+          ["worktree", "unlock", "--", path],
+          "branch",
+          main.path,
+        );
+        if (!unlocked.ok)
+          return fail(
+            "git-failed",
+            `cannot unlock interrupted checkout: ${unlocked.stderr.trim()}`,
+            path,
+            cleanup,
+          );
+        const repairFailure = (message: string): CreateResult => {
+          // A failed repair must not look like a completed checkout on the next call.
+          try {
+            writeFileSync(join(admin, "locked"), "initializing", {
+              flag: "wx",
+            });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST")
+              message += `; cannot restore initializing lock: ${String(error)}`;
+          }
+          return fail("git-failed", message, path, retry);
+        };
+        if (staleIndexLock) {
+          try {
+            unlinkSync(indexLock);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+              return repairFailure(
+                `cannot remove stale index lock: ${String(error)}`,
+              );
+          }
+        }
+        try {
+          const read = git(["read-tree", "HEAD"], "branch", path);
+          if (!read.ok)
+            return repairFailure(
+              `cannot rebuild checkout index: ${read.stderr.trim()}`,
+            );
+          // Without -f, checkout-index fills gaps and refuses to overwrite existing files.
+          const checkout = git(["checkout-index", "-a"], "add", path);
+          const status = git(
+            ["status", "--porcelain", "--untracked-files=all", "-z"],
+            "read",
+            path,
+          );
+          if (!status.ok)
+            return repairFailure(
+              `cannot inspect repaired checkout: ${status.stderr.trim()}`,
+            );
+          // Existing files cause checkout-index to exit 1; verify all tracked paths exist before accepting that result.
+          if (!checkout.ok) {
+            const files = git(["ls-files", "-z"], "read", path);
+            if (
+              checkout.timedOut ||
+              checkout.status !== 1 ||
+              !files.ok ||
+              files.stdout
+                .split("\0")
+                .filter(Boolean)
+                .some((file) => !pathMayExist(join(path, file)))
+            )
+              return repairFailure(
+                `cannot complete checkout: ${checkout.stderr.trim()}`,
+              );
+          }
+          const changes = status.stdout.split("\0").filter(Boolean);
+          const untracked = changes.filter((line) =>
+            line.startsWith("?? "),
+          ).length;
+          const modified = changes.length - untracked;
+          const warnings = changes.length
+            ? [
+                `repaired checkout: ${modified} modified, ${untracked} untracked files preserved`,
+              ]
+            : [];
+          if (registered.branch !== ref)
+            warnings.push(
+              `${path} has HEAD ${registered.branch ?? registered.head ?? "unknown"}, not ${ref}`,
+            );
+          return { ok: true, path, reused: true, warnings };
+        } catch (error) {
+          return repairFailure(`checkout repair failed: ${String(error)}`);
+        }
+      }
+      // Only unregister the missing target; unrelated prunable entries stay intact.
+      if (!pathMayExist(path)) {
+        const removed = git(
+          ["worktree", "remove", "--", path],
+          "remove",
+          main.path,
+        );
+        if (!removed.ok)
+          return fail(
+            "git-failed",
+            `cannot remove missing checkout registration: ${removed.stderr.trim()}`,
+            path,
+            cleanup,
+          );
+        continue;
+      }
+      const unsafe = verifyManagedPath(repo, path);
+      if (unsafe) return fail("symlinked-dir", unsafe, path, cleanup);
+      const warnings =
+        registered.branch === ref &&
+        registered.head !== null &&
+        !ZERO_SHA_PATTERN.test(registered.head)
+          ? []
+          : [
+              `${path} has HEAD ${registered.branch ?? registered.head ?? "unknown"}, not ${ref} at a commit`,
+            ];
+      return { ok: true, path, reused: true, warnings };
+    }
+    try {
+      const stat = lstatSync(target);
+      if (stat.isDirectory() && readdirSync(target).length === 0) {
+        const unsafe = verifyManagedPath(repo, target);
+        if (unsafe) return fail("symlinked-dir", unsafe, target, retry);
+        rmdirSync(target);
+      } else
+        return fail(
+          "path-occupied",
+          `${target} exists but is not a registered worktree`,
+          target,
+          { argv: ["git-worktree-cleanup", target], cwd: main.path },
+        );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        return fail(
+          "git-failed",
+          `cannot inspect ${target}: ${String(error)}`,
+          target,
+          retry,
+        );
+    }
+    let marker: MarkerDecision;
+    try {
+      marker = reserveMarker(commonDir, home, target);
+    } catch (error) {
+      return fail(
+        "git-failed",
+        `could not reserve worktree location: ${String(error)}`,
+        target,
+        retry,
+      );
+    }
+    if (marker.kind !== "ok-same") {
+      const recovery: Recovery =
+        marker.kind === "stale"
+          ? {
+              argv: [
+                "rm",
+                "--",
+                join(currentRoot(commonDir, home), ".common-dir"),
+              ],
+              cwd: main.path,
+            }
+          : {
+              argv: ["ls", "-la", "--", currentRoot(commonDir, home)],
+              cwd: main.path,
+            };
+      return fail(
+        marker.kind === "unsafe-path" ? "symlinked-dir" : "path-occupied",
+        formatMarkerFailure(marker, commonDir, home),
+        target,
+        recovery,
       );
     }
     const exists = git(
@@ -326,43 +509,147 @@ function createOnce(
       "read",
       main.path,
     );
+    const reused = exists.ok;
+    let createdSha: string | null = null;
+    const warnings: string[] = [];
     if (exists.ok) {
-      return fail(
-        "branch-exists",
-        `${branch} already exists without a worktree at ${target}: another call may be creating it, or an earlier creation left it behind. If you have confirmed it is a leftover, remove it with \`git branch -D ${branch}\``,
+      const owned = git(
+        ["config", "--bool", "--get", `branch.${branch}.claudeWorktree`],
+        "read",
+        main.path,
       );
+      if (!owned.ok || owned.stdout !== "true")
+        return fail(
+          "branch-exists",
+          `${branch} already exists without hook ownership; inspect it before adopting it`,
+          target,
+          {
+            argv: ["git", "config", `branch.${branch}.claudeWorktree`, "true"],
+            cwd: main.path,
+          },
+        );
+      const elsewhere = entries.find((entry) => entry.branch === ref);
+      if (elsewhere)
+        return fail(
+          "branch-exists",
+          `${branch} is checked out at ${elsewhere.path}`,
+          elsewhere.path,
+          { argv: ["git", "worktree", "list", "--porcelain"], cwd: main.path },
+        );
+    } else {
+      if (exists.timedOut)
+        return fail("git-failed", "git rev-parse timed out", target, retry);
+      let base = git(
+        [
+          "rev-parse",
+          "--verify",
+          "--end-of-options",
+          "refs/remotes/origin/HEAD^{commit}",
+        ],
+        "read",
+        main.path,
+      );
+      if (!base.ok) {
+        if (base.timedOut)
+          return fail("git-failed", "git rev-parse timed out", target, retry);
+        base = git(
+          ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
+          "read",
+          main.path,
+        );
+        if (!base.ok)
+          return fail(
+            base.timedOut ? "git-failed" : "no-base-commit",
+            "neither origin/HEAD nor HEAD resolves to a commit",
+            target,
+            retry,
+          );
+        const symbolic = git(
+          ["symbolic-ref", "--short", "-q", "HEAD"],
+          "read",
+          main.path,
+        );
+        warnings.push(
+          `origin/HEAD not found; branching from HEAD (${symbolic.ok && symbolic.stdout ? symbolic.stdout : base.stdout.slice(0, 7)})`,
+        );
+      }
+      if (!SHA_PATTERN.test(base.stdout))
+        return fail(
+          "git-failed",
+          `unexpected base commit from git: ${JSON.stringify(base.stdout)}`,
+          target,
+          retry,
+        );
+      const mark = git(
+        ["config", `branch.${branch}.claudeWorktree`, "true"],
+        "branch",
+        main.path,
+      );
+      if (!mark.ok)
+        if (
+          !mark.timedOut &&
+          /could not lock config file .*: File exists/.test(mark.stderr) &&
+          ++failedConfigWrites < MAX_FAILED_CREATE_ATTEMPTS
+        ) {
+          pause();
+          continue;
+        } else
+          return fail(
+            "git-failed",
+            `cannot mark branch ownership: ${mark.stderr.trim()}`,
+            target,
+            retry,
+          );
+      const made = git(
+        ["branch", "--no-track", "--", branch, base.stdout],
+        "branch",
+        main.path,
+      );
+      if (!made.ok) {
+        const failure = failedAttempt(made);
+        if (failure) return failure;
+        pause();
+        continue;
+      }
+      createdSha = base.stdout;
     }
-    return fail(
-      "git-failed",
-      `git branch failed: ${branchResult.stderr.trim()}`,
+    const added = git(
+      ["worktree", "add", "--", target, branch],
+      "add",
+      main.path,
     );
+    if (added.ok) return { ok: true, path: target, reused, warnings };
+    const failure = failedAttempt(added);
+    if (!added.timedOut && createdSha)
+      removeOwnBranch(git, main.path, ref, createdSha);
+    if (failure) return failure;
+    pause();
   }
+}
 
-  const addResult = git(
-    ["worktree", "add", "--", target, branch],
-    "add",
-    main.path,
-  );
-  if (addResult.ok) {
-    return { ok: true, path: target, reused: false, warnings };
-  }
+type Git = ReturnType<typeof createGit>;
 
-  const detail = addResult.stderr.trim();
-  const recovery = `branch ${branch} was left behind; check it, then \`git branch -D ${branch}\``;
-  if (addResult.timedOut) {
-    // Outcome unknown: the worktree may be half-created, so touch nothing.
-    return fail(
-      "git-failed",
-      `git worktree add did not finish (${detail}); ${recovery}`,
-    );
+function findWorktreeAdmin(commonDir: string, path: string): string | null {
+  const root = join(commonDir, "worktrees");
+  try {
+    for (const id of readdirSync(root)) {
+      const admin = join(root, id);
+      if (!lstatSync(admin).isDirectory() || lstatSync(admin).isSymbolicLink())
+        continue;
+      try {
+        if (
+          readFileSync(join(admin, "gitdir"), "utf8").trimEnd() ===
+          join(path, ".git")
+        )
+          return admin;
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    return null;
   }
-
-  // K11-3: delete only a branch this call made and nothing else uses.
-  if (removeOwnBranch(git, main.path, ref, baseSha)) {
-    if (canRetry) return createOnce(input, git, false);
-    return fail("git-failed", `git worktree add failed: ${detail}`);
-  }
-  return fail("git-failed", `git worktree add failed: ${detail}; ${recovery}`);
+  return null;
 }
 
 function removeOwnBranch(
@@ -386,7 +673,7 @@ function removeOwnBranch(
   );
   if (!tip.ok || tip.stdout !== baseSha) return false;
   // update-ref -d with the old value is a compare-and-swap.
-  return git(["update-ref", "-d", ref, baseSha], "update-ref", mainPath).ok;
+  return deleteBranchIfUntouched(git, mainPath, ref, baseSha) === "deleted";
 }
 
 // ---------------------------------------------------------------------------
@@ -398,7 +685,17 @@ export type KeptReason =
   | "tip-moved"
   | "prunable"
   | "remove-incomplete"
-  | "cas-missed";
+  | "cas-missed"
+  | "unowned"
+  | "snapshot"
+  | "has-ignored"
+  | "ownership-cleanup-failed";
+
+export type WorktreeSnapshot = {
+  ref: string;
+  recovery: Recovery;
+  log: Recovery;
+};
 
 export type RemoveResult =
   // ok: true <=> worktree_path does not exist after the call. `removed` says
@@ -407,6 +704,7 @@ export type RemoveResult =
       ok: true;
       removed: boolean;
       keptBranch?: { name: string; reason: KeptReason };
+      snapshot?: WorktreeSnapshot;
     }
   | {
       ok: false;
@@ -415,20 +713,33 @@ export type RemoveResult =
         | "bare-repo"
         | "outside-managed-dirs"
         | "not-registered"
-        | "unexpected-head"
         | "path-remains";
+      message: string;
+    }
+  | {
+      ok: false;
+      reason: "kept-work";
+      detail: WorkDetail | "snapshot-failed";
       message: string;
     };
 
 export type SubagentCleanupResult =
   | { action: "none" }
-  | { action: "removed"; keptBranch?: { name: string; reason: "cas-missed" } }
+  | {
+      action: "removed";
+      keptBranch?: {
+        name: string;
+        reason: "cas-missed" | "unowned" | "ownership-cleanup-failed";
+      };
+    }
   | {
       action: "kept";
       detail:
         | "reflog-not-single-creation"
         | "tip-moved"
         | "has-changes"
+        | "has-ignored"
+        | "unowned"
         | "remove-failed"
         | "git-failed";
       // Why git was not run or the helper refused, when that is more than the detail says.
@@ -539,12 +850,13 @@ function canonicalize(path: string): string {
   }
 }
 
-function pathExists(path: string): boolean {
+// Only ENOENT proves absence; permission and traversal errors keep the path protected.
+function pathMayExist(path: string): boolean {
   try {
     lstatSync(path);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
   }
 }
 
@@ -645,10 +957,18 @@ function readHeadRef(git: Git, worktreePath: string): HeadState {
   };
 }
 
+type WorkDetail =
+  | "unexpected-head"
+  | "reflog-not-single-creation"
+  | "tip-moved"
+  | "has-changes"
+  | "has-ignored"
+  | "unowned";
+
 type WorkJudgement =
   | { kind: "done"; tip: string }
   | { kind: "unexpected-head" }
-  | { kind: "has-work"; reason: "reflog-not-single-creation" | "tip-moved" }
+  | { kind: "has-work"; reason: Exclude<WorkDetail, "unexpected-head"> }
   | { kind: "failed"; message: string };
 
 // K4: "no new work" only when all three hold: HEAD is the branch itself, the
@@ -674,6 +994,14 @@ function isWorkDone(
     };
   }
   const lines = log.stdout === "" ? [] : log.stdout.split("\n");
+  if (lines.length > 1) {
+    const first = lines.at(-1)?.split("\t");
+    if (
+      first?.[1]?.startsWith("branch: Created from ") &&
+      lines[0]?.split("\t")[0] !== first[0]
+    )
+      return { kind: "has-work", reason: "tip-moved" };
+  }
   const only = lines.length === 1 ? lines[0] : undefined;
   const tab = only === undefined ? -1 : only.indexOf("\t");
   if (only === undefined || tab < 0) {
@@ -702,9 +1030,8 @@ function isWorkDone(
   return { kind: "done", tip: tip.stdout };
 }
 
-// WorktreeRemove (K5): remove a "removable" worktree, and its branch only when
-// K4 says nothing new was done. Order: location -> registration -> HEAD -> K4
-// -> `remove --force` once -> recheck the path -> CAS delete. Never prunes.
+// WorktreeRemove preserves work in the branch or a snapshot before removing
+// its owned checkout. Only an untouched checkout loses its branch and mark.
 export function removeWorktree(
   input: { worktreePath: string; cwd: string },
   deps: Deps = defaultDeps(),
@@ -712,7 +1039,10 @@ export function removeWorktree(
   const startedAt = deps.now();
   const git = createGit(deps, startedAt);
   const fail = (
-    reason: Extract<RemoveResult, { ok: false }>["reason"],
+    reason: Exclude<
+      Extract<RemoveResult, { ok: false }>["reason"],
+      "kept-work"
+    >,
     message: string,
   ): RemoveResult => ({ ok: false, reason, message });
 
@@ -744,7 +1074,7 @@ export function removeWorktree(
   const { repo } = lookup;
 
   const canonical = canonicalize(worktreePath);
-  const exists = pathExists(worktreePath);
+  const exists = pathMayExist(worktreePath);
   const registered = repo.entries.find(
     (entry) => canonicalize(entry.path) === canonical,
   );
@@ -767,42 +1097,114 @@ export function removeWorktree(
   const branchName = managedBranchName(repo, canonical) ?? basename(canonical);
   const ref = `refs/heads/${branchName}`;
   // 3. Registered but the directory is gone: leave registration and branch.
-  if (registered.prunable || !exists) {
+  if (!exists) {
     return {
       ok: true,
       removed: false,
       keptBranch: { name: branchName, reason: "prunable" },
     };
   }
-
-  // 4. + K4, while the worktree still exists.
-  const head = readHeadRef(git, registered.path);
-  if (!head.ok) return fail("path-remains", head.message);
-  const judgement = isWorkDone(git, repo.main.path, ref, head.ref);
-  if (judgement.kind === "failed") {
-    return fail("path-remains", judgement.message);
-  }
-  if (judgement.kind === "unexpected-head") {
+  if (registered.prunable)
     return fail(
-      "unexpected-head",
-      `${worktreePath} has HEAD ${head.ref ?? "(detached)"}, not ${ref}; leaving it alone`,
+      "path-remains",
+      `${worktreePath} is registered as prunable but its directory still exists`,
     );
-  }
 
   const unsafePath = verifyManagedPath(repo, registered.path);
-  if (unsafePath) {
+  if (unsafePath)
     return fail("outside-managed-dirs", `${unsafePath}; leaving it alone`);
+  const kept = (
+    detail: WorkDetail | "snapshot-failed",
+    message = `${worktreePath} has work (${detail}); leaving it alone`,
+  ): RemoveResult => ({ ok: false, reason: "kept-work", detail, message });
+  const owned = git(
+    ["config", "--bool", "--get", `branch.${branchName}.claudeWorktree`],
+    "read",
+    repo.main.path,
+  );
+  if (!owned.ok && owned.timedOut)
+    return fail("path-remains", "git config timed out");
+  if (!owned.ok || owned.stdout !== "true") return kept("unowned");
+  const head = readHeadRef(git, registered.path);
+  if (!head.ok) return fail("path-remains", head.message);
+  const judgement = judgeCheckout(git, repo, registered.path, ref, head.ref);
+  if (judgement.kind === "failed")
+    return fail("path-remains", judgement.message);
+  if (judgement.kind === "has-work" && judgement.reason === "unowned")
+    return kept("unowned");
+  let snapshot: WorktreeSnapshot | undefined;
+  const noWork = judgement.kind === "done";
+  let keptReason: KeptReason =
+    judgement.kind === "has-work" && judgement.reason === "has-ignored"
+      ? "has-ignored"
+      : judgement.kind === "has-work" &&
+          judgement.reason === "reflog-not-single-creation"
+        ? "reflog-not-single-creation"
+        : "tip-moved";
+  if (!noWork) {
+    const status = git(
+      ["status", "--porcelain", "--untracked-files=all", "-z"],
+      "read",
+      registered.path,
+    );
+    if (!status.ok)
+      return fail(
+        "path-remains",
+        `cannot inspect checkout: ${status.stderr.trim()}`,
+      );
+    const parent = git(
+      ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
+      "read",
+      registered.path,
+    );
+    if (!parent.ok || !SHA_PATTERN.test(parent.stdout))
+      return kept(
+        "snapshot-failed",
+        `cannot resolve snapshot parent: ${parent.ok ? parent.stdout : parent.stderr.trim()}`,
+      );
+    let snapshotNeeded = head.ref !== ref || status.stdout !== "";
+    if (!snapshotNeeded) {
+      const tip = git(
+        ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+        "read",
+        repo.main.path,
+      );
+      if (!tip.ok)
+        return fail(
+          "path-remains",
+          `cannot inspect branch tip: ${tip.stderr.trim()}`,
+        );
+      snapshotNeeded = tip.stdout !== parent.stdout;
+    }
+    if (snapshotNeeded) {
+      const saved = saveWorktreeSnapshot(
+        git,
+        deps,
+        repo,
+        registered.path,
+        branchName,
+        parent.stdout,
+      );
+      if (!saved.ok) return kept("snapshot-failed", saved.message);
+      snapshot = saved.snapshot;
+      keptReason = "snapshot";
+    }
   }
 
-  // 5. One forced remove, with the path git itself reported.
   const { result: removal } = removeCheckout(
     { git, deps, startedAt, repo },
     registered.path,
-    ["worktree", "remove", "--force", "--", registered.path],
+    [
+      "worktree",
+      "remove",
+      ...(noWork ? [] : ["--force"]),
+      "--",
+      registered.path,
+    ],
   );
   // 6. Trust the filesystem, not the exit code.
   if (!removal.ok) {
-    if (pathExists(registered.path)) {
+    if (pathMayExist(registered.path)) {
       return fail(
         "path-remains",
         `git worktree remove failed for ${registered.path}: ${removal.stderr.trim()}`,
@@ -812,33 +1214,221 @@ export function removeWorktree(
       ok: true,
       removed: true,
       keptBranch: { name: branchName, reason: "remove-incomplete" },
+      ...(snapshot ? { snapshot } : {}),
     };
   }
-  if (judgement.kind === "has-work") {
+  if (pathMayExist(registered.path))
+    return fail(
+      "path-remains",
+      `git worktree remove left ${registered.path} on disk`,
+    );
+  if (judgement.kind !== "done")
     return {
       ok: true,
       removed: true,
-      keptBranch: { name: branchName, reason: judgement.reason },
+      keptBranch: { name: branchName, reason: keptReason },
+      ...(snapshot ? { snapshot } : {}),
     };
-  }
-  return deleteBranchIfUntouched(git, repo.main.path, ref, judgement.tip)
+  const deletion = deleteBranchIfUntouched(
+    git,
+    repo.main.path,
+    ref,
+    judgement.tip,
+  );
+  return deletion === "deleted"
     ? { ok: true, removed: true }
     : {
         ok: true,
         removed: true,
-        keptBranch: { name: branchName, reason: "cas-missed" },
+        keptBranch: { name: branchName, reason: deletion },
       };
 }
 
-// update-ref -d with the expected old value: a compare-and-swap that leaves a
-// branch alone if anything moved it after K4 looked.
+function saveWorktreeSnapshot(
+  git: Git,
+  deps: Deps,
+  repo: RepoContext,
+  path: string,
+  branch: string,
+  parent: string,
+): { ok: true; snapshot: WorktreeSnapshot } | { ok: false; message: string } {
+  let temp: string | undefined;
+  try {
+    temp = realpathSync(
+      mkdtempSync(join(tmpdir(), "claude-worktree-snapshot-")),
+    );
+    const indexFile = join(temp, "index");
+    for (const args of [
+      ["read-tree", parent],
+      ["add", "--all", "--", "."],
+    ]) {
+      const result = git(args, "branch", path, indexFile);
+      if (!result.ok)
+        return {
+          ok: false,
+          message: `cannot prepare snapshot index: ${result.stderr.trim()}`,
+        };
+    }
+    const tree = git(["write-tree"], "branch", path, indexFile);
+    if (!tree.ok || !SHA_PATTERN.test(tree.stdout))
+      return {
+        ok: false,
+        message: `cannot write snapshot tree: ${tree.ok ? tree.stdout : tree.stderr.trim()}`,
+      };
+    const commit = git(
+      [
+        "-c",
+        "user.name=Claude Worktree",
+        "-c",
+        "user.email=claude-worktree@localhost",
+        "commit-tree",
+        tree.stdout,
+        "-p",
+        parent,
+        "-m",
+        `Claude worktree snapshot: ${branch}`,
+      ],
+      "branch",
+      path,
+    );
+    if (!commit.ok || !SHA_PATTERN.test(commit.stdout))
+      return {
+        ok: false,
+        message: `cannot commit snapshot: ${commit.ok ? commit.stdout : commit.stderr.trim()}`,
+      };
+    const timestamp = new Date(deps.now())
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace(/\.\d{3}Z$/, "Z");
+    const base = `refs/claude-worktree/${branch}/${timestamp}`;
+    for (let suffix = 0; ; suffix++) {
+      const ref = suffix === 0 ? base : `${base}-${suffix}`;
+      const published = git(
+        ["update-ref", ref, commit.stdout, "0".repeat(parent.length)],
+        "update-ref",
+        repo.main.path,
+      );
+      if (published.ok)
+        return {
+          ok: true,
+          snapshot: {
+            ref,
+            recovery: {
+              argv: ["git", "-C", repo.main.path, "checkout", ref, "--", "."],
+              cwd: repo.main.path,
+            },
+            log: {
+              argv: ["git", "-C", repo.main.path, "log", ref],
+              cwd: repo.main.path,
+            },
+          },
+        };
+      if (published.timedOut)
+        return {
+          ok: false,
+          message: `cannot publish snapshot: ${published.stderr.trim()}`,
+        };
+      const exists = git(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", ref],
+        "read",
+        repo.main.path,
+      );
+      if (!exists.ok)
+        return {
+          ok: false,
+          message: `cannot publish snapshot: ${published.stderr.trim()}`,
+        };
+    }
+  } catch (error) {
+    return { ok: false, message: `snapshot creation failed: ${String(error)}` };
+  } finally {
+    if (temp !== undefined) rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 function deleteBranchIfUntouched(
   git: Git,
   mainPath: string,
   ref: string,
   expectedTip: string,
-): boolean {
-  return git(["update-ref", "-d", ref, expectedTip], "update-ref", mainPath).ok;
+): "deleted" | "unowned" | "cas-missed" | "ownership-cleanup-failed" {
+  const key = `branch.${ref.slice("refs/heads/".length)}.claudeWorktree`;
+  const owned = git(["config", "--bool", "--get", key], "read", mainPath);
+  if (!owned.ok || owned.stdout !== "true") return "unowned";
+  if (!git(["update-ref", "-d", ref, expectedTip], "update-ref", mainPath).ok)
+    return "cas-missed";
+  const unmarked = git(["config", "--unset-all", key], "branch", mainPath);
+  return unmarked.ok || (!unmarked.timedOut && unmarked.status === 5)
+    ? "deleted"
+    : "ownership-cleanup-failed";
+}
+
+function judgeCheckout(
+  git: Git,
+  repo: RepoContext,
+  path: string,
+  ref: string,
+  headRef: string | null,
+): WorkJudgement {
+  const work = isWorkDone(git, repo.main.path, ref, headRef);
+  if (work.kind !== "done") return work;
+  // Removing the checkout of an unmarked branch would leave a branch that the
+  // next create refuses to adopt, so the session could never resume.
+  const owned = git(
+    [
+      "config",
+      "--bool",
+      "--get",
+      `branch.${ref.slice("refs/heads/".length)}.claudeWorktree`,
+    ],
+    "read",
+    repo.main.path,
+  );
+  if (!owned.ok && owned.timedOut)
+    return { kind: "failed", message: "git config timed out" };
+  if (!owned.ok || owned.stdout !== "true")
+    return { kind: "has-work", reason: "unowned" };
+  const status = git(
+    ["status", "--porcelain", "--untracked-files=all", "-z"],
+    "read",
+    path,
+  );
+  if (!status.ok)
+    return {
+      kind: "failed",
+      message: `cannot inspect checkout: ${status.stderr.trim()}`,
+    };
+  if (status.stdout !== "") return { kind: "has-work", reason: "has-changes" };
+  const ignored = git(
+    ["status", "--porcelain", "--ignored=matching", "-z"],
+    "read",
+    path,
+  );
+  if (!ignored.ok)
+    return {
+      kind: "failed",
+      message: `cannot inspect ignored files: ${ignored.stderr.trim()}`,
+    };
+  for (const entry of ignored.stdout.split("\0").filter(Boolean)) {
+    if (!entry.startsWith("!! "))
+      return { kind: "has-work", reason: "has-changes" };
+    const file = entry.slice(3).replace(/\/$/, "");
+    try {
+      const stat = lstatSync(join(path, file));
+      if (basename(file) === "node_modules" && stat.isDirectory()) continue;
+      if (
+        file === ".tmp" &&
+        stat.isSymbolicLink() &&
+        realpathSync(join(path, file)) ===
+          realpathSync(join(repo.main.path, ".tmp"))
+      )
+        continue;
+    } catch {
+      /* Unreadable ignored paths might contain work. */
+    }
+    return { kind: "has-work", reason: "has-ignored" };
+  }
+  return work;
 }
 
 // SubagentStop (K6): remove the worktree of this subagent, only when nothing
@@ -896,16 +1486,11 @@ export function cleanupSubagentWorktree(
   const head = readHeadRef(git, entry.path);
   if (!head.ok) return kept("git-failed");
   if (head.ref !== ref) return none;
-  const judgement = isWorkDone(git, repo.main.path, ref, head.ref);
+  if (verifyManagedPath(repo, entry.path)) return kept("git-failed");
+  const judgement = judgeCheckout(git, repo, entry.path, ref, head.ref);
   if (judgement.kind === "failed") return kept("git-failed");
   if (judgement.kind === "unexpected-head") return none;
   if (judgement.kind === "has-work") return kept(judgement.reason);
-
-  const status = git(["status", "--porcelain"], "read", entry.path);
-  if (!status.ok) return kept("git-failed");
-  if (status.stdout !== "") return kept("has-changes");
-
-  if (verifyManagedPath(repo, entry.path)) return kept("git-failed");
 
   // No --force: git re-checks that the worktree is clean.
   const { result: removal, note } = removeCheckout(
@@ -913,13 +1498,17 @@ export function cleanupSubagentWorktree(
     entry.path,
     ["worktree", "remove", "--", entry.path],
   );
-  if (!removal.ok) return kept("remove-failed", note);
-  return deleteBranchIfUntouched(git, repo.main.path, ref, judgement.tip)
+  if (!removal.ok || pathMayExist(entry.path))
+    return kept("remove-failed", note);
+  const deletion = deleteBranchIfUntouched(
+    git,
+    repo.main.path,
+    ref,
+    judgement.tip,
+  );
+  return deletion === "deleted"
     ? { action: "removed" }
-    : {
-        action: "removed",
-        keptBranch: { name: dirName, reason: "cas-missed" },
-      };
+    : { action: "removed", keptBranch: { name: dirName, reason: deletion } };
 }
 
 // ---------------------------------------------------------------------------

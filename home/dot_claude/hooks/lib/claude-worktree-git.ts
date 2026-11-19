@@ -11,7 +11,7 @@ export type GitResult =
   | { ok: false; status: number | null; stderr: string; timedOut: boolean };
 export type GitRunner = (
   args: readonly string[],
-  opts: { cwd: string; kind: GitKind; timeoutMs: number },
+  opts: { cwd: string; kind: GitKind; timeoutMs: number; indexFile?: string },
 ) => GitResult;
 // The time rules of dependency preparation inside the WorktreeCreate hook (ADR-0033 K5). Overridable in tests so
 // that a short deadline can be exercised for real.
@@ -40,6 +40,7 @@ export const PREP_TIMING: PrepTiming = {
 export type Deps = {
   runGit: GitRunner;
   now: () => number;
+  sleep?: (ms: number) => void;
   // Optional seams. Production leaves them out; existing fakes keep working without them.
   timing?: Partial<PrepTiming>;
   // The text of /proc/self/mountinfo; throws when it cannot be read.
@@ -87,12 +88,18 @@ export const HARDENING_ARGS = [
   "tag.gpgsign=false",
 ] as const;
 
-export const defaultRunGit: GitRunner = (args, { cwd, timeoutMs }) => {
+export const defaultRunGit: GitRunner = (
+  args,
+  { cwd, timeoutMs, indexFile },
+) => {
   const result = spawnSync("git", [...HARDENING_ARGS, ...args], {
     cwd,
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
-    env: gitEnv(),
+    env: {
+      ...gitEnv(),
+      ...(indexFile === undefined ? {} : { GIT_INDEX_FILE: indexFile }),
+    },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -185,7 +192,11 @@ export function runInOwnGroup(
 }
 
 export function defaultDeps(): Deps {
-  return { runGit: defaultRunGit, now: Date.now };
+  return { runGit: defaultRunGit, now: Date.now, sleep: sleepSync };
+}
+
+export function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 // One call to create / remove / cleanup owns one deadline. Every git call goes
@@ -193,8 +204,13 @@ export function defaultDeps(): Deps {
 export function createGit(
   deps: Deps,
   startedAt: number,
-): (args: readonly string[], kind: GitKind, cwd: string) => GitResult {
-  return (args, kind, cwd) => {
+): (
+  args: readonly string[],
+  kind: GitKind,
+  cwd: string,
+  indexFile?: string,
+) => GitResult {
+  return (args, kind, cwd, indexFile) => {
     const remaining = DEADLINE_MS - (deps.now() - startedAt);
     if (remaining <= 0) {
       return {
@@ -208,6 +224,7 @@ export function createGit(
       cwd,
       kind,
       timeoutMs: Math.min(KIND_LIMIT_MS[kind], remaining),
+      ...(indexFile === undefined ? {} : { indexFile }),
     });
   };
 }

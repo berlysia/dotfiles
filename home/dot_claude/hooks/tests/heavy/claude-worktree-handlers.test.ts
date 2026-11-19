@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -18,6 +18,7 @@ import {
   handleWorktreeCreate,
 } from "../../lib/claude-worktree-handlers.ts";
 import type { Deps } from "../../lib/claude-worktree-git.ts";
+import type { CreateResult, Recovery } from "../../lib/claude-worktree.ts";
 import {
   GIT_FAILURE,
   createRepo,
@@ -168,6 +169,227 @@ function hasControlChars(text: string): boolean {
 function lineCount(text: string): number {
   return text === "" ? 0 : text.trimEnd().split("\n").length;
 }
+
+type FailureRecord = {
+  v: 1;
+  reason: Extract<CreateResult, { ok: false }>["reason"];
+  message: string;
+  recovery: Recovery | null;
+  path: string | null;
+};
+
+function failureRecord(
+  result: ReturnType<typeof handleWorktreeCreate>,
+): FailureRecord {
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.stdout, "");
+  assert.equal(lineCount(result.stderr), 2, result.stderr);
+  const lines = result.stderr.trimEnd().split("\n");
+  assert.match(lines[0] ?? "", /^worktree create failed \(/);
+  assert.ok(lines[1]?.startsWith("worktree-create-failure: "));
+  const record = JSON.parse(
+    (lines[1] ?? "").slice("worktree-create-failure: ".length),
+  ) as FailureRecord;
+  assert.deepEqual(Object.keys(record).sort(), [
+    "message",
+    "path",
+    "reason",
+    "recovery",
+    "v",
+  ]);
+  assert.equal(record.v, 1);
+  assert.ok(
+    [
+      "invalid-name",
+      "not-git",
+      "bare-repo",
+      "no-base-commit",
+      "symlinked-dir",
+      "path-occupied",
+      "branch-exists",
+      "git-failed",
+    ].includes(record.reason),
+  );
+  assert.equal(typeof record.message, "string");
+  assert.ok(record.path === null || typeof record.path === "string");
+  if (record.recovery) {
+    assert.ok(record.recovery.argv.every((arg) => typeof arg === "string"));
+    assert.equal(typeof record.recovery.cwd, "string");
+  }
+  return record;
+}
+
+describe("structured create failures", () => {
+  it("F01: marker conflict has exactly two lines with a versioned JSON record", () => {
+    const repo = createRepo(temp);
+    const other = createRepo(temp);
+    const root = currentRoot(repo.commonDir, testHome);
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, ".common-dir"), `${other.commonDir}\n`);
+    const record = failureRecord(
+      handleWorktreeCreate(createInput(repo, "marker")),
+    );
+    assert.equal(record.reason, "path-occupied");
+    assert.ok(record.recovery);
+    assert.equal(record.path, worktreePath(repo, "marker"));
+  });
+
+  for (const mode of [
+    "bad-json",
+    "missing-name",
+    "invalid-name",
+    "exception",
+  ] as const) {
+    it(`F02: ${mode} uses the same two-line failure schema`, () => {
+      const repo = createRepo(temp);
+      const raw =
+        mode === "bad-json"
+          ? "{broken"
+          : mode === "missing-name"
+            ? JSON.stringify({ cwd: repo.dir })
+            : createInput(repo, mode === "invalid-name" ? "a/b" : "boom");
+      const record = failureRecord(
+        handleWorktreeCreate(
+          raw,
+          mode === "exception" ? throwingDeps : undefined,
+        ),
+      );
+      assert.equal(
+        record.reason,
+        mode === "exception" ? "git-failed" : "invalid-name",
+      );
+    });
+  }
+
+  it("F03: recovery argv and the displayed shell command safely handle hostile parent paths", () => {
+    const base = temp.make("cwh-injection-");
+    const dir = join(base, "parent'; touch pwned #", "repo");
+    mkdirSync(dir, { recursive: true });
+    git(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, "add", "a.txt");
+    git(dir, "commit", "-qm", "base");
+    git(dir, "branch", "worktree-human");
+    const repo: Repo = {
+      dir,
+      commonDir: join(dir, ".git"),
+      baseSha: git(dir, "rev-parse", "HEAD"),
+      originSha: null,
+    };
+    const result = handleWorktreeCreate(createInput(repo, "human"));
+    const record = failureRecord(result);
+    assert.equal(record.reason, "branch-exists");
+    assert.ok(record.recovery);
+    const { argv, cwd } = record.recovery;
+    assert.equal(
+      spawnSync(argv[0] ?? "", argv.slice(1), { cwd, encoding: "utf8" }).status,
+      0,
+    );
+    git(dir, "config", "--unset-all", "branch.worktree-human.claudeWorktree");
+    const command = result.stderr.split("\n")[0]?.split("; recovery: ")[1];
+    assert.ok(command);
+    const shell = spawnSync("bash", ["-c", command], {
+      cwd: base,
+      encoding: "utf8",
+    });
+    assert.equal(shell.status, 0, shell.stderr);
+    assert.equal(
+      git(dir, "config", "--get", "branch.worktree-human.claudeWorktree"),
+      "true",
+    );
+    for (const path of [base, dir, testHome])
+      assert.equal(existsSync(join(path, "pwned")), false);
+  });
+
+  it("F04: newlines and control characters in messages stay inside one JSON line", () => {
+    const repo = createRepo(temp);
+    const message = "failure\nsecond\rline\u0001\u001b[31m";
+    const record = failureRecord(
+      handleWorktreeCreate(createInput(repo, "controls"), {
+        ...throwingDeps,
+        runGit: () => {
+          throw new Error(message);
+        },
+      }),
+    );
+    assert.equal(record.message, message);
+  });
+
+  for (const command of ["commit-tree", "update-ref"] as const) {
+    it(`F05: failed ${command} leaves work with a one-line snapshot-failed result`, () => {
+      const repo = createRepo(temp);
+      const path = makeWorktree(repo, "kept-output");
+      writeFileSync(join(path, "notes.txt"), "keep\n");
+      const { deps } = interceptGit([
+        {
+          match: (call) =>
+            command === "commit-tree"
+              ? call.args.includes("commit-tree")
+              : call.args[0] === "update-ref" && call.args[1] !== "-d",
+          replace: GIT_FAILURE,
+        },
+      ]);
+      const result = handleWorktreeCleanup(removeInput(repo, path), deps);
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.stdout, "");
+      assert.equal(lineCount(result.stderr), 1);
+      assert.match(result.stderr, /^worktree kept \(snapshot-failed\): /);
+      assert.match(result.stderr, /git-worktree-cleanup/);
+      assert.equal(readFileSync(join(path, "notes.txt"), "utf8"), "keep\n");
+    });
+  }
+
+  it("F06: snapshot output gives a shell-safe restore command and git log command", () => {
+    const base = temp.make("cwh-snapshot-command-");
+    const dir = join(base, "parent'; touch pwned #", "snapshot-repo");
+    mkdirSync(dir, { recursive: true });
+    git(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, "add", "a.txt");
+    git(dir, "commit", "-qm", "base");
+    const repo: Repo = {
+      dir,
+      commonDir: join(dir, ".git"),
+      baseSha: git(dir, "rev-parse", "HEAD"),
+      originSha: null,
+    };
+    const path = makeWorktree(repo, "restore-output");
+    writeFileSync(join(path, "a.txt"), "edited\n");
+    writeFileSync(join(path, "notes.txt"), "notes\n");
+    const result = handleWorktreeCleanup(removeInput(repo, path));
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.equal(lineCount(result.stderr), 1);
+    assert.match(
+      result.stderr,
+      /refs\/claude-worktree\/worktree-restore-output\//,
+    );
+    const restore = result.stderr
+      .trimEnd()
+      .split("; restore: ")[1]
+      ?.split("; history: ")[0];
+    const history = result.stderr.trimEnd().split("; history: ")[1];
+    assert.ok(restore && history, result.stderr);
+    const restored = spawnSync("bash", ["-c", restore], {
+      cwd: base,
+      env: process.env,
+      encoding: "utf8",
+    });
+    assert.equal(restored.status, 0, restored.stderr);
+    const logged = spawnSync("bash", ["-c", history], {
+      cwd: base,
+      env: process.env,
+      encoding: "utf8",
+    });
+    assert.equal(logged.status, 0, logged.stderr);
+    assert.notEqual(logged.stdout, "");
+    assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "edited\n");
+    assert.equal(readFileSync(join(dir, "notes.txt"), "utf8"), "notes\n");
+    assert.equal(existsSync(path), false);
+    assert.equal(existsSync(join(base, "pwned")), false);
+    assert.equal(existsSync(join(dir, "pwned")), false);
+  });
+});
 
 describe("handleWorktreeCreate", () => {
   it("C53: valid input prints the path on one stdout line and exits 0", () => {
@@ -324,7 +546,7 @@ describe("handleWorktreeCreate", () => {
     const repo = createRepo(temp);
     const { deps } = interceptGit([
       {
-        match: ["branch"],
+        match: ["config", "branch.worktree-dirty.claudeWorktree", "true"],
         replace: {
           ok: false,
           status: 128,
@@ -348,6 +570,7 @@ describe("handleWorktreeCleanup: WorktreeRemove", () => {
     const path = join(repo.commonDir, "worktree", name);
     mkdirSync(join(repo.commonDir, "worktree"), { recursive: true });
     git(repo.dir, "worktree", "add", "-q", "-b", name, path);
+    git(repo.dir, "config", `branch.${name}.claudeWorktree`, "true");
     assert.equal(path, `${repo.commonDir}/worktree/${name}`);
 
     const result = handleWorktreeCleanup(removeInput(repo, path));
@@ -415,10 +638,12 @@ describe("handleWorktreeCleanup: WorktreeRemove", () => {
     git(worked, "commit", "-q", "-m", "w");
     const kept = handleWorktreeCleanup(removeInput(repo, worked));
     assert.equal(kept.exitCode, 0);
-    assert.equal(
+    assert.equal(lineCount(kept.stderr), 1);
+    assert.match(
       kept.stderr,
-      "kept branch worktree-worked: reflog-not-single-creation\n",
+      /kept branch worktree-worked.*next create.*re-attach/,
     );
+    assert.equal(existsSync(worked), false);
 
     const moved = makeWorktree(repo, "moved");
     const tipMoved = interceptGit([
@@ -432,7 +657,11 @@ describe("handleWorktreeCleanup: WorktreeRemove", () => {
       tipMoved.deps,
     );
     assert.equal(movedResult.exitCode, 0);
-    assert.equal(movedResult.stderr, "kept branch worktree-moved: tip-moved\n");
+    assert.match(
+      movedResult.stderr,
+      /kept branch worktree-moved.*next create.*re-attach/,
+    );
+    assert.equal(existsSync(moved), false);
 
     const stale = makeWorktree(repo, "stale");
     // Removing the directory behind git's back makes the registration prunable.
@@ -486,6 +715,7 @@ describe("handleWorktreeCleanup: SubagentStop", () => {
     const path = join(repo.commonDir, "worktree", name);
     mkdirSync(join(repo.commonDir, "worktree"), { recursive: true });
     git(repo.dir, "worktree", "add", "-q", "-b", name, path);
+    git(repo.dir, "config", `branch.${name}.claudeWorktree`, "true");
 
     const result = handleWorktreeCleanup(stopInput(repo, AGENT));
     assert.deepEqual(result, { stdout: "", stderr: "", exitCode: 0 });
@@ -859,7 +1089,7 @@ describe("handleWorktreeCleanup inside agent-vm", () => {
   const removeCalls = (calls: { args: readonly string[] }[]) =>
     calls.filter((c) => c.args[0] === "worktree" && c.args[1] === "remove");
 
-  it("T2-20: WorktreeRemove goes through the helper: remove <wt> -- git ... worktree remove --force", () => {
+  it("T2-20: WorktreeRemove goes through the helper: remove <wt> -- git ... worktree remove", () => {
     const repo = createRepo(temp);
     const path = makeWorktree(repo, "vm-remove");
     enterVm();
@@ -870,10 +1100,7 @@ describe("handleWorktreeCleanup inside agent-vm", () => {
     const calls = readLog(helperLog);
     assert.equal(calls.length, 1);
     assert.ok(calls[0]?.startsWith(`remove ${path} -- git `), calls[0]);
-    assert.ok(
-      calls[0]?.endsWith(`worktree remove --force -- ${path}`),
-      calls[0],
-    );
+    assert.ok(calls[0]?.endsWith(`worktree remove -- ${path}`), calls[0]);
   });
 
   it("T2-21: SubagentStop of an unchanged worktree goes through the helper too, without --force", () => {
@@ -923,7 +1150,7 @@ describe("handleWorktreeCleanup inside agent-vm", () => {
     assert.deepEqual(readLog(helperLog), []);
     assert.deepEqual(
       removeCalls(calls).map((c) => c.args.join(" ")),
-      [`worktree remove --force -- ${path}`],
+      [`worktree remove -- ${path}`],
     );
   });
 

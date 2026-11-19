@@ -1,7 +1,9 @@
 #!/usr/bin/env -S bun run --silent
 
-import { handleWorktreeCreate } from "../lib/claude-worktree-handlers.ts";
-import { stripControlChars } from "../lib/claude-worktree-git.ts";
+import {
+  formatWorktreeCreateFailure,
+  handleWorktreeCreate,
+} from "../lib/claude-worktree-handlers.ts";
 
 // WorktreeCreate hook. Deliberately not a defineHook script: Claude Code reads
 // the last non-empty stdout line as the worktree path, so stdout must carry
@@ -21,11 +23,15 @@ async function main(): Promise<void> {
     process.exitCode = result.exitCode;
   } catch (error) {
     // Outside the handler (e.g. stdin could not be read): nothing on stdout.
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(
-      `${stripControlChars(`worktree-create failed: ${message}`.replace(/\n/g, " "))}\n`,
-    );
-    process.exitCode = 1;
+    const result = formatWorktreeCreateFailure({
+      ok: false,
+      reason: "git-failed",
+      message: error instanceof Error ? error.message : String(error),
+      recovery: null,
+      path: null,
+    });
+    process.stderr.write(result.stderr);
+    process.exitCode = result.exitCode;
   }
 }
 

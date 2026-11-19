@@ -7,6 +7,7 @@ import {
   removeWorktree,
 } from "./claude-worktree.ts";
 import type { Deps } from "./claude-worktree-git.ts";
+import type { CreateResult } from "./claude-worktree.ts";
 import {
   createGit,
   defaultDeps,
@@ -60,6 +61,23 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function quoteShell(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+export function formatWorktreeCreateFailure(
+  failure: Extract<CreateResult, { ok: false }>,
+): HandlerResult {
+  const { reason, message, recovery, path } = failure;
+  const command = recovery
+    ? `; recovery: cd -- ${quoteShell(recovery.cwd)} && ${recovery.argv.map(quoteShell).join(" ")}`
+    : "";
+  return finish(1, [
+    `worktree create failed (${reason}): ${message}${command}`,
+    `worktree-create-failure: ${JSON.stringify({ v: 1, reason, message, recovery, path })}`,
+  ]);
+}
+
 // WorktreeCreate: stdout is the worktree path on success and empty otherwise;
 // exit 0 <=> success (I1). Every failure, including exceptions, exits 1. Once the
 // worktree exists, preparing its dependencies can only add stderr lines: it never
@@ -69,24 +87,43 @@ export function handleWorktreeCreate(
   deps: Deps = defaultDeps(),
 ): HandlerResult {
   // The hook's time budget runs from here (K5).
-  const startedAt = deps.now();
+  let startedAt: number;
+  try {
+    startedAt = deps.now();
+  } catch (error) {
+    return formatWorktreeCreateFailure({
+      ok: false,
+      reason: "git-failed",
+      message: errorText(error),
+      recovery: null,
+      path: null,
+    });
+  }
   const input = parseObject(rawStdin);
   if (!input) {
-    return finish(1, ["WorktreeCreate: input is not a JSON object"]);
+    return formatWorktreeCreateFailure({
+      ok: false,
+      reason: "invalid-name",
+      message: "WorktreeCreate: input is not a JSON object",
+      recovery: null,
+      path: null,
+    });
   }
   const name = nonEmptyString(input["name"]);
   const cwd = nonEmptyString(input["cwd"]);
   if (name === null || cwd === null) {
-    return finish(1, [
-      "WorktreeCreate: input needs string fields name and cwd",
-    ]);
+    return formatWorktreeCreateFailure({
+      ok: false,
+      reason: "invalid-name",
+      message: "WorktreeCreate: input needs string fields name and cwd",
+      recovery: null,
+      path: null,
+    });
   }
   try {
     const result = createWorktree({ name, cwd }, deps);
     if (!result.ok) {
-      return finish(1, [
-        `worktree create failed (${result.reason}): ${result.message}`,
-      ]);
+      return formatWorktreeCreateFailure(result);
     }
     const notices: string[] = [];
     try {
@@ -129,7 +166,13 @@ export function handleWorktreeCreate(
       `${result.path}\n`,
     );
   } catch (error) {
-    return finish(1, [`worktree create failed: ${errorText(error)}`]);
+    return formatWorktreeCreateFailure({
+      ok: false,
+      reason: "git-failed",
+      message: errorText(error),
+      recovery: null,
+      path: null,
+    });
   }
 }
 
@@ -166,14 +209,31 @@ function handleRemove(
   try {
     const result = removeWorktree({ worktreePath, cwd }, deps);
     if (!result.ok) {
+      if (result.reason === "kept-work") {
+        return finish(1, [
+          `worktree kept (${result.detail}): ${worktreePath}; to clean up manually: git-worktree-cleanup ${quoteShell(worktreePath)}`,
+        ]);
+      }
       return finish(1, [
         `worktree remove refused (${result.reason}): ${result.message}`,
       ]);
     }
     const lines: string[] = [];
+    if (result.snapshot) {
+      const { ref, recovery, log } = result.snapshot;
+      return finish(0, [
+        `worktree snapshot ${ref}; restore: ${recovery.argv.map(quoteShell).join(" ")}; history: ${log.argv.map(quoteShell).join(" ")}`,
+      ]);
+    }
     if (result.keptBranch) {
       const { name, reason } = result.keptBranch;
-      lines.push(`kept branch ${name}: ${reason}`);
+      const resumable =
+        reason === "tip-moved" ||
+        reason === "reflog-not-single-creation" ||
+        reason === "has-ignored";
+      lines.push(
+        `kept branch ${name}: ${reason}${resumable ? "; next create re-attaches it" : ""}`,
+      );
       if (reason === "prunable" || reason === "remove-incomplete") {
         lines.push("to drop the stale registration, run: git worktree prune");
       }
