@@ -4,9 +4,13 @@ autoload -Uz add-zsh-hook
 
 # Load shared helpers
 [ -f "$HOME/.shell_common/prompt/git_info.sh" ] && . "$HOME/.shell_common/prompt/git_info.sh"
+[ -f "$HOME/.shell_common/prompt/auth_status.sh" ] && . "$HOME/.shell_common/prompt/auth_status.sh"
+[ -f "$HOME/.shell_common/time_limit.sh" ] && . "$HOME/.shell_common/time_limit.sh"
 [ -f "$HOME/.shell_common/prompt/cmd_duration.sh" ] && . "$HOME/.shell_common/prompt/cmd_duration.sh"
 
 # --- Command duration: preexec starts timer ---
+__prompt_record_command() { _PROMPT_LAST_COMMAND=$1; }
+add-zsh-hook preexec __prompt_record_command
 add-zsh-hook preexec __prompt_cmd_timer_start
 
 # --- Single precmd to capture $? before any other processing ---
@@ -18,6 +22,9 @@ __prompt_precmd() {
 
   # Gather git info
   __prompt_git_info
+
+  __prompt_auth_status "${_PROMPT_LAST_COMMAND-}"
+  _PROMPT_LAST_COMMAND=
 
   # Build prompt
   __prompt_render "$exit_code"
@@ -53,6 +60,32 @@ __prompt_render() {
   fi
 
   local line1="${dir} ${user}%F{yellow}@%f${host} ${status_icon} ${timestamp}${duration}"
+
+  local auth="" name value icon icon_ref color
+  for name in mine org pat ssh; do
+    case "$name" in
+      mine) value=$PROMPT_AUTH_GH_MINE; icon_ref='${_PROMPT_AUTH_ICON_MINE}' ;;
+      org) value=$PROMPT_AUTH_GH_ORG; icon_ref='${_PROMPT_AUTH_ICON_ORG}' ;;
+      pat) value=$PROMPT_AUTH_GH_PAT; icon_ref='${_PROMPT_AUTH_ICON_PAT}' ;;
+      ssh) value=$PROMPT_AUTH_SSH; icon_ref='${_PROMPT_AUTH_ICON_SSH}' ;;
+    esac
+    case "$value" in
+      ok) icon=✓; color=green ;;
+      off) icon=✗; color=red ;;
+      warn) icon='?'; color=yellow ;;
+      *) continue ;;
+    esac
+    case "$name" in
+      mine) _PROMPT_AUTH_ICON_MINE=$icon ;;
+      org) _PROMPT_AUTH_ICON_ORG=$icon ;;
+      pat) _PROMPT_AUTH_ICON_PAT=$icon ;;
+      ssh) _PROMPT_AUTH_ICON_SSH=$icon ;;
+    esac
+    if [ "$name" != ssh ] && [ -z "${auth}" ]; then auth=' gh:'; fi
+    if [ "$name" = ssh ] || [ "$auth" != ' gh:' ]; then auth="${auth} "; fi
+    auth="${auth}${name}%F{${color}}${icon_ref}%f"
+  done
+  line1="${line1}${auth}"
 
   # Line 2: git info (only in git repos)
   local line2=""
