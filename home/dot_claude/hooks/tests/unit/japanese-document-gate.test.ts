@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it, mock } from "node:test";
 import { gate } from "../../lib/japanese-document-gate/gate.ts";
@@ -578,10 +578,35 @@ describe("Codex writable roots and japanese-check state setup", () => {
         ),
       ),
     );
+    // The script resolves node with `mise -C "$HOME" which node`. With HOME
+    // swapped, the real mise sees neither the global config nor its installs
+    // (and CI may have no mise), so stand in for it with the node running the
+    // test. Only that exact call is answered, so a changed call fails here.
+    const stubBin = join(home, "mise-stub-bin");
+    mkdirSync(stubBin, { recursive: true });
+    writeFileSync(
+      join(stubBin, "mise"),
+      [
+        "#!/bin/sh",
+        `if [ "$#" -eq 4 ] && [ "$1" = -C ] && [ "$2" = "$HOME" ] && [ "$3" = which ] && [ "$4" = node ]; then`,
+        `  printf '%s\\n' ${JSON.stringify(process.execPath)}`,
+        "  exit 0",
+        "fi",
+        'echo "unexpected mise call: $*" >&2',
+        "exit 1",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
     return spawnSync("bash", ["-c", renderScript()], {
       cwd: home,
       encoding: "utf8",
-      env: { ...process.env, HOME: home, XDG_STATE_HOME: xdgStateHome },
+      env: {
+        ...process.env,
+        HOME: home,
+        XDG_STATE_HOME: xdgStateHome,
+        PATH: `${stubBin}${delimiter}${process.env.PATH ?? ""}`,
+      },
     });
   }
 
