@@ -2,7 +2,7 @@
 # Bash-specific prompt implementation
 
 # Variables PROMPT_GIT_* and PROMPT_CMD_DURATION are set by sourced helpers
-# shellcheck disable=SC2154
+# shellcheck disable=SC2154,SC2016
 
 # shellcheck source=git_info.sh
 [ -f "$HOME/.shell_common/prompt/git_info.sh" ] && . "$HOME/.shell_common/prompt/git_info.sh"
@@ -68,14 +68,14 @@ __prompt_bash_build() {
   # Line 2: git info (only in git repos)
   local line2=""
   if [ "$PROMPT_GIT_ACTIVE" = "1" ]; then
-    local git_parts="${_c_bold_cyan}${PROMPT_GIT_BRANCH}${_c_reset}"
+    local git_parts="${_c_bold_cyan}"'${PROMPT_GIT_BRANCH}'"${_c_reset}"
     if [ -n "$PROMPT_GIT_REMOTE" ]; then
-      git_parts="${git_parts} ${_c_blue}→ ${PROMPT_GIT_REMOTE}${_c_reset}"
+      git_parts="${git_parts} ${_c_blue}→ "'${PROMPT_GIT_REMOTE}'"${_c_reset}"
     fi
 
     # State (merge, rebase, etc.)
     if [ -n "$PROMPT_GIT_STATE" ]; then
-      git_parts="${git_parts} ${_c_bold_red}(${PROMPT_GIT_STATE})${_c_reset}"
+      git_parts="${git_parts} ${_c_bold_red}("'${PROMPT_GIT_STATE}'")${_c_reset}"
     fi
 
     # Ahead/behind

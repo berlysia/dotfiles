@@ -57,13 +57,16 @@ __prompt_render() {
   # Line 2: git info (only in git repos)
   local line2=""
   if [ "$PROMPT_GIT_ACTIVE" = "1" ]; then
-    local git_parts="%F{cyan}%B${PROMPT_GIT_BRANCH}%b%f"
+    _PROMPT_SAFE_BRANCH=${PROMPT_GIT_BRANCH//\%/\%\%}
+    _PROMPT_SAFE_REMOTE=${PROMPT_GIT_REMOTE//\%/\%\%}
+    _PROMPT_SAFE_STATE=${PROMPT_GIT_STATE//\%/\%\%}
+    local git_parts='%F{cyan}%B${_PROMPT_SAFE_BRANCH}%b%f'
     if [ -n "$PROMPT_GIT_REMOTE" ]; then
-      git_parts="${git_parts} %F{blue}→ ${PROMPT_GIT_REMOTE}%f"
+      git_parts="${git_parts} %F{blue}→ "'${_PROMPT_SAFE_REMOTE}'"%f"
     fi
 
     if [ -n "$PROMPT_GIT_STATE" ]; then
-      git_parts="${git_parts} %F{red}%B(${PROMPT_GIT_STATE})%b%f"
+      git_parts="${git_parts} %F{red}%B("'${_PROMPT_SAFE_STATE}'")%b%f"
     fi
 
     local ab=""
