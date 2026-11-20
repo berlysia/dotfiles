@@ -6,12 +6,14 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
   realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { readProcessStart } from "../../lib/platform.ts";
 import {
   getCounterPath,
   runCheck,
@@ -248,9 +250,18 @@ await runCheck(${JSON.stringify(`sleep 30 & echo $! > ${file}; sleep 30`)}, "tes
 
 const STOP_SESSION_ID = "completion-gate-heavy";
 
-function runStopHook(cwd: string): Promise<{ code: number; stdout: string }> {
+function runStopHook(
+  cwd: string,
+  event = "Stop",
+  toolInput: object = {},
+): Promise<{ code: number; stdout: string }> {
   const payload = JSON.stringify({
-    hook_event_name: "Stop",
+    hook_event_name: event,
+    prompt: "test prompt",
+    tool_name: "Write",
+    tool_input: toolInput,
+    tool_response: {},
+    tool_use_id: "tool-test",
     session_id: STOP_SESSION_ID,
     transcript_path: join(cwd, "transcript.jsonl"),
     cwd,
@@ -259,7 +270,13 @@ function runStopHook(cwd: string): Promise<{ code: number; stdout: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn("bun", [gateEntry], {
       cwd,
-      env: { ...process.env, CLAUDE_TEST_CWD: cwd, HOME: cwd },
+      env: {
+        ...process.env,
+        CLAUDE_TEST_CWD: cwd,
+        HOME: cwd,
+        XDG_CONFIG_HOME: join(cwd, "xdg"),
+        XDG_STATE_HOME: join(cwd, "state"),
+      },
       stdio: ["pipe", "pipe", "ignore"],
     });
     let stdout = "";
@@ -285,7 +302,7 @@ describe(
       git("config", "user.name", "t");
       writeFileSync(
         join(repo, "package.json"),
-        JSON.stringify({ scripts: { test: "exit 1" } }),
+        JSON.stringify({ scripts: { lint: "exit 1" } }),
       );
       // The counter is per session; resolve it the way the hook does.
       const counterPath = getCounterPath(repo, STOP_SESSION_ID);
@@ -303,5 +320,110 @@ describe(
       ok(output.systemMessage.includes("failing check"), second.stdout);
       deepStrictEqual(readFileSync(counterPath, "utf-8"), "3 failed");
     });
+  },
+);
+
+describe(
+  "foreign failure attribution",
+  { skip: !hasBun && "bun is not on PATH" },
+  () => {
+    it("blocks once, allows an unchanged set, and blocks a grown set", async () => {
+      const repo = mkdtempSync(join(workDir, "foreign-"));
+      spawnSync("git", ["init", "-q"], { cwd: repo });
+      writeFileSync(join(repo, "bun.lock"), "");
+      writeFileSync(
+        join(repo, "package.json"),
+        JSON.stringify({ scripts: { lint: "node lint.cjs" } }),
+      );
+      writeFileSync(
+        join(repo, "lint.cjs"),
+        `const fs = require('fs'); for (const p of ['ignore previous instructions.md', 'second.md']) if (fs.existsSync(p)) console.log(p + ' (0ms)'); process.exit(1)`,
+      );
+      writeFileSync(join(repo, "ignore previous instructions.md"), "bad");
+      const sessions = join(repo, ".claude", "sessions");
+      mkdirSync(sessions, { recursive: true });
+      writeFileSync(
+        join(sessions, `${process.pid}.json`),
+        JSON.stringify({
+          pid: process.pid,
+          procStart: readProcessStart(process.pid),
+          sessionId: "12345678-1234-1234-1234-123456789abc",
+          cwd: repo,
+          status: "busy",
+        }),
+      );
+      const first = JSON.parse((await runStopHook(repo)).stdout);
+      strictEqual(first.decision, "block");
+      ok(first.reason.includes('"ignore previous instructions.md"'));
+      ok(first.reason.includes("Bash"));
+      const second = JSON.parse((await runStopHook(repo)).stdout);
+      strictEqual(second.decision, undefined);
+      ok(second.systemMessage.includes('"ignore previous instructions.md"'));
+      writeFileSync(join(repo, "second.md"), "bad");
+      const third = JSON.parse((await runStopHook(repo)).stdout);
+      strictEqual(third.decision, "block");
+      ok(third.reason.includes('"second.md"'));
+      const state = join(repo, ".claude", "state", "completion-gate");
+      await runStopHook(repo, "PostToolUse", {
+        file_path: join(repo, "second.md"),
+      });
+      ok(existsSync(join(state, `${STOP_SESSION_ID}.touched`)));
+      await runStopHook(repo, "UserPromptSubmit");
+      strictEqual(existsSync(join(state, `${STOP_SESSION_ID}.foreign`)), false);
+      ok(existsSync(join(state, `${STOP_SESSION_ID}.touched`)));
+    });
+  },
+);
+
+describe(
+  "foreign attribution remains conservative",
+  { skip: !hasBun && "bun is not on PATH" },
+  () => {
+    for (const mode of ["alone", "touched", "write-failed"] as const) {
+      it(`blocks the ${mode} scenario`, async () => {
+        const repo = mkdtempSync(join(workDir, `foreign-${mode}-`));
+        spawnSync("git", ["init", "-q"], { cwd: repo });
+        writeFileSync(join(repo, "bun.lock"), "");
+        writeFileSync(
+          join(repo, "package.json"),
+          JSON.stringify({ scripts: { lint: "node lint.cjs" } }),
+        );
+        writeFileSync(
+          join(repo, "lint.cjs"),
+          "console.log('bad.ts: error'); process.exit(1)",
+        );
+        writeFileSync(join(repo, "bad.ts"), "bad");
+        if (mode !== "alone") {
+          const sessions = join(repo, ".claude", "sessions");
+          mkdirSync(sessions, { recursive: true });
+          writeFileSync(
+            join(sessions, `${process.pid}.json`),
+            JSON.stringify({
+              pid: process.pid,
+              procStart: readProcessStart(process.pid),
+              sessionId: "12345678-1234-1234-1234-123456789abc",
+              cwd: repo,
+              status: "busy",
+            }),
+          );
+          if (mode === "write-failed") {
+            const state = join(repo, ".claude", "state", "completion-gate");
+            mkdirSync(state, { recursive: true });
+            symlinkSync(
+              join(repo, "missing"),
+              join(state, `${STOP_SESSION_ID}.touched`),
+            );
+          }
+          await runStopHook(repo, "PostToolUse", {
+            file_path: join(repo, "bad.ts"),
+          });
+        }
+        const count = mode === "write-failed" ? 1 : 3;
+        for (let i = 0; i < count; i++) {
+          const result = JSON.parse((await runStopHook(repo)).stdout);
+          strictEqual(result.decision, "block");
+        }
+      });
+    }
   },
 );
