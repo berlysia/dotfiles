@@ -17,6 +17,7 @@ import {
   getCounterPath,
   parseCounterContent,
   runCheck,
+  safeAttribution,
 } from "../../implementations/completion-gate.ts";
 
 it("uses a session counter and falls back for invalid session ids", () => {
@@ -461,4 +462,19 @@ describe("completion-gate hook at the retry limit (as a process)", () => {
       }
     });
   }
+});
+
+it("blocks attribution exceptions and skips attribution for cutoffs", () => {
+  strictEqual(
+    safeAttribution([{ kind: "failure", text: "failure" }], () => {
+      throw new Error("failed");
+    }).kind,
+    "own-or-unknown",
+  );
+  deepStrictEqual(
+    safeAttribution([{ kind: "timeout", text: "timeout" }], () => {
+      throw new Error("must not run");
+    }),
+    { kind: "own-or-unknown", reason: "cutoff" },
+  );
 });
