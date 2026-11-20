@@ -2,17 +2,20 @@
 # Bash-specific prompt implementation
 
 # Variables PROMPT_GIT_* and PROMPT_CMD_DURATION are set by sourced helpers
-# shellcheck disable=SC2154
+# shellcheck disable=SC2154,SC2016
 
 # shellcheck source=git_info.sh
 [ -f "$HOME/.shell_common/prompt/git_info.sh" ] && . "$HOME/.shell_common/prompt/git_info.sh"
 # shellcheck source=cmd_duration.sh
 [ -f "$HOME/.shell_common/prompt/cmd_duration.sh" ] && . "$HOME/.shell_common/prompt/cmd_duration.sh"
 
+[ -f "$HOME/.shell_common/prompt/auth_status.sh" ] && . "$HOME/.shell_common/prompt/auth_status.sh"
+[ -f "$HOME/.shell_common/time_limit.sh" ] && . "$HOME/.shell_common/time_limit.sh"
+
 # --- Command duration via DEBUG trap ---
 # Only set if no existing DEBUG trap to avoid conflicts
 if [ -z "$(trap -p DEBUG)" ]; then
-  trap '__prompt_cmd_timer_start' DEBUG
+  trap 'case $BASH_COMMAND in __prompt_bash_build*) ;; *) _PROMPT_LAST_COMMAND="${_PROMPT_LAST_COMMAND-} $BASH_COMMAND"; __prompt_cmd_timer_start ;; esac' DEBUG
   _PROMPT_HAS_DURATION=1
 fi
 
@@ -32,6 +35,12 @@ _c_bold_blue='\[\033[1;34m\]'
 # --- Main prompt builder ---
 __prompt_bash_build() {
   local exit_code=$?
+
+  if [ "${_PROMPT_HAS_DURATION:-}" != 1 ]; then
+    _PROMPT_LAST_COMMAND=$(HISTTIMEFORMAT="" history 1)
+  fi
+  __prompt_auth_status "${_PROMPT_LAST_COMMAND-}"
+  _PROMPT_LAST_COMMAND=
 
   # Run shared helpers
   __prompt_git_info
@@ -65,17 +74,43 @@ __prompt_bash_build() {
 
   local line1="${dir} ${user}${_c_yellow}@${_c_reset}${host} ${status_icon} ${timestamp}${duration}"
 
+  local auth="" name value icon icon_ref color
+  for name in mine org pat ssh; do
+    case "$name" in
+      mine) value=$PROMPT_AUTH_GH_MINE; icon_ref='${_PROMPT_AUTH_ICON_MINE}' ;;
+      org) value=$PROMPT_AUTH_GH_ORG; icon_ref='${_PROMPT_AUTH_ICON_ORG}' ;;
+      pat) value=$PROMPT_AUTH_GH_PAT; icon_ref='${_PROMPT_AUTH_ICON_PAT}' ;;
+      ssh) value=$PROMPT_AUTH_SSH; icon_ref='${_PROMPT_AUTH_ICON_SSH}' ;;
+    esac
+    case "$value" in
+      ok) icon=✓; color=$_c_green ;;
+      off) icon=✗; color=$_c_red ;;
+      warn) icon='?'; color=$_c_yellow ;;
+      *) continue ;;
+    esac
+    case "$name" in
+      mine) _PROMPT_AUTH_ICON_MINE=$icon ;;
+      org) _PROMPT_AUTH_ICON_ORG=$icon ;;
+      pat) _PROMPT_AUTH_ICON_PAT=$icon ;;
+      ssh) _PROMPT_AUTH_ICON_SSH=$icon ;;
+    esac
+    if [ "$name" != ssh ] && [ -z "$auth" ]; then auth=' gh:'; fi
+    if [ "$name" = ssh ] || [ "$auth" != ' gh:' ]; then auth="${auth} "; fi
+    auth="${auth}${name}${color}${icon_ref}${_c_reset}"
+  done
+  line1="${line1}${auth}"
+
   # Line 2: git info (only in git repos)
   local line2=""
   if [ "$PROMPT_GIT_ACTIVE" = "1" ]; then
-    local git_parts="${_c_bold_cyan}${PROMPT_GIT_BRANCH}${_c_reset}"
+    local git_parts="${_c_bold_cyan}"'${PROMPT_GIT_BRANCH}'"${_c_reset}"
     if [ -n "$PROMPT_GIT_REMOTE" ]; then
-      git_parts="${git_parts} ${_c_blue}→ ${PROMPT_GIT_REMOTE}${_c_reset}"
+      git_parts="${git_parts} ${_c_blue}→ "'${PROMPT_GIT_REMOTE}'"${_c_reset}"
     fi
 
     # State (merge, rebase, etc.)
     if [ -n "$PROMPT_GIT_STATE" ]; then
-      git_parts="${git_parts} ${_c_bold_red}(${PROMPT_GIT_STATE})${_c_reset}"
+      git_parts="${git_parts} ${_c_bold_red}("'${PROMPT_GIT_STATE}'")${_c_reset}"
     fi
 
     # Ahead/behind
