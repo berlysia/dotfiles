@@ -77,6 +77,7 @@ apply は未掲載のスキルを追記するだけで、行を消さない。
 - [x] disk-cleanup
 - [x] ja-core
 - [x] typescript-new-project
+- [x] figure-routing
 
 ## External
 

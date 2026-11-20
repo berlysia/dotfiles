@@ -3,6 +3,7 @@ name: visual-eli
 description: "Use when the user asks to explain a topic, code, concept, or error in plain terms (ELI5, 図解して, かみくだいて) for a visually-oriented high school student, leading with a figure. Not for a named other audience, or when a document or tutorial is the deliverable (use explainer)."
 requires-skills: [stop-describing-ui]
 requires-skills-before: ["Write(**/*.html)"]
+disable-model-invocation: true
 ---
 
 # visual-eli
