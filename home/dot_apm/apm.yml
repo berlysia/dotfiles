@@ -37,6 +37,11 @@ dependencies:
     - mizchi/skills/empirical-prompt-tuning
     - mizchi/skills/formal-methods-reconciler
     - mizchi/skills/formal-methods-drift-guard
+    # Pinned to the commit whose SKILL.md and references/ were read (no scripts; MIT). Both come from the @mizchi/mutator
+    # CLI package and name each other, so install them together. The CLI itself is a per-project devDependency (it runs
+    # inside the project's Vitest), not a global tool. To update: read the upstream diff, then replace the hash
+    - mizchi/mutator/packages/cli/skills/mutator#8f608b8b33b4149fb2a8471c04ff7e820d60b025
+    - mizchi/mutator/packages/cli/skills/mutation-test-loop#8f608b8b33b4149fb2a8471c04ff7e820d60b025
     # Pinned to the commit whose SKILL.md was read. To update: read the upstream diff, then replace the hash
     - artouc/stop-describing-ui/skills/stop-describing-ui#251a859f6e40645030e1ae69fa4b501c851eac9c
     # Pinned to the commit whose SKILL.md was read. modern-web-guidance still runs `npx modern-web-guidance@latest` at use time, so the CLI itself is not pinned
