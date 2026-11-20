@@ -2,7 +2,11 @@
 #!/bin/sh
 set -eu
 
-exec node --input-type=module - "$HOME/.local/share/japanese-check/state.ts" <<'JS'
+# chezmoi passes on the PATH of the shell that ran `apply`, so under
+# `mise activate` the node there is whatever that directory pins, possibly one
+# that cannot strip TypeScript types (< 22.18). Use the globally pinned node.
+node_bin=$(mise -C "$HOME" which node)
+exec "$node_bin" --input-type=module - "$HOME/.local/share/japanese-check/state.ts" <<'JS'
 import { pathToFileURL } from "node:url";
 
 try {
