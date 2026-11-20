@@ -1,3 +1,9 @@
 #!/bin/sh
+set -eu
 
-exec node "$HOME/.local/share/japanese-check/cli.ts" "$@"
+# The node on PATH follows the caller's directory under `mise activate`, and a
+# project may pin a node that cannot strip TypeScript types (< 22.18). Resolve
+# the globally pinned node instead. Not `mise exec -C "$HOME"`: it would also
+# move the cwd and break relative path arguments.
+node_bin=$(mise -C "$HOME" which node)
+exec "$node_bin" "$HOME/.local/share/japanese-check/cli.ts" "$@"
