@@ -21,8 +21,8 @@
 提案・未決。
 
 - **内容**: `visual-eli` の description の発火語（`ELI5`、「かみくだいて」など）が、`explainer` の発火語（「わかるように説明して」など）と重なり、文書を求める依頼で `visual-eli` が選ばれる可能性がある。
-- **分かっていること**: description に対象外（別の読み手の指定、文書が成果物の依頼）を書いた。どの依頼でどちらが選ばれるかは確かめていない。
-- **再開の入口**: 誤って発火した依頼の文面を 1 つ記録し、description の対象外の書き方を直す。
+- **分かっていること**: `visual-eli` は `disable-model-invocation: true` でモデルの一覧から外し、図の依頼は案内役の `.skills/figure-routing/SKILL.md` が振り分ける。モデルが選ぶ入口は figure-routing と explainer の 2 つで、visual-eli の description は発火に使われない。`claude -p`（sonnet）で、「二分探索をかみくだいて図解して。」は 3 回とも figure-routing を経て visual-eli を読んだ。「この PR を新しく入ったメンバー向けに説明する資料にして。」は 1 回、explainer を直接呼んだ。
+- **再開の入口**: 文書を求める依頼で visual-eli が選ばれた文面を 1 つ記録し、figure-routing の表の行の書き方を直す。
 
 ## 3. 確かめていない媒体の行と、Mermaid の表示
 
