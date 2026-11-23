@@ -40,8 +40,57 @@ DW は、条件 3 を 1 つの作業の中でしか満たさない。条件 4 �
 - DW の規則、reference、テンプレートは、formal-check にも結合シナリオにも触れていない。`workflow-test-evidence` は「新しく書いたテストが落ちた記録」を求めるだけで、契約のテストかどうかを問わない。
 - dotfiles にある `formal.json` は、`.skills/formal-check/examples/` の 3 つだけである。
 
+## DW のテストの棚卸し（2026-11-24 時点）
+
+最初の作業の材料として、DW の外部契約とテストの被覆を調べた。調べたのは Codex（読み取り専用）で、プロセスを起動するテストの有無は grep で確かめ直した。
+
+### テストの区分
+
+`home/dot_claude/hooks/tests/` の `unit`、`heavy`、`perf` は、実行の速さと重さで分けた区分である。`unit/test-layout.test.ts` が、すべての `*.test.ts` をこの 3 つの直下に置くよう強制する。heavy は CI の PR では流れず、日次か手動の実行だけで流れる。
+
+契約の印をディレクトリで付けると、この区分と衝突する。契約の結合シナリオはプロセスを起動して遅いので heavy に置くことになるが、heavy のほかのテストと区別できない。印は、速さの区分とは別の軸で付ける必要がある。formal-check の `formal.json` や shiori の `registry.json` のように、台帳と実物のずれをテストで検出する型が、このリポジトリには既にある。
+
+### DW の外部契約
+
+reference skill と workflow.md から、外部から観察できる契約を 13 個に整理した。
+
+1. 実装の書き込みは、三状態、pass の marker、本文と marker の hash の一致、`approvals.log` の最終の hash と今の hash の一致がそろったときだけ通る。
+2. 二層モードでは、spec と、対象ファイルを `## Files` に載せた plan-N の両方が gate を通る必要がある。plan-N の `parent-spec-hash` が今の spec の hash と違うか欠けると、拒否する。
+3. 会話での承認は、所定の発話の全体が利用者の入力で、サブエージェントの外のときだけ記録する。
+4. AskUserQuestion での承認は、回答と、記録の時点の文書から作り直した質問の全体が一致したときだけ記録する。
+5. Codex での承認は、提示の後の利用者の `approve <文書名>` を、提示の時刻と今の hash に照らして記録する。
+6. 名前を付けた複数文書の承認は、全件が承認できるときだけまとめて記録する。
+7. `workflow-cli ask-approval` は承認待ちを最大 3 件出し、0 件なら 0 以外で終わる。
+8. `workflow-cli status` は、gate と同じ最初の不成立の条件を出す。
+9. `workflow-cli stamp` は pass だけを受け付け、triage、reviewer の実行証跡、hash、実行層ではテストの証跡を確かめてから書く。
+10. 同じ round の再 stamp は、`review-hash` が同じときだけ通る。
+11. Codex の `review-request` と `sync` は、実際の session の記録だけを証跡として取り込む。
+12. `workflow-test-evidence` はコマンドを shell を介さず実行し、結果を `test-evidence.log` に書く。
+13. guard は、Write、Edit、MultiEdit による承認行の書き換えと、保護した台帳への書き込みを拒否する。
+
+### 被覆
+
+- 13 個すべてに、関数を直接呼ぶテストがある。主なものは `unit/document-workflow-guard.test.ts`、`unit/workflow-gate.test.ts`、`unit/approval-recorder.test.ts`、`unit/workflow-cli*.test.ts` である。
+- プロセスとして起動するテストは、契約 7 の `heavy/workflow-cli-entry.test.ts` と、契約 12 の `heavy/workflow-test-evidence-entry.test.ts` の 2 つだけである。
+- guard の hook と承認を記録する hook を、実際の hook として起動するテストは無い。DW の中核にあたる契約 1、2、3、13 は、関数レベルでしか確かめられていない。
+- DW のテストのファイルは、名前が `workflow-*`、`document-workflow-*`、`approval*`、`plan-review*` で始まるもので、unit が 25、heavy が 3 である。
+
+### コアアイデアの材料
+
+ADR の要点を合わせると、DW のコアアイデアは次の 4 行に収まる。
+
+- 承認前の実装を、警告でなく拒否で止める（ADR-0001、ADR-0003）。
+- 承認は人だけが行い、モデルの自己申告を根拠にしない（ADR-0001、ADR-0015）。
+- 設計と実行の文書を分け、実行の文書が設計の文書の hash を持つ（ADR-0006）。
+- レビューは 1 文書 1 round で終え、実行層は落ちるテストの記録を要る（ADR-0090）。
+
 ## 最初の作業（決定 1 と 2）で決めること
 
-- 契約のテストの印の形（ディレクトリにするか、テスト名や台帳の印にするか）と、heavy と unit のテストとの関係
-- 最初に印を付ける対象。DW 自身の gate と承認が候補になる（決定 5 と合わせやすい）
-- コアアイデアの数行をどこに置くか（契約シナリオの一覧の先頭など）
+- 契約のテストの印の形。速さの区分と別の軸にする必要がある（上の「テストの区分」）。候補は、テスト名の接頭辞、台帳、またはその両方である。台帳なら、コアアイデアの数行と、契約ごとのシナリオの名前を並べて持てる。
+- 台帳とテストのずれを、どのテストで検出するか。
+- 最初に書く結合シナリオ。候補は、プロセスとして起動するテストが無い契約 1、2、3、13 である。
+- 印の無いテストを自由に消してよいという規則を、どこに書くか（`README_TESTING.md`、`code-quality.md` の Testing 節など）。
+
+## 始め方
+
+元のセッションは、research.md を書けなかった。wfDir が本体の checkout にあり、worktree への隔離がそこへの書き込みを拒否したからである（`enterworktree-vs-wfdir.md`）。次のセッションは、`git-worktree-create` で作った worktree の中で起動し、このファイルを読んでから Document Workflow の調査を始める。
