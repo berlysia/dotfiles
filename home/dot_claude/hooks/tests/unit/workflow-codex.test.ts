@@ -351,7 +351,7 @@ describe("Codex workflow session and review evidence", () => {
       resolveCodexSession({ threadId: PARENT, codexHome: f.home }),
     );
   });
-  it("collects only completed, scoped reviewer evidence and is read-only/idempotent", () => {
+  it("contract DW-11: collects only completed, scoped reviewer evidence and is read-only/idempotent", () => {
     const f = fixture();
     const runs = collect(f);
     assert.equal(runs.length, 1);

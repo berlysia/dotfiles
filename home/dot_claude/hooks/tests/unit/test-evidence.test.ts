@@ -34,7 +34,37 @@ it("parses a recorded no-test reason", () => {
   assert.equal(parseEvidenceLine(line)?.kind, "none");
 });
 
-it("records a failing command and its sanitized output", async () => {
+it("contract DW-12: passes shell metacharacters as literal arguments", async () => {
+  // recordRun asks git whether the test file is tracked; like the next test,
+  // run it with the PATH from before the preload put the git shim first.
+  process.env.PATH = process.env.CLAUDE_TEST_ORIGINAL_PATH ?? process.env.PATH;
+  const { recordRun } = await import("../../lib/test-evidence.ts");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "evidence-shell-")));
+  try {
+    const marker = join(dir, "marker");
+    const arg = `; touch ${marker}`;
+    const file = join(dir, "sample.test.mjs");
+    writeFileSync(file, "");
+    assert.equal(
+      await recordRun(
+        dir,
+        "plan.md",
+        "a".repeat(64),
+        [process.execPath, "-e", "throw'failed'", file, arg],
+        { output: () => {}, error: () => {} },
+      ),
+      0,
+    );
+    assert.equal(existsSync(marker), false);
+    assert.ok(
+      readFileSync(join(dir, "test-evidence.log"), "utf8").includes(arg),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("contract DW-12: records a failing command and its sanitized output", async () => {
   process.env.PATH = process.env.CLAUDE_TEST_ORIGINAL_PATH ?? process.env.PATH;
   const { recordRun } = await import("../../lib/test-evidence.ts");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "evidence-run-")));

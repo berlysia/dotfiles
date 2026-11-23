@@ -95,7 +95,7 @@ describe("workflow-bash-sync.ts: tripwire (K2)", () => {
     ok(existsSync(join(repo, wfRel, ".tripwire-baseline")));
   });
 
-  it("reports a gate-closed repo change outside wfDir, recorded via Bash-tripwire", async () => {
+  it("contract DW-19: reports a gate-closed repo change outside wfDir, recorded via Bash-tripwire", async () => {
     const repo = createGitWorkflowRepo();
     envHelper.set("CLAUDE_TEST_CWD", repo);
 

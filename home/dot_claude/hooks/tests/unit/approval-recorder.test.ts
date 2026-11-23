@@ -169,7 +169,7 @@ describe("approval-recorder (spec K7)", () => {
     assert.equal(latest.get("spec.md")?.delegate, "plans-in-scope");
   });
 
-  it("records every named document, or none when one of them is not ready", async () => {
+  it("contract DW-6: records every named document, or none when one of them is not ready", async () => {
     const spec = buildPlanContent(REVIEWED);
     writeFileSync(join(wf, "spec.md"), spec);
     const specHash = computeWorkflowRepoPlanHash(spec);
@@ -196,7 +196,7 @@ describe("approval-recorder (spec K7)", () => {
     ]);
   });
 
-  it("completes a half-done approval when the user says it again", async () => {
+  it("contract DW-3: completes a half-done approval when the user says it again", async () => {
     const plan = buildPlanContent(REVIEWED);
     writeFileSync(join(wf, "plan.md"), plan);
     appendApproval(wf, {
@@ -220,7 +220,7 @@ describe("approval-recorder (spec K7)", () => {
     );
   });
 
-  it("does nothing for an ordinary prompt, inside a subagent, or for a prompt the user did not type", async () => {
+  it("contract DW-3: does nothing for an ordinary prompt, inside a subagent, or for a prompt the user did not type", async () => {
     writeFileSync(join(wf, "plan.md"), buildPlanContent(REVIEWED));
     const ordinary = await say("T3 の方針を説明して");
     assert.deepEqual(ordinary.ctx.jsonCalls, []);

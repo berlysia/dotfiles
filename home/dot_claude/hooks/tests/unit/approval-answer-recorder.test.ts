@@ -116,7 +116,7 @@ describe("approval-answer-recorder (spec K2/K3)", () => {
     );
   });
 
-  it("rejects an old question after an identical new basis, then records a fresh answer", async () => {
+  it("contract DW-4: rejects an old question after an identical new basis, then records a fresh answer", async () => {
     const data = {
       argv: ["node", "new.test.ts"],
       tail: "fail",

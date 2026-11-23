@@ -1,0 +1,82 @@
+# 契約の台帳
+
+題が `contract <ID>: ` で始まるテストは、下の契約を守る。この台帳に領域があるテストのうち、印の無いものは消して書き直してよい（範囲は README_TESTING.md の「契約のテスト」）。
+契約を足す・変える・消すときは、台帳とテストを同じ commit で変える。消した契約の ID は `### Retired` に移し、再び使わない。
+hook と CLI を実プロセスでつないだシナリオで守るのは DW-1、2、3、8、13 だけである。ほかの契約は関数を直接呼ぶテストだけで守り、入口の配線が壊れても落ちない。
+
+## DW: Document Workflow
+
+### Core ideas
+
+承認前の実装は、警告でなく拒否で止める。承認の後でも、どの plan にも無いファイルへの書き込みは警告にとどめる（ADR-0003）。
+承認するのは人だけで、モデルが書く verdict や triage は承認の代わりにならない。委任は、spec に対する人の承認の効力を plan-N へ広げるだけである（ADR-0001、ADR-0015、ADR-0028）。
+設計の文書と実行の文書を分け、実行の文書が設計の文書の hash を持つ（ADR-0006）。
+レビューは 1 文書 1 round で終え、2 回目は人の延長だけが起こす。実行層は、新しく書いたテストが落ちた記録を要る。テストを書けない文書だけの計画は、理由を残す（ADR-0090）。
+
+### Contracts
+
+- DW-1: 実装の書き込みは、三状態、pass の marker、本文と marker の hash、`approvals.log` の最後の hash と今の hash がそろったときだけ通る
+  - unit/document-workflow-contract.test.ts > contract DW-1: approval allows writes until the plan changes
+  - unit/document-workflow-guard.test.ts > contract DW-1: allows Write after plan approval
+  - unit/workflow-gate.test.ts > contract DW-1: evaluateTarget: a ledger entry for an older version does not approve the current one
+- DW-2: 二層では spec と、対象を `## Files` に持つ plan-N の両方が通る必要があり、`parent-spec-hash` が今の spec と違うか欠けると拒む
+  - unit/document-workflow-contract.test.ts > contract DW-2: a newly approved spec invalidates its unchanged plan
+  - unit/document-workflow-guard.test.ts > contract DW-2: blocks Write when parent-spec-hash mismatches current spec.md hash (K7 stale plan detection)
+  - unit/document-workflow-guard.test.ts > contract DW-2: blocks Write when parent-spec-hash field is omitted (K7 conservative deny on missing field)
+- DW-3: 会話での承認は、発話の全体が所定の形で、利用者が打ち、サブエージェントの外のときだけ記録する。記録が途中で止まっても、同じ発話をもう一度打てば完了する
+  - unit/document-workflow-contract.test.ts > contract DW-3: a longer utterance is not approval
+  - unit/document-workflow-contract.test.ts > contract DW-3: a subagent approval is ignored
+  - unit/document-workflow-contract.test.ts > contract DW-3: a user approval records the document and its status
+  - unit/approval-recorder.test.ts > contract DW-3: does nothing for an ordinary prompt, inside a subagent, or for a prompt the user did not type
+  - unit/approval-recorder.test.ts > contract DW-3: completes a half-done approval when the user says it again
+- DW-4: AskUserQuestion での承認は、回答と、記録の時点の文書から作り直した質問が一致したときだけ記録する
+  - unit/approval-answer-recorder.test.ts > contract DW-4: rejects an old question after an identical new basis, then records a fresh answer
+- DW-5: Codex での承認は、提示の後の利用者の `approve <文書名>` を、提示の時点の hash に照らして記録する
+  - unit/workflow-cli.test.ts > contract DW-5: imports a user's post-request approval at its presented hash, idempotently
+- DW-6: 名前を付けた複数文書の承認は、全件が承認できるときだけまとめて記録する
+  - unit/approval-recorder.test.ts > contract DW-6: records every named document, or none when one of them is not ready
+- DW-7: `ask-approval` は承認待ちを 1 問に 3 件まで出し、0 件なら 0 以外で終わる
+  - unit/workflow-cli.test.ts > contract DW-7: caps the question at MAX_DOCS_PER_QUESTION and reports the rest
+  - unit/workflow-cli.test.ts > contract DW-7: fails when nothing is waiting
+- DW-8: `status` は gate と同じ最初の不成立の条件を出す
+  - unit/document-workflow-contract.test.ts > contract DW-8: status and the guard report the same first failed condition
+  - unit/workflow-cli.test.ts > contract DW-8: status without a target lists each plan-N.md with its first unmet condition in two-layer mode
+- DW-9: `stamp` は、今の round の triage と必須の reviewer の実行の記録がそろったときだけ pass を書く
+  - unit/workflow-cli.test.ts > contract DW-9: writes strict Review Status and appends a marker when the ledger is complete
+  - unit/workflow-cli.test.ts > contract DW-9: stamp still requires the re-run reviewers
+  - unit/workflow-cli-one-round.test.ts > contract DW-9: refuses stamp without triage, then accepts it after triage
+- DW-10: 同じ round の再 stamp は、設計の節の hash が変わっていないときだけ通る
+  - unit/workflow-cli-one-round.test.ts > contract DW-10: rejects changed Key Decisions in the same round
+  - unit/workflow-cli-one-round.test.ts > contract DW-10: allows a risk edit after the first stamp
+- DW-11: Codex のレビューは、実際の session の記録だけを証跡として取り込み、依頼の登録だけでは証跡にしない
+  - unit/workflow-cli.test.ts > contract DW-11: registers an assignment without treating the request as a completed review
+  - unit/workflow-codex.test.ts > contract DW-11: collects only completed, scoped reviewer evidence and is read-only/idempotent
+- DW-12: `workflow-test-evidence` は、渡したコマンドを shell を介さずに実行し、結果を `test-evidence.log` に書く
+  - unit/test-evidence.test.ts > contract DW-12: passes shell metacharacters as literal arguments
+  - unit/test-evidence.test.ts > contract DW-12: records a failing command and its sanitized output
+- DW-13: ツールによる承認行の書き換えと、保護した台帳への書き込みを拒む
+  - unit/document-workflow-contract.test.ts > contract DW-13: tools cannot write the approval ledger
+  - unit/document-workflow-contract.test.ts > contract DW-13: tools cannot alter an approval line
+  - unit/document-workflow-guard.test.ts > contract DW-13: denies an Edit or MultiEdit that turns the Approval line to approved
+  - unit/document-workflow-guard.test.ts > contract DW-13: denies tool writes to this or another session's approvals.log, in any letter case
+- DW-14: spec の承認で委任を選ぶと、Scope に収まる plan-N は自分の承認なしで通る。Scope が 1 行でも不正なら全体が無効で、保護したパスは委任されない
+  - unit/workflow-gate.test.ts > contract DW-14: classifyPlan: a reviewed plan within the Scope is delegated
+  - unit/workflow-files.test.ts > contract DW-14: one bad entry invalidates the whole Scope
+  - unit/workflow-files.test.ts > contract DW-14: rejects a protected file even when the Scope covers it
+- DW-15: 回答や注釈を事前に入れた承認の質問と、承認だけの発話の予約を拒む
+  - unit/document-workflow-guard.test.ts > contract DW-15: denies a prompt that is only an approval, with a reason that points to ask-approval and approve
+  - unit/document-workflow-guard.test.ts > contract DW-15: denies an approval question that already carries answers, naming the field
+  - unit/document-workflow-guard.test.ts > contract DW-15: denies when answers or annotations is present in any form
+- DW-16: 承認前は Bash の書き込みも拒む
+  - unit/document-workflow-guard.test.ts > contract DW-16: blocks Bash write-like command while pending
+- DW-17: 承認後、どの plan にも無いファイルへの書き込みは、拒まずに警告し `off-plan-writes.log` に記録する
+  - unit/document-workflow-guard.test.ts > contract DW-17: warns and audit-logs Write when target file is not in any plan-N.md Files section (implementation-phase relaxation)
+- DW-18: レビューは 1 文書 1 round で、2 回目は人の `--extend --reason` だけが起こせる
+  - unit/workflow-cli-one-round.test.ts > contract DW-18: refuses a second plain round after a stamped round
+  - unit/workflow-cli-one-round.test.ts > contract DW-18: records human extension after round one
+- DW-19: gate が閉じている間の repo の変更を、次の Bash の後に検知して記録する (heavy)
+  - heavy/workflow-bash-sync.test.ts > contract DW-19: reports a gate-closed repo change outside wfDir, recorded via Bash-tripwire
+- DW-20: workflow dir は `.tmp/sessions` の下に限り、外を指す `--wf-dir` は既定の dir へ逃がさずに拒む
+  - unit/workflow-cli.test.ts > contract DW-20: refuses a --wf-dir outside .tmp/sessions instead of falling back to the default dir
+
+### Retired

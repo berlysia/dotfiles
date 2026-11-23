@@ -313,7 +313,7 @@ test("evaluateTarget: an approved plan without a ledger entry denies, naming the
   );
 });
 
-test("evaluateTarget: a ledger entry for an older version does not approve the current one", () => {
+test("contract DW-1: evaluateTarget: a ledger entry for an older version does not approve the current one", () => {
   const wf = freshWf();
   writeFileSync(join(wf, "research.md"), "x");
   writeFileSync(join(wf, "plan.md"), buildPlanContent(approvedWorkflowRepo()));
@@ -939,7 +939,7 @@ test("implementationPhaseBasis: a strict deny row remains delegated-only", () =>
   );
 });
 
-test("classifyPlan: a reviewed plan within the Scope is delegated", () => {
+test("contract DW-14: classifyPlan: a reviewed plan within the Scope is delegated", () => {
   const { repo, wf } = delegatedRepo(
     ["src/"],
     [{ name: "plan-1.md", files: ["src/a.ts"] }],
