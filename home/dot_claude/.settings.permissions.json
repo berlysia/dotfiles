@@ -1,5 +1,6 @@
 {
   "defaultMode": "auto",
+  "additionalDirectories": ["__SHARED_TMP_STORE_DIR__"],
   "allow": [
     "Bash(! *)",
     "Bash(: *)",

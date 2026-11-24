@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
@@ -26,15 +26,22 @@ const externalNames = [
 ];
 const hidden = "user-invocable-only";
 
-const rendered = (() => {
+// The template reads XDG_STATE_HOME at render time, so each test that cares
+// about it renders with an explicit value instead of inheriting the caller's.
+function renderScript(stateHome) {
+  const env = { ...process.env };
+  if (stateHome === undefined) delete env.XDG_STATE_HOME;
+  else env.XDG_STATE_HOME = stateHome;
   const result = spawnSync(
     "chezmoi",
     ["execute-template", "--source", repoRoot],
-    { input: readFileSync(scriptTemplate, "utf8"), encoding: "utf8" },
+    { input: readFileSync(scriptTemplate, "utf8"), encoding: "utf8", env },
   );
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
-})();
+}
+
+const rendered = renderScript(undefined);
 
 // 32 keys the app wrote at runtime, none of them in the template.
 const existingOverrides = Object.fromEntries(
@@ -43,14 +50,14 @@ const existingOverrides = Object.fromEntries(
 
 // The rendered script runs in a throwaway HOME (set only in the child env) so
 // the real ~/.claude/settings.json is never touched.
-function runScript(existing) {
+function runScript(existing, script = rendered) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "settings-merge-")));
   try {
     mkdirSync(join(home, ".claude"));
     const target = join(home, ".claude/settings.json");
     writeFileSync(target, JSON.stringify(existing));
     const scriptPath = join(home, "update.sh");
-    writeFileSync(scriptPath, rendered);
+    writeFileSync(scriptPath, script);
     const run = () =>
       spawnSync("bash", [scriptPath], {
         env: { ...process.env, HOME: home },
@@ -112,4 +119,32 @@ test("missing skillOverrides in the existing file yields the template keys", () 
     Object.keys(config.skillOverrides).sort(),
     [...externalNames].sort(),
   );
+});
+
+// Claude Code's docs do not say additionalDirectories expands `~`, so the
+// shared .tmp store (ADR-0092) is written as an absolute path resolved the way
+// hooks/lib/shared-tmp.ts resolves it.
+test("additionalDirectories holds the shared .tmp store under an absolute XDG_STATE_HOME", () => {
+  const { config, afterFirst, afterSecond } = runScript(
+    { enabledPlugins: {} },
+    renderScript("/state-home"),
+  );
+  assert.deepEqual(config.permissions.additionalDirectories, [
+    "/state-home/shared-tmp",
+  ]);
+  assert.equal(afterSecond, afterFirst);
+});
+
+test("additionalDirectories falls back to ~/.local/state when XDG_STATE_HOME is unset or relative", () => {
+  const expected = [join(homedir(), ".local/state/shared-tmp")];
+  for (const stateHome of [undefined, "relative/state"]) {
+    const script = stateHome === undefined ? rendered : renderScript(stateHome);
+    const { config, afterFirst } = runScript({ enabledPlugins: {} }, script);
+    assert.deepEqual(
+      config.permissions.additionalDirectories,
+      expected,
+      String(stateHome),
+    );
+    assert.doesNotMatch(afterFirst, /__SHARED_TMP_STORE_DIR__/);
+  }
 });
