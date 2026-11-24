@@ -9,6 +9,7 @@ on:
       - "agent-vm Launcher Tests"
       - "git-worktree-cleanup Tests"
       - "ask-grokbot Tests"
+      - "gemini-polish Tests"
       - "plamo-translate Tests"
       - "skill-upstreams Tests"
     types:
@@ -52,6 +53,7 @@ jobs:
               'agent-vm Launcher Tests',
               'git-worktree-cleanup Tests',
               'ask-grokbot Tests',
+              'gemini-polish Tests',
               'plamo-translate Tests',
               'skill-upstreams Tests'
             ];
