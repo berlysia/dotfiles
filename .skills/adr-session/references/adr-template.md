@@ -46,5 +46,4 @@ Add these sections when relevant:
 
 - `## 検討した選択肢` — Alternatives considered with pros/cons
 - `## 実装計画` — Link to plan file: `[実装計画](../plans/plan-{slug}.md)`
-- `## 改訂` — 決定を変えた日付と理由だけを 1 件ずつ書く。変えた後の決定は `## 決定` に書く
 - `## マイグレーション` — Migration steps if replacing existing behavior

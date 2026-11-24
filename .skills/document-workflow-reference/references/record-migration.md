@@ -74,7 +74,7 @@ Status の最初の行は `accepted (YYYY-MM-DD)` の形で書き、後ろに文
 
 ### 中身の規則
 
-ADR に何を書き、何を書かないかは、adr-session スキルの `references/adr-authoring.md` に書いてある。新規にするか既存を更新するか、要点の段落、決定しないこと、改訂の記録の扱いもそこにある。
+ADR に何を書き、何を書かないかは、adr-session スキルの `references/adr-authoring.md` に書いてある。外部の事実と選択の分け方、書くかどうか、要点の段落、決定しないこと、置き換えの印の扱いもそこにある。
 
 ### 規則ごとの執行
 

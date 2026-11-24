@@ -21,3 +21,7 @@
 ## 関連して決め直すこと
 
 - 外部の事実を、ADR でなく契約の台帳の前提として 1 行で持つか（spec の白紙設計案）。台帳ができた後に決める。
+
+## Codex に読み方を届ける（提案・未決）
+
+ADR の読み方（外部の事実だけが拘束で、選択は既定）は `~/.claude/rules/adr.md` にあり、Claude Code が `docs/decisions/**` を読んだときにだけ読み込まれる。Codex の `home/dot_codex/AGENTS.md` には同じ規則が無く、Pointers 節は `docs/decisions/` を「Architecture decisions」とだけ書く。Codex には adr-session skill の F 節が配られるが、ADR を読むだけの作業では skill を開かない。AGENTS.md に読み方の 1 行を足すかを決める。モデルが従う指示なので、ADR-0094 の作業の範囲には入れなかった。
