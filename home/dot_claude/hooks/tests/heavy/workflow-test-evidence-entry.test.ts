@@ -38,6 +38,12 @@ it(
           },
           encoding: "utf8",
         });
+      for (const flag of ["--help", "-h"]) {
+        const help = run(flag);
+        assert.equal(help.status, 0);
+        assert.match(help.stdout, /^usage: workflow-test-evidence /);
+        assert.equal(help.stderr, "");
+      }
       const good = run(
         "plan.md",
         "--wf-dir",

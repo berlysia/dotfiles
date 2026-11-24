@@ -8,7 +8,14 @@ import {
 } from "../lib/test-evidence.ts";
 import { resolveCliDeps, resolveTargetWfDir } from "./workflow.ts";
 
+const USAGE =
+  "usage: workflow-test-evidence <doc> [--wf-dir <dir>] -- <command> [args...] | --none --reason <reason>\n";
+
 export async function runEvidenceCli(argv: string[]): Promise<number> {
+  if (argv[0] === "--help" || argv[0] === "-h") {
+    process.stdout.write(USAGE);
+    return 0;
+  }
   const doc = argv[0];
   if (!doc || !/^plan(?:-\d+)?\.md$/.test(doc)) {
     process.stderr.write("invalid plan document name\n");
@@ -38,9 +45,7 @@ export async function runEvidenceCli(argv: string[]): Promise<number> {
     (!reason?.trim() && !command) ||
     (reason !== undefined && !reason.trim())
   ) {
-    process.stderr.write(
-      "usage: workflow-test-evidence <doc> [--wf-dir <dir>] -- <command> [args...] | --none --reason <reason>\n",
-    );
+    process.stderr.write(USAGE);
     return 2;
   }
   const resolved = resolveCliDeps(wfDir ? ["--wf-dir", wfDir] : [], new Date());
