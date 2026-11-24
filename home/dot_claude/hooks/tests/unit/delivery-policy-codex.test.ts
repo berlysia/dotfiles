@@ -153,6 +153,18 @@ describe("Codex delivery-policy answer recording", () => {
     assert.deepEqual(sync(f), { kind: "recorded", scope: "pr" });
   });
 
+  for (const ending of ["\n", "\r\n"]) {
+    it(`accepts one trailing ${JSON.stringify(ending)}`, () => {
+      const f = fixture();
+      const nonce = ask(f);
+      f.put([
+        meta(SESSION),
+        user(`delivery-policy ${REPO} commit ${nonce}${ending}`),
+      ]);
+      assert.deepEqual(sync(f), { kind: "recorded", scope: "commit" });
+    });
+  }
+
   it("waits for an exact answer from after this request in this parent session", () => {
     const invalidMessages: Array<(nonce: string) => Row> = [
       (nonce) => {
@@ -170,6 +182,9 @@ describe("Codex delivery-policy answer recording", () => {
       },
       (nonce) => user(`delivery-policy ${REPO} commit ${nonce} please`),
       (nonce) => user(`delivery-policy ${REPO} commit ${nonce}\nextra`),
+      (nonce) => user(`delivery-policy ${REPO} commit ${nonce}\n\n`),
+      (nonce) => user(`delivery-policy ${REPO} commit ${nonce} `),
+      (nonce) => user(` delivery-policy ${REPO} commit ${nonce}`),
       (nonce) => user(`delivery-policy elsewhere/repo commit ${nonce}`),
       (nonce) => user(`delivery-policy ${REPO} unknown ${nonce}`),
       (nonce) => user(`Quote: delivery-policy ${REPO} commit ${nonce}`),

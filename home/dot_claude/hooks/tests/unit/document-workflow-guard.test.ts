@@ -110,6 +110,102 @@ describe("document-workflow-guard.ts hook behavior", () => {
     context.assertDeny();
   });
 
+  function linkedWorktree(repo: string): string {
+    const wt = realpathSync(mkdtempSync(join(tmpdir(), "guard-alias-")));
+    const admin = join(repo, ".git/worktrees", wt.split("/").at(-1) as string);
+    mkdirSync(admin, { recursive: true });
+    writeFileSync(join(admin, "commondir"), "../..\n");
+    writeFileSync(join(wt, ".git"), `gitdir: ${admin}\n`);
+    symlinkSync(join(repo, ".tmp"), join(wt, ".tmp"));
+    return wt;
+  }
+
+  it("recognizes shared worktree documents and refuses pending implementation and approval writes", async () => {
+    const repo = createWorkflowRepo(pendingWorkflowRepo());
+    const wt = linkedWorktree(repo);
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const plan = createPreToolUseContextFor(hook, "Write", {
+      file_path: join(wt, TEST_WORKFLOW_DIR, "plan.md"),
+      content: "draft",
+    });
+    await invokeRun(hook, plan);
+    plan.assertSuccess({});
+    for (const path of [
+      "src/a.ts",
+      "new-dir/b.ts",
+      `${TEST_WORKFLOW_DIR}/approvals.log`,
+    ]) {
+      const ctx = createPreToolUseContextFor(hook, "Write", {
+        file_path: join(wt, path),
+        content: "x",
+      });
+      await invokeRun(hook, ctx);
+      ctx.assertDeny();
+    }
+    const approval = createPreToolUseContextFor(hook, "Edit", {
+      file_path: join(wt, TEST_WORKFLOW_DIR, "plan.md"),
+      old_string: "- Approval Status: pending",
+      new_string: "- Approval Status: approved",
+    });
+    await invokeRun(hook, approval);
+    approval.assertDeny();
+    for (const path of [
+      `${TEST_WORKFLOW_DIR}/approvals.log`,
+      `${TEST_WORKFLOW_DIR}/../otherses/approvals.log`,
+    ]) {
+      const ctx = createPreToolUseContextFor(hook, "Bash", {
+        command: `echo x > ${wt}/${path}`,
+      });
+      await invokeRun(hook, ctx);
+      ctx.assertDeny();
+    }
+    writeFileSync(join(wt, ".git"), "broken");
+    const broken = createPreToolUseContextFor(hook, "Write", {
+      file_path: join(wt, "src/a.ts"),
+      content: "x",
+    });
+    await invokeRun(hook, broken);
+    broken.assertDeny();
+  });
+
+  it("gates sibling worktree implementation when the root is itself linked", async () => {
+    const repo = createWorkflowRepo(pendingWorkflowRepo());
+    const a = linkedWorktree(repo);
+    const b = linkedWorktree(repo);
+    envHelper.set("CLAUDE_TEST_CWD", a);
+    const ctx = createPreToolUseContextFor(hook, "Write", {
+      file_path: join(b, "src/a.ts"),
+      content: "x",
+    });
+    await invokeRun(hook, ctx);
+    ctx.assertDeny();
+  });
+
+  it("allows a listed implementation target in another linked worktree after approval", async () => {
+    const repo = createWorkflowRepo(approvedWorkflowRepo());
+    const wt = linkedWorktree(repo);
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const ctx = createPreToolUseContextFor(hook, "Write", {
+      file_path: join(wt, "src/a.ts"),
+      content: "x",
+    });
+    await invokeRun(hook, ctx);
+    ctx.assertSuccess({});
+  });
+
+  it("keeps approved Bash ledger writes identical to the root (known gap recorded in docs/plans/workflow-approved-bash-ledger.md)", async () => {
+    const repo = createWorkflowRepo(approvedWorkflowRepo());
+    const wt = linkedWorktree(repo);
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    for (const root of [repo, wt]) {
+      const ctx = createPreToolUseContextFor(hook, "Bash", {
+        command: `echo x > ${join(root, TEST_WORKFLOW_DIR, "approvals.log")}`,
+      });
+      await invokeRun(hook, ctx);
+      ctx.assertSuccess({});
+    }
+  });
+
   it("allows editing session plan.md while pending", async () => {
     const repo = createWorkflowRepo(pendingWorkflowRepo());
     envHelper.set("CLAUDE_TEST_CWD", repo);
@@ -1283,6 +1379,7 @@ describe("document-workflow-guard.ts two-layer mode (spec.md + plan-N.md)", () =
       ],
     });
     mkdirSync(join(repo, ".git", "worktrees", "b"), { recursive: true });
+    writeFileSync(join(repo, ".git", "worktrees", "b", "commondir"), "../..\n");
     const worktree = join(repo, ".git", "worktree", "b");
     mkdirSync(join(worktree, "src"), { recursive: true });
     writeFileSync(
@@ -1431,6 +1528,28 @@ describe("document-workflow-guard.ts two-layer mode (spec.md + plan-N.md)", () =
       });
       await invokeRun(hook, context);
       context.assertDeny();
+    });
+
+    it("explains conservative redirection scanning in interpreter heredocs", async () => {
+      const repo = createWorkflowRepo(pendingWorkflowRepo());
+      envHelper.set("CLAUDE_TEST_CWD", repo);
+      const context = createPreToolUseContextFor(hook, "Bash", {
+        command: `python3 - <<'EOF'\na > input\nEOF`,
+      });
+      await invokeRun(hook, context);
+      context.assertDeny();
+      const reason =
+        context.jsonCalls[0].hookSpecificOutput.permissionDecisionReason;
+      ok(
+        reason.includes(
+          "interpreter heredoc bodies are scanned for redirections",
+        ),
+      );
+      ok(
+        reason.includes(
+          "write the script to a file in the scratchpad and run it",
+        ),
+      );
     });
 
     function delegatedGuardRepo(): string {

@@ -24,7 +24,9 @@ const managedServers = [
   "readability",
 ];
 
-function render(os, sharedMode) {
+// macOS chezmoi has no kernel.osrelease, and the template reads it on linux,
+// so pin it instead of inheriting whatever the host reports.
+function render(os, sharedMode, osrelease = "") {
   const result = spawnSync(
     "chezmoi",
     [
@@ -32,7 +34,10 @@ function render(os, sharedMode) {
       "--source",
       repoRoot,
       "--override-data",
-      JSON.stringify({ chezmoi: { os }, mcp: { shared_mode: sharedMode } }),
+      JSON.stringify({
+        chezmoi: { os, kernel: { osrelease } },
+        mcp: { shared_mode: sharedMode },
+      }),
     ],
     { input: readFileSync(scriptTemplate, "utf8"), encoding: "utf8" },
   );
@@ -117,6 +122,17 @@ test("merge drops drawio, keeps user servers, and is idempotent", () => {
   assert.deepEqual(config.projects, { "/x": { keep: true } });
   assert.equal(afterSecond, afterFirst);
   assert.match(secondStdout, /No changes/);
+});
+
+test("preferredNotifChannel is ghostty only on WSL", () => {
+  const channel = (text) =>
+    /"preferredNotifChannel": ("[a-z_]+")/.exec(text)?.[1];
+  assert.equal(channel(script), '"terminal_bell"');
+  assert.equal(
+    channel(render("linux", false, "6.6.87.2-microsoft-standard-WSL2")),
+    '"ghostty"',
+  );
+  assert.equal(channel(rendered.get("darwin/false")), '"terminal_bell"');
 });
 
 test("merge creates the managed servers when mcpServers is missing", () => {

@@ -1,3 +1,4 @@
+import { terminal } from "./terminal-fixture.mjs";
 import net from "node:net";
 import { callMain, runFakeBun, launchdJob } from "./gh-auth-direct.mjs";
 import { main as unlockMain } from "../home/dot_local/share/gh-auth/unlock-org.ts";
@@ -26,24 +27,7 @@ export const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
 export const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
-export function terminal(command: string): [string, string[]] {
-  return process.platform === "darwin"
-    ? [
-        "perl",
-        [
-          "-e",
-          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
-          "--",
-          "/usr/bin/script",
-          "-q",
-          "/dev/null",
-          "bash",
-          "-c",
-          command,
-        ],
-      ]
-    : ["script", ["-qec", command, "/dev/null"]];
-}
+export { terminal } from "./terminal-fixture.mjs";
 export const hasTools = ["script", "perl"].every(
   (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0,
 );

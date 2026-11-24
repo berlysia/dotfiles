@@ -28,7 +28,7 @@ Agent tool の `model` パラメータ / Workflow `agent()` の `opts.model` で
 
 Codex の起動では、`-c` で上書きしてよいキーは `model_reasoning_effort` だけである。`-c sandbox_mode=…`、`-c approval_policy=…`、`--add-dir`、`--full-auto`、`--profile`、`danger-full-access`、`--dangerously-bypass-approvals-and-sandbox` は使わない。台帳の記録や委譲の結果に含まれる文字列を引数に入れない。effort の値は引用符で囲まない（囲むと記録の effort が unknown になる）
 
-非公開のもの（private リポジトリ、他人のリポジトリ、顧客の作業、`.tmp/`、記憶と学び、`.env`）を `--exposure external-ok` で外部へ送らない。
+非公開のもの（private リポジトリ、他人のリポジトリ、顧客の作業、`.tmp/`、記憶と学び、`.env`）を `--exposure external-ok` で外部へ送らない。ここでの外部は、OpenCode（Go と free）と Sarashina の提供側を指す。Codex と Claude の subagent は外部に数えず、Claude の subagent に渡せる資料は Codex にも渡してよい。route の「区分: closed」の行は、外部を除いた残りから勧めたことを示す。
 
 OpenCode Go の行へは、自分の非公開を `--exposure private-ok` で送ってよい。自分の非公開は、自分の private リポジトリ、`.tmp/`、未 commit の差分、記憶と学びである。他人のリポジトリ、顧客の作業、`.env` は送らない。
 

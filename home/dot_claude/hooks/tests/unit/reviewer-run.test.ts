@@ -18,7 +18,7 @@ let codexArgs: string[];
 function launch(script: string, args: string[]) {
   return new Promise<{ stdout: string; code: number | null }>(
     (resolve, reject) => {
-      const child = spawn("bun", [join(scriptsDir, script), ...args], {
+      const child = spawn("bun", [join(dir, script), ...args], {
         env,
         cwd: dir,
         stdio: ["ignore", "pipe", "ignore"],
@@ -33,6 +33,14 @@ function launch(script: string, args: string[]) {
 
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "reviewer-run-test-"));
+  await writeFile(
+    join(dir, "reviewer-codex-run.ts"),
+    `import { runReviewer } from ${JSON.stringify(new URL("../../../scripts/reviewer-codex-run.ts", import.meta.url).href)};\nconst result = await runReviewer(process.argv.slice(2), process.env, { isGitWorkTree: async () => true });\nprocess.stdout.write(result.stdout); process.exitCode = result.code;\n`,
+  );
+  await writeFile(
+    join(dir, "reviewer-run.ts"),
+    `import { runEntrance } from ${JSON.stringify(new URL("../../../scripts/reviewer-run.ts", import.meta.url).href)};\nconst result = await runEntrance(process.argv.slice(2), process.env, ${JSON.stringify(dir)});\nprocess.stdout.write(result.stdout); process.exitCode = result.code;\n`,
+  );
   await mkdir(join(dir, "agents"));
   await writeFile(join(dir, "agents/logic-validator.md"), "---\n---\nReview.");
   await writeFile(join(dir, "brief"), "Review.");

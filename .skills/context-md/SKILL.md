@@ -67,7 +67,7 @@ AI は session 開始時に、次の順で探し、最初に見つかった 1 �
 
 `.tmp/docs/CONTEXT.md` は commit しない個人用の置き場である。自分のリポジトリでは、root か `docs/` に commit して置いてよい。commit した版は git の履歴で変更を追え、clone や worktree を作り直しても残る。
 
-commit した版へ向けた symlink を `.tmp/docs/` に作る必要はない。AI も作成を提案しない。`.tmp/` は gitignore の対象なので、symlink は clone や worktree を作るたびに無くなるからである。
+commit した版へ向けた symlink を `.tmp/docs/` に作る必要はない。AI も作成を提案しない。共有 `.tmp` の実体は checkout の外にあり、worktree を消しても残るが、clone には引き継がれない。
 
 dotfiles リポジトリは、root の `CONTEXT.md` を commit して使っている。
 

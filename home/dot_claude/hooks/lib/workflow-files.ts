@@ -4,10 +4,10 @@
  * One parser so the two never disagree on what a plan lists.
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { expandTilde } from "./path-utils.ts";
 import { resolveWithMissingTail } from "./workflow-fs.ts";
+import { findLinkedWorktree } from "./shared-tmp.ts";
 
 const PROSE_EXTENSIONS = [".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"];
 
@@ -107,38 +107,14 @@ export function isProseOnlyChange(planContent: string): boolean {
  * The checkout a target belongs to, for resolving relative `## Files`
  * entries (spec K2). Walks up from the target to the first dir holding
  * `.git`, and accepts it only when it is the project root or a linked
- * worktree of the same repository (its `.git` file points under
- * `<root>/.git/worktrees/`, where git keeps worktree metadata -- not
- * `<root>/.git/worktree/`, where this repo's convention puts the checkouts).
- * Anything else -- a nested clone, another repository, a sibling worktree
- * when the session itself started in a worktree -- falls back to the root,
+ * worktree of the same repository (its common directory matches the root's).
+ * Anything else -- a nested clone or another repository -- falls back to the root,
  * so the same relative path elsewhere never matches. Both arguments are
- * realpaths; the walk stops at the root.
+ * realpaths; unverifiable metadata falls back to the root.
  */
 export function findRepoToplevel(realTarget: string, realRoot: string): string {
-  let dir = realTarget;
-  for (;;) {
-    if (dir === realRoot) return realRoot;
-    const dotGit = join(dir, ".git");
-    if (existsSync(dotGit)) {
-      return isWorktreeOf(dir, dotGit, realRoot) ? dir : realRoot;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) return realRoot;
-    dir = parent;
-  }
-}
-
-function isWorktreeOf(dir: string, dotGit: string, realRoot: string): boolean {
-  try {
-    if (!statSync(dotGit).isFile()) return false;
-    const match = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, "utf-8"));
-    if (!match?.[1]) return false;
-    const gitdir = resolveWithMissingTail(resolve(dir, match[1]));
-    return gitdir !== null && gitdir.startsWith(`${realRoot}/.git/worktrees/`);
-  } catch {
-    return false;
-  }
+  const worktree = findLinkedWorktree(realTarget, realRoot);
+  return worktree.kind === "same-repo" ? worktree.root : realRoot;
 }
 
 /**

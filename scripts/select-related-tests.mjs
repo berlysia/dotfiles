@@ -119,6 +119,8 @@ export function selectRelatedTests({
   readFile,
   platform,
   osOnly,
+  slowOn = {},
+  runSlow = false,
   limit = DEFAULT_LIMIT,
 }) {
   try {
@@ -152,9 +154,20 @@ export function selectRelatedTests({
     const excluded = [];
     const runnable = selected.filter(({ file }) => {
       const entry = osOnly[file];
-      if (!entry || entry.os.includes(platform)) return true;
-      excluded.push({ file, os: entry.os, reason: entry.reason, platform });
-      return false;
+      if (entry && !entry.os.includes(platform)) {
+        excluded.push({ file, os: entry.os, reason: entry.reason, platform });
+        return false;
+      }
+      if (!runSlow && slowOn[file]?.platforms.includes(platform)) {
+        excluded.push({
+          file,
+          reason: `slow on ${platform}`,
+          platform,
+          slow: true,
+        });
+        return false;
+      }
+      return true;
     });
 
     if (runnable.length === 0) {
@@ -165,6 +178,7 @@ export function selectRelatedTests({
     if (runnable.length > limit) {
       return overLimit(limit, `${runnable.length} test files are related`, {
         count: runnable.length,
+        excluded,
       });
     }
     return {

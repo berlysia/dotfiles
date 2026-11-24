@@ -151,7 +151,9 @@ Claude の hook は wfDir を `session_id` と cwd から導出する。`/clear`
 
 ## worktree で Document Workflow を使う
 
-wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。worktree の中で起動したセッションの wfDir はその worktree の中にある。
+wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。共有 `.tmp` の実体は checkout の外にあり、worktree を消しても残る。
+
+worktree に入ったセッションでは、`workflow-cli dir` の `wfDirInWorktree` または EnterWorktree の案内に出る worktree のパスで成果物を書く。本体 checkout のパスへの Write は Claude Code の隔離によって拒否される。案内されたパスは本体側の wfDir と同じファイルを指し、approvals.log と承認行の保護も同じように適用される。
 
 ## S3 デプロイ移行手順（hash normalizer 変更時）
 
@@ -244,9 +246,11 @@ Codex の親 session から `collaboration.spawn_agent` を使う。Claude の r
 
 ## reviewer を Codex で実行する
 
-Claude Code では、帳簿に載る reviewer を `executor: codex` の依頼で Codex CLI に実行させられる。帳簿は Agent の subagent_type で記録するので、stamp はふだんどおり受け付ける。Codex の親 session では上記の native reviewer を使う。
+Claude Code の reviewer の依頼には、`workflow-cli round <doc>` が reviewer ごとに出す `workflow-review:` の行を先頭に置く。`executor: codex` の依頼では 5 行の設定の直後、6 行目に置く。行が無い記録は `stamp` に数えられない。記録が不足した場合は `stamp` が出す行を使って reviewer を起動し直せる。どうしても戻せない場合は `workflow-cli reset` で退避する。
 
-- 起動ごとに scratchpad に新しいディレクトリを作り、そこに brief を書く。やり直すときも別のディレクトリを使う。依頼は `executor: codex` / `brief: <パス>` / `root: <パス>` / `model: <モデル>` / `effort: <effort>` の 5 行にし、Agent の `model: "haiku"` で起動する。haiku は定義の 1 行に従って `~/.claude/scripts/reviewer-codex-run.ts` を実行し、その出力を返すだけ。
+Claude Code では、帳簿に載る reviewer を `executor: codex` の依頼で Codex CLI に実行させられる。Codex の親 session では上記の native reviewer を使う。
+
+- 起動ごとに scratchpad に新しいディレクトリを作り、そこに brief を書く。やり直すときも別のディレクトリを使う。依頼は `executor: codex` / `brief: <パス>` / `root: <パス>` / `model: <モデル>` / `effort: <effort>` の 5 行に続けて `workflow-review:` の行を置き、Agent の `model: "haiku"` で起動する。haiku は定義の 1 行に従って `~/.claude/scripts/reviewer-codex-run.ts` を実行し、その出力を返すだけ。
 - `model:` と `effort:` は `delegation route --kind review` の推奨行（Terra か Luna max）の括弧内にある起動コマンドから、`-m` と `model_reasoning_effort=` の値だけを書く。括弧内のコマンドはそのまま起動しない。依頼の 5 行では値に引用符を付けない。haiku は Bash の起動コマンドを組み立てるときに、4 つの値を単引用符で囲む。`model:` は `^gpt-[0-9a-z.-]{1,32}$`、`effort:` は `low|medium|high|xhigh|max` に一致しなければならず、省略もできない。
 - 古い 3 行の依頼は定義の検査で失敗するので、その reviewer を `executor: codex` 無しで実行し直す。
 - haiku の返答を起動完了の合図として使う。`reviewed-by: codex failed` で始まるときは答えを読まず、返答の `reason` を記録する。`bad-arguments: request` は依頼の行の不足、`bad-arguments: quote` は値に単引用符か改行があったことを示す。スクリプトも検査に失敗すると `bad-arguments: <理由>` を返す。

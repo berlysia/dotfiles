@@ -1,6 +1,7 @@
 import { validateBody, validateTitle } from "./entry-text.ts";
 import {
   getExtra,
+  isExpired,
   untilStateOf,
   type LearningEntry,
   type LearningsFile,
@@ -68,12 +69,22 @@ function reviewMarks(entry: LearningEntry, ids: ReadonlySet<string>): string {
   return marks.length === 0 ? "" : `（${marks.join("、")}）`;
 }
 
+// Callers drop expired entries with their own clock (activeEntries), so the
+// date is shown whenever it is valid instead of consulting the wall clock here.
+function titleWithUntil(entry: LearningEntry): string {
+  const state = untilStateOf(entry);
+  return state.kind === "valid"
+    ? `${entry.title} (〜${state.date})`
+    : entry.title;
+}
+
 function renderSection(
   heading: string,
   file: LearningsFile | null,
   omittedHint: string,
   proposalCounts: ReadonlyMap<string, number> = new Map(),
   indexOnly = false,
+  now?: Date,
 ): { text: string; shown: ShownItem[] } | null {
   if (file === null) return null;
   // git pull や手での編集で入った項目を文脈へ通さないよう、表示前に検査し直す。
@@ -92,7 +103,27 @@ function renderSection(
   if (valid.length === 0 && invalid === 0) return null;
 
   const fileIds = new Set(file.entries.map((entry) => entry.id));
-  valid.sort((a, b) => b.seen - a.seen || b.updated.localeCompare(a.updated));
+  const deadline = (entry: LearningEntry): string | null => {
+    const state = untilStateOf(entry);
+    return now !== undefined && state.kind === "valid" && !isExpired(entry, now)
+      ? state.date
+      : null;
+  };
+  valid.sort((a, b) => {
+    const x = deadline(a),
+      y = deadline(b);
+    return (
+      (x === null
+        ? y === null
+          ? 0
+          : 1
+        : y === null
+          ? -1
+          : x.localeCompare(y)) ||
+      b.seen - a.seen ||
+      b.updated.localeCompare(a.updated)
+    );
+  });
   const shown: ShownItem[] = [];
   const lines = [heading];
   let bytes = 0;
@@ -100,8 +131,8 @@ function renderSection(
   for (const [position, entry] of valid.entries()) {
     const marks = reviewMarks(entry, fileIds);
     const line = indexOnly
-      ? `- [${entry.id}] ${entry.title}${marks}`
-      : `- [${entry.id}] ${entry.title}${marks}: ${entry.body}`;
+      ? `- [${entry.id}] ${titleWithUntil(entry)}${marks}`
+      : `- [${entry.id}] ${titleWithUntil(entry)}${marks}: ${entry.body}`;
     const count = proposalCounts.get(entry.id) ?? 0;
     const proposalLine =
       count > 0
@@ -158,6 +189,7 @@ export function renderLearningsDetailed(input: {
   index?: boolean;
   // `show --archived`。節の見出しに archive であることを示す
   archived?: boolean;
+  now?: Date;
 }): { text: string; shown: ShownItem[] } | null {
   const indexOnly = input.index === true;
   const omittedHint = input.omittedHint ?? DEFAULT_OMITTED_HINT;
@@ -168,6 +200,7 @@ export function renderLearningsDetailed(input: {
     omittedHint,
     undefined,
     indexOnly,
+    input.now,
   );
   const commonSection = renderSection(
     `## ${prefix}共通 全文: ${input.commonPath}`,
@@ -175,6 +208,7 @@ export function renderLearningsDetailed(input: {
     omittedHint,
     input.commonProposalCounts,
     indexOnly,
+    input.now,
   );
   const sceneOnlyCount = input.sceneOnlyCount ?? 0;
   if (repoSection === null && commonSection === null && sceneOnlyCount < 1)
@@ -229,7 +263,7 @@ export function renderSituation(
       !validateBody(entry.body, rules).ok
     )
       continue;
-    const line = `- [${entry.id}] ${entry.title}: ${entry.body}`;
+    const line = `- [${entry.id}] ${titleWithUntil(entry)}: ${entry.body}`;
     const lineBytes = Buffer.byteLength(line) + 1;
     if (used + lineBytes > budget) break;
     items.push({

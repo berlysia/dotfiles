@@ -1,6 +1,42 @@
 # dotfiles-feedback の残件（2026-11 のトリアージ）
 
-2026-11-08 に dotfiles-feedback の 34 件をトリアージした。そのうち、設計の判断が要るため直さなかった件をここに置く。番号は berlysia/dotfiles-feedback の Issue 番号で、`L` の付く件は GitHub にまだ届いていない手元の件（id を併記）である。
+2026-11-08 に dotfiles-feedback の 34 件を、2026-11-24 に 23 件をトリアージした。#73 は ADR-0093、#72 は `SLOW_ON` の表で片付いた。そのうち、設計の判断が要るため直さなかった件をここに置く。番号は berlysia/dotfiles-feedback の Issue 番号で、`L` の付く件は GitHub にまだ届いていない手元の件（id を併記）である。
+
+## `round` が追加の reviewer の `workflow-review:` の行を出さない
+
+- 対象: ADR-0093 の続き（2026-11-24 に見つけた）
+- 現状: `workflow-cli round` は、常駐の reviewer の分だけ `workflow-review:` の行を出す。plan-review-automation の hook が内容から足す reviewer（security-vulnerability-analyzer など）の行は出ないので、モデルが同じ形の行を手で組み立てている。
+- 判断すること: `round` が hook と同じ推奨を計算して行を出すか、hook の案内に round の番号の分かる行を出すか。
+
+## `workflow-test-evidence` が証跡を受け付けなかった理由を出さない
+
+- 対象: 2026-11-24 に見つけた
+- 現状: `workflow-test-evidence plan.md -- node --import <git 管理下の preload> --test <scratchpad のテスト>` で落ちる記録を残しても、`stamp` は `test evidence missing` を返した。`bun test <scratchpad のテスト>` で記録し直すと通った。引数に git 管理下のファイルが混じると、新しく書いたテストの証跡と認めない、と推測しているが確かめていない。
+- 判断すること: 受け付けなかった記録について、どの条件を満たさなかったかを `stamp` か `workflow-test-evidence` が出すか。
+
+## 期限つきの学びの並びと追い出し
+
+- 対象: #88 の提案 2 と 3（提案 1 の日付の表示は入れた）
+- 現状: `render.ts` の並びは seen と updated の順で、期限を見ない。`ops.ts` の `evictEntries` も期限を見ない。ADR-0084 は期限切れの除外を決めたが、有効な期限の扱いは決めていない。
+- 判断すること: 期限つきを先頭に並べ、追い出しから外すか。期限つきで上限が埋まったときの扱い。ADR-0084 に追記するか新しい ADR にするか。
+
+## CI が動かない間の管理者権限の merge
+
+- 対象: #89
+- 現状: ADR-0046 は `--admin` を却下し、K5 で保護の迂回を禁じている。台帳の行（`delivery-policy.ts` の `{ v: 1, repo, scope, at }`）に期限の欄は無い。CI の予算切れの間は、PR ごとに利用者が許可を出している。
+- 判断すること: ADR-0046 の却下を覆すか。覆すなら、台帳の行の `v` を上げて期限の欄を足し、必須チェックが 0 ステップで失敗したことを API から判定できるかを先に確かめる。手元のテストを流した証跡の扱いも決める。
+
+## 会社の repo で見つけた dotfiles の件を CLI から送る
+
+- 対象: #85 の後半（送り直しの手順は `dotfiles-feedback` skill に書いた）
+- 現状: `checkItemRoute` は item の `source.repoKey` から宛先を引くので、宛先の設定に無い org の repo で `send` した件は保留のまま残る。
+- 判断すること: `send` に dotfiles 宛ての指定を足し、repoKey を記録しない条件で個人用の宛先へ送るか。本文から固有の情報を抜く責任をどこに置くか。
+
+## WorktreeRemove で無視ファイルが消える
+
+- 対象: #82 の残り（再開できない件は 216485474 で直った）
+- 現状: `claude-worktree.ts` の `removeWorktree` は、未 commit の変更を `refs/claude-worktree/<branch>/<UTC 時刻>` に退避してから worktree を消す。`.env` のような無視ファイルは秘密を git の object に書かないために退避せず、消える（b770a0169 の constraint）。消えたことを知らせる表示も、戻す手段も無い。
+- 判断すること: 無視ファイルがあるときに、消す前に一覧を出すか、利用者に確かめるか。秘密を git に書かずに残す置き場を作るか。
 
 ## compaction-testament を worktree 隔離のセッションで使えるようにする
 

@@ -1547,6 +1547,20 @@ describe("removeWorktree: preservation matrix", () => {
     );
   });
 
+  it("K03: the external shared store survives worktree removal", () => {
+    const repo = createRepo(temp);
+    appendFileSync(join(repo.commonDir, "info", "exclude"), "\n.tmp\n");
+    const store = temp.make("external-store-");
+    writeFileSync(join(store, "plan.md"), "shared\n");
+    symlinkSync(store, join(repo.dir, ".tmp"));
+    const path = makeWorktree(repo, "store-tmp");
+    symlinkSync(store, join(path, ".tmp"));
+    expectRemoved(remove(repo, path));
+    assert.equal(branchExists(repo, "worktree-store-tmp"), false);
+    assert.deepEqual(snapshotRefs(repo, "store-tmp"), []);
+    assert.equal(readFileSync(join(store, "plan.md"), "utf8"), "shared\n");
+  });
+
   it("K04: only ignored node_modules directories may be discarded at any depth", () => {
     const repo = createRepo(temp);
     appendFileSync(
@@ -1662,6 +1676,18 @@ describe("removeWorktree: preservation matrix", () => {
       ),
       false,
     );
+  });
+
+  it("K07: SubagentStop removes the link and keeps the external store", () => {
+    const repo = createRepo(temp);
+    appendFileSync(join(repo.commonDir, "info", "exclude"), "\n.tmp\n");
+    const store = temp.make("agent-external-store-");
+    writeFileSync(join(store, "plan.md"), "shared\n");
+    symlinkSync(store, join(repo.dir, ".tmp"));
+    const path = makeAgentWorktree(repo);
+    symlinkSync(store, join(path, ".tmp"));
+    assert.deepEqual(cleanup(repo, AGENT), { action: "removed" });
+    assert.equal(readFileSync(join(store, "plan.md"), "utf8"), "shared\n");
   });
 });
 

@@ -2,8 +2,10 @@
 import { strictEqual } from "node:assert";
 import {
   mkdirSync,
+  chmodSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -17,6 +19,7 @@ import {
   findHoldSegment,
   nodeHoldFs,
 } from "../../lib/write-protection.ts";
+import { sharedTmpPaths } from "../../lib/shared-tmp.ts";
 
 const names = { home: "/home/u", chezmoiSource: "/src/chezmoi/home" };
 const holds = (p: string, rule: "outside" | "worktree") =>
@@ -84,6 +87,53 @@ describe("findHoldSegment - worktree interior (2b)", () => {
 });
 
 describe("classifyWriteTarget - current worktree root", () => {
+  it("accepts a validated store for the main checkout and its worktree", () => {
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), "wp-store-")));
+    const previous = process.env.XDG_STATE_HOME;
+    try {
+      process.env.XDG_STATE_HOME = join(scratch, "state");
+      const home = join(scratch, "home");
+      const repo = join(scratch, "repo");
+      const worktree = join(home, "worktrees", "repo", "wt");
+      const admin = join(repo, ".git", "worktrees", "wt");
+      mkdirSync(admin, { recursive: true });
+      mkdirSync(worktree, { recursive: true });
+      writeFileSync(join(admin, "commondir"), "../..\n");
+      writeFileSync(join(admin, "gitdir"), `${join(worktree, ".git")}\n`);
+      writeFileSync(join(worktree, ".git"), `gitdir: ${admin}\n`);
+      mkdirSync(join(repo, ".git", "objects"));
+      writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      mkdirSync(join(repo, ".tmp"));
+      const paths = sharedTmpPaths(repo);
+      if (!paths) throw new Error("missing store path");
+      mkdirSync(join(scratch, "state", "shared-tmp"), { recursive: true });
+      chmodSync(join(scratch, "state", "shared-tmp"), 0o700);
+      renameSync(join(repo, ".tmp"), paths.store);
+      chmodSync(paths.store, 0o700);
+      symlinkSync(paths.store, join(repo, ".tmp"));
+      symlinkSync(paths.store, join(worktree, ".tmp"));
+      const context = { ...names, home, fs: nodeHoldFs };
+      strictEqual(
+        classifyWriteTarget(join(repo, ".tmp", "docs", "a.md"), context).kind,
+        "ordinary",
+      );
+      strictEqual(
+        classifyWriteTarget(join(paths.store, "docs", "a.md"), {
+          ...context,
+          cwd: worktree,
+        }).kind,
+        "worktree-content",
+      );
+      strictEqual(
+        classifyWriteTarget(join(repo, ".tmp", ".git", "config"), context).kind,
+        "hold",
+      );
+    } finally {
+      if (previous === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = previous;
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
   it("allows verified nested worktree content and holds its .git file", () => {
     const scratch = realpathSync(mkdtempSync(join(tmpdir(), "wp-current-")));
     try {

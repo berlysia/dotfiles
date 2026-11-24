@@ -2,6 +2,7 @@
 
 import { strictEqual } from "node:assert";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -9,6 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -285,6 +287,82 @@ describe("isStrictlyUnderProjectSubdir", () => {
       ),
       true,
     );
+  });
+});
+
+/**
+ * The ADR-0092 shape: the main checkout's .tmp and the worktree's .tmp both
+ * link to a private store under XDG_STATE_HOME. Restore XDG_STATE_HOME after.
+ */
+function makeStoreSharedFs(prefix: string): {
+  main: string;
+  wt: string;
+  store: string;
+  restore: () => void;
+} {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const main = join(base, "main");
+  const wt = join(base, "wt");
+  const adminDir = join(main, ".git", "worktrees", "wt");
+  mkdirSync(adminDir, { recursive: true });
+  writeFileSync(join(adminDir, "commondir"), "../..\n");
+  mkdirSync(wt);
+  writeFileSync(join(wt, ".git"), `gitdir: ${adminDir}\n`);
+  const previous = process.env["XDG_STATE_HOME"];
+  const state = join(base, "state");
+  process.env["XDG_STATE_HOME"] = state;
+  const hash = createHash("sha256")
+    .update(realpathSync(join(main, ".git")))
+    .digest("hex")
+    .slice(0, 12);
+  const store = join(state, "shared-tmp", `main-${hash}`);
+  mkdirSync(join(store, "sessions", "abcd1234"), { recursive: true });
+  chmodSync(join(state, "shared-tmp"), 0o700);
+  chmodSync(store, 0o700);
+  symlinkSync(store, join(main, ".tmp"));
+  symlinkSync(store, join(wt, ".tmp"));
+  return {
+    main,
+    wt,
+    store,
+    restore: () => {
+      if (previous === undefined) delete process.env["XDG_STATE_HOME"];
+      else process.env["XDG_STATE_HOME"] = previous;
+    },
+  };
+}
+
+describe("shared .tmp in the store outside the checkout", () => {
+  it("accepts a session dir in the main checkout whose .tmp links to the store", () => {
+    const { main, restore } = makeStoreSharedFs("shared-store-fs-");
+    try {
+      strictEqual(
+        isStrictlyUnderProjectSubdir(
+          main,
+          ".tmp/sessions",
+          ".tmp/sessions/abcd1234",
+        ),
+        true,
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it("accepts a session dir in a worktree whose .tmp links to the store", () => {
+    const { wt, restore } = makeStoreSharedFs("shared-store-fs-");
+    try {
+      strictEqual(
+        isStrictlyUnderProjectSubdir(
+          wt,
+          ".tmp/sessions",
+          ".tmp/sessions/abcd1234",
+        ),
+        true,
+      );
+    } finally {
+      restore();
+    }
   });
 });
 

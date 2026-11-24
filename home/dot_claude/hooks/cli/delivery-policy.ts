@@ -167,7 +167,7 @@ export function isClassicProtectionHidden(text: string): boolean {
 }
 
 export const CLASSIC_HIDDEN_NOTE =
-  "the classic branch protection could not be read (HTTP 403, Resource not accessible by integration) and was taken as absent; a rule set only there is not judged here and may be the cause";
+  "the classic branch protection could not be read (HTTP 403, Resource not accessible by integration) and was taken as absent; a rule set only there is not judged here and may be the cause; no permission change is needed because GitHub enforces protection at push or merge time";
 class DeadlineError extends Error {}
 // Not a FetchError: an interruption is no failed read, and the round's catch
 // (FetchError only) must let it through to the exit 10.

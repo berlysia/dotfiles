@@ -30,6 +30,7 @@
     "lint:actions": "./scripts/lint-actions.sh",
     "test:agent-vm": "bash tests/agent-vm/run.sh",
     "test:plamo-translate": "bash tests/plamo-translate/run.sh",
+    "test:gemini-polish": "bash tests/gemini-polish/run.sh",
     "test:dotfiles-sync-doctor": "bash tests/dotfiles-sync-doctor/run.sh",
     "test:install-packages": "bash tests/install-packages/run.sh",
     "test:format-staged": "bash tests/format-staged/run.sh",

@@ -3,6 +3,7 @@
 // called with), a logging ssh-add wrapper around the real one, and a real
 // ssh-agent on a short socket path. HOME, XDG and PATH are isolated. `script`
 // gives the child a terminal; `setsid` takes it away.
+import { terminal } from "./terminal-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -82,24 +83,52 @@ exit "\${FAKE_SSH_EXIT:-0}"
 
 const q = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
 
-function terminal(command) {
-  return process.platform === "darwin"
-    ? [
-        "perl",
-        [
-          "-e",
-          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
-          "--",
-          "/usr/bin/script",
-          "-q",
-          "/dev/null",
-          "bash",
-          "-c",
-          command,
-        ],
-      ]
-    : ["script", ["-qec", command, "/dev/null"]];
-}
+test(
+  "terminal relay exits after its parent is killed",
+  { skip: process.platform !== "darwin" },
+  async (t) => {
+    const child = spawn(...terminal("exec sleep 30"), {
+      detached: true,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    t.after(() => {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    });
+    child.stdin.end();
+    let relay;
+    const startDeadline = Date.now() + 3000;
+    while (!relay && Date.now() < startDeadline) {
+      const ps = spawnSync("ps", ["-axo", "ppid=,pid=,comm="], {
+        encoding: "utf8",
+      });
+      assert.equal(ps.status, 0, ps.stderr);
+      relay = ps.stdout
+        .split("\n")
+        .map((line) => line.trim().split(/\s+/, 3))
+        .find(
+          ([ppid, , command]) =>
+            Number(ppid) === child.pid && /(?:^|\/)perl$/.test(command),
+        )?.[1];
+      if (!relay) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(relay, "relay child started");
+    assert.ok(child.kill("SIGKILL"), "wrapper parent was killed");
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      const ps = spawnSync("ps", ["-p", relay, "-o", "pid="], {
+        encoding: "utf8",
+      });
+      assert.ok(ps.status === 0 || ps.status === 1, ps.stderr);
+      if (!ps.stdout.trim()) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail("relay child survived its parent");
+  },
+);
 const noTerminal = (args) => [
   "perl",
   [

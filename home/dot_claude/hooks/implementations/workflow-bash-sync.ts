@@ -44,6 +44,7 @@ import {
 } from "../lib/document-hash.ts";
 import { getProjectRoot } from "../lib/project-root.ts";
 import { sanitizeForDisplay } from "../lib/sanitize-display.ts";
+import { spellWorktreeTmp } from "../lib/shared-tmp.ts";
 import { appendOffPlanLog } from "../lib/workflow-audit-log.ts";
 import { parseLatestAutoReviewMarker } from "../lib/workflow-marker.ts";
 import {
@@ -379,7 +380,8 @@ async function checkTripwire(
   return `[workflow-bash-sync] ${heading}\n${shown.join("\n")}${moreLine}`;
 }
 
-function isUnderWfDir(absPath: string, wfDir: string): boolean {
+export function isUnderWfDir(absPath: string, wfDir: string): boolean {
+  absPath = spellWorktreeTmp(absPath, resolve(wfDir, "../../.."));
   return absPath === wfDir || absPath.startsWith(`${wfDir}/`);
 }
 

@@ -428,6 +428,10 @@ describe("delivery-policy land", () => {
         lines.at(-3) ?? "",
         /^delivery-policy: note: the classic branch protection could not be read .*rejects the push/,
       );
+      assert.match(
+        lines.at(-3) ?? "",
+        /no permission change is needed.*GitHub enforces.*push or merge/,
+      );
       assert.match(lines.at(-1) ?? "", /^delivery-policy: 32: git push /);
     });
 

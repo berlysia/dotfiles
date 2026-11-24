@@ -2916,6 +2916,15 @@ describe("agent-learnings until (expiry)", () => {
   };
 
   describe("show", () => {
+    it("shows active deadlines before entries with higher seen", async () => {
+      const { deps, store } = setup();
+      seedRepoEntries(store, [
+        { ...item(1, []), seen: 9 },
+        { ...item(2, [FUTURE]), seen: 0 },
+      ]);
+      const r = await runLearningsCli(["show"], deps);
+      ok(r.stdout.indexOf("title 2") < r.stdout.indexOf("title 1"), r.stdout);
+    });
     it("never prints an expired title or body and ends with a count line", async () => {
       const { deps, store } = setup();
       classifyFixtureOrigin(deps.home);
@@ -3212,6 +3221,61 @@ describe("agent-learnings until (expiry)", () => {
   });
 
   describe("status", () => {
+    it("reports the earliest timed eviction until its deadline has passed", async () => {
+      const { deps, store } = setup({ now: new Date(2026, 10, 25) });
+      seedRepoEntries(
+        store,
+        Array.from({ length: 40 }, (_, i) =>
+          item(i + 1, [["until", i === 0 ? "2026-11-26" : "2026-12-01"]]),
+        ),
+      );
+      const added = await runLearningsCli(
+        [
+          "add",
+          "--title=new timed item",
+          "--body=new body",
+          "--until=2026-11-25",
+        ],
+        deps,
+      );
+      strictEqual(added.exitCode, 0, added.stderr);
+      strictEqual(entries(store, REPO).length, 40);
+      const archived = readArchive(store, REPO);
+      ok(archived.ok);
+      deepStrictEqual(
+        archived.value.entries.map((entry) => entry.id),
+        [uid(1)],
+      );
+      const status = await runLearningsCli(["status"], {
+        ...deps,
+        now: new Date(2026, 10, 26),
+      });
+      ok(status.stdout.includes(`evicted-timed: ${uid(1)}`));
+      const expired = await runLearningsCli(["status"], {
+        ...deps,
+        now: new Date(2026, 10, 27),
+      });
+      ok(!expired.stdout.includes("evicted-timed:"));
+    });
+    it("reports active timed archive entries from both stores without their text", async () => {
+      const { deps, store } = setup();
+      ok(
+        appendToArchive(store, REPO, [
+          item(1, [FUTURE], SECRET_TITLE),
+          item(2, [EXPIRED]),
+        ]).ok,
+      );
+      ok(
+        appendToArchive(store, "common", [
+          { ...commonEntry(uid(3), SECRET_TITLE), extra: [FUTURE] },
+        ]).ok,
+      );
+      const r = await runLearningsCli(["status"], deps);
+      ok(r.stdout.includes(`evicted-timed: ${uid(1)}`));
+      ok(r.stdout.includes(`evicted-timed: ${uid(3)}`));
+      ok(!r.stdout.includes(`evicted-timed: ${uid(2)}`));
+      ok(!r.stdout.includes(SECRET_TITLE));
+    });
     it("lists expired and invalid-until ids on separate lines", async () => {
       const { deps, store } = setup();
       seedRepoEntries(store, [

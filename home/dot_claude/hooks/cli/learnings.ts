@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 import {
   detectAgent,
   hasAgentEnv,
+  humanCallerFailures,
   isHumanCaller,
 } from "../lib/agent-caller.ts";
 import {
@@ -202,6 +203,8 @@ export interface RunLearningsCliDeps {
   readerEnv: string | undefined;
   isTty: boolean; // stdin と stdout の両方が TTY
   agentEnv: boolean; // エージェントの実行環境を示す環境変数がある
+  stdinTty?: boolean;
+  stdoutTty?: boolean;
   // feedback の reader。入口で detectFeedbackReader(Object.keys(process.env)) から決める
   feedbackReader: FeedbackReader;
   sessionId?: string | null;
@@ -518,6 +521,7 @@ function runShowArchived(
   const repo = filterShow(activeEntries(repoAll, now), show);
   const common = filterShow(activeEntries(commonAll, now), show);
   const rendered = renderLearningsDetailed({
+    now,
     repo,
     common,
     repoPath,
@@ -936,6 +940,7 @@ function runShow(
       }
     }
     const rendered = renderLearningsDetailed({
+      now: deps.now,
       repo,
       common,
       repoPath,
@@ -1467,7 +1472,10 @@ async function runAdd(
     if (!parsedOn.ok) return fail(`--on が不正（${parsedOn.error}）`);
     on = parsedOn.value;
   }
-  if (values.common && !humanOnly) return fail(HUMAN_ONLY_MESSAGE.trimEnd());
+  if (values.common && !humanOnly)
+    return fail(
+      `${HUMAN_ONLY_MESSAGE.trimEnd()} (${humanCallerFailures(deps).join(", ")})`,
+    );
 
   const store = defaultStoreDir(deps.home);
   if (!storeExists(store))
@@ -1796,7 +1804,7 @@ async function runHumanChange(
     return fail(operation === "adopt" ? "adopt <P-id>" : `${operation} <L-id>`);
   if (!isHumanCaller(deps))
     return fail(
-      "この操作は人が端末から実行する。エージェントからは実行できない",
+      `この操作は人が端末から実行する。エージェントからは実行できない (${humanCallerFailures(deps).join(", ")})`,
     );
 
   const store = defaultStoreDir(deps.home);
@@ -1953,7 +1961,7 @@ async function runAbandon(
   if (positionals.length !== 0) return fail("abandon は引数を取らない");
   if (!isHumanCaller(deps))
     return fail(
-      "この操作は人が端末から実行する。エージェントからは実行できない",
+      `この操作は人が端末から実行する。エージェントからは実行できない (${humanCallerFailures(deps).join(", ")})`,
     );
   const store = defaultStoreDir(deps.home);
   if (!storeExists(store)) return fail("store が未初期化");
@@ -2610,6 +2618,7 @@ async function runPromote(
           reason: `${id} は現在の repo のファイルに無い（common.md の項目は移せない）`,
         };
       const preview = promoteManually({
+        now: deps.now,
         repoKey,
         today: todayOf(deps.now),
         repoFile: repo.value,
@@ -2674,6 +2683,7 @@ async function runPromote(
       )
         return fail(`${id} が確認の後に変わった。やり直す`);
       const moved = promoteManually({
+        now: deps.now,
         repoKey,
         today: todayOf(deps.now),
         repoFile: repo.value,
@@ -3306,6 +3316,16 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   }
 
   lines.push(archiveStatusLine(store, deps));
+  const archiveRepoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  for (const key of [archiveRepoKey, COMMON_KEY]) {
+    if (key === null) continue;
+    const archive = readArchive(store, key);
+    if (!archive.ok) continue;
+    for (const entry of activeEntries(archive.value, deps.now).entries) {
+      if (untilStateOf(entry).kind === "valid")
+        lines.push(`evicted-timed: ${entry.id}`);
+    }
+  }
   lines.push(...expiryStatusLines(store, deps));
   lines.push(...reviewStatusLines(store, deps));
   const jobs = countJobs(store);
@@ -3448,6 +3468,7 @@ function shareDeps(
     now: deps.now,
     runGit: deps.runGit,
     human: humanOnly,
+    humanFailures: humanCallerFailures(deps),
     ...(execution === undefined ? {} : { execution }),
   };
 }
@@ -3508,7 +3529,10 @@ export async function runLearningsCli(
       case "status":
         return runStatus(deps);
       case "init": {
-        if (!humanOnly) return fail(HUMAN_ONLY_MESSAGE.trimEnd());
+        if (!humanOnly)
+          return fail(
+            `${HUMAN_ONLY_MESSAGE.trimEnd()} (${humanCallerFailures(deps).join(", ")})`,
+          );
         const store = defaultStoreDir(deps.home);
         const initialized = initStore(store, deps.runGit);
         return initialized.ok
@@ -3525,10 +3549,16 @@ export async function runLearningsCli(
         return await runTag(rest, deps);
       }
       case "promote":
-        if (!humanOnly) return fail(HUMAN_ONLY_MESSAGE.trimEnd());
+        if (!humanOnly)
+          return fail(
+            `${HUMAN_ONLY_MESSAGE.trimEnd()} (${humanCallerFailures(deps).join(", ")})`,
+          );
         return await runPromote(rest, deps);
       case "rekey":
-        if (!humanOnly) return fail(HUMAN_ONLY_MESSAGE.trimEnd());
+        if (!humanOnly)
+          return fail(
+            `${HUMAN_ONLY_MESSAGE.trimEnd()} (${humanCallerFailures(deps).join(", ")})`,
+          );
         return await runRekey(rest, deps);
       default:
         return fail(`unknown command\n${USAGE}`);
@@ -3575,6 +3605,8 @@ if (import.meta.main) {
     readerEnv: process.env["AGENT_LEARNINGS_READER"],
     isTty: process.stdin.isTTY === true && process.stdout.isTTY === true,
     agentEnv: hasAgentEnv(Object.keys(process.env)),
+    stdinTty: process.stdin.isTTY === true,
+    stdoutTty: process.stdout.isTTY === true,
     feedbackReader: detectFeedbackReader(Object.keys(process.env)),
     sessionId,
     voteReader,

@@ -68,6 +68,7 @@ const promoteOp = (over: Partial<PromoteOp> = {}): PromoteOp => ({
 function input(over: Partial<PromoteInput> = {}): PromoteInput {
   let counter = 0x500;
   return {
+    now: new Date(2026, 9, 15),
     repoKey: B,
     today: "2026-10-15T09:08:07Z",
     repoFile: file(B, [Y]),
@@ -393,6 +394,7 @@ describe("promoteManually", () => {
   ) => {
     let counter = 0x600;
     return promoteManually({
+      now: new Date(2026, 9, 15),
       repoKey: B,
       today: "2026-10-15T09:08:07Z",
       repoFile: file(B, [
@@ -405,6 +407,21 @@ describe("promoteManually", () => {
       ...over,
     });
   };
+  it("retains a deadline on its local last day when common is full", () => {
+    const timed = entry(100, { seen: 0, extra: [["until", "2026-11-25"]] });
+    const ordinary = Array.from({ length: 39 }, (_, i) =>
+      entry(101 + i, { seen: 5 }),
+    );
+    const now = new Date(2026, 10, 25, 23, 30);
+    const r = manual({
+      now,
+      today: now.toISOString().replace(".000Z", "Z"),
+      common: file("common", [timed, ...ordinary]),
+    });
+    ok(r.ok, r.ok ? "" : r.reason);
+    ok(r.value.common.entries.some((e) => e.id === timed.id));
+    strictEqual(r.value.evictedEntries[0]?.id, ordinary[0]?.id);
+  });
   it("carries until onto the new common entry when a human promotes", () => {
     const r = manual({
       repoFile: file(B, [

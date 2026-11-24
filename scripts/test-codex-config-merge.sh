@@ -254,6 +254,10 @@ XDG_STATE_HOME="$CASE/custom state/" expect "M11: Codex can write to the absolut
     ".sandbox_workspace_write.writable_roots | index(\"$CASE/custom state/japanese-check\") != null"
 XDG_STATE_HOME=relative expect "M12: a relative XDG state directory uses the home default" \
     ".sandbox_workspace_write.writable_roots | index(\"$HOME/.local/state/japanese-check\") != null"
+XDG_STATE_HOME="$CASE/custom state/" expect "M13: Codex can write to the shared .tmp store under the XDG state directory" \
+    ".sandbox_workspace_write.writable_roots | index(\"$CASE/custom state/shared-tmp\") != null"
+XDG_STATE_HOME=relative expect "M14: the shared .tmp store falls back to the home default" \
+    ".sandbox_workspace_write.writable_roots | index(\"$HOME/.local/state/shared-tmp\") != null"
 
 echo "Passed: $PASSED, Failed: $FAILED"
 [[ "$FAILED" -eq 0 ]]

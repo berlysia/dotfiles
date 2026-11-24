@@ -35,7 +35,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { computeReviewHash, computeStampHash } from "../lib/document-hash.ts";
 import { expandTilde } from "../lib/path-utils.ts";
 import {
@@ -108,12 +108,15 @@ import {
   readImplNotes,
 } from "../lib/workflow-impl-notes.ts";
 import { recordOne } from "../lib/workflow-approval-record.ts";
+import { findLinkedWorktree, spellWorktreeTmp } from "../lib/shared-tmp.ts";
 
 /** Where a workflow dir came from. `override` is a --wf-dir flag. */
 export type WfDirSource = "derived" | "env" | "override";
 
 export interface RunWorkflowCliDeps {
   cwd: string;
+  /** Invocation directory, separate from the workflow's fixed project root. */
+  actualCwd?: string;
   /** Default/fallback workflow dir (e.g. already resolved via `resolveWorkflowDir`). */
   wfDir: string;
   /**
@@ -182,6 +185,7 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
       return {
         deps: {
           cwd: session.root,
+          actualCwd: process.cwd(),
           sessionId: session.sessionId,
           now,
           wfDir: resolution.dir,
@@ -213,7 +217,14 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
   if (!sessionId) {
     if (hasWfDirFlag) {
       return {
-        deps: { cwd, wfDir: "", wfDirSource: "none", sessionId, now },
+        deps: {
+          cwd,
+          actualCwd: process.cwd(),
+          wfDir: "",
+          wfDirSource: "none",
+          sessionId,
+          now,
+        },
         warning: null,
       };
     }
@@ -226,7 +237,14 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
   if (resolution.source === "unresolvable") {
     if (hasWfDirFlag) {
       return {
-        deps: { cwd, wfDir: "", wfDirSource: "none", sessionId, now },
+        deps: {
+          cwd,
+          actualCwd: process.cwd(),
+          wfDir: "",
+          wfDirSource: "none",
+          sessionId,
+          now,
+        },
         warning: null,
       };
     }
@@ -240,6 +258,7 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
   return {
     deps: {
       cwd,
+      actualCwd: process.cwd(),
       wfDir: resolution.dir,
       wfDirSource: resolution.source === "env" ? "env" : "derived",
       sessionId,
@@ -730,8 +749,16 @@ function cmdDir(
       `${resolvedDir.wfDir} does not exist (source=${resolvedDir.source})`,
     );
   }
+  let worktreeLine = "";
+  const worktree = findLinkedWorktree(deps.actualCwd ?? deps.cwd, deps.cwd);
+  if (worktree.kind === "same-repo" && worktree.root !== resolve(deps.cwd)) {
+    const alias = resolve(worktree.root, relative(deps.cwd, resolvedDir.wfDir));
+    if (spellWorktreeTmp(alias, deps.cwd) === resolvedDir.wfDir) {
+      worktreeLine = `wfDirInWorktree=${alias}\n`;
+    }
+  }
   return ok(
-    `wfDir=${resolvedDir.wfDir}\nsource=${resolvedDir.source}\n`,
+    `wfDir=${resolvedDir.wfDir}\nsource=${resolvedDir.source}\n${worktreeLine}`,
     warnings.filter(Boolean).join("\n") || null,
   );
 }
@@ -753,7 +780,12 @@ function insertBeforeLatestMarker(content: string, insertion: string): string {
   return `${before}\n\n${trimmedInsertion}\n\n${after}`;
 }
 
-function appendRoundBaseline(wfDir: string, round: number, now: Date): void {
+function appendRoundBaseline(
+  wfDir: string,
+  round: number,
+  doc: string,
+  now: Date,
+): void {
   try {
     const path = resolve(wfDir, ".round-baseline");
     const fd = openSync(
@@ -765,7 +797,7 @@ function appendRoundBaseline(wfDir: string, round: number, now: Date): void {
       0o600,
     );
     try {
-      writeSync(fd, `${round}\t${now.toISOString()}\n`);
+      writeSync(fd, `${round}\t${now.toISOString()}\t${doc}\n`);
     } finally {
       closeSync(fd);
     }
@@ -784,7 +816,11 @@ function isBareMarkdownName(name: string): boolean {
  * write outside the workflow dir (spec K5).
  */
 function bareDocumentNameError(docName: string): string | null {
-  if (basename(docName) !== docName || !isBareMarkdownName(docName)) {
+  if (
+    /[\t\r\n]/.test(docName) ||
+    basename(docName) !== docName ||
+    !isBareMarkdownName(docName)
+  ) {
     return `invalid document name "${docName}": the document name must be a bare file name ending in .md (e.g. plan-1.md), not a path`;
   }
   return null;
@@ -820,6 +856,8 @@ function cmdRound(
   if (!existsSync(docPath)) {
     return err(`document not found: ${docPath}`);
   }
+  if (!lstatSync(docPath).isFile())
+    return err(`document is not a regular file: ${docPath}`);
   const oldContent = readFileSync(docPath, "utf-8");
   const documentType = getWorkflowDocumentType(docPath) ?? "plan";
   const currentRound = countReviewerOutputsRounds(oldContent);
@@ -889,7 +927,7 @@ function cmdRound(
   }
 
   writeFileSync(docPath, newContent);
-  appendRoundBaseline(wfDir, nextRound, deps.now);
+  appendRoundBaseline(wfDir, nextRound, docName, deps.now);
 
   const warnings: string[] = [];
   // Below the budget an extension flag is unnecessary, so nothing is logged
@@ -914,7 +952,7 @@ function cmdRound(
       ? `re-run: ${roundPlan.rerun.join(", ")}; carried: ${roundPlan.carried.join(", ") || "none"}`
       : `re-run: all always-on reviewers${currentRound > 0 ? " (full round)" : ""}`;
   return ok(
-    `inserted "## Reviewer Outputs (Round ${nextRound})" into ${docName}\n${summary}\n${extensionNote}${provenanceLines(wfDir, source, docPath)}`,
+    `inserted "## Reviewer Outputs (Round ${nextRound})" into ${docName}\n${summary}\n${rerun.map((reviewer) => reviewMetadata(docPath, nextRound, reviewer)).join("\n")}\n${extensionNote}${provenanceLines(wfDir, source, docPath)}`,
     [warning, ...warnings].filter(Boolean).join("\n") || null,
   );
 }
@@ -930,7 +968,11 @@ function cmdRound(
  * `round` first, which falls back to wfDir's own creation time (`cmdStamp`
  * notes this on stderr; spec K5 N5/N17).
  */
-function readRoundBaselineTime(wfDir: string, round: number): string | null {
+function readRoundBaselineTime(
+  wfDir: string,
+  round: number,
+  doc: string,
+): string | null {
   const path = resolve(wfDir, ".round-baseline");
   if (!existsSync(path)) return null;
   let content: string;
@@ -942,8 +984,14 @@ function readRoundBaselineTime(wfDir: string, round: number): string | null {
   let latest: string | null = null;
   for (const line of content.split("\n")) {
     if (!line) continue;
-    const [roundStr, at] = line.split("\t");
+    const [roundStr, at, name, ...extra] = line.split("\t");
     if (roundStr === undefined || at === undefined) continue;
+    if (
+      extra.length ||
+      (name !== undefined &&
+        (bareDocumentNameError(name) !== null || name !== doc))
+    )
+      continue;
     if (Number(roundStr) === round && (latest === null || at > latest)) {
       latest = at;
     }
@@ -967,6 +1015,8 @@ function sessionWideBaseline(): string {
 function readLedgerSlugsAtOrAfter(
   ledgerPath: string,
   baselineIso: string,
+  doc: string,
+  round: number,
 ): Set<string> {
   const slugs = new Set<string>();
   if (!existsSync(ledgerPath)) return slugs;
@@ -982,11 +1032,37 @@ function readLedgerSlugsAtOrAfter(
     const subagentType = parts[1];
     const at = parts[2];
     if (!subagentType || !at) continue;
-    if (at >= baselineIso) {
+    if (
+      parts.length === 5 &&
+      parts[3] === doc &&
+      parts[4] === String(round) &&
+      at >= baselineIso
+    ) {
       slugs.add(bareSlug(subagentType));
     }
   }
   return slugs;
+}
+
+function reviewMetadata(doc: string, round: number, reviewer: string): string {
+  return `workflow-review: ${JSON.stringify({ doc, round, reviewer })}`;
+}
+
+function ledgerHints(path: string, slug: string): string[] {
+  try {
+    return readFileSync(path, "utf8")
+      .split("\n")
+      .flatMap((line) => {
+        const parts = line.split("\t");
+        if (!parts[1] || bareSlug(parts[1]) !== slug) return [];
+        if (parts.length === 3) return ["文書の分からない記録"];
+        if (parts.length === 5 && parts[3] && parts[4])
+          return [`recorded for ${parts[3]} round ${parts[4]}`];
+        return [];
+      });
+  } catch {
+    return [];
+  }
 }
 
 function replaceReviewStatusLine(
@@ -1059,6 +1135,9 @@ function cmdStamp(
     return err(`document not found: ${docPath}`);
   }
 
+  if (!lstatSync(docPath).isFile())
+    return err(`document is not a regular file: ${docPath}`);
+
   const oldContent = readFileSync(docPath, "utf-8");
   const documentType = getWorkflowDocumentType(docPath) ?? "plan";
   const currentRound = countReviewerOutputsRounds(oldContent);
@@ -1111,11 +1190,16 @@ function cmdStamp(
       ? roundPlan.rerun.filter((slug) => alwaysOnSlugs.includes(slug))
       : alwaysOnSlugs;
   const ledgerPath = deps.ledgerPath ?? resolve(wfDir, "reviewer-runs.log");
-  const baselineFromRound = readRoundBaselineTime(wfDir, currentRound);
+  const baselineFromRound = readRoundBaselineTime(wfDir, currentRound, docName);
   const usedFallback = baselineFromRound === null;
   const baselineTime = baselineFromRound ?? sessionWideBaseline();
 
-  const ranSlugs = readLedgerSlugsAtOrAfter(ledgerPath, baselineTime);
+  const ranSlugs = readLedgerSlugsAtOrAfter(
+    ledgerPath,
+    baselineTime,
+    docName,
+    currentRound,
+  );
   if (deps.codexSession) {
     ranSlugs.clear();
     try {
@@ -1147,6 +1231,11 @@ function cmdStamp(
     stderrParts.push(
       `missing reviewer run(s) in the ledger for round ${currentRound}: ${missing.join(", ")}. ${deps.codexSession ? "Complete the Codex reviewers with workflow-review metadata, then run workflow-cli sync <doc>." : "Run them via Agent tool (reviewer-run-recorder logs each run), then retry"} — do not hand-edit reviewer ledgers.`,
     );
+    for (const slug of missing) {
+      const hints = [...new Set(ledgerHints(ledgerPath, slug))];
+      if (hints.length) stderrParts.push(`${slug}: ${hints.join(", ")}`);
+      stderrParts.push(reviewMetadata(docPath, currentRound, slug));
+    }
     return { exitCode: 1, stdout: "", stderr: `${stderrParts.join("\n")}\n` };
   }
 
@@ -1382,7 +1471,7 @@ function cmdReviewRequest(
   try {
     const docPath = resolve(wfDir, doc);
     const round = countReviewerOutputsRounds(readFileSync(docPath, "utf8"));
-    const baseline = readRoundBaselineTime(wfDir, round);
+    const baseline = readRoundBaselineTime(wfDir, round, doc);
     if (baseline === null)
       return err("review-request requires a recorded round baseline");
     const target = flags.target;
@@ -1497,7 +1586,7 @@ function cmdSync(
   try {
     const docPath = resolve(wfDir, doc);
     const round = countReviewerOutputsRounds(readFileSync(docPath, "utf8"));
-    const baseline = readRoundBaselineTime(wfDir, round);
+    const baseline = readRoundBaselineTime(wfDir, round, doc);
     if (baseline === null)
       return err(
         "sync requires a recorded round baseline; run workflow-cli round first",

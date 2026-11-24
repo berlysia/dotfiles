@@ -157,6 +157,7 @@ export type ShareCliDeps = {
   runGit: RunGit;
   /** 人が端末から実行しているか（process・migrate --apply・merge --apply に要る）。 */
   human: boolean;
+  humanFailures?: readonly string[];
   /** 未指定は通信できない（ネットワーク操作は exit 2 で未完了）。 */
   execution?: ShareExecution;
 };
@@ -862,7 +863,10 @@ async function runNetwork(
         return sendOnce(deps.execution, who.machineId);
       }
       case "process": {
-        if (!deps.human) return fail("process は人が明示して実行する");
+        if (!deps.human)
+          return fail(
+            `process は人が明示して実行する (${(deps.humanFailures ?? ["human-required"]).join(", ")})`,
+          );
         if (deps.execution === undefined) return fail("通信の設定が無い", 2);
         // --machine 無しは、リモートの inbox を列挙して全部処理する。
         const central = await collectCentralOnce(
@@ -980,7 +984,9 @@ async function runMigrate(
   const parsed = parseMigrate(args);
   if (parsed === null) return fail(USAGE);
   if (parsed.apply && !deps.human)
-    return fail("migrate --apply は人が明示して実行する");
+    return fail(
+      `migrate --apply は人が明示して実行する (${(deps.humanFailures ?? ["human-required"]).join(", ")})`,
+    );
   const cwd = parsed.cwd ?? deps.cwd;
   const repoKey = resolveRepoKey(cwd, deps.runGit);
   if (repoKey === null) return fail("repo を解決できない（--cwd を確かめる）");
@@ -1169,7 +1175,9 @@ async function runMerge(
   );
   if (parsed === null) return fail(USAGE);
   if (boolOf(parsed.values, "apply") && !deps.human)
-    return fail("merge --apply は人が明示して実行する");
+    return fail(
+      `merge --apply は人が明示して実行する (${(deps.humanFailures ?? ["human-required"]).join(", ")})`,
+    );
   const sourceText = stringOf(parsed.values, "source");
   const targetText = stringOf(parsed.values, "target");
   const sourceRevision = Number(stringOf(parsed.values, "source-revision"));

@@ -4,6 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -35,6 +36,7 @@ import sessionHook, {
   mergeAdditionalContext,
   runFeedbackSection,
   setFeedbackSectionDepsForTesting,
+  sharedTmpNotice,
   type FeedbackSectionDeps,
 } from "../../implementations/session.ts";
 import { DOTFILES_REPO_KEY } from "../../lib/dotfiles-feedback/constants.ts";
@@ -46,6 +48,66 @@ import {
   EnvironmentHelper,
   invokeRun,
 } from "../support/test-helpers.ts";
+import { sharedTmpPaths, sharedTmpTarget } from "../../lib/shared-tmp.ts";
+
+it("the store relocation notice preserves existing links", () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "session-store-")));
+  const state = process.env.XDG_STATE_HOME;
+  try {
+    process.env.XDG_STATE_HOME = join(base, "state");
+    const main = join(base, "repo");
+    mkdirSync(join(main, ".git"), { recursive: true });
+    const paths = sharedTmpPaths(main);
+    if (!paths) throw new Error("missing store path");
+    const old = join(base, "state", "shared-tmp", "old-0123456789ab");
+    mkdirSync(old, { recursive: true, mode: 0o700 });
+    chmodSync(join(base, "state", "shared-tmp"), 0o700);
+    symlinkSync(old, join(main, ".tmp"));
+    const notice = sharedTmpNotice(main, () => true);
+    ok(notice);
+    const command = notice.slice(notice.indexOf("; ") + 2);
+    execFileSync("bash", ["-c", command]);
+    strictEqual(sharedTmpTarget(main), paths.store);
+    strictEqual(
+      sharedTmpNotice(main, () => true),
+      null,
+    );
+  } finally {
+    if (state === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = state;
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+it("only a worktree with a legacy link is advised to migrate", () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "session-legacy-")));
+  try {
+    const main = join(base, "repo");
+    const wt = join(base, "wt");
+    const admin = join(main, ".git", "worktrees", "wt");
+    mkdirSync(admin, { recursive: true });
+    mkdirSync(join(main, ".tmp"));
+    mkdirSync(wt);
+    writeFileSync(join(admin, "commondir"), "../..\n");
+    writeFileSync(join(wt, ".git"), `gitdir: ${admin}\n`);
+    symlinkSync(join(main, ".tmp"), join(wt, ".tmp"));
+    ok(
+      sharedTmpNotice(wt, () => true)?.includes(
+        "git-worktree-create --migrate-tmp",
+      ),
+    );
+    strictEqual(
+      sharedTmpNotice(main, () => true),
+      null,
+    );
+    strictEqual(
+      sharedTmpNotice(wt, () => false),
+      null,
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
 
 // An empty HOME under `root`. The hook reads (and drains) the agent-learnings
 // store under HOME and may start its worker, so tests must not see the real one;
@@ -331,6 +393,9 @@ describe("session.ts hook behavior", () => {
       envHelper.set("CLAUDE_ENV_FILE", envFilePath);
       envHelper.set("CLAUDE_CODE_TASK_LIST_ID", undefined);
       envHelper.set("HOME", isolatedHome(testDir));
+      // Resolve against a temp root: the host checkout's .tmp may be a link to
+      // a shared store under the real HOME, which the isolated HOME cannot see.
+      envHelper.set("CLAUDE_TEST_CWD", testDir);
     });
 
     afterEach(() => {
@@ -387,6 +452,8 @@ describe("session.ts hook behavior", () => {
     it("exports CLAUDE_PROJECT_DIR single-quoted so sourcing returns it verbatim", async () => {
       const weird = `/tmp/proj it's "q" $(touch x) \`id\``;
       envHelper.set("CLAUDE_PROJECT_DIR", weird);
+      // CLAUDE_TEST_CWD would take precedence over the project dir under test.
+      envHelper.set("CLAUDE_TEST_CWD", undefined);
       envHelper.set("DOCUMENT_WORKFLOW_DIR", undefined);
       const ctx = createSessionStartContext("cli");
       ctx.input.session_id = "abcdef1234567890";

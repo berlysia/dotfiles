@@ -179,8 +179,9 @@ function writeToCommon(
 function evictFromCommon(
   common: LearningsFile,
   protectedIds: ReadonlySet<string>,
+  now: Date,
 ): { evictedIds: string[]; evictedEntries: LearningEntry[] } {
-  const evicted = evictEntries(common.entries, protectedIds, MAX_ENTRIES);
+  const evicted = evictEntries(common.entries, protectedIds, MAX_ENTRIES, now);
   common.entries = evicted.entries;
   return {
     evictedIds: evicted.evictedIds,
@@ -191,6 +192,7 @@ function evictFromCommon(
 // --- worker の昇格 -------------------------------------------------------
 
 export type PromoteInput = {
+  now: Date;
   repoKey: string;
   today: string;
   // worker では applyOps を適用した後のメモリ上のファイル
@@ -417,7 +419,11 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
     if (own) repoFile.entries = repoFile.entries.filter((e) => e.id !== own.id);
   }
 
-  const { evictedIds, evictedEntries } = evictFromCommon(common, protectedIds);
+  const { evictedIds, evictedEntries } = evictFromCommon(
+    common,
+    protectedIds,
+    input.now,
+  );
   if (evictedIds.length > 0)
     commitLines.push(`evicted ${evictedIds.join(",")}`);
 
@@ -440,6 +446,7 @@ export function applyPromotes(input: PromoteInput): PromoteResult {
 // --- 手動の昇格 ----------------------------------------------------------
 
 export type ManualPromoteInput = {
+  now: Date;
   repoKey: string;
   today: string;
   repoFile: LearningsFile;
@@ -522,6 +529,7 @@ export function promoteManually(
   const { evictedIds, evictedEntries } = evictFromCommon(
     common,
     new Set([write.id]),
+    input.now,
   );
   if (evictedIds.length > 0)
     commitLines.push(`evicted ${evictedIds.join(",")}`);

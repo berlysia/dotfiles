@@ -1,15 +1,15 @@
 ---
 name: gemini-polish
 description: >-
-  agyコマンド（Google Antigravity CLI）または gemini-polish CLI を使って、Geminiモデルにテキストの推敲・校正を依頼するスキル。
+  gemini-polish CLI（中身は Gemini API CLI の gemini-api）を使って、Geminiモデルにテキストの推敲・校正を依頼するスキル。
   本文は Google へ送られる。利用者が gemini-polish の名前を出して頼んだとき（「/gemini-polish」「gemini-polish で直して」など）と、
-  Gemini・agy での推敲をはっきり頼んだときだけ使う。名前を出さない推敲・校正の依頼、日本語の文章を書かせる依頼、コードや設定には使わない。
+  Gemini での推敲をはっきり頼んだときだけ使う。名前を出さない推敲・校正の依頼、日本語の文章を書かせる依頼、コードや設定には使わない。
 ---
 
 # gemini-polish
 
-Google Antigravity CLI（`agy`）経由で Gemini モデルを呼び出し、テキストの校正・推敲を行うスキルです。
-CLI コマンド `gemini-polish` または `agy -p` を使用して、指示・トーンに沿った推敲結果を取得します。
+Gemini API CLI（`gemini-api`）経由で Gemini モデルを呼び出し、テキストの校正・推敲を行うスキルです。
+CLI コマンド `gemini-polish` を使い、指示・トーンに沿った推敲結果を取得します。
 
 ---
 
@@ -23,7 +23,7 @@ CLI コマンド `gemini-polish` または `agy -p` を使用して、指示・�
 
 ## 2. CLI の利用方法
 
-本環境には `~/.local/bin/gemini-polish` が配備されています。
+本環境には `~/.local/bin/gemini-polish` が配備されています。`gemini-api` は mise が入れます。
 
 ### 基本構文
 
@@ -33,15 +33,20 @@ gemini-polish [options] --text "推敲したいテキスト"
 echo "テキスト" | gemini-polish [options]
 ```
 
+ファイル引数の `-` は標準入力を読みます。`--` の後の引数はファイル名として読みます。
+
 ### 主なオプション
 
-| オプション          | 引数     | 説明                                                                                             |
-| :------------------ | :------- | :----------------------------------------------------------------------------------------------- |
-| `-t, --tone`        | `<tone>` | トーン・スタイル指定（`standard`, `business`, `casual`, `concise`, `technical`、または自由記述） |
-| `-i, --instruction` | `<text>` | 推敲にあたっての追加の個別指示（例:「箇条書きでまとめる」「敬体ではなく常体で」）                |
-| `-r, --raw`         | なし     | 解説や選択肢を省き、推敲後の本文テキストのみを出力する                                           |
-| `-m, --model`       | `<name>` | 使用するGeminiモデル（デフォルト: `gemini-3.8-flash-medium`）                                    |
-| `--text`            | `<text>` | 引数から直接テキストを渡す                                                                       |
+| オプション          | 引数      | 説明                                                                                                 |
+| :------------------ | :-------- | :--------------------------------------------------------------------------------------------------- |
+| `-t, --tone`        | `<tone>`  | トーン・スタイル指定（`standard`, `business`, `casual`, `concise`, `technical`、または自由記述）     |
+| `-i, --instruction` | `<text>`  | 推敲にあたっての追加の個別指示（例:「箇条書きでまとめる」「敬体ではなく常体で」）                    |
+| `-r, --raw`         | なし      | 解説や選択肢を省き、推敲後の本文テキストのみを出力する                                               |
+| `-m, --model`       | `<name>`  | Gemini API のモデル名（デフォルト: `gemini-3.8-flash`、環境変数 `GEMINI_POLISH_MODEL`）              |
+| `--thinking`        | `<level>` | 思考の深さ（デフォルト: `medium`、例: `low` / `medium` / `high`、環境変数 `GEMINI_POLISH_THINKING`） |
+| `--text`            | `<text>`  | 引数から直接テキストを渡す                                                                           |
+
+モデル名の一覧は `gemini-api models` で見られます。agy 時代の `gemini-3.8-flash-medium` / `gemini-3.8-flash-high` は Gemini API のモデル名ではありません。`-m gemini-3.8-flash --thinking medium`（または `high`）に置き換えます。
 
 ### トーン指定の一覧
 
@@ -51,12 +56,16 @@ echo "テキスト" | gemini-polish [options]
 - **`technical`**: 主述関係を明確にし、論理的・客観的・正確に記述した技術ドキュメント向け文章。
 - **`casual`**: ブログ、SNS、気軽な社内チャット向けのフランクで親しみやすい表現。
 
-### 認証（無料枠と有料枠）
+### 認証
 
-- `GEMINI_API_KEY` が無いときは、agy にログインした Google アカウントの枠で動く。
-- 環境変数 `GEMINI_API_KEY` があると、その実行だけ API キーの Gemini API（有料枠）で動く。`gemini-polish` が `agy --settings '{"modelProvider":"gemini"}'` を付けて呼ぶので、agy の settings.json もログイン状態も変わらない。
-- agy は `GEMINI_API_KEY` だけでは API キーを使わない。`modelProvider` が `gemini` のときだけ読む。`agy -p` を直接呼んで有料枠を使うときも、同じ `--settings` を付ける。
-- API キーで動かすとき、`--model` に渡す既定の `gemini-3.8-flash-medium` が通るかはまだ確かめていない。通らなければ `-m` か `GEMINI_POLISH_MODEL` で Gemini API のモデル名を渡す。
+- `gemini-api` は Gemini API キーで動く。環境変数 `GEMINI_API_KEY` を設定するか、`gemini-api configure --interactive` で OS のキーチェーンに保存する。鍵の値をコマンド引数に書くとシェル履歴に残るので避ける。
+- 鍵が無いと `gemini-polish` は終了コード 3 で止まり、設定の仕方を標準エラーに出す。
+- agy の Google アカウントのログインは使わない。今の認証の状態は `gemini-api whoami` で確かめられる。
+
+### 送られるもの
+
+- 本文は Google（Gemini API）へ送られる。推敲の規則は system instruction、本文はユーザー入力として別々に送る。
+- 要求に `store: false` を付けるので、やり取りはサーバーの Interactions に残らない。
 
 ---
 
@@ -82,29 +91,27 @@ gemini-polish -t concise -r draft.txt > polished.txt
 gemini-polish -t technical -i "用語の定義を明確にし、能動態を中心に記述してください" docs/architecture.md
 ```
 
-### 4) 高性能モデル（`gemini-3.8-flash-high`）での実行
+### 4) 思考を深くして実行する
 
 ```bash
-gemini-polish -m gemini-3.8-flash-high --text "この機能は問題が発生する可能性が存在しています。"
+gemini-polish --thinking high --text "この機能は問題が発生する可能性が存在しています。"
 ```
 
 ---
 
-## 4. 直接 `agy -p` を実行する場合の手順
+## 4. 直接 `gemini-api` を実行する場合の手順
 
-CLI ラッパーを通さず、エージェントが柔軟にプロンプトを構築して推敲を依頼する場合は、以下の形式で `agy` を直接呼び出します。
+CLI ラッパーを通さず、エージェントが柔軟にプロンプトを構築して推敲を依頼する場合は、規則を `--system` に、本文を標準入力に分けて渡します。
 
 ```bash
-agy -p "$(cat <<'EOF'
-あなたは文章の校正・推敲を行うプロフェッショナルです。
-以下のテキストを自然で読みやすい日本語に推敲してください。
-事実や条件は変えず、主述のねじれや冗長な表現を正してください。
-
-【対象テキスト】
-<推敲対象のテキスト>
-EOF
-)" --model gemini-3.8-flash-medium
+printf '%s' "<推敲対象のテキスト>" | gemini-api generate --stdin \
+  --system "あなたは文章の校正・推敲を行うプロフェッショナルです。与えられたテキストを自然で読みやすい日本語に推敲してください。事実や条件は変えず、主述のねじれや冗長な表現を正してください。" \
+  -m gemini-3.8-flash \
+  --body '{"generation_config":{"thinking_level":"medium"},"store":false}' \
+  --no-interactive
 ```
+
+送る前に要求の中身を確かめるときは `--dry-run` を付けます。ネットワークにも鍵にも触れず、送る予定の HTTP 要求を表示します。
 
 ---
 
@@ -113,7 +120,7 @@ EOF
 エージェントが利用者から推敲・校正を依頼された場合は、以下の流れで対応します:
 
 1. **推敲対象と文脈の確認**: 対象テキスト、想定する読み手・場面（ビジネス、技術解説、チャット等）を確認する。
-2. **ツールの実行**: `gemini-polish` CLI または `agy -p` を呼び出して推敲案を取得する。
+2. **ツールの実行**: `gemini-polish` CLI または `gemini-api generate` を呼び出して推敲案を取得する。終了コード 3 なら鍵が無いので、利用者に認証の設定を頼む。
 3. **結果の提示**:
    - 推敲後の文章を明示する。
    - 変更した主なポイント（ねじれの解消、トーンの統一、冗長性の削減など）を簡潔に添える。

@@ -47,7 +47,7 @@ Commands on PATH after deployment
                  runs ~/.local/bin/tailnet-ssh.mts with Node, or through mise)
   Text           japanese-check check <file> (Node 24+ and installed analyzer),
                  textlint-global (installed textlint dependencies),
-                 gemini-polish (configured Gemini backend),
+                 gemini-polish (gemini-api with an API key),
                  plamo-translate (WSL with Windows llama-server, or an
                  existing loopback server via PLAMO_TRANSLATE_URL)
   Verification   formal-check <formal.json> (Node and installed formal-check skill)

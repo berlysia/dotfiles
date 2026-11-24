@@ -862,7 +862,7 @@ describe("delivery-policy CLI", () => {
         assert.equal(await run(mode, "5"), 33);
         assert.equal(
           lastLine(),
-          "delivery-policy: 33: required check status-check failed; the classic branch protection could not be read (HTTP 403, Resource not accessible by integration) and was taken as absent; a rule set only there is not judged here and may be the cause",
+          "delivery-policy: 33: required check status-check failed; the classic branch protection could not be read (HTTP 403, Resource not accessible by integration) and was taken as absent; a rule set only there is not judged here and may be the cause; no permission change is needed because GitHub enforces protection at push or merge time",
         );
       });
     }
