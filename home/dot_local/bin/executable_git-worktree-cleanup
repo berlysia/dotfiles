@@ -397,39 +397,98 @@ fi
 
 # --- helpers -------------------------------------------------------------------
 
-# Sets cwd_list (newline separated physical cwds of your processes) and cwd_unknown.
+# Sets cwd_list to pid, owner, command and cwd fields, separated by tabs.
 cwd_list=""
 cwd_unknown=false
+process_owner() {
+    if [[ -O "/proc/$1" ]]; then process_owner_result=self; else process_owner_result=other; fi
+}
+
+sanitize_comm() {
+    local LC_ALL=C input=$1 char i=0
+    sanitized_comm=""
+    while [[ $i -lt ${#input} && $i -lt 16 ]]; do
+        char=${input:$i:1}
+        case "$char" in [\ -\~]) sanitized_comm+="$char" ;; *) sanitized_comm+='?' ;; esac
+        i=$((i + 1))
+    done
+    if [[ -z "$sanitized_comm" ]]; then sanitized_comm='?'; fi
+}
+
 collect_cwds() {
-    local p out=""
+    local p out="" pid cwd c parent line value owner
     cwd_list=""
     cwd_unknown=false
     if [[ -d /proc/self ]]; then
         for p in /proc/[0-9]*/cwd; do
-            out+=$(readlink "$p" 2>/dev/null || true)$'\n'
+            pid=${p#/proc/}; pid=${pid%/cwd}
+            [[ "$pid" == "$$" ]] && continue
+            parent=""
+            if [[ -r "/proc/$pid/status" ]]; then
+                while IFS= read -r line; do
+                    case "$line" in PPid:*) parent=${line#PPid:}; parent=${parent//[[:space:]]/}; break ;; esac
+                done < "/proc/$pid/status" 2>/dev/null || true
+            fi
+            [[ "$parent" == "$$" ]] && continue
+            cwd=$(readlink "$p" 2>/dev/null || true)
+            [[ -z "$cwd" ]] && continue
+            { IFS= read -r c < "/proc/$pid/comm"; } 2>/dev/null || c='?'
+            sanitize_comm "$c"
+            process_owner "$pid"; owner=$process_owner_result
+            out+="$pid"$'\t'"$owner"$'\t'"$sanitized_comm"$'\t'"$cwd"$'\n'
         done
     elif command -v lsof >/dev/null 2>&1; then
         # lsof exits non-zero on mere warnings, so only its output counts. Our own process
         # is always in it, so empty output means the detection itself failed.
-        out=$(lsof -a -d cwd -u "$(id -u)" -Fn 2>/dev/null | sed -n 's/^n//p' || true)
-        if [[ -z "$out" ]]; then
+        local raw
+        raw=$(lsof +c 0 -a -d cwd -u "$(id -u)" -FpRcn 2>/dev/null || true)
+        if [[ -z "$raw" ]]; then
             cwd_unknown=true
         fi
+        pid=""; c=""
+        while IFS= read -r line; do
+            value=${line:1}
+            case "$line" in
+                p*) pid=$value; c=""; parent="" ;;
+                R*) parent=$value ;;
+                c*) c=$value ;;
+                n*)
+                    case "$pid" in ''|*[!0-9]*) continue ;; esac
+                    [[ "$pid" == "$$" ]] && continue
+                    [[ "$parent" == "$$" ]] && continue
+                    sanitize_comm "$c"
+                    out+="$pid"$'\tself\t'"$sanitized_comm"$'\t'"$value"$'\n'
+                    ;;
+            esac
+        done <<<"$raw"
     else
         cwd_unknown=true
     fi
-    cwd_list="$out"$'\n'"$(pwd -P)"
+    cwd_list="$out"$'self-cwd\tself\t?\t'"$(pwd -P)"
 }
 
+in_use_details=""
 is_in_use() {
-    local phys=$1 line
+    local phys=$1 line pid owner comm cwd rest item count=0
+    in_use_details=""
     while IFS= read -r line; do
         if [[ -z "$line" ]]; then continue; fi
-        if [[ "$line" == "$phys" || "$line" == "$phys/"* ]]; then
-            return 0
+        pid=${line%%$'\t'*}; rest=${line#*$'\t'}
+        owner=${rest%%$'\t'*}; rest=${rest#*$'\t'}
+        comm=${rest%%$'\t'*}; cwd=${rest#*$'\t'}
+        if [[ "$cwd" == "$phys" || "$cwd" == "$phys/"* ]]; then
+            count=$((count + 1))
+            if [[ $count -le 3 ]]; then
+                if [[ "$pid" == self-cwd ]]; then item='the current directory'
+                elif [[ "$owner" == other ]]; then item='a process of another user'
+                else item="pid $pid ($comm)"; fi
+                if [[ -n "$in_use_details" ]]; then in_use_details+=', '; fi
+                in_use_details+="$item"
+            fi
         fi
     done <<<"$cwd_list"
-    return 1
+    if [[ $count -gt 3 ]]; then in_use_details+=" and $((count - 3)) more"; fi
+    [[ $count -gt 0 ]]
 }
 
 # patch_ids_no_context <range>: one patch-id for each non-merge commit in <range>, from diffs taken without
@@ -648,7 +707,7 @@ classify() {
         verdict=KEEP; reason="locked"; return 0
     fi
     if is_in_use "$phys"; then
-        verdict=KEEP; reason="in use by a running process (or the current directory)"; return 0
+        verdict=KEEP; reason="in use by $in_use_details"; return 0
     fi
     if ! st=$(git -C "$wt" status --porcelain 2>/dev/null); then
         verdict=KEEP; reason="git status failed"; return 0

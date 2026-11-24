@@ -1012,21 +1012,79 @@ test_R2() {
 
 test_R3() {
   make_repo r3
-  local d
+  local d pid
   d=$(mk_squashed held 2)
-  hold_cwd "$d" >/dev/null
+  pid=$(hold_cwd "$d")
   run_cleanup -n
   assert_kept "$d" "R3 kept"
   assert_contains "$OUT" "in use" "R3 reason"
+  assert_contains "$OUT" "in use by pid $pid (sleep)" "R3 process identity"
 }
 
 test_R4() {
   make_repo r4
   local d
   d=$(mk_squashed here 2)
-  run_cleanup_in "$d" -n
+  OUT=$(cd "$d" && bash -c 'printf "%s\n" "$$" > "$1"; exec bash "$2" -n' _ "$TMP_BASE/cleanup-pid" "$CLEANUP" </dev/null 2>&1) && STATUS=0 || STATUS=$?
   assert_kept "$d" "R4 kept"
   assert_contains "$OUT" "in use" "R4 reason"
+  assert_eq 1 "$(grep -o 'the current directory' <<<"$OUT" | wc -l | tr -d ' ')" "R4 current directory once"
+  assert_not_contains "$OUT" "pid $(cat "$TMP_BASE/cleanup-pid") " "R4 no cleanup process"
+}
+
+test_process_names() {
+  if [[ ! -d /proc/self ]]; then record 'SKIP process names (Linux /proc required)'; return; fi
+  make_repo process-names
+  local d name pid ready i
+  d=$(mk_squashed names 1)
+  for name in $'\033escape' $'a\tb' ''; do
+    ready="$TMP_BASE/ready"
+    rm -f "$ready"
+    (cd "$d"; printf '%s\n' "$name" > /proc/self/comm; : >"$ready"; while :; do read -r -t 1 _ || true; done) </dev/null >/dev/null 2>&1 &
+    pid=$!
+    echo "$pid" >>"$TMP_BASE/pids"
+    i=0
+    while [[ ! -f "$ready" && $i -lt 50 ]]; do sleep 0.1; i=$((i + 1)); done
+    run_cleanup -n names
+    assert_kept "$d" "process name worktree kept"
+    assert_not_contains "$OUT" $'\033escape' "process name has no escape"
+    case "$name" in
+      $'\033escape') assert_contains "$OUT" "pid $pid (?escape)" "escape sanitized" ;;
+      $'a\tb') assert_contains "$OUT" "pid $pid (a?b)" "tab sanitized" ;;
+      '') assert_contains "$OUT" "pid $pid (?)" "empty name sanitized" ;;
+    esac
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+}
+
+test_four_processes() {
+  make_repo four-processes
+  local d i
+  d=$(mk_squashed four 1)
+  for i in 1 2 3 4; do hold_cwd "$d" >/dev/null; done
+  run_cleanup -n four
+  assert_kept "$d" "four processes kept"
+  assert_eq 3 "$(grep -o 'pid [0-9]* (sleep)' <<<"$OUT" | wc -l | tr -d ' ')" "three processes shown"
+  assert_contains "$OUT" 'and 1 more' "remaining process count"
+}
+
+test_other_owner_hidden() {
+  if [[ ! -d /proc/self ]]; then record 'SKIP other owner (Linux /proc required)'; return; fi
+  make_repo other-owner
+  local d pid result
+  d=$(mk_squashed other 1)
+  pid=$(hold_cwd "$d")
+  result=$(bash -c '
+    source <(sed -n "/^cwd_list=\"\"/,/^# patch_ids_no_context/{ /^# patch_ids_no_context/!p; }" "$1")
+    process_owner() { process_owner_result=other; }
+    collect_cwds
+    is_in_use "$2"
+    printf "%s" "$in_use_details"
+  ' _ "$CLEANUP" "$d")
+  assert_contains "$result" 'a process of another user' 'other owner described anonymously'
+  assert_not_contains "$result" "$pid" 'other owner pid hidden'
+  assert_not_contains "$result" 'sleep' 'other owner command hidden'
 }
 
 test_R5() {
