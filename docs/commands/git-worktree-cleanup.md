@@ -126,7 +126,7 @@ Removed 1, kept 2, outside managed worktree roots 0.
 
 - `origin` という名前の remote を前提にします（`git-worktree-create` と同じ前提）
 - 作業開始直後かどうかは worktree の HEAD reflog で判定するため、merge 済みの remote branch を `git-worktree-create` で checkout しただけの worktree や、最後に HEAD を動かしてから reflog の期限（既定 90 日）を過ぎた worktree は確認になります。対話で `y` と答えれば消せます
-- 使用中の検出は、Linux では `/proc/*/cwd`、それ以外では `lsof` で、自分のユーザーのプロセスの cwd だけを見ます。main worktree で起動した session が絶対パスで別の worktree を使っている場合や、他のユーザーのプロセスは見えません。そのため段 5・6・8 が主な防御です
+- 使用中の検出は、Linux では `/proc/*/cwd`、それ以外では `lsof` でプロセスの cwd を見ます。使用中の場合は同じユーザーの PID とコマンド名を最大 3 件表示し、残りの件数も示します。他のユーザーのプロセスは、見える場合でも PID とコマンド名を表示しません。main worktree で起動した session が絶対パスで別の worktree を使っている場合や、アクセスできないプロセスは見えません。そのため段 5・6・8 が主な防御です
 - merged の判定のために、worktree 1 つにつき最大 1 つの dangling commit object を書きます（ref は動かさず、`git gc` で消えます）。context を外した比較は object を書きません
 - 削除成功後、`git worktree prune` が自動実行されます
 - `permission-auto-approve` が静的に allow するのは、`--yes` `--non-interactive` `--help`（と短縮形）、`2>&1` などの redirect、英数字と `_ . / @ + -` だけの target を引数に持つ呼び出しです。`--discard-tmp=<id>`、`--`、引用符つきの target などを含む呼び出しは次の層に回ります。次の層が allow すれば人間の確認なしに実行されます。人間に聞くことは `~/.claude/rules/developer-experience.md` の手順で定めており、機構による保証ではありません
