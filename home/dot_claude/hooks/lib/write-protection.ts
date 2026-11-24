@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { sharedTmpTarget } from "./shared-tmp.ts";
 import {
   errnoOf,
@@ -124,6 +124,8 @@ export const nodeHoldFs: HoldFs = {
 };
 export interface HoldContext extends HoldNameContext {
   fs: HoldFs;
+  cwd?: string;
+  projectRoot?: string;
 }
 export type WriteTarget =
   | { kind: "hold"; reason: string }
@@ -157,6 +159,30 @@ export function classifyWriteTarget(
   if (!physical.ok)
     return { kind: "hold", reason: `unresolved path (${physical.code})` };
   try {
+    const marker = `${sep}.tmp${sep}`;
+    const index = absPath.indexOf(marker);
+    const roots = [
+      opts.trustedBase,
+      ctx.projectRoot,
+      ctx.cwd,
+      index > 0 ? absPath.slice(0, index) : undefined,
+    ];
+    for (const root of roots) {
+      if (!root) continue;
+      const shared = sharedTmpTarget(root);
+      if (!shared || !isUnderRoot(physical.path, shared)) continue;
+      const logical = join(root, ".tmp", relative(shared, physical.path));
+      const reason =
+        findHoldSegment(logical, "worktree", ctx) ??
+        findHoldSegment(physical.path, "worktree", ctx);
+      if (reason) return { kind: "hold", reason };
+      const check = inspectWorktreePath(root, ctx.home, ctx.fs);
+      if (check.candidate && check.root === null)
+        return { kind: "hold", reason: "unverified worktree path" };
+      return check.candidate && check.root
+        ? { kind: "worktree-content", worktreeRoot: check.root }
+        : { kind: "ordinary" };
+    }
     const lexicalCheck = inspectWorktreePath(absPath, ctx.home, ctx.fs);
     const worktreeCheck = lexicalCheck.candidate
       ? lexicalCheck

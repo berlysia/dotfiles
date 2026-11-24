@@ -21,6 +21,7 @@ git-worktree-create - Create a new git worktree under ~/worktrees/<repo>
 
 Usage:
   git-worktree-create [--no-install] <branch-name> [<base>]
+  git-worktree-create --migrate-tmp
   git-worktree-create --help
 
 Description:
@@ -122,7 +123,72 @@ run_origin_git() {
     env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true ${ssh_env[@]+"${ssh_env[@]}"} ${limit[@]+"${limit[@]}"} git "$@" </dev/null >/dev/null 2>&1
 }
 
+private_directory() {
+    [[ -d "$1" && ! -L "$1" ]] || return 1
+    local owner mode
+    if owner=$(stat -c '%u' "$1" 2>/dev/null); then mode=$(stat -c '%a' "$1") || return 1
+    else owner=$(stat -f '%u' "$1") || return 1; mode=$(stat -f '%Lp' "$1") || return 1; fi
+    [[ "$owner" == "$(id -u)" && "$mode" == 700 ]]
+}
+
+shared_tmp_paths() {
+    local hash state
+    [[ ${common_dir##*/} == .git ]] || return 1
+    state=${XDG_STATE_HOME:-}
+    [[ "$state" == /* ]] || state=$HOME/.local/state
+    hash=$(printf '%s' "$common_dir" | shasum -a 256) || return 1
+    main_tmp=${common_dir%/*}/.tmp
+    store=$state/shared-tmp/$(basename "${common_dir%/*}")-${hash:0:12}
+}
+
+migrate_shared_tmp_locked() {
+    local parent=${store%/*}
+    if ! (umask 077; mkdir -p "$parent") || ! private_directory "$parent"; then
+        say_warn "cannot migrate $main_tmp to $store; isolated sessions cannot write wfDir. Check the store parent and retry."
+        return 1
+    fi
+    if [[ -L "$main_tmp" ]]; then
+        if private_directory "$store" && [[ $(cd -P "$main_tmp" 2>/dev/null && pwd -P) == "$(cd -P "$store" 2>/dev/null && pwd -P)" ]]; then return 0; fi
+    elif [[ -d "$main_tmp" && ! -e "$store" && ! -L "$store" ]]; then
+        if perl -e 'rename $ARGV[0], $ARGV[1] or exit 1' "$main_tmp" "$store"; then
+            if chmod 700 "$store" && perl -e 'symlink $ARGV[0], $ARGV[1] or exit 1' "$store" "$main_tmp"; then return 0; fi
+            say_warn "the original contents were moved from $main_tmp to $store; compare both locations and reconcile them"
+        elif [[ -L "$main_tmp" ]] && private_directory "$store" && [[ $(cd -P "$main_tmp" 2>/dev/null && pwd -P) == "$(cd -P "$store" 2>/dev/null && pwd -P)" ]]; then return 0; fi
+    elif [[ ! -e "$main_tmp" && ! -L "$main_tmp" ]]; then
+        if [[ ! -e "$store" && ! -L "$store" ]] && ! mkdir -m 700 "$store"; then
+            say_warn "cannot create $store; checking whether another process created it"
+        fi
+        if private_directory "$store" && perl -e 'symlink $ARGV[0], $ARGV[1] or exit 1' "$store" "$main_tmp"; then return 0; fi
+        if [[ -L "$main_tmp" ]] && private_directory "$store" && [[ $(cd -P "$main_tmp" 2>/dev/null && pwd -P) == "$(cd -P "$store" 2>/dev/null && pwd -P)" ]]; then return 0; fi
+    fi
+    say_warn "cannot migrate $main_tmp to $store; isolated sessions cannot write wfDir. Compare both locations and reconcile them before retrying."
+    return 1
+}
+
+migrate_shared_tmp() {
+    local lock=$store.lock attempts=0 result=0
+    if ! (umask 077; mkdir -p "${store%/*}") || ! private_directory "${store%/*}"; then
+        say_warn "cannot migrate $main_tmp to $store; isolated sessions cannot write wfDir. Check the store parent and retry."
+        return 1
+    fi
+    while ! mkdir -m 700 "$lock" 2>/dev/null; do
+        attempts=$((attempts + 1))
+        if [[ $attempts -ge 200 ]]; then
+            say_warn "migration lock is busy: $lock; $main_tmp; $store; isolated sessions cannot write wfDir. If no worktree creation is running, remove $lock and retry."
+            return 1
+        fi
+        sleep 0.025
+    done
+    migrate_shared_tmp_locked || result=$?
+    if ! rmdir "$lock"; then
+        say_warn "cannot remove migration lock $lock"
+        result=1
+    fi
+    return "$result"
+}
+
 install_deps=true
+migrate_tmp=false
 positional=()
 if [[ $# -eq 0 ]]; then
     say_error "Error: Branch name is required"
@@ -144,6 +210,7 @@ while [[ $# -gt 0 ]]; do
         exit 0
         ;;
     --no-install) install_deps=false ;;
+    --migrate-tmp) migrate_tmp=true ;;
     -*)
         say_error "Error: Unknown option: $1"
         echo
@@ -154,13 +221,13 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
-if [[ ${#positional[@]} -eq 0 ]]; then
+if [[ ${#positional[@]} -eq 0 && "$migrate_tmp" != true ]]; then
     say_error "Error: Branch name is required"
     echo
     show_help
     exit 1
 fi
-branch_name=${positional[0]}
+branch_name=${positional[0]-}
 base=${positional[1]-}
 
 # Anchor on the common git dir so that running from inside a linked worktree
@@ -174,6 +241,14 @@ fi
 if ! common_dir=$(cd -P -- "$common_dir" 2>/dev/null && pwd -P); then
     say_error "✗ Could not resolve the git common directory"
     exit 1
+fi
+if [[ "$migrate_tmp" == true ]]; then
+    if [[ ${#positional[@]} -ne 0 ]] || ! shared_tmp_paths || [[ $(git rev-parse --show-toplevel) != "${common_dir%/*}" ]]; then
+        say_error "Error: --migrate-tmp requires the main checkout and no branch arguments"
+        exit 1
+    fi
+    migrate_shared_tmp
+    exit $?
 fi
 if [[ -z "${HOME:-}" ]] || ! worktrees_dir=$(currentRoot "$common_dir" "$HOME"); then
     say_error "✗ This repository has an unsupported git common directory"
@@ -330,13 +405,15 @@ else
 fi
 
 link_shared_tmp() {
-    local common main_tmp link_target
+    local common main_tmp store link_target target
     if ! common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
         say_warn "cannot determine git common directory for shared .tmp"
         return 0
     fi
     [[ ${common##*/} == .git ]] || return 0
-    main_tmp=${common%/*}/.tmp
+    common=$(cd -P "$common" && pwd -P) || return 0
+    common_dir=$common
+    shared_tmp_paths || return 0
     link_target=$worktree_path/.tmp
     if [[ -L "$link_target" ]]; then
         if [[ -d "$main_tmp" ]] && [[ $(cd -P "$link_target" 2>/dev/null && pwd -P) == "$(cd -P "$main_tmp" 2>/dev/null && pwd -P)" ]]; then return 0; fi
@@ -345,13 +422,19 @@ link_shared_tmp() {
         say_warn "$link_target already exists"
     elif ! git -C "$worktree_path" check-ignore -q .tmp/; then
         say_warn ".tmp is not ignored in $worktree_path; shared link skipped"
-    elif ! mkdir -p "$main_tmp" || ! ln -s "$main_tmp" "$link_target"; then
-        say_warn "cannot link shared .tmp in $worktree_path"
-    elif ! git -C "$worktree_path" check-ignore -q .tmp; then
+    else
+        target=$main_tmp
+        if migrate_shared_tmp; then target=$store; fi
+        if ! perl -e 'symlink $ARGV[0], $ARGV[1] or exit 1' "$target" "$link_target"; then
+            say_warn "cannot link shared .tmp in $worktree_path"
+            return 0
+        fi
+        if ! git -C "$worktree_path" check-ignore -q .tmp; then
         # A `.tmp/` pattern matches directories only: the link itself would show as untracked,
         # so the worktree would never look clean to the cleanup.
         if ! mkdir -p "$common/info" || ! printf '/.tmp\n' >>"$common/info/exclude"; then
             say_warn "cannot add /.tmp to $common/info/exclude; the shared .tmp link shows as untracked"
+        fi
         fi
     fi
     return 0

@@ -894,6 +894,88 @@ test_shared_tmp_created() {
   fi
   if [[ -L "$WORKTREE_ROOT/feat/.tmp" ]]; then record 'PASS shared tmp is a link'; else record 'FAIL shared tmp is not a link'; fi
 }
+
+test_shared_tmp_reuses_existing_store() {
+  make_repo shared_reuse
+  local hash store
+  hash=$(printf '%s' "$REPO/.git" | shasum -a 256)
+  store=${XDG_STATE_HOME:-$HOME/.local/state}/shared-tmp/repo-${hash:0:12}
+  mkdir -p "$store"
+  chmod 700 "${store%/*}" "$store"
+  printf kept >"$store/kept"
+  run_create "$AGENT_VM_MARKER" --migrate-tmp
+  assert_eq 0 "$STATUS" 'existing private store is reused'
+  assert_eq "$store" "$(cd -P "$REPO/.tmp" && pwd -P)" 'main tmp resolves to store'
+  assert_eq kept "$(cat "$REPO/.tmp/kept")" 'existing data remains'
+  local typescript_store
+  typescript_store=$(REPO_FOR_TEST="$REPO" bun -e 'import {sharedTmpPaths} from "./home/dot_claude/hooks/lib/shared-tmp.ts"; console.log(sharedTmpPaths(process.env.REPO_FOR_TEST).store)')
+  assert_eq "$store" "$typescript_store" 'shell and TypeScript calculate the same store'
+}
+
+test_shared_tmp_rejects_unsafe_existing_store() {
+  make_repo shared_unsafe
+  local hash store
+  hash=$(printf '%s' "$REPO/.git" | shasum -a 256)
+  store=${XDG_STATE_HOME:-$HOME/.local/state}/shared-tmp/repo-${hash:0:12}
+  mkdir -p "$store"
+  chmod 700 "${store%/*}"
+  chmod 755 "$store"
+  run_create "$AGENT_VM_MARKER" --migrate-tmp
+  assert_eq 1 "$STATUS" 'unsafe store is rejected'
+  assert_no_file "$REPO/.tmp" 'unsafe store is not linked'
+}
+
+test_shared_tmp_concurrent_migration() {
+  make_repo shared_concurrent
+  commit_file .gitignore '.tmp'
+  mkdir "$REPO/.tmp"
+  printf 'kept\n' >"$REPO/.tmp/memo"
+  local first second a=0 b=0
+  (cd "$REPO" && PATH="$STUB:$BASE_PATH" bash "$CREATE" --no-install first >"$TMP_BASE/first.log" 2>&1) & first=$!
+  (cd "$REPO" && PATH="$STUB:$BASE_PATH" bash "$CREATE" --no-install second >"$TMP_BASE/second.log" 2>&1) & second=$!
+  wait "$first" || a=$?
+  wait "$second" || b=$?
+  assert_eq 0 "$a" 'first concurrent create succeeds'
+  assert_eq 0 "$b" 'second concurrent create succeeds'
+  assert_eq kept "$(cat "$WORKTREE_ROOT/first/.tmp/memo")" 'first retains original data'
+  assert_eq kept "$(cat "$WORKTREE_ROOT/second/.tmp/memo")" 'second retains original data'
+}
+
+test_shared_tmp_rename_failure_preserves_main() {
+  make_repo shared_rename_failure
+  commit_file .gitignore '.tmp'
+  mkdir "$REPO/.tmp"
+  printf 'kept\n' >"$REPO/.tmp/memo"
+  cat >"$STUB/perl" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$2" == *'rename $ARGV'* ]]; then exit 1; fi
+exec /usr/bin/perl "$@"
+EOF
+  chmod +x "$STUB/perl"
+  run_create "$AGENT_VM_MARKER" --no-install feat
+  assert_eq 0 "$STATUS" 'rename failure keeps the worktree'
+  assert_eq kept "$(cat "$REPO/.tmp/memo")" 'rename failure keeps main data'
+  assert_eq kept "$(cat "$WORKTREE_ROOT/feat/.tmp/memo")" 'fallback shares main data'
+  assert_contains "$OUT" 'cannot write wfDir' 'rename failure explains isolation'
+}
+
+test_shared_tmp_cross_filesystem() {
+  [[ -d /dev/shm ]] || return 99
+  local cross
+  cross=$(mktemp -d /dev/shm/shared-tmp-test-XXXXXX 2>/dev/null) || return 99
+  make_repo shared_cross_device
+  if [[ $(stat -c %d "$REPO") == "$(stat -c %d "$cross")" ]]; then rmdir "$cross"; return 99; fi
+  commit_file .gitignore '.tmp'
+  mkdir "$REPO/.tmp"
+  printf kept >"$REPO/.tmp/memo"
+  export XDG_STATE_HOME=$cross
+  run_create "$AGENT_VM_MARKER" --no-install feat
+  assert_eq 0 "$STATUS" 'cross-device failure keeps worktree'
+  assert_eq kept "$(cat "$REPO/.tmp/memo")" 'cross-device failure preserves main data'
+  assert_eq kept "$(cat "$WORKTREE_ROOT/feat/.tmp/memo")" 'cross-device fallback shares main data'
+  assert_contains "$OUT" 'cannot write wfDir' 'cross-device warning explains isolation'
+  rmdir "$cross/shared-tmp" "$cross"
+}
 # `.tmp/` matches directories only, so the link would show as untracked without the info/exclude entry.
 test_shared_tmp_dir_pattern_link_is_ignored() {
   make_repo shared_dir_pattern

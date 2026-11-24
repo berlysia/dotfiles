@@ -2,6 +2,7 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +23,7 @@ import fileAccessGuardHook, {
 import { getChezmoiSourcePath } from "../../lib/chezmoi-utils.ts";
 import type { SourcedRule } from "../../lib/pattern-matcher.ts";
 import { collectTempRoots } from "../../lib/temp-roots.ts";
+import { sharedTmpPaths } from "../../lib/shared-tmp.ts";
 import { deriveDefaultWorkflowDir } from "../../lib/workflow-paths.ts";
 import { sourced } from "../sourced-rules.ts";
 import {
@@ -1403,6 +1405,34 @@ describe("judge: the system-directory deny list", () => {
     rmSync(join(worktree, ".tmp"));
     symlinkSync(join(base, "sys-real"), join(worktree, ".tmp"));
     strictEqual(judge(join(base, "sys-real/a"), ctx, true).allowed, false);
+  });
+
+  it("allows a main checkout's private store but not an unrelated link", () => {
+    const saved = process.env.XDG_STATE_HOME;
+    try {
+      process.env.XDG_STATE_HOME = join(base, "state");
+      const main = join(base, "main");
+      mkdirSync(join(main, ".git"), { recursive: true });
+      const paths = sharedTmpPaths(main);
+      if (!paths) throw new Error("missing store path");
+      mkdirSync(paths.store, { recursive: true, mode: 0o700 });
+      chmodSync(join(base, "state", "shared-tmp"), 0o700);
+      symlinkSync(paths.store, join(main, ".tmp"));
+      const ctx = ctxWith({ repoRoot: main, category: "write" });
+      strictEqual(
+        judge(join(paths.store, "sessions/x/plan.md"), ctx, true).step,
+        "1-repo",
+      );
+      rmSync(join(main, ".tmp"));
+      symlinkSync(join(base, "sys-real"), join(main, ".tmp"));
+      strictEqual(
+        judge(join(base, "sys-real/a"), ctx, true).step === "1-repo",
+        false,
+      );
+    } finally {
+      if (saved === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = saved;
+    }
   });
 
   it("denies the real location of a system directory that is a symlink", () => {
