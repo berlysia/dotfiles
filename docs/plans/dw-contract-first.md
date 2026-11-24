@@ -22,7 +22,7 @@ DW は、条件 3 を 1 つの作業の中でしか満たさない。条件 4 �
 1. **契約のテストを区別する**（済み）: 題の接頭辞 `contract DW-<番号>: ` と台帳 `home/dot_claude/hooks/tests/CONTRACTS.md` で区別する。規則は `home/dot_claude/hooks/tests/README_TESTING.md` の「契約のテスト」にある。
 2. **コアアイデアは数行だけ書く**（済み）: 台帳の `### Core ideas` に 4 行で書いた。
 3. **DW の承認の中心を、契約の差分にする**: spec の中心は、足す、変える、消す契約シナリオと性質である。spec と plan の文章は使い捨てとし、7 日で消えてよい。
-4. **ADR の役割を縮める**: ADR は外部の事実の記録に限る。ADR-E4 の「Decision 節を今の形に書き換える」運用をやめる。今の姿は、コードと契約が持つ。
+4. **ADR の役割を縮める**: 済み（ADR-0094）。既存 ADR の仕分けは `adr-fact-choice-split.md` に回した。
 5. **形式モデルを DW の gate で試す**: 承認と gate の状態機械（hash の連鎖、承認の条件）を、formal-check で最初に試す。
 
 進める順: 3 は 1 の区別を前提にする。4 と 5 は独立して進めてよい。
@@ -30,12 +30,6 @@ DW は、条件 3 を 1 つの作業の中でしか満たさない。条件 4 �
 ## 照合で分かった事実（2026-11-24 時点）
 
 - spec テンプレートの `## Architecture` と `## Experience Delta` は、記録の移し方の表（`.skills/document-workflow-reference/references/record-migration.md`）のどの行にも無い。全体の構造を書く節に、行き先が無い。
-- `home/dot_claude/rules/code-quality.md` の「今の姿と経緯を分ける」は、ADR を経緯の記録としている。一方、ADR-E4（`.skills/adr-session/references/adr-authoring.md`）は、Decision 節を今の形に書き換えさせる。規則どうしが食い違う。決定 4 で解消する。
-- ADR を拘束として扱う箇所が残っている。2026-11-14 の `f1c878edd` が直したのは、intent-alignment-triage と greenfield-perspective-reviewer だけである。
-  - `.skills/decision-quality-review/SKILL.md` の評価軸「整合性: 既存アーキテクチャ・規約・ADR との整合」
-  - ADR-E3 と ADR-E6 は、新規の ADR を「前提の事実が成り立たない」ときに限る。ADR-E4 と ADR-E10 は、最初に決めた ADR を更新させる
-  - root の `CONTEXT.md` は、ADR を `Authoritative references` として並べる
-  - `code-quality.md` の Architecture 節の「Respect existing architecture」
 - root の `CONTEXT.md` の「Document Workflow 用語」は、DW の今の設計の要約になっていて、すでにずれている。workflow.md を「13KB 以下」と書くが、上限は `home/dot_claude/hooks/tests/unit/workflow-md-budget.test.ts` の `BUDGET_BYTES`（14080）で、実際のファイルも 13KB を超えている。文書で今の姿を持つと記憶を誤る、という実例である。
 - DW の規則、reference、テンプレートは、formal-check にも結合シナリオにも触れていない。`workflow-test-evidence` は「新しく書いたテストが落ちた記録」を求めるだけで、契約のテストかどうかを問わない。
 - dotfiles にある `formal.json` は、`.skills/formal-check/examples/` の 3 つだけである。

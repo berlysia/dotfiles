@@ -21,11 +21,12 @@ per-project ドメイン語彙を AI が事前読込できる単一エントリ�
 
 ## 構造 (3 区分)
 
-CONTEXT.md は以下の 3 区分で構成する。template (`~/.claude/templates/context.md`) がこの構造を提供する。
+CONTEXT.md は以下の 4 区分で構成する。template (`~/.claude/templates/context.md`) がこの構造を提供する。
 
-1. **Authoritative references** — `@path` で project-side SSoT (`docs/decisions/`, `CONTRIBUTING.md`, `README.md` 等) を index する。各エントリは 1 行要約のみ (要約と本体の drift を最小化、本体は SSoT として参照側を保つ)
-2. **Personal observations** — 個人理解をインライン記述する。grill で得た語彙定義、ステータス遷移、暗黙ルール、自分の暫定理解等。チーム合意化したい内容は `docs/` 配下や ADR へ昇格する
-3. **Open questions** — チーム確認用 TODO。確認後は Authoritative references (合意済の場合) または Personal observations (自分の解釈の場合) に移動する
+1. **Authoritative references** — `@path` で project-side SSoT (`CONTRIBUTING.md`, `README.md` 等) を index する。各エントリは 1 行要約のみ (要約と本体の drift を最小化、本体は SSoT として参照側を保つ)
+2. **History** — ADR (`docs/decisions/`) など経緯の記録を index する。拘束ではなく、外部の事実だけが前提で、その時点の選択は既定として読む
+3. **Personal observations** — 個人理解をインライン記述する。grill で得た語彙定義、ステータス遷移、暗黙ルール、自分の暫定理解等。チーム合意化したい内容は `docs/` 配下や ADR へ昇格する
+4. **Open questions** — チーム確認用 TODO。確認後は Authoritative references (合意済の場合) または Personal observations (自分の解釈の場合) に移動する
 
 ## 参照解決規約 (`@path`)
 

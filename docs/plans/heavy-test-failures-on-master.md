@@ -6,13 +6,12 @@ GitHub Actions の利用上限で CI が動かなかった間に、master の `b
 
 `home/dot_claude/hooks/tests/heavy/doc-structure.test.ts` の 5 件が落ちる。
 
-規則は `.skills/document-workflow-reference/references/record-migration.md` の D-9、D-10、ADR-E7、ADR-N1 である。
+規則は `.skills/document-workflow-reference/references/record-migration.md` の D-9、D-10、ADR-N1 である。ADR-E7（新規にした理由の行）の検査は ADR-0094 で外した。
 
 - 0010: 見出しが固定の 7 つに収まらない（D-1。例外の一覧に入っていない）。
 - 0078: 本文が 145 行で、上限 120 行を超える（D-10）。
-- 0084: 要点の段落が 4 文で上限 3 文を超え、Context に「新規にした理由:」の行が無く、Decision に「決定しないこと」の節が無い。
-- 0085: Context に「新規にした理由:」の行が無い。
-- 0086: Context に「新規にした理由:」の行が無く、Decision に「決定しないこと」の節が無い。
+- 0084: 要点の段落が 4 文で上限 3 文を超え、Decision に「決定しないこと」の節が無い。
+- 0086: Decision に「決定しないこと」の節が無い。
 - 0089: 要点の段落が 269 字・6 文で、上限の 240 字・3 文を超える。
 
 2026-11-24 に、docs/plans の 1 ファイルだけを足した PR #821 の head（`557ab1b9b`）で流したとき、0010 のほかに次の 2 件も違反として出た。どの規則に当たるかは、まだ見ていない。

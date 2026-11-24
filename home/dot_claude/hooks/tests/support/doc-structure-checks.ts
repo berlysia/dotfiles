@@ -391,36 +391,6 @@ export function checkBodyLength(text: string): string[] {
     : [];
 }
 
-/** (j) ADR-E7: Context has a `新規にした理由:` line naming earlier ADRs. */
-export function checkNewReason(
-  text: string,
-  ownNumber: number,
-  knownNumbers: ReadonlySet<number>,
-): string[] {
-  const lines = sectionLines(text, "Context") ?? [];
-  const reason = lines.find((line) => line.startsWith("新規にした理由:"));
-  if (reason === undefined) {
-    return ["ADR-E7: Context has no line starting with 新規にした理由:"];
-  }
-  const numbers = [...reason.matchAll(/ADR-(\d{4})/g)].map((match) =>
-    Number(match[1]),
-  );
-  if (numbers.length === 0) {
-    return ["ADR-E7: 新規にした理由 names no ADR-NNNN"];
-  }
-  const violations: string[] = [];
-  for (const number of numbers) {
-    if (!knownNumbers.has(number)) {
-      violations.push(`ADR-E7: 新規にした理由 names unknown ADR-${number}`);
-    } else if (number >= ownNumber) {
-      violations.push(
-        `ADR-E7: 新規にした理由 names ADR-${number}, which is not earlier than this ADR`,
-      );
-    }
-  }
-  return violations;
-}
-
 /** (k) ADR-N1: Decision contains `### 決定しないこと`. */
 export function checkUndecidedSection(text: string): string[] {
   const lines = sectionLines(text, "Decision") ?? [];

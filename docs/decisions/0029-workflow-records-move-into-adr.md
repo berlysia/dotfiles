@@ -6,6 +6,8 @@ accepted (2026-10-07)
 
 K1 の表のうち研究、計画、受け皿の行は、ADR-0040 が改めた。
 
+K1 の行き先のうち spec の決定を ADR へ移す行は、ADR-0094 が改めた（選択は commit の本文、外部の事実だけ ADR）。
+
 ## Context
 
 Document Workflow の成果物（spec・research・plan）は workflow dir に書かれ、7 日で GC される。
