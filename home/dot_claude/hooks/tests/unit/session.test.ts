@@ -393,6 +393,9 @@ describe("session.ts hook behavior", () => {
       envHelper.set("CLAUDE_ENV_FILE", envFilePath);
       envHelper.set("CLAUDE_CODE_TASK_LIST_ID", undefined);
       envHelper.set("HOME", isolatedHome(testDir));
+      // Resolve against a temp root: the host checkout's .tmp may be a link to
+      // a shared store under the real HOME, which the isolated HOME cannot see.
+      envHelper.set("CLAUDE_TEST_CWD", testDir);
     });
 
     afterEach(() => {
@@ -449,6 +452,8 @@ describe("session.ts hook behavior", () => {
     it("exports CLAUDE_PROJECT_DIR single-quoted so sourcing returns it verbatim", async () => {
       const weird = `/tmp/proj it's "q" $(touch x) \`id\``;
       envHelper.set("CLAUDE_PROJECT_DIR", weird);
+      // CLAUDE_TEST_CWD would take precedence over the project dir under test.
+      envHelper.set("CLAUDE_TEST_CWD", undefined);
       envHelper.set("DOCUMENT_WORKFLOW_DIR", undefined);
       const ctx = createSessionStartContext("cli");
       ctx.input.session_id = "abcdef1234567890";
