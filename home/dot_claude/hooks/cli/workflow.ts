@@ -35,7 +35,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { computeReviewHash, computeStampHash } from "../lib/document-hash.ts";
 import { expandTilde } from "../lib/path-utils.ts";
 import {
@@ -108,12 +108,15 @@ import {
   readImplNotes,
 } from "../lib/workflow-impl-notes.ts";
 import { recordOne } from "../lib/workflow-approval-record.ts";
+import { findLinkedWorktree, spellWorktreeTmp } from "../lib/shared-tmp.ts";
 
 /** Where a workflow dir came from. `override` is a --wf-dir flag. */
 export type WfDirSource = "derived" | "env" | "override";
 
 export interface RunWorkflowCliDeps {
   cwd: string;
+  /** Invocation directory, separate from the workflow's fixed project root. */
+  actualCwd?: string;
   /** Default/fallback workflow dir (e.g. already resolved via `resolveWorkflowDir`). */
   wfDir: string;
   /**
@@ -182,6 +185,7 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
       return {
         deps: {
           cwd: session.root,
+          actualCwd: process.cwd(),
           sessionId: session.sessionId,
           now,
           wfDir: resolution.dir,
@@ -213,7 +217,14 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
   if (!sessionId) {
     if (hasWfDirFlag) {
       return {
-        deps: { cwd, wfDir: "", wfDirSource: "none", sessionId, now },
+        deps: {
+          cwd,
+          actualCwd: process.cwd(),
+          wfDir: "",
+          wfDirSource: "none",
+          sessionId,
+          now,
+        },
         warning: null,
       };
     }
@@ -226,7 +237,14 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
   if (resolution.source === "unresolvable") {
     if (hasWfDirFlag) {
       return {
-        deps: { cwd, wfDir: "", wfDirSource: "none", sessionId, now },
+        deps: {
+          cwd,
+          actualCwd: process.cwd(),
+          wfDir: "",
+          wfDirSource: "none",
+          sessionId,
+          now,
+        },
         warning: null,
       };
     }
@@ -240,6 +258,7 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
   return {
     deps: {
       cwd,
+      actualCwd: process.cwd(),
       wfDir: resolution.dir,
       wfDirSource: resolution.source === "env" ? "env" : "derived",
       sessionId,
@@ -730,8 +749,16 @@ function cmdDir(
       `${resolvedDir.wfDir} does not exist (source=${resolvedDir.source})`,
     );
   }
+  let worktreeLine = "";
+  const worktree = findLinkedWorktree(deps.actualCwd ?? deps.cwd, deps.cwd);
+  if (worktree.kind === "same-repo" && worktree.root !== resolve(deps.cwd)) {
+    const alias = resolve(worktree.root, relative(deps.cwd, resolvedDir.wfDir));
+    if (spellWorktreeTmp(alias, deps.cwd) === resolvedDir.wfDir) {
+      worktreeLine = `wfDirInWorktree=${alias}\n`;
+    }
+  }
   return ok(
-    `wfDir=${resolvedDir.wfDir}\nsource=${resolvedDir.source}\n`,
+    `wfDir=${resolvedDir.wfDir}\nsource=${resolvedDir.source}\n${worktreeLine}`,
     warnings.filter(Boolean).join("\n") || null,
   );
 }

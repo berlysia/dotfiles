@@ -32,6 +32,7 @@ import {
 import { getProjectRoot } from "../lib/project-root.ts";
 import { expandTilde } from "../lib/path-utils.ts";
 import { sanitizeForDisplay } from "../lib/sanitize-display.ts";
+import { spellWorktreeTmp } from "../lib/shared-tmp.ts";
 import { collectTempRoots } from "../lib/temp-roots.ts";
 import {
   appendOffPlanLog,
@@ -1273,7 +1274,10 @@ function judgeApprovalWrite(
     return null;
   const filePath = toolInput.file_path;
   if (typeof filePath !== "string") return null;
-  const target = resolve(cwd, expandTilde(filePath));
+  const target = spellWorktreeTmp(
+    resolve(cwd, expandTilde(filePath)),
+    projectRoot,
+  );
   const realTarget = resolveWithMissingTail(target) ?? target;
 
   const sessionsDir = resolve(projectRoot, ".tmp", "sessions");

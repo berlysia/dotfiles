@@ -153,6 +153,8 @@ Claude の hook は wfDir を `session_id` と cwd から導出する。`/clear`
 
 wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。共有 `.tmp` の実体は checkout の外にあり、worktree を消しても残る。
 
+worktree に入ったセッションでは、`workflow-cli dir` の `wfDirInWorktree` または EnterWorktree の案内に出る worktree のパスで成果物を書く。本体 checkout のパスへの Write は Claude Code の隔離によって拒否される。案内されたパスは本体側の wfDir と同じファイルを指し、approvals.log と承認行の保護も同じように適用される。
+
 ## S3 デプロイ移行手順（hash normalizer 変更時）
 
 hash 正規化を変えると承認済みの進行中成果物が deny される。現行設計では正規化を変えない。変える場合は移行手順を終えるまで実装を再開しない。手順は [references/s3-migration.md](references/s3-migration.md)。

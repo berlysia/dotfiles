@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { expandTilde } from "./path-utils.ts";
+import { spellWorktreeTmp } from "./shared-tmp.ts";
 import {
   isLessonsLearnedPath,
   isPlanNumberedPath,
@@ -50,7 +51,10 @@ export function isWorkflowDocumentEdit(
   if (rawPath === null) {
     return { isEdit: false, targetType: null, targetPath: null };
   }
-  const abs = resolve(wfDir, expandTilde(rawPath));
+  const abs = spellWorktreeTmp(
+    resolve(wfDir, expandTilde(rawPath)),
+    resolve(wfDir, "../../.."),
+  );
   if (isSpecPath(abs, wfDir)) {
     return { isEdit: true, targetType: "spec", targetPath: abs };
   }
