@@ -68,6 +68,15 @@ function reviewMarks(entry: LearningEntry, ids: ReadonlySet<string>): string {
   return marks.length === 0 ? "" : `（${marks.join("、")}）`;
 }
 
+// Callers drop expired entries with their own clock (activeEntries), so the
+// date is shown whenever it is valid instead of consulting the wall clock here.
+function titleWithUntil(entry: LearningEntry): string {
+  const state = untilStateOf(entry);
+  return state.kind === "valid"
+    ? `${entry.title} (〜${state.date})`
+    : entry.title;
+}
+
 function renderSection(
   heading: string,
   file: LearningsFile | null,
@@ -100,8 +109,8 @@ function renderSection(
   for (const [position, entry] of valid.entries()) {
     const marks = reviewMarks(entry, fileIds);
     const line = indexOnly
-      ? `- [${entry.id}] ${entry.title}${marks}`
-      : `- [${entry.id}] ${entry.title}${marks}: ${entry.body}`;
+      ? `- [${entry.id}] ${titleWithUntil(entry)}${marks}`
+      : `- [${entry.id}] ${titleWithUntil(entry)}${marks}: ${entry.body}`;
     const count = proposalCounts.get(entry.id) ?? 0;
     const proposalLine =
       count > 0
@@ -229,7 +238,7 @@ export function renderSituation(
       !validateBody(entry.body, rules).ok
     )
       continue;
-    const line = `- [${entry.id}] ${entry.title}: ${entry.body}`;
+    const line = `- [${entry.id}] ${titleWithUntil(entry)}: ${entry.body}`;
     const lineBytes = Buffer.byteLength(line) + 1;
     if (used + lineBytes > budget) break;
     items.push({

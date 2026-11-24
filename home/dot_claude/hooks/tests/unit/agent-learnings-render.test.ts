@@ -651,3 +651,27 @@ describe("review marks", () => {
     ok(out.includes(`- [${A}] t1`));
   });
 });
+
+it("shows an active until date in index, show and scene output", () => {
+  const entry = {
+    ...e(1, 1, "2026-10-01"),
+    extra: [["until", "2099-12-31"]] as Array<[string, string]>,
+  };
+  for (const index of [true, false]) {
+    const out = renderLearnings({
+      repo: f("k/a/b", [entry]),
+      common: null,
+      repoPath: "/r",
+      commonPath: "/c",
+      index,
+    });
+    ok(out?.includes("t1 (〜2099-12-31)"));
+  }
+  const scene = renderSituation(
+    [{ entry, fileKey: "k/a/b", trigger: { kind: "session" } }],
+    "pre",
+    16384,
+    null,
+  );
+  ok(scene.text?.includes("t1 (〜2099-12-31)"));
+});
