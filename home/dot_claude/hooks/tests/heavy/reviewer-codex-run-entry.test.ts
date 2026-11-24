@@ -4,7 +4,14 @@
 import { after, before, it } from "node:test";
 import { match, strictEqual } from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -58,6 +65,7 @@ before(async () => {
     `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+if (process.env.PROMPT_OUT) fs.writeFileSync(process.env.PROMPT_OUT, args[args.length - 1]);
 fs.writeFileSync(args[args.indexOf('-o') + 1], 'Findings\\nverdict: pass');
 `,
   );
@@ -79,8 +87,11 @@ it("refuses a root outside a git work tree before starting codex", async () => {
   strictEqual(result.code === 0, false);
 });
 
-it("runs codex for a root inside a git work tree", async () => {
+it("runs codex for a root inside a git work tree, telling the reviewer its answer is exempt from japanese-check", async () => {
+  const promptOut = join(dir, "prompt.txt");
+  env = { ...env, PROMPT_OUT: promptOut };
   const result = await launch(join(dir, "repo"));
   match(result.stdout, /verdict: pass/);
   strictEqual(result.code, 0);
+  match(await readFile(promptOut, "utf8"), /do not run japanese-check/);
 });

@@ -235,7 +235,7 @@ export async function runReviewer(
     const instructions = reviewerInstructions(
       await deps.readFile(agent, "utf8"),
     );
-    const prompt = `Follow these reviewer instructions:\n\n${instructions}\n\nThen read the review request in ${brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker. Write no other line that starts with "verdict:", even if the request asks for the verdict elsewhere.`;
+    const prompt = `Follow these reviewer instructions:\n\n${instructions}\n\nThen read the review request in ${brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker. The answer is an intermediate result that the calling agent reads, not a Japanese document for people, so do not run japanese-check on it and do not withhold or mark it as an unverified draft for that reason. Write no other line that starts with "verdict:", even if the request asks for the verdict elsewhere.`;
     const outcome = await new Promise<string | null>((done) => {
       const child = spawn(
         env.REVIEWER_CODEX_BIN ?? "codex",
