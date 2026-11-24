@@ -7,9 +7,11 @@ import {
 } from "./entry-text.ts";
 import {
   COMMON_KEY,
+  isExpired,
   PROVENANCE_KEYS,
   sanitizeWhy,
   setExtra,
+  untilStateOf,
   type LearningEntry,
   type LearningsFile,
 } from "./learnings-file.ts";
@@ -125,6 +127,7 @@ export function evictEntries(
   entries: readonly LearningEntry[],
   protectedIds: ReadonlySet<string>,
   limit: number,
+  now?: Date,
 ): {
   entries: LearningEntry[];
   evictedIds: string[];
@@ -133,15 +136,31 @@ export function evictEntries(
   const excess = entries.length - limit;
   if (excess <= 0)
     return { entries: [...entries], evictedIds: [], evictedEntries: [] };
+  const deadline = (entry: LearningEntry): string | null => {
+    const state = untilStateOf(entry);
+    return now !== undefined && state.kind === "valid" && !isExpired(entry, now)
+      ? state.date
+      : null;
+  };
   const candidates = entries
     .map((entry, position) => ({ entry, position }))
     .filter(({ entry }) => !protectedIds.has(entry.id))
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      const x = deadline(a.entry),
+        y = deadline(b.entry);
+      return (
+        (x === null
+          ? y === null
+            ? 0
+            : -1
+          : y === null
+            ? 1
+            : x.localeCompare(y)) ||
         a.entry.seen - b.entry.seen ||
         a.entry.updated.localeCompare(b.entry.updated) ||
-        a.position - b.position,
-    )
+        a.position - b.position
+      );
+    })
     .slice(0, excess);
   const drop = new Set(candidates.map((c) => c.entry.id));
   return {
@@ -415,7 +434,7 @@ export function applyOps(
     }
   }
 
-  const evicted = evictEntries(next.entries, touched, MAX_ENTRIES);
+  const evicted = evictEntries(next.entries, touched, MAX_ENTRIES, ctx.now);
   next.entries = evicted.entries;
   const evictedIds = evicted.evictedIds;
 

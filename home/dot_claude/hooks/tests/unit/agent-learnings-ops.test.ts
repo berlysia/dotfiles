@@ -377,6 +377,71 @@ describe("applyOps update", () => {
 });
 
 describe("evictEntries", () => {
+  it("keeps the legacy ranking without a clock or without deadlines", () => {
+    const entries = [
+      entry(1, { seen: 5 }),
+      entry(2, { seen: 0, extra: [["until", "2026-12-01"]] }),
+    ];
+    deepStrictEqual(evictEntries(entries, new Set(), 1).evictedIds, [
+      entry(2).id,
+    ]);
+    entries[1] = entry(2, { seen: 0 });
+    deepStrictEqual(
+      evictEntries(entries, new Set(), 1),
+      evictEntries(entries, new Set(), 1, new Date(2026, 10, 25)),
+    );
+  });
+  it("evicts malformed deadlines with ordinary entries", () => {
+    const entries = [
+      entry(1, { seen: 0, extra: [["until", "2026-13-45"]] }),
+      entry(2, { seen: 5 }),
+      entry(3, { seen: 0, extra: [["until", "2026-11-25"]] }),
+    ];
+    deepStrictEqual(
+      evictEntries(entries, new Set(), 1, new Date(2026, 10, 25)).evictedIds,
+      [entry(1).id, entry(2).id],
+    );
+  });
+  it("evicts the lowest seen among forty-one equal deadlines", () => {
+    const entries = Array.from({ length: 41 }, (_, i) =>
+      entry(i + 1, { seen: 40 - i, extra: [["until", "2026-12-01"]] }),
+    );
+    deepStrictEqual(
+      evictEntries(entries, new Set([entry(1).id]), 40, new Date(2026, 10, 25))
+        .evictedIds,
+      [entry(41).id],
+    );
+  });
+  it("evicts the earliest active deadline, using the old ranking for ties", () => {
+    const entries = Array.from({ length: 41 }, (_, i) =>
+      entry(i + 1, {
+        seen: i,
+        extra: [["until", i < 2 ? "2026-12-01" : "2026-12-05"]],
+      }),
+    );
+    const r = evictEntries(
+      entries,
+      new Set([entry(1).id]),
+      40,
+      new Date(2026, 10, 25),
+    );
+    deepStrictEqual(r.evictedIds, [entry(2).id]);
+  });
+  it("protects active deadlines until ordinary entries are evicted", () => {
+    const entries = [
+      entry(1, { seen: 5 }),
+      entry(2, { seen: 6 }),
+      entry(3, { seen: 0, extra: [["until", "2026-12-01"]] }),
+    ];
+    deepStrictEqual(
+      evictEntries(entries, new Set(), 2, new Date(2026, 10, 25)).evictedIds,
+      [entry(1).id],
+    );
+    deepStrictEqual(
+      evictEntries(entries, new Set(), 2, new Date(2026, 11, 2)).evictedIds,
+      [entry(3).id],
+    );
+  });
   it("returns the entries untouched while under the limit", () => {
     const entries = [entry(1), entry(2)];
     const r = evictEntries(entries, new Set(), 2);

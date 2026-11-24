@@ -33,6 +33,90 @@ const f = (key: string, entries: LearningEntry[]): LearningsFile => ({
   entries,
 });
 
+it("prioritizes active deadlines by date before the existing ranking", () => {
+  const timed = (n: number, date: string) => ({
+    ...e(n, 0, "2026-10-01"),
+    extra: [["until", date]] as Array<[string, string]>,
+  });
+  const entries = [
+    e(1, 9, "2026-10-01"),
+    timed(2, "2026-12-05"),
+    timed(3, "2026-12-01"),
+    timed(4, "2026-11-25"),
+    timed(5, "2026-13-45"),
+  ];
+  const out = renderLearningsDetailed({
+    repo: f("k/a/b", entries),
+    common: null,
+    repoPath: "/r",
+    commonPath: "/c",
+    now: new Date(2026, 10, 25),
+  });
+  deepStrictEqual(
+    out?.shown.map((x) => x.id),
+    [4, 3, 2, 1, 5].map((n) => e(n, 0, "").id),
+  );
+});
+
+it("keeps active deadlines within the section budget", () => {
+  const entries = Array.from({ length: 40 }, (_, i) =>
+    e(i + 1, 10, "2026-10-01", "x".repeat(300)),
+  );
+  const timed = {
+    ...e(41, 0, "2026-10-01", "x".repeat(300)),
+    extra: [["until", "2026-12-01"]] as Array<[string, string]>,
+  };
+  const out = renderLearningsDetailed({
+    repo: f("k/a/b", [...entries, timed]),
+    common: null,
+    repoPath: "/r",
+    commonPath: "/c",
+    now: new Date(2026, 10, 25),
+  });
+  strictEqual(out?.shown[0]?.id, timed.id);
+  ok(out?.text.includes("省略"));
+});
+
+it("preserves output without deadlines and preserves legacy ordering without a clock", () => {
+  const input = {
+    repo: f("k/a/b", [e(1, 9, "2026-10-01"), e(2, 0, "2026-10-02")]),
+    common: null,
+    repoPath: "/r",
+    commonPath: "/c",
+  };
+  strictEqual(
+    renderLearnings(input),
+    renderLearnings({ ...input, now: new Date(2026, 10, 25) }),
+  );
+  input.repo.entries[1]?.extra.push(["until", "2026-12-01"]);
+  deepStrictEqual(
+    renderLearningsDetailed(input)?.shown.map((item) => item.id),
+    input.repo.entries.map((item) => item.id),
+  );
+});
+
+it("uses seen and updated to break equal-deadline ties", () => {
+  const entries = [
+    e(1, 0, "2026-10-02"),
+    e(2, 1, "2026-10-01"),
+    e(3, 0, "2026-10-03"),
+  ].map((entry) => ({
+    ...entry,
+    extra: [["until", "2026-12-01"]] as Array<[string, string]>,
+  }));
+  const out = renderLearningsDetailed({
+    repo: f("k/a/b", entries),
+    common: null,
+    repoPath: "/r",
+    commonPath: "/c",
+    now: new Date(2026, 10, 25),
+  });
+  deepStrictEqual(
+    out?.shown.map((item) => item.id),
+    [2, 3, 1].map((n) => e(n, 0, "").id),
+  );
+});
+
 describe("renderLearnings", () => {
   it("returns null when both are empty", () => {
     strictEqual(

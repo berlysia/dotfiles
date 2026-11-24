@@ -124,6 +124,16 @@ describe("buildSessionLearningsContext injection records", () => {
       env: env ?? {},
     });
 
+  it("places an active deadline before a more frequently seen entry", async () => {
+    const { home } = setup([
+      { ...entry(1, []), seen: 9 },
+      { ...entry(2, [["until", "2026-11-30"]]), seen: 0 },
+    ]);
+    const text = (await run(home)) ?? "";
+    ok(text.indexOf("title 2") < text.indexOf("title 1"));
+    ok(text.includes("title 2 (〜2026-11-30)"));
+  });
+
   it("records untagged and session items as kind session and gives no feedback hint", async () => {
     const { home, store } = setup([
       entry(1, []),
