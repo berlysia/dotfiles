@@ -24,7 +24,12 @@ import {
   SPEC_NORMALIZERS,
 } from "./document-hash.ts";
 import { sanitizeForDisplay } from "./sanitize-display.ts";
-import { SHARED_TMP_NAME, sharedTmpTarget } from "./shared-tmp.ts";
+import {
+  SHARED_TMP_NAME,
+  sharedTmpTarget,
+  spellWorktreeTmp,
+  findLinkedWorktree,
+} from "./shared-tmp.ts";
 import {
   extractDocumentTitle,
   readLatestApprovals,
@@ -728,11 +733,18 @@ export function classifyExemption(
   projectRoot: string,
   wfDir: string,
 ): Exemption | null {
-  const target = spellThroughSharedTmp(rawTarget, projectRoot);
+  const normalized = resolve(rawTarget);
+  const target = spellThroughSharedTmp(
+    spellWorktreeTmp(normalized, projectRoot),
+    projectRoot,
+  );
   if (target.startsWith(`${wfDir}/`) && target.endsWith(".md")) {
     return "workflow-document";
   }
   if (!target.startsWith(`${projectRoot}/`) && target !== projectRoot) {
+    const worktree = findLinkedWorktree(normalized, projectRoot);
+    if (worktree.kind === "same-repo" || worktree.kind === "unverifiable")
+      return null;
     return "outside-project";
   }
   return null;

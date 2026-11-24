@@ -17,9 +17,109 @@ import {
   linkSharedTmp,
   sharedTmpPaths,
   sharedTmpTarget,
+  spellWorktreeTmp,
+  findLinkedWorktree,
 } from "../../lib/shared-tmp.ts";
 import { isStrictlyUnderProjectSubdir } from "../../lib/workflow-fs.ts";
 import { classifyExemption } from "../../lib/workflow-gate.ts";
+import { isWorkflowDocumentEdit } from "../../lib/workflow-tool-input.ts";
+import {
+  isLessonsLearnedPath,
+  isPlanNumberedPath,
+  isSpecPath,
+} from "../../lib/workflow-paths.ts";
+import { listsTarget } from "../../lib/workflow-files.ts";
+
+test("worktree aliases share document identity before and after migration", () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "tmp-alias-")));
+  try {
+    const root = join(base, "main");
+    const wt = join(base, "wt");
+    const sibling = join(base, "sibling");
+    mkdirSync(join(root, ".tmp"), { recursive: true });
+    for (const dir of [wt, sibling]) {
+      const admin = join(root, ".git", "worktrees", basename(dir));
+      mkdirSync(admin, { recursive: true });
+      mkdirSync(dir);
+      writeFileSync(join(admin, "commondir"), "../..\n");
+      writeFileSync(join(dir, ".git"), `gitdir: ${admin}\n`);
+      symlinkSync(join(root, ".tmp"), join(dir, ".tmp"));
+    }
+    const wf = join(root, ".tmp/sessions/abcd1234");
+    const alias = join(wt, ".tmp/sessions/abcd1234");
+    const check = () => {
+      strictEqual(
+        spellWorktreeTmp(join(alias, "new.md"), root),
+        join(wf, "new.md"),
+      );
+      strictEqual(isSpecPath(join(alias, "spec.md"), wf), true);
+      strictEqual(isPlanNumberedPath(join(alias, "plan-1.md"), wf), true);
+      strictEqual(
+        isLessonsLearnedPath(join(alias, "lessons-learned.md"), wf),
+        true,
+      );
+      for (const [file, type] of [
+        ["spec.md", "spec"],
+        ["plan-1.md", "plan-numbered"],
+        ["plan.md", "plan"],
+        ["lessons-learned.md", "lessons-learned"],
+      ]) {
+        strictEqual(
+          isWorkflowDocumentEdit(
+            "Edit",
+            { file_path: join(alias, file as string) },
+            wf,
+          ).targetType,
+          type,
+        );
+      }
+    };
+    check();
+    const store = join(base, "store");
+    rmSync(join(root, ".tmp"), { recursive: true });
+    mkdirSync(store);
+    symlinkSync(store, join(root, ".tmp"));
+    check();
+    strictEqual(
+      spellWorktreeTmp(
+        `${wt}/.tmp/sessions/abcd1234/../otherses/plan.md`,
+        root,
+      ),
+      join(root, ".tmp/sessions/otherses/plan.md"),
+    );
+    strictEqual(
+      spellWorktreeTmp(`${wt}/src/../../other/x.ts`, root),
+      `${wt}/src/../../other/x.ts`,
+    );
+    strictEqual(
+      findLinkedWorktree(join(sibling, "new-dir/b.ts"), wt).kind,
+      "same-repo",
+    );
+    strictEqual(
+      listsTarget(
+        "## Files\n\n```\nsrc/a.ts\n```\n",
+        join(sibling, "src/a.ts"),
+        wt,
+      ),
+      true,
+    );
+    const foreignAdmin = join(base, "foreign/.git/worktrees/wt");
+    mkdirSync(foreignAdmin, { recursive: true });
+    writeFileSync(join(foreignAdmin, "commondir"), "../..\n");
+    writeFileSync(join(wt, ".git"), `gitdir: ${foreignAdmin}\n`);
+    strictEqual(
+      spellWorktreeTmp(join(alias, "plan.md"), root),
+      join(alias, "plan.md"),
+    );
+    writeFileSync(join(wt, ".git"), "broken");
+    strictEqual(
+      findLinkedWorktree(join(wt, "new-dir/b.ts"), root).kind,
+      "unverifiable",
+    );
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
 
 test("shared store is accepted only with private real directories", () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "shared-store-")));

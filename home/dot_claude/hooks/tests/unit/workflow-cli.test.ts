@@ -1930,6 +1930,48 @@ describe("workflow-cli: output provenance (spec K5)", () => {
     assert.equal(r.stdout, `wfDir=${wf}\nsource=derived\n`);
   });
 
+  it("dir appends a worktree spelling only for a same-repository shared .tmp", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "cli-wf-alias-")));
+    const wf = join(root, ".tmp/sessions/abcd1234");
+    const wt = join(root, "wt");
+    const admin = join(root, ".git/worktrees/wt");
+    mkdirSync(admin, { recursive: true });
+    mkdirSync(join(wt, "src"), { recursive: true });
+    mkdirSync(wf, { recursive: true });
+    writeFileSync(join(wt, ".git"), `gitdir: ${admin}\n`);
+    writeFileSync(join(admin, "commondir"), "../..\n");
+    symlinkSync(join(root, ".tmp"), join(wt, ".tmp"));
+    const base = { ...depsFor(wf), cwd: root };
+    const expected = `wfDir=${wf}\nsource=derived\n`;
+    for (const cwd of [wt, join(wt, "src")]) {
+      const r = runWorkflowCli(["dir"], { ...base, actualCwd: cwd });
+      assert.equal(
+        r.stdout,
+        `${expected}wfDirInWorktree=${wt}/.tmp/sessions/abcd1234\n`,
+      );
+    }
+    const round = runWorkflowCli(
+      ["round", join(wt, ".tmp/sessions/abcd1234/plan-1.md")],
+      base,
+    );
+    assert.equal(round.exitCode, 1);
+    assert.match(round.stderr, /bare file name/);
+    const other = realpathSync(mkdtempSync(join(tmpdir(), "cli-wf-other-")));
+    mkdirSync(join(other, ".git"));
+    for (const cwd of [root, other]) {
+      assert.equal(
+        runWorkflowCli(["dir"], { ...base, actualCwd: cwd }).stdout,
+        expected,
+      );
+    }
+    unlinkSync(join(wt, ".tmp"));
+    mkdirSync(join(wt, ".tmp"));
+    assert.equal(
+      runWorkflowCli(["dir"], { ...base, actualCwd: wt }).stdout,
+      expected,
+    );
+  });
+
   it("stamp and triage refuse a path and leave stdout empty", () => {
     const { wf } = seedWorkflow({
       doc: "plan-1.md",

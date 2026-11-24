@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { expandTilde } from "./path-utils.ts";
+import { spellWorktreeTmp } from "./shared-tmp.ts";
 
 const PLAN_FILENAME = "plan.md";
 const SPEC_FILENAME = "spec.md";
@@ -171,15 +172,19 @@ export function getWorkflowDirRelative(): string | null {
 }
 
 /**
- * Pure path predicates for spec / plan-N / lessons-learned within a workflow dir.
+ * Path predicates for spec / plan-N / lessons-learned within a workflow dir.
  * Used by P9/P10/P12 hooks (added in plan-1) to share path detection logic.
  * Reuses existing constants (SPEC_FILENAME, PLAN_NUMBERED_REGEX) for SSoT consistency.
  */
 export function isSpecPath(absPath: string, wfDir: string): boolean {
-  return absPath === resolve(wfDir, SPEC_FILENAME);
+  return (
+    spellWorktreeTmp(absPath, resolve(wfDir, "../../..")) ===
+    resolve(wfDir, SPEC_FILENAME)
+  );
 }
 
 export function isPlanNumberedPath(absPath: string, wfDir: string): boolean {
+  absPath = spellWorktreeTmp(absPath, resolve(wfDir, "../../.."));
   const prefix = `${wfDir}/`;
   if (!absPath.startsWith(prefix)) return false;
   const filename = absPath.slice(prefix.length);
@@ -187,7 +192,10 @@ export function isPlanNumberedPath(absPath: string, wfDir: string): boolean {
 }
 
 export function isLessonsLearnedPath(absPath: string, wfDir: string): boolean {
-  return absPath === resolve(wfDir, LESSONS_LEARNED_FILENAME);
+  return (
+    spellWorktreeTmp(absPath, resolve(wfDir, "../../..")) ===
+    resolve(wfDir, LESSONS_LEARNED_FILENAME)
+  );
 }
 
 const SESSION_ID_REGEX = /^[A-Za-z0-9_-]{8,}$/;

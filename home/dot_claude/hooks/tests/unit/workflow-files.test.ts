@@ -86,6 +86,7 @@ function repoWithWorktree() {
 
 function addWorktree(root: string, name: string): string {
   mkdirSync(join(root, ".git", "worktrees", name), { recursive: true });
+  writeFileSync(join(root, ".git", "worktrees", name, "commondir"), "../..\n");
   const worktree = join(root, ".git", "worktree", name);
   mkdirSync(join(worktree, "src"), { recursive: true });
   writeFileSync(
@@ -106,6 +107,7 @@ function addCurrentRootWorktree(
   mkdirSync(join(worktree, "src"), { recursive: true });
   writeFileSync(join(worktree, ".git"), `gitdir: ${admin}\n`);
   writeFileSync(join(admin, "gitdir"), `${join(worktree, ".git")}\n`);
+  writeFileSync(join(admin, "commondir"), "../..\n");
   return worktree;
 }
 
@@ -151,13 +153,11 @@ describe("workflow-files: findRepoToplevel (spec K2)", () => {
     );
   });
 
-  it("rejects a sibling worktree when the session root is itself a worktree", () => {
+  it("accepts a sibling worktree when the session root is itself a worktree", () => {
     const { root, worktree: b } = repoWithWorktree();
     const c = addWorktree(root, "c");
-    // b is the session root. Its .git is a file, so no gitdir can point under
-    // <b>/.git/worktrees/; c's gitdir points under <root>/.git/worktrees/.
-    strictEqual(findRepoToplevel(join(c, "src", "a.ts"), b), b);
-    strictEqual(listsTarget(doc("src/a.ts"), join(c, "src", "a.ts"), b), false);
+    strictEqual(findRepoToplevel(join(c, "src", "a.ts"), b), c);
+    strictEqual(listsTarget(doc("src/a.ts"), join(c, "src", "a.ts"), b), true);
   });
 
   it("does not look above the project root", () => {

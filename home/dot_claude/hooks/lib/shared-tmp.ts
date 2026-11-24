@@ -9,12 +9,85 @@ import {
   rmdirSync,
   symlinkSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 
 /** The directory name a linked worktree shares with its main worktree. */
 export const SHARED_TMP_NAME = ".tmp";
+
+export type LinkedWorktree =
+  | { kind: "same-repo"; root: string }
+  | { kind: "not-linked" | "different-repo" | "unverifiable" };
+
+function commonDirectory(root: string): string | null {
+  try {
+    const dotGit = join(root, ".git");
+    if (lstatSync(dotGit).isDirectory()) return realpathSync(dotGit);
+    const gitdir = readGitdirFile(root);
+    if (gitdir === null) return null;
+    const common = readFileSync(join(gitdir, "commondir"), "utf8").trim();
+    return common ? realpathSync(resolve(gitdir, common)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Find the nearest repository boundary without invoking git, including missing targets. */
+export function findLinkedWorktree(
+  target: string,
+  root: string,
+): LinkedWorktree {
+  let dir = resolve(target);
+  for (;;) {
+    let stat;
+    try {
+      stat = lstatSync(join(dir, ".git"));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR")
+        return { kind: "unverifiable" };
+    }
+    if (stat) {
+      if (!stat.isFile()) return { kind: "not-linked" };
+      const common = commonDirectory(dir);
+      const rootCommon = commonDirectory(root);
+      if (common === null || rootCommon === null)
+        return { kind: "unverifiable" };
+      return common === rootCommon
+        ? { kind: "same-repo", root: dir }
+        : { kind: "different-repo" };
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return { kind: "not-linked" };
+    dir = parent;
+  }
+}
+
+/** Re-spell a linked worktree's shared .tmp through the workflow's fixed root. */
+export function spellWorktreeTmp(target: string, root: string): string {
+  const normalized = resolve(target);
+  const worktree = findLinkedWorktree(normalized, root);
+  if (worktree.kind !== "same-repo") return target;
+  const tmp = join(worktree.root, SHARED_TMP_NAME);
+  if (normalized !== tmp && !normalized.startsWith(`${tmp}/`)) return target;
+  try {
+    const rootTmp = join(root, SHARED_TMP_NAME);
+    if (realpathSync(tmp) === realpathSync(rootTmp)) {
+      return join(rootTmp, relative(tmp, normalized));
+    }
+  } catch {
+    // An absent or unreadable .tmp cannot establish an alias.
+  }
+  return target;
+}
 
 /**
  * Link `<worktreeRoot>/.tmp` to `<mainRoot>/.tmp` (absolute), creating the

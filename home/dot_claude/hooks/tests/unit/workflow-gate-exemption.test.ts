@@ -74,9 +74,17 @@ function makeStoreShared(prefix: string): {
 
 describe("classifyExemption with the shared .tmp store", () => {
   it("treats the store's plan.md as a workflow document and gates its cache", () => {
-    const { wt, store, restore } = makeStoreShared("gate-store-");
+    const { main, wt, store, restore } = makeStoreShared("gate-store-");
     try {
       const wfDir = join(wt, ".tmp", "sessions", "abcd1234");
+      strictEqual(
+        classifyExemption(
+          join(wt, ".tmp/sessions/abcd1234/plan.md"),
+          main,
+          join(main, ".tmp/sessions/abcd1234"),
+        ),
+        "workflow-document",
+      );
       strictEqual(
         classifyExemption(
           join(store, "sessions", "abcd1234", "plan.md"),
@@ -100,6 +108,45 @@ describe("classifyExemption with the shared .tmp store", () => {
 });
 
 describe("classifyExemption with a shared .tmp", () => {
+  it("classifies linked worktree documents and gates implementation and ledgers", () => {
+    const { main, wt } = makeSharedTmp();
+    const wf = join(main, ".tmp/sessions/abcd1234");
+    strictEqual(
+      classifyExemption(join(wt, ".tmp/sessions/abcd1234/plan.md"), main, wf),
+      "workflow-document",
+    );
+    for (const path of [
+      ".tmp/sessions/abcd1234/approvals.log",
+      "src/a.ts",
+      "new-dir/b.ts",
+    ]) {
+      strictEqual(classifyExemption(join(wt, path), main, wf), null);
+    }
+    strictEqual(
+      classifyExemption(`${wt}/src/../../other/x.ts`, main, wf),
+      "outside-project",
+    );
+    writeFileSync(join(wt, ".git"), "broken");
+    strictEqual(classifyExemption(join(wt, "src/a.ts"), main, wf), null);
+  });
+
+  it("gates a sibling worktree when the project root is linked", () => {
+    const { main, wt } = makeSharedTmp();
+    const sibling = join(main, "../sibling");
+    mkdirSync(sibling);
+    writeFileSync(
+      join(sibling, ".git"),
+      `gitdir: ${join(main, ".git/worktrees/wt")}\n`,
+    );
+    strictEqual(
+      classifyExemption(
+        join(sibling, "new-dir/b.ts"),
+        wt,
+        join(wt, ".tmp/sessions/abcd1234"),
+      ),
+      null,
+    );
+  });
   it("gates hook state addressed by the main worktree's real path", () => {
     const { main, wt } = makeSharedTmp();
     const wfDir = join(wt, ".tmp", "sessions", "abcd1234");
