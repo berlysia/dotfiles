@@ -521,6 +521,7 @@ function runShowArchived(
   const repo = filterShow(activeEntries(repoAll, now), show);
   const common = filterShow(activeEntries(commonAll, now), show);
   const rendered = renderLearningsDetailed({
+    now,
     repo,
     common,
     repoPath,
@@ -939,6 +940,7 @@ function runShow(
       }
     }
     const rendered = renderLearningsDetailed({
+      now: deps.now,
       repo,
       common,
       repoPath,
@@ -2616,6 +2618,7 @@ async function runPromote(
           reason: `${id} は現在の repo のファイルに無い（common.md の項目は移せない）`,
         };
       const preview = promoteManually({
+        now: deps.now,
         repoKey,
         today: todayOf(deps.now),
         repoFile: repo.value,
@@ -2680,6 +2683,7 @@ async function runPromote(
       )
         return fail(`${id} が確認の後に変わった。やり直す`);
       const moved = promoteManually({
+        now: deps.now,
         repoKey,
         today: todayOf(deps.now),
         repoFile: repo.value,
@@ -3312,6 +3316,16 @@ function runStatus(deps: RunLearningsCliDeps): RunLearningsCliResult {
   }
 
   lines.push(archiveStatusLine(store, deps));
+  const archiveRepoKey = resolveRepoKey(deps.cwd, deps.runGit);
+  for (const key of [archiveRepoKey, COMMON_KEY]) {
+    if (key === null) continue;
+    const archive = readArchive(store, key);
+    if (!archive.ok) continue;
+    for (const entry of activeEntries(archive.value, deps.now).entries) {
+      if (untilStateOf(entry).kind === "valid")
+        lines.push(`evicted-timed: ${entry.id}`);
+    }
+  }
   lines.push(...expiryStatusLines(store, deps));
   lines.push(...reviewStatusLines(store, deps));
   const jobs = countJobs(store);

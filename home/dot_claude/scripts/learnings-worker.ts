@@ -564,6 +564,7 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
       const promoted = applyPromotes({
         repoKey: job.repoKey,
         today: stamp,
+        now: deps.now(),
         repoFile: next.file,
         others,
         common: common.value,

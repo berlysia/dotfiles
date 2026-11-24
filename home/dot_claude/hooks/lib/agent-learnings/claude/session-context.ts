@@ -194,6 +194,7 @@ export async function buildSessionLearningsContext(input: {
   const repo = sessionOnly(repoFile);
   const common = sessionOnly(commonFile);
   const rendered = renderLearningsDetailed({
+    now: input.now,
     repo: repo.file,
     common: common.file,
     sceneOnlyCount: repo.dropped + common.dropped,
