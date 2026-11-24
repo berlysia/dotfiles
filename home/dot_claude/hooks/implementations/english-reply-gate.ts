@@ -42,9 +42,18 @@ const hook = defineHook({
       // stop_hook_active is shared by every Stop hook, so this also stays
       // quiet on a re-entry caused by another hook. Accepted: it keeps this
       // hook from needing a counter file of its own.
-      if (stop_hook_active) return context.success({});
-
       const message = last_assistant_message ?? "";
+      if (stop_hook_active) {
+        if (isEnglishProse(message)) {
+          logEvent(
+            "Stop",
+            context.input.session_id,
+            "english-reply-gate: skipped (stop_hook_active)",
+          );
+        }
+        return context.success({});
+      }
+
       if (!isEnglishProse(message)) return context.success({});
 
       // An unreadable transcript counts as "did not ask": a wrong block costs

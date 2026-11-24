@@ -2,11 +2,13 @@
 // prose, and whether the user asked for English. No I/O lives here so the
 // thresholds can be exercised with a table of strings.
 
-// Thresholds measured on 4,195 final replies from recent sessions: Japanese
-// replies never fell below a kana ratio of 0.087, English ones sat under 0.02
-// (plus a few quote-heavy ones up to 0.05). Replies under 200 Latin letters
-// are short status lines; a rewrite round trip is not worth it for those.
-const MIN_LATIN_LETTERS = 200;
+// Kana ratio measured on 4,195 final replies: Japanese replies never fell
+// below 0.087, English ones sat under 0.02 (a few quote-heavy ones up to 0.05).
+// Letter floor measured on 722 final replies: every reply under the kana limit
+// with at least 20 Latin letters was English (the shortest had 53); below 20
+// only "ok" matched. Short English status lines reach the user too, so they
+// are not exempt.
+const MIN_LATIN_LETTERS = 20;
 const KANA_RATIO_LIMIT = 0.05;
 
 const FENCED_CODE = /```[\s\S]*?(?:```|$)/g;
