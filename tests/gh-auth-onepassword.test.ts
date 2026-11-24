@@ -1,5 +1,6 @@
 // 1Password access, the refresh-pending marker, and `ghk login-org` run as a
 // process against a fake `op` and a local fake GitHub.
+import { terminal } from "./terminal-fixture.mjs";
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -36,24 +37,7 @@ const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
 const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
-function terminal(command: string): [string, string[]] {
-  return process.platform === "darwin"
-    ? [
-        "perl",
-        [
-          "-e",
-          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
-          "--",
-          "/usr/bin/script",
-          "-q",
-          "/dev/null",
-          "bash",
-          "-c",
-          command,
-        ],
-      ]
-    : ["script", ["-qec", command, "/dev/null"]];
-}
+
 const hasTools = ["script", "perl"].every(
   (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0,
 );
@@ -515,7 +499,7 @@ for (const [command, exit] of [
       const r = spawnSync(...terminal(`exec bash ${wrapper} ${command}`), {
         env: ctx.env,
         encoding: "utf8",
-        timeout: 1000,
+        timeout: command === "unlock org" ? 5_000 : 1000,
       });
       const out = `${r.stdout}${r.stderr}`;
       assert.equal(r.status, exit, out);

@@ -1,3 +1,4 @@
+import { terminal } from "./terminal-fixture.mjs";
 import { callMain, launchdJob, runFakeBun } from "./gh-auth-direct.mjs";
 import { main as unlockMain } from "../home/dot_local/share/gh-auth/ghtkn-unlock.ts";
 import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
@@ -24,24 +25,6 @@ const script = spawnSync("sh", ["-c", "command -v script"], {
 }).stdout?.trim();
 const scriptPath = script && path.resolve(script);
 
-function terminal(command) {
-  return process.platform === "darwin"
-    ? [
-        "perl",
-        [
-          "-e",
-          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
-          "--",
-          scriptPath,
-          "-q",
-          "/dev/null",
-          "bash",
-          "-c",
-          command,
-        ],
-      ]
-    : [scriptPath, ["-qec", command, "/dev/null"]];
-}
 const hasTools =
   Boolean(scriptPath) &&
   spawnSync("sh", ["-c", "command -v perl"]).status === 0;
@@ -299,7 +282,7 @@ exec /usr/bin/perl "$@"
 // Runs the wrapper with a terminal (script) or without one (setsid).
 function argv(withTty) {
   return withTty
-    ? terminal(`exec bash ${wrapper} unlock mine`)
+    ? terminal(`exec bash ${wrapper} unlock mine`, scriptPath)
     : [
         "perl",
         [
@@ -462,7 +445,8 @@ function runAsyncProcess(ctx, { args = [], extraEnv = {}, command } = {}) {
     assert.equal(fifo.status, 0, "the hold FIFO must be created");
   }
   const [cmd, cmdArgs] =
-    command ?? terminal(`exec bash ${wrapper} unlock mine ${args.join(" ")}`);
+    command ??
+    terminal(`exec bash ${wrapper} unlock mine ${args.join(" ")}`, scriptPath);
   return new Promise((resolve) => {
     const child = spawn(cmd, cmdArgs, {
       env: { ...ctx.env, ...extraEnv },

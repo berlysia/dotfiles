@@ -6,6 +6,7 @@
 // (FAKE_BUN_STUB=0, used for the AI-environment refusal and `ghk status`, which
 // run the real TypeScript). `script` gives the child a terminal; `setsid`
 // takes it away.
+import { terminal } from "./terminal-fixture.mjs";
 import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -103,24 +104,7 @@ if [ "$FAKE_BUN_STUB" = 1 ]; then
 fi
 exec "${realBun}" run --silent "$script" "$@"
 `;
-function terminal(command) {
-  return process.platform === "darwin"
-    ? [
-        "perl",
-        [
-          "-e",
-          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
-          "--",
-          "/usr/bin/script",
-          "-q",
-          "/dev/null",
-          "bash",
-          "-c",
-          command,
-        ],
-      ]
-    : ["script", ["-qec", command, "/dev/null"]];
-}
+
 const noTerminal = (args) => [
   "perl",
   [
