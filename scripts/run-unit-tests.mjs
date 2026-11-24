@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OS_ONLY } from "./os-only-tests.mjs";
+import { OS_ONLY, SLOW_ON } from "./os-only-tests.mjs";
 import { DEFAULT_LIMIT, selectRelatedTests } from "./select-related-tests.mjs";
 
 const PRELOAD = "./home/dot_claude/hooks/tests/preload-test-env.mjs";
@@ -52,10 +52,32 @@ const files = passArgs.filter((arg) => !arg.startsWith("-"));
 
 // A renamed or deleted file would leave a stale entry that silently stops
 // excluding anything, so the table is checked on every run.
-const stale = Object.keys(OS_ONLY).filter((file) => !existsSync(file));
+for (const [file, entry] of Object.entries(SLOW_ON)) {
+  if (
+    Object.hasOwn(OS_ONLY, file) ||
+    !entry ||
+    !Array.isArray(entry.platforms) ||
+    entry.platforms.length === 0 ||
+    entry.platforms.some(
+      (value) => typeof value !== "string" || !value.trim(),
+    ) ||
+    typeof entry.reason !== "string" ||
+    !entry.reason.trim() ||
+    typeof entry.measured !== "string" ||
+    !entry.measured.trim()
+  ) {
+    console.error(
+      `run-unit-tests: invalid or duplicate SLOW_ON entry: ${file}`,
+    );
+    process.exit(2);
+  }
+}
+const stale = [
+  ...new Set([...Object.keys(OS_ONLY), ...Object.keys(SLOW_ON)]),
+].filter((file) => !existsSync(file));
 if (stale.length > 0) {
   console.error(
-    `run-unit-tests: OS_ONLY names missing files: ${stale.join(", ")}`,
+    `run-unit-tests: test tables name missing files: ${stale.join(", ")}`,
   );
   process.exit(2);
 }
@@ -68,10 +90,19 @@ function stopWithoutRunning(lines) {
 }
 
 function reportExcluded(excluded) {
-  return excluded.map(
-    ({ file, os, reason }) =>
-      `skipping ${file} on ${platform} (${os.join(", ")} only: ${reason})`,
-  );
+  return excluded
+    .filter((entry) => !entry.slow)
+    .map(
+      ({ file, os, reason }) =>
+        `skipping ${file} on ${platform} (${os.join(", ")} only: ${reason})`,
+    );
+}
+
+function reportSlow(count) {
+  if (count > 0)
+    console.error(
+      `run-unit-tests: skipped ${count} slow file(s) on ${platform} to keep the unit time budget; run them with RUN_SLOW_TESTS=1 bun run test`,
+    );
 }
 
 function stopOverLimit(result) {
@@ -111,6 +142,8 @@ if (relatedStaged !== undefined) {
     readFile: (path) => readFileSync(path, "utf8"),
     platform,
     osOnly: OS_ONLY,
+    slowOn: SLOW_ON,
+    runSlow: process.env.RUN_SLOW_TESTS === "1",
     limit,
   });
   if (result.kind === "none") {
@@ -118,6 +151,8 @@ if (relatedStaged !== undefined) {
       "NOT RUN: no unit test is related to the staged files.",
     ]);
   }
+  if (result.excluded)
+    reportSlow(result.excluded.filter((entry) => entry.slow).length);
   if (result.kind === "os-excluded") {
     stopWithoutRunning([
       ...reportExcluded(result.excluded),
@@ -134,8 +169,18 @@ if (relatedStaged !== undefined) {
   candidates = result.files;
 }
 
+let slowCount = 0;
 const selected = candidates.filter((file) => {
   const entry = OS_ONLY[file];
+  if (
+    (!entry || entry.os.includes(platform)) &&
+    relatedStaged === undefined &&
+    process.env.RUN_SLOW_TESTS !== "1" &&
+    SLOW_ON[file]?.platforms.includes(platform)
+  ) {
+    slowCount++;
+    return false;
+  }
   if (!entry || entry.os.includes(platform)) return true;
   if (relatedStaged === undefined) {
     console.error(
@@ -144,6 +189,8 @@ const selected = candidates.filter((file) => {
   }
   return false;
 });
+
+reportSlow(slowCount);
 
 // node --test with no file arguments searches the working directory for every
 // test, so an empty list must not reach it.

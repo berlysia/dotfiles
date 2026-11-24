@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, describe } from "node:test";
-import { OS_ONLY } from "../scripts/os-only-tests.mjs";
+import { OS_ONLY, SLOW_ON } from "../scripts/os-only-tests.mjs";
 import {
   parseNameStatusZ,
   selectRelatedTests,
@@ -250,7 +251,7 @@ describe("selectRelatedTests", () => {
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "run-unit-tests-")));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-function makeFixture(name, files, osOnly = OS_ONLY) {
+function makeFixture(name, files, osOnly = OS_ONLY, slowOn = {}) {
   const dir = join(scratch, name);
   mkdirSync(join(dir, "tests"), { recursive: true });
   symlinkSync(join(REPO, "home"), join(dir, "home"));
@@ -260,10 +261,11 @@ function makeFixture(name, files, osOnly = OS_ONLY) {
   }
   writeFileSync(
     join(dir, "scripts/os-only-tests.mjs"),
-    `export const OS_ONLY = ${JSON.stringify(osOnly)};\n`,
+    `export const OS_ONLY = ${JSON.stringify(osOnly)}; export const SLOW_ON = ${JSON.stringify(slowOn)};\n`,
   );
   // The runner refuses to start when its OS table names a missing file.
-  for (const file of Object.keys(osOnly)) writeFileSync(join(dir, file), "");
+  for (const file of new Set([...Object.keys(osOnly), ...Object.keys(slowOn)]))
+    writeFileSync(join(dir, file), "");
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -413,4 +415,129 @@ describe("run-unit-tests --related-staged", () => {
     assert.match(r.out, /ARGV:/);
     assert.doesNotMatch(r.out, /--related-/);
   });
+});
+
+const SLOW_FIXTURE = {
+  "tests/a.test.mjs": {
+    platforms: ["darwin"],
+    reason: "budget",
+    measured: "1s",
+  },
+};
+test("slow files are excluded only on their platform unless opted in", () => {
+  const dir = makeFixture(
+    "slow",
+    { "tests/a.test.mjs": `console.log("SLOW-RAN"); ${PASSING}` },
+    {},
+    SLOW_FIXTURE,
+  );
+  for (const [platform, optIn, runs] of [
+    ["darwin", "0", false],
+    ["darwin", "1", true],
+    ["linux", "0", true],
+  ]) {
+    const r = runRunner(dir, ["tests/a.test.mjs"], {
+      RUN_UNIT_TESTS_PLATFORM: platform,
+      RUN_SLOW_TESTS: optIn,
+    });
+    assert.equal(r.status, 0, r.err);
+    assert.equal(r.out.includes("SLOW-RAN"), runs);
+    assert.equal(
+      (r.err.match(/skipped 1 slow file\(s\) on darwin/g) ?? []).length,
+      runs ? 0 : 1,
+    );
+    if (!runs) assert.match(r.err, /RUN_SLOW_TESTS=1 bun run test/);
+  }
+});
+test("related slow files are reported and not run", () => {
+  const dir = makeFixture(
+    "slow-related",
+    { "tests/a.test.mjs": PASSING },
+    {},
+    SLOW_FIXTURE,
+  );
+  const r = runRunner(
+    dir,
+    [stagedFile(dir, "tests/a.test.mjs"), "tests/a.test.mjs"],
+    { RUN_UNIT_TESTS_PLATFORM: "darwin" },
+  );
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.err, /skipped 1 slow file\(s\) on darwin/);
+  assert.doesNotMatch(r.out, /ok 1/);
+  const selection = select(
+    { "tests/a.test.mjs": "" },
+    staged("tests/a.test.mjs"),
+    { platform: "darwin", slowOn: SLOW_FIXTURE },
+  );
+  assert.equal(selection.excluded[0].reason, "slow on darwin");
+});
+test("slow exclusions are reported even when related runnable files exceed the limit", () => {
+  const dir = makeFixture(
+    "slow-over-limit",
+    {
+      "tests/a.test.mjs": PASSING,
+      "tests/b.test.mjs": PASSING,
+      "tests/c.test.mjs": PASSING,
+    },
+    {},
+    SLOW_FIXTURE,
+  );
+  const r = runRunner(
+    dir,
+    [
+      stagedFile(
+        dir,
+        "tests/a.test.mjs",
+        "tests/b.test.mjs",
+        "tests/c.test.mjs",
+      ),
+      "--related-limit=1",
+      "tests/a.test.mjs",
+      "tests/b.test.mjs",
+      "tests/c.test.mjs",
+    ],
+    { RUN_UNIT_TESTS_PLATFORM: "darwin" },
+  );
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.err, /skipped 1 slow file\(s\) on darwin/);
+  assert.match(r.err, /2 related unit test files/);
+});
+test("invalid slow entries and overlapping tables stop before execution", () => {
+  for (const [name, os, slow] of [
+    [
+      "duplicate",
+      { "tests/a.test.mjs": { os: ["linux"], reason: "x" } },
+      SLOW_FIXTURE,
+    ],
+    [
+      "missing-measured",
+      {},
+      { "tests/a.test.mjs": { platforms: ["darwin"], reason: "x" } },
+    ],
+    [
+      "missing-file",
+      {},
+      {
+        "tests/missing.test.mjs": {
+          platforms: ["darwin"],
+          reason: "x",
+          measured: "x",
+        },
+      },
+    ],
+  ]) {
+    const dir = makeFixture(name, { "tests/a.test.mjs": PASSING }, os, slow);
+    if (name === "missing-file") rmSync(join(dir, "tests/missing.test.mjs"));
+    const r = runRunner(dir, ["tests/a.test.mjs"]);
+    assert.equal(r.status, 2, r.err);
+    assert.match(r.err, /tests\/(?:a|missing)\.test\.mjs/);
+    assert.doesNotMatch(r.out, /ok 1/);
+  }
+});
+test("real tables and the suggested command cover all slow files", () => {
+  assert.deepEqual(Object.keys(OS_ONLY), ["tests/wsl-lag-snapshot.test.mjs"]);
+  assert.equal(Object.keys(SLOW_ON).length, 10);
+  const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"));
+  for (const file of Object.keys(SLOW_ON))
+    assert.ok(pkg.scripts.test.includes(file), file);
 });
