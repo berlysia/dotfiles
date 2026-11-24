@@ -75,6 +75,18 @@ Codex では、heredoc を含む `send` は allow の rule に一致せず、承
 
 本文と見出しは、送り先の private repo の Issue に載る。`repoKey`（作業中のリポジトリ）と `host` は自動で付く。CLI は home のパス、内部の URL、client の名前を伏せない。確認はエージェントが行う。
 
+## 宛先の無い repo で保留になったとき
+
+作業中の repo に origin が無いと `source-unknown`、宛先の設定に無い org（会社の repo など）だと `destination-unverified` で、件は送られずに手元に残る。個人用の宛先へ流さないための設計である。
+
+件が dotfiles の物についてで、作業中の repo の中身に関わらないときは、次の手順で送り直す。
+
+1. 本文と見出しから、作業中の repo に固有の情報（repo 名、パス、セッション id、業務の内容）を抜く。
+2. dotfiles の checkout（`~/.local/share/chezmoi`）を cwd にして、`send` し直す。
+3. 保留の件を `dotfiles-feedback drop <id>` で捨てる。
+
+固有の情報を抜けないとき、または件が作業中の repo の中身に関わるときは、送り直さずに利用者へ伝える。
+
 ## 送った後
 
 出力に出る id を、利用者に伝える。
