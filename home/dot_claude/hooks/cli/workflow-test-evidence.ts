@@ -5,7 +5,12 @@ import {
   isRegularDocument,
   recordNone,
   recordRun,
+  readEvidence,
 } from "../lib/test-evidence.ts";
+import {
+  evaluateEvidence,
+  evidenceRejectionText,
+} from "../lib/workflow-approval.ts";
 import { resolveCliDeps, resolveTargetWfDir } from "./workflow.ts";
 
 const USAGE =
@@ -79,7 +84,18 @@ export async function runEvidenceCli(argv: string[]): Promise<number> {
     process.stderr.write("document has no Review Status\n");
     return 2;
   }
-  if (command) return recordRun(target.wfDir, doc, hash, command);
+  if (command) {
+    const exit = await recordRun(target.wfDir, doc, hash, command);
+    if (exit === 0) {
+      const result = evaluateEvidence(readEvidence(target.wfDir), doc, hash);
+      process.stdout.write(
+        result.ok
+          ? "stamp will accept this record\n"
+          : `stamp will not accept this record: ${evidenceRejectionText(result)}\n`,
+      );
+    }
+    return exit;
+  }
   try {
     recordNone(target.wfDir, doc, hash, reason ?? "");
   } catch (error) {

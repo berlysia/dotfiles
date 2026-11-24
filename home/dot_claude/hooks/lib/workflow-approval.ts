@@ -31,18 +31,55 @@ export function evidenceBasis(
   doc: string,
   hash: string,
 ): EvidenceRecord | undefined {
-  const records = readEvidence(wfDir).filter(
-    (r) => r.doc === doc && r.hash === hash,
-  );
-  return (
-    records.findLast(
+  const result = evaluateEvidence(readEvidence(wfDir), doc, hash);
+  return result.ok ? result.basis : undefined;
+}
+
+export type EvidenceRejectionReason =
+  | "no-record"
+  | "stale-hash"
+  | "passed"
+  | "no-fresh-test"
+  | "tracked-test";
+export function evaluateEvidence(
+  records: EvidenceRecord[],
+  doc: string,
+  hash: string,
+):
+  | { ok: true; basis: EvidenceRecord }
+  | { ok: false; reason: EvidenceRejectionReason; detail?: string[] } {
+  const matching = records.filter((r) => r.doc === doc && r.hash === hash);
+  const basis =
+    matching.findLast(
       (r) =>
         r.kind === "run" &&
         r.exit !== 0 &&
         r.data.fresh.length > 0 &&
         r.data.trackedTests.length === 0,
-    ) ?? records.findLast((r) => r.kind === "none")
-  );
+    ) ?? matching.findLast((r) => r.kind === "none");
+  if (basis) return { ok: true, basis };
+  if (!records.some((r) => r.doc === doc))
+    return { ok: false, reason: "no-record" };
+  if (!matching.length) return { ok: false, reason: "stale-hash" };
+  const run = matching.findLast((r) => r.kind === "run");
+  if (!run) return { ok: false, reason: "no-record" };
+  if (run.exit === 0) return { ok: false, reason: "passed" };
+  if (!run.data.fresh.length) return { ok: false, reason: "no-fresh-test" };
+  return {
+    ok: false,
+    reason: "tracked-test",
+    detail: run.data.trackedTests.slice(0, 3),
+  };
+}
+
+export function evidenceRejectionText(result: {
+  reason: EvidenceRejectionReason;
+  detail?: string[];
+}): string {
+  const detail = result.detail
+    ?.map((path) => sanitizeEvidenceText(path).replace(/[\r\n]/g, " "))
+    .join(", ");
+  return `${result.reason}${detail ? ` ${detail}` : ""}`;
 }
 
 export function evidenceSummary(record: EvidenceRecord): string {

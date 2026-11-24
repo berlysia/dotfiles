@@ -2,18 +2,6 @@
 
 2026-11-08 に dotfiles-feedback の 34 件を、2026-11-24 に 23 件をトリアージした。#73 は ADR-0093、#72 は `SLOW_ON` の表、#79 は #838、#85 は #840、#88 は #839 で片付いた。#82 の無視ファイルの消失と #89 の管理者権限の merge は、利用者が今の挙動と ADR-0046 を保つと決めたので外した。そのうち、設計の判断が要るため直さなかった件をここに置く。番号は berlysia/dotfiles-feedback の Issue 番号で、`L` の付く件は GitHub にまだ届いていない手元の件（id を併記）である。
 
-## `round` が追加の reviewer の `workflow-review:` の行を出さない
-
-- 対象: ADR-0093 の続き（2026-11-24 に見つけた）
-- 現状: `workflow-cli round` は、常駐の reviewer の分だけ `workflow-review:` の行を出す。plan-review-automation の hook が内容から足す reviewer（security-vulnerability-analyzer など）の行は出ないので、モデルが同じ形の行を手で組み立てている。
-- 判断すること: `round` が hook と同じ推奨を計算して行を出すか、hook の案内に round の番号の分かる行を出すか。
-
-## `workflow-test-evidence` が証跡を受け付けなかった理由を出さない
-
-- 対象: 2026-11-24 に見つけた
-- 現状: `workflow-test-evidence plan.md -- node --import <git 管理下の preload> --test <scratchpad のテスト>` で落ちる記録を残しても、`stamp` は `test evidence missing` を返した。`bun test <scratchpad のテスト>` で記録し直すと通った。引数に git 管理下のファイルが混じると、新しく書いたテストの証跡と認めない、と推測しているが確かめていない。
-- 判断すること: 受け付けなかった記録について、どの条件を満たさなかったかを `stamp` か `workflow-test-evidence` が出すか。
-
 ## compaction-testament を worktree 隔離のセッションで使えるようにする
 
 - 対象: #29、#30

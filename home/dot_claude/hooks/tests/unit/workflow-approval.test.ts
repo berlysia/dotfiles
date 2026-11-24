@@ -34,7 +34,67 @@ import {
   parseApprovalUtterance,
   projectApprovalText,
   readLatestApprovals,
+  evaluateEvidence,
 } from "../../lib/workflow-approval.ts";
+import type { EvidenceRecord } from "../../lib/test-evidence.ts";
+
+describe("evidence rejection reasons", () => {
+  const run: EvidenceRecord = {
+    at: "2026-01-01",
+    doc: "plan.md",
+    hash: "a",
+    kind: "run",
+    exit: 1,
+    data: { argv: [], tail: "", fresh: ["new.test.ts"], trackedTests: [] },
+  };
+  it("reports the first applicable reason and preserves earlier valid evidence", () => {
+    assert.deepEqual(evaluateEvidence([], "plan.md", "a"), {
+      ok: false,
+      reason: "no-record",
+    });
+    assert.deepEqual(evaluateEvidence([run], "plan.md", "b"), {
+      ok: false,
+      reason: "stale-hash",
+    });
+    const passed = { ...run, exit: 0 };
+    assert.deepEqual(evaluateEvidence([passed], "plan.md", "a"), {
+      ok: false,
+      reason: "passed",
+    });
+    assert.deepEqual(
+      evaluateEvidence(
+        [{ ...run, data: { ...run.data, fresh: [] } }],
+        "plan.md",
+        "a",
+      ),
+      { ok: false, reason: "no-fresh-test" },
+    );
+    assert.deepEqual(
+      evaluateEvidence(
+        [{ ...run, data: { ...run.data, trackedTests: ["old.test.ts"] } }],
+        "plan.md",
+        "a",
+      ),
+      { ok: false, reason: "tracked-test", detail: ["old.test.ts"] },
+    );
+    assert.deepEqual(evaluateEvidence([run, passed], "plan.md", "a"), {
+      ok: true,
+      basis: run,
+    });
+    const none: EvidenceRecord = {
+      at: "2026-01-01",
+      doc: "plan.md",
+      hash: "a",
+      kind: "none",
+      exit: null,
+      data: { reason: "x" },
+    };
+    assert.deepEqual(evaluateEvidence([none, passed], "plan.md", "a"), {
+      ok: true,
+      basis: none,
+    });
+  });
+});
 
 const H1 = "a".repeat(64);
 const H2 = "b".repeat(64);
