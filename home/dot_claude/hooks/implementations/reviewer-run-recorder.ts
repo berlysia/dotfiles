@@ -20,7 +20,7 @@ import {
   openSync,
   writeSync,
 } from "node:fs";
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { defineHook } from "cc-hooks-ts";
 import {
   isRecordedAgentSlug,
@@ -43,6 +43,40 @@ const LEDGER_FILENAME = "reviewer-runs.log";
  */
 export { REVIEWER_SLUGS };
 
+function metadata(
+  prompt: string,
+  wfDir: string,
+  slug: string,
+): { suffix: string; reason?: string } {
+  const lines = prompt.split("\n");
+  const matches = lines.filter((line) => line.startsWith("workflow-review: "));
+  if (matches.length === 0) return { suffix: "" };
+  const index = lines[0] === "executor: codex" ? 5 : 0;
+  if (matches.length > 1 || !lines[index]?.startsWith("workflow-review: "))
+    return { suffix: "", reason: "multiple lines" };
+  let value: { doc?: string; round?: number; reviewer?: string };
+  try {
+    value = JSON.parse(lines[index].slice("workflow-review: ".length));
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+      throw new Error();
+  } catch {
+    return { suffix: "", reason: "invalid json" };
+  }
+  if (!Number.isInteger(value.round) || (value.round ?? 0) < 1)
+    return { suffix: "", reason: "invalid round" };
+  if (
+    typeof value.reviewer !== "string" ||
+    value.reviewer.split(":").at(-1) !== slug.split(":").at(-1)
+  )
+    return { suffix: "", reason: "reviewer mismatch" };
+  if (typeof value.doc !== "string" || dirname(value.doc) !== wfDir)
+    return { suffix: "", reason: "doc outside wfDir" };
+  const name = basename(value.doc);
+  if (/[\t\r\n]/.test(name) || name === ".md" || !name.endsWith(".md"))
+    return { suffix: "", reason: "doc outside wfDir" };
+  return { suffix: `\t${name}\t${value.round}` };
+}
+
 const hook = defineHook({
   trigger: { PostToolUse: true },
   run: async (context) => {
@@ -51,7 +85,7 @@ const hook = defineHook({
     }
 
     const toolInput = context.input.tool_input as
-      | { subagent_type?: unknown }
+      | { subagent_type?: unknown; prompt?: unknown }
       | undefined;
     const subagentType = toolInput?.subagent_type;
     if (typeof subagentType !== "string" || subagentType.length === 0) {
@@ -70,10 +104,25 @@ const hook = defineHook({
       return context.success({});
     }
 
+    const parsed = metadata(
+      typeof toolInput?.prompt === "string" ? toolInput.prompt : "",
+      resolution.dir,
+      subagentType,
+    );
     appendReviewerRun(
       resolution.dir,
-      `${context.input.session_id}\t${subagentType}\t${new Date().toISOString()}`,
+      `${context.input.session_id}\t${subagentType}\t${new Date().toISOString()}${parsed.suffix}`,
     );
+    if (parsed.reason)
+      return context.json({
+        event: "PostToolUse",
+        output: {
+          hookSpecificOutput: {
+            hookEventName: "PostToolUse",
+            additionalContext: `workflow-review: ${parsed.reason}; this run was recorded without a document, so stamp will not count it. Relaunch the reviewer with the workflow-review line printed by \`workflow-cli round\` or \`stamp\`, placed on line 1 (line 6 after an executor: codex request).`,
+          },
+        },
+      });
     return context.success({});
   },
 });

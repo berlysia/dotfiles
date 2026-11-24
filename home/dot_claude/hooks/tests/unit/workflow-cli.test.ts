@@ -123,6 +123,106 @@ interface ApprovalQuestionShape {
 }
 
 describe("workflow-cli: stamp", () => {
+  it("rejects unknown and other-document evidence and prints reusable metadata", () => {
+    const { wf, ledger } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 1,
+      ledgerSlugs: [],
+    });
+    seedTriage(wf, "plan-1.md");
+    const at = NOW.toISOString();
+    writeFileSync(join(wf, ".round-baseline"), `1\t${at}\tplan-1.md\n`);
+    writeFileSync(
+      ledger,
+      `s\tlogic-validator\t${at}\ns\tscope-justification-reviewer\t${at}\tplan-2.md\t1\n`,
+    );
+    const args = [
+      "stamp",
+      "plan-1.md",
+      "--verdict",
+      "pass",
+      "--reviewers",
+      "logic-validator+scope-justification-reviewer",
+    ];
+    const options = {
+      cwd: wf,
+      wfDir: wf,
+      sessionId: "test-ses",
+      wfDirSource: "derived" as const,
+      now: NOW,
+      ledgerPath: ledger,
+    };
+    const rejected = runWorkflowCli(args, options);
+    assert.equal(rejected.exitCode, 1);
+    assert.match(rejected.stderr, /文書の分からない記録/);
+    assert.match(rejected.stderr, /recorded for plan-2.md round 1/);
+    for (const reviewer of [
+      "logic-validator",
+      "scope-justification-reviewer",
+    ]) {
+      assert.ok(
+        rejected.stderr.includes(
+          `workflow-review: ${JSON.stringify({ doc: join(wf, "plan-1.md"), round: 1, reviewer })}`,
+        ),
+      );
+    }
+    writeFileSync(
+      ledger,
+      ["logic-validator", "scope-justification-reviewer"]
+        .map((slug) => `s\t${slug}\t${at}\tplan-1.md\t1\n`)
+        .join(""),
+    );
+    assert.equal(runWorkflowCli(args, options).exitCode, 0);
+  });
+
+  it("refuses symlinks and control characters before writing", () => {
+    const { wf } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 0,
+      ledgerSlugs: [],
+    });
+    const path = join(wf, "plan-1.md");
+    const target = join(wf, "outside.txt");
+    const content = readFileSync(path, "utf8");
+    const baseline = readFileSync(join(wf, ".round-baseline"), "utf8");
+    writeFileSync(target, content);
+    unlinkSync(path);
+    symlinkSync(target, path);
+    const options = {
+      cwd: wf,
+      wfDir: wf,
+      sessionId: "test-ses",
+      wfDirSource: "derived" as const,
+      now: NOW,
+    };
+    assert.equal(
+      runWorkflowCliOriginal(["round", "plan-1.md"], options).exitCode,
+      1,
+    );
+    assert.equal(
+      runWorkflowCliOriginal(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator",
+        ],
+        options,
+      ).exitCode,
+      1,
+    );
+    assert.equal(
+      runWorkflowCliOriginal(
+        ["round", "odd.md\n1\t9999-12-31T23:59:59.999Z\tplan-2.md"],
+        options,
+      ).exitCode,
+      1,
+    );
+    assert.equal(readFileSync(target, "utf8"), content);
+    assert.equal(readFileSync(join(wf, ".round-baseline"), "utf8"), baseline);
+  });
   it("fails when the ledger lacks a mandatory reviewer", () => {
     const { wf, ledger } = seedWorkflow({
       doc: "plan-1.md",
@@ -232,8 +332,8 @@ describe("workflow-cli: stamp", () => {
     writeFileSync(
       ledger,
       `${[
-        `test-ses\tlogic-validator\t${afterBaseline}`,
-        `test-ses\tcompound-engineering:review:scope-justification-reviewer\t${afterBaseline}`,
+        `test-ses\tlogic-validator\t${afterBaseline}\tplan-2.md\t1`,
+        `test-ses\tcompound-engineering:review:scope-justification-reviewer\t${afterBaseline}\tplan-2.md\t1`,
       ].join("\n")}\n`,
     );
     seedTriage(wf, "plan-2.md");
@@ -792,6 +892,10 @@ describe("workflow-cli: delta re-review (K6)", () => {
       ledgerSlugs: ["logic-validator", "scope-justification-reviewer"],
     });
     writeSpecAfterRound1(wf, true);
+    writeFileSync(
+      ledger,
+      readFileSync(ledger, "utf8").replaceAll("plan.md\t1", "spec.md\t2"),
+    );
     seedTriage(wf, "spec.md");
     const r = runWorkflowCli(
       [
@@ -821,6 +925,10 @@ describe("workflow-cli: delta re-review (K6)", () => {
       ledgerSlugs: ["logic-validator"],
     });
     writeSpecAfterRound1(wf, true);
+    writeFileSync(
+      ledger,
+      readFileSync(ledger, "utf8").replaceAll("plan.md\t1", "spec.md\t2"),
+    );
     seedTriage(wf, "spec.md");
     const r = runWorkflowCli(
       [
@@ -874,6 +982,10 @@ describe("workflow-cli: delta re-review never exceeds a full round (K6)", () => 
       ].join("\n"),
     );
     writeFileSync(join(wf, "plan-1.md"), doc);
+    writeFileSync(
+      ledger,
+      readFileSync(ledger, "utf8").replaceAll("plan-1.md\t1", "plan-1.md\t2"),
+    );
     seedTriage(wf, "plan-1.md");
     const r = runWorkflowCli(
       [
@@ -1307,6 +1419,30 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
       );
     return { wf, deps, approve };
   }
+
+  it("selects the latest matching or legacy baseline for each document", () => {
+    const old = "2026-09-01T00:00:00.000Z";
+    const recent = "2026-09-02T00:00:00.000Z";
+    for (const [rows, expected] of [
+      [`1\t${old}`, old],
+      [`1\t${old}\n1\t${recent}\tplan.md`, recent],
+      [`1\t${old}\tplan.md\n1\t${recent}`, recent],
+      [`1\t${old}\n1\t${recent}\tother.md`, old],
+      [`1\t${old}\n1\t${recent}\t../plan.md`, old],
+    ]) {
+      const { wf, deps } = codexApprovalFixture();
+      writeFileSync(join(wf, ".round-baseline"), `${rows}\n`);
+      const result = runWorkflowCli(
+        ["review-request", "plan.md", "--reviewer", "logic-validator"],
+        deps,
+      );
+      assert.equal(result.exitCode, 0, result.stderr);
+      const request = JSON.parse(
+        readFileSync(join(wf, "reviewer-requests.codex.jsonl"), "utf8"),
+      );
+      assert.equal(request.baseline, expected);
+    }
+  });
 
   it("imports a user's post-request approval at its presented hash, idempotently", () => {
     const { wf, deps, approve } = codexApprovalFixture();
@@ -3057,7 +3193,7 @@ describe("workflow-cli: next action and impl-notes (T1)", () => {
         "decision-quality-reviewer",
         "greenfield-perspective-reviewer",
       ]
-        .map((slug) => `test-ses\t${slug}\t${NOW.toISOString()}\n`)
+        .map((slug) => `test-ses\t${slug}\t${NOW.toISOString()}\tplan.md\t1\n`)
         .join(""),
     );
     const cli = (...args: string[]) =>

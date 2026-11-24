@@ -20,6 +20,76 @@ import {
 describe("reviewer-run-recorder.ts", () => {
   const envHelper = new EnvironmentHelper();
 
+  it("records document and round from the designated metadata line", async () => {
+    envHelper.set("DOCUMENT_WORKFLOW_DIR", TEST_WORKFLOW_DIR);
+    const repo = createWorkflowRepo(pendingWorkflowRepo());
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const doc = join(repo, TEST_WORKFLOW_DIR, "plan.md");
+    const ctx = createPostToolUseContextFor(hook, "Agent", {
+      subagent_type: "logic-validator",
+      prompt: `workflow-review: ${JSON.stringify({ doc, round: 1, reviewer: "logic-validator" })}`,
+    });
+    await invokeRun(hook, ctx);
+    const log = readFileSync(
+      join(repo, TEST_WORKFLOW_DIR, "reviewer-runs.log"),
+      "utf8",
+    );
+    assert.match(log, /\tplan\.md\t1\n$/);
+    envHelper.restore();
+  });
+
+  it("rejects invalid metadata and accepts the sixth line for Codex", async () => {
+    envHelper.set("DOCUMENT_WORKFLOW_DIR", TEST_WORKFLOW_DIR);
+    const repo = createWorkflowRepo(pendingWorkflowRepo());
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const doc = join(repo, TEST_WORKFLOW_DIR, "plan.md");
+    const line = (value: object) => `workflow-review: ${JSON.stringify(value)}`;
+    const valid = line({ doc, round: 1, reviewer: "plugin:logic-validator" });
+    const cases = [
+      [line({ doc, round: 1, reviewer: "other" }), "reviewer mismatch"],
+      [
+        line({
+          doc: "/elsewhere/plan.md",
+          round: 1,
+          reviewer: "logic-validator",
+        }),
+        "doc outside wfDir",
+      ],
+      [line({ doc, round: "1", reviewer: "logic-validator" }), "invalid round"],
+      [line({ doc, round: 0, reviewer: "logic-validator" }), "invalid round"],
+      [`${valid}\n${valid}`, "multiple lines"],
+      ["workflow-review: {", "invalid json"],
+      [`body\n${valid}`, "multiple lines"],
+    ];
+    for (const [prompt, reason] of cases) {
+      const ctx = createPostToolUseContextFor(hook, "Agent", {
+        subagent_type: "logic-validator",
+        prompt,
+      });
+      await invokeRun(hook, ctx);
+      ctx.assertJSON({
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: `workflow-review: ${reason}; this run was recorded without a document, so stamp will not count it. Relaunch the reviewer with the workflow-review line printed by \`workflow-cli round\` or \`stamp\`, placed on line 1 (line 6 after an executor: codex request).`,
+        },
+      });
+    }
+    const codex = createPostToolUseContextFor(hook, "Agent", {
+      subagent_type: "logic-validator",
+      prompt: `executor: codex\nbrief: x\nroot: x\nmodel: x\neffort: x\n${valid}`,
+    });
+    await invokeRun(hook, codex);
+    const rows = readFileSync(
+      join(repo, TEST_WORKFLOW_DIR, "reviewer-runs.log"),
+      "utf8",
+    )
+      .trim()
+      .split("\n");
+    assert.ok(rows.slice(0, -1).every((row) => row.split("\t").length === 3));
+    assert.match(rows.at(-1) ?? "", /\tplan\.md\t1$/);
+    envHelper.restore();
+  });
+
   it("REVIEWER_SLUGS derives from the shared spec/plan/catalog rosters", () => {
     assert.ok(REVIEWER_SLUGS.has("logic-validator"));
     assert.ok(REVIEWER_SLUGS.has("scope-justification-reviewer"));

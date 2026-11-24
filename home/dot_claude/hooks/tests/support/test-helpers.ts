@@ -896,10 +896,12 @@ export function seedWorkflow(options: SeedWorkflowOptions): {
   const ledger = join(wf, "reviewer-runs.log");
   const ledgerLines = [
     ...options.ledgerSlugs.map(
-      (slug) => `${sessionId}\t${slug}\t${new Date().toISOString()}`,
+      (slug) =>
+        `${sessionId}\t${slug}\t${new Date().toISOString()}\t${options.doc}\t${options.round || 1}`,
     ),
     ...(options.ledgerEntries ?? []).map(
-      (e) => `${sessionId}\t${e.slug}\t${e.at}`,
+      (e) =>
+        `${sessionId}\t${e.slug}\t${e.at}\t${options.doc}\t${options.round || 1}`,
     ),
   ];
   writeFileSync(
