@@ -31,9 +31,24 @@ export function hasAgentEnv(names: readonly string[]): boolean {
 // 人の操作かの判定はここ 1 か所。曖昧なときは人ではない扱いにする。人だけの操作
 // （--common、promote、rekey、init）は拒否し、tag では確認を省く（省いても付けられる
 // 範囲は人と同じなので、曖昧さが広げるものは無い）。環境からの推定で、証明ではない
-export function isHumanCaller(caller: {
+export type HumanCaller = {
   isTty: boolean;
   agentEnv: boolean;
-}): boolean {
-  return caller.isTty && !caller.agentEnv;
+  stdinTty?: boolean;
+  stdoutTty?: boolean;
+};
+
+export function humanCallerFailures(caller: HumanCaller): string[] {
+  const failures: string[] = [];
+  if (caller.stdinTty === false) failures.push("stdin-not-tty");
+  if (caller.stdoutTty === false) failures.push("stdout-not-tty");
+  if (!caller.isTty && !failures.length) failures.push("not-tty");
+  // The variable name is left out: the tty words are what a human needs, and
+  // naming the variable would tell an agent which one to unset.
+  if (caller.agentEnv) failures.push("agent-env");
+  return failures;
+}
+
+export function isHumanCaller(caller: HumanCaller): boolean {
+  return humanCallerFailures(caller).length === 0;
 }

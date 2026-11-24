@@ -1,9 +1,10 @@
-import { strictEqual } from "node:assert";
+import { deepStrictEqual, strictEqual } from "node:assert";
 import { describe, it } from "node:test";
 import {
   detectAgent,
   hasAgentEnv,
   isHumanCaller,
+  humanCallerFailures,
 } from "../../lib/agent-caller.ts";
 
 describe("hasAgentEnv", () => {
@@ -30,6 +31,28 @@ describe("hasAgentEnv", () => {
       strictEqual(hasAgentEnv(names), false);
     });
   }
+});
+
+it("reports each failed human-caller condition without naming the variable", () => {
+  deepStrictEqual(
+    humanCallerFailures({
+      isTty: false,
+      agentEnv: true,
+      stdinTty: true,
+      stdoutTty: false,
+    }),
+    ["stdout-not-tty", "agent-env"],
+  );
+  deepStrictEqual(
+    humanCallerFailures({
+      isTty: false,
+      agentEnv: false,
+      stdinTty: false,
+      stdoutTty: true,
+    }),
+    ["stdin-not-tty"],
+  );
+  deepStrictEqual(humanCallerFailures({ isTty: true, agentEnv: false }), []);
 });
 
 describe("isHumanCaller", () => {

@@ -128,12 +128,13 @@ describe("share cli", () => {
       ok(!existsSync(machineIdPath(env.store)));
       ok(!existsSync(join(env.store, "collection-journal")));
       ok(!existsSync(join(env.store, "collection-proposals")));
-      const apply = await runShareCli(
-        ["migrate", "--apply"],
-        depsOf(env, false),
-      );
+      const apply = await runShareCli(["migrate", "--apply"], {
+        ...depsOf(env, false),
+        humanFailures: ["stdout-not-tty", "agent-env:AI_AGENT"],
+      });
       strictEqual(apply.exitCode, 1);
       ok(apply.stderr.includes("人が明示"));
+      ok(apply.stderr.includes("stdout-not-tty, agent-env:AI_AGENT"));
     }));
 
   it("migrate は学びのファイルが無い repo を 0 件として扱い、一覧を読めない store は読めないと言う", () =>
