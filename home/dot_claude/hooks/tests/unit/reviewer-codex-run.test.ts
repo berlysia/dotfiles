@@ -12,7 +12,6 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { strictEqual, ok, deepStrictEqual, rejects } from "node:assert";
 import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -23,14 +22,15 @@ import {
 
 import { readReviewerAnswer } from "../../../scripts/reviewer-codex-answer.ts";
 
-const script = fileURLToPath(
-  new URL("../../../scripts/reviewer-codex-run.ts", import.meta.url),
-);
 let dir: string;
 let env: NodeJS.ProcessEnv;
 let args: string[];
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "reviewer-test-"));
+  await writeFile(
+    join(dir, "runner.ts"),
+    `import { runReviewer } from ${JSON.stringify(new URL("../../../scripts/reviewer-codex-run.ts", import.meta.url).href)};\nconst result = await runReviewer(process.argv.slice(2), process.env, { isGitWorkTree: async () => true });\nprocess.stdout.write(result.stdout); process.exitCode = result.code;\n`,
+  );
   await mkdir(join(dir, "agents"));
   for (const reviewer of ["logic-validator", "scope-justification-reviewer"]) {
     const definition = await readFile(
@@ -114,7 +114,7 @@ async function launch(
       errPath = join(dir, `stderr-${id}`);
     const out = openSync(outPath, "w"),
       err = openSync(errPath, "w");
-    const child = spawn("bun", [script, ...input], {
+    const child = spawn("bun", [join(dir, "runner.ts"), ...input], {
       env: { ...env, ...extra },
       cwd: dir,
       stdio: ["ignore", out, err],
@@ -142,6 +142,38 @@ async function fails(
   strictEqual(result.stdout, `reviewed-by: codex failed\nreason: ${reason}\n`);
 }
 describe("reviewer runner", () => {
+  it("rejects a non-git root before starting codex", async () => {
+    const marker = join(dir, "not-launched");
+    const input = await freshArgs();
+    let checkedRoot = "";
+    const result = await runReviewer(
+      input,
+      { ...env, RECORD: marker },
+      {
+        isGitWorkTree: async (root) => {
+          checkedRoot = root;
+          return false;
+        },
+      },
+    );
+    strictEqual(checkedRoot, input[6]);
+    strictEqual(
+      result.stdout,
+      "reviewed-by: codex failed\nreason: bad-arguments: root-not-git; rerun the reviewer with a Claude model\n",
+    );
+    strictEqual(result.code, 1);
+    await rejects(stat(marker), { code: "ENOENT" });
+  });
+  it("starts codex when the root is a work tree", async () => {
+    const marker = join(dir, "launched");
+    const result = await runReviewer(
+      await freshArgs(),
+      { ...env, RECORD: marker },
+      { isGitWorkTree: async () => true },
+    );
+    strictEqual(result.code, 0);
+    ok((await readFile(marker, "utf8")).includes("exec"));
+  });
   it("returns only the answer and passes exact argv", async () => {
     const result = await launch();
     strictEqual(result.code, 0);
@@ -275,6 +307,7 @@ describe("reviewer runner", () => {
   it("reports a write failure without publishing an answer", async () => {
     const input = await freshArgs();
     const result = await runReviewer(input, env, {
+      isGitWorkTree: async () => true,
       writeFile: async () => {
         throw Object.assign(new Error("denied"), { code: "EACCES" });
       },
@@ -508,6 +541,7 @@ describe("reviewer runner", () => {
         await freshArgs(),
         { ...env, ANSWER: answer },
         {
+          isGitWorkTree: async () => true,
           rm: async (path) => {
             temporary = String(path);
             throw Object.assign(new Error("denied"), { code: "EACCES" });
@@ -524,6 +558,7 @@ describe("reviewer runner", () => {
   });
   it("handles unexpected dependency exceptions", async () => {
     const result = await runReviewer(args, env, {
+      isGitWorkTree: async () => true,
       mkdtemp: async () => {
         throw new TypeError("failure");
       },

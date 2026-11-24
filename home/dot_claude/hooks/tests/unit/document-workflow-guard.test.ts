@@ -1433,6 +1433,28 @@ describe("document-workflow-guard.ts two-layer mode (spec.md + plan-N.md)", () =
       context.assertDeny();
     });
 
+    it("explains conservative redirection scanning in interpreter heredocs", async () => {
+      const repo = createWorkflowRepo(pendingWorkflowRepo());
+      envHelper.set("CLAUDE_TEST_CWD", repo);
+      const context = createPreToolUseContextFor(hook, "Bash", {
+        command: `python3 - <<'EOF'\na > input\nEOF`,
+      });
+      await invokeRun(hook, context);
+      context.assertDeny();
+      const reason =
+        context.jsonCalls[0].hookSpecificOutput.permissionDecisionReason;
+      ok(
+        reason.includes(
+          "interpreter heredoc bodies are scanned for redirections",
+        ),
+      );
+      ok(
+        reason.includes(
+          "write the script to a file in the scratchpad and run it",
+        ),
+      );
+    });
+
     function delegatedGuardRepo(): string {
       const repo = realpathSync(
         mkdtempSync(join(tmpdir(), "document-workflow-guard-deleg-")),

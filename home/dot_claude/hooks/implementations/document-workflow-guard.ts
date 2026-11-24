@@ -357,8 +357,20 @@ const hook = defineHook({
           );
           return context.success({});
         }
+        const { individualCommands } = await prepareDenyInput(command);
+        const interpreterHeredoc = individualCommands.some((part) => {
+          const main = extractMainCommand(splitShellWords(part));
+          return (
+            main &&
+            INTERPRETER_NAMES.has(main.name.toLowerCase()) &&
+            HEREDOC_MARKER_REGEX.test(part)
+          );
+        });
+        const hint = interpreterHeredoc
+          ? " interpreter heredoc bodies are scanned for redirections; write the script to a file in the scratchpad and run it."
+          : "";
         return context.json(
-          createDenyResponse(withScratchHint(reasonForThisCall)),
+          createDenyResponse(withScratchHint(reasonForThisCall) + hint),
         );
       }
 
