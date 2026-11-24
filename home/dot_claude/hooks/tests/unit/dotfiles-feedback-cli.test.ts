@@ -423,7 +423,9 @@ it("send writes pending and spawns flush without waiting", async (t) => {
   strictEqual(await runCli(SEND, f.deps), 0);
   const files = await pending(f.root);
   strictEqual(files.length, 1);
-  deepStrictEqual(f.spawned, [[process.execPath, "/abs/cli.ts", "flush"]]);
+  deepStrictEqual(f.spawned, [
+    [process.execPath, "/abs/cli.ts", "flush", "--scheduled"],
+  ]);
   ok(f.out.join("").includes(files[0]!.replace(".json", "")));
 });
 it("send rejects key-like bodies and writes nothing", async (t) => {
@@ -1035,4 +1037,26 @@ it("show prints a failed/vm item with control characters stripped", async (t) =>
   const text = f.out.join("") + f.err.join("");
   strictEqual(code === 0 || code === 1, true);
   ok(!text.includes("\u001b"), text);
+});
+
+it("status displays a bounded last error message", async (t) => {
+  const f = await fixture(t);
+  await runCli(SEND, f.deps);
+  await fs.writeFile(
+    join(f.root, "state/last-flush.json"),
+    JSON.stringify({
+      v: 1,
+      at: new Date(start - 1000).toISOString(),
+      error: "network",
+      message: `connection\n${"a".repeat(10000)}`,
+    }),
+  );
+  f.out.length = 0;
+  await runCli(["status"], f.deps);
+  const line = f.out
+    .join("")
+    .split("\n")
+    .find((v) => v.startsWith("  message: "));
+  ok(line);
+  strictEqual(line.slice("  message: ".length).length, 200);
 });

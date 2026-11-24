@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { stripInvisible } from "../invisible-chars.ts";
 import {
   CACHE_TEMP_RANDOM_BYTES,
   DAY_MS,
@@ -18,7 +19,12 @@ export const lastFlushCachePath = (areaRoot: string): string =>
   join(areaRoot, "state", "last-flush.json");
 
 export type FeedbackError = (typeof FEEDBACK_ERRORS)[number];
-export type LastFlushV1 = { v: 1; at: string; error: FeedbackError };
+export type LastFlushV1 = {
+  v: 1;
+  at: string;
+  error: FeedbackError;
+  message?: string;
+};
 
 export function readLastFlush(
   path: string,
@@ -41,7 +47,18 @@ export function readLastFlush(
     const age = now.getTime() - at;
     if (!Number.isFinite(age) || age <= 0 || age > LAST_FLUSH_MAX_AGE_MS)
       return null;
-    return { v: 1, at: value.at, error: value.error as FeedbackError };
+    return {
+      v: 1,
+      at: value.at,
+      error: value.error as FeedbackError,
+      ...(typeof value.message === "string"
+        ? {
+            message: stripInvisible(value.message, {
+              keepNewlines: false,
+            }).slice(0, 200),
+          }
+        : {}),
+    };
   } catch {
     // 読めないキャッシュは未取得として扱う。
     return null;
