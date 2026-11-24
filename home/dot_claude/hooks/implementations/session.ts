@@ -1,7 +1,14 @@
 #!/usr/bin/env -S bun run --silent
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, opendirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  opendirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getHomeDir, normalizeAbsolute } from "../lib/path-utils.ts";
@@ -56,6 +63,39 @@ import { encodeSessionDirName, getProjectRoot } from "../lib/project-root.ts";
 import { shellSingleQuote } from "../lib/shell-quote.ts";
 import { resolveWorkflowPaths } from "../lib/workflow-paths.ts";
 import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
+import { sharedTmpPaths, sharedTmpTarget } from "../lib/shared-tmp.ts";
+
+export function sharedTmpNotice(
+  root: string,
+  isIgnored: () => boolean,
+): string | null {
+  const link = join(root, ".tmp");
+  try {
+    // Checked before git so a session without the shared link spawns nothing.
+    if (!lstatSync(link).isSymbolicLink()) return null;
+    if (!isIgnored()) return null;
+    const paths = sharedTmpPaths(root);
+    if (!paths) return null;
+    const target = realpathSync(link);
+    if (
+      sharedTmpTarget(root) === null &&
+      dirname(target) === realpathSync(dirname(paths.store))
+    ) {
+      const old = shellSingleQuote(target);
+      const next = shellSingleQuote(paths.store);
+      return `[session] shared .tmp store moved: ${target}; mv ${old} ${next} && ln -s ${next} ${old}`;
+    }
+    if (
+      root !== paths.mainRoot &&
+      sharedTmpTarget(root) === join(paths.mainRoot, ".tmp")
+    ) {
+      return `[session] run git-worktree-create --migrate-tmp in ${shellSingleQuote(paths.mainRoot)} to migrate shared .tmp`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 // Resolved per call so a HOME swap (tests) is honored.
 function getGlobalSettingsPath(): string {
@@ -447,6 +487,11 @@ const hook = defineHook({
         auditGuardWiring(),
         auditAnswerRecorderWiring(),
       ];
+      // git-worktree-create and the WorktreeCreate hook make the shared link
+      // only after checking that .tmp/ is ignored, so a link that resolves to
+      // the store or the main .tmp already implies it; no git call here.
+      const tmpNotice = sharedTmpNotice(cwd, () => true);
+      if (tmpNotice) messages.push(tmpNotice);
 
       if (resolution.source === "unresolvable") {
         // K2b: unresolvable has more than one cause, and the message must

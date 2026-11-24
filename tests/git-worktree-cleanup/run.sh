@@ -1543,6 +1543,24 @@ test_shared_tmp_survives_cleanup() {
   if [[ -f "$REPO/.tmp/memo" ]]; then record 'PASS shared memo survives'; else record 'FAIL shared memo missing'; fi
 }
 
+test_external_store_survives_cleanup() {
+  make_repo shared_store_cleanup
+  local d store
+  d=$(mk_squashed shared)
+  store="$TMP_BASE/store-cleanup"
+  mkdir -p "$store"
+  printf 'memo\n' >"$store/memo"
+  printf '/.tmp\n' >>"$REPO/.git/info/exclude"
+  if [[ -L "$REPO/.tmp" ]]; then rm "$REPO/.tmp"; fi
+  if [[ -L "$d/.tmp" ]]; then rm "$d/.tmp"; fi
+  ln -s "$store" "$REPO/.tmp"
+  ln -s "$store" "$d/.tmp"
+  run_cleanup --yes
+  assert_not_contains "$OUT" 'has ignored files in .tmp/' 'external store is not worktree data'
+  assert_removed "$d" 'external store worktree removed'
+  if [[ -f "$store/memo" ]]; then record 'PASS external memo survives'; else record 'FAIL external memo missing'; fi
+}
+
 # ---- runner --------------------------------------------------------------------------
 run_one() {
   local t=$1 rc

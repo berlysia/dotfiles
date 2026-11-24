@@ -28,6 +28,7 @@ import {
 } from "../support/claude-worktree-fixture.ts";
 import type { Repo } from "../support/claude-worktree-fixture.ts";
 import { currentRoot } from "../../lib/worktree-locations.ts";
+import { sharedTmpPaths } from "../../lib/shared-tmp.ts";
 
 const temp = createTempTracker();
 // The hook runs git-worktree-deps and agent-vm-node-modules from HOME and PATH, and reads the VM marker from the
@@ -420,6 +421,26 @@ describe("handleWorktreeCreate", () => {
     const reused = handleWorktreeCreate(createInput(repo, "shared"));
     assert.equal(reused.exitCode, 0);
     assert.match(reused.stderr, /already exists/);
+  });
+
+  it("moves existing shared files to the private store", () => {
+    const repo = createRepo(temp);
+    writeFileSync(join(repo.dir, ".gitignore"), ".tmp\n");
+    git(repo.dir, "add", ".gitignore");
+    git(repo.dir, "commit", "-qm", "ignore tmp");
+    mkdirSync(join(repo.dir, ".tmp", "docs"), { recursive: true });
+    writeFileSync(join(repo.dir, ".tmp", "docs", "a.md"), "kept");
+    const paths = sharedTmpPaths(repo.dir);
+    if (!paths) throw new Error("missing store path");
+    const result = handleWorktreeCreate(createInput(repo, "migrate"));
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(lstatSync(join(repo.dir, ".tmp")).isSymbolicLink(), true);
+    assert.equal(realpathSync(join(result.stdout.trim(), ".tmp")), paths.store);
+    assert.equal(
+      readFileSync(join(paths.store, "docs", "a.md"), "utf8"),
+      "kept",
+    );
+    assert.equal(lstatSync(paths.store).mode & 0o777, 0o700);
   });
 
   it("ignores the link itself when .gitignore only has the directory pattern .tmp/", () => {
