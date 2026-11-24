@@ -193,17 +193,32 @@ describe("document-workflow-guard.ts hook behavior", () => {
     ctx.assertSuccess({});
   });
 
-  it("keeps approved Bash ledger writes identical to the root (known gap recorded in docs/plans/workflow-approved-bash-ledger.md)", async () => {
+  it("refuses approved-phase Bash ledger writes through the root and the worktree spelling", async () => {
     const repo = createWorkflowRepo(approvedWorkflowRepo());
     const wt = linkedWorktree(repo);
     envHelper.set("CLAUDE_TEST_CWD", repo);
     for (const root of [repo, wt]) {
-      const ctx = createPreToolUseContextFor(hook, "Bash", {
-        command: `echo x > ${join(root, TEST_WORKFLOW_DIR, "approvals.log")}`,
-      });
-      await invokeRun(hook, ctx);
-      ctx.assertSuccess({});
+      for (const command of [
+        `echo x > ${join(root, TEST_WORKFLOW_DIR, "approvals.log")}`,
+        `echo x >> ${join(root, TEST_WORKFLOW_DIR, "approvals.log")}`,
+        `echo x | tee -a ${join(root, TEST_WORKFLOW_DIR, "test-evidence.log")}`,
+        `python3 -c "open('${join(root, TEST_WORKFLOW_DIR, "approvals.log")}','a').write('x')"`,
+      ]) {
+        const ctx = createPreToolUseContextFor(hook, "Bash", { command });
+        await invokeRun(hook, ctx);
+        ctx.assertDeny();
+      }
     }
+  });
+
+  it("still lets an approved-phase Bash command read a ledger", async () => {
+    const repo = createWorkflowRepo(approvedWorkflowRepo());
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const ctx = createPreToolUseContextFor(hook, "Bash", {
+      command: `tail -n 3 ${join(repo, TEST_WORKFLOW_DIR, "approvals.log")}`,
+    });
+    await invokeRun(hook, ctx);
+    ctx.assertSuccess({});
   });
 
   it("allows editing session plan.md while pending", async () => {

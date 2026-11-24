@@ -282,6 +282,16 @@ const hook = defineHook({
           }
           return context.json(createDenyResponse(giveUpReason));
         }
+        const ledgerReason = bashLedgerWriteReason(
+          command,
+          analysis.targets,
+          analysis.isWriteLike,
+          cwd,
+          projectRoot,
+        );
+        if (ledgerReason !== null) {
+          return context.json(createDenyResponse(ledgerReason));
+        }
         if (!analysis.isWriteLike) {
           return context.success({});
         }
@@ -1279,7 +1289,75 @@ function judgeApprovalWrite(
     projectRoot,
   );
   const realTarget = resolveWithMissingTail(target) ?? target;
+  const ledgerReason = ledgerWriteReason(realTarget, projectRoot);
+  if (ledgerReason !== null) return ledgerReason;
 
+  const realWfDir = resolveWithMissingTail(wfDir) ?? wfDir;
+  if (!isUnder(realTarget, realWfDir) || !/\.md$/i.test(realTarget))
+    return null;
+  let oldContent: string | null = null;
+  try {
+    oldContent = existsSync(target) ? readFileSync(target, "utf-8") : null;
+  } catch {
+    oldContent = null; // unreadable: judge as if new, so an approved write is refused
+  }
+  const newContent = contentAfterWrite(toolName, toolInput, oldContent);
+  if (newContent === null) return null;
+  if (countApprovedLines(newContent) <= countApprovedLines(oldContent ?? ""))
+    return null;
+  return `Approval is recorded only from the user's own action, by approval-recorder (the user writes \`approve ${basename(target)}\` in the conversation) or approval-answer-recorder (the user answers the AskUserQuestion from \`workflow-cli ask-approval\`): run \`workflow-cli ask-approval\` and pass its output to AskUserQuestion, or ask the user to write it. Writes that set \`Approval Status: approved\` are refused; setting it back to pending (revoking) is allowed.`;
+}
+
+/** Ledger file names under `.tmp/sessions/` that only their own writers may touch. */
+const LEDGER_NAMES = [
+  APPROVALS_LOG,
+  "test-evidence.log",
+  "reviewer-runs.log",
+  "reviewer-runs.codex.jsonl",
+  DELEGATION_USES_LOG,
+];
+
+/**
+ * Why a Bash command must be refused for writing a session ledger, or null.
+ * Applies in every phase: the approved-phase relaxation lets Bash writes
+ * through, and an appended approvals.log line would approve a document
+ * without the user. A write-like command, or an interpreter invocation
+ * (whose inline-script targets are not parsed once the gate opens), that
+ * names a ledger file is refused even when its targets cannot be told.
+ */
+function bashLedgerWriteReason(
+  command: string,
+  targets: readonly string[],
+  isWriteLike: boolean,
+  cwd: string,
+  projectRoot: string,
+): string | null {
+  for (const target of targets) {
+    const spelled = spellWorktreeTmp(
+      resolve(cwd, expandTilde(target)),
+      projectRoot,
+    );
+    const reason = ledgerWriteReason(
+      resolveWithMissingTail(spelled) ?? spelled,
+      projectRoot,
+    );
+    if (reason !== null) return reason;
+  }
+  const lower = command.toLowerCase();
+  const named = LEDGER_NAMES.find((name) => lower.includes(name));
+  if (named === undefined) return null;
+  const runsInterpreter = [...INTERPRETER_NAMES].some((name) =>
+    new RegExp(`(^|[\\s;&|(\`/])${name}(\\s|$)`).test(command),
+  );
+  if (!isWriteLike && !runsInterpreter) return null;
+  return `${named} is a session ledger written only by its own recorder; a Bash command that writes or runs an interpreter while naming it is refused. Read it with a read-only command instead.`;
+}
+
+/** Why a write to `realTarget` must be refused as a session ledger write, or null. */
+function ledgerWriteReason(
+  realTarget: string,
+  projectRoot: string,
+): string | null {
   const sessionsDir = resolve(projectRoot, ".tmp", "sessions");
   const realSessions = resolveWithMissingTail(sessionsDir) ?? sessionsDir;
   if (
@@ -1308,21 +1386,7 @@ function judgeApprovalWrite(
   ) {
     return `${DELEGATION_USES_LOG} is written only by document-workflow-guard when a write clears by the spec's delegation; tool writes to it are refused.`;
   }
-
-  const realWfDir = resolveWithMissingTail(wfDir) ?? wfDir;
-  if (!isUnder(realTarget, realWfDir) || !/\.md$/i.test(realTarget))
-    return null;
-  let oldContent: string | null = null;
-  try {
-    oldContent = existsSync(target) ? readFileSync(target, "utf-8") : null;
-  } catch {
-    oldContent = null; // unreadable: judge as if new, so an approved write is refused
-  }
-  const newContent = contentAfterWrite(toolName, toolInput, oldContent);
-  if (newContent === null) return null;
-  if (countApprovedLines(newContent) <= countApprovedLines(oldContent ?? ""))
-    return null;
-  return `Approval is recorded only from the user's own action, by approval-recorder (the user writes \`approve ${basename(target)}\` in the conversation) or approval-answer-recorder (the user answers the AskUserQuestion from \`workflow-cli ask-approval\`): run \`workflow-cli ask-approval\` and pass its output to AskUserQuestion, or ask the user to write it. Writes that set \`Approval Status: approved\` are refused; setting it back to pending (revoking) is allowed.`;
+  return null;
 }
 
 /** The file content a Write / Edit / MultiEdit would leave, or null when it cannot be told. */
