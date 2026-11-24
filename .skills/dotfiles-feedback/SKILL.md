@@ -77,15 +77,13 @@ Codex では、heredoc を含む `send` は allow の rule に一致せず、承
 
 ## 宛先の無い repo で保留になったとき
 
-作業中の repo に origin が無いと `source-unknown`、宛先の設定に無い org（会社の repo など）だと `destination-unverified` で、件は送られずに手元に残る。個人用の宛先へ流さないための設計である。
+宛先の設定に無い repo でも、`--target` に dotfiles の checkout 内の実在するファイルかディレクトリのパスを書くと、件を dotfiles の宛先への承認待ちとして保存できる。承認待ちの理由は `dotfiles-redirect-review` で、自動では送られない。
 
-件が dotfiles の物についてで、作業中の repo の中身に関わらないときは、次の手順で送り直す。
+1. エージェントは本文と見出しから、作業中の repo に固有の情報（repo 名、パス、セッション id、業務の内容）を抜く。target にも元の repo の情報を含めない。固有の情報を抜けないとき、または件が作業中の repo の中身に関わるときは、送らずに利用者へ伝える。
+2. エージェントは `--target` に dotfiles の実在するパスを指定して `send` する。CLI は元の repo の URL、host、owner、repo 名、cwd のパスや名前を照合し、題・target・本文に一致があれば拒否する。会社名や業務の内容を抜く責任は、引き続きエージェントにある。
+3. エージェントは承認待ちの id を利用者に伝える。利用者自身が端末で `dotfiles-feedback approve <id>` を実行し、表示された題・target・本文を確認して `y` を入力すると送信が始まる。エージェントは承認できず、`approve` を実行しない。
 
-1. 本文と見出しから、作業中の repo に固有の情報（repo 名、パス、セッション id、業務の内容）を抜く。
-2. dotfiles の checkout（`~/.local/share/chezmoi`）を cwd にして、`send` し直す。
-3. 保留の件を `dotfiles-feedback drop <id>` で捨てる。
-
-固有の情報を抜けないとき、または件が作業中の repo の中身に関わるときは、送り直さずに利用者へ伝える。
+origin が無い repo は `source-unknown`、no-sync が有効な repo は `policy-conflict` として保留される。設定が不正なときや、その repo の宛先規則に feedback の保存先が無いときも差し替えない。VM 内では承認待ちへの差し替えを行わない。
 
 ## 送った後
 

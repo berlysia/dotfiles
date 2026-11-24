@@ -13,6 +13,9 @@ import type { FeedbackItemV1 } from "../../lib/dotfiles-feedback/item.ts";
 import { openSpool } from "../../lib/dotfiles-feedback/spool.ts";
 import {
   checkItemRoute,
+  checkRedirectContent,
+  redirectCheckTerms,
+  resolveFeedbackRedirect,
   lookupFeedbackScope,
   resolveFeedbackSendRoute,
   type FeedbackScope,
@@ -24,6 +27,156 @@ import { fakeGh } from "../support/dotfiles-feedback-fake-gh.ts";
 const start = Date.parse("2026-10-29T10:00:00Z");
 const ACME_REPO = "acme/feedback";
 const BOT_TOKEN = "tok-acme-bot";
+
+it("redirect path resolution uses only injected filesystem and chezmoi dependencies", async () => {
+  const present = new Set(["/df/.chezmoiroot"]);
+  const realpaths = new Map<string, string>();
+  const paths = {
+    runChezmoi: async () => "/df/home",
+    realpath: async (path: string) => realpaths.get(path) ?? path,
+    exists: async (path: string) => present.has(path),
+    lstat: async (path: string) => {
+      if (path.includes("missing")) throw new Error("missing");
+      return {
+        isDirectory: () =>
+          !path.endsWith(".ts") && !path.endsWith(".chezmoiroot"),
+        isFile: () => path.endsWith(".ts") || path.endsWith(".chezmoiroot"),
+      };
+    },
+  };
+  const resolveTarget = (target: string) =>
+    resolveFeedbackRedirect({
+      home: "/fake-home",
+      cwd: "/company",
+      target,
+      paths,
+    });
+  strictEqual(await resolveTarget("/df/a.ts"), "/df");
+  strictEqual(await resolveTarget("../df/a.ts"), "/df");
+  strictEqual(await resolveTarget("/df"), "/df");
+  strictEqual(await resolveTarget("/df/missing.ts"), null);
+  strictEqual(await resolveTarget("/df/../outside.ts"), null);
+  realpaths.set("/df/link.ts", "/outside/a.ts");
+  strictEqual(await resolveTarget("/df/link.ts"), null);
+  present.add("/df/nested/.git");
+  strictEqual(await resolveTarget("/df/nested/a.ts"), null);
+  paths.runChezmoi = async () => {
+    throw new Error("unavailable");
+  };
+  strictEqual(await resolveTarget("/df/a.ts"), null);
+  present.add("/fake-home/.local/share/chezmoi/.chezmoiroot");
+  strictEqual(
+    await resolveTarget("/fake-home/.local/share/chezmoi/a.ts"),
+    "/fake-home/.local/share/chezmoi",
+  );
+});
+
+it("redirect checks normalized names and bounded paths without exposing terms", () => {
+  const terms = redirectCheckTerms(
+    "git@github.com:acme/payroll-app.git",
+    "/home/u/work",
+  );
+  for (const body of [
+    "Payroll-App",
+    "MyPayrollApp",
+    "acme_payroll_app",
+    "日本語payrollapp内",
+  ]) {
+    deepStrictEqual(
+      checkRedirectContent({ title: "t", target: "x", body }, terms),
+      { field: "body", kind: "repo" },
+    );
+  }
+  strictEqual(
+    checkRedirectContent(
+      { title: "t", target: "x", body: "/home/u/work2/x" },
+      terms.filter((term) => term.kind === "cwd-path"),
+    ),
+    null,
+  );
+  deepStrictEqual(
+    checkRedirectContent(
+      { title: "t", target: "x", body: "/home/u/work/x" },
+      terms,
+    ),
+    { field: "body", kind: "cwd-path" },
+  );
+  strictEqual(
+    checkRedirectContent(
+      { title: "t", target: "x", body: "gh talks to github.com" },
+      terms,
+    ),
+    null,
+  );
+  deepStrictEqual(
+    checkRedirectContent(
+      { title: "t", target: "x", body: "see git.corp.internal" },
+      redirectCheckTerms("git@git.corp.internal:acme/billing.git", "/tmp/xyz"),
+    ),
+    { field: "body", kind: "origin-host" },
+  );
+  strictEqual(
+    checkRedirectContent(
+      { title: "t", target: "x", body: "the app crashed; go test" },
+      redirectCheckTerms("git@github.com:go/app.git", "/tmp/xyz"),
+    ),
+    null,
+  );
+});
+
+it("redirect checks each field, separator variants and general repository names", () => {
+  const terms = redirectCheckTerms(
+    "git@git.corp.internal:acme/payroll-app.git",
+    "/company/source",
+  );
+  deepStrictEqual(
+    checkRedirectContent(
+      { title: "MY PAYROLL.APP", target: "x", body: "b" },
+      terms,
+    ),
+    { kind: "repo", field: "title" },
+  );
+  deepStrictEqual(
+    checkRedirectContent(
+      { title: "t", target: "git_corp-internal", body: "b" },
+      terms,
+    ),
+    { kind: "origin-host", field: "target" },
+  );
+  deepStrictEqual(
+    checkRedirectContent({ title: "t", target: "x", body: "AcMe" }, terms),
+    { kind: "owner", field: "body" },
+  );
+  deepStrictEqual(
+    checkRedirectContent(
+      { title: "t", target: "x", body: "source text" },
+      terms,
+    ),
+    { kind: "cwd-name", field: "body" },
+  );
+  for (const name of ["docs", "work"])
+    ok(
+      checkRedirectContent(
+        { title: "t", target: "x", body: name },
+        redirectCheckTerms(`git@github.com:go/${name}.git`, "/tmp/xyz"),
+      ),
+    );
+  const pathsOnly = terms.filter((term) => term.kind === "cwd-path");
+  strictEqual(
+    checkRedirectContent(
+      { title: "t", target: "x", body: "a/company/source" },
+      pathsOnly,
+    ),
+    null,
+  );
+  deepStrictEqual(
+    checkRedirectContent(
+      { title: "t", target: "x", body: "(/COMPANY/SOURCE/x)" },
+      pathsOnly,
+    ),
+    { kind: "cwd-path", field: "body" },
+  );
+});
 
 type Config = {
   destinations: {
@@ -132,6 +285,44 @@ function item(repoKey: string, index = 1): FeedbackItemV1 {
     source: { agent: "human", repoKey, host: "host", vm: false },
   };
 }
+
+it("routing: only an unmatched origin with a valid policy is redirectable", async (t) => {
+  const f = await fixture(t, null);
+  const input = {
+    root: f.root,
+    home: f.home,
+    cwd: "/work/payroll",
+    runGit: originOf("git@github.com:acme/payroll.git"),
+  };
+  const unmatched = resolveFeedbackSendRoute(input);
+  ok(unmatched.kind === "held" && unmatched.redirectable);
+  await fs.mkdir(join(f.home, ".config", "agent-collection"), {
+    recursive: true,
+  });
+  await fs.writeFile(
+    join(f.home, ".config", "agent-collection", "no-sync.json"),
+    "invalid",
+  );
+  const invalid = resolveFeedbackSendRoute(input);
+  ok(invalid.kind === "held" && !invalid.redirectable);
+});
+
+it("routing: a matched rule without a feedback destination cannot redirect", async (t) => {
+  const f = await fixture(t, {
+    ...COMPANY,
+    destinations: COMPANY.destinations.map((destination) => ({
+      ...destination,
+      feedbackRepo: null,
+    })),
+  });
+  const result = resolveFeedbackSendRoute({
+    root: f.root,
+    home: f.home,
+    cwd: "/work/widgets",
+    runGit: originOf("git@github.com:acme/widgets.git"),
+  });
+  ok(result.kind === "held" && !result.redirectable);
+});
 
 it("routing: a company origin routes to its destination and sends only there", async (t) => {
   const f = await fixture(t);

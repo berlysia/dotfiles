@@ -140,7 +140,9 @@ export function formatList(view: ListView): string {
     const status =
       entry.place === "failed"
         ? `失敗: ${one(entry.reason ?? "unknown")}（あと ${entry.daysUntilDeleted ?? 0} 日で消える）`
-        : PLACE_LABEL[entry.place];
+        : entry.place === "held" && entry.reason === "dotfiles-redirect-review"
+          ? "承認待ち"
+          : PLACE_LABEL[entry.place];
     lines.push(
       `${one(entry.id)} ${one(entry.title ?? "(読めない)")} [${status}]`,
     );

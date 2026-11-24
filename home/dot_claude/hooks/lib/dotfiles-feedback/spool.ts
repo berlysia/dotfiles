@@ -6,6 +6,7 @@ import type {
   FeedbackDestinationStamp,
   FeedbackFs,
   FeedbackHoldReason,
+  FeedbackRedirect,
 } from "./deps.ts";
 import {
   hasSourceRepoKey,
@@ -19,7 +20,10 @@ import {
 } from "./item.ts";
 import { hasCode, unlinkIfPresent } from "./lock.ts";
 import { atomicWrite, openRetry, type RetryDeps } from "./retry.ts";
-import { DESTINATION_ID_PATTERN } from "../agent-collection/types.ts";
+import {
+  DESTINATION_ID_PATTERN,
+  PERSONAL_DESTINATION_ID,
+} from "../agent-collection/types.ts";
 import {
   CACHE_TEMP_RANDOM_BYTES,
   CLAIM_STALE_MS,
@@ -196,14 +200,18 @@ export async function openSpool(
   const check = (id: string) => {
     if (!isFeedbackId(id)) throw new Error("dotfiles-feedback: invalid id");
   };
-  // 書き出す封筒の宛先は、開いている領域と一致させる。旧領域には封筒を書かない。
+  // 旧領域では、承認済みの差し替えに使う personal の封筒だけを許す。
   function stampFor(
     destination: FeedbackDestinationStamp | undefined,
   ): FeedbackDestinationStamp | null {
     if (area.kind === "legacy") {
-      if (destination !== undefined)
+      if (
+        destination !== undefined &&
+        (!isDestinationStamp(destination) ||
+          destination.id !== PERSONAL_DESTINATION_ID)
+      )
         throw new Error("dotfiles-feedback: destination on legacy area");
-      return null;
+      return destination ?? null;
     }
     if (destination === undefined)
       throw new Error("dotfiles-feedback: destination required");
@@ -265,18 +273,30 @@ export async function openSpool(
     id: string,
     text: string,
     reason: FeedbackHoldReason,
+    redirect?: FeedbackRedirect,
   ): Promise<HoldWrite> {
     const target = itemPath("held", id);
     const existing = await readOrNull(target);
     if (existing !== null) {
       const current = unwrapHeld(existing);
       if (current.reason !== reason || current.text !== text) return "conflict";
+      if (redirect !== undefined) {
+        const wrapped = JSON.parse(existing) as {
+          redirect?: FeedbackRedirect;
+        };
+        if (JSON.stringify(wrapped.redirect) !== JSON.stringify(redirect))
+          return "conflict";
+      }
       // 同じ中身が既に保留にあるなら、pending 側の写しだけを片付ける（保留は 1 件のまま）。
       if (from !== null) await unlinkIfPresent(from, fs);
       return "exists";
     }
     if ((await heldCount()) >= MAX_HELD) return "full";
-    await atomicWrite(target, JSON.stringify({ reason, item: text }), deps);
+    await atomicWrite(
+      target,
+      JSON.stringify({ reason, item: text, ...(redirect ? { redirect } : {}) }),
+      deps,
+    );
     // 写しを書き終えてから元を消す。ここで落ちても保留は残り、元も残る。
     if (from !== null) await unlinkIfPresent(from, fs);
     await retry.reset(id);
@@ -348,6 +368,7 @@ export async function openSpool(
         (wrapped.reason === "source-unknown" ||
           wrapped.reason === "policy-conflict" ||
           wrapped.reason === "destination-unverified" ||
+          wrapped.reason === "dotfiles-redirect-review" ||
           wrapped.reason === "unsupported-version")
       )
         return { text: wrapped.item, reason: wrapped.reason };
@@ -605,6 +626,69 @@ export async function openSpool(
     // show 用。failed/ は { reason, item } の包みを開いて件を返す。読めなければ unreadable。
     // 封筒の宛先も返す（送信前の policy 再評価と、旧形式の区別に使う）。
     readStored,
+    async readRedirectHeld(id: string): Promise<{
+      item: FeedbackItemV1;
+      redirect: FeedbackRedirect;
+    } | null> {
+      check(id);
+      const text = await readOrNull(itemPath("held", id));
+      if (text === null) return null;
+      try {
+        const wrapped = JSON.parse(text) as {
+          reason?: string;
+          item?: string;
+          redirect?: FeedbackRedirect;
+        } | null;
+        if (
+          wrapped?.reason !== "dotfiles-redirect-review" ||
+          typeof wrapped.item !== "string"
+        )
+          return null;
+        const redirect = wrapped.redirect;
+        if (
+          !redirect ||
+          typeof redirect.checkout !== "string" ||
+          !redirect.checkout.startsWith("/") ||
+          !Array.isArray(redirect.check) ||
+          redirect.check.length < 3
+        )
+          return null;
+        if (
+          !redirect.check.every(
+            (term) =>
+              term &&
+              ["origin-host", "owner", "repo", "cwd-path", "cwd-name"].includes(
+                term.kind,
+              ) &&
+              typeof term.value === "string" &&
+              term.value.length > 0 &&
+              typeof term.bounded === "boolean",
+          )
+        )
+          return null;
+        if (
+          !redirect.check.some(
+            (term) => term.kind === "origin-host" && term.bounded,
+          ) ||
+          !redirect.check.some(
+            (term) => term.kind === "origin-host" && !term.bounded,
+          ) ||
+          !redirect.check.some(
+            (term) => term.kind === "cwd-path" && term.bounded,
+          )
+        )
+          return null;
+        const item = JSON.parse(wrapped.item) as FeedbackItemV1 | null;
+        if (!item || item.id !== id) return null;
+        return { item, redirect };
+      } catch {
+        return null;
+      }
+    },
+    async dropHeld(id: string): Promise<void> {
+      check(id);
+      await unlinkIfPresent(itemPath("held", id), fs);
+    },
     async readLocal(
       id: string,
       place: LocalPlace,
@@ -948,9 +1032,10 @@ export async function openSpool(
       id: string,
       text: string,
       reason: FeedbackHoldReason,
+      redirect?: FeedbackRedirect,
     ): Promise<HoldWrite> {
       check(id);
-      return placeHeld(null, id, text, reason);
+      return placeHeld(null, id, text, reason, redirect);
     },
   };
 }

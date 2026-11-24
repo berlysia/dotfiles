@@ -133,6 +133,72 @@ describe("dotfiles-feedback as a process", () => {
   const files = (root: string, dir: string) =>
     existsSync(join(root, dir)) ? readdirSync(join(root, dir)) : [];
 
+  it("redirect send and non-tty approve use isolated home, repositories and spool", () => {
+    const s = setup();
+    const checkout = join(s.base, "d.f");
+    const company = join(s.base, "company");
+    mkdirSync(checkout);
+    mkdirSync(company);
+    writeFileSync(join(checkout, ".chezmoiroot"), "home");
+    const target = join(checkout, "a.ts");
+    writeFileSync(target, "");
+    for (const [cwd, origin] of [
+      [checkout, "git@github.com:berlysia/dotfiles.git"],
+      [company, "git@git.corp.internal:enterprise/payroll-app.git"],
+    ]) {
+      ok(cwd && origin);
+      strictEqual(spawnSync("git", ["init", "--quiet"], { cwd }).status, 0);
+      strictEqual(
+        spawnSync("git", ["remote", "add", "origin", origin], { cwd }).status,
+        0,
+      );
+    }
+    writeFileSync(
+      join(s.fakeDir, "chezmoi"),
+      `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(join(checkout, "home"))});\n`,
+    );
+    chmodSync(join(s.fakeDir, "chezmoi"), 0o755);
+    const entry = join(s.base, "entry.ts");
+    writeFileSync(
+      entry,
+      `import { startCli, buildCliDeps } from ${JSON.stringify(join(HOOKS, "cli/dotfiles-feedback.ts"))};\nconst [home, ...args] = process.argv.slice(2);\nprocess.exitCode = await startCli(args, { resolveHome: () => ({ ok: true, home }), buildDeps: (home) => buildCliDeps(home, { isVm: false }), stderr: (text) => process.stderr.write(text) });\n`,
+    );
+    const invoke = (args: string[], input = "body text") =>
+      spawnSync("bun", [entry, s.home, ...args], {
+        cwd: company,
+        env: childEnv(s.fakeDir, s.home),
+        detached: true,
+        input,
+        encoding: "utf8",
+        timeout: 10000,
+      });
+    const sent = invoke([
+      "send",
+      "--title=t",
+      "--target=../d.f/a.ts",
+      "--kind=bug",
+    ]);
+    strictEqual(sent.status, 0, sent.stderr);
+    const root = join(s.home, ".local/share/dotfiles-feedback");
+    const name = files(root, "held")[0];
+    ok(name);
+    const wrapper = JSON.parse(readFileSync(join(root, "held", name), "utf8"));
+    strictEqual(wrapper.reason, "dotfiles-redirect-review");
+    for (const term of [
+      "enterprise",
+      "payroll-app",
+      company,
+      "git.corp.internal",
+    ])
+      ok(!wrapper.item.includes(term));
+    deepStrictEqual(files(root, "pending"), []);
+    const denied = invoke(["approve", name.replace(".json", "")], "y\n");
+    strictEqual(denied.status, 1, denied.stderr);
+    ok(existsSync(join(root, "held", name)));
+    deepStrictEqual(files(root, "pending"), []);
+    ok(!existsSync(join(s.fakeDir, "calls.log")));
+  });
+
   it("send returns before a slow gh finishes", async (t) => {
     const s = setup(10_000);
     const times: number[] = [];
@@ -271,7 +337,7 @@ describe("dotfiles-feedback as a process", () => {
     strictEqual(inbox.v, 1);
   });
 
-  it("confirm is false in a process without a controlling terminal", async () => {
+  it("confirm is unavailable in a process without a controlling terminal", async () => {
     const s = setup();
     const script = join(s.base, "confirm.ts");
     writeFileSync(
@@ -291,7 +357,7 @@ process.stdout.write(String(await buildCliDeps(${JSON.stringify(s.home)}).confir
       child.stdout.on("data", (c: Buffer) => (text += c.toString()));
       child.on("close", () => resolve(text));
     });
-    strictEqual(out, "false");
+    strictEqual(out, "null");
   });
 
   it("resolveToplevel maps the worktree home/ directory to the repository root", async () => {

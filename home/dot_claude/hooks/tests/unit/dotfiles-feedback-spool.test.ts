@@ -16,6 +16,7 @@ import { readInbox } from "../../lib/dotfiles-feedback/cache.ts";
 import { FEEDBACK_REPO } from "../../lib/dotfiles-feedback/constants.ts";
 import { refresh } from "../../lib/dotfiles-feedback/refresh.ts";
 import { fakeGh } from "../support/dotfiles-feedback-fake-gh.ts";
+import { redirectCheckTerms } from "../../lib/dotfiles-feedback/target.ts";
 
 const now = new Date("2026-10-29T10:00:00Z");
 const id = (index = 0) =>
@@ -51,6 +52,47 @@ async function fixture() {
   };
   return { root, deps };
 }
+
+it("redirect holds retain local check terms and are never automatically restored", async (t) => {
+  const { root, deps } = await fixture();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const spool = await openSpool(root, deps);
+  const candidate = item();
+  candidate.source.host = "redacted";
+  const redirect = {
+    checkout: "/dotfiles",
+    check: redirectCheckTerms(
+      "git@git.corp.internal:acme/billing.git",
+      "/company/work",
+    ),
+  };
+  strictEqual(
+    await spool.holdRaw(
+      candidate.id,
+      JSON.stringify(candidate),
+      "dotfiles-redirect-review",
+      redirect,
+    ),
+    "written",
+  );
+  deepStrictEqual(await spool.readRedirectHeld(candidate.id), {
+    item: candidate,
+    redirect,
+  });
+  await spool.sortPending();
+  strictEqual((await spool.countLocal()).held, 1);
+  strictEqual(await spool.claim(candidate.id), null);
+  const changed = { ...redirect, checkout: "/different" };
+  strictEqual(
+    await spool.holdRaw(
+      candidate.id,
+      JSON.stringify(candidate),
+      "dotfiles-redirect-review",
+      changed,
+    ),
+    "conflict",
+  );
+});
 for (const unsafe of [
   "root-mode",
   "root-link",

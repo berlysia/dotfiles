@@ -24,6 +24,7 @@ import {
 import type {
   FeedbackDeps,
   InteractiveDeps,
+  FeedbackRedirect,
 } from "../lib/dotfiles-feedback/deps.ts";
 import { collectList, collectShow } from "../lib/dotfiles-feedback/collect.ts";
 import {
@@ -48,6 +49,7 @@ import {
   normalizeField,
   serializeStored,
   validateItem,
+  sameFeedbackItem,
   type FeedbackItemV1,
   type FeedbackKind,
 } from "../lib/dotfiles-feedback/item.ts";
@@ -63,6 +65,9 @@ import {
   lookupFeedbackScope,
   readFeedbackScopes,
   resolveFeedbackSendRoute,
+  resolveFeedbackRedirect,
+  redirectCheckTerms,
+  checkRedirectContent,
   scopeArea,
   scopeRoot,
   type FeedbackScope,
@@ -76,6 +81,7 @@ import {
 const STDIN_MAX_BYTES = 64 * 1024;
 const USAGE = `使い方: dotfiles-feedback <command>
   send --title <t> --target <t> --kind <bug|improvement|missing>   本文は stdin で渡す
+  approve <id>   端末で本文を確認し、差し替えた宛先への送信を承認する
   flush [--retry <id>] [--destination <id>]
   status [--destination <id>]
   drop <id> [--destination <id>]
@@ -93,6 +99,7 @@ export type CliDeps = FeedbackDeps &
     stderr(text: string): void;
     /** origin を読むための git。省略時は origin 不明として扱う。 */
     runGit?: RunGit;
+    runChezmoi?: () => Promise<string | null>;
     /** token-env の資格情報を読む環境。値は保存しない。 */
     parentEnv?: Readonly<Record<string, string | undefined>>;
     /** この実行で選んだ宛先（無ければ従来の個人用）。 */
@@ -313,14 +320,79 @@ const send: Command = async (args, deps) => {
   if (!fields.title.ok || !fields.target.ok || !fields.body.ok) return 1;
   const rawHost = normalizeField(deps.hostname(), "host");
   const now = deps.now();
+  const origin = { urls: null as string | null };
+  const git = deps.runGit;
   // 由来は cwd の origin（route を決めた値）を使う。決められない send は保留にする。
-  const routing = resolveFeedbackSendRoute({
+  let routing = resolveFeedbackSendRoute({
     root: deps.root,
     home: deps.home,
     cwd: deps.cwd,
-    ...(deps.runGit === undefined ? {} : { runGit: deps.runGit }),
+    ...(git === undefined
+      ? {}
+      : {
+          runGit: (args: readonly string[], cwd: string) => {
+            const result = git(args, cwd);
+            if (result.ok) origin.urls = result.stdout;
+            return result;
+          },
+        }),
     ...(deps.parentEnv === undefined ? {} : { parentEnv: deps.parentEnv }),
   });
+  let redirect: FeedbackRedirect | undefined;
+  if (
+    !deps.isVm &&
+    routing.kind === "held" &&
+    routing.reason === "destination-unverified" &&
+    routing.redirectable
+  ) {
+    const checkout = await resolveFeedbackRedirect({
+      home: deps.home,
+      cwd: deps.cwd,
+      target: fields.target.value,
+      paths: {
+        runChezmoi: deps.runChezmoi ?? (async () => null),
+        realpath: deps.realpath,
+        lstat: (path) => deps.fs.lstat(path),
+        exists: async (path) => {
+          try {
+            await deps.fs.lstat(path);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      },
+    });
+    if (checkout !== null) {
+      const next = resolveFeedbackSendRoute({
+        root: deps.root,
+        home: deps.home,
+        cwd: checkout,
+        ...(deps.runGit ? { runGit: deps.runGit } : {}),
+        ...(deps.parentEnv ? { parentEnv: deps.parentEnv } : {}),
+      });
+      if (next.kind === "routed" && origin.urls !== null) {
+        const urls = origin.urls.trim().split(/\r?\n/).filter(Boolean);
+        const check = urls.flatMap((url) => redirectCheckTerms(url, deps.cwd));
+        if (check.length > 0) {
+          redirect = { checkout, check };
+          routing = next;
+          const match = checkRedirectContent(
+            {
+              title: fields.title.value,
+              target: fields.target.value,
+              body: fields.body.value,
+            },
+            check,
+          );
+          if (match) {
+            deps.stderr(`拒否: ${match.kind} (${match.field})\n`);
+            return 1;
+          }
+        }
+      }
+    }
+  }
   const rawKey =
     routing.kind === "routed" && routing.sourceRepo !== ""
       ? normalizeField(routing.sourceRepo, "repoKey")
@@ -337,7 +409,7 @@ const send: Command = async (args, deps) => {
     source: {
       agent: detectAgent(deps.envNames),
       repoKey: key === null ? null : key.value,
-      host: rawHost.ok ? rawHost.value : "unknown",
+      host: redirect ? "redacted" : rawHost.ok ? rawHost.value : "unknown",
       vm: false,
     },
   };
@@ -349,6 +421,23 @@ const send: Command = async (args, deps) => {
   const redacted =
     fields.title.redacted || fields.target.redacted || fields.body.redacted;
   if (deps.isVm) return sendInsideVm(candidate, redacted, deps);
+  if (redirect) {
+    const spool = await openSpool(deps.root, deps);
+    const result = await spool.holdRaw(
+      candidate.id,
+      serializeStored(candidate, null),
+      "dotfiles-redirect-review",
+      redirect,
+    );
+    if (result !== "written" && result !== "exists") {
+      deps.stderr("承認待ちの件を書き込めなかった\n");
+      return 1;
+    }
+    deps.stdout(
+      `保存した: ${candidate.id}\n承認待ち: 端末で dotfiles-feedback approve ${candidate.id} を実行する\n`,
+    );
+    return 0;
+  }
   // send は cwd の origin から宛先を決める。決められないものは個人宛へ流さず保留にする。
   if (routing.kind === "held") {
     const spool = await openSpool(deps.root, deps);
@@ -449,14 +538,19 @@ function holdLines(entries: readonly { place: string; reason?: string }[]) {
     policy: count("policy-conflict"),
     unverified: count("destination-unverified"),
     unsupported: count("unsupported-version"),
+    review: count("dotfiles-redirect-review"),
   };
   if (
-    counts.unknown + counts.policy + counts.unverified + counts.unsupported ===
+    counts.unknown +
+      counts.policy +
+      counts.unverified +
+      counts.unsupported +
+      counts.review ===
     0
   )
     return [];
   return [
-    `保留の理由: 宛先不明 ${counts.unknown} 件、方針 ${counts.policy} 件、宛先未確認 ${counts.unverified} 件、古い版 ${counts.unsupported} 件`,
+    `保留の理由: 宛先不明 ${counts.unknown} 件、方針 ${counts.policy} 件、宛先未確認 ${counts.unverified} 件、古い版 ${counts.unsupported} 件、承認待ち ${counts.review} 件`,
   ];
 }
 
@@ -721,7 +815,119 @@ const ingestVmCommand: Command = async (args, deps) => {
   return output.code;
 };
 
+const visibleControls = (text: string) =>
+  Array.from(text, (char) => {
+    const code = char.charCodeAt(0);
+    return code <= 0x1f || (code >= 0x7f && code <= 0x9f)
+      ? `\\x${code.toString(16).padStart(2, "0")}`
+      : char;
+  }).join("");
+
+const approve: Command = async (args, deps) => {
+  const id = args[0];
+  if (args.length !== 1 || !id || !isFeedbackId(id)) {
+    deps.stderr("承認する id が必要\n");
+    return 1;
+  }
+  const from = await openSpool(deps.root, deps);
+  const held = await from.readRedirectHeld(id);
+  if (!held) {
+    deps.stderr("承認待ちの件を読めない\n");
+    return 1;
+  }
+  const { item, redirect } = held;
+  if (
+    validateItem(item).kind !== "ok" ||
+    item.source.host !== "redacted" ||
+    item.source.vm
+  ) {
+    deps.stderr("承認待ちの内容が不正\n");
+    if (
+      typeof item.title === "string" &&
+      typeof item.target === "string" &&
+      typeof item.body === "string"
+    )
+      deps.stderr(
+        `${visibleControls(
+          `題: ${item.title}\n対象: ${item.target}\n本文: ${item.body}`,
+        )}\n`,
+      );
+    return 1;
+  }
+  const match = checkRedirectContent(item, redirect.check);
+  if (match) {
+    deps.stderr(`拒否: ${match.kind} (${match.field})\n`);
+    return 1;
+  }
+  try {
+    if (
+      (await deps.realpath(redirect.checkout)) !== redirect.checkout ||
+      !(await deps.fs.lstat(join(redirect.checkout, ".chezmoiroot"))).isFile()
+    ) {
+      deps.stderr("差し替え先を確認できない\n");
+      return 1;
+    }
+  } catch {
+    deps.stderr("差し替え先を確認できない\n");
+    return 1;
+  }
+  const routing = resolveFeedbackSendRoute({
+    root: deps.root,
+    home: deps.home,
+    cwd: redirect.checkout,
+    ...(deps.runGit ? { runGit: deps.runGit } : {}),
+    ...(deps.parentEnv ? { parentEnv: deps.parentEnv } : {}),
+  });
+  if (routing.kind !== "routed" || item.source.repoKey !== routing.sourceRepo) {
+    deps.stderr("承認先の宛先を確認できない\n");
+    return 1;
+  }
+  const scope = routing.scope;
+  const to = await openSpool(scope.root, deps, scope.area);
+  const destination = {
+    id: scope.destination.id,
+    policyHash: scope.destination.policyHash,
+  };
+  const existing = await to.readStored(id, "pending");
+  if (existing.kind === "ok") {
+    if (
+      existing.destination?.id !== destination.id ||
+      existing.destination.policyHash !== destination.policyHash ||
+      !sameFeedbackItem(existing.item, item)
+    ) {
+      deps.stderr("同じ id の別の件がある\n");
+      return 1;
+    }
+    await from.dropHeld(id);
+    return 0;
+  }
+  const preview = visibleControls(
+    `題: ${item.title}\n対象: ${item.target}\n本文: ${item.body}`,
+  );
+  const confirmed = await deps.confirm(preview);
+  if (confirmed !== true) {
+    deps.stderr("承認されなかった（端末で y を入力する）\n");
+    return confirmed === null ? 1 : 0;
+  }
+  if (
+    await to.hasId(
+      id,
+      scope.root === deps.root
+        ? { except: join(deps.root, "held", `${id}.json`) }
+        : undefined,
+    )
+  ) {
+    deps.stderr("同じ id の件がある\n");
+    return 1;
+  }
+  await to.writePending(item, { origin: "local", destination });
+  await from.dropHeld(id);
+  await withScopeSpawns(deps, scope).spawnFlush();
+  return 0;
+};
+
 const COMMANDS: Record<string, Command> = {
+  approve,
   send,
   flush: flushCommand,
   status,
@@ -817,20 +1023,25 @@ async function getPidStartTime(pid: number): Promise<string | null> {
   }
 }
 
-// /dev/tty を開けない・EOF・空行・y 以外はすべて偽。エージェントの stdin では答えられない。
+// /dev/tty が無ければ null、EOF・空行・y 以外は false。stdin では答えられない。
 export const isConfirmed = (answer: string | null): boolean =>
   answer === "y" || answer === "Y";
 
-export async function confirmOnTty(text: string): Promise<boolean> {
+export async function confirmOnTty(text: string): Promise<boolean | null> {
   let input: ReturnType<typeof createReadStream> | undefined;
   let output: ReturnType<typeof createWriteStream> | undefined;
   try {
     input = createReadStream("/dev/tty");
     output = createWriteStream("/dev/tty");
-    await new Promise<void>((resolve, reject) => {
-      input!.once("open", () => resolve());
-      input!.once("error", reject);
-    });
+    await Promise.all(
+      [input, output].map(
+        (stream) =>
+          new Promise<void>((resolve, reject) => {
+            stream.once("open", () => resolve());
+            stream.once("error", reject);
+          }),
+      ),
+    );
     output.write(`${text}\n[y/N] `);
     const lines = createInterface({ input });
     const answer = await new Promise<string | null>((resolve) => {
@@ -840,7 +1051,7 @@ export async function confirmOnTty(text: string): Promise<boolean> {
     lines.close();
     return isConfirmed(answer);
   } catch {
-    return false;
+    return null;
   } finally {
     input?.destroy();
     output?.destroy();
@@ -876,6 +1087,14 @@ export function buildCliDeps(
     envNames: Object.keys(process.env),
     resolveRepoKey: async (cwd) => resolveRepoKey(cwd, runGit),
     runGit,
+    runChezmoi: async () => {
+      const result = spawnSync("chezmoi", ["source-path"], {
+        encoding: "utf8",
+        timeout: 3000,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      return result.status === 0 ? result.stdout.trim() || null : null;
+    },
     parentEnv: process.env,
     cliPath,
     cwd: process.cwd(),

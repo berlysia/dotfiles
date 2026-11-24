@@ -1,11 +1,21 @@
 import { lstatSync, readFileSync } from "node:fs";
 import {
+  basename,
+  dirname,
+  join,
+  relative,
+  resolve,
+  isAbsolute,
+} from "node:path";
+import type { Stats } from "node:fs";
+import {
   loadCollectionConfig,
   loadNoSyncState,
   type LoadCollectionConfigResult,
 } from "../agent-collection/config.ts";
 import {
   parseCanonicalRepo,
+  parseOriginUrl,
   readSourceOrigin,
   type SourceOrigin,
 } from "../agent-collection/origin.ts";
@@ -34,6 +44,7 @@ import type {
   FeedbackDeps,
   FeedbackDestinationStamp,
   FeedbackHoldReason,
+  RedirectCheckTerm,
 } from "./deps.ts";
 import type { FeedbackItemV1 } from "./item.ts";
 import {
@@ -55,6 +66,127 @@ import {
 } from "./spool.ts";
 
 type FeedbackErrorCode = Extract<GhResult<never>, { ok: false }>["error"];
+
+const PUBLIC_FORGE_HOSTS = new Set([
+  "github.com",
+  "gitlab.com",
+  "bitbucket.org",
+  "codeberg.org",
+]);
+
+export function redirectCheckTerms(
+  url: string,
+  cwd: string,
+): RedirectCheckTerm[] {
+  const parsed = parseOriginUrl(url);
+  if (!parsed.ok) return [];
+  const terms: RedirectCheckTerm[] = [
+    { kind: "origin-host", value: url, bounded: true },
+    { kind: "cwd-path", value: cwd, bounded: true },
+  ];
+  // A public forge's host names no company, and dotfiles feedback often has
+  // to mention it, so only a private host is a term on its own.
+  if (!PUBLIC_FORGE_HOSTS.has(parsed.value.host.toLowerCase()))
+    terms.push({
+      kind: "origin-host",
+      value: parsed.value.host,
+      bounded: false,
+    });
+  for (const [kind, value] of [
+    ["repo", parsed.value.repo],
+    ["owner", parsed.value.owner],
+    ["cwd-name", basename(cwd)],
+  ] as const)
+    if (value.length >= 4) terms.push({ kind, value, bounded: false });
+  return terms;
+}
+
+const compactCheck = (text: string) =>
+  text.replace(/[-_.\s]/g, "").toLowerCase();
+export function checkRedirectContent(
+  fields: Pick<FeedbackItemV1, "title" | "target" | "body">,
+  terms: readonly RedirectCheckTerm[],
+): {
+  field: "title" | "target" | "body";
+  kind: RedirectCheckTerm["kind"];
+} | null {
+  for (const field of ["title", "target", "body"] as const) {
+    for (const term of terms) {
+      if (!term.bounded) {
+        if (compactCheck(fields[field]).includes(compactCheck(term.value)))
+          return { field, kind: term.kind };
+        continue;
+      }
+      const text = fields[field].toLowerCase();
+      const needle = term.value.toLowerCase();
+      let start = 0;
+      for (;;) {
+        const index = text.indexOf(needle, start);
+        if (index < 0) break;
+        if (
+          !/[a-z0-9]/i.test(text[index - 1] ?? "") &&
+          !/[a-z0-9]/i.test(text[index + needle.length] ?? "")
+        )
+          return { field, kind: term.kind };
+        start = index + 1;
+      }
+    }
+  }
+  return null;
+}
+
+export type RedirectPathDeps = {
+  runChezmoi(): Promise<string | null>;
+  realpath(path: string): Promise<string>;
+  lstat(path: string): Promise<Pick<Stats, "isDirectory" | "isFile">>;
+  exists(path: string): Promise<boolean>;
+};
+
+export async function resolveFeedbackRedirect(input: {
+  home: string;
+  cwd: string;
+  target: string;
+  paths: RedirectPathDeps;
+}): Promise<string | null> {
+  const { paths } = input;
+  let source: string | null = null;
+  try {
+    source = await paths.runChezmoi();
+  } catch {
+    /* 配置元を読めないときも既定の checkout を調べる。 */
+  }
+  try {
+    const candidates = [
+      ...(source ? [dirname(source.trim())] : []),
+      join(input.home, ".local/share/chezmoi"),
+    ];
+    let checkout: string | null = null;
+    for (const candidate of candidates) {
+      if (
+        isAbsolute(candidate) &&
+        (await paths.exists(join(candidate, ".chezmoiroot"))) &&
+        (await paths.lstat(join(candidate, ".chezmoiroot"))).isFile()
+      ) {
+        checkout = await paths.realpath(candidate);
+        break;
+      }
+    }
+    if (checkout === null) return null;
+    const target = await paths.realpath(resolve(input.cwd, input.target));
+    const rel = relative(checkout, target);
+    if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) return null;
+    const stat = await paths.lstat(target);
+    if (!stat.isFile() && !stat.isDirectory()) return null;
+    let directory = stat.isDirectory() ? target : dirname(target);
+    while (directory !== checkout) {
+      if (await paths.exists(join(directory, ".git"))) return null;
+      directory = dirname(directory);
+    }
+    return checkout;
+  } catch {
+    return null;
+  }
+}
 
 export type TargetDeps = Pick<
   FeedbackDeps,
@@ -237,7 +369,12 @@ export function readFeedbackRoute(input: {
 
 export type FeedbackRouting =
   | { kind: "routed"; scope: FeedbackScope; sourceRepo: string }
-  | { kind: "held"; reason: FeedbackHoldReason; detail: string };
+  | {
+      kind: "held";
+      reason: FeedbackHoldReason;
+      detail: string;
+      redirectable: boolean;
+    };
 
 const HELD_DETAIL: Record<string, string> = {
   "no-sync": "no-sync が有効",
@@ -261,15 +398,16 @@ export function resolveFeedbackSendRoute(input: {
   io?: Pick<CollectionIo, "fileKind" | "readText">;
 }): FeedbackRouting {
   const reading = readFeedbackRoute(input);
+  const noSync = loadNoSyncState({
+    home: input.home,
+    repoKey: reading.origin.ok ? reading.origin.value.canonical : null,
+    io: input.io ?? feedbackConfigIo(),
+  });
   const decision = resolveDestination({
     channel: "feedback",
     origin: reading.origin,
     config: reading.config,
-    noSync: loadNoSyncState({
-      home: input.home,
-      repoKey: reading.origin.ok ? reading.origin.value.canonical : null,
-      io: input.io ?? feedbackConfigIo(),
-    }),
+    noSync,
   });
   if (decision.kind === "routed") {
     const config = reading.config.ok ? reading.config.config : null;
@@ -307,6 +445,7 @@ export function resolveFeedbackSendRoute(input: {
       kind: "held",
       reason: "destination-unverified",
       detail: "宛先の設定を読めない",
+      redirectable: false,
     };
   }
   // origin を読めない・一意でない send は推測せず保留にする（個人宛と決めつけない）。
@@ -319,7 +458,19 @@ export function resolveFeedbackSendRoute(input: {
   const detail = reading.origin.ok
     ? (HELD_DETAIL[decision.reason] ?? decision.reason)
     : (HELD_DETAIL[reading.origin.reason] ?? reading.origin.reason);
-  return { kind: "held", reason: heldReason, detail };
+  const origin = reading.origin;
+  const redirectable =
+    origin.ok &&
+    reading.config.ok &&
+    noSync === "absent" &&
+    decision.kind === "local-only" &&
+    decision.reason === "unmatched" &&
+    !reading.config.config.routes.some((route) =>
+      route.kind === "sourceRepo"
+        ? route.sourceRepo === origin.value.canonical
+        : route.sourceOwner === `${origin.value.host}/${origin.value.owner}`,
+    );
+  return { kind: "held", reason: heldReason, detail, redirectable };
 }
 
 export type ScopeLookup =
@@ -636,16 +787,20 @@ export function checkItemRoute(input: {
       ? "destination-unverified"
       : "policy-conflict";
   if (input.scope === undefined) {
-    // 旧 root は無印の個人用だけを送る。宛先つきの封筒を代わりに送らない。
-    if (input.destination !== null)
-      return { kind: "hold", reason: "policy-conflict" };
+    // 旧 root は個人用だけを送る。承認後の封筒は現在の personal の印と照合する。
     const personal =
       config.ok &&
       config.config.personalSource === "builtin" &&
       decision.kind === "routed" &&
       decision.destination.id === PERSONAL_DESTINATION_ID &&
       decision.destination.repo === PERSONAL_FEEDBACK_REPO;
-    return personal
+    const stampMatches =
+      input.destination === null ||
+      (decision.kind === "routed" &&
+        input.destination.id === decision.destination.id &&
+        input.destination.policyHash === decision.destination.policyHash &&
+        input.item.source.host === "redacted");
+    return personal && stampMatches
       ? { kind: "send" }
       : { kind: "hold", reason: blockedReason };
   }

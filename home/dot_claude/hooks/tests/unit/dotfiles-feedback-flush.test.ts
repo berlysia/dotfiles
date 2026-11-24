@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { flush, type FlushDeps } from "../../lib/dotfiles-feedback/flush.ts";
+import { parseMarker } from "../../lib/dotfiles-feedback/issue-body.ts";
 import { openSpool } from "../../lib/dotfiles-feedback/spool.ts";
 import { openRetry } from "../../lib/dotfiles-feedback/retry.ts";
 import type { FeedbackItemV1 } from "../../lib/dotfiles-feedback/item.ts";
@@ -96,6 +97,19 @@ it("flush: sends three items and clears prior error cache", async (t) => {
     3,
   );
   ok(!(await f.names("state")).includes("last-flush.json"));
+});
+it("flush: a redacted host remains readable in the issue marker", async (t) => {
+  const f = await fixture(t);
+  const candidate = item();
+  candidate.source.host = "redacted";
+  await f.spool.writePending(candidate, { origin: "local" });
+  await flush(f.deps);
+  strictEqual(f.fake.issues.length, 1);
+  const issue = f.fake.issues[0];
+  ok(issue);
+  const marker = parseMarker(issue.body);
+  strictEqual(marker.status, "ok");
+  if (marker.status === "ok") strictEqual(marker.meta.source.host, "redacted");
 });
 it("flush: dead leftover lock and eleven-minute-old claim recover without duplicate", async (t) => {
   const f = await fixture(t);
