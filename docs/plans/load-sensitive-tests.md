@@ -34,6 +34,9 @@
 - `tests/gh-auth-pty-unlock.test.ts`「no prompt times out and leaves no child or grandchild」
   - 2026-11-07、`bun run test` の 3 回のうち 1 回目と 2 回目に 1 件ずつ落ちた。load average は 14.5 だった
   - 2 ファイルを単独で流すと 24 件すべて通った
+- `tests/prompt-auth-status.test.mjs`「'<line>' refreshes after execution」のどれか（263 行目の `assert.equal(result.status, 0)`）
+  - 2026-11-24、`bun run test` の 1 回目に、終了コード 13 で落ちた。どの shell と行の組で落ちたかは、出力を残していないため分からない
+  - 直後の 2 回目の `bun run test` と、ファイルの単独実行では全件通った
 
 ## 関係する計画
 
