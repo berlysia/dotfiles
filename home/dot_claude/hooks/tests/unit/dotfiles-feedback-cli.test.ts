@@ -15,6 +15,10 @@ import { FEEDBACK_REPO } from "../../lib/dotfiles-feedback/constants.ts";
 import { renderIssue } from "../../lib/dotfiles-feedback/issue-body.ts";
 import { vmItemId } from "../../lib/dotfiles-feedback/vm-item.ts";
 import { fakeGh } from "../support/dotfiles-feedback-fake-gh.ts";
+import { openSpool } from "../../lib/dotfiles-feedback/spool.ts";
+import { MAX_HELD } from "../../lib/dotfiles-feedback/constants.ts";
+import { resolveFeedbackSendRoute } from "../../lib/dotfiles-feedback/target.ts";
+import { flush } from "../../lib/dotfiles-feedback/flush.ts";
 
 const start = Date.parse("2026-10-29T10:00:00Z");
 async function fixture(
@@ -78,6 +82,341 @@ async function fixture(
 const SEND = ["send", "--title", "t", "--target", "x", "--kind", "bug"];
 const pending = async (root: string) =>
   existsSync(join(root, "pending")) ? fs.readdir(join(root, "pending")) : [];
+
+async function redirectFixture(t: Parameters<typeof fixture>[0]) {
+  const f = await fixture(t);
+  const checkout = join(f.dir, "d.f");
+  await fs.mkdir(checkout);
+  await fs.writeFile(join(checkout, ".chezmoiroot"), "home");
+  const target = "/df/a.ts";
+  const actualTarget = join(checkout, "a.ts");
+  await fs.writeFile(actualTarget, "");
+  Object.assign(f.deps, {
+    home: join(f.dir, "fake-home"),
+    confirm: async () => null,
+    cwd: "/company/payroll-app",
+    realpath: (path: string) =>
+      fs.realpath(path === target ? actualTarget : path),
+    runChezmoi: async () => join(checkout, "home"),
+    runGit: (_args: readonly string[], cwd?: string) => ({
+      ok: true,
+      stdout:
+        cwd === checkout
+          ? "git@github.com:berlysia/dotfiles.git"
+          : "git@git.corp.internal:acme/payroll-app.git",
+    }),
+  });
+  const send = () =>
+    runCli(["send", "--title=t", `--target=${target}`, "--kind=bug"], f.deps);
+  const held = async () => {
+    const names = await fs.readdir(join(f.root, "held"));
+    const name = names[0];
+    ok(name);
+    return { id: name.replace(".json", ""), path: join(f.root, "held", name) };
+  };
+  return { ...f, checkout, target, send, held };
+}
+
+it("redirect send holds without flushing; approve writes only the inner item", async (t) => {
+  const f = await redirectFixture(t);
+  strictEqual(await f.send(), 0, f.err.join(""));
+  strictEqual(f.spawned.length, 0);
+  const h = await f.held();
+  const wrapper = JSON.parse(await fs.readFile(h.path, "utf8"));
+  strictEqual(wrapper.reason, "dotfiles-redirect-review");
+  strictEqual(JSON.parse(wrapper.item).source.host, "redacted");
+  strictEqual(
+    JSON.parse(wrapper.item).source.repoKey,
+    "github.com/berlysia/dotfiles",
+  );
+  strictEqual(await runCli(["approve", h.id], f.deps), 1);
+  ok(existsSync(h.path));
+  f.deps.confirm = async () => true;
+  strictEqual(await runCli(["approve", h.id], f.deps), 0, f.err.join(""));
+  const text = await fs.readFile(
+    join(f.root, "pending", `${h.id}.json`),
+    "utf8",
+  );
+  for (const term of wrapper.redirect.check) ok(!text.includes(term.value));
+  ok(!text.includes("redirect"));
+  ok(!existsSync(h.path));
+  strictEqual(await runCli(["approve", h.id], f.deps), 1);
+  strictEqual((await pending(f.root)).length, 1);
+  const spool = await openSpool(f.root, f.deps);
+  const stored = await spool.readStored(h.id, "pending");
+  ok(stored.kind === "ok" && stored.destination?.id === "personal");
+  await flush(f.deps);
+  strictEqual(f.fake.issues.length, 1);
+  strictEqual((await pending(f.root)).length, 0);
+});
+
+it("approve writes the current destination stamp in the destination area", async (t) => {
+  const f = await redirectFixture(t);
+  await fs.mkdir(join(f.deps.home, ".config/agent-collection"), {
+    recursive: true,
+  });
+  await fs.writeFile(
+    join(f.deps.home, ".config/agent-collection/config.json"),
+    JSON.stringify({
+      version: 1,
+      learningsEnabled: false,
+      authProfiles: {
+        human: {
+          kind: "token-env",
+          host: "github.com",
+          expectedLogin: "berlysia",
+          tokenEnv: "TEST_GH_TOKEN",
+        },
+      },
+      destinations: [
+        {
+          id: "mine",
+          feedbackRepo: "github.com/berlysia/review-feedback",
+          learningsRepo: null,
+          authProfile: "human",
+        },
+      ],
+      routes: [
+        { sourceRepo: "github.com/berlysia/dotfiles", destination: "mine" },
+      ],
+    }),
+  );
+  f.deps.parentEnv = { TEST_GH_TOKEN: "test-token" };
+  f.fake.repo("berlysia/review-feedback", {
+    owner: "berlysia",
+    viewerPermission: "ADMIN",
+  });
+  strictEqual(await f.send(), 0, f.err.join(""));
+  const h = await f.held();
+  const wrapper = JSON.parse(await fs.readFile(h.path, "utf8"));
+  f.deps.confirm = async () => true;
+  strictEqual(await runCli(["approve", h.id], f.deps), 0, f.err.join(""));
+  const routing = resolveFeedbackSendRoute({
+    root: f.root,
+    home: f.deps.home,
+    cwd: f.checkout,
+    runGit: f.deps.runGit,
+    parentEnv: f.deps.parentEnv,
+  });
+  ok(routing.kind === "routed");
+  const spool = await openSpool(routing.scope.root, f.deps, routing.scope.area);
+  const stored = await spool.readStored(h.id, "pending");
+  ok(stored.kind === "ok");
+  deepStrictEqual(stored.destination, {
+    id: "mine",
+    policyHash: routing.scope.destination.policyHash,
+  });
+  const text = await fs.readFile(
+    join(routing.scope.root, "pending", `${h.id}.json`),
+    "utf8",
+  );
+  for (const term of wrapper.redirect.check) ok(!text.includes(term.value));
+  ok(!text.includes("redirect"));
+  await flush(f.deps, { scope: routing.scope });
+  strictEqual(f.fake.issuesIn("berlysia/review-feedback").length, 1);
+  ok(!existsSync(h.path));
+});
+
+for (const body of [
+  "Payroll-App",
+  "MyPayrollApp",
+  "git.corp.internal",
+  "acme",
+  "/company/payroll-app/x",
+]) {
+  it(`redirect rejects original source data: ${body}`, async (t) => {
+    const f = await redirectFixture(t);
+    f.deps.readStdin = async () => body;
+    strictEqual(await f.send(), 1);
+    strictEqual(existsSync(join(f.root, "held")), false);
+    ok(f.err.join("").includes("body"));
+    ok(!f.err.join("").includes(body));
+  });
+}
+
+it("approve rechecks tampered content and current routing", async (t) => {
+  const f = await redirectFixture(t);
+  await f.send();
+  const h = await f.held();
+  const wrapper = JSON.parse(await fs.readFile(h.path, "utf8"));
+  const original = wrapper.item;
+  wrapper.item = JSON.stringify({
+    ...JSON.parse(original),
+    body: "MyPayrollApp",
+  });
+  await fs.writeFile(h.path, JSON.stringify(wrapper));
+  f.deps.confirm = async () => true;
+  strictEqual(await runCli(["approve", h.id], f.deps), 1);
+  wrapper.item = original;
+  await fs.writeFile(h.path, JSON.stringify(wrapper));
+  f.deps.runGit = () => ({ ok: false, status: 1 });
+  strictEqual(await runCli(["approve", h.id], f.deps), 1);
+  ok(existsSync(h.path));
+});
+
+it("approval refuses altered controls and displays them visibly", async (t) => {
+  const f = await redirectFixture(t);
+  await f.send();
+  const h = await f.held();
+  const wrapper = JSON.parse(await fs.readFile(h.path, "utf8"));
+  wrapper.item = JSON.stringify({
+    ...JSON.parse(wrapper.item),
+    body: "\u001b[2K\r無害な文",
+  });
+  await fs.writeFile(h.path, JSON.stringify(wrapper));
+  strictEqual(await runCli(["approve", h.id], f.deps), 1);
+  ok(!f.err.join("").includes("\u001b"));
+  ok(!f.err.join("").includes("\r"));
+  ok(f.err.join("").includes("\\x1b"));
+  ok(existsSync(h.path));
+});
+
+it("approval moves the exact item read before confirmation", async (t) => {
+  const f = await redirectFixture(t);
+  await f.send();
+  const h = await f.held();
+  f.deps.confirm = async (text) => {
+    ok(text.includes("body text"));
+    await fs.writeFile(h.path, "changed while confirming");
+    return true;
+  };
+  strictEqual(await runCli(["approve", h.id], f.deps), 0, f.err.join(""));
+  const stored = JSON.parse(
+    await fs.readFile(join(f.root, "pending", `${h.id}.json`), "utf8"),
+  );
+  strictEqual(stored.item.body, "body text");
+});
+
+it("redirect review stays held during sorting and is listed as approval waiting", async (t) => {
+  const f = await redirectFixture(t);
+  await f.send();
+  const h = await f.held();
+  const spool = await openSpool(f.root, f.deps);
+  await spool.sortPending();
+  strictEqual(
+    (await spool.listLocal(f.deps.now()))[0]?.reason,
+    "dotfiles-redirect-review",
+  );
+  await runCli(["list"], f.deps);
+  await runCli(["status"], f.deps);
+  ok(f.out.join("").includes("承認待ち"));
+  ok(existsSync(h.path));
+});
+
+it("redirect send fails when held is full", async (t) => {
+  const f = await redirectFixture(t);
+  await openSpool(f.root, f.deps);
+  for (let i = 0; i < MAX_HELD; i++)
+    await fs.writeFile(
+      join(
+        f.root,
+        "held",
+        `20261029T100000Z-${i.toString(16).padStart(12, "0")}.json`,
+      ),
+      "{}",
+    );
+  strictEqual(await f.send(), 1);
+  ok(f.err.join("").includes("書き込め"));
+});
+
+it("approve declines without moving and refuses unrelated or malformed holds", async (t) => {
+  const f = await redirectFixture(t);
+  await f.send();
+  const h = await f.held();
+  f.deps.confirm = async () => false;
+  strictEqual(await runCli(["approve", h.id], f.deps), 0);
+  deepStrictEqual(await pending(f.root), []);
+  const wrapper = JSON.parse(await fs.readFile(h.path, "utf8"));
+  wrapper.reason = "destination-unverified";
+  await fs.writeFile(h.path, JSON.stringify(wrapper));
+  strictEqual(await runCli(["approve", h.id], f.deps), 1);
+  wrapper.reason = "dotfiles-redirect-review";
+  delete wrapper.redirect.check;
+  await fs.writeFile(h.path, JSON.stringify(wrapper));
+  strictEqual(await runCli(["approve", h.id], f.deps), 1);
+});
+
+it("approve recovers a pending write followed by a failed held removal", async (t) => {
+  const f = await redirectFixture(t);
+  await f.send();
+  const h = await f.held();
+  f.deps.confirm = async () => true;
+  f.deps.fs = {
+    ...f.deps.fs,
+    unlink: async (path) => {
+      if (path === h.path) throw new Error("simulated crash");
+      return fs.unlink(path);
+    },
+  };
+  strictEqual(await runCli(["approve", h.id], f.deps), 1);
+  strictEqual((await pending(f.root)).length, 1);
+  ok(existsSync(h.path));
+  f.deps.fs = { ...f.deps.fs, unlink: fs.unlink };
+  f.deps.confirm = async () => {
+    throw new Error("must not reconfirm an existing pending");
+  };
+  strictEqual(await runCli(["approve", h.id], f.deps), 0, f.err.join(""));
+  strictEqual((await pending(f.root)).length, 1);
+  ok(!existsSync(h.path));
+});
+
+for (const state of [
+  "no-sync",
+  "invalid-no-sync",
+  "invalid-config",
+  "no-origin",
+  "routed",
+  "vm",
+] as const) {
+  it(`send does not redirect when ${state}`, async (t) => {
+    const f = await redirectFixture(t);
+    if (state === "no-origin") f.deps.runGit = () => ({ ok: false, status: 1 });
+    else if (state === "routed")
+      f.deps.runGit = () => ({
+        ok: true,
+        stdout: "git@github.com:berlysia/other.git",
+      });
+    else if (state === "vm") f.deps.isVm = true;
+    else {
+      await fs.mkdir(join(f.deps.home, ".config/agent-collection"), {
+        recursive: true,
+      });
+      await fs.writeFile(
+        join(
+          f.deps.home,
+          ".config/agent-collection",
+          state === "invalid-config" ? "config.json" : "no-sync.json",
+        ),
+        state === "no-sync"
+          ? JSON.stringify({
+              version: 1,
+              repos: ["git.corp.internal/acme/payroll-app"],
+            })
+          : "invalid",
+      );
+    }
+    strictEqual(await f.send(), 0, f.err.join(""));
+    if (state === "routed") {
+      strictEqual((await pending(f.root)).length, 1);
+      return;
+    }
+    if (state === "vm") {
+      strictEqual(existsSync(f.root), false);
+      return;
+    }
+    const h = await f.held();
+    const wrapper = JSON.parse(await fs.readFile(h.path, "utf8"));
+    strictEqual(wrapper.redirect, undefined);
+    strictEqual(
+      wrapper.reason,
+      state === "no-sync"
+        ? "policy-conflict"
+        : state === "no-origin"
+          ? "source-unknown"
+          : "destination-unverified",
+    );
+  });
+}
 
 it("send writes pending and spawns flush without waiting", async (t) => {
   const f = await fixture(t);

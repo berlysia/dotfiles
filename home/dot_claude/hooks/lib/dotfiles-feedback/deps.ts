@@ -73,7 +73,7 @@ export type InteractiveDeps = {
   runEditor(argv: readonly string[]): Promise<number | null>;
   makeTempDir(): Promise<string>;
   removeTree(path: string): Promise<void>;
-  confirm(text: string): Promise<boolean>;
+  confirm(text: string): Promise<boolean | null>;
   spawnRefresh(): Promise<boolean>;
   resolveToplevel(cwd: string): Promise<string | null>;
   realpath(path: string): Promise<string>;
@@ -90,7 +90,15 @@ export type FeedbackArea =
 // 自動送信しない保留の理由。unsupported-version は既存の failed/ の理由であり、
 // ここには含めない（CLI を更新すれば解決する種類の保留は held/ の裸の item のまま）。
 export type FeedbackHoldReason =
+  | "dotfiles-redirect-review"
   | "source-unknown"
   | "policy-conflict"
   | "destination-unverified"
   | "unsupported-version";
+
+export type RedirectCheckTerm = {
+  kind: "origin-host" | "owner" | "repo" | "cwd-path" | "cwd-name";
+  value: string;
+  bounded: boolean;
+};
+export type FeedbackRedirect = { checkout: string; check: RedirectCheckTerm[] };
