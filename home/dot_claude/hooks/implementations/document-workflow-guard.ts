@@ -282,10 +282,9 @@ const hook = defineHook({
           }
           return context.json(createDenyResponse(giveUpReason));
         }
-        const ledgerReason = bashLedgerWriteReason(
+        const ledgerReason = await bashLedgerWriteReason(
           command,
           analysis.targets,
-          analysis.isWriteLike,
           cwd,
           projectRoot,
         );
@@ -1323,15 +1322,17 @@ const LEDGER_NAMES = [
  * through, and an appended approvals.log line would approve a document
  * without the user. A write-like command, or an interpreter invocation
  * (whose inline-script targets are not parsed once the gate opens), that
- * names a ledger file is refused even when its targets cannot be told.
+ * An interpreter invocation whose own command segment names a ledger file is
+ * refused even when its targets cannot be told. The name is looked for only
+ * in that segment, after data heredoc bodies are emptied, so a commit message
+ * or PR body that merely mentions a ledger is not refused.
  */
-function bashLedgerWriteReason(
+async function bashLedgerWriteReason(
   command: string,
   targets: readonly string[],
-  isWriteLike: boolean,
   cwd: string,
   projectRoot: string,
-): string | null {
+): Promise<string | null> {
   for (const target of targets) {
     const spelled = spellWorktreeTmp(
       resolve(cwd, expandTilde(target)),
@@ -1343,14 +1344,31 @@ function bashLedgerWriteReason(
     );
     if (reason !== null) return reason;
   }
-  const lower = command.toLowerCase();
-  const named = LEDGER_NAMES.find((name) => lower.includes(name));
-  if (named === undefined) return null;
-  const runsInterpreter = [...INTERPRETER_NAMES].some((name) =>
-    new RegExp(`(^|[\\s;&|(\`/])${name}(\\s|$)`).test(command),
-  );
-  if (!isWriteLike && !runsInterpreter) return null;
-  return `${named} is a session ledger written only by its own recorder; a Bash command that writes or runs an interpreter while naming it is refused. Read it with a read-only command instead.`;
+  if (!LEDGER_NAMES.some((name) => command.toLowerCase().includes(name)))
+    return null;
+  const { individualCommands } = await prepareDenyInput(command);
+  for (const segment of individualCommands) {
+    if (!invokesInterpreter(segment)) continue;
+    const lower = segment.toLowerCase();
+    const named = LEDGER_NAMES.find((name) => lower.includes(name));
+    if (named !== undefined)
+      return `${named} is a session ledger written only by its own recorder; an interpreter command that names it is refused. Read it with a read-only command instead.`;
+  }
+  return null;
+}
+
+/** Whether a single command runs one of INTERPRETER_NAMES, directly or through env. */
+function invokesInterpreter(segment: string): boolean {
+  const words = segment.trim().split(/\s+/);
+  let index = 0;
+  while (
+    index < words.length &&
+    (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index] ?? "") ||
+      basename(words[index] ?? "") === "env")
+  )
+    index += 1;
+  const program = basename(words[index] ?? "").replace(/[0-9.]+$/, "");
+  return INTERPRETER_NAMES.has(program) || INTERPRETER_NAMES.has(`${program}3`);
 }
 
 /** Why a write to `realTarget` must be refused as a session ledger write, or null. */

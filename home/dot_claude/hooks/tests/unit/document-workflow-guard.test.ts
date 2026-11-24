@@ -211,6 +211,22 @@ describe("document-workflow-guard.ts hook behavior", () => {
     }
   });
 
+  it("does not refuse commands that only mention a ledger in data or read it into another file", async () => {
+    const repo = createWorkflowRepo(approvedWorkflowRepo());
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const ledger = join(repo, TEST_WORKFLOW_DIR, "approvals.log");
+    for (const command of [
+      "git commit -q -F - <<'EOF' > /tmp/commit.log 2>&1\nfix: refuse writes to approvals.log from an inline python script\nEOF",
+      `gh pr create --title t --body "$(cat <<'EOF'\napprovals.log へ python スクリプトで書けた\nEOF\n)"`,
+      `grep approvals.log notes.txt > /tmp/out`,
+      `cp ${ledger} /tmp/approvals-backup`,
+    ]) {
+      const ctx = createPreToolUseContextFor(hook, "Bash", { command });
+      await invokeRun(hook, ctx);
+      ctx.assertSuccess({});
+    }
+  });
+
   it("still lets an approved-phase Bash command read a ledger", async () => {
     const repo = createWorkflowRepo(approvedWorkflowRepo());
     envHelper.set("CLAUDE_TEST_CWD", repo);
