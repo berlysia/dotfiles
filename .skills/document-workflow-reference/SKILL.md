@@ -151,7 +151,7 @@ Claude の hook は wfDir を `session_id` と cwd から導出する。`/clear`
 
 ## worktree で Document Workflow を使う
 
-wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。worktree の中で起動したセッションの wfDir はその worktree の中にある。
+wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。共有 `.tmp` の実体は checkout の外にあり、worktree を消しても残る。
 
 ## S3 デプロイ移行手順（hash normalizer 変更時）
 

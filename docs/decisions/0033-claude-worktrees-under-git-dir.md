@@ -131,6 +131,10 @@ D2 と D4 を改め、改めた後の決定は D2 と D4 に書いた。きっ�
 `WorktreeRemove` が作業のある worktree を消してブランチだけを残し、次の作成が `branch-exists` で止まった。別ブランチへ switch した worktree では `path-occupied` で止まった。どちらも hook が自分で作った状態で、同じ name の作成が失敗し続けた。
 所有の印、状態ごとの再利用と修復、削除の処遇と退避は利用者が決めた。中断した `add` の跡は git 2.43.0 で 2〜200 ms の kill を 7 回試し、7 回とも登録済み・`locked initializing` で残った。
 
+### 2026-11-24: 共有の一時ファイルの置き場
+
+「作業なし」の定義にある `.tmp` は、本体を指す symlink に代えて、checkout の外の共有の置き場を指す symlink とする。
+
 ## References
 
 - `home/dot_claude/rules/developer-experience.md` の Git Worktree Convention

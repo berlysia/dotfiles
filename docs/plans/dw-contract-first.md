@@ -93,4 +93,4 @@ ADR の要点を合わせると、DW のコアアイデアは次の 4 行に収�
 
 ## 始め方
 
-元のセッションは、research.md を書けなかった。wfDir が本体の checkout にあり、worktree への隔離がそこへの書き込みを拒否したからである（`enterworktree-vs-wfdir.md`）。次のセッションは、`git-worktree-create` で作った worktree の中で起動し、このファイルを読んでから Document Workflow の調査を始める。
+`git-worktree-create` で作った worktree の中でセッションを起動し、このファイルを読んでから Document Workflow の調査を始める。起動後に EnterWorktree で移動するときの制約は `enterworktree-vs-wfdir.md` にある。

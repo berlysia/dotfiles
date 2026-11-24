@@ -2,6 +2,8 @@
 
 元のチェックアウトで起動したセッションが、`git-worktree-create` で作ったワークツリーに `EnterWorktree(path)` で入ると、Document Workflow の成果物を書けなくなる。対策を決めて入れたら、このファイルを消す。
 
+別セッションから worktree を作って起動したときに root が本体になる問題（#79）も、起動経路の問題として残っている。
+
 ## 起きること
 
 - `workflow-cli dir` の wfDir は、起動した dir（`CLAUDE_PROJECT_DIR`）の `.tmp/sessions/<id>` に固定される（`document-workflow-reference` の「worktree で Document Workflow を使う」）
