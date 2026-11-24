@@ -1,5 +1,6 @@
 // Sources gh_auth_unlock.sh under a terminal (script), with a fake ghtkn,
 // fake unlock commands that only log, and a real or stand-in org agent.
+import { terminal } from "./terminal-fixture.mjs";
 import assert from "node:assert/strict";
 import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { spawn, spawnSync } from "node:child_process";
@@ -161,25 +162,6 @@ function startSilentAgent(ctx) {
     server.close();
   });
   return new Promise((r) => server.on("listening", r));
-}
-
-function terminal(command) {
-  return process.platform === "darwin"
-    ? [
-        "perl",
-        [
-          "-e",
-          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
-          "--",
-          "/usr/bin/script",
-          "-q",
-          "/dev/null",
-          "bash",
-          "-c",
-          command,
-        ],
-      ]
-    : ["script", ["-qec", command, "/dev/null"]];
 }
 
 function source(ctx, { ghtkn = "unlocked", extraEnv = {} } = {}) {

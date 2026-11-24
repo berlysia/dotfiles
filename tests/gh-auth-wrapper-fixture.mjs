@@ -1,3 +1,4 @@
+import { terminal } from "./terminal-fixture.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import {
@@ -26,24 +27,7 @@ const TOKEN_PAT = "ghp_test_only_pat_token";
 const TOKEN_GHTKN = "ghu_test_only_app_token";
 export const TOKEN_EXPLICIT = "ghp_test_only_explicit_token";
 const FUTURE = "2099-01-01T00:00:00.000Z";
-function terminal(command) {
-  return process.platform === "darwin"
-    ? [
-        "perl",
-        [
-          "-e",
-          'pipe(my $r, my $w) or die $!; my $copy=fork() // die $!; if (!$copy) { close $r; while (sysread(STDIN, my $buf, 4096)) { syswrite($w, $buf) } sleep 86400; exit } close $w; my $child=fork() // die $!; if (!$child) { open(STDIN, "<&", $r) or die $!; exec @ARGV or die $! } close $r; waitpid($child, 0); my $rc=$?; kill "KILL", $copy; waitpid($copy, 0); exit(($rc & 127) ? 128+($rc & 127) : $rc >> 8);',
-          "--",
-          "/usr/bin/script",
-          "-q",
-          "/dev/null",
-          "bash",
-          "-c",
-          command,
-        ],
-      ]
-    : ["script", ["-qec", command, "/dev/null"]];
-}
+
 export const HAS_SCRIPT = ["/usr/bin/script", "/bin/script"].some((p) =>
   existsSync(p),
 );
