@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after } from "node:test";
-import { OS_ONLY } from "../../scripts/os-only-tests.mjs";
+import { OS_ONLY, SLOW_ON } from "../../scripts/os-only-tests.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pre-commit-unit-")));
@@ -89,7 +89,10 @@ function newRepo(files, listed) {
   );
   chmodSync(join(dir, "scripts", "lint-shell.sh"), 0o755);
   // The runner refuses to start when its OS table names a missing file.
-  for (const file of Object.keys(OS_ONLY)) {
+  for (const file of new Set([
+    ...Object.keys(OS_ONLY),
+    ...Object.keys(SLOW_ON),
+  ])) {
     const path = join(dir, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "");
@@ -199,7 +202,7 @@ test("an OS-excluded selection runs no test", () => {
   ]);
   writeFileSync(
     join(repo.dir, "scripts/os-only-tests.mjs"),
-    `export const OS_ONLY = { "tests/gh-auth-shell.test.mjs": { os: ["linux"], reason: "fixture" } };\n`,
+    `export const OS_ONLY = { "tests/gh-auth-shell.test.mjs": { os: ["linux"], reason: "fixture" } }; export const SLOW_ON = {};\n`,
   );
   edit(repo, "tests/gh-auth-shell.test.mjs", "// changed\n");
   const r = runHook(repo, { RUN_UNIT_TESTS_PLATFORM: "darwin" });
@@ -257,4 +260,20 @@ test("step 7 skips the chezmoiremove unit file only when FORCE_HOOK_TESTS=1 ran 
   assert.equal(r.status, 0, r.out);
   assert.equal(count(r.out, "CHEZMOIREMOVE-UNIT-RAN"), 1, r.out);
   assert.equal(count(r.out, "CHEZMOIREMOVE-HEAVY-RAN"), 1, r.out);
+});
+
+test("a staged slow test reports the exclusion without running it", () => {
+  const repo = newRepo({ "tests/p.test.mjs": PASSING }, ["tests/p.test.mjs"]);
+  writeFileSync(
+    join(repo.dir, "scripts/os-only-tests.mjs"),
+    `export const OS_ONLY = {}; export const SLOW_ON = { "tests/p.test.mjs": { platforms: ["darwin"], reason: "budget", measured: "1s" } };\n`,
+  );
+  edit(repo, "tests/p.test.mjs", FAILING);
+  const r = runHook(repo, { RUN_UNIT_TESTS_PLATFORM: "darwin" });
+  assert.equal(r.status, 0, r.out);
+  assert.match(
+    r.out,
+    /skipped 1 slow file\(s\) on darwin.*RUN_SLOW_TESTS=1 bun run test/,
+  );
+  assert.doesNotMatch(r.out, /Unit tests failed/);
 });

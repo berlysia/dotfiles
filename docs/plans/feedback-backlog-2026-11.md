@@ -1,18 +1,18 @@
 # dotfiles-feedback の残件（2026-11 のトリアージ）
 
-2026-11-08 に dotfiles-feedback の 34 件を、2026-11-24 に 23 件をトリアージした。そのうち、設計の判断が要るため直さなかった件をここに置く。番号は berlysia/dotfiles-feedback の Issue 番号で、`L` の付く件は GitHub にまだ届いていない手元の件（id を併記）である。
+2026-11-08 に dotfiles-feedback の 34 件を、2026-11-24 に 23 件をトリアージした。#73 は ADR-0093、#72 は `SLOW_ON` の表で片付いた。そのうち、設計の判断が要るため直さなかった件をここに置く。番号は berlysia/dotfiles-feedback の Issue 番号で、`L` の付く件は GitHub にまだ届いていない手元の件（id を併記）である。
 
-## workflow-cli の round の基準時刻を文書ごとに持つ
+## `round` が追加の reviewer の `workflow-review:` の行を出さない
 
-- 対象: #73
-- 現状: `home/dot_claude/hooks/cli/workflow.ts` の `appendRoundBaseline` は `.round-baseline` に round 番号と時刻だけを書き、`readRoundBaselineTime` は round 番号が一致する最新の時刻を読む。二層モードで plan-1.md と plan-2.md の Round 1 を並行させると、後から打った `round` が先の文書の基準をずらし、先の文書の `sync` が reviewer を 0 件と数え、`stamp` が拒否される。stamp の拒否で気づけ、レビューの登録をやり直せば戻る。
-- 判断すること: 行に文書名の列を足し、列の無い旧行をどの文書にも当てはまる行として読むか。ADR-0037 の `.round-baseline` の扱いと合わせる。回帰テストは、2 文書の同じ Round 1 を始め、両方のレビューを終え、それぞれの `sync` と `stamp` が通ることを確かめる。
+- 対象: ADR-0093 の続き（2026-11-24 に見つけた）
+- 現状: `workflow-cli round` は、常駐の reviewer の分だけ `workflow-review:` の行を出す。plan-review-automation の hook が内容から足す reviewer（security-vulnerability-analyzer など）の行は出ないので、モデルが同じ形の行を手で組み立てている。
+- 判断すること: `round` が hook と同じ推奨を計算して行を出すか、hook の案内に round の番号の分かる行を出すか。
 
-## テストの時間の上限を満たすために検証を外さない
+## `workflow-test-evidence` が証跡を受け付けなかった理由を出さない
 
-- 対象: #72
-- 現状: `scripts/os-only-tests.mjs` は、macOS で通るが時間の上限を超える gh-auth の 10 ファイルを、OS に対応しないテストと同じ表で macOS から外している。`tests/ope-op-select.test.mjs` の並列数は d8c57b0f9 で直った。
-- 判断すること: 時間を理由に外す行を、OS に対応しない行と別の表に分けるか。外した範囲を実行の出力に出すか。`rules/code-quality.md` の Time Budget に、上限を満たすためにテストを外さないと書くか。
+- 対象: 2026-11-24 に見つけた
+- 現状: `workflow-test-evidence plan.md -- node --import <git 管理下の preload> --test <scratchpad のテスト>` で落ちる記録を残しても、`stamp` は `test evidence missing` を返した。`bun test <scratchpad のテスト>` で記録し直すと通った。引数に git 管理下のファイルが混じると、新しく書いたテストの証跡と認めない、と推測しているが確かめていない。
+- 判断すること: 受け付けなかった記録について、どの条件を満たさなかったかを `stamp` か `workflow-test-evidence` が出すか。
 
 ## 期限つきの学びの並びと追い出し
 

@@ -33,7 +33,7 @@ for (const failing of [false, true]) {
     // The real OS table names repository test files this fixture lacks.
     fs.writeFileSync(
       path.join(dir, "scripts/os-only-tests.mjs"),
-      "export const OS_ONLY = {};\n",
+      "export const OS_ONLY = {}; export const SLOW_ON = {};\n",
     );
     fs.writeFileSync(path.join(dir, "tests/a.test.mjs"), cacheDump);
     fs.writeFileSync(
@@ -96,7 +96,7 @@ for (const [platform, override, expected] of [
     // The real OS table names repository test files this fixture lacks.
     fs.writeFileSync(
       path.join(dir, "scripts/os-only-tests.mjs"),
-      "export const OS_ONLY = {};\n",
+      "export const OS_ONLY = {}; export const SLOW_ON = {};\n",
     );
     const runner = path.join(dir, "scripts/run-unit-tests.mjs");
     fs.writeFileSync(

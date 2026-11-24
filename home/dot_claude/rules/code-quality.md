@@ -120,4 +120,5 @@ How to measure and record:
 - The local machine is the gate, since slow local tests block local work. Run the suite 3 times with no other heavy work running, and record the median and the maximum
 - Also record the CI time when CI runs the suite, so the two can be compared. CI time does not replace the local measurement
 - A test that cannot fit the unit caps belongs in the heavy tier, not in the unit suite
+- When excluding tests to meet a time cap, record them in `SLOW_ON` with measurements and report the excluded count on every run. Do not put them in the OS-incompatibility table
 - When a scope exceeds its target or a cap, report it with the measured times and propose how to bring it back (run fewer tests at that stage, split long files so they run in parallel, call functions instead of launching processes, replace real waits with fake clocks or shorter injected timeouts, move to a heavier tier or CI). Do not raise the lines on your own

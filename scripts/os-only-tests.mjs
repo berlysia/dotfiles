@@ -7,17 +7,14 @@
 // to be written somewhere.
 // Why a module of its own: scripts/run-unit-tests.mjs starts node when it is
 // imported, so the selector cannot take the table from it.
-// The gh-auth process suites pass on macOS. Each file now runs alone in about
-// 1-1.5 s, but adding them back to the macOS unit run took it from about 56 s
-// to 61-64 s (cap 60 s, measured 2026-11-11 with nothing else running). They
-// stay in the Linux (CI) unit run; on macOS run one by hand with
-// `node scripts/run-unit-tests.mjs <file>`.
 const GH_AUTH_PROCESS_SUITE = {
-  os: ["linux"],
+  platforms: ["darwin"],
   reason:
-    "gh-auth process suite: passes on macOS but exceeds the macOS unit time budget; run it by hand there",
+    "gh-auth process suite passes on macOS but exceeds the macOS unit time budget",
+  measured:
+    "Each file runs alone in about 1-1.5 s; adding all 10 increased the macOS unit run from about 56 s to 61-64 s (60 s cap, measured 2026-11-11 with nothing else running)",
 };
-export const OS_ONLY = {
+export const SLOW_ON = {
   "tests/gh-auth-ghk.test.mjs": GH_AUTH_PROCESS_SUITE,
   "tests/gh-auth-ghk-lock.test.mjs": GH_AUTH_PROCESS_SUITE,
   "tests/gh-auth-ghk-mine-lock.test.mjs": GH_AUTH_PROCESS_SUITE,
@@ -28,6 +25,8 @@ export const OS_ONLY = {
   "tests/gh-auth-ghtkn-unlock.test.mjs": GH_AUTH_PROCESS_SUITE,
   "tests/gh-auth-unlock-org.test.ts": GH_AUTH_PROCESS_SUITE,
   "tests/gh-auth-unlock-org-process.test.ts": GH_AUTH_PROCESS_SUITE,
+};
+export const OS_ONLY = {
   // The CLI is deployed to WSL only (home/.chezmoiignore) and calls Linux
   // tools before powershell.exe: free, GNU ps --sort, and timeout, which macOS
   // does not have under /usr/bin:/bin. On macOS the stub never runs.
