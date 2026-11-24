@@ -4,7 +4,8 @@
  * Runs one Codex reviewer with validated paths and a bounded process group.
  * Exported functions accept dependencies for tests; imports have no side effects.
  */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import {
   link,
@@ -22,6 +23,7 @@ import { pathToFileURL } from "node:url";
 import { realpathSync } from "node:fs";
 
 export const SAFE_PATH_PATTERN = /^\/[A-Za-z0-9._/-]+$/;
+const execFileAsync = promisify(execFile);
 // Copies of schema.ts (codex-cli model shape, EFFORTS without "unknown"). The
 // scripts and the delegation CLI deploy to different directories and cannot
 // import each other; tests/delegation-schema.test.mjs checks they stay equal.
@@ -97,6 +99,7 @@ function reviewerInstructions(definition: string): string {
 }
 
 interface Dependencies {
+  isGitWorkTree: (root: string) => Promise<boolean>;
   mkdtemp: typeof mkdtemp;
   readFile: typeof readFile;
   rm: typeof rm;
@@ -109,6 +112,21 @@ export async function runReviewer(
   overrides: Partial<Dependencies> = {},
 ): Promise<{ stdout: string; code: number }> {
   const deps = {
+    isGitWorkTree: async (root: string) => {
+      try {
+        const result = await execFileAsync("git", [
+          "-C",
+          root,
+          "rev-parse",
+          "--is-inside-work-tree",
+        ]);
+        return result.stdout.trim() === "true";
+      } catch (error) {
+        if (typeof (error as { code?: unknown }).code === "number")
+          return false;
+        throw error;
+      }
+    },
     mkdtemp,
     readFile,
     rm,
@@ -163,6 +181,14 @@ export async function runReviewer(
           return failure(`bad-arguments: ${label}`);
         return failure(`internal-error: ${errorName(error)}`);
       }
+    }
+    try {
+      if (!(await deps.isGitWorkTree(root ?? "")))
+        return failure(
+          "bad-arguments: root-not-git; rerun the reviewer with a Claude model",
+        );
+    } catch (error) {
+      return failure(`internal-error: ${errorName(error)}`);
     }
     const agent = join(agents, `${reviewer}.md`);
     try {
