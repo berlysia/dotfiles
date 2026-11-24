@@ -1,0 +1,45 @@
+name: gemini-polish Tests
+
+on:
+  pull_request:
+    branches: [master, main]
+    paths:
+      - "home/dot_local/bin/executable_gemini-polish"
+      - "tests/gemini-polish/**"
+      - ".github/workflows/ci-gemini-polish.yml"
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run on macOS (billed at 10x the Linux rate)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "47 18 * * *"
+    - cron: "17 18 * * 0"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: gemini-polish tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'schedule' && github.event.schedule == '17 18 * * 0' && '["macos-latest"]' || github.event_name == 'workflow_dispatch' && inputs.macos && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require jq
+        run: command -v jq
+      # /bin/bash is 3.2 on macOS: the script and the tests must run on the stock shell.
+      - name: Run gemini-polish tests
+        run: /bin/bash tests/gemini-polish/run.sh

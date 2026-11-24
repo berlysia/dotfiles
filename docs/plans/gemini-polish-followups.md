@@ -2,6 +2,5 @@
 
 ## 未確認のこと
 
-- 有効な `GEMINI_API_KEY` での推敲。手元にキーが無く、ダミーのキーで `API_KEY_INVALID` が返るところまでしか確かめていない。
-- API キーのときに、既定のモデル名 `gemini-3.8-flash-medium` を Gemini API が受け付けるか。受け付けなければ `-m` か `GEMINI_POLISH_MODEL` でモデル名を渡す。
-- agy が新しいセッションで `~/.gemini/config/skills/` のスキルを読み込むか。
+- 有効な Gemini API キーでの推敲。手元にキーが無く、鍵なしで `gemini-api generate` が終了コード 3（`PERMISSION_DENIED`）を返すところと、`--dry-run` で要求の中身（`system_instruction`、標準入力の本文、`generation_config.thinking_level`、`store: false`）までしか確かめていない。鍵を設定したら `gemini-polish --raw --text "確認用の文章です"` が終了コード 0 で推敲本文を出すことを確かめる。
+- 既定のモデル `gemini-3.8-flash` に `thinking_level` の `medium` / `high` が通るか。通らなければ `--thinking` の既定を見直す。
