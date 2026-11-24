@@ -18,7 +18,6 @@ ADR: `docs/decisions/0010-context-md-mechanism.md`
 
 ## Authoritative references
 
-- @docs/decisions/ — 全 ADR。Document Workflow / hooks 体系 / レビュアー SSoT / mechanical-lane / CONTEXT.md 機構ほか
 - @CLAUDE.md — このプロジェクト固有 CLAUDE.md (chezmoi / hooks / skills 管理規約)
 - @home/dot_claude/CLAUDE.md — グローバル CLAUDE.md (デプロイ先 `~/.claude/CLAUDE.md`)
 - @home/dot_claude/rules/workflow.md — Document Workflow Protocol、Task Routing、Session Artifact Retention
@@ -27,6 +26,12 @@ ADR: `docs/decisions/0010-context-md-mechanism.md`
 - @home/dot_claude/rules/developer-experience.md — git worktree convention、commit standards
 - @home/dot_claude/rules/external-review.md — logic-validator / Codex review の使い分け
 - @home/.chezmoiscripts/run_after_gc.sh.tmpl — GC スクリプト (R3/K4 の SAFE pattern 根拠)
+
+## History
+
+経緯の記録。拘束ではない。外部の事実（利用者が述べた要件、公開した契約、ツールの観察した挙動など）だけが前提で、その時点の選択は既定として読む（ADR-0094）。今の姿はコードと契約のテストが持つ。
+
+- @docs/decisions/ — 全 ADR。Document Workflow / hooks 体系 / レビュアー / mechanical-lane / CONTEXT.md 機構ほか
 
 ## Personal observations
 

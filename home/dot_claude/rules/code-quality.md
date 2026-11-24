@@ -82,8 +82,8 @@ Do not implement backward compatibility, fallbacks, or migration shims unless ex
   - 状態遷移は型で表現する（例: `Draft → Published` を別の型として定義）
   - クラスは外部ライブラリとの統合やフレームワーク要求がある場合のみ使用
 - Minimal dependencies, prefer built-ins
-- Respect existing architecture, maintain unidirectional dependency graph
-- Record significant decisions in ADRs (`docs/decisions/`)
+- Maintain a unidirectional dependency graph. Existing structure and the choices recorded in ADRs are defaults, not constraints: change them when the goal is better served, and weigh the migration and upkeep cost. External contracts and agreements with others are constraints
+- The current design lives in code and contract tests (integration tests, formal models). ADRs (`docs/decisions/`) record external facts and the choice made at the time, and are not rewritten; the reason for changing a choice goes in the commit body
 - Abstract repeated patterns, use `similarity-ts` for detection, `fallow` for cleaning
 
 ## Testing

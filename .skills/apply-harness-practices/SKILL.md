@@ -24,7 +24,7 @@ context: inherit
 - [ ] **Pre-commitフック**: リンター・フォーマッター・型チェックをコミット前に実行
 - [ ] **Stop Hook品質ゲート**: テスト通過を完了条件化（Stop イベントで検証）
 - [ ] **計画→承認→実行ワークフロー**: Plan Mode または Document Workflow を利用
-- [ ] **最初のADR**: `docs/decisions/` に不変の設計判断を記録
+- [ ] **最初のADR**: `docs/decisions/` に外部の事実（他者との合意、公開した契約など）と当時の選択を記録。今の姿はコードと契約のテストが持つ
 
 ### Stage 3: 中期高度化
 
@@ -241,7 +241,7 @@ PostToolUse hooks 例:
 
 - Never hardcode secrets
 - Never suppress lint errors
-- Never modify lint/format config without ADR
+- Never modify lint/format config without stating the reason in the commit body
 ```
 
 ### Stage 2: Stop Hook テンプレート

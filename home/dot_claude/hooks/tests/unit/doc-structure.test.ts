@@ -17,7 +17,6 @@ import {
   checkStatusLine,
   checkSummaryParagraph,
   checkBodyLength,
-  checkNewReason,
   checkUndecidedSection,
   checkAmendmentEntries,
   checkSupersededTargets,
@@ -345,58 +344,6 @@ test("(i) lines inside a code fence count, a References heading in a fence does 
 });
 
 const KNOWN = new Set([10, 20]);
-
-test("(j) a valid reason line passes", () => {
-  deepEqual(
-    checkNewReason(
-      "## Context\n\n新規にした理由: ADR-0010 は扱わない。\n",
-      30,
-      KNOWN,
-    ),
-    [],
-  );
-});
-
-test("(j) missing line, no ADR number, unknown, not earlier: all reported", () => {
-  deepEqual(idsOf(checkNewReason("## Context\n\n本文\n", 30, KNOWN)), [
-    "ADR-E7",
-  ]);
-  deepEqual(
-    idsOf(checkNewReason("## Context\n\n新規にした理由: 無い\n", 30, KNOWN)),
-    ["ADR-E7"],
-  );
-  deepEqual(
-    idsOf(
-      checkNewReason("## Context\n\n新規にした理由: ADR-0015\n", 30, KNOWN),
-    ),
-    ["ADR-E7"],
-  );
-  deepEqual(
-    idsOf(
-      checkNewReason("## Context\n\n新規にした理由: ADR-0020\n", 20, KNOWN),
-    ),
-    ["ADR-E7"],
-  );
-  deepEqual(
-    idsOf(
-      checkNewReason(
-        "## Context\n\n新規にした理由: ADR-0030\n",
-        20,
-        new Set([30]),
-      ),
-    ),
-    ["ADR-E7"],
-  );
-});
-
-test("(j) a reason line outside Context does not count", () => {
-  deepEqual(
-    idsOf(
-      checkNewReason("## Decision\n\n新規にした理由: ADR-0010\n", 30, KNOWN),
-    ),
-    ["ADR-E7"],
-  );
-});
 
 test("(k) the undecided heading must be inside Decision", () => {
   deepEqual(idsOf(checkUndecidedSection("## Decision\n\n本文\n")), ["ADR-N1"]);

@@ -119,10 +119,10 @@ guard の deny は診断を返す: どの条件（Plan/Review/Approval/marker ve
 
 以下 **4 条件すべて（AND）** が成立する変更のみ mechanical-lane として plan.md-only 単層に routing する。1 条件でも非該当なら二層 row に fallback（no-fallback 例外なし）。
 
-- (i) スコープ内の全設計判断が「ユーザーがセッション内で明示確定済の既存 ADR の特定条項の改訂」で、net-new な設計空間がゼロ
+- (i) スコープ内の全設計判断が「ユーザーがセッション内で明示確定済の、既存の規則や決定の特定の箇所の改訂」で、net-new な設計空間がゼロ
 - (ii) 残差が決定論的変換（rename / move / 文字列置換）で、新規 control flow / data model / API shape を導入しない
 - (iii) 既存テスト + typecheck が当該変換を被覆する
-- (iv) 新規 ADR 自体を当該変更の設計記録とする
+- (iv) 変更の理由を commit の本文に書き、spec を設計記録として要しない
 
 mechanical-lane を選んだら 4 条件それぞれの判定根拠を plan.md に明記する（曖昧語のみの根拠は不可）。
 

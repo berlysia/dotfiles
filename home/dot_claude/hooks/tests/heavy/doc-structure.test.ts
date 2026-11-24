@@ -22,7 +22,6 @@ import {
   checkStatusLine,
   checkSummaryParagraph,
   checkBodyLength,
-  checkNewReason,
   checkUndecidedSection,
   checkAmendmentEntries,
   checkSupersededTargets,
@@ -222,7 +221,7 @@ test("(e) ADRs do not reference source files by line number (exceptions must shr
 });
 
 // ---------------------------------------------------------------------------
-// ADR structure (plan-2 T2): (f)(l)(m) on every ADR, (g)(h)(i)(j)(k) on ADRs
+// ADR structure (plan-2 T2): (f)(l)(m) on every ADR, (g)(h)(i)(k) on ADRs
 // numbered at or above NEW_FORMAT_THRESHOLD
 // ---------------------------------------------------------------------------
 
@@ -282,10 +281,6 @@ test("(h) the summary paragraph follows H1 within its limits (new ADRs)", () => 
 
 test("(i) the body stays within its line limit (new ADRs)", () => {
   assertNewFormat((text) => checkBodyLength(text));
-});
-
-test("(j) a new ADR names the earlier ADRs it does not overlap (new ADRs)", () => {
-  assertNewFormat((text, number) => checkNewReason(text, number, adrNumbers));
 });
 
 test("(k) Decision has the undecided section (new ADRs)", () => {
