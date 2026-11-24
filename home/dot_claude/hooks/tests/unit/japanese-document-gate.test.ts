@@ -617,6 +617,10 @@ describe("Codex writable roots and japanese-check state setup", () => {
       .replaceAll(
         "__JAPANESE_CHECK_STATE_DIR__",
         join(home, ".local/state/japanese-check"),
+      )
+      .replaceAll(
+        "__SHARED_TMP_STORE_DIR__",
+        join(home, ".local/state/shared-tmp"),
       );
     const rootsBlock = /writable_roots = \[([\s\S]*?)\]/u.exec(rendered)?.[1];
     assert.ok(rootsBlock);
@@ -628,6 +632,7 @@ describe("Codex writable roots and japanese-check state setup", () => {
       join(home, ".cache/mise"),
       join(home, ".local/share/agent-learnings/.state/codex"),
       join(home, ".local/state/japanese-check"),
+      join(home, ".local/state/shared-tmp"),
     ]);
   });
 

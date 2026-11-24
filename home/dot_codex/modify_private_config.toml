@@ -17,11 +17,13 @@
 {{-   $stateHome = joinPath .chezmoi.homeDir ".local" "state" -}}
 {{- end -}}
 {{- $stateDir := joinPath $stateHome "japanese-check" -}}
+{{- /* The shared .tmp store (ADR-0092): every checkout's .tmp resolves here, so Codex needs it to write a wfDir. */ -}}
+{{- $sharedTmpDir := joinPath $stateHome "shared-tmp" -}}
 {{- with get $base "sandbox_workspace_write" -}}
 {{-   if hasKey . "writable_roots" -}}
 {{-     $roots := list -}}
 {{-     range .writable_roots -}}
-{{-       $roots = append $roots (replace "__JAPANESE_CHECK_STATE_DIR__" $stateDir .) -}}
+{{-       $roots = append $roots (replace "__JAPANESE_CHECK_STATE_DIR__" $stateDir . | replace "__SHARED_TMP_STORE_DIR__" $sharedTmpDir) -}}
 {{-     end -}}
 {{-     $_ := set . "writable_roots" $roots -}}
 {{-   end -}}
