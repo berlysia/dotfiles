@@ -255,7 +255,7 @@ describe("workflow-cli: stamp", () => {
     assert.doesNotMatch(doc, /^- Review Status: pass$/m);
   });
 
-  it("writes strict Review Status and appends a marker when the ledger is complete", () => {
+  it("contract DW-9: writes strict Review Status and appends a marker when the ledger is complete", () => {
     const { wf, ledger } = seedWorkflow({
       doc: "plan-1.md",
       round: 1,
@@ -389,7 +389,7 @@ describe("workflow-cli: stamp", () => {
 });
 
 describe("workflow-cli: --wf-dir validation", () => {
-  it("refuses a --wf-dir outside .tmp/sessions instead of falling back to the default dir", () => {
+  it("contract DW-20: refuses a --wf-dir outside .tmp/sessions instead of falling back to the default dir", () => {
     const { wf } = seedWorkflow({
       doc: "plan-1.md",
       round: 1,
@@ -918,7 +918,7 @@ describe("workflow-cli: delta re-review (K6)", () => {
     assert.equal(r.exitCode, 0, r.stderr);
   });
 
-  it("stamp still requires the re-run reviewers", () => {
+  it("contract DW-9: stamp still requires the re-run reviewers", () => {
     const { wf, ledger } = seedWorkflow({
       doc: "plan.md",
       round: 0,
@@ -1168,7 +1168,7 @@ describe("workflow-cli: status", () => {
     );
   });
 
-  it("status without a target lists each plan-N.md with its first unmet condition in two-layer mode", () => {
+  it("contract DW-8: status without a target lists each plan-N.md with its first unmet condition in two-layer mode", () => {
     const { repo, wf } = statusRepo();
     const spec = buildPlanContent(approvedWorkflowRepo());
     const specHash = computeWorkflowRepoPlanHash(spec);
@@ -1444,7 +1444,7 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
     }
   });
 
-  it("imports a user's post-request approval at its presented hash, idempotently", () => {
+  it("contract DW-5: imports a user's post-request approval at its presented hash, idempotently", () => {
     const { wf, deps, approve } = codexApprovalFixture();
     writeFileSync(join(wf, "impl-notes.md"), "- [ ] pending\n- [x] done\n");
     const ask = runWorkflowCli(["ask-approval"], deps);
@@ -1502,7 +1502,7 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
     );
   });
 
-  it("registers an assignment without treating the request as a completed review", () => {
+  it("contract DW-11: registers an assignment without treating the request as a completed review", () => {
     const { wf, deps } = codexApprovalFixture();
     const registered = runWorkflowCli(
       ["review-request", "plan.md", "--reviewer", "logic-validator"],
@@ -2293,7 +2293,7 @@ describe("workflow-cli: ask-approval and approval route", () => {
     );
   });
 
-  it("caps the question at MAX_DOCS_PER_QUESTION and reports the rest", () => {
+  it("contract DW-7: caps the question at MAX_DOCS_PER_QUESTION and reports the rest", () => {
     const { wf } = approvalRepo(3); // spec + 3 plans = 4 candidates
     const r = run(["ask-approval"], wf);
     assert.equal(r.exitCode, 0, r.stderr);
@@ -2307,7 +2307,7 @@ describe("workflow-cli: ask-approval and approval route", () => {
     assert.match(r.stderr, /残り 1 件/);
   });
 
-  it("fails when nothing is waiting", () => {
+  it("contract DW-7: fails when nothing is waiting", () => {
     const { wf } = approvalRepo(0);
     writeFileSync(
       join(wf, "spec.md"),

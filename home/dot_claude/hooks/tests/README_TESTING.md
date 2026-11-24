@@ -48,6 +48,14 @@ Claude Code の TypeScript Hook 実装のテスト。`node:test` と `node:asser
 
 unit に残る deny の分岐のテストは、auto-approve の `auto-approve.ts hook behavior`（Bash の deny）と file-access-guard の `block ...` 系で、gate が走らせる。
 
+## 契約のテスト
+
+契約を守るテストの題は `contract DW-1: 題` のように始め、[台帳](CONTRACTS.md) に参照を載せる。各契約は unit に印付きテストを 1 件以上持つ。git が必要な契約だけ、台帳の契約行に ` (heavy)` を付けて例外にできる。
+
+heavy の例外: DW-19
+
+台帳に領域があるテストでは、印の無いテストを理由を問わず消して書き直してよい。DW の領域は `workflow-*`、`document-workflow-*`、`approval*`、`plan-review*` のファイルと台帳が参照するファイルを合わせた範囲とする。契約を足す・変える・消すときは台帳とテストを同じ commit で変える。ずれは `unit/contract-ledger.test.ts` が検出する。
+
 ## git の shim
 
 `bun run test` だけが `CLAUDE_TEST_FORBID_GIT=1` を立てる。preload（`preload-test-env.mjs`）は、値がちょうど `1` のとき、テストファイルのプロセスごとに `git` の shim（`home/dot_claude/hooks/tests/support/git-shim.mjs`）を PATH の先頭に置く。shim は本物の git を呼ばず、引数・cwd・テストファイルのパスを記録して exit 1 する。プロセスの終わりに、記録が 1 行でもあれば、記録を stderr に出してそのテストファイルを失敗にする。記録が無い・読めないときと、shim を置けなかったときも失敗にする。git が無いときのフォールバックを持つ hook が、テストを落とさずに進んだ場合も、記録で気づける。

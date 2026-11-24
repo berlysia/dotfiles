@@ -296,7 +296,7 @@ describe("document-workflow-guard.ts hook behavior", () => {
     context.assertSuccess({});
   });
 
-  it("allows Write after plan approval", async () => {
+  it("contract DW-1: allows Write after plan approval", async () => {
     const repo = createWorkflowRepo(approvedWorkflowRepo());
     envHelper.set("CLAUDE_TEST_CWD", repo);
 
@@ -363,7 +363,7 @@ describe("document-workflow-guard.ts hook behavior", () => {
     context.assertDeny();
   });
 
-  it("blocks Bash write-like command while pending", async () => {
+  it("contract DW-16: blocks Bash write-like command while pending", async () => {
     const repo = createWorkflowRepo(pendingWorkflowRepo());
     envHelper.set("CLAUDE_TEST_CWD", repo);
 
@@ -1161,7 +1161,7 @@ describe("document-workflow-guard.ts two-layer mode (spec.md + plan-N.md)", () =
     context.assertSuccess({});
   });
 
-  it("blocks Write when parent-spec-hash mismatches current spec.md hash (K7 stale plan detection)", async () => {
+  it("contract DW-2: blocks Write when parent-spec-hash mismatches current spec.md hash (K7 stale plan detection)", async () => {
     const { repo } = createTwoLayerRepo({
       spec: approvedWorkflowRepo(),
       plans: [
@@ -1184,7 +1184,7 @@ describe("document-workflow-guard.ts two-layer mode (spec.md + plan-N.md)", () =
     context.assertDeny();
   });
 
-  it("blocks Write when parent-spec-hash field is omitted (K7 conservative deny on missing field)", async () => {
+  it("contract DW-2: blocks Write when parent-spec-hash field is omitted (K7 conservative deny on missing field)", async () => {
     const { repo } = createTwoLayerRepo({
       spec: approvedWorkflowRepo(),
       plans: [
@@ -1207,7 +1207,7 @@ describe("document-workflow-guard.ts two-layer mode (spec.md + plan-N.md)", () =
     context.assertDeny();
   });
 
-  it("warns and audit-logs Write when target file is not in any plan-N.md Files section (implementation-phase relaxation)", async () => {
+  it("contract DW-17: warns and audit-logs Write when target file is not in any plan-N.md Files section (implementation-phase relaxation)", async () => {
     const { repo } = createTwoLayerRepo({
       spec: approvedWorkflowRepo(),
       plans: [
@@ -1735,7 +1735,7 @@ describe("document-workflow-guard.ts approval writes (spec K9)", () => {
     return ctx;
   }
 
-  it("denies an Edit or MultiEdit that turns the Approval line to approved", async () => {
+  it("contract DW-13: denies an Edit or MultiEdit that turns the Approval line to approved", async () => {
     const { wf } = repoWith(pendingWorkflowRepo());
     (
       await run("Edit", {
@@ -1791,7 +1791,7 @@ describe("document-workflow-guard.ts approval writes (spec K9)", () => {
     ).assertSuccess({});
   });
 
-  it("denies tool writes to this or another session's approvals.log, in any letter case", async () => {
+  it("contract DW-13: denies tool writes to this or another session's approvals.log, in any letter case", async () => {
     const { repo, wf } = repoWith(approvedWorkflowRepo());
     for (const path of [
       join(wf, "approvals.log"),
@@ -1922,7 +1922,7 @@ describe("document-workflow-guard.ts scheduled approval prompts (issue J)", () =
     return ctx;
   }
 
-  it("denies a prompt that is only an approval, with a reason that points to ask-approval and approve", async () => {
+  it("contract DW-15: denies a prompt that is only an approval, with a reason that points to ask-approval and approve", async () => {
     repoWith(pendingWorkflowRepo());
     for (const [tool, input] of [
       [
@@ -2033,7 +2033,7 @@ describe("document-workflow-guard.ts AskUserQuestion (spec K4)", () => {
     },
   ];
 
-  it("denies an approval question that already carries answers, naming the field", async () => {
+  it("contract DW-15: denies an approval question that already carries answers, naming the field", async () => {
     repoWith(pendingWorkflowRepo());
     const ctx = await ask({
       questions: approvalQuestions(),
@@ -2046,7 +2046,7 @@ describe("document-workflow-guard.ts AskUserQuestion (spec K4)", () => {
     ok(reason.includes("ask-approval"));
   });
 
-  it("denies when answers or annotations is present in any form", async () => {
+  it("contract DW-15: denies when answers or annotations is present in any form", async () => {
     repoWith(pendingWorkflowRepo());
     for (const extra of [
       { answers: {} },

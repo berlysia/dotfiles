@@ -113,7 +113,7 @@ describe("one review round", () => {
     );
   });
 
-  it("records human extension after round one", () => {
+  it("contract DW-18: records human extension after round one", () => {
     const { wf, path, deps } = seed(stamped);
     const result = runWorkflowCli(
       ["round", "plan-1.md", "--extend", "--reason", "user requested review"],
@@ -160,7 +160,7 @@ describe("one review round", () => {
     assert.equal(readFileSync(path, "utf8"), before);
   });
 
-  it("refuses a second plain round after a stamped round", () => {
+  it("contract DW-18: refuses a second plain round after a stamped round", () => {
     const { path, deps } = seed(stamped);
     const before = readFileSync(path, "utf8");
     const result = runWorkflowCli(["round", "plan-1.md"], deps);
@@ -256,7 +256,7 @@ describe("legacy compatibility", () => {
 });
 
 describe("stamp requires triage", () => {
-  it("refuses stamp without triage, then accepts it after triage", () => {
+  it("contract DW-9: refuses stamp without triage, then accepts it after triage", () => {
     const reviewers = ["logic-validator", "scope-justification-reviewer"];
     const { wf, ledger } = seedWorkflow({
       doc: "plan-1.md",
@@ -388,7 +388,18 @@ describe("re-stamping review sections", () => {
     });
   }
 
-  it("allows a risk edit after the first stamp", () => {
+  it("contract DW-10: rejects changed Key Decisions in the same round", () => {
+    const f = fixture("spec.md");
+    assert.equal(f.stamp().exitCode, 0);
+    f.edit("Key Decisions");
+    const before = readFileSync(f.path, "utf8");
+    const result = f.stamp();
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stderr, /--extend/);
+    assert.equal(readFileSync(f.path, "utf8"), before);
+  });
+
+  it("contract DW-10: allows a risk edit after the first stamp", () => {
     const f = fixture();
     assert.equal(f.stamp().exitCode, 0);
     const content = readFileSync(f.path, "utf8");

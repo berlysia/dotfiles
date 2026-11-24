@@ -231,7 +231,7 @@ describe("parseScope", () => {
     });
   });
 
-  it("one bad entry invalidates the whole Scope", () => {
+  it("contract DW-14: one bad entry invalidates the whole Scope", () => {
     for (const bad of ["/etc/", "~/x/", "src/../lib/", "./", "/"]) {
       deepStrictEqual(parseScope(spec(`src/\n${bad}`)), {
         valid: false,
@@ -423,7 +423,7 @@ describe("planFilesWithinScope", () => {
     });
   });
 
-  it("rejects a protected file even when the Scope covers it", () => {
+  it("contract DW-14: rejects a protected file even when the Scope covers it", () => {
     deepStrictEqual(verdict("home/", "home/dot_claude/hooks/a.ts"), {
       ok: false,
       reason: "protected",
