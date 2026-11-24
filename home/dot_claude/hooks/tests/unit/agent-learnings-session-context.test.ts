@@ -154,7 +154,7 @@ describe("buildSessionLearningsContext injection records", () => {
       entry(4, [["until", "2026-13-40"]]),
     ]);
     const text = (await run(home)) ?? "";
-    ok(text.includes("- [L-000000000001] title 1\n"));
+    ok(text.includes("- [L-000000000001] title 1 (〜2026-11-30)\n"));
     for (const hidden of [
       "L-000000000002",
       "title 2",

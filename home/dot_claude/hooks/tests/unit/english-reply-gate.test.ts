@@ -66,11 +66,7 @@ describe("english-reply: isEnglishProse (accuracy)", () => {
   });
 
   const notEnglish: Array<[string, string]> = [
-    ["short status line", "Waiting for logic-validator."],
-    [
-      "short status with identifiers (L < 200)",
-      "Round 2 of plan-2 now has three passes: scope, architecture, and data-contract. Waiting on logic-validator and security.",
-    ],
+    ["ok", "ok"],
     [
       "Japanese with many identifiers (ratio about 0.08, L >= 200)",
       REVIEWER_NAMES_JA,
@@ -104,7 +100,7 @@ describe("english-reply: isEnglishProse (accuracy)", () => {
       "paths",
       "変更: home/dot_claude/hooks/implementations/foo.ts home/dot_claude/hooks/implementations/bar.ts home/dot_claude/hooks/lib/baz.ts home/dot_claude/hooks/lib/qux.ts home/dot_claude/hooks/tests/unit/quux.test.ts",
     ],
-    ["199 letters, no kana", "a".repeat(199)],
+    ["19 letters, no kana", "a".repeat(19)],
     [
       "11 kana + 209 letters (ratio exactly 0.05)",
       `${"あ".repeat(11)}${"a".repeat(209)}`,
@@ -118,7 +114,16 @@ describe("english-reply: isEnglishProse (accuracy)", () => {
 
   const english: Array<[string, string]> = [
     ["three English paragraphs", ENGLISH_REPLY],
-    ["200 letters, no kana", "a".repeat(200)],
+    ["short status line", "Waiting for logic-validator."],
+    [
+      "short status with identifiers",
+      "Round 2 of plan-2 now has three passes: scope, architecture, and data-contract. Waiting on logic-validator and security.",
+    ],
+    [
+      "short update",
+      "The commit message is ready. Now I'm waiting for the final test run.",
+    ],
+    ["20 letters, no kana", "a".repeat(20)],
     [
       "10 kana + 240 letters (ratio 0.04)",
       `${"あ".repeat(10)}${"a".repeat(240)}`,
@@ -359,6 +364,33 @@ describe("english-reply-gate hook (as a process)", () => {
       const logged = readFileSync(logFile, "utf-8");
       assert.match(logged, /english-reply-gate/);
       assert.match(logged, /english-reply-gate-test/);
+    } finally {
+      rmSync(logsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("logs an English reply skipped on re-entry", async () => {
+    const logsDir = realpathSync(
+      mkdtempSync(join(tmpdir(), "english-reply-logs-")),
+    );
+    try {
+      const { code, stdout } = await runAsProcess(
+        JSON.stringify({
+          hook_event_name: "Stop",
+          session_id: "skip-test",
+          cwd: logsDir,
+          transcript_path: "/nonexistent",
+          stop_hook_active: true,
+          last_assistant_message: ENGLISH_REPLY,
+        }),
+        logsDir,
+      );
+      assert.equal(code, 0);
+      assert.doesNotMatch(stdout, /block/);
+      assert.match(
+        readFileSync(join(logsDir, "events.jsonl"), "utf-8"),
+        /english-reply-gate: skipped \(stop_hook_active\)/,
+      );
     } finally {
       rmSync(logsDir, { recursive: true, force: true });
     }
