@@ -462,6 +462,7 @@ function buildPointerRecommendation(
 interface RecommendedReviewer {
   subagentType: string;
   description: string;
+  always: boolean;
 }
 
 /**
@@ -470,7 +471,7 @@ interface RecommendedReviewer {
  * resolving each bare slug back to its catalog subagent_type (plugin prefix
  * included) so the Agent call uses the name the ledger will normalize.
  */
-function listRecommendedReviewers(
+export function listRecommendedReviewers(
   planContent: string,
   documentType: WorkflowDocumentType,
   roundPlan: RoundReviewerPlan,
@@ -478,6 +479,7 @@ function listRecommendedReviewers(
   const alwaysOn = reviewersForDocumentType(documentType).map((r) => ({
     subagentType: r.slug as string,
     description: r.responsibility as string,
+    always: true,
   }));
   if (roundPlan.kind === "full") {
     // A prose-only change (## Files lists only .md/.txt/... paths) has
@@ -489,6 +491,7 @@ function listRecommendedReviewers(
       : selectReviewers(planContent).map((r) => ({
           subagentType: r.subagentType,
           description: r.label,
+          always: false,
         }));
     return [...alwaysOn, ...additional];
   }
@@ -497,6 +500,7 @@ function listRecommendedReviewers(
     ...REVIEWER_CATALOG.map((r) => ({
       subagentType: r.subagentType,
       description: r.label,
+      always: false,
     })),
   ];
   return roundPlan.rerun.map(
@@ -504,6 +508,7 @@ function listRecommendedReviewers(
       known.find((r) => bareSlug(r.subagentType) === slug) ?? {
         subagentType: slug,
         description: "Re-check your prior finding against the diff",
+        always: false,
       },
   );
 }

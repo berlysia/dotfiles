@@ -52,6 +52,8 @@ import {
   MAX_DOCS_PER_QUESTION,
   readLatestApprovals,
   evidenceBasis,
+  evaluateEvidence,
+  evidenceRejectionText,
   sanitizeEvidenceText,
   withEvidence,
 } from "../lib/workflow-approval.ts";
@@ -92,6 +94,7 @@ import {
   APPROVAL_SUMMARY_RULE_LINES,
   type RoundReviewerPlan,
   reviewersForDocumentType,
+  listRecommendedReviewers,
   sanitizeExtensionReason,
   SPEC_NORMALIZERS,
 } from "../lib/workflow-review-core.ts";
@@ -900,7 +903,14 @@ function cmdRound(
   const rerun =
     roundPlan.kind === "delta"
       ? roundPlan.rerun
-      : reviewersForDocumentType(documentType).map((r) => r.slug as string);
+      : listRecommendedReviewers(oldContent, documentType, roundPlan).map((r) =>
+          bareSlug(r.subagentType),
+        );
+  const hasAdditional =
+    roundPlan.kind === "full" &&
+    listRecommendedReviewers(oldContent, documentType, roundPlan).some(
+      (r) => !r.always,
+    );
   for (const slug of rerun) {
     skeletonLines.push(`### ${slug}`, "- verdict: ", "- 主指摘: ", "");
   }
@@ -952,7 +962,7 @@ function cmdRound(
       ? `re-run: ${roundPlan.rerun.join(", ")}; carried: ${roundPlan.carried.join(", ") || "none"}`
       : `re-run: all always-on reviewers${currentRound > 0 ? " (full round)" : ""}`;
   return ok(
-    `inserted "## Reviewer Outputs (Round ${nextRound})" into ${docName}\n${summary}\n${rerun.map((reviewer) => reviewMetadata(docPath, nextRound, reviewer)).join("\n")}\n${extensionNote}${provenanceLines(wfDir, source, docPath)}`,
+    `inserted "## Reviewer Outputs (Round ${nextRound})" into ${docName}\n${summary}\n${rerun.map((reviewer) => reviewMetadata(docPath, nextRound, reviewer)).join("\n")}\n${extensionNote}${provenanceLines(wfDir, source, docPath)}${hasAdditional ? "\n追加の reviewer を走らせないときは、その節に - verdict: failed (skipped) と書く" : ""}`,
     [warning, ...warnings].filter(Boolean).join("\n") || null,
   );
 }
@@ -1261,9 +1271,10 @@ function cmdStamp(
   const hash = computeStampHash(oldContent, verdict);
   if (hash === null)
     return err(`no "- Review Status:" line found in ${docName}`);
-  if (documentType !== "spec" && !evidenceBasis(wfDir, docName, hash)) {
+  const evidence = evaluateEvidence(readEvidence(wfDir), docName, hash);
+  if (documentType !== "spec" && !evidence.ok) {
     return err(
-      `test evidence missing for ${docName}; write a new test in scratchpad and run workflow-test-evidence ${docName} -- <command> or, when tests cannot be written, workflow-test-evidence ${docName} --none --reason "<reason>"`,
+      `test evidence not accepted for ${sanitizeEvidenceText(docName).replace(/[\r\n]/g, " ")}: ${evidenceRejectionText(evidence)}\ntest evidence missing for ${docName}; write a new test in scratchpad and run workflow-test-evidence ${docName} -- <command> or, when tests cannot be written, workflow-test-evidence ${docName} --none --reason "<reason>"`,
     );
   }
   const designHash = computeDesignHash(withStatus) ?? "<no design sections>";

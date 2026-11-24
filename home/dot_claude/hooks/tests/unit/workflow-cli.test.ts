@@ -416,6 +416,29 @@ describe("workflow-cli: --wf-dir validation", () => {
 });
 
 describe("workflow-cli: round", () => {
+  it("includes keyword-selected reviewers in full rounds with bare metadata", () => {
+    const { wf } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 0,
+      ledgerSlugs: [],
+    });
+    const path = join(wf, "plan-1.md");
+    writeFileSync(path, `## Goal\nsecurity\n\n${readFileSync(path, "utf8")}`);
+    const r = runWorkflowCli(["round", "plan-1.md"], {
+      cwd: wf,
+      wfDir: wf,
+      sessionId: "test-ses",
+      wfDirSource: "derived",
+      now: NOW,
+    });
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.match(r.stdout, /"reviewer":"security-vulnerability-analyzer"/);
+    assert.match(r.stdout, /failed \(skipped\)/);
+    assert.match(
+      readFileSync(path, "utf8"),
+      /### security-vulnerability-analyzer\n- verdict: /,
+    );
+  });
   it("inserts the next round skeleton and records a round-baseline entry", () => {
     const { wf } = seedWorkflow({
       doc: "plan-1.md",

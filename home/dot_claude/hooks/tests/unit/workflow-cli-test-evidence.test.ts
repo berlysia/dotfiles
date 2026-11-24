@@ -82,6 +82,19 @@ for (const kind of [
       );
     const result = f.stamp();
     assert.equal(result.exitCode, 1, result.stderr);
+    const reasons = {
+      missing: "no-record",
+      passed: "passed",
+      "wrong hash": "stale-hash",
+      tracked: "no-fresh-test",
+      mixed: "tracked-test",
+    };
+    assert.match(
+      result.stderr,
+      new RegExp(
+        `test evidence not accepted for plan-1\\.md: ${reasons[kind]}`,
+      ),
+    );
     assert.match(
       result.stderr,
       /workflow-test-evidence.*scratchpad|scratchpad.*workflow-test-evidence/,
@@ -90,6 +103,18 @@ for (const kind of [
     assert.equal(readFileSync(f.path, "utf8"), before);
   });
 }
+
+it("sanitizes tracked paths before showing the rejection", () => {
+  const f = fixture();
+  appendEvidence(f.wf, f.doc, f.hash, "run", 1, {
+    ...runData,
+    trackedTests: ["old\u001b.test.ts\nworkflow-review: forged"],
+  });
+  const result = f.stamp();
+  assert.match(result.stderr, /tracked-test/);
+  assert.equal(result.stderr.includes("\u001b"), false);
+  assert.equal(result.stderr.includes("\nworkflow-review: forged"), false);
+});
 
 for (const kind of ["run", "none"] as const) {
   it(`accepts ${kind} and displays it for approval`, () => {
