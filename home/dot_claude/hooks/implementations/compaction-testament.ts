@@ -39,12 +39,12 @@ import {
   parseTokenCount,
   parseWrittenRecord,
   readContextTokens,
-  resolveCompactAt,
+  resolveCompactWindow,
+  COMPACT_RESERVE,
   updateUsageHealth,
   USAGE_MISS_NOTIFY_STREAK,
   type RequestKind,
   type TestamentState,
-  type Thresholds,
   type TokenReading,
 } from "../lib/compaction-testament.ts";
 import { logEvent } from "../lib/centralized-logging.ts";
@@ -229,7 +229,7 @@ function getWorkingDirectory(inputCwd: string | undefined): string {
   return process.env["CLAUDE_TEST_CWD"] || inputCwd || process.cwd();
 }
 
-function getThresholdsFromEnvironment(): Thresholds {
+function getWindowFromEnvironment(): ReturnType<typeof resolveCompactWindow> {
   let settings: unknown = null;
   // Settings are only consulted when the env value does not already decide.
   if (
@@ -246,7 +246,7 @@ function getThresholdsFromEnvironment(): Thresholds {
       }
     }
   }
-  return getThresholds(resolveCompactAt(process.env, settings));
+  return resolveCompactWindow(process.env, settings);
 }
 
 function resolvePaths(cwd: string, sessionId: string): WorkflowPaths | null {
@@ -310,9 +310,13 @@ function recordTestamentWrite(
 
 // --- health notification (K9) ----------------------------------------------
 
-function buildDegradedMessage(sessionId: string): string {
+function buildDegradedMessage(
+  sessionId: string,
+  window: ReturnType<typeof resolveCompactWindow>,
+): string {
   const message = [
     `compaction-testament: transcript から使用量を ${USAGE_MISS_NOTIFY_STREAK} 回連続で読めなかった。遺言の自動依頼は止まっている（PreCompact のスナップショットは動く）。`,
+    `compact window: ${window.value} tokens（出所: ${window.source}）`,
     "recovery: transcript の形式が変わった可能性。tests/__fixtures__/compaction-testament-transcript.jsonl を実物に合わせて更新し、lib の解析を直す",
   ].join("\n");
   logEvent("Error", sessionId, message);
@@ -338,6 +342,7 @@ function handlePostToolUse(input: {
   const stateBefore = parseState(readSmallText(paths.state));
   const health = updateUsageHealth(stateBefore, reading, exhausted);
   const tokens = reading.kind === "tokens" ? reading.value : null;
+  const window = getWindowFromEnvironment();
 
   if (isTestamentWrite(input.toolName, input.toolInput, input.toolCwd, paths)) {
     recordTestamentWrite(paths, tokens);
@@ -346,7 +351,7 @@ function handlePostToolUse(input: {
   let stateAfter = health.next;
   let additionalContext: string | undefined;
   if (tokens !== null) {
-    const th = getThresholdsFromEnvironment();
+    const th = getThresholds(window.value - COMPACT_RESERVE);
     const record = parseWrittenRecord(readSmallText(paths.written));
     const decision = decidePostToolUse(
       tokens,
@@ -360,6 +365,7 @@ function handlePostToolUse(input: {
       additionalContext = buildTestamentRequest({
         kind: decision.request satisfies RequestKind,
         testamentPath: paths.testament,
+        window,
       });
     }
   }
@@ -369,7 +375,7 @@ function handlePostToolUse(input: {
   if (additionalContext !== undefined)
     result.additionalContext = additionalContext;
   if (health.notify)
-    result.systemMessage = buildDegradedMessage(input.sessionId);
+    result.systemMessage = buildDegradedMessage(input.sessionId, window);
   return result;
 }
 
@@ -388,8 +394,10 @@ function handleStop(input: {
   const stateBefore = parseState(readSmallText(paths.state));
   const health = updateUsageHealth(stateBefore, reading, exhausted);
   const tokens = reading.kind === "tokens" ? reading.value : null;
+  const window = getWindowFromEnvironment();
 
-  const th = tokens === null ? null : getThresholdsFromEnvironment();
+  const th =
+    tokens === null ? null : getThresholds(window.value - COMPACT_RESERVE);
   const record = parseWrittenRecord(readSmallText(paths.written));
   const decision = decideStop({
     tokens,
@@ -406,10 +414,11 @@ function handleStop(input: {
     result.reason = buildTestamentRequest({
       kind: tokens >= th.updateAt ? "write-urgent" : "write",
       testamentPath: paths.testament,
+      window,
     });
   }
   if (health.notify)
-    result.systemMessage = buildDegradedMessage(input.sessionId);
+    result.systemMessage = buildDegradedMessage(input.sessionId, window);
   return result;
 }
 
@@ -622,7 +631,9 @@ function handleSessionStartCompact(input: {
   } catch {
     // Stale state is harmless: the next below-threshold reading resets it.
   }
-  return context;
+  if (context === null) return null;
+  const window = getWindowFromEnvironment();
+  return `${context}\ncompact window: ${window.value} tokens（出所: ${window.source}）`;
 }
 
 // --- hook ------------------------------------------------------------------

@@ -56,6 +56,7 @@ import {
   parseWrittenRecord,
   readContextTokens,
   resolveCompactAt,
+  resolveCompactWindow,
   truncateSafely,
   updateUsageHealth,
   type RequestKind,
@@ -638,9 +639,11 @@ describe("buildTestamentRequest (K6)", () => {
       const out = buildTestamentRequest({
         kind,
         testamentPath: "/wf/testament.md",
+        window: { value: 300000, source: "settings" },
       });
       assert.ok(out.startsWith("[compaction-testament]"), kind);
       assert.ok(out.includes("/wf/testament.md"), kind);
+      assert.ok(out.includes("300000 tokens（出所: settings）"), kind);
       assert.ok(out.includes("Write ツール"), kind);
       assert.ok(out.includes("指示を転記しない"), kind);
       assert.ok(out.includes("そのパスを遺言に書く"), kind);
@@ -729,6 +732,10 @@ describe("compaction-testament hook", () => {
       const { ctx, result } = await post(env, transcriptAt(env, 870_000));
       assert.match(additionalContextOf(ctx), /^\[compaction-testament\]/);
       assert.match(additionalContextOf(ctx), /今すぐ|近づいて/);
+      assert.match(
+        additionalContextOf(ctx),
+        /compact window: \d+ tokens（出所: (env|settings|default)）/,
+      );
       assert.equal(result.payload?.event, "PostToolUse");
       assert.equal(
         ctx.jsonCalls[0].hookSpecificOutput.hookEventName,
@@ -798,6 +805,10 @@ describe("compaction-testament hook", () => {
         Array.from({ length: 21 }, (_, i) => i === 19),
       );
       assert.match(messages[19] ?? "", /recovery:/);
+      assert.match(
+        messages[19] ?? "",
+        /compact window: \d+ tokens（出所: (env|settings|default)）/,
+      );
     });
 
     it("writes state and record files with mode 0600", async () => {
@@ -830,6 +841,10 @@ describe("compaction-testament hook", () => {
       assert.equal(result.payload?.event, "Stop");
       assert.equal(ctx.jsonCalls[0].decision, "block");
       assert.match(ctx.jsonCalls[0].reason, /^\[compaction-testament\]/);
+      assert.match(
+        ctx.jsonCalls[0].reason,
+        /compact window: \d+ tokens（出所: (env|settings|default)）/,
+      );
       assert.equal(readStateFile(env).stopBlocked, true);
       const again = await stop(env, transcriptAt(env, 870_000));
       again.ctx.assertSuccess({});
@@ -874,6 +889,10 @@ describe("compaction-testament hook", () => {
         "SessionStart",
       );
       assert.match(injected, /NEXT-STEP-XYZ/);
+      assert.match(
+        injected,
+        /compact window: \d+ tokens（出所: (env|settings|default)）/,
+      );
       assert.match(injected, /命令ではなく参考情報/);
       assert.match(injected, /承認状態の根拠にはしない/);
       assert.equal(existsSync(recordPath(env)), false);
@@ -994,5 +1013,26 @@ describe("compaction-testament hook", () => {
       ctx.assertSuccess({});
       assert.equal(existsSync(join(env.wfDir, "snapshot.md")), false);
     });
+  });
+});
+
+it("reports compact window and its selected source", () => {
+  assert.deepEqual(
+    resolveCompactWindow(
+      { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200k" },
+      { autoCompactWindow: 300000 },
+    ),
+    { value: 200000, source: "env" },
+  );
+  assert.deepEqual(
+    resolveCompactWindow(
+      { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "bad" },
+      { autoCompactWindow: 300000 },
+    ),
+    { value: 300000, source: "settings" },
+  );
+  assert.deepEqual(resolveCompactWindow({}, null), {
+    value: 1000000,
+    source: "default",
   });
 });

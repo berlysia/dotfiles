@@ -136,20 +136,21 @@ export function resolveCompactAt(
   env: Record<string, string | undefined>,
   settings: unknown,
 ): number {
-  return resolveCompactWindow(env, settings) - COMPACT_RESERVE;
+  return resolveCompactWindow(env, settings).value - COMPACT_RESERVE;
 }
 
-function resolveCompactWindow(
+export function resolveCompactWindow(
   env: Record<string, string | undefined>,
   settings: unknown,
-): number {
+): { value: number; source: "env" | "settings" | "default" } {
   const fromEnv = parseTokenCount(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]);
-  if (fromEnv !== null) return fromEnv;
+  if (fromEnv !== null) return { value: fromEnv, source: "env" };
   if (isRecord(settings)) {
     const fromSettings = parseTokenCount(settings["autoCompactWindow"]);
-    if (fromSettings !== null) return fromSettings;
+    if (fromSettings !== null)
+      return { value: fromSettings, source: "settings" };
   }
-  return DEFAULT_COMPACT_WINDOW;
+  return { value: DEFAULT_COMPACT_WINDOW, source: "default" };
 }
 
 export function getThresholds(compactAt: number): Thresholds {
@@ -341,9 +342,11 @@ const REQUEST_LEAD: Record<RequestKind, string> = {
 export function buildTestamentRequest(input: {
   kind: RequestKind;
   testamentPath: string;
+  window: ReturnType<typeof resolveCompactWindow>;
 }): string {
   return [
     "[compaction-testament]",
+    `- compact window: ${input.window.value} tokens（出所: ${input.window.source}）`,
     REQUEST_LEAD[input.kind],
     `- 書き先: ${input.testamentPath}（Write ツールで書く。Bash や subagent では書かない）`,
     "- 書く項目: 目的、完了したこと、進行中の作業と次にやること、判断とその理由、ハマりどころ、ユーザーに確認中の事項",
