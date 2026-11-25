@@ -17,5 +17,6 @@
 ## japanese-document-gate の帰属と読み込みの量
 
 - 対象: #27、#35
-- 現状: #27 では、`attributeBashWrites` が Bash の実行中に hash が変わった文書をすべて自分のセッションに追跡する。このため、別のセッションの編集で push が止まる。#35 の記録先は ADR-0047 K2 で決着しているが、gate が発火したときにスキルの読み込みでどれだけトークンを使うかは測っていない。
-- 判断すること: 公開の判定を push の差分に絞るか、帰属を cwd の worktree に絞るかを決める。#35 は、先に 1 回の発火で読む量を測る。
+- 現状（#27）: `attributeBashWrites`（`lib/japanese-document-gate/gate.ts`）は、Bash の前後で、cwd の git toplevel の `git status` に出る文書の hash を比べ、変わった文書をすべて自分のセッションに追跡する。報告は、本体の checkout を 2 つのセッションが共有し、別のセッションが README を編集していた場合である。`git status` は worktree ごとなので、帰属を cwd の worktree に絞っても、この場合は直らない（2026-11-25 に確かめた）。公開の判定（`gate.ts` の `tracked(session)`）は、push や PR の差分を見ずに、追跡した文書のすべてを検査する。
+- 現状（#35）: gate の通知そのものは、スキルを読むよう求めていない。スキルを読ませるのは ADR-0046 の requires-skills（pr-description → ja-core 5,559 バイト、visual-eli → stop-describing-ui 5,579 バイト）と、モデルが自分で読む文章のスキルである。1 回の発火で読むのは、推測で 2〜4k トークン程度（実際の tokenizer では測っていない）。
+- 判断すること: #27 は、公開の判定を push、commit、PR に実際に含まれる文書に絞るか。git を起動し、ADR-0047 の設計に触れるので、Document Workflow で計画を書く。それまでは、`exclude` で抜けられる。#35 は、文章のスキルを読む量を減らすか（文書の種類や長さで読む量を変える、など）。
