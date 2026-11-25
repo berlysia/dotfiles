@@ -2,7 +2,7 @@
 
 ## 絶対守るべきルール
 
-**SSH Agent は 1 つだけ使う。併用禁止。**
+**SSH Agent は 1 つだけ使用する。併用は禁止。**
 
 ## 構成パターン
 
@@ -15,7 +15,7 @@
 必須設定:
   - 1Password SSH Agent: 有効
   - Windows OpenSSH ssh-agent: 停止・無効化
-  - wsl2-ssh-agent: 使う（必須）
+  - wsl2-ssh-agent: 使用する（必須）
 ```
 
 ```powershell
@@ -33,7 +33,7 @@ Set-Service ssh-agent -StartupType Disabled
 必須設定:
   - 1Password SSH Agent: 完全に OFF
   - OpenSSH ssh-agent: 有効
-  - wsl2-ssh-agent: 使う（必須）
+  - wsl2-ssh-agent: 使用する（必須）
 ```
 
 ### 併用が必要な場合
@@ -43,7 +43,7 @@ Set-Service ssh-agent -StartupType Disabled
 自動化: OpenSSH ssh-agent（別の鍵）
 ```
 
-**鍵を分離すること。同じ鍵を両方で使わない。**
+**鍵を完全に分離する。同一の鍵を両方で使わないこと。**
 
 ## トラブルシュート
 
@@ -61,19 +61,19 @@ handle.exe -a openssh-ssh-agent
 
 ## なぜ併用がダメなのか
 
-1Password が OpenSSH ssh-agent と統合する場合、必要時のみ鍵を追加/削除する。
-wsl2-ssh-agent 経由で WSL から接続すると、この動作が外部から見え、状態が不安定になる。
+1Password が OpenSSH ssh-agent と統合されている場合、必要時のみ鍵の追加・削除が行われる。
+`wsl2-ssh-agent` 経由で WSL から接続するとこの挙動が外部から露出し、状態が不安定になる。
 
 # Windows Terminal の通知（OSC 777）
 
-WSL の許可待ちのトーストは、Claude Code 本体が OSC 777 で端末に出させる（`preferredNotifChannel` は WSL だけ `ghostty`）。OSC 777 を表示できるのは Windows Terminal Preview だけで、`allowOSC777` を有効にしたプロファイルに限る。
+WSL の許可待ちトースト通知は、Claude Code 本体が OSC 777 で端末へ出力する（`preferredNotifChannel` は WSL のみ `ghostty`）。OSC 777 を表示できるのは Windows Terminal Preview のみであり、かつ `allowOSC777` を有効にしたプロファイルに限られる。
 
 ## 設定
 
-Preview と設定を先に入れてから、WSL で `chezmoi apply` する。順序が逆だと、apply 後に許可待ちの通知が出ない。
+先に Preview の導入と設定を済ませてから、WSL で `chezmoi apply` を実行する。順序が逆だと、`apply` 後に許可待ち通知が表示されない。
 
-1. Preview を入れる（`packages.yaml` の winget で入る）
-2. Preview の `settings.json`（`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json`）で、WSL のプロファイルだけに平らなキーを足す
+1. Windows Terminal Preview をインストールする（`packages.yaml` の winget で導入可能）。
+2. Preview の `settings.json`（`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json`）で、WSL プロファイルのみにフラットなキーを追加する。
 
 ```json
 {
@@ -82,25 +82,25 @@ Preview と設定を先に入れてから、WSL で `chezmoi apply` する。順
 }
 ```
 
-PowerShell などほかのプロファイルや `defaults` には広げない。
+PowerShell など他のプロファイルや `defaults` には適用しない。
 
-## 出ない条件
+## 通知が出ない条件
 
-- 前面にある今のペインでは出ない
-- 前回の通知から 5 秒以内は出ない
-- tmux の中では出ない
-- 安定版の Windows Terminal のタブと、`allowOSC777` の無いプロファイルでは、許可待ちの通知が出ない（本体の OSC 777 は無視され、hook は `WT_SESSION` を見て自分のトーストを止める）
+- 前面でフォーカスされている現在のペイン
+- 前回の通知から 5 秒以内
+- tmux 内
+- 安定版の Windows Terminal タブ、および `allowOSC777` が設定されていないプロファイル（本体の OSC 777 は無視され、hook は `WT_SESSION` を検知して自身のトーストを抑制する）
 
-## 確かめ方
+## 動作確認方法
 
-Preview の WSL タブ（tmux の外）で次を打ち、5 秒以内に別のウィンドウを前面にする。
+Preview の WSL タブ（tmux 外）で以下を実行し、5 秒以内に別ウィンドウを前面へ切り替える。
 
 ```sh
 sleep 5; printf '\e]777;notify;Claude Code;test\a'
 ```
 
-hook 発の通知（LLM 判定、StopFailure）は、どの端末でも `wsl-notify-send` が出す。
+hook 発の通知（LLM 判定、StopFailure）は、いずれの端末でも `wsl-notify-send` が出力する。
 
-## なりすまし
+## なりすましへの注意
 
-`allowOSC777` を有効にしたタブでは、端末に流れる文字列から任意のタイトルと本文のトーストを出せる。`cat` したファイル、`git log`、`curl` の出力、postinstall の出力でも起こる。トーストの内容は信じず、操作は端末で確かめる。信頼できない出力は `cat` せず、`-R`/`-r` を付けない `less` か `cat -v` で見る。
+`allowOSC777` を有効にしたタブでは、端末へ出力される文字列から任意のタイトル・本文のトースト通知を発行できる。`cat` したファイル、`git log`、`curl` の出力、postinstall スクリプトの出力などでも発生し得る。トーストの内容をそのまま信用せず、実際の操作は端末上で確認する。信頼できない出力は `cat` せず、`-R`/`-r` を付けない `less` または `cat -v` で確認する。

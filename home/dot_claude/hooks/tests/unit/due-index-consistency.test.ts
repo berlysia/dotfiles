@@ -44,12 +44,12 @@ function consistencyErrors(
     }
   }
   for (const { date, file } of entries) {
-    if (!files.has(file)) errors.push(`ファイルが無い: ${file}`);
+    if (!files.has(file)) errors.push(`ファイルがない: ${file}`);
     add(`${file} ${date}`, -1);
   }
   for (const [key, count] of balance) {
-    if (count > 0) errors.push(`索引に無い: ${key} (${count})`);
-    if (count < 0) errors.push(`印が無い: ${key} (${-count})`);
+    if (count > 0) errors.push(`索引にない: ${key} (${count})`);
+    if (count < 0) errors.push(`印がない: ${key} (${-count})`);
   }
   return errors;
 }
@@ -61,25 +61,25 @@ test("fixture: matching marker and index", () =>
 test("fixture: missing index, marker, file and changed dates", () => {
   ok(
     consistencyErrors(new Map([["a.md", marker]]), "").some((e) =>
-      e.includes("索引に無い: a.md 2026-12-06"),
+      e.includes("索引にない: a.md 2026-12-06"),
     ),
   );
   ok(
     consistencyErrors(new Map([["a.md", ""]]), index).some((e) =>
-      e.includes("印が無い"),
+      e.includes("印がない"),
     ),
   );
   ok(
     consistencyErrors(new Map(), index).some((e) =>
-      e.includes("ファイルが無い: a.md"),
+      e.includes("ファイルがない: a.md"),
     ),
   );
   const changed = consistencyErrors(
     new Map([["a.md", marker]]),
     index.replace("12-06", "12-07"),
   );
-  ok(changed.some((e) => e.includes("索引に無い")));
-  ok(changed.some((e) => e.includes("印が無い")));
+  ok(changed.some((e) => e.includes("索引にない")));
+  ok(changed.some((e) => e.includes("印がない")));
 });
 test("fixture: fences and intervening body lines do not mark sections", () => {
   for (const fence of ["```", "~~~"])
@@ -107,7 +107,7 @@ test("fixture: blank lines between heading and marker still mark the section", (
 test("fixture: multiset preserves duplicate markers", () =>
   ok(
     consistencyErrors(new Map([["a.md", marker + marker]]), index).some((e) =>
-      e.includes("索引に無い"),
+      e.includes("索引にない"),
     ),
   ));
 test("fixture: malformed calendar line fails validation", () =>

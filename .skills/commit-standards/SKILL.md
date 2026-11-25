@@ -8,7 +8,7 @@ read-before: ["Bash(git commit)"]
 
 ## Commit body and comments
 
-- **コミットの本文に Why**: なぜこの変更をしたか（意図・決定・制約）は commit の本文に書く（Contextual Commits の action lines。下の Contextual Commits の行）
+- **コミットの本文に Why**: 変更の理由（意図・決定・制約）は commit 本文に記載する（Contextual Commits の action lines。後述の Contextual Commits の項目を参照）
 
 ## Git Commit & PR Standards
 

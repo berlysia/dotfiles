@@ -15,7 +15,7 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi)
 - `~/.local/bin` will be added to `$PATH`
 - `~/.local/.bin` will be added to `$PATH` , and overwrite this directory with symlink
 
-Tailscale経由のSSHと、公開リポジトリに端末情報を置かない鍵管理は[SSH設定の手順](docs/tailnet-ssh.md)を参照。
+Tailscale 経由の SSH と、公開リポジトリに端末情報を置かない鍵管理については [SSH 設定の手順](docs/tailnet-ssh.md) を参照する。
 
 ## Local CI
 

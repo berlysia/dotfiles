@@ -434,7 +434,7 @@ test("verifyAuthProviders: the table names are unioned with auth.json", () => {
   assert.equal(unopenable.ok, false);
   assert.equal(noTable.ok, false);
   assert.match(unopenable.reason, /開けない/);
-  assert.match(noTable.reason, /テーブルが無い/);
+  assert.match(noTable.reason, /テーブルがない/);
   assert.notEqual(unopenable.reason, noTable.reason);
   assert.equal(verifyAuthProviders(inputs({ authDb: okDb([]) })).ok, true);
 });
@@ -719,13 +719,13 @@ test("parseOffloadArgs: private-ok refuses every non-Go model with the reason", 
     argvOf({ "--exposure": "private-ok", "--model": null }),
   );
   assert.equal(noModel.ok, false);
-  assert.match(noModel.reason, /--model が要る/);
+  assert.match(noModel.reason, /--model が必要である/);
 });
 
 test("parseOffloadArgs: refusal messages for a missing and a closed exposure", () => {
   assert.match(
     parseArgs(argvOf({ "--exposure": null })).reason,
-    /--exposure private-ok か external-ok が要る/,
+    /--exposure private-ok か external-ok が必要である/,
   );
   assert.match(
     parseArgs(argvOf({ "--exposure": "closed" })).reason,
@@ -1295,19 +1295,19 @@ test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.
     assert.equal(r.ok, false, label);
     assert.match(r.reason, pattern, label);
   };
-  const hashLess = /ハッシュが記録に無い/;
+  const hashLess = /ハッシュが記録にない/;
   refused(
     verifyOffload(
       toolInputs(rec, [toolEntry({ sha256: HEX("a") }), sandboxEntry()]),
     ),
-    /検索ツールのファイルが記録と違う|ハッシュが記録に無い/,
+    /検索ツールのファイルが記録と違う|ハッシュが記録にない/,
     "different hash",
   );
   refused(
     verifyOffload(
       toolInputs(rec, [toolEntry(), sandboxEntry({ sha256: HEX("a") })]),
     ),
-    /sandbox_run\.ts が記録と違う|ハッシュが記録に無い/,
+    /sandbox_run\.ts が記録と違う|ハッシュが記録にない/,
     "different hash of sandbox_run",
   );
   // A hash that matches the record but sits in an unlisted shape.
@@ -1360,7 +1360,7 @@ test("verifyOffload: plugins/ is allowed only as exactly the recorded safe_grep.
     verifyOffload(
       inputsFor(rec, { pluginsDir: { kind: "unusable", reason: "x" } }),
     ),
-    /記録に無い opencode の設定がある/,
+    /記録にない opencode の設定がある/,
     "unusable",
   );
   // The record does not carry the tools' hashes.

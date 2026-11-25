@@ -368,7 +368,7 @@ build_body() {
   # shellcheck disable=SC2016 # literal markdown fence
   fence='```'
   printf '<!-- upstream-sync skill=%s base=%s head=%s -->\n' "$skill" "$base" "$head"
-  printf '上流の取り込み対象に変更があります。\n\n'
+  printf '上流の取り込み対象に変更がある。\n\n'
   printf -- '- スキル: `%s`\n' "$skill"
   printf -- '- 上流: `%s/%s` の `%s`\n' "$owner" "$repo" "$path"
   printf -- '- 固定コミット: `%s`\n' "$base"
@@ -376,7 +376,7 @@ build_body() {
   printf -- '- 比較: https://github.com/%s/%s/compare/%s...%s\n\n' "$owner" "$repo" "$base" "$head"
   printf '## 変更されたファイル\n\n'
   if [[ $(jq -r '.truncated' "$judge") == true ]]; then
-    printf 'compare の変更ファイルが %s 件で打ち切りになっています。取り込み対象の変更が一覧より多い、または一覧に無い可能性があります。\n\n' "$FILES_LIMIT"
+    printf 'compare の変更ファイルが %s 件で打ち切りになっている。取り込み対象の変更が一覧より多い、または一覧にない可能性がある。\n\n' "$FILES_LIMIT"
   fi
   if [[ $(jq -r '.names | length' "$judge") != 0 ]]; then
     printf '%s\n' "$fence"
@@ -428,7 +428,7 @@ apply_action() {
     close)
       # Close first: if only the comment were to succeed, a failing close would add a comment
       # every week.
-      printf '上流の取り込み対象に変更が無くなりました。固定コミットが追いついたため閉じます。\n' >"$WORK/comment.md"
+      printf '上流の取り込み対象に変更がなくなった。固定コミットが追いついたため閉じる。\n' >"$WORK/comment.md"
       if ! gh_write issue close "$open_num" -R "$REPO"; then
         ACTION=fail
         fail_reason "$skill" "issue close failed (HTTP $WRITE_STATUS)"
@@ -586,7 +586,7 @@ dashboard_reason_text() {
   if [[ $1 =~ $REASON_RE ]]; then
     printf '%s' "$1"
   else
-    printf '理由を表示できません'
+    printf '理由を表示できない'
   fi
 }
 
@@ -606,7 +606,7 @@ dashboard_has_forbidden() {
 render_dashboard() {
   local results=$1 invalid=$2 skill up_repo path state issue reason up status ref sep=$'\037'
   printf '%s\n' "$DASH_MARKER"
-  printf '派生スキルの上流の状態です。毎週の実行で本文を作り直すため、手で編集しても次の実行で戻ります。先頭の行は消さないでください。見送るときは個別 Issue を閉じます。\n\n'
+  printf '派生スキルの上流の状態である。毎週の実行で本文を作り直すため、手動で編集しても次の実行で戻る。先頭の行は削除しない。見送るときは個別 Issue を閉じる。\n\n'
   printf '| スキル | 上流 | 状態 | Issue |\n|---|---|---|---|\n'
   while IFS=$sep read -r skill up_repo path state issue reason; do
     [[ -n $skill ]] || continue

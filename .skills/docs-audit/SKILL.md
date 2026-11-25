@@ -12,7 +12,7 @@ context: inherit
 
 ### Phase 1: 監査（自動）
 
-Task tool (Explore agent) でコード-ドキュメント間の乖離を調査。
+Task tool (Explore agent) でコード・ドキュメント間の乖離を調査する。
 
 **対象**: README.md, CLAUDE.md, docs/\*_/_.md, 設定ファイル
 
@@ -32,14 +32,14 @@ Task tool (Explore agent) でコード-ドキュメント間の乖離を調査�
 
 ### Phase 3: 更新（承認後）
 
-承認された問題をTask tool (general-purpose) で修正。
+承認された問題を Task tool (general-purpose) で修正する。
 
 **更新時の品質基準**（`@~/.claude/rules/code-quality.md` Documentation Content セクション参照）:
 
 - コンセプト優先: 目的・設計意図・使い方を書く
 - 陳腐化しやすい情報を避ける: ファイルツリー、タスクリスト、バージョン番号一覧等をハードコードしない
 - 自動導出可能な情報は書かない: `tree`、`git ls-files`、コード自体から得られる情報はドキュメントに複製しない
-- 既存の文体・フォーマットを維持
+- 既存の文体・フォーマットを維持する
 
 ## Variants
 

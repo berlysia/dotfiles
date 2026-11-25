@@ -483,7 +483,7 @@ describe("reduceCatalogEvents: 競合と順序", () => {
     }
   });
 
-  it("catalog に無い共有 ID への更新は unknown-origin", () => {
+  it("catalog にない共有 ID への更新は unknown-origin", () => {
     const run = evaluate(genesis(), [
       chainEvent(1, "put", {
         targetSharedId: "L-0000000000ff",

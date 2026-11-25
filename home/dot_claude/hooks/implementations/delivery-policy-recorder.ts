@@ -66,7 +66,7 @@ export async function recordDeliveryPolicyAnswer(
     return { kind: "ignore" };
   }
   if (Object.hasOwn(r, "afkTimeoutMs")) {
-    return { kind: "skip", reason: "利用者が離席していた（afk の時間切れ）" };
+    return { kind: "skip", reason: "ユーザーが離席していた（afk の時間切れ）" };
   }
   if (Object.hasOwn(r, "response")) {
     return {

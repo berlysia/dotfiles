@@ -5,7 +5,7 @@ description: Policy-enforcing installer that deploys hardened Claude Code Action
 
 # Claude Code Action Bootstrap
 
-本 skill は、berlysia が管理する個人 repo に、このリポジトリで確立された **Claude Code Action 運用** を展開する policy-enforcing installer。以下 2 本の workflow を **プレースホルダー置換 + ハードコード部の改変禁止** を機械検証つきで配置する:
+本スキルは、berlysia が管理する個人 repo に、このリポジトリで確立された **Claude Code Action 運用** を展開する policy-enforcing installer である。以下 2 本の workflow を **プレースホルダー置換 + ハードコード部の改変禁止** を機械検証つきで配置する:
 
 - `claude.yml`: `@claude` メンションによる手動起動
 - `auto-fix-dependencies.yml`: 依存 bot PR の CI 失敗自動修正（強化版 — SHA pin / environment scope / allowed_bots / fine-grained tool 制約 / fork 除外）
@@ -18,7 +18,7 @@ description: Policy-enforcing installer that deploys hardened Claude Code Action
 
 ## Prerequisites
 
-**skill は同梱の自己検証スクリプトを最初に実行する。exit code が 0 でなければ Step 1 に進まない。**
+**スキルは同梱の自己検証スクリプトを最初に実行する。exit code が 0 でなければ Step 1 に進まない。**
 
 ```bash
 bash ~/.claude/skills/claude-action-bootstrap/scripts/verify-prerequisites.sh
@@ -38,7 +38,7 @@ bash ~/.claude/skills/claude-action-bootstrap/scripts/verify-prerequisites.sh
 
 - `allow_auto_merge`: Step 5 で auto-fix workflow を導入する場合に有効化する
 
-**OAuth token は検証対象外**: skill 実行時には secret が未登録でも skill 本体の展開はできるため、スクリプトは token を検証しない。Step 5 で `gh secret set` により登録する（`/install-github-app` が最も簡単）。
+**OAuth token は検証対象外**: スキル実行時には secret が未登録でもスキル本体の展開はできるため、スクリプトは token を検証しない。Step 5 で `gh secret set` により登録する（`/install-github-app` が最も簡単である）。
 
 ## Quick Start
 
@@ -50,7 +50,7 @@ cd /path/to/target-repo
 bash ~/.claude/skills/claude-action-bootstrap/scripts/verify-prerequisites.sh
 ```
 
-skill はこの結果を見て:
+スキルはこの結果を見て次のように分岐する:
 
 - exit 0 → Step 1 へ進む
 - exit 1 → スクリプト出力の remediation を提示して中断（ユーザーが修正後に再実行）
@@ -85,12 +85,12 @@ for f in .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.ym
 done
 ```
 
-**renovate skill 由来の汎用 `auto-fix-dependencies.yml` が既にある場合**:
-過渡期の重複として容認。Step 4 の diff 提示で強化版に置き換えることを確認する。
+**renovate スキル由来の汎用 `auto-fix-dependencies.yml` がすでにある場合**:
+過渡期の重複として容認する。Step 4 の diff 提示で強化版に置き換えることを確認する。
 
 ### Step 2: パラメータ収集
 
-skill は対話的に以下を収集する。デフォルト値を提示し、Enter で確定。
+スキルは対話的に以下を収集する。デフォルト値を提示し、Enter で確定する。
 
 | パラメータ               | プレースホルダー        | デフォルト                                        |
 | ------------------------ | ----------------------- | ------------------------------------------------- |
@@ -125,7 +125,7 @@ github.event.sender.login == 'berlysia' || github.event.sender.login == 'another
 2. 既存 `.github/workflows/claude.yml` があれば diff 提示 → ユーザーに上書き確認
 3. 書き込み
 
-**ハードコード部（skill 実行時でも改変しない）**:
+**ハードコード部（スキル実行時でも改変しない）**:
 
 - `anthropics/claude-code-action@b47fd721da662d48c5680e154ad16a73ed74d2e0 # v1.0.93` — 供給チェーン攻撃対策。更新はターゲット repo の renovate に委ねる
 - `persist-credentials: false`
@@ -139,7 +139,7 @@ github.event.sender.login == 'berlysia' || github.event.sender.login == 'another
 2. 既存ファイルがあれば diff 提示 → 上書き確認
 3. 書き込み
 
-**ハードコード部（skill 実行時でも改変しない）**:
+**ハードコード部（スキル実行時でも改変しない）**:
 
 - `anthropics/claude-code-action@b47fd721da662d48c5680e154ad16a73ed74d2e0 # v1.0.93`
 - `fetch-depth: 0`（自動修正のため commit push 権限が必要）
@@ -164,7 +164,7 @@ done
 
 **OAuth トークンを各 env に登録:**
 
-**IMPORTANT**: OAuth トークンを LLM プロンプトや conversation に貼り付けないこと。skill は以下のコマンド **例** を提示するに留め、実際の値はユーザー自身がターミナルで入力する。
+**IMPORTANT**: OAuth トークンを LLM プロンプトや conversation に貼り付けない。スキルは以下のコマンド**例**を提示するに留め、実際の値はユーザー自身がターミナルで入力する。
 
 ```bash
 # 対話的に値を入力（履歴に残さない）
@@ -182,7 +182,7 @@ gh api -X PATCH repos/$OWNER_REPO -f allow_auto_merge=true
 
 **確認（自己検証スクリプト）:**
 
-skill は env 作成 + secret 登録が終わったら、以下のスクリプトで pass/fail を機械判定する。exit 0 でなければ Step 6 に進まない。
+スキルは env 作成 + secret 登録が終わったら、以下のスクリプトで pass/fail を機械判定する。exit 0 でなければ Step 6 に進まない。
 
 ```bash
 # デフォルト env 名を使う場合
@@ -214,15 +214,15 @@ repo-level の警告は fail 扱いではない（env-scoped secret が優先さ
 jactionlint .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.yml
 ```
 
-下の表は、このスキルの 2 本の workflow の trigger の設計に限った許容であり、ほかの workflow の同じ検出を許すものではない。target repo の `jactionlint` 設定に `ignores` を足すときも、rule とファイルの組で、理由を書く。
+下の表は、このスキルの 2 本の workflow の trigger 設計に限った許容であり、他の workflow の同じ検出を許すものではない。target repo の `jactionlint` 設定に `ignores` を追加するときも、rule とファイルの組で理由を書く。
 
 **既知で許容する finding（3 件）**:
 
-| Rule                 | 対象ファイル                         | 許容根拠                                                                                                                                                                                                                                                                            |
-| -------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dangerous-triggers` | `auto-fix-dependencies.yml` の `on:` | target repo では、`workflow_run` を、CI 失敗後に secret つきで起動するために使う。起動は `sameRepo && !isFork` による fork 除外、`allowed_bots` による author allowlist を通った依存 bot の PR に限り、checkout は `persist-credentials: false` で credentials を残さない           |
-| `dangerous-triggers` | `claude.yml` の `on:`                | target repo では、`issue_comment` の起動を `{{ALLOWED_SENDERS}}` に入れた sender に限る。コメント本文は Claude への未信頼の入力だが、書けるのは allowlist の sender だけで、job の権限は読み取りに限る（`contents: read`）。secret は `{{MANUAL_ENV_NAME}}` の environment に閉じる |
-| `agentic-actions`    | `auto-fix-dependencies.yml`          | target repo では、依存 bot の PR の CI 修正を自律で行う設計であり、fork 除外、bot の author 判定、`persist-credentials: false`、environment 限定の secret を asset が内包する。merge しない指示は prompt による統制にとどまる。自律で扱う型を増やすときは見直す                     |
+| Rule                 | 対象ファイル                         | 許容根拠                                                                                                                                                                                                                                                                           |
+| -------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dangerous-triggers` | `auto-fix-dependencies.yml` の `on:` | target repo では、`workflow_run` を CI 失敗後に secret つきで起動するために使う。起動は `sameRepo && !isFork` による fork 除外と `allowed_bots` による author allowlist を通った依存 bot の PR に限り、checkout は `persist-credentials: false` で credentials を残さない          |
+| `dangerous-triggers` | `claude.yml` の `on:`                | target repo では、`issue_comment` の起動を `{{ALLOWED_SENDERS}}` に入れた sender に限る。コメント本文は Claude への未信頼入力だが、書けるのは allowlist の sender のみで job 権限は読み取り限定（`contents: read`）とする。secret は `{{MANUAL_ENV_NAME}}` の environment に閉じる |
+| `agentic-actions`    | `auto-fix-dependencies.yml`          | target repo では依存 bot PR の CI 修正を自律で行う設計であり、fork 除外・bot の author 判定・`persist-credentials: false`・environment 限定の secret を asset が内包する。merge しない指示は prompt による統制にとどまるため、自律で扱う対象を増やすときは見直す                   |
 
 **これら以外に high/critical finding が出た場合**:
 
@@ -273,17 +273,17 @@ sed -i 's/Bash(pnpm \*)/Bash(bun *)/g; s/pnpm, npm/bun, npm/g; s/update lockfile
 
 - **auto-merge 前提**: `auto-fix-dependencies.yml` のプロンプトは「merge するな、auto-merge に任せろ」と指示する。ターゲット repo で `allow_auto_merge=false` の場合、Step 5 で有効化する。無効のまま運用する場合はプロンプトの該当文言を人間が書き換える
 - **fork 除外は固定 ON**: 個人 public repo でも fork PR は存在し得るため、`sameRepo && !isFork` の除外はハードコード。改変禁止コメント付き
-- **SHA pin は renovate に委ねる**: asset 内の `anthropics/claude-code-action@<SHA>` は本 skill 側の renovate で更新される。ターゲット repo に renovate が入っていない場合は、本 skill を再適用する運用か、ターゲット repo 側にも renovate を導入する
+- **SHA pin は renovate に委ねる**: asset 内の `anthropics/claude-code-action@<SHA>` は本スキル側の renovate で更新される。ターゲット repo に renovate が入っていない場合は、本スキルを再適用する運用か、ターゲット repo 側にも renovate を導入する
 - **脅威モデルは自己適用のみ**: 他者への配布・公開ツール化を想定しない。owner id ピン留め、bot `user.type` 二重判定、sender id workflow 埋込、drift hash 比較等は採用しない。将来 public / team 配布に拡張する場合は threat model を再評価する
-- **`jactionlint` を hard prerequisite に維持する理由**: 現時点の自己適用脅威モデル範囲外（script injection / pull_request_target の危険パターン等）も SAST で機械的に担保する前倒し投資。構文検証と SAST を 1 本にまとめ、版は `mise use -g github:jdx/jactionlint@2.2.0` で固定する（`latest` は使わない）
-- **`workflow_run` の `dangerous-triggers` 許容**: `workflow_run` は「CI 失敗時に secret つきで auto-fix を起動する」設計に必須（fork PR 由来の workflow では secret が取れない / `pull_request` では CI 完了待ちができない）。この trigger の本質的リスク（PR head HEAD からの任意コード実行導線）は Asset 側で (1) `sameRepo && !isFork` による fork 除外、(2) `allowed_bots` による author allowlist、(3) checkout `persist-credentials: false` を**ハードコードとして内包**することで閉じる。この 3 防御ラインを前提に jactionlint の `dangerous-triggers` finding は Step 6 で既知許容する
-- **asset に `timeout-minutes` と `concurrency` を持たせる理由**: jactionlint が job の timeout 未設定を指摘するため、`claude.yml` は 60 分、`auto-fix-dependencies.yml` は 30 分を置く。値は見積もりであり、発火して実行が打ち切られたら上げる。`claude.yml` の `concurrency` は issue か PR の番号（無ければ `run_id`）で group し、`cancel-in-progress: false` にする。同じ issue や PR への連続コメントで先行の実行を中断せず、待ちの実行は後のものに置き換わる。`auto-fix-dependencies.yml` の既存の `concurrency`（`head_sha` 単位）は変えない
+- **`jactionlint` を hard prerequisite に維持する理由**: 現時点の自己適用脅威モデル範囲外（script injection / pull_request_target の危険パターン等）も SAST で機械的に担保する前倒し投資である。構文検証と SAST を 1 本にまとめ、バージョンは `mise use -g github:jdx/jactionlint@2.2.0` で固定する（`latest` は使わない）
+- **`workflow_run` の `dangerous-triggers` 許容**: `workflow_run` は「CI 失敗時に secret つきで auto-fix を起動する」設計に必須である（fork PR 由来の workflow では secret が取得できず、`pull_request` では CI 完了待ちができない）。この trigger の本質的リスク（PR head HEAD からの任意コード実行導線）は Asset 側で (1) `sameRepo && !isFork` による fork 除外、(2) `allowed_bots` による author allowlist、(3) checkout `persist-credentials: false` を**ハードコードとして内包**することで閉じる。この 3 防御ラインを前提に jactionlint の `dangerous-triggers` finding は Step 6 で既知許容する
+- **asset に `timeout-minutes` と `concurrency` を持たせる理由**: jactionlint が job の timeout 未設定を指摘するため、`claude.yml` は 60 分、`auto-fix-dependencies.yml` は 30 分を設定する。値は見積もりであり、タイムアウトで実行が打ち切られたら引き上げる。`claude.yml` の `concurrency` は issue または PR の番号（なければ `run_id`）でグループ化し、`cancel-in-progress: false` にする。同じ issue や PR への連続コメントで先行実行を中断せず、待機中の実行は後続に置き換わる。`auto-fix-dependencies.yml` の既存の `concurrency`（`head_sha` 単位）は変更しない
 
 ## Assets
 
 - `scripts/verify-prerequisites.sh`: 起動前の自己検証スクリプト。Prerequisites の全項目を機械判定し、fail 時に remediation を提示して exit 1 で中断させる
 - `scripts/verify-secrets.sh`: Step 5 後の自己検証スクリプト。env 存在 + env-scoped secret 存在を機械判定し、repo-level 誤登録を warning 表示する
-- `assets/workflows/claude.yml`: `@claude` メンションテンプレ（プレースホルダー: `{{ALLOWED_SENDERS}}`, `{{MANUAL_ENV_NAME}}`）
-- `assets/workflows/auto-fix-dependencies.yml`: 強化版 auto-fix テンプレ（プレースホルダー: `{{CI_WORKFLOW_NAMES}}`, `{{AUTOFIX_ENV_NAME}}`, `{{ALLOWED_BOTS}}`）
+- `assets/workflows/claude.yml`: `@claude` メンションテンプレート（プレースホルダー: `{{ALLOWED_SENDERS}}`, `{{MANUAL_ENV_NAME}}`）
+- `assets/workflows/auto-fix-dependencies.yml`: 強化版 auto-fix テンプレート（プレースホルダー: `{{CI_WORKFLOW_NAMES}}`, `{{AUTOFIX_ENV_NAME}}`, `{{ALLOWED_BOTS}}`）
 
 両 asset はハードコード部（SHA / fork 除外 / `persist-credentials` / `fetch-depth` / bot 判定ロジック）をコメントで明示している。`install time` に編集しない。

@@ -178,7 +178,7 @@ export async function collectShow(
       if (kind.kind === "unreadable")
         return {
           kind: "rejected",
-          reason: "読めない版か、マーカーの無い issue",
+          reason: "読めない版か、マーカーのない issue",
         };
       return {
         kind: "ok",

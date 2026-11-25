@@ -12,7 +12,7 @@ const LINE =
 // the record could not be confirmed, look with `delegation pending`, record
 // with `delegation record` if the row exists.
 const NOT_RECORDED =
-  /^\[delegation\] 台帳への記録を確認できなかった \(toolUseId: [A-Za-z0-9_.:-]+\)。delegation pending で確かめ、行があれば delegation record で記録してください$/;
+  /^\[delegation\] 台帳への記録を確認できなかった \(toolUseId: [A-Za-z0-9_.:-]+\)。delegation pending で確認し、行があれば delegation record で記録する$/;
 
 type Proc = { exitCode?: number; stdout?: string };
 type Responder = (
@@ -824,7 +824,7 @@ describe("delegation-budget: Bash", () => {
       command: `${"あ".repeat(87_382)}; codex exec x`,
     });
     expect(out.deny).toBe(
-      "委譲を含む Bash は 256KB 以内にしてください。依頼の本文はファイルに書いて渡してください。",
+      "委譲を含む Bash は 256KB 以内にする。依頼の本文はファイルに書いて渡す。",
     );
     expect(s.nexts).toHaveLength(0);
     expect(sub(s, "open")).toHaveLength(0);

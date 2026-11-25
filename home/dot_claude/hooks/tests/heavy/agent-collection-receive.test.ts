@@ -317,7 +317,7 @@ describe("agent-collection receive", () => {
     );
   });
 
-  it("catalog がまだ無い宛先は失敗ではなく empty", async () => {
+  it("catalog がまだない宛先は失敗ではなく empty", async () => {
     const h = harness("empty");
     const result = await receiveCatalog(h.receiveDeps(), {
       destinationId: "acme",

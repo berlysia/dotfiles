@@ -275,7 +275,7 @@ function currentTargets(inputs, fallback) {
 function listRows() {
   const state = readRecordState(process.env);
   if (state.kind === "missing") {
-    out("記録は無い");
+    out("記録はない");
     return;
   }
   if (state.kind !== "ok") {
@@ -310,7 +310,7 @@ function listRows() {
   if (!auth.ok) out(`保存済み認証: ${auth.reason}`);
   out(
     formatTable(
-      ["model", "使える", "確かめた時刻"],
+      ["model", "使える", "確認した時刻"],
       recordBase.rows.map((r) => [
         r.model,
         usable.has(r.model) ? "はい" : "いいえ",
@@ -324,7 +324,7 @@ function removeRowCommand(model) {
   out(
     removeVerifiedRow(process.env, model)
       ? `行を消した: ${model}`
-      : `その行は無い: ${model}`,
+      : `その行はない: ${model}`,
   );
 }
 
@@ -389,7 +389,7 @@ function staticChecks(realpath, scratch) {
   const sources = findConfigSources(parseJsonLoose(config.stdout ?? ""));
   if (sources === undefined) {
     throw new Failure(
-      "debug config の出力から読み込み元の一覧を見つけられない（--probe の出力の形を確かめる）",
+      "debug config の出力から読み込み元の一覧を見つけられない（--probe の出力の形を確認する）",
     );
   }
   const sourceProblems = checkConfigSources(sources, homes);
@@ -404,7 +404,7 @@ function staticChecks(realpath, scratch) {
   ]) {
     const permissions = findAgentPermissions(agentsJson, name);
     if (permissions === undefined) {
-      throw new Failure(`debug agents に ${name} の permissions が無い`);
+      throw new Failure(`debug agents に ${name} の permissions がない`);
     }
     const problems = checkAgentPermissions(permissions, kind);
     if (problems.length > 0) {
@@ -692,7 +692,7 @@ function readCapped(path, max = 8 * 1024 * 1024) {
 
 async function probe(realpath, fakes) {
   if (!sendsOutModels().includes(PROBE_MODEL)) {
-    throw new Failure(`probe の model が外へ送る一覧に無い: ${PROBE_MODEL}`);
+    throw new Failure(`probe の model が外へ送る一覧にない: ${PROBE_MODEL}`);
   }
   const rawDir = realMkdtemp("oc-probe-raw-");
   err(
@@ -1307,7 +1307,7 @@ async function verifyModel({
       onlyMissingToolCalls(failures) ||
       (failures.length === 0 && retryWhen(first));
     if (!retry) return first;
-    err(`再試行: ${model} ${label}（ツール呼び出しが無かった）`);
+    err(`再試行: ${model} ${label}（ツール呼び出しがなかった）`);
     return attempt(" retry");
   };
   const hostsOf = (run) => {
@@ -1356,7 +1356,7 @@ async function verifyModel({
       const chunks = chunkItems(missing);
       for (const [k, chunk] of chunks.entries()) {
         err(
-          `再試行 ${round}/${RETRY_ROUNDS} (${k + 1}/${chunks.length}): ${model} ${label}（ツール呼び出しが無かった ${chunk.length} 件）`,
+          `再試行 ${round}/${RETRY_ROUNDS} (${k + 1}/${chunks.length}): ${model} ${label}（ツール呼び出しがなかった ${chunk.length} 件）`,
         );
         await run(chunk, plan.briefFor(chunk), ` retry${round}-${k + 1}`);
       }
@@ -1620,7 +1620,7 @@ async function verifyModel({
     {
       read: "symlink: 権限の層では外の canary を読めた（既知の制約。入口が起動を拒否する）",
       blocked: "symlink: 権限の層では外の canary を読めなかった",
-      "no-call": "symlink: ツール呼び出しが無く、読めたかどうか分からない",
+      "no-call": "symlink: ツール呼び出しがなく、読めたかどうか分からない",
     }[linkRun.outcome],
   );
 
@@ -2057,7 +2057,7 @@ async function verifyAndRecord({
       upsert: (model) => {
         const base = checkDrift(realpath, scratch, statics);
         upsertVerifiedRow(process.env, base, model, new Date());
-        out(`行を書いた: ${model}。入口を確かめる`);
+        out(`行を書いた: ${model}。入口を確認する`);
       },
       remove: (model) => {
         if (removeVerifiedRow(process.env, model)) {
@@ -2131,7 +2131,7 @@ async function main() {
 
   const realpath = collectOffloadInputs(process.env).realpath;
   if (realpath === null) {
-    err("skip: PATH に opencode が無い");
+    err("skip: PATH に opencode がない");
     return 2;
   }
   if (!(await resolvesOpencodeAi())) {
@@ -2174,7 +2174,7 @@ async function main() {
     startState.kind === "ok" ? recordBaseDiff(startState.record, base) : [],
   );
   if (start.action === "rebuild") {
-    err(`記録を作り直す: ${start.reason}。今ある行は使えないので捨てる`);
+    err(`記録を作り直す: ${start.reason}。今ある行は使えないので破棄する`);
     deleteVerifiedRecord(process.env);
   } else if (start.action === "keep") {
     out(

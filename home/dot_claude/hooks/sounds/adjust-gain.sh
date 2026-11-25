@@ -70,7 +70,7 @@ EOF
 # SoX がインストールされているかチェック
 check_sox() {
     if ! command -v sox &> /dev/null; then
-        echo "エラー: sox がインストールされていません"
+        echo "エラー: sox がインストールされていない"
         echo "インストール: sudo apt-get install sox"
         exit 1
     fi
@@ -136,7 +136,7 @@ restore_from_backup() {
     done
     
     if [[ $restored -eq 0 ]]; then
-        echo "復元可能なバックアップファイルが見つかりません"
+        echo "復元可能なバックアップファイルが見つからない"
     else
         echo "復元完了: $restored ファイル"
     fi
@@ -174,14 +174,14 @@ main() {
     if [[ $# -gt 0 ]]; then
         files=("$@")
     else
-        echo "エラー: 対象ファイルを指定してください"
+        echo "エラー: 対象ファイルを指定すること"
         echo
         show_help
         exit 1
     fi
     
     if [[ ${#files[@]} -eq 0 ]]; then
-        echo "エラー: 対象ファイルが見つかりません"
+        echo "エラー: 対象ファイルが見つからない"
         exit 1
     fi
     

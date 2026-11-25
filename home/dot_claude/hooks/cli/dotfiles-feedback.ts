@@ -120,7 +120,7 @@ function splitDestination(
     if (arg === "--destination") {
       const next = args[index + 1];
       if (next === undefined)
-        return { ok: false, reason: "--destination の値が無い" };
+        return { ok: false, reason: "--destination の値がない" };
       index++;
       if (next === "" || next.startsWith("-"))
         return { ok: false, reason: "--destination の値が正しくない" };
@@ -199,7 +199,7 @@ function chooseScope(
       deps.stderr(
         formatError(
           `設定を受理できない: ${found.reason}`,
-          "送信を止めている。設定を直す",
+          "送信を停止している。設定を修正する",
         ),
       );
       return { ok: false, code: 2 };
@@ -288,7 +288,7 @@ const send: Command = async (args, deps) => {
     return 1;
   }
   if (!FEEDBACK_KINDS.includes(kind as FeedbackKind)) {
-    deps.stderr(`--kind は ${FEEDBACK_KINDS.join(" / ")} のどれか\n`);
+    deps.stderr(`--kind は ${FEEDBACK_KINDS.join(" / ")} のいずれか\n`);
     return 1;
   }
   if (deps.stdinIsTty) {
@@ -593,7 +593,7 @@ const status: Command = async (args, deps) => {
   const findings: string[] = [];
   if (!loaded.config.ok)
     findings.push(
-      `設定: 受理できない（${loaded.config.reason}）。宛先つきの送信は止めている`,
+      `設定: 受理できない（${loaded.config.reason}）。宛先つきの送信は停止している`,
     );
   const spool = await openSpool(deps.root, deps);
   const counts = await spool.countLocal();
@@ -607,7 +607,7 @@ const status: Command = async (args, deps) => {
     counts.failedVmUnsupported > 0
       ? `失敗: ${counts.failed} 件（うち CLI を更新すれば取り込める ${counts.failedVmUnsupported} 件: dotfiles-feedback list で id を見て flush --retry <id>、不要なら drop <id>）`
       : `失敗: ${counts.failed} 件`,
-    `新しい版で止まっている: ${counts.held} 件`,
+    `新しい版で停止している: ${counts.held} 件`,
     ...holdLines(await spool.listLocal(deps.now())),
   ];
   // 宛先ごとの件数。legacy root は上の行に出しているので繰り返さない。
@@ -640,7 +640,7 @@ const status: Command = async (args, deps) => {
     const dir = join(deps.root, "destinations", name);
     if (!(await exists(join(dir, "pending")))) continue;
     lines.push(
-      `設定に無い宛先 ${name}: 未送 ${(await deps.fs.readdir(join(dir, "pending"))).length} 件（このまま送らない）`,
+      `設定にない宛先 ${name}: 未送 ${(await deps.fs.readdir(join(dir, "pending"))).length} 件（このまま送らない）`,
     );
   }
   lines.push(...findings);

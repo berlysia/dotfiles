@@ -1,77 +1,77 @@
 # ADR の整理で持ち越した課題
 
-ADR を「決定と、再検討に要る事柄」に絞ったときに、ADR から移した観測項目と未実施の案。片付いた項目は消し、空になったらこのファイルを消す。項目を消す commit の本文に、消した項目の名前を書く。
+ADR を「決定と、再検討に必要な事項」に絞った際、ADR から移行した観測項目と未実施の案である。完了した項目は削除し、空になったらこのファイル自体を削除する。項目を削除する commit の本文には、削除した項目名を記載する。
 
 ## ADR-0006 二層モードの観測
 
-二層モードは既に使っているので、運用の実績を集めて判断する。
+二層モードはすでに運用中のため、実績を集めて判断する。
 
-- 二層と単層の選ばれ方を見て、routing の表が機械的な判定に足りているかを評価する
-- spec の承認後に plan-N.md を改訂した例で、再レビューが plan-N.md に閉じているかを確かめる
-- parent-spec-hash の不一致の起こり方を見る。極端に多ければ承認の流れが破綻している。極端に少なければ、連鎖の検証の必要性を見直す
+- 二層と単層の選択状況を確認し、routing テーブルが機械的な判定に十分かを評価する
+- spec 承認後に plan-N.md を改訂した事例で、再レビューが plan-N.md に閉じているかを確認する
+- `parent-spec-hash` 不一致の発生傾向を確認する。極端に多い場合は承認フローが破綻しており、極端に少ない場合は連鎖検証の必要性を見直す
 
 ## ADR-0007 の採否
 
-二層運用の最初の 5 セッションまたは 30 日という観察期間は、過ぎている見込みが高い。次の 3 つを集計し、2 つ以上で差が出れば accepted、出なければ閉じて Status を改める。
+二層運用の最初の 5 セッションまたは 30 日という観察期間は、すでに経過している見込みが高い。以下の 3 点を集計し、2 つ以上で差が出れば accepted、出なければ閉じて Status を更新する。
 
-- placeholder と曖昧語の reviewer の指摘の回数（spec、plan、plan-N の別）
-- brainstorming の 1 ラウンドあたりの質問の数（中央値と最頻値）
-- spec の self-review の marker の有無
+- placeholder と曖昧語に対する reviewer 指摘の回数（spec、plan、plan-N の別）
+- brainstorming の 1 ラウンドあたりの質問数（中央値と最頻値）
+- spec の self-review における marker の有無
 
-採らない条件: ADR-0006 だけで足りる、自動レビューと重なる、一問一答が負担になる。
+不採用とする条件: ADR-0006 だけで十分である、自動レビューと重複する、一問一答が負担になる。
 
 ## ADR-0008 で見送った案
 
-Deferred-2 と Deferred-7 は閉じたので載せない。
+Deferred-2 と Deferred-7 はクローズ済みのため記載しない。
 
-- **Deferred-1（code-aware draft hook）**: spec や plan に新しい関数名や API を書いたとき、関連する既存ファイルを読むよう PostToolUse の hook で促す。見直すのは、「想像で関数名を書く」失敗が、同じ系統のプロジェクトで 3 セッション続けて指摘されたとき
-- **Deferred-3（早期の 1 reviewer）**: plan-N の最初の 1〜2 タスクを書いた時点で logic-validator だけを走らせる。見直すのは、1 つの plan-N で同じ前提の取り違えが 2 セッション以内に 2 件以上起きたとき
-- **Deferred-4（セッションをまたぐ記憶）**: 教訓をセッションの外に置き、プロジェクトをまたいで引き継ぐ。見直すのは、別のプロジェクトでも Document Workflow を使い、2 つ以上で同じ失敗の型が出たとき。lessons-learned は撤去したので、前提から見直す
-- **Deferred-5（未使用の定数）**: `workflow-paths.ts` の `plan-review.md` / `plan-review.json` の定数を、別ファイルへの記録に使う。見直すのは、Reviewer Outputs が長くなり、本文の半分以上を占める状態が続いたとき
-- **Deferred-6（HMAC による改ざんの検知）**: Deferred-4 を実装するときに合わせて判断する。または、教訓に相当するファイルが外部のストレージに移り、書き手が複数になったとき。対象が無ければ閉じる
+- **Deferred-1（code-aware draft hook）**: spec や plan に新しい関数名や API を記載した際、関連する既存ファイルを読むよう PostToolUse の hook で促す。見直し条件は、「想像で関数名を記載する」失敗が、同じ系統のプロジェクトで 3 セッション連続で指摘されたときである
+- **Deferred-3（早期の 1 reviewer）**: plan-N の最初の 1〜2 タスクを記述した時点で logic-validator のみを実行する。見直し条件は、1 つの plan-N で同じ前提の取り違えが 2 セッション以内に 2 件以上起きたときである
+- **Deferred-4（セッションをまたぐ記憶）**: 教訓をセッション外に配置し、プロジェクトをまたいで引き継ぐ。見直し条件は、別のプロジェクトでも Document Workflow を使用し、2 つ以上で同じ失敗パターンが出たときである。lessons-learned は撤去済みのため、前提から見直す
+- **Deferred-5（未使用の定数）**: `workflow-paths.ts` の `plan-review.md` / `plan-review.json` 定数を別ファイルへの記録に使用する。見直し条件は、Reviewer Outputs が肥大化し、本文の半分以上を占める状態が続いたときである
+- **Deferred-6（HMAC による改ざんの検知）**: Deferred-4 を実装する際に合わせて判断する。または、教訓に相当するファイルが外部ストレージへ移行し、書き手が複数になったときに検討する。対象がなければクローズする
 
 ## ADR-0012: 癖のカタログの一般化を明記する
 
-CPK-C108 の `notes/prose-style.md` に、癖のカタログが `berlysia-writing` の `quirks.md` へ一般化されたことを書く。それまで、2 つのファイルの食い違いを検知する仕組みは無い。
+CPK-C108 の `notes/prose-style.md` に、癖のカタログが `berlysia-writing` の `quirks.md` へ一般化された旨を記載する。それまでは、2 つのファイル間の乖離を検知する仕組みがない。
 
 ## ADR-0013 の観測項目
 
-- `env-rejected` が起動時のサマリに出るか。出るなら、pin の書き方の誤りか、ADR-0013 の Consequences 2（サブディレクトリから起動したときの縮退）が実際に起きている
-- `unresolvable` がツールを呼ぶたびに出続けるか。出続けるなら、ADR-0013 の Consequences 3 の kill-switch か、session id の形の違反を疑う。正常時にも鳴る警告に近づくので、頻度が分かったら `docs/plans/workflow-guard-followups.md` の課題 H の設計の入力にする
+- `env-rejected` が起動時のサマリに出力されるかを確認する。出力される場合、pin の記述誤りか、ADR-0013 の Consequences 2（サブディレクトリから起動したときの縮退）が実際に発生している
+- `unresolvable` がツール呼び出しごとに出力され続けるかを確認する。続く場合は、ADR-0013 の Consequences 3 の kill-switch か、session id 形式の違反を疑う。正常時にも鳴る警告に近づくため、頻度が判明したら `docs/plans/workflow-guard-followups.md` の課題 H の設計入力にする
 
 ## ADR-0015 の受入基準と観測
 
-- 変更の後の 5 セッションで `docs/scripts/workflow-session-audit.mjs` を回し、Reviewer Outputs と intent-triage の欠落が 0 件で、推奨の注入量が round 数 × 2KB 以下であることを確かめる
-- ラウンド予算: 新しい実質の指摘が Round 4 以降で 0/4 という標本は小さい。設計そのものが動く周は、差分の再レビューの周と分けて数える
+- 変更後の 5 セッションで `docs/scripts/workflow-session-audit.mjs` を実行し、Reviewer Outputs と intent-triage の欠落が 0 件であること、かつ推奨の注入量が round 数 × 2KB 以下であることを確認する
+- ラウンド予算: 新しい実質的な指摘が Round 4 以降で 0/4 という標本は小さい。設計自体が変更される周回と、差分の再レビュー周回を分けて集計する
 
 ## ADR-0027 の未対応の課題
 
-- symlink: `auto-approve` の allow は解決先を見ない
-- `!` の付いた deny の除外を hook が行わない
-- Read の規則を Glob、Grep、LS に当てていない（パスを取り出す関数が、Glob では `pattern` だけを返し、LS では何も返さない）
-- 一致する規則が無いときに `ask` を返す動作。allow の外では `claude -p` の Edit と Write が通らない見込み
-- 危険なパスの扱いが Edit と Write で違う
-- `file-access-guard` の判定の順序（D6 の不変条件）をテストで固定する
-- 別のセッションの workflow dir の文書を Write で上書きできる
-- chezmoi の誘導がこのリポジトリで働いていない。source の場所を repo の直下で探し、`.chezmoiroot`（`home`）を見ない
-- hook が読む設定ファイルの集合を本体に合わせる（サブディレクトリからの起動、worktree のローカル設定、`--settings`、CLI のフラグ、managed settings、`CLAUDE_CONFIG_DIR`）
-- worktree に入った後、基準が本体と合わなくなる場面（追加の作業ディレクトリへの `cd`、対話で外への `cd` が承認された場合、subagent や再開したセッションで名前が合わない場合）で、基準を本体に合わせる。案は PostToolUse で `EnterWorktree` の結果を記録すること。場面が実際に起きたら検討する
+- symlink: `auto-approve` の allow は解決先を参照しない
+- `!` 付きの deny 除外を hook が処理しない
+- Read のルールを Glob、Grep、LS に適用していない（パス抽出関数が、Glob では `pattern` のみを返し、LS では何も返さない）
+- 一致するルールがないときに `ask` を返す挙動。allow の範囲外では `claude -p` の Edit と Write が通らない見込みである
+- 危険なパスの扱いが Edit と Write で異なる
+- `file-access-guard` の判定順序（D6 の不変条件）をテストで固定する
+- 別セッションの workflow dir にある文書を Write で上書きできる
+- chezmoi の誘導がこのリポジトリで機能していない。source の場所をリポジトリ直下で探しており、`.chezmoiroot`（`home`）を参照しない
+- hook が読み込む設定ファイルの集合を本体に合わせる（サブディレクトリからの起動、worktree のローカル設定、`--settings`、CLI フラグ、managed settings、`CLAUDE_CONFIG_DIR`）
+- worktree に入った後、基準が本体とずれる場面（追加の作業ディレクトリへの `cd`、対話で外部への `cd` が承認された場合、subagent や再開セッションで名前が一致しない場合）で基準を本体に合わせる。対策案は PostToolUse で `EnterWorktree` の結果を記録することである。実際に発生した段階で検討する
 
 ## ADR-0027 の未確認の事実
 
-- `claude -p` で PreToolUse の `ask` が拒否になるか。確かめたら ADR-0027 の Amendments に足す
+- `claude -p` で PreToolUse の `ask` が拒否になるか。確認したら ADR-0027 の Amendments に追記する
 - managed settings の `/x` の基準
-- `--settings` に JSON の文字列で渡した規則の基準
-- `/cd` の後の基準と `transcript_path` の名前（`claude -p` では `/cd` を使えない）
+- `--settings` に JSON 文字列で渡したルールの基準
+- `/cd` 後の基準と `transcript_path` の名前（`claude -p` では `/cd` を使用できない）
 - 長いパスでの名前の切り詰め、symlink からの起動、再開、subagent、入れ子の `EnterWorktree`
-- 対話で、worktree に入った後に外へ `cd` した結果
+- 対話で worktree に入った後に外部へ `cd` した結果
 - 追加の作業ディレクトリへ `cd` した場面での本体の基準
-- `///x` や `/../x` の本体の読み方と、worktree に入った後の元の checkout への `sed -i` の扱い
+- `///x` や `/../x` に対する本体の解釈と、worktree に入った後の元 checkout への `sed -i` の扱い
 
 ## ADR-0028: 委任の質問の既定の選択
 
-AskUserQuestion の画面で、2 問目の既定の選択がどうなるかを確かめていない（「委任しない」を先頭に置いた）。実機で確かめる。
+AskUserQuestion の画面で、2 問目の既定の選択がどうなるか未確認である（「委任しない」を先頭に配置した）。実機で確認する。
 
 ## ADR-0032（plan の粒度）: 自己点検の文面のテスト
 
-`spec-plan-self-audit` のチェックリストの文面（plan にコード本体を書いていないか、など）を確かめるテストを足す。
+`spec-plan-self-audit` のチェックリストの文面（plan にコード本体を記載していないか等）を検証するテストを追加する。

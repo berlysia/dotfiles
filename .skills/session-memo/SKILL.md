@@ -148,4 +148,4 @@ ls -lt .tmp/session-memos/*.md 2>/dev/null
 
 ## 禁止事項
 
-- **Codex プラグインを要約生成に使用しない**: 要約生成にはTask ツールの `general-purpose` サブエージェントのみを使うこと
+- **Codex プラグインを要約生成に使用しない**: 要約生成には Task ツールの `general-purpose` サブエージェントのみを使用する

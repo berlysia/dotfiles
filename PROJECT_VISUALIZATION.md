@@ -2,7 +2,7 @@
 
 ## プロジェクト概要
 
-**Chezmoi Dotfiles Project** は、複数のプラットフォーム（macOS、Linux、Windows、WSL）で一貫した開発環境を提供するためのdotfiles管理システムです。
+**Chezmoi Dotfiles Project** は、複数のプラットフォーム（macOS、Linux、Windows、WSL）で一貫した開発環境を提供するための dotfiles 管理システムである。
 
 ### 主要コンポーネント
 
@@ -255,4 +255,4 @@ chezmoi/
 - **Claude AI**: AI統合
 - **MCP**: Model Context Protocol
 
-このプロジェクトは開発者の生産性向上を目的とし、環境構築の手間を最小化しつつ、一貫性のある開発体験を提供します。
+このプロジェクトは開発者の生産性向上を目的とし、環境構築の手間を最小化しつつ、一貫性のある開発体験を提供する。

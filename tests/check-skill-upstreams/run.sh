@@ -1118,7 +1118,7 @@ test_dash_gate_reason_text() {
   assert_eq 'upstream compare failed (HTTP 404)' "$out" "reason text: plain text passes"
   for r in 'x @claude' 'a|b' 'a`b'; do
     out=$( (source "$SCRIPT"; dashboard_reason_text "$r") )
-    assert_eq '理由を表示できません' "$out" "reason text '$r': replaced"
+    assert_eq '理由を表示できない' "$out" "reason text '$r': replaced"
   done
 }
 test_dash_gate_forbidden_character() {
@@ -1146,7 +1146,7 @@ test_dash_render_cases() {
   body=$( (source "$SCRIPT"; render_dashboard "$CASE/results.jsonl" 0) )
   assert_eq '| `a` | `o/r` の `p` | 変更あり | 番号不明 |
 | `b` | `o/r` の `p` | 見送り | 番号不明 |
-| `c` | - | 失敗: 理由を表示できません |  |' "$(grep '^| `' <<<"$body")" "render: unknown numbers and a reason outside the set"
+| `c` | - | 失敗: 理由を表示できない |  |' "$(grep '^| `' <<<"$body")" "render: unknown numbers and a reason outside the set"
   assert_not_contains "$body" "名前が規約外" "render: no invalid-name line for 0"
 }
 test_dash_sourcing_has_no_effect() {

@@ -1,9 +1,9 @@
 # Skill auto-approve checklist
 
-`[x]` の行は `Skill(<name>)` として settings.json の permissions.allow に入る（次回の chezmoi apply で反映）。
-未チェックにする理由は `— ` の後に書く。自作スキルは md に載る前から許可される。
-private-skills 由来はここに載せず、常に許可される。
-apply は未掲載のスキルを追記するだけで、行を消さない。
+`[x]` の行は `Skill(<name>)` として `settings.json` の `permissions.allow` へ反映される（次回の `chezmoi apply` で適用）。
+未チェックとする理由は `— ` の後に記載する。自作スキルは本ファイルに記載される前から許可される。
+`private-skills` 由来はここには記載せず、常に許可される。
+`apply` は未掲載スキルを追記するのみで、既存行は削除しない。
 
 ## Self-made
 

@@ -2,19 +2,19 @@
 """調べ終えたあとの詳細レポート（digest.html）を作る。解説と、検索の全記録の2層。
 
 抜き書き（report.py）は原文を切り出して並べるだけで、その分野を知らない人には
-読む順も言葉の意味も分からない。詳細レポートは、止めたあとに初めて解説を書く場所で、
+読む順も言葉の意味も分からない。詳細レポートは、調査を停止したあとに初めて解説を書く場所で、
 読み手の水準ごとに Lv1（前提知識ゼロ）・Lv2（近い分野を知っている）・Lv3（この分野の専門）の3編を分けて置く。
-要約を止めていたのは早すぎる閉じ（Kuhlthau 1991）を避けるためなので、調べを止めた後なら書いてよい。
+要約を停止していたのは早すぎる閉じ（Kuhlthau 1991）を避けるためなので、調べを停止した後なら書いてよい。
 
 解説の1文ごとに、原文からそのまま切り出した文（ファイル・行）を根拠として付ける。
-根拠は report.py と同じ照合にかけ、1つでも合わない・根拠の無い文があれば HTML は作らない。
+根拠は report.py と同じ照合にかけ、1つでも合わない・根拠のない文があれば HTML は作らない。
 記録の層は queries.jsonl（検索語ごとのヒットの全件）と fetch-log.jsonl（fetch.py の
 取得の記録）から機械で組み、エージェントは書かない。空振りの検索語もそのまま載る。
 
 使い方:
-    digest.py add <topic_dir> [--round N] [--by 誰]  … 標準入力の JSON を queries.jsonl に足す
+    digest.py add <topic_dir> [--round N] [--by 誰]  … 標準入力の JSON を queries.jsonl に追記する
         JSON は記録の配列: [{"query", "method"?, "round"?, "by"?, "hits": [{"title", "url", "also"?}]}]
-        --round・--by は、記録に無いときの既定値
+        --round・--by は、記録にないときの既定値
     digest.py <topic_dir>          … digest.json と queries.jsonl → digest.html
     digest.py <topic_dir> --check  … 照合だけして HTML は作らない
 
@@ -46,7 +46,7 @@ QUERIES = "queries.jsonl"
 FETCH_LOG = "fetch-log.jsonl"
 # 水準ごとに、読み手が知りたいことが違う。Lv1 は何が起きているか、Lv2 は仕組み、
 # Lv3 は仕組みを知っている人が次に知りたいこと（通説の修正・未決着・手法と数値・出典の食い違い）
-LEVELS = (("lv1", "Lv1", "前提知識が無い人向け"),
+LEVELS = (("lv1", "Lv1", "前提知識がない人向け"),
           ("lv2", "Lv2", "近い分野を知っている人向け"),
           ("lv3", "Lv3", "この分野を専門にする人向け"))
 
@@ -63,14 +63,14 @@ def append_records(topic: Path, records: list[dict]) -> int:
 def normalize_record(r: dict, round_: int | None, by: str | None) -> dict:
     """形を確かめてそろえる。query と hits が無い記録は受け付けない（空振りは hits を空の配列で書く）。"""
     if not isinstance(r, dict) or not isinstance(r.get("query"), str) or not r["query"].strip():
-        raise ValueError(f"query の無い記録: {json.dumps(r, ensure_ascii=False)[:80]}")
+        raise ValueError(f"query のない記録: {json.dumps(r, ensure_ascii=False)[:80]}")
     hits = r.get("hits")
     if not isinstance(hits, list):
         raise ValueError(f"hits が配列でない（空振りは []）: {r['query']}")
     out_hits = []
     for h in hits:
         if not isinstance(h, dict) or not isinstance(h.get("url"), str):
-            raise ValueError(f"url の無いヒット: {r['query']}")
+            raise ValueError(f"url のないヒット: {r['query']}")
         hit = {"title": str(h.get("title") or ""), "url": h["url"]}
         if h.get("also"):
             hit["also"] = [str(u) for u in h["also"]]
@@ -112,14 +112,14 @@ def sentence_problems(src: Path, where: str, sentences) -> list[str]:
     """文の並びを照合する。根拠の無い文・原文に無い引用を、場所つきで返す。"""
     bad = []
     if not isinstance(sentences, list) or not sentences:
-        return [f"{where}: 文が無い"]
+        return [f"{where}: 文がない"]
     for i, s in enumerate(sentences, 1):
         if not isinstance(s, dict) or not isinstance(s.get("text"), str) or not s["text"].strip():
-            bad.append(f"{where} {i}文目: text が無い")
+            bad.append(f"{where} {i}文目: text がない")
             continue
         quotes = s.get("quotes")
         if not isinstance(quotes, list) or not quotes:
-            bad.append(f"{where} {i}文目「{s['text'][:30]}」: 根拠の引用が無い")
+            bad.append(f"{where} {i}文目「{s['text'][:30]}」: 根拠の引用がない")
             continue
         for q in quotes:
             if not isinstance(q, dict) or not report.verify(src, q)[0]:
@@ -139,7 +139,7 @@ def check(topic: Path, data: dict) -> list[str]:
     for key, name, _ in LEVELS:
         lv = levels.get(key)
         if not isinstance(lv, dict):
-            bad.append(f"{name}が無い")
+            bad.append(f"{name}がない")
             continue
         bad += sentence_problems(src, f"{name}の要旨", lv.get("summary"))
         for t in lv.get("terms") or []:
@@ -149,12 +149,12 @@ def check(topic: Path, data: dict) -> list[str]:
         # 確かめる問いの答えも解説と同じく原文で裏づける。問いの文そのものは論点の答えを含まないので照合しない
         for q in lv.get("quiz") or []:
             if not isinstance(q, dict) or not str(q.get("q") or "").strip():
-                bad.append(f"{name}の問い: q が無い")
+                bad.append(f"{name}の問い: q がない")
                 continue
             bad += sentence_problems(src, f"{name}の問い「{q['q'][:20]}」の答え", q.get("answer"))
     for c in data.get("claims") or []:
         if not isinstance(c, dict) or report.OLD_STATUS.get(c.get("status"), c.get("status")) not in CLAIM_STATUS:
-            bad.append(f"論点の状態は {'・'.join(CLAIM_STATUS)} のどれか: {json.dumps(c, ensure_ascii=False)[:60]}")
+            bad.append(f"論点の状態は {'・'.join(CLAIM_STATUS)} のいずれか: {json.dumps(c, ensure_ascii=False)[:60]}")
     if data.get("people_places"):
         bad += sentence_problems(src, "人物と媒体", data["people_places"])
     return bad
@@ -390,7 +390,7 @@ def build(topic: Path, check_only: bool) -> int:
         return 1
     bad = check(topic, data)
     if bad:
-        print("根拠の照合に通らない文がある（根拠が無いか、引用が原文と合わない）:")
+        print("根拠の照合に通らない文がある（根拠がないか、引用が原文と合わない）:")
         print("\n".join("  " + b for b in bad))
         return 1
     print(f"照合 OK: 解説の文がすべて原文の引用を持つ・検索の記録 {len(records)}本")
@@ -450,11 +450,11 @@ def add(argv: list[str]) -> int:
         raw = json.loads(sys.stdin.read() or "[]")
         records = [normalize_record(r, round_, by) for r in (raw if isinstance(raw, list) else [raw])]
     except ValueError as e:  # 壊れた JSON も ValueError
-        print(f"足せなかった: {e}", file=sys.stderr)
+        print(f"追記できなかった: {e}", file=sys.stderr)
         return 1
     topic.mkdir(parents=True, exist_ok=True)
     n = append_records(topic, records)
-    print(f"{n}本を {topic / QUERIES} に足した（ヒット {sum(len(r['hits']) for r in records)}件）")
+    print(f"{n}本を {topic / QUERIES} に追記した（ヒット {sum(len(r['hits']) for r in records)}件）")
     return 0
 
 

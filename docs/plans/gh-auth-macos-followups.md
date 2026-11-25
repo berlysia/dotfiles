@@ -1,10 +1,10 @@
 # gh-auth の macOS 対応の残件
 
-gh-auth を macOS に配置した作業（#705、#709、#711、#712）で、直さずに残した点をまとめる。速くするテストの件は `docs/plans/gh-auth-process-test-speed.md` にある。
+gh-auth を macOS に配置した作業（#705、#709、#711、#712）において、修正を見送って残した項目をまとめる。テスト高速化の件は `docs/plans/gh-auth-process-test-speed.md` に記載している。
 
 ## Linux での動作を CI で確かめる
 
-4 つの PR は、GitHub Actions の billing の問題で CI が 1 つも起動しないまま、管理者権限で merge した。手元の確認は macOS だけである。
+4 つの PR は、GitHub Actions の billing の問題により CI が 1 つも起動しないまま管理者権限で merge した。ローカルでの確認は macOS のみである。
 
-- やること: billing を直した後、master の CI（特に `Tests (unit)` と `test:heavy`）が通るかを見る。落ちたら、Linux の gh-auth のテストから順に直す。
-- 終わりの条件: master の CI がすべて通る。
+- やること: billing の問題を解消した後、master の CI（特に `Tests (unit)` と `test:heavy`）が通るかを確認する。失敗した場合は、Linux の gh-auth テストから順に修正する。
+- 完了条件: master の CI がすべて成功すること。

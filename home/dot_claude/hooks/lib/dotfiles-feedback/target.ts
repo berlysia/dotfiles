@@ -378,10 +378,10 @@ export type FeedbackRouting =
 
 const HELD_DETAIL: Record<string, string> = {
   "no-sync": "no-sync が有効",
-  "no-origin": "origin が無い",
+  "no-origin": "origin がない",
   "git-error": "origin を読めない",
   "invalid-origin": "origin の形が正しくない",
-  unmatched: "この origin に対応する宛先が無い",
+  unmatched: "この origin に対応する宛先がない",
   disabled: "学びの通信は無効（feedback には影響しない）",
   "invalid-config": "設定を受理できない",
   "ambiguous-origin": "origin が一意でない",

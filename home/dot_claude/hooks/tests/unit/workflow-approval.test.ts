@@ -685,7 +685,7 @@ describe("describeApprovalWorkflow and buildApprovalQuestionText", () => {
     const text = buildApprovalQuestionText({ tree, id: "ab" });
     assert.equal(
       text,
-      `${APPROVAL_QUESTION_PREFIX}（x: 承認する文書にy z / ab）: 承認する文書にチェックを付けてください（議論したいときは Esc）`,
+      `${APPROVAL_QUESTION_PREFIX}（x: 承認する文書にy z / ab）: 承認する文書にチェックを付ける（議論したい場合は Esc）`,
     );
     assert.equal(text.split("（").length - 1, 2);
   });
@@ -702,7 +702,7 @@ describe("describeApprovalWorkflow and buildApprovalQuestionText", () => {
   it("builds the fixed text when both parts are null, with no parentheses", () => {
     assert.equal(
       buildApprovalQuestionText({ tree: null, id: null }),
-      "Document Workflow の承認: 承認する文書にチェックを付けてください（議論したいときは Esc）",
+      "Document Workflow の承認: 承認する文書にチェックを付ける（議論したい場合は Esc）",
     );
   });
 
@@ -711,7 +711,7 @@ describe("describeApprovalWorkflow and buildApprovalQuestionText", () => {
     assert.ok(text.startsWith(APPROVAL_QUESTION_PREFIX));
     assert.equal(
       text,
-      "Document Workflow の承認（wt-a / ab6d64e3）: 承認する文書にチェックを付けてください（議論したいときは Esc）",
+      "Document Workflow の承認（wt-a / ab6d64e3）: 承認する文書にチェックを付ける（議論したい場合は Esc）",
     );
     assert.ok(
       buildApprovalQuestionText({ tree: null, id: "ab6d64e3" }).startsWith(

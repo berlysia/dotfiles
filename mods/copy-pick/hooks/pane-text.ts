@@ -20,7 +20,7 @@ export type SelectionText = {
 
 export const COMMAND_TEXT = "手元のペインで項目を選ぶ";
 export const COMMAND_CONTEXT =
-  "利用者が選んだ項目をクリップボードへ送る。項目の本文は手元のペインに表示する";
+  "ユーザーが選んだ項目をクリップボードへ送る。項目の本文は手元のペインに表示する";
 
 export function commandReply(): { text: string; context: string[] } {
   return { text: COMMAND_TEXT, context: [COMMAND_CONTEXT] };

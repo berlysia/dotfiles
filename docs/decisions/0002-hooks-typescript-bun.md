@@ -6,19 +6,19 @@ Accepted (2026-02-18)
 
 ## Context
 
-Claude Code hooksはshellコマンドとして実行される。シンプルなhookはbash one-linerで十分だが、複雑なロジック（permission evaluation, workflow guard, plan review automation等）にはプログラム言語が必要。
+Claude Code の hook はシェルコマンドとして実行される。単純な hook であれば bash のワンライナーで十分だが、複雑なロジック（permission evaluation、workflow guard、plan review automation など）にはプログラミング言語が必要である。
 
 ## Decision
 
-- Hooksを TypeScript で実装し、`bun` で実行する
-- `cc-hooks-ts` ライブラリで型安全なhook定義
-- `~/.claude/hooks/implementations/` に配置
-- `home/dot_claude/package.json` でhook依存パッケージを管理（pnpm workspace）
-- deploy後は `~/.claude/` で `bun install` を実行
+- Hook を TypeScript で実装し、`bun` で実行する
+- `cc-hooks-ts` ライブラリで型安全に hook を定義する
+- `~/.claude/hooks/implementations/` に配置する
+- `home/dot_claude/package.json` で hook 依存パッケージを管理する（pnpm workspace）
+- デプロイ後は `~/.claude/` で `bun install` を実行する
 
 ## Consequences
 
-- 型安全性によりhookの不具合を事前に検出
-- `cc-hooks-ts` の `defineHook` パターンでhook定義が統一される
-- bun依存が増えるが、高速な起動時間によりhookのUXへの影響は最小限
-- テストは `node:test` で実行（bun非依存）
+- 型安全性により hook の不具合を事前に検出できる
+- `cc-hooks-ts` の `defineHook` パターンにより hook 定義が統一される
+- `bun` への依存が増えるが、高速な起動時間により hook の UX への影響は最小限に抑えられる
+- テストは `node:test` で実行する（bun 非依存）

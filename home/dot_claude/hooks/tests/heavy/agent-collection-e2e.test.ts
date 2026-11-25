@@ -527,7 +527,7 @@ describe("2 端末・2 宛先の通し検査", () => {
     strictEqual(
       historyText(world.homeA, world.personalRemote).includes(COMPANY_SENTINEL),
       false,
-      "個人 remote の履歴に会社の本文が無い",
+      "個人 remote の履歴に会社の本文がない",
     );
     // 個人の queue / cache に無い。
     strictEqual(
@@ -702,7 +702,7 @@ describe("2 端末・2 宛先の通し検査", () => {
     // 新しい宛先の outbox だけを見るので、旧宛先の pending を暗黙に送らない。
     const afterChange = await runShareCli(["send"], exec);
     strictEqual(afterChange.exitCode, 0, afterChange.stderr);
-    ok(/送る event が無い/.test(afterChange.stdout), afterChange.stdout);
+    ok(/送る event がない/.test(afterChange.stdout), afterChange.stdout);
     strictEqual(
       treeFiles(join(destinationData(world.homeA, "company"), "pending"))
         .length,

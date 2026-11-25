@@ -53,7 +53,7 @@ if (
   });
   const result =
     execution === undefined
-      ? { exitCode: 98, stdout: "", stderr: "通信の設定が無い\n" }
+      ? { exitCode: 98, stdout: "", stderr: "通信の設定がない\n" }
       : await runShareCli(argv, {
           cwd: home,
           home,

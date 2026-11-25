@@ -1,213 +1,205 @@
-# WSL の git の SSH 認証と署名（ssh-route）
+# WSL の git における SSH 認証と署名（ssh-route）
 
-WSL の git は、SSH の認証を Linux の ssh-agent（固定ソケット）で行い、commit の署名を人が承認するエージェントにだけ出す。
-認証用の鍵は、`sshk unlock` で 1Password から期限つきで載せる。
-署名の鍵は Linux の ssh-agent に載せない。
-決めたことと理由は `docs/decisions/0083-ssh-route.md` にある。
-この文書は、使う人と、戻す人のための手順を書く。
-振り分けるのは WSL の gitconfig だけで、macOS、Windows、WSL でない Linux は変えない。
+WSL の `git` では、SSH 認証を Linux の `ssh-agent`（固定ソケット）で行い、コミット署名のみ人間が承認するエージェントへ振り分ける。認証鍵は `sshk unlock` で 1Password から期限付きでロードし、署名鍵は Linux の `ssh-agent` に載せない。設計判断の経緯は `docs/decisions/0083-ssh-route.md` を参照する。
+
+本文書は運用および切り戻しの手順を記載する。振り分け対象は WSL の `gitconfig` のみであり、macOS・Windows・非 WSL Linux の設定は変更しない。
 
 ## 仕組みの要点
 
-- 認証は `git-ssh-route` が振り分ける。SSH 接続中で、接続元から転送されたエージェントが鍵の一覧の鍵を持てば、それを使う。それ以外は固定ソケットの ssh-agent を使い、Windows の 1Password への橋は使わない
-- 署名は `git-sign-route` が振り分ける。SSH 接続中でなければ、Windows の `op-ssh-sign-wsl.exe` に渡す。SSH 接続中は、転送されたエージェントが署名の鍵を持つときだけ署名し、持たなければ止まる
-- 固定ソケットの場所は `$XDG_RUNTIME_DIR/ssh-route/agent.sock` である。`XDG_RUNTIME_DIR` が無ければ固定ソケットは無く、`/tmp` には置かない
-- `GIT_SSH_COMMAND` を設定した呼び出しと、リポジトリごとの `core.sshCommand` は、この振り分けの対象にならない
+- **認証**: `git-ssh-route` が振り分ける。SSH 接続中で、接続元から転送されたエージェントが鍵一覧の鍵を保持していればそれを使用し、それ以外は固定ソケットの `ssh-agent` を使用する（Windows の 1Password ブリッジは使用しない）。
+- **署名**: `git-sign-route` が振り分ける。SSH 接続中でなければ Windows の `op-ssh-sign-wsl.exe` へ渡し、SSH 接続中は転送エージェントが署名鍵を保持している場合のみ署名する（保持していなければ停止）。
+- **固定ソケット**: `$XDG_RUNTIME_DIR/ssh-route/agent.sock` に配置する。`XDG_RUNTIME_DIR` が未設定の場合は固定ソケットを持たず、`/tmp` には配置しない。
+- `GIT_SSH_COMMAND` を指定した呼び出しや、リポジトリ個別の `core.sshCommand` は本振り分けの対象外である。
 
-## 初回の設定
+## 初回設定
 
-1. WSL で `chezmoi apply` を実行する。ssh-agent の unit（`ssh-route-agent`）が有効になり、振り分けスクリプトが配置される。この時点では gitconfig は前の値のままで、`run chezmoi apply once more` と出る
-2. もう一度 `chezmoi apply` を実行する。配置先のスクリプトが実行可能になったので、gitconfig が切り替わる。`core.sshCommand` は `git-ssh-route` を、`gpg.ssh.program` は `git-sign-route` を指す。スクリプトが無いまま gitconfig だけが切り替わることはない
-3. `~/.config/ssh-route/keys` に、git の認証に使う鍵の公開鍵を 1 行に 1 本ずつ書く。雛形は無いときだけ chezmoi が置く。書き方は次の節にある
-4. `sshk unlock` を実行する
+1. WSL で `chezmoi apply` を実行する。`ssh-agent` の systemd unit（`ssh-route-agent`）が有効化され、振り分けスクリプトが配置される。この時点では `gitconfig` は旧設定のままで `run chezmoi apply once more` と表示される。
+2. 再度 `chezmoi apply` を実行する。配置先スクリプトが実行可能になったことを確認して `gitconfig` が切り替わり、`core.sshCommand` が `git-ssh-route`、`gpg.ssh.program` が `git-sign-route` を指す（スクリプト不在のまま `gitconfig` のみ切り替わることはない）。
+3. `~/.config/ssh-route/keys` に Git 認証用の公開鍵を 1 行 1 本で記載する（未作成時のみ chezmoi が雛形を配置する。形式は次節参照）。
+4. `sshk unlock` を実行する。
 
-systemd のユーザーインスタンスが無い WSL では、手順 1 で警告が出て、ssh-agent は動かない。`/etc/wsl.conf` の `[boot]` に `systemd=true` を加える。その後、Windows から `wsl.exe --shutdown` を実行し、`chezmoi apply` をやり直す。
+systemd のユーザーインスタンスが無効な WSL では手順 1 で警告が出て `ssh-agent` が起動しない。`/etc/wsl.conf` の `[boot]` に `systemd=true` を追加し、Windows 側から `wsl.exe --shutdown` を実行したうえで `chezmoi apply` をやり直す。
 
 ### 鍵の一覧
 
-`~/.config/ssh-route/keys` は追跡しないファイルで、マシンごとに持つ。
+`~/.config/ssh-route/keys` は Git 管理外のマシン固有ファイルである。
 
-- 1 行に公開鍵 1 本を、`ssh-add -L` が出す形（`ssh-ed25519 AAAA... コメント`）で書く
-- 空行と `#` で始まる行は読み飛ばす
-- 鍵の同一性は、種類と本体だけで決める。コメントは見ない
-- 署名の鍵（`user.signingkey`）は書かない。書くと `sshk unlock` が止まる
-- 一覧の置き場は、`XDG_CONFIG_HOME` を見ず `~/.config/ssh-route/` に固定している
-- 鍵を追加したり消したりしたら、`sshk unlock` を実行し直す
+- 1 行に公開鍵 1 本を `ssh-add -L` の出力形式（`ssh-ed25519 AAAA... コメント`）で記述する。
+- 空行と `#` で始まる行はスキップする。
+- 鍵の同一性は鍵種別と本体のみで判定し、コメントは無視する。
+- 署名鍵（`user.signingkey`）は記載しない（記載すると `sshk unlock` が停止する）。
+- 配置先は `XDG_CONFIG_HOME` を参照せず `~/.config/ssh-route/` に固定している。
+- 鍵を追加・削除した場合は `sshk unlock` を再実行する。
 
-WSL では、`ssh-add -L` が Windows 側のエージェントの鍵を出す。git で認証に使う鍵の行を、そこから写す。
+WSL では `ssh-add -L` が Windows 側エージェントの鍵一覧を出力するため、Git 認証用の鍵行をそこから転記する。
 
-## sshk の使い方
+## `sshk` の使い方
 
-`sshk` は人が打つコマンドで、ghk と同じ作法で作ってある。
+`sshk` は人間が実行するコマンドであり、`ghk` と同じ操作体系で設計している。
 
-- `sshk unlock [--lifetime <分>]`: 一覧の鍵を 1Password から固定ソケットに載せる。人の操作が要る
-- `sshk lock`: 固定ソケットの鍵をすべて消す。人の操作は要らない
-- `sshk status`: エージェントが動いているかと、載っている鍵を表示する。人の操作は要らない
-- `sshk wait [--timeout <分>]`: 固定ソケットに何かの鍵が載るまで待つ。人の操作は要らない
+- `sshk unlock [--lifetime <分>]`: 一覧の鍵を 1Password から固定ソケットへロードする（人間操作が必要）。
+- `sshk lock`: 固定ソケットの鍵をすべて削除する（人間操作不要）。
+- `sshk status`: エージェントの稼働状態とロード済み鍵を表示する（人間操作不要）。
+- `sshk wait [--timeout <分>]`: 固定ソケットにいずれかの鍵がロードされるまで待機する（人間操作不要）。
 
-### unlock
+### `unlock`
 
-- 鍵の期限は、`~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（今は 450 分）である。その回だけ変えるときは `--lifetime` に 1〜480 の整数（分）を渡す
-- 標準入力が端末のときだけ動く。端末でなければ、何もせずに終了コード 5 で止まる
-- 1Password を開く前に、一覧の各行の指紋とコメントを表示する。見覚えのない鍵が増えていないかを、ここで見る。止めるときは Ctrl+C を押す
-- 使う CLI は、SSH 接続中なら `op`、それ以外では `op.exe` が動けば `op.exe` である。`SSHK_OP=op` か `SSHK_OP=op.exe` で指定できる。指定した側が動かなければ、もう一方へ切り替えず、エラーで止まる。1Password を開く前に、どちらの承認を待っているかを 1 行表示する
-- Linux の `op` は、`OP_` で始まる環境変数をすべて除いて呼ぶ
-- 載せた後、エージェントが一覧と同じ鍵だけを持ち、署名の鍵を持たないことを確かめる。違えば全部消す。確かめた後に、載った鍵と、元の 1Password の項目の題を表示する
-- 秘密鍵は、1Password の出力を `ssh-add` に pipe で渡す。`sshk` 自身は保持せず、引数とファイルのどちらにも残さない
-- `unlock` は待たない。別の `sshk` が動いていれば、終了コード 9 で止まる
+- 鍵の有効期限は `~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（現在 450 分）に従う。その回のみ変更する場合は `--lifetime` に 1〜480 の整数（分）を指定する。
+- stdin が TTY の場合のみ実行可能であり、非 TTY では何もせず終了コード 5 で停止する。
+- 1Password を開く前に一覧各行の指紋とコメントを表示する。見覚えのない鍵が紛れていないか確認し、中止する場合は `Ctrl+C` を押す。
+- 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前にどちらの承認を待っているかを 1 行表示する。
+- Linux 版 `op` は `OP_` で始まる環境変数をすべて除外して呼び出す。
+- ロード後、エージェントが一覧と一致する鍵のみを保持し署名鍵を含まないことを検証する（不一致なら全鍵削除）。検証後にロードされた鍵と元の 1Password アイテムタイトルを表示する。
+- 秘密鍵は 1Password の出力をパイプで `ssh-add` へ渡し、`sshk` 自身は保持せず引数・ファイルのいずれにも残さない。
+- `unlock` はロック待機せず、別の `sshk` が実行中であれば終了コード 9 で停止する。
 
-### unlock が鍵を載せずに止まる条件
+### `unlock` が鍵をロードせず停止する条件
 
-終了コード 2（設定の不備）になるもの:
+終了コード 2（設定不備）：
 
-- 一覧が無い、読めない、公開鍵が 0 本、読めない行がある
-- 一覧に `user.signingkey` と同じ鍵がある
+- 鍵一覧が存在しない、読めない、公開鍵が 0 本、または不正行を含む
+- 鍵一覧に `user.signingkey` と同一の鍵が含まれる
 - `gpg.ssh.defaultKeyCommand` が設定されている
 - `user.signingkey` が読めない
 - `agentLifetimeMinutes` が読めない、または正の整数でない
-- `XDG_RUNTIME_DIR` が未設定、または core dump を無効にできていない
-- `SSHK_OP` が `op` と `op.exe` 以外、または指定した側が動かない
+- `XDG_RUNTIME_DIR` が未設定、または core dump 無効化に失敗した
+- `SSHK_OP` が `op` / `op.exe` 以外、または指定側が動作しない
 
-終了コード 4（エージェントか 1Password の失敗）になるもの:
+終了コード 4（エージェントまたは 1Password 失敗）：
 
-- ssh-agent が動いていない。`systemctl --user start ssh-route-agent` を実行してから、`sshk unlock` を打つ
-- 1Password のサインインや読み取りに失敗した
-- 一覧の鍵に一致する 1Password の項目が 0 件か 2 件以上ある
-- 載せる途中で失敗した、または載せた後に一覧と一致しなかった。固定ソケットの鍵はすべて消える
+- `ssh-agent` が停止している（`systemctl --user start ssh-route-agent` 後に `sshk unlock` を再実行）
+- 1Password のサインインまたは読み取りに失敗した
+- 一覧の鍵に一致する 1Password アイテムが 0 件または 2 件以上ある
+- ロード途中で失敗した、またはロード後の検証で一覧と一致しなかった（固定ソケットの鍵は全削除される）
 
-そのほかの終了コード:
+その他の終了コード：
 
-- 5: 標準入力が端末でない
-- 9: ほかの `sshk` が動いている
-- 64: 引数が不正である。`--lifetime` は、1〜480 の整数を 1 回だけ指定できる
+- `5`: stdin が端末でない
+- `9`: 別の `sshk` が実行中
+- `64`: 引数不正（`--lifetime` は 1〜480 の整数を 1 回のみ指定可）
 
-`gpg.ssh.defaultKeyCommand` があると止まるのは、どの鍵で署名されるかを一覧と照らせず、署名の鍵を載せないことを確かめられないからである。
+`gpg.ssh.defaultKeyCommand` 設定時に停止するのは、どの鍵で署名されるかを鍵一覧と照合できず、署名鍵をロードしていないことを保証できないためである。
 
-### lock と status
+### `lock` と `status`
 
-- `lock` は鍵をすべて消す。エージェントが動いていなくても、鍵は載っていないので終了コード 0 で終わる。ほかの `sshk` が動いていれば、最大 5 秒待つ
-- `status` は常に終了コード 0 で終わる。載っている鍵は、一覧に書いたコメントを鍵の名前にして表示する。標準入力から載せた鍵は、`ssh-add -l` では名前が `(stdin)` になるからである
+- `lock` は鍵を全削除する。エージェント停止中でも鍵は未ロードのため終了コード 0 で終了する。別の `sshk` が実行中であれば最大 5 秒待機する。
+- `status` は常に終了コード 0 で終了する。ロード済みの鍵は一覧に書いたコメントを鍵名として表示する（stdin からロードした鍵は `ssh-add -l` 上で `(stdin)` になるため）。
 
-### wait
+### `wait`
 
-- 固定ソケットに何かの鍵が載れば、終了コード 0 で終わる。載った鍵が一覧の鍵とは限らない
-- `--timeout` は 1〜480 の整数（分）で、既定は 60 分である。時間切れは終了コード 10 になる
-- Ctrl+C で止めると 130、SIGTERM で止めると 143 になる。`XDG_RUNTIME_DIR` が未設定なら 2、引数が不正なら 64 になる
-- 鍵の値は読まず、`op` も呼ばない。Claude のアプリから AI が操作しているとき、人が別の Linux 端末で `sshk unlock` を打つのを AI が待つために使う
+- 固定ソケットに何らかの鍵がロードされれば終了コード 0 で終了する（ロードされた鍵が一覧の鍵とは限らない）。
+- `--timeout` は 1〜480 の整数（分、既定 60 分）であり、タイムアウト時は終了コード 10 となる。
+- `Ctrl+C` で 130、`SIGTERM` で 143、`XDG_RUNTIME_DIR` 未設定で 2、引数不正で 64 を返す。
+- 鍵値は読まず `op` も呼ばない。Claude アプリ等から AI が操作している際に、人間が別 Linux 端末で `sshk unlock` を実行するのを AI が待機する用途に使う。
 
-## git が失敗したときの案内
+## `git` 失敗時の案内
 
-`git-ssh-route` は、`ssh` が終了コード 255 で終わったときだけ、固定ソケットの状態を見て、案内を stderr に 1 行出す。終了コードは `ssh` のものを返す。
+`git-ssh-route` は `ssh` が終了コード 255 で終了した場合のみ固定ソケットの状態を確認し、stderr に 1 行の案内を出力する（終了コードは `ssh` の値をそのまま返す）。
 
-- `ssh-route: no key in the agent; run: sshk unlock ...` と出たら、鍵が無い（期限切れを含む）。`sshk unlock` を打つ。`sshk wait` で待つこともできる
-- `ssh-route: the agent is not running; ...` と出たら、エージェントに繋がらない。案内の `systemctl --user start ssh-route-agent` を打ってから、`sshk unlock` を打つ
-- 何も出ないのは、鍵が載っているか、転送されたエージェントを使ったときである
+- `ssh-route: no key in the agent; run: sshk unlock ...`: 鍵がない（期限切れ含む）。`sshk unlock` を実行する（`sshk wait` で待機も可能）。
+- `ssh-route: the agent is not running; ...`: エージェントに接続できない。案内に従い `systemctl --user start ssh-route-agent` を実行してから `sshk unlock` を実行する。
+- 何も出力されない場合：鍵がロード済みか、転送エージェントを使用したケースである。
 
-255 は認証以外の失敗（ネットワーク断など）でも出る。鍵が無いときは、無関係な失敗にも案内が付く。
+終了コード 255 はネットワーク断など認証以外の失敗でも返るため、鍵がない状態では無関係な失敗にも案内が付く。鍵不在時の失敗は約 1 秒で返り待機しない。Windows の前にいる場合でも、エージェント鍵が必要な接続先では事前に `sshk unlock` が必要である（dotfiles のリモートも SSH のため `chezmoi update` も unlock まで失敗する）。
 
-鍵が無いときの失敗は 1 秒ほどで起き、待たない。Windows の前でも、エージェントの鍵が要る接続先では、認証の前に `sshk unlock` が要る。dotfiles の remote は SSH なので、`chezmoi update` も unlock まで失敗する。
+## シェル起動時の案内
 
-## シェルの起動時の案内
+人間が開いたシェルは起動時に固定ソケットの状態を確認し、鍵がロード済みなら何も出さず、以下の状態のみ stderr へ 1 行出力する：
 
-人が開いたシェルは、起動時に固定ソケットの状態を見る。鍵が載っていれば何も出さない。次のときだけ、stderr に 1 行出す。
+- `ssh-route: agent=no-key (unlock: sshk unlock)`: 鍵がない（期限切れ含む）
+- `ssh-route: agent=stopped (systemctl --user start ssh-route-agent) (unlock: sshk unlock)`: エージェントに接続できない
+- `ssh-route: agent=no-answer (unlock: sshk unlock)`: エージェントが 1 秒以内に応答しない
 
-- `ssh-route: agent=no-key (unlock: sshk unlock)`: 鍵が無い（期限切れを含む）
-- `ssh-route: agent=stopped (systemctl --user start ssh-route-agent) (unlock: sshk unlock)`: エージェントに繋がらない
-- `ssh-route: agent=no-answer (unlock: sshk unlock)`: エージェントが 1 秒以内に答えない
-
-案内を出す条件は ghk の案内と同じで、`~/.config/gh-auth/config.json` の `promptOnShellStart` が true のときである。AI のセッションと、端末につながっていないシェルでは出さない。SSH で入ったシェルでは、転送されたエージェントが一覧の鍵を持っていれば出さない。そのとき git は固定ソケットを使わないからである。
+表示条件は `ghk` と同じく `~/.config/gh-auth/config.json` の `promptOnShellStart` が `true` の場合である。AI セッションおよび非 TTY シェルでは出力しない。SSH 接続シェルでも転送エージェントが一覧の鍵を保持していれば出力しない（その場合 `git` は固定ソケットを使わないため）。
 
 ## 外部スキルの導入（APM）
 
-`chezmoi apply` が実行する `apm install -g` は、git を自前の `GIT_SSH_COMMAND` で動かすので、`git-ssh-route` を通らない。そのままでは認証が Windows の 1Password への橋に出て、`Permission denied (publickey)` で失敗する。
+`chezmoi apply` が実行する `apm install -g` は独自の `GIT_SSH_COMMAND` で `git` を起動するため `git-ssh-route` を経由せず、そのままでは Windows の 1Password ブリッジへ出て `Permission denied (publickey)` で失敗する。
 
-WSL の導入スクリプトは、固定ソケットに鍵が載っているときだけ、`apm install -g` の `SSH_AUTH_SOCK` を固定ソケットに向ける。鍵が載っていないときは `SSH_AUTH_SOCK` を変えない。その状態で導入に失敗すると、`sshk unlock` を打ってから `chezmoi apply` をやり直す案内を出す。
-
-`apm install -g` を手で打つときは、この切り替えが効かない。`sshk unlock` の後に `chezmoi apply` を使う。
+WSL の導入スクリプトは、固定ソケットに鍵がロードされている場合のみ `apm install -g` の `SSH_AUTH_SOCK` を固定ソケットへ向ける。未ロード時は `SSH_AUTH_SOCK` を変更せず、導入失敗時に `sshk unlock` 後の `chezmoi apply` 再実行を案内する。手動で `apm install -g` を実行する場合はこの切り替えが効かないため、`sshk unlock` 後に `chezmoi apply` を実行する。
 
 ## SSH 接続中の署名
 
-- SSH 接続中（`SSH_CONNECTION` がある）の署名は、転送されたエージェントが署名の鍵を持つときだけ成功する。持たなければ、終了コード 1 で止まる。Windows へは回さない。止まったときは、`ssh -A` などで転送つきで再接続するか、Windows の前で開いたシェルから署名する
-- SSH で始めた tmux などを、接続が切れた後に Windows の前から使うと、`SSH_CONNECTION` が残るので止まる。この場合は Windows の前で開いたシェルから署名する
-- 署名の承認が出るのは、署名のたびとは限らない。署名を 2 回続けたとき、Windows の承認は 1 回目だけ出た。承認を毎回求めるかは、1Password と接続元のエージェントの設定で決まる
-- 署名でない `ssh-keygen` の呼び出し（検証など）は、そのまま `ssh-keygen` に渡る
+- SSH 接続中（`SSH_CONNECTION` が存在）の署名は、転送エージェントが署名鍵を保持している場合のみ成功し、保持していなければ Windows へ回さず終了コード 1 で停止する。停止した場合は `ssh -A` 等で転送付き再接続するか、Windows 側のシェルから署名する。
+- SSH 経由で開始した `tmux` 等を切断後に Windows 側から再利用すると `SSH_CONNECTION` が残存するため停止する。この場合は Windows 側で開いたシェルから署名する。
+- 署名承認ダイアログが毎回出るとは限らない（2 回連続署名で 1 回目のみ承認が出た実例あり）。承認頻度は 1Password と接続元エージェントの設定に依存する。
+- 署名以外の `ssh-keygen` 呼び出し（検証等）はそのまま `ssh-keygen` へ素通しする。
 
-「転送されたエージェント」は、`SSH_AUTH_SOCK` が指すソケットのうち、2 秒以内に答えるものを指す。次のソケットは除く。固定ソケット、Windows への橋、`wsl2-ssh-agent` の既定のソケットは除く。パスの文字列ではなく、解決した実体（device と inode）で比べる。2 秒の待ちは `SSH_ROUTE_AGENT_TIMEOUT` で変えられる。
+「転送エージェント」とは、`SSH_AUTH_SOCK` が指すソケットのうち 2 秒以内に応答するもので、固定ソケット・Windows ブリッジ・`wsl2-ssh-agent` 既定ソケットを除いたものを指す（パス文字列ではなく実体の device / inode で比較する。2 秒のタイムアウトは `SSH_ROUTE_AGENT_TIMEOUT` で変更可能）。
 
-## Mac から転送つきで入る
+## Mac から転送付きで接続する
 
-接続元が Mac で、接続先の platform が linux のとき、1Password のエージェントを接続先へ転送する。設定は `dotfiles tailnet-ssh` が生成する。
+接続元が Mac、接続先プラットフォームが `linux` の場合、1Password エージェントを接続先へ転送する設定を `dotfiles tailnet-ssh` が生成する。
 
-1. 接続元の Mac で、`dotfiles tailnet-ssh plan` を実行し、表示された変更を確かめる
-2. 表示されたハッシュを指定して、`dotfiles tailnet-ssh sync --approve <ハッシュ>` を実行する
+1. 接続元 Mac で `dotfiles tailnet-ssh plan` を実行し、変更内容を確認する。
+2. 表示されたハッシュを指定して `dotfiles tailnet-ssh sync --approve <ハッシュ>` を実行する。
 
-接続先の platform は、inventory から書き込まれる。書き込み先は、`~/.config/tailnet-ssh/settings.json` のホストごとの欄である。この欄が無い settings.json では、作り直すまで転送しない。作り直しの手順は `docs/tailnet-ssh.md` にある。
+接続先の `platform` は inventory から `~/.config/tailnet-ssh/settings.json` のホスト欄へ書き込まれる。この欄がない `settings.json` では再生成するまで転送されない（再生成手順は `docs/tailnet-ssh.md` 参照）。
 
-- 転送するのは、接続元が Mac で、接続先の platform が linux のブロックだけである。`ForwardAgent` に 1Password のエージェントのソケットのパスを書き、`IdentityAgent` にも同じソケットを書く
-- ログインに使う鍵は、これまでどおり端末ごとの秘密鍵ファイルである
-- ほかのブロックは `IdentityAgent none` と `ForwardAgent no` のままである
-- `tailnet-ssh` が鍵の登録に使う内部の ssh 呼び出しは、`ForwardAgent=no` のままである
+- 転送対象は接続元が Mac かつ接続先 `platform` が `linux` のブロックのみであり、`ForwardAgent` と `IdentityAgent` の双方に 1Password エージェントのソケットパスを記載する。
+- ログイン鍵は従来どおり端末ごとの秘密鍵ファイルを使用する。
+- その他のブロックは `IdentityAgent none`・`ForwardAgent no` のまま維持する。
+- `tailnet-ssh` が鍵登録に使う内部 SSH 呼び出しも `ForwardAgent=no` のままとする。
 
-転送されたエージェントが一覧の鍵を持てば、`git-ssh-route` はそちらを先に使い、承認は接続元に出る。接続先の WSL のシェルは、`SSH_AUTH_SOCK` を Windows への橋で上書きしない。転送されたエージェントが 2 秒以内に `ssh-add -l` へ答えるときである。
+転送エージェントが一覧の鍵を保持していれば `git-ssh-route` はそちらを優先使用し、承認は接続元に出る。接続先 WSL のシェルは、転送エージェントが 2 秒以内に `ssh-add -l` へ応答する場合、`SSH_AUTH_SOCK` を Windows ブリッジで上書きしない。
 
-## ope 系の関数と `OPE_OP`
+## `ope` 系関数と `OPE_OP`
 
-`ope`、`opr`、`opl` などの 1Password 経由の関数は、`OPE_OP` で使う CLI を選べる。
+`ope`・`opr`・`opl` などの 1Password 経由関数は `OPE_OP` で使用する CLI を選択できる。
 
-- 未設定と空文字は、自動で選ぶ。sshk の規則に、AI のセッションの条件と 15 秒の上限を加えたものである。`op.exe` が使えなければ、エラーにせず `op` を使う。場面ごとの既定は次のとおりである
-  - Windows のターミナルから開いた WSL のシェル: `op.exe --version` が 15 秒以内に成功すれば `op.exe`。Windows の承認が出る
-  - SSH で入ったシェル（`SSH_CONNECTION` がある）: `op`。`op.exe` は起動しない
-  - AI のセッション: `op`。次の環境変数のどれかがあれば該当する。`CLAUDECODE`、`CODEX_SANDBOX`、`GEMINI_CLI`、`CURSOR_AGENT`、`AI_AGENT`。誰も見ていない Windows に承認を出さないためである。端末の有無は見ないので、AI の出力を pipe で受ける人のシェルは、自動の選び方のままになる
-  - `op.exe` が無い、または動かない環境（macOS、WSL でない Linux を含む）: `op`。何も表示しない
-- `OPE_OP=op` にすると、`op.exe` を確かめずに `op` を使う。出力のマスクが要るときや、CI やログに残る実行では、これを付ける。自動で `op.exe` を選んだ警告は stderr にしか出ない
-- `OPE_OP=op.exe` にすると、場面にかかわらず `op.exe` を使う。Windows の前で、Windows の承認が出る
-- `op` と `op.exe` 以外の値や、動かない `op.exe` は、エラーで終了コード 2 になる。もう一方へは切り替えない
-- `op.exe` は Linux のコマンドを起動できない。そのため、`op run` を使う操作は、`op.exe inject` の出力を環境変数にして、Linux 側でコマンドを起動する。この方式では、`op run` が行う出力のマスクが無い。起動のたびに `ope: op.exe mode: secrets in the command output are not masked` と出る。自動で選んだときは、続けて次の行も出る: `ope: op.exe was chosen automatically; set OPE_OP=op to use the Linux CLI`
-- 1Password の参照を展開して値が複数行になっても、空行と末尾の改行を含めてコマンドに渡す。入力の代入行に付けた目印で、出力のどこから次の値が始まるかを判定する。
-- 起動用の env ファイルには `名前=値` を 1 行ずつ書く。キーと値の前後の空白、値全体を囲む引用符、空行、行頭のコメントは取り除く。引用符の内側にある空白と空の値は保つ。
-- 入力ファイル内で改行を含む値、変数展開、バックスラッシュ、値の後ろのコメント、`export` 接頭辞を使う場合は `OPE_OP=op` を付ける。Windows の CLI を選んだ場合は、ファイルの番号と入力行の番号を表示し、終了コード 2 で止まる。
-- load の操作（`ope -l`、`opl`、`oplg`）は、`op` でも `op.exe` でも、`inject` の出力をシェルに読み込ませる。値に `$(...)` があると実行される。これは以前からの動きである。sh と bash では、パイプの先のサブシェルで読み込むので、読み込んだ変数が呼び出したシェルに残らない。zsh では残る
-- agent-vm が呼ぶ `op` の選択は、この設定の対象外である
-- 自動の選び方の守備範囲の外に、PATH の先頭にある別の `op.exe` と、`SSH_CONNECTION` を引き継がなかった tmux のペインがある
+- **未設定または空文字（自動選択）**: `sshk` のルールに AI セッション条件と 15 秒上限を加えた判定を行う。`op.exe` が使えない場合はエラーにせず `op` へフォールバックする。
+  - Windows ターミナルから開いた WSL シェル：`op.exe --version` が 15 秒以内に成功すれば `op.exe`（Windows 承認が出る）。
+  - SSH 接続シェル（`SSH_CONNECTION` あり）：`op`（`op.exe` は起動しない）。
+  - AI セッション（`CLAUDECODE` / `CODEX_SANDBOX` / `GEMINI_CLI` / `CURSOR_AGENT` / `AI_AGENT` のいずれかが設定）：`op`（誰も見ていない Windows 画面へ承認を出さないため。TTY 有無は見ないため、AI 出力をパイプで受ける人間のシェルは自動選択のままになる）。
+  - `op.exe` が存在しない／動作しない環境（macOS、非 WSL Linux 含む）：`op`（表示なし）。
+- **`OPE_OP=op`**: `op.exe` を検証せず `op` を使用する。出力マスクが必要な場合や CI・ログ記録実行時に指定する（自動で `op.exe` を選んだ際の警告は stderr のみに出る）。
+- **`OPE_OP=op.exe`**: 環境にかかわらず `op.exe` を使用する（Windows 承認が出る）。
+- `op`・`op.exe` 以外の値や動作しない `op.exe` を指定した場合は終了コード 2 でエラー終了し、他方へ切り替えない。
+- `op.exe` は Linux コマンドを直接起動できないため、`op run` 相当の操作は `op.exe inject` の出力を環境変数へ展開して Linux 側でコマンドを起動する。この方式では `op run` の出力マスクが効かないため、起動ごとに `ope: op.exe mode: secrets in the command output are not masked` を表示する（自動選択時は続けて `ope: op.exe was chosen automatically; set OPE_OP=op to use the Linux CLI` も表示）。
+- 1Password 参照の展開結果が複数行であっても、空行・末尾改行を含めてコマンドへ渡す（入力代入行に付けたマーカーで境界を判定）。
+- 起動用 env ファイルは `名前=値` を 1 行ずつ記述する。キー・値前後の空白、値全体を囲む引用符、空行、行頭コメントは除去し、引用符内の空白と空値は保持する。
+- 入力ファイル内で改行を含む値、変数展開、バックスラッシュ、行末コメント、`export` 接頭辞を使う場合は `OPE_OP=op` を指定する（Windows CLI 選択時はファイル番号と行番号を表示して終了コード 2 で停止する）。
+- load 系操作（`ope -l`、`opl`、`oplg`）は `op`・`op.exe` ともに `inject` 出力をシェルへ読み込ませるため、値に `$(...)` があると実行される（従来挙動）。sh / bash ではパイプ先サブシェルで読み込むため呼び出し元シェルへ変数が残らないが、zsh では残る。
+- `agent-vm` が呼び出す `op` の選択は本設定の対象外である。
+- 自動選択の対象外として、`PATH` 先頭の別 `op.exe` や `SSH_CONNECTION` を引き継がない tmux ペインがある。
 
-## 戻し方
+## 切り戻し手順
 
-先に gitconfig を戻し、その後でファイルを消す。順序を逆にすると、次の apply まで WSL の git の通信が止まる。
+必ず先に `gitconfig` を戻してからファイルを削除する。順序が逆になると次回 `apply` まで WSL の `git` 通信が停止する。
 
-1. この repo で、2 つのテンプレートが振り分けスクリプトを指す変更を取り消してから、`chezmoi apply` を行う
-   - `core.sshCommand` は `ssh` に戻す
-   - `gpg.ssh.program` は Windows の `op-ssh-sign-wsl.exe` に戻す
-   - 元になるテンプレートは `home/dot_gitconfig.tmpl` と `home/dot_gitconfig_gpg_ssh.tmpl` である。WSL では、配置先のスクリプトが実行可能なときだけ振り分けスクリプトを指す
-2. 値が戻ったことを、次の 2 つで確かめる
+1. 本リポジトリで 2 つのテンプレート（`home/dot_gitconfig.tmpl`、`home/dot_gitconfig_gpg_ssh.tmpl`）の振り分けスクリプト指定を取り消し、`chezmoi apply` を実行する（WSL では配置先スクリプトが実行可能な場合のみ振り分けスクリプトを指す）。
+   - `core.sshCommand` を `ssh` に戻す。
+   - `gpg.ssh.program` を Windows の `op-ssh-sign-wsl.exe` に戻す。
+2. 値が戻ったことを以下で確認する：
    - `git config --global --includes --get core.sshCommand`
    - `git config --global --includes --get gpg.ssh.program`
-3. ssh-agent の unit を止めて無効にする。`systemctl --user disable --now ssh-route-agent`
-4. 配置先のスクリプトを消す。対象は次のとおり
+3. `ssh-agent` の unit を停止・無効化する：`systemctl --user disable --now ssh-route-agent`
+4. 配置先スクリプトを削除する：
    - `~/.local/bin` の `git-ssh-route`、`git-sign-route`、`sshk`
    - `~/.local/share/ssh-route`
-5. `~/.config/ssh-route` を消す
+5. `~/.config/ssh-route` を削除する。
 
-## 実機で確かめたことと、確かめていないこと
+## 実機確認済み事項と未確認事項
 
-確かめたのは、WSL の端末と接続元の Mac である。
+確認環境は WSL 端末と接続元 Mac である。
 
-- `chezmoi apply` を 2 回実行すると、gitconfig が両方の振り分けスクリプトに切り替わる
-- `sshk unlock` は、Windows の前の端末（Windows の承認）と、転送なしの SSH で入った端末（Linux の `op`）の両方で成功した。`lock`、`status`、`wait` も成功した
-- 起動済みの AI のセッション（再起動なし）から `git fetch` が成功した。`ssh -v` で、Linux の ssh-agent の鍵を使ったと確かめた
-- `sshk lock` の状態の `git fetch` は 1 秒で失敗し、案内が出る
-- Windows の前の端末で、署名つき commit が Windows の承認で作れる
-- ssh-agent の unit は active で、ソケットのディレクトリは 0700 である
-- Mac から転送つきで入った端末では、`sshk lock` の状態で `git fetch` が成功し、署名つき commit が作れる
-- `op.exe` は、Windows のターミナルから開いた WSL でだけ呼べ、SSH で入った端末では見つからない。承認は使い回されず、別のタブの `op.exe` に承認がもう一度出た
-- Linux の `op` の出力は `ssh-add` で載り、行末の CR を除いた `op.exe` の出力も載った
-- `op.exe inject` は標準入力の雛形を受けて値を返す。出力の末尾は LF で、複数行の値（秘密鍵の欄）は複数行で返る
-- 以前ディスクの鍵で通っていた GitHub の認証は、その鍵を GitHub から外した。外した後、この鍵だけでは GitHub に認証できないことを確かめた
+- `chezmoi apply` の 2 回実行で `gitconfig` が両振り分けスクリプトへ切り替わること
+- `sshk unlock` が Windows 側端末（Windows 承認）と非転送 SSH 端末（Linux `op`）の双方で成功すること（`lock`・`status`・`wait` も成功）
+- 起動済み AI セッション（再起動なし）から `git fetch` が成功し、`ssh -v` で Linux `ssh-agent` 鍵の使用を確認したこと
+- `sshk lock` 状態の `git fetch` が約 1 秒で失敗し案内が出ること
+- Windows 側端末で署名付きコミットが Windows 承認で作成できること
+- `ssh-agent` の unit が active でソケットディレクトリ権限が `0700` であること
+- Mac から転送付き SSH 接続した端末で、`sshk lock` 状態のまま `git fetch` と署名付きコミットが成功すること
+- `op.exe` は Windows ターミナルから開いた WSL でのみ呼べ、SSH 接続端末では見つからないこと、および承認が使い回されず別タブで再承認が出ること
+- Linux `op` の出力および行末 CR を除いた `op.exe` の出力がいずれも `ssh-add` でロードできること
+- `op.exe inject` が stdin の雛形から LF 末尾・複数行保持で値を返すこと
+- 以前ディスク鍵で認証していた GitHub 鍵を削除後、その鍵単体では認証できないこと
 
-偽の `ssh` と `ssh-add` を使うテストだけで確かめたものは、転送エージェントの見分けの各分岐と、一覧が読めないときの動きである。
+モックの `ssh` / `ssh-add` テストのみで確認したのは、転送エージェント判別の各分岐と鍵一覧読み取り不可時の挙動である。
 
-実機で確かめていないものは、次のとおりである。確かめる予定は `docs/plans/ssh-route-followups.md` にある。
+実機未確認の項目は以下のとおりである（確認予定は `docs/plans/ssh-route-followups.md` に記載）：
 
-- 転送されたエージェントでの署名の承認が、接続元にどう出るか
-- 承認を押さないときの、失敗までの時間
-- 承認の記憶の期限を超えた後の署名で、承認が再び出るか
-- `OPE_OP` を付けない関数の、Windows の前での通し
+- 転送エージェント経由の署名承認が接続元にどう表示されるか
+- 承認を押さない場合の失敗までの所要時間
+- 承認キャッシュ期限切れ後の署名で再承認が出るか
+- `OPE_OP` 未指定関数の Windows 側端末での通し動作

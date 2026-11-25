@@ -12,7 +12,7 @@ import {
 const TRANSCRIPT_WINDOW_BYTES = 1024 * 1024;
 
 const REASON =
-  "直前の返答が英語でした。利用者は英語を指定していません。同じ内容を日本語で返答し直してください。コード・識別子・パス・引用は原文のままにします。";
+  "直前の返答が英語だった。ユーザーは英語を指定していない。同じ内容を日本語で返答し直すこと。コード・識別子・パス・引用は原文のまま維持する。";
 
 /** Last 1 MiB of the transcript; "" when it cannot be read. */
 function readTranscriptTail(path: string | undefined): string {

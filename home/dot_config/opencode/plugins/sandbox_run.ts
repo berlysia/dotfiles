@@ -247,7 +247,7 @@ type Verification =
 function verifySandboxFiles(env: Env, delegationDir: string): Verification {
   const raw = env[SANDBOX_TARGETS_ENV];
   if (raw === undefined) {
-    return { ok: false, reason: `${SANDBOX_TARGETS_ENV} が無い` };
+    return { ok: false, reason: `${SANDBOX_TARGETS_ENV} がない` };
   }
   let targets: Map<string, string>;
   try {
@@ -266,19 +266,19 @@ function verifySandboxFiles(env: Env, delegationDir: string): Verification {
   }
   const pathEnv = env.PATH ?? "";
   const bwrap = findOnPath("bwrap", pathEnv);
-  if (bwrap === null) return { ok: false, reason: "PATH に bwrap が無い" };
+  if (bwrap === null) return { ok: false, reason: "PATH に bwrap がない" };
   const expected = [...HELPERS.map((n) => join(delegationDir, n)), bwrap];
   for (const path of expected) {
     const recorded = targets.get(path);
     if (recorded === undefined) {
-      return { ok: false, reason: `${path} が記録に無い` };
+      return { ok: false, reason: `${path} が記録にない` };
     }
     if (sha256Of(path) !== recorded) {
       return { ok: false, reason: `${path} が記録と違う` };
     }
   }
   const bun = findOnPath("bun", pathEnv);
-  if (bun === null) return { ok: false, reason: "PATH に bun が無い" };
+  if (bun === null) return { ok: false, reason: "PATH に bun がない" };
   return { ok: true, bun, script: join(delegationDir, "offload-run.ts") };
 }
 
@@ -441,7 +441,7 @@ function composeContent(run: ChildRun): string {
   if (errText !== "") parts.push(errText);
   if (run.killed) {
     parts.push(
-      "sandbox_run: 子を SIGKILL で止めたので、作業ツリーの .offload-run-*.tmp と /tmp の一時 dir が残りうる",
+      "sandbox_run: 子を SIGKILL で停止したため、作業ツリーの .offload-run-*.tmp と /tmp の一時 dir が残りうる",
     );
   }
   const notes = run.killed ? ["killed"] : [];

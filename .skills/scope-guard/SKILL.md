@@ -27,7 +27,7 @@ context: inherit
 
 ### 1. スコープ診断
 
-ユーザーの指示内容を分析する。必要であれば 質問ツール（Claude Code: AskUserQuestion、Codex: request_user_input。利用できない場合はチャット）で 1-2問の追加質問をする（ファイル探索はしない）。
+ユーザーの指示内容を分析する。必要であれば質問ツール（Claude Code: AskUserQuestion、Codex: request_user_input。利用できない場合はチャット）で 1-2 問の追加質問を行う（ファイル探索はしない）。
 
 以下を特定する:
 

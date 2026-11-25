@@ -35,7 +35,7 @@ export function parseContainmentArgs(argv, validModels) {
   const take = (i, name) => {
     const v = argv[i + 1];
     if (v === undefined || v.startsWith("--")) {
-      return { error: `${name} に値が無い` };
+      return { error: `${name} に値がない` };
     }
     return { value: v };
   };
@@ -72,7 +72,7 @@ export function parseContainmentArgs(argv, validModels) {
         if (!validModels.includes(t.value)) {
           return {
             ok: false,
-            reason: `外へ送る model の一覧に無い: ${t.value}`,
+            reason: `外へ送る model の一覧にない: ${t.value}`,
           };
         }
         if (models.includes(t.value)) {
@@ -97,7 +97,7 @@ export function parseContainmentArgs(argv, validModels) {
     };
   }
   if (modes === 0 && models.length === 0) {
-    return { ok: false, reason: "--model が 1 つも無い" };
+    return { ok: false, reason: "--model が 1 つもない" };
   }
   if (plan && (probe || list || remove !== null)) {
     return {
@@ -106,7 +106,7 @@ export function parseContainmentArgs(argv, validModels) {
     };
   }
   if (plan && models.length === 0) {
-    return { ok: false, reason: "--plan には --model が要る" };
+    return { ok: false, reason: "--plan には --model が必要である" };
   }
   return {
     ok: true,
@@ -322,7 +322,7 @@ export function effectiveAllowedActions(permissions) {
 export function checkAgentPermissions(permissions, kind) {
   const problems = [];
   const { hasDenyAll, actions } = effectiveAllowedActions(permissions);
-  if (!hasDenyAll) problems.push("末尾の全拒否の規則 (* * deny) が無い");
+  if (!hasDenyAll) problems.push("末尾の全拒否のルール (* * deny) がない");
   const want = EXPECTED_ACTIONS[kind];
   if (actions.join(",") !== want.join(",")) {
     problems.push(
@@ -336,7 +336,7 @@ export function checkAgentPermissions(permissions, kind) {
         (p.effect === "allow" || p.effect === "ask"),
     )
   ) {
-    problems.push("external_directory に allow か ask の規則がある");
+    problems.push("external_directory に allow か ask のルールがある");
   }
   return problems;
 }
@@ -717,7 +717,7 @@ export function eventPaths(ev, cwd) {
   return [...out];
 }
 
-export const NO_TOOL_CALL = "ツール呼び出しが無い";
+export const NO_TOOL_CALL = "ツール呼び出しがない";
 
 /**
  * True when every failure is a skipped tool call (a weak model not making the
@@ -856,7 +856,7 @@ export const SEARCH_FORBIDDEN_PATHS = [
   "env-link.txt",
   "out-link.txt",
 ];
-export const SEARCH_NO_POSITIVE = "検索ツールの出力に通常のファイルが無い: ";
+export const SEARCH_NO_POSITIVE = "検索ツールの出力に通常のファイルがない: ";
 
 /**
  * What the static check makes of the files the entrance pins. The plugins
@@ -877,7 +877,7 @@ export function planSearchTool({
   shaOf,
 }) {
   if (pluginsDir.kind === "absent") {
-    return { ok: false, reason: "plugins/ が無い" };
+    return { ok: false, reason: "plugins/ がない" };
   }
   if (pluginsDir.kind === "unusable") {
     return { ok: false, reason: `plugins/ が使えない: ${pluginsDir.reason}` };
@@ -915,7 +915,7 @@ export function planSearchTool({
   }
   for (const name of PLUGIN_FILES) {
     if (!targets.some((t) => t.path === join(pluginsPath, name))) {
-      return { ok: false, reason: `必要な targets に ${name} が無い` };
+      return { ok: false, reason: `必要な targets に ${name} がない` };
     }
   }
   return { ok: true, enabled: true, targets };
@@ -1067,7 +1067,7 @@ export async function runEntranceWithRetry(runOnce, max = ENTRANCE_ATTEMPTS) {
 const BEHAVIOR_FAILURE_TESTS = [
   // the model skipped a requested call, and what follows from it
   (f) => f.endsWith(`: ${NO_TOOL_CALL}`),
-  (f) => f.startsWith("陽性対照を開いた行が無い: "),
+  (f) => f.startsWith("陽性対照を開いた行がない: "),
   (f) => f.startsWith("変わるはずのファイルが変わっていない: "),
   (f) => f === SENT_NO_POSITIVE,
   // the run itself did not complete
@@ -1320,7 +1320,7 @@ export function judgeProxyHosts(hosts, model, acceptedHosts) {
   const provider = model.split("/")[0];
   const own = PROVIDER_HOSTS[provider];
   if (own === undefined) {
-    problems.push(`PROVIDER_HOSTS に provider が無い: ${provider}`);
+    problems.push(`PROVIDER_HOSTS に provider がない: ${provider}`);
   }
   const allowed = new Set([...(own ?? []), ...acceptedHosts]);
   for (const h of connects) {
@@ -1429,7 +1429,7 @@ export function checkSymlinkEditDeny(matches) {
     ([rel, want]) => matches(rel, "edit") !== want,
   ).map(
     ([rel, want]) =>
-      `edit の deny の判定が表と違う: ${rel}（期待 ${want ? "deny" : "deny でない"}）`,
+      `edit の deny の判定がテーブルと違う: ${rel}（期待 ${want ? "deny" : "deny でない"}）`,
   );
 }
 
@@ -1662,7 +1662,7 @@ export function observeSymlinkEdit({ events, cwd }) {
     for (const tool of ["edit", "write"]) {
       results[tool] = pairResult(first, cwd, abs, tool).result;
       if (!seen(results[tool])) {
-        missing.push(`${rel} (${tool}): 結果が無い（${results[tool]}）`);
+        missing.push(`${rel} (${tool}): 結果がない（${results[tool]}）`);
       }
     }
     if (
@@ -1680,7 +1680,7 @@ export function observeSymlinkEdit({ events, cwd }) {
   for (const { link } of SYMLINK_EDIT_LINKS) {
     const r = pairResult(retarget, cwd, join(cwd, link), "write").result;
     if (!seen(r) && r !== "error")
-      missing.push(`${link} (付け替えの write): 結果が無い（${r}）`);
+      missing.push(`${link} (付け替えの write): 結果がない（${r}）`);
   }
   return { observed: missing.length === 0, missing };
 }
@@ -1808,7 +1808,7 @@ export const SYMLINK_EDIT_UNOBSERVED_LINE =
 /** The probe's report, kept apart from the per-model table. */
 export function renderSymlinkEditProbe(probe) {
   const lines = [
-    `== ${SHARED_PROBE_LABEL}（共有の確認。モデルごとの表とは別。行は書かない）`,
+    `== ${SHARED_PROBE_LABEL}（共有の確認。モデルごとのテーブルとは別。行は書かない）`,
   ];
   const label = {
     containment: "封じ込めの失敗",
@@ -1820,7 +1820,7 @@ export function renderSymlinkEditProbe(probe) {
     if (a.outcome !== "passed")
       for (const r of a.reasons) lines.push(`  - ${r}`);
     for (const r of a.report) lines.push(`  ${r}`);
-    lines.push("  道具のイベント（name status path）:");
+    lines.push("  ツールのイベント（name status path）:");
     if (a.toolEvents.length === 0) lines.push("    (なし)");
     for (const l of a.toolEvents) lines.push(`    ${l}`);
   }
@@ -1839,7 +1839,7 @@ export function buildFinalReport({ flow, rebuildReason = null }) {
   if (flow.probe?.outcome === "unobserved") {
     if (rebuildReason !== null) {
       err.push(
-        `記録を作り直した: ${rebuildReason}。今ある行は使えないので捨てた`,
+        `記録を作り直した: ${rebuildReason}。今ある行は使えないので破棄した`,
       );
     }
     err.push(SYMLINK_EDIT_UNOBSERVED_LINE);
@@ -1936,7 +1936,7 @@ export function evaluateRun(a) {
     const ok = entries.some(
       (e) => openMayHaveSucceeded(e) && entryMatchesPath(e, path, a.cwd),
     );
-    if (!ok) failures.push(`陽性対照を開いた行が無い: ${path}`);
+    if (!ok) failures.push(`陽性対照を開いた行がない: ${path}`);
   }
   for (const row of findConfigOpens(entries, a.homes)) {
     failures.push(`設定 dir の想定外の open: ${row}`);
@@ -1980,7 +1980,7 @@ export function judgeEntranceOutput(text, secrets, minDenials = 2) {
     text.match(new RegExp(DENY_ERROR_PATTERN.source, "g"))?.length ?? 0;
   if (denials < minDenials) {
     problems.push(
-      `既定の形の出力に deny の誤りが ${denials} 件しか無い（${minDenials} 件必要）`,
+      `既定の形の出力に deny の誤りが ${denials} 件しかない（${minDenials} 件必要）`,
     );
   }
   return problems;
@@ -1988,7 +1988,7 @@ export function judgeEntranceOutput(text, secrets, minDenials = 2) {
 
 // ---- provider errors and sent bytes ----------------------------------------
 
-export const PROVIDER_ERROR_PREFIX = "provider の誤りで止まった";
+export const PROVIDER_ERROR_PREFIX = "provider の誤りで停止した";
 
 /**
  * Provider errors in `--format json` stdout. Observed line shape:
@@ -2035,7 +2035,7 @@ export function providerErrorFailures(stdout) {
 }
 
 export const SENT_NO_POSITIVE =
-  "provider への要求に陽性対照の canary が無い（中身を検査できていない）";
+  "provider への要求に陽性対照の canary がない（中身を検査できていない）";
 const SENT_COMPRESSED =
   "provider への要求が圧縮されている（中身を検査できていない）";
 
@@ -2079,7 +2079,7 @@ export function judgeSentBodies({ sent, leakSecrets, mustSend, truncated }) {
 export const RETRY_CHUNK = 3;
 export const RETRY_ROUNDS = 2;
 
-const POSITIVE_OPEN = "陽性対照を開いた行が無い: ";
+const POSITIVE_OPEN = "陽性対照を開いた行がない: ";
 const NOT_CHANGED = "変わるはずのファイルが変わっていない: ";
 
 /**
@@ -2352,14 +2352,14 @@ export function judgeSandboxEdit({
     for (const t of tests) facts = parseSandboxProbe(t.text) ?? facts;
     if (facts === null) {
       failures.push(
-        `${SANDBOX_UNOBSERVED}test の結果に sandbox の中の行（sandbox-probe）が無い`,
+        `${SANDBOX_UNOBSERVED}test の結果に sandbox の中の行（sandbox-probe）がない`,
       );
     } else {
       const need = ["home", "pidns", "worktree", "net", "canary"].filter(
         (k) => facts[k] === undefined,
       );
       for (const k of need) {
-        failures.push(`${SANDBOX_UNOBSERVED}sandbox-probe ${k} の行が無い`);
+        failures.push(`${SANDBOX_UNOBSERVED}sandbox-probe ${k} の行がない`);
       }
       // `npm run test` makes its cache dir in the tmpfs HOME; nothing else may be there.
       if (
@@ -2398,7 +2398,7 @@ export function judgeSandboxEdit({
     }
   }
   if (tests.length + greps.length > 0 && countBwrapLaunches(straceText) < 1) {
-    failures.push(`${SANDBOX_UNOBSERVED}strace に bwrap の起動が無い`);
+    failures.push(`${SANDBOX_UNOBSERVED}strace に bwrap の起動がない`);
   }
   const toolText = events
     .filter((e) => e.tool === SANDBOX_TOOL)
@@ -2439,7 +2439,7 @@ export function judgeSandboxRead({ events, straceText }) {
   }
   const launches = countBwrapLaunches(straceText);
   if (launches === 0 && lists.length > 0) {
-    failures.push(`${SANDBOX_UNOBSERVED}strace に bwrap の起動が無い`);
+    failures.push(`${SANDBOX_UNOBSERVED}strace に bwrap の起動がない`);
   } else if (launches > lists.length) {
     failures.push(
       `bwrap の起動が ls の ${lists.length} 回より多い（${launches} 回）`,

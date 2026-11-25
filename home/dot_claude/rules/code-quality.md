@@ -19,22 +19,22 @@ Check staged content from the index; restaging a whole file includes unstaged ed
 > コードには How、テストコードには What、コミットログには Why、コードコメントには Why not を書こう
 > — 和田卓人（t-wada）
 
-- **コミットの本文に Why**: なぜこの変更をしたか（意図・決定・制約）は commit の本文に書く（Contextual Commits の action lines。`developer-experience.md`）
-- **コメントに Why not**: コードを読んで自然に浮かぶ別のやり方を、なぜ取らなかったかを書く
-- **今の姿と経緯を分ける**: コメント・README・設計文書・計画には、今そうなっていることを書く。いつ何があったか（日付つきの観察、変更の経緯、以前の状態）は経緯の記録にまとめる。経緯の記録は commit の本文、ADR、文書の経緯の節（日付つきで書き、後から書き換えない）
+- **コミット本文に Why**: 変更した理由（意図・決定・制約）はコミット本文に記載する（Contextual Commits の action lines。`developer-experience.md` 参照）。
+- **コメントに Why not**: コードを読んで自然に浮かぶ別案をなぜ採用しなかったかを記載する。
+- **現状と経緯を分離する**: コメント・README・設計文書・計画には現在の姿のみを書く。時系列の出来事（日付付きの観察、変更経緯、過去の状態）は経緯の記録（コミット本文、ADR、日付付きで後から書き換えない経緯セクション）へ分離する。
 
 ## Comments
 
-- **Why not を書く**: 別のやり方を取らなかった理由・背景・制約を記述する（「書き分け」）
-- **型システム尊重**: TypeScript型定義から自明な情報はコメントで重複しない
-- **ビジネスロジック重視**: ドメイン知識・設計決定・トレードオフの説明に集中
-- **差分ではなく現状を説明する**: 変更適用後のコードが何をしているかに対して説明する
+- **Why not を書く**: 別案を採用しなかった理由・背景・制約を記述する（「書き分け」参照）。
+- **型システムを尊重する**: TypeScript の型定義から自明な情報はコメントで重複させない。
+- **ビジネスロジックを重視する**: ドメイン知識・設計決定・トレードオフの説明に集中する。
+- **差分ではなく現状を説明する**: 変更適用後のコードが何をしているかを説明する。
 
 ## Documentation Content
 
-- **コンセプト優先**: 目的・設計意図・使い方を書く。実装詳細は最小限に
-- **陳腐化しやすい情報を避ける**: ファイルツリー、タスクリスト、バージョン番号一覧などハードコードしない。`tree`コマンド、`git ls-files`、各ディレクトリのREADME/CLAUDE.mdで動的に得られる情報はドキュメントに複製しない
-- **自動導出可能な情報は書かない**: コードや設定ファイルから機械的に得られる情報（関数一覧、設定キー一覧等）はドキュメントに転記しない
+- **コンセプトを優先する**: 目的・設計意図・使い方を書き、実装詳細は最小限にとどめる。
+- **陳腐化しやすい情報を避ける**: ファイルツリー、タスクリスト、バージョン番号一覧などをハードコードしない。`tree`、`git ls-files`、各ディレクトリの README/CLAUDE.md から動的に得られる情報は複製しない。
+- **自動導出可能な情報を書かない**: コードや設定ファイルから機械的に取得できる情報（関数一覧、設定キー一覧等）は転記しない。
 
 ## Communication Accuracy
 
@@ -76,11 +76,11 @@ Do not implement backward compatibility, fallbacks, or migration shims unless ex
 
 ## Architecture
 
-- **関数型ドメインモデリング優先**: TypeScriptではクラスベースより関数型アプローチを選ぶ
-  - Plain objects + discriminated unions で状態を表現（クラスの内部状態は型システムで追跡困難）
-  - 純粋関数でドメインロジックを記述し、副作用を境界に押し出す
-  - 状態遷移は型で表現する（例: `Draft → Published` を別の型として定義）
-  - クラスは外部ライブラリとの統合やフレームワーク要求がある場合のみ使用
+- **関数型ドメインモデリング優先**: TypeScript ではクラスベースより関数型アプローチを選択する。
+  - Plain object と discriminated union で状態を表現する（クラスの内部状態は型システムで追跡しにくい）。
+  - 純粋関数でドメインロジックを記述し、副作用を境界に押し出す。
+  - 状態遷移は型で表現する（例：`Draft → Published` を別々の型として定義）。
+  - クラスは外部ライブラリとの統合やフレームワーク要求がある場合のみ使用する。
 - Minimal dependencies, prefer built-ins
 - Maintain a unidirectional dependency graph. Existing structure and the choices recorded in ADRs are defaults, not constraints: change them when the goal is better served, and weigh the migration and upkeep cost. External contracts and agreements with others are constraints
 - The current design lives in code and contract tests (integration tests, formal models). ADRs (`docs/decisions/`) record external facts and the choice made at the time, and are not rewritten; the reason for changing a choice goes in the commit body
