@@ -6,6 +6,19 @@ GitHub Actions の利用上限により CI が停止していた期間に、mast
 
 `home/dot_claude/rules/autonomous-lane.md` が「停止の決定は ADR-0087 を参照」と記述している。配布先の `~/.claude/rules/` には ADR が存在しないため検証が失敗する。配布先でも読める参照形式に修正する。
 
+2026-11-26 に origin/master（`7dc2d9887`）へ rebase したブランチで実行したところ、次の 2 か所も違反として出た。
+
+- `.skills/document-workflow-reference/SKILL.md` の 49 行目: 「理由は ADR-0023 の 2026-11-17 の改訂を参照」
+- `.skills/ja-core/SKILL.md` の 49 行目: 例として書いた「ADR-0084 の K5 のまま送らない」
+
+## 2026-11-26 に新たに見た失敗
+
+origin/master（`7dc2d9887`）へ rebase したブランチで `bun run test:heavy` を実行したところ、上記と別に次の 4 ファイルで失敗した。このブランチの差分（ADR の書式の検査と ADR）とは関係しないファイルである。master 単体では流していない。
+
+- `hook-target-drift.test.ts`: 参照集合と実体集合が一致しない。実体だけにある hook として `japanese-document-gate` が出た。
+- `workflow-test-evidence-entry.test.ts`: 出力の末尾に `stamp will accept this record` の行が増え、期待する正規表現に合わない。
+- `tests/heavy/cli-help.test.mjs`: `workflow-test-evidence` のコマンドが cli-help の表にない。`japanese-check --help` と `-h` の 2 件も失敗した（原因は未調査）。
+
 ## completion-gate のプロセステスト（completion-gate.test.ts）
 
 `home/dot_claude/hooks/tests/heavy/completion-gate.test.ts` の 2 件が失敗する。
@@ -17,4 +30,4 @@ GitHub Actions の利用上限により CI が停止していた期間に、mast
 
 ## 片付いたら
 
-上記 2 節がすべて解消し、`bun run test:heavy` がローカルで全件通過したら、本ファイルを削除する。
+上記 3 節がすべて解消し、`bun run test:heavy` がローカルで全件通過したら、本ファイルを削除する。
