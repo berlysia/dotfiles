@@ -247,7 +247,7 @@ describe(
           );
           assert.ok(
             lines.some((line) =>
-              line.includes("理由: PATH に opencode が無い"),
+              line.includes("理由: PATH に opencode がない"),
             ),
           );
           assert.ok(lines.some((line) => line.includes("recovery:")));

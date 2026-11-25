@@ -319,7 +319,7 @@ function ruleZero(
   return {
     dest: null,
     destination: best.dest.name,
-    line: `推奨: ${displayFor(best.dest, kind, exposure)} [規則 0: 無料] ${evidence}`,
+    line: `推奨: ${displayFor(best.dest, kind, exposure)} [ルール 0: 無料] ${evidence}`,
   };
 }
 
@@ -346,7 +346,7 @@ function ruleOne(
   return {
     dest: best.dest.provider,
     destination: best.dest.name,
-    line: `推奨: ${displayFor(best.dest, kind, exposure)} [規則 1: 記録] ${kind}×${size} の利用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が ${harness === "codex" ? "codex Luna max" : "sonnet"} の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
+    line: `推奨: ${displayFor(best.dest, kind, exposure)} [ルール 1: 記録] ${kind}×${size} の利用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が ${harness === "codex" ? "codex Luna max" : "sonnet"} の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
   };
 }
 
@@ -504,12 +504,12 @@ function ruleTwo(
       ? {
           dest: "sonnet",
           destination: null,
-          line: `推奨: ${SONNET_DISPLAY} [規則 2: 週枠の遅れ]${lagReason === "" ? "" : ` ${lagReason}`}`,
+          line: `推奨: ${SONNET_DISPLAY} [ルール 2: 週枠の遅れ]${lagReason === "" ? "" : ` ${lagReason}`}`,
         }
       : {
           dest: DESTINATIONS[first.destination].provider,
           destination: first.destination,
-          line: `推奨: ${displayFor(DESTINATIONS[first.destination], kind, exposure)} [規則 2: 週枠の遅れ]${lagReason === "" ? "" : ` ${lagReason}`}`,
+          line: `推奨: ${displayFor(DESTINATIONS[first.destination], kind, exposure)} [ルール 2: 週枠の遅れ]${lagReason === "" ? "" : ` ${lagReason}`}`,
         };
   return { chosen, candidates: ranked, reasons };
 }
@@ -726,13 +726,13 @@ function ruleThree(
       return {
         dest: "codex",
         destination: dest.name,
-        line: `推奨: ${dest.display} [規則 3: 既定]`,
+        line: `推奨: ${dest.display} [ルール 3: 既定]`,
       };
     }
     return {
       dest: "wait",
       destination: null,
-      line: "推奨: 待機 [規則 3: 使える委譲先が無い] codex の枠または除外指定を確認",
+      line: "推奨: 待機 [ルール 3: 使える委譲先がない] codex の枠または除外指定を確認",
     };
   }
   const claude = paces.claude;
@@ -747,7 +747,7 @@ function ruleThree(
     return {
       dest: "sonnet",
       destination: null,
-      line: `推奨: ${SONNET_DISPLAY} [規則 3: 既定]`,
+      line: `推奨: ${SONNET_DISPLAY} [ルール 3: 既定]`,
     };
   }
 
@@ -762,7 +762,7 @@ function ruleThree(
     return {
       dest: "wait",
       destination: null,
-      line: `推奨: 待機 [規則 3: 使える委譲先が無い] claude のリセット 時刻不明`,
+      line: `推奨: 待機 [ルール 3: 使える委譲先がない] claude のリセット 時刻不明`,
     };
   }
   const latest = usableResets.reduce((a, b) => (a.at > b.at ? a : b));
@@ -770,7 +770,7 @@ function ruleThree(
   return {
     dest: "wait",
     destination: null,
-    line: `推奨: 待機 [規則 3: 使える委譲先が無い] claude ${window} のリセット ${localResetTime(latest.at, latest.weekly)}`,
+    line: `推奨: 待機 [ルール 3: 使える委譲先がない] claude ${window} のリセット ${localResetTime(latest.at, latest.weekly)}`,
   };
 }
 
@@ -991,7 +991,7 @@ export function buildRoute(input: RouteInput): string[] {
   // a stale deployment from a provider outage.
   if (input.usageMissing) {
     out.push(
-      "  窓の注意: ai-usage を起動できない、または結果を読めない。ai-usage claude codex --summary を手で確かめる",
+      "  窓の注意: ai-usage を起動できない、または結果を読めない。ai-usage claude codex --summary を手動で確認する",
     );
   }
   if (input.windowMinsMissing) {

@@ -3186,7 +3186,7 @@ describe("workflow-cli: round-scoped triage contract (T1)", () => {
         assert.equal(f.read(), before);
         assert.match(r.stderr, /workflow-cli stamp --help/);
         assert.match(r.stderr, /--verdict pass/);
-        assert.match(r.stderr, /利用者/);
+        assert.match(r.stderr, /ユーザー/);
       }
     });
   }
@@ -3429,7 +3429,7 @@ describe("workflow-cli: help contract (T1)", () => {
       "triage marker",
       "件数を問わない",
       "--verdict pass",
-      "利用者",
+      "ユーザー",
       "ask-approval",
     ])
       assert.ok(text.includes(term), term);

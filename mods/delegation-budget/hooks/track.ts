@@ -216,7 +216,7 @@ export function parseOpenStdout(stdout: string): Tracked | null {
  */
 export function openFailureNotice(toolUseId: string): string {
   const id = TOOL_USE_ID_RE.test(toolUseId) ? toolUseId : "?";
-  return `[delegation] 台帳への記録を確認できなかった (toolUseId: ${id})。delegation pending で確かめ、行があれば delegation record で記録してください`;
+  return `[delegation] 台帳への記録を確認できなかった (toolUseId: ${id})。delegation pending で確認し、行があれば delegation record で記録する`;
 }
 
 export function reminderLine(t: Tracked): string {

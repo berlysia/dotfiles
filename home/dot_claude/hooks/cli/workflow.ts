@@ -392,14 +392,14 @@ flags:
 const CLASSIFICATION_HELP = `分類: intent-alignment-triage skill。採用した指摘を次の基準で分ける。
 計画で決める: 元に戻せない、または起きても気づけない / 深刻度が高い（データの損失、秘密の漏えい、作業が進められなくなる） / 通常の使い方で頻繁に起きる / 作業の目的そのものを果たさない。
 例（計画で決める）: 承認前の triage 記録でも stamp が通り、未分類の指摘のまま承認へ進む。
-例（実装で拾う）: 負数の引数を拒否するテストが無い。
+例（実装で拾う）: 負数の引数を拒否するテストがない。
 計画で決める指摘を反映してから pass で stamp。
 `;
 
 const TRIAGE_HELP = `usage: workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I
 round → reviewer の結果を書く → impl-notes を書く → triage → stamp の順。
 4 つの値は必須の 0 以上の整数で、P + I = N。
-Reviewer Outputs が無い、今の round に空の - verdict: 行がある、件数が不整合なら拒否する。
+Reviewer Outputs がない、現在の round に空の - verdict: 行がある、または件数が不整合なら拒否する。
 失敗した reviewer は - verdict: failed (<理由>) と書く。
 I > 0 なら <wfDir>/impl-notes.md の ## <doc> Round R に未処理の - [ ] が I 行以上必要。
 1 行の例: - [ ] reviewer: 指摘。仮の決定: 対応。確かめ方: テスト。
@@ -411,7 +411,7 @@ round → reviewer → impl-notes → triage → stamp → ask-approval の順�
 先に workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I を実行する。
 今の round の triage marker が無ければ拒否する（旧形式・pending は数えない）。
 計画で決める指摘を反映してから --verdict pass で stamp する。
-利用者の判断が必要な指摘は stamp の前に利用者に聞く。pass は plan の件数を問わない。
+ユーザーの判断が必要な指摘は stamp の前にユーザーへ確認する。pass は plan の件数を問わない。
 reviewer の起動証跡も必要。stamp の後は workflow-cli ask-approval。
 実行層の plan は workflow-test-evidence でテストの証跡を記録する。
 ${CLASSIFICATION_HELP}`;
@@ -1130,7 +1130,7 @@ function cmdStamp(
   }
   if (verdict !== "pass") {
     return err(
-      "計画で決める指摘を反映してから --verdict pass で stamp する。利用者の判断が必要なら stamp せずに利用者に聞く。",
+      "計画で決める指摘を反映してから --verdict pass で stamp する。ユーザーの判断が必要なら stamp せずにユーザーへ確認する。",
     );
   }
   if (!reviewersFlag) {

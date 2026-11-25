@@ -137,7 +137,7 @@ describe("share cli", () => {
       ok(apply.stderr.includes("stdout-not-tty, agent-env:AI_AGENT"));
     }));
 
-  it("migrate は学びのファイルが無い repo を 0 件として扱い、一覧を読めない store は読めないと言う", () =>
+  it("migrate は学びのファイルがない repo を 0 件として扱い、一覧を読めない store は読めないと言う", () =>
     withEnv(async (env) => {
       // ファイルが無い: 学びの読み込みは 0 件で進み、次の履歴の段で止まる。
       const absent = await runShareCli(["migrate"], {
@@ -184,7 +184,7 @@ describe("share cli", () => {
       ok(!existsSync(join(env.store, ".state/codex/inbox")));
     }));
 
-  it("共有 cache が無いときの宛先つき操作は未完了（2）で、ローカルは変えない", () =>
+  it("共有 cache がないときの宛先つき操作は未完了（2）で、ローカルは変えない", () =>
     withEnv(async (env) => {
       const tag = await runLearningsCli(
         ["tag", "company:L-000000000001", "--on=session", "--revision=1"],

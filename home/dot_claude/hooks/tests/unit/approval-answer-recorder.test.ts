@@ -327,7 +327,10 @@ describe("approval-answer-recorder (spec K2/K3)", () => {
   it("reports a malformed question with the way to retry", async () => {
     const { output } = await fire({ ...answerResponse("spec.md"), extra: 1 });
     assert.ok(output);
-    assert.match(output.hookSpecificOutput.additionalContext, /形と違う/);
+    assert.match(
+      output.hookSpecificOutput.additionalContext,
+      /質問形式が異なる/,
+    );
     assert.match(output.hookSpecificOutput.additionalContext, /ask-approval/);
     assert.match(
       output.hookSpecificOutput.additionalContext,

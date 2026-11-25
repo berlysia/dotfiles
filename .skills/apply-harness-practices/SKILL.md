@@ -6,7 +6,7 @@ context: inherit
 
 # Apply Harness Practices
 
-プロジェクトのハーネス成熟度を分析し、Harness Engineeringベストプラクティスを段階的に適用するガイド。
+プロジェクトのハーネス成熟度を分析し、Harness Engineering のベストプラクティスを段階的に適用するガイドである。
 
 ## MVH Checklist
 
@@ -41,9 +41,9 @@ context: inherit
 
 **ユーザーレベル** (~/.claude/):
 
-1. **Hooks設定**: `~/.claude/settings.json` の hooks 設定を確認。イベント名（PostToolUse, PreToolUse, Stop 等）と hook 名を把握する。コマンド引数の詳細は不要
-2. **CLAUDE.md**: `~/.claude/CLAUDE.md` の有無、行数、形式（ポインタ型 or 説明型）
-3. **ルールファイル**: `~/.claude/rules/` ディレクトリの存在とファイル一覧
+1. **Hooks設定**: `~/.claude/settings.json` の hooks 設定を確認する。イベント名（PostToolUse, PreToolUse, Stop 等）と hook 名を把握する。コマンド引数の詳細は不要である
+2. **CLAUDE.md**: `~/.claude/CLAUDE.md` の有無、行数、形式（ポインタ型 or 説明型）を確認する
+3. **ルールファイル**: `~/.claude/rules/` ディレクトリの存在とファイル一覧を確認する
 
 `~/.claude/settings.json` が存在しない場合は「ユーザーレベル設定なし」と記録する。
 
@@ -101,9 +101,9 @@ MVH Checklist の各項目について、Phase 1 の結果（ユーザーレベ�
 - [x] Stop Hook品質ゲート — completion-gate で実装済み
 - [x] PreToolUse Safety Gates — file-access-guard で実装済み
 
-> **Note**: ユーザーレベル設定は全プロジェクトに自動適用されます。
+> **Note**: ユーザーレベル設定は全プロジェクトに自動適用される。
 > チーム開発でプロジェクトにも追加する場合、同じ hook が二重実行されるため、
-> ユーザーレベルの設定を無効化するか、プロジェクト側で差分のみを設定してください。
+> ユーザーレベルの設定を無効化するか、プロジェクト側で差分のみを設定する。
 
 ### プロジェクトレベルで実装済み
 - [x] リンター設定 (biome.json)
@@ -132,15 +132,15 @@ MVH Checklist の各項目について、Phase 1 の結果（ユーザーレベ�
 ユーザーレベルで実装済みの項目をプロジェクトに追加する場合の注意テンプレート:
 
 ```
-⚠️ **二重実行リスク**: この項目はユーザーレベル (~/.claude/settings.json) で実装済みです。
-hooks は全レイヤーで独立実行されるため、プロジェクトにも設定すると二重実行されます。
+⚠️ **二重実行リスク**: この項目はユーザーレベル (~/.claude/settings.json) で実装済みである。
+hooks は全レイヤーで独立実行されるため、プロジェクトにも設定すると二重実行される。
 対処法:
 - (A) ユーザーレベルの該当 hook を無効化し、プロジェクトに移行する
 - (B) プロジェクトにはユーザーレベルにない差分のみ設定する
 - (C) ソロ開発ならプロジェクト追加不要（ユーザーレベルで十分）
 ```
 
-**実装はユーザー承認の上でメインエージェントが実行する。** スキルはガイドの提示まで。
+**実装はユーザー承認の上でメインエージェントが実行する。** スキルはガイドの提示までを担当する。
 
 ## Language-Specific Recommendations
 
@@ -151,7 +151,7 @@ hooks は全レイヤーで独立実行されるため、プロジェクトに�
 | リンター       | Oxlint                              |
 | フォーマッター | oxfmt                               |
 | 型チェック     | tsc --noEmit（TypeScript 7 native） |
-| bundler        | tsdown（ライブラリを配るとき）      |
+| bundler        | tsdown（ライブラリ配布時）          |
 | dead code      | fallow                              |
 | Actions lint   | jactionlint                         |
 | Pre-commit     | lefthook または husky + lint-staged |

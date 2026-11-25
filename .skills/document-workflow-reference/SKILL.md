@@ -5,133 +5,144 @@ description: Document Workflow の機構リファレンス。operator guide (`~/
 
 # Document Workflow — Mechanism Reference
 
-operator guide（`~/.claude/rules/workflow.md`）は「何をどの順でやるか」を扱う。本 skill は「機構がどう動くか」を扱う。
+operator guide（`~/.claude/rules/workflow.md`）は「何をどの順で実行するか」を扱う。本スキルは「機構がどう動くか」を扱う。
 
-CLI の三状態・hash・承認台帳は両 harness で使う。`Agent`、`AskUserQuestion`、`UserPromptSubmit`、guard/tripwire の hook による自動実行は Claude Code の経路である。Codex では `workflow-cli sync` で実行証跡と承認を取り込み、`status` を確認して同じ着手条件を守る。CLI の照合を通さず、台帳や承認行を自己申告で補わない。
+CLI の三状態・hash・承認台帳は両 harness で使用する。`Agent`、`AskUserQuestion`、`UserPromptSubmit`、guard/tripwire の hook による自動実行は Claude Code の経路である。Codex では `workflow-cli sync` で実行証跡と承認を取り込み、`status` を確認して同じ着手条件を守る。CLI の照合を通さず、台帳や承認行を自己申告で補わない。
 
 - ほかの進め方と比較する場合は、人間の確認が実行前の条件なのか、実行後の修正なのかを区別する。
-- 規則を文章で伝えることと hook で実行条件として検査することを分けて説明する。同じ指示の反復を機構に変える考え方は、承認の条件にも適用できる。
+- ルールを文章で伝えることと、hook で実行条件として検査することを分けて説明する。同じ指示の反復を機構に変える考え方は、承認の条件にも適用できる。
 
 ## 三状態承認と hash 3 種
 
-各成果物は 3 つの状態を満たすと実装可能になる:
+各成果物は次の 3 つの状態を満たすと実装可能になる:
 
 - **Plan Status**: `draft` → `complete`（モデルが書く）
-- **Review Status**: `pass`（`workflow-cli stamp` が厳密形で書く。手で転記しない。stamp が受け付ける verdict は pass だけである）
-- **Approval Status**: `pending` → `approved`（**人間のみ**。Claude は質問または発話を hook が記録する。Codex は提示後の利用者の明示承認を `sync` が照合して記録する。下記「承認の記録」）
+- **Review Status**: `pass`（`workflow-cli stamp` が厳密形で書く。手動で転記しない。stamp が受け付ける verdict は pass だけである）
+- **Approval Status**: `pending` → `approved`（**人間のみ**。Claude は質問または発話を hook が記録する。Codex は提示後のユーザーの明示承認を `sync` が照合して記録する。下記「承認の記録」を参照）
 
-hash は次のとおりで、いずれも `workflow-cli` が計算して marker に書く（モデルは転記しない）:
+hash は次のとおりであり、いずれも `workflow-cli` が計算して marker に書く（モデルは転記しない）:
 
-- **auto-review hash**: 成果物全体の正規化 hash。marker の `hash=` と実ファイルの照合に使う。正規化は marker / intent-triage marker / Reviewer Outputs セクション / Approval Status 値 / チェックボックス状態を除外するので、これらの編集では hash は動かない。**Review Status の値は除外しない**ので needs-work → pass で hash が動く（stamp は Review Status を書いた後の内容で hash を計算するので整合する）。
-- **design-hash**: Key Decisions / Files / Scope / Tasks セクションだけの hash。marker に記録する。
-- **review-hash**: Key Decisions / Alternative Approaches / Files / Scope / Tasks の hash。同じ round の再 stamp を通すかの判定に使う（「レビューは 1 round」）。
-- **parent-spec-hash**: plan-N.md が指す spec.md の hash。K7 連鎖検証に使う。
+- **auto-review hash**: 成果物全体の正規化 hash である。marker の `hash=` と実ファイルの照合に使う。正規化は marker / intent-triage marker / Reviewer Outputs セクション / Approval Status 値 / チェックボックス状態を除外するため、これらの編集では hash は変化しない。**Review Status の値は除外しない**ため、needs-work → pass で hash が変化する（stamp は Review Status を書いた後の内容で hash を計算するので整合する）。
+- **design-hash**: Key Decisions / Files / Scope / Tasks セクションだけの hash である。marker に記録する。
+- **review-hash**: Key Decisions / Alternative Approaches / Files / Scope / Tasks の hash である。同じ round の再 stamp を通すかの判定に使う（「レビューは 1 round」を参照）。
+- **parent-spec-hash**: plan-N.md が指す spec.md の hash である。K7 連鎖検証に使う。
 
 ## 承認の記録
 
-承認経路を変えるときは、利用者の確定した回答から文書 hash への記録を追う。model の入力や自己申告は同意の根拠にならない。質問の生成と再生成は、関数だけでなく引数・root の導出・読み込んだ本文までそろえ、質問全体の一致を検査する。識別表示も生成物に含め、題は hash 対象の本文から取る。表示の正規化順序（空白へ置換 → 不可視文字の除去 → NFC → 空白の畳み込み）と文字数上限を固定し、委任の除外も表示へ反映する。要約の各項目は層ごとの出典を定め、元の依頼は会話の原文を使う。確認トークンや digest を使う操作では、表示した値を実行引数に渡して機構で照合する。ただし、確認トークン自体は同意の証明ではない。
+承認経路を変更するときは、ユーザーの確定した回答から文書 hash への記録までを追う。model の入力や自己申告は同意の根拠にならない。
 
-- **Claude の AskUserQuestion の経路**: `workflow-cli ask-approval` が質問の JSON を出す（承認待ちの先頭 3 件。残りは記録の後にもう一度呼ぶと出る。注意は標準エラー）。model はその出力をそのまま AskUserQuestion に渡す。`approval-answer-recorder`（PostToolUse）は `tool_response` だけを読み、記録時点の文書の状態から作り直した質問と深い等価で一致したときだけ記録する。`tool_input` は model が書けるので判定に使わない
-- **Codex の発話経路**: `workflow-cli ask-approval` が文書名・hash を提示用に出力し、その版を記録する。model は Executive Summary とともに出力をチャットへ提示する。利用者が全文を `approve <文書名>` として返した後、`workflow-cli sync <doc>` が同じ親 session の rollout からその発話を読み、提示後の時刻・文書名・現 hash・readiness を照合して既存の承認処理へ渡す。assistant、子 session、依頼本文や tool output に含まれる approve は承認にしない。提示後の本文変更、条件付きの発言、提示前の承認は記録しない。`sync` → `status` で記録を確認する。利用者の返答をモデルが代筆しない
-- 記録しない場合: 承認らしい質問でない（一般の質問は黙って通す）/ subagent の中の呼び出し / workflow dir を解決できない / 質問の形が違う / 候補でなくなった文書がある（版が変わった、既に承認済み）/ 利用者が離席していた / 自由入力 / 「承認しない」の選択 / 指摘（notes）が付いた。いずれも recorder が理由を返す。「承認しない」は過去の承認を取り消さない
-- 照合は全か無か（1 つでも合わなければ何も記録しない）。記録は文書ごとで、一部が失敗したら失敗した文書だけ `ask-approval` を再実行すると質問に出る。利用者が `approve <文書名>` と打つ回復も使える
+質問の生成と再生成では、関数だけでなく引数・root の導出・読み込んだ本文までそろえ、質問全体の一致を検査する。識別表示も生成物に含め、題は hash 対象の本文から取る。表示の正規化順序（空白へ置換 → 不可視文字の除去 → NFC → 空白の畳み込み）と文字数上限を固定し、委任の除外も表示へ反映する。
+
+要約の各項目は層ごとの出典を定め、元の依頼は会話の原文を使う。確認トークンや digest を使う操作では、表示した値を実行引数に渡して機構で照合する。ただし、確認トークン自体は同意の証明ではない。
+
+- **Claude の AskUserQuestion の経路**: `workflow-cli ask-approval` が質問の JSON を出力する（承認待ちの先頭 3 件。残りは記録の後にもう一度呼ぶと出る。注意は標準エラーに出力される）。model はその出力をそのまま AskUserQuestion に渡す。`approval-answer-recorder`（PostToolUse）は `tool_response` だけを読み、記録時点の文書の状態から作り直した質問と深い等価で一致したときだけ記録する。`tool_input` は model が書けるため判定に使わない
+- **Codex の発話経路**: `workflow-cli ask-approval` が文書名・hash を提示用に出力し、その版を記録する。model は Executive Summary とともに出力をチャットへ提示する。ユーザーが全文を `approve <文書名>` として返した後、`workflow-cli sync <doc>` が同じ親 session の rollout からその発話を読み、提示後の時刻・文書名・現 hash・readiness を照合して既存の承認処理へ渡す。assistant、子 session、依頼本文や tool output に含まれる approve は承認にしない。提示後の本文変更、条件付きの発言、提示前の承認は記録しない。`sync` → `status` で記録を確認する。ユーザーの返答をモデルが代筆しない
+- 記録しない場合: 承認らしい質問でない（一般の質問は黙って通す）/ subagent の中の呼び出し / workflow dir を解決できない / 質問の形が違う / 候補でなくなった文書がある（版が変わった、既に承認済み）/ ユーザーが離席していた / 自由入力 / 「承認しない」の選択 / 指摘（notes）が付いた。いずれも recorder が理由を返す。「承認しない」は過去の承認を取り消さない
+- 照合は全か無か（1 つでも合わなければ何も記録しない）。記録は文書ごとに行われ、一部が失敗した場合は失敗した文書だけ `ask-approval` を再実行すると質問に出る。ユーザーが `approve <文書名>` と打つ回復も使える
 - ledger の行には記録した経路 `via`（`utterance` / `ask`）が入る。gate は読まず、`workflow-cli status` が `approval via:` で表示する。spec.md の行には `delegate` が付くことがある（下記「委任」）。gate はこれを読む
 - guard は承認らしい質問の `answers` / `annotations` を model が埋めた AskUserQuestion を deny する
-- Claude では人間が会話で `承認`（複数が承認待ちなら `承認 plan-2.md`）と書くと、`approval-recorder`（UserPromptSubmit）が `<wfDir>/approvals.log` に `{"v":1,"doc","hash","session","at"}` を 1 行追記し、承認行を approved に書き換える。発話の全体がこの形で、`source` が `user` か無く、サブエージェントの外のときだけ記録する
-- gate の条件は、3 status 行・marker verdict・hash 一致に加えて「log の同じ `doc` の最後の行の hash = 現在の文書 hash」。`session` は照合に使わないので、wfDir を複製しても同じ版の承認は引き継がれる
-- 診断には `approval: recorded=<12 桁 | none> current=<12 桁>` が出る。読み飛ばした行があれば `; ignored-lines=<N>`、log が読めなければ `; ledger-unreadable`（gate は閉じたまま）
-- 名前付きの承認（`承認 spec.md plan-1.md`）は全か無か: 1 つでも承認以外の条件を満たさなければ何も記録しない。名前なしは、承認待ちがちょうど 1 件のときだけ記録する。2 件以上なら記録せず、model に `ask-approval` で聞き直させる
-- 承認後に hash が動く改訂をすると再承認が要る（Reviewer Outputs・marker・チェックボックスは hash に含まれない。承認後の stamp は Review Status 行を書くので再承認を要する）。取り消しは承認行を pending に戻す
-- model の Write / Edit / MultiEdit で承認行を approved にする、または台帳（`approvals.log`、`test-evidence.log`、`delegation-uses.log`、`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）に書くことは guard が deny する（Bash は対象外。理由は ADR-0023 の 2026-11-17 の改訂）
-- 承認の形のプロンプト（`承認` / `approve` だけなど）を `CronCreate` / `ScheduleWakeup`（`/loop` を含む）で予約することも guard が deny する。予約したプロンプトは UserPromptSubmit で利用者の入力と区別できないため
+- Claude では人間が会話で `承認`（複数が承認待ちなら `承認 plan-2.md`）と書くと、`approval-recorder`（UserPromptSubmit）が `<wfDir>/approvals.log` に `{"v":1,"doc","hash","session","at"}` を 1 行追記し、承認行を approved に書き換える。発話の全体がこの形で、`source` が `user` または未設定であり、サブエージェントの外のときだけ記録する
+- gate の条件は、3 status 行・marker verdict・hash 一致に加えて「log の同じ `doc` の最後の行の hash = 現在の文書 hash」である。`session` は照合に使わないため、wfDir を複製しても同じ版の承認は引き継がれる
+- 診断には `approval: recorded=<12 桁 | none> current=<12 桁>` が出る。読み飛ばした行があれば `; ignored-lines=<N>`、log が読めなければ `; ledger-unreadable`（gate は閉じたまま）と表示される
+- 名前付きの承認（`承認 spec.md plan-1.md`）は全か無かである。1 つでも承認以外の条件を満たさなければ何も記録しない。名前なしは、承認待ちがちょうど 1 件のときだけ記録する。2 件以上なら記録せず、model に `ask-approval` で聞き直させる
+- 承認後に hash が変化する改訂を行うと再承認が必要である（Reviewer Outputs・marker・チェックボックスは hash に含まれない。承認後の stamp は Review Status 行を書くため再承認が必要である）。取り消しは承認行を pending に戻す
+- model の Write / Edit / MultiEdit で承認行を approved にする操作、または台帳（`approvals.log`、`test-evidence.log`、`delegation-uses.log`、`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）に書く操作は guard が deny する（Bash は対象外。理由は ADR-0023 の 2026-11-17 の改訂を参照）
+- 承認の形のプロンプト（`承認` / `approve` だけなど）を `CronCreate` / `ScheduleWakeup`（`/loop` を含む）で予約することも guard が deny する。予約したプロンプトは UserPromptSubmit でユーザーの入力と区別できないためである
 
 ## K7 連鎖検証（二層）
 
-`document-workflow-guard` は実装系書き込み時に read-snapshot で検証する:
+`document-workflow-guard` は実装系書き込み時に read-snapshot で以下を検証する:
 
 1. spec.md の三状態 + marker verdict=pass + hash 一致
 2. 対象ファイルが属する plan-N.md（Files セクションに列挙）の三状態 + hash 一致
 3. その plan-N.md の `parent-spec-hash` = 現 spec.md hash
 
 `parent-spec-hash` が欠落した plan-N.md は不一致と同じく deny する。
-spec の hash が変わると、配下の全 plan は以前の承認だけでは通らない。現 spec に対するレビューと再承認が要るため、spec には方針と境界を置き、実行の細部は plan に置く。
+spec の hash が変わると、配下の全 plan は以前の承認だけでは通らない。現 spec に対するレビューと再承認が必要なため、spec には方針と境界を置き、実行の細部は plan に置く。
 
 ## 委任
 
-人間が spec の承認時に委任を選ぶと、条件を満たす plan-N.md は、自分の承認なしで gate を通る。
+人間が spec の承認時に委任を選ぶと、条件を満たす plan-N.md は自身の承認なしで gate を通る。
 plan-N.md の承認行は `pending` のまま残り、model は委任のために何も書かない。
-委任の条件を変えるときは、承認済みという状態を参照する箇所を全件列挙し、gate・guard・tripwire・記録経路・status の許可と診断を突き合わせる。状態の意味を広げると、同じ値に依存する別の検査まで緩むためである。範囲を判定する機構自身は固定の保護対象とし、委任では変更しない。
 
-**通る条件**（すべて満たすこと）:
+委任の条件を変更するときは、承認済みという状態を参照する箇所を全件列挙し、gate・guard・tripwire・記録経路・status の許可と診断を突き合わせる。状態の意味を広げると、同じ値に依存する別の検査まで緩むためである。範囲を判定する機構自身は固定の保護対象とし、委任では変更しない。
 
-- spec.md が gate の条件を満たし、`approvals.log` の spec.md の最終行に `delegate` があり、spec の `## Scope` が有効である。spec の hash が動くと、委任も無効になる。
+**通る条件**（すべて満たす）:
+
+- spec.md が gate の条件を満たし、`approvals.log` の spec.md の最終行に `delegate` があり、spec の `## Scope` が有効である。spec の hash が変化すると、委任も無効になる。
 - plan-N.md が、承認以外の条件（Plan Status、Review Status、marker の verdict と hash、`parent-spec-hash`）を満たす。
 - plan-N.md の `## Files` が 1 件以上あり、全件が spec の `## Scope` に収まる。
-- plan-N.md の `## Files` に、保護対象のパスが無い。
+- plan-N.md の `## Files` に、保護対象のパスがない。
 
 **`## Scope` の書き方**: `## Files` と同じく、コードブロックに 1 行 1 パスで書く。末尾が `/` の行は dir、それ以外はファイルを表す。`#` で始まる行はコメントである。空白を含む行があるコードブロックは、ブロックごと無視される。次の制限に合わない行が 1 つでもあると、Scope 全体が無効になる。
 
 - 行は 16 行まで、1 行は 120 文字まで。
-- 使える文字は、ASCII の英数字と `._/@+-` だけ。
+- 使える文字は、ASCII の英数字と `._/@+-` のみ。
 - `/` で区切った要素は、空の要素、`.`、`..` であってはならない（`/` で始まる行、`./src/`、`a//b/` は無効）。
 
 symlink を経由する行は無効にはならないが、どの対象にも該当しない。照合は大文字と小文字を区別する。
 
 **保護対象**（Scope に書いても委任されない）:
 
-- `docs/decisions`、`.skills`、`.github/workflows`、`.git`、`.tmp/sessions` の下（先頭からの要素が一致するもの）
-- `.claude` または `dot_claude` という名前の dir の下
-- `CLAUDE.md`、`AGENTS.md`、`CONTEXT.md`（末尾の `.tmpl` を外して比べる）
+- `docs/decisions`、`.skills`、`.github/workflows`、`.git`、`.tmp/sessions` の配下（先頭からの要素が一致するもの）
+- `.claude` または `dot_claude` という名前の dir の配下
+- `CLAUDE.md`、`AGENTS.md`、`CONTEXT.md`（末尾の `.tmpl` を外して比較する）
 
 保護対象の判定は大文字と小文字を区別しない。checkout の外へ解決されるパスも委任されない。
 
-**選び方**: Claude Code の `workflow-cli ask-approval` は、質問に出す 3 件の中に spec.md があり、委任できる Scope の行が 1 つ以上あるとき、2 問目（「委任しない」「委任する」）を出す。「委任する」の説明文には Scope の全行が出て、委任されない行には「委任の対象外」と付く。model は 2 問とも出力のまま AskUserQuestion に渡す。記録されるのは、1 問目で spec.md を選び、2 問目で「委任する」を選んだときだけである。発話（`承認 spec.md`）は委任を記録しない。Codex の発話経路も委任を記録しないので、各 plan-N.md を承認する。
+**選び方**: Claude Code の `workflow-cli ask-approval` は、質問に出す 3 件の中に spec.md があり、委任できる Scope の行が 1 つ以上あるとき、2 問目（「委任しない」「委任する」）を出す。「委任する」の説明文には Scope の全行が出て、委任されない行には「委任の対象外」と付く。model は 2 問とも出力のまま AskUserQuestion に渡す。記録されるのは、1 問目で spec.md を選び、2 問目で「委任する」を選んだときだけである。発話（`承認 spec.md`）は委任を記録しない。Codex の発話経路も委任を記録しないため、各 plan-N.md を承認する。
 
-**委任だけで実装フェーズに入った場合**（人間が承認した plan-N.md が 1 つも無い）:
+**委任だけで実装フェーズに入った場合**（人間が承認した plan-N.md が 1 つもない）:
 
-- どの plan にも無いファイルへの書き込みは、Scope の内側で保護対象でないときだけ警告で通る。それ以外は deny される。
+- いずれの plan にも含まれないファイルへの書き込みは、Scope の内側で保護対象でないときだけ警告付きで通る。それ以外は deny される。
 - インタプリタの inline-script の書き込みは、承認前と同じく検査される。
-- tripwire は動き続け、Scope の内側で保護対象でない変更だけを報告から外す。
+- tripwire は動き続け、Scope の内側で保護対象でない変更だけを報告から除外する。
 
-**知らせ方**: guard は、委任で通した最初の書き込みで、plan-N.md の名前、hash の先頭 12 桁、取り消し方を利用者に知らせる。単位は plan-N.md の版と spec.md の版の組である。委任だけの実装フェーズで通した、どの plan にも無いファイルへの書き込みも、ファイルごとに 1 回知らせる。記録は `<wfDir>/delegation-uses.log` に残る。このファイルへの Write / Edit / MultiEdit は deny される。
+**知らせ方**: guard は、委任で通した最初の書き込みで、plan-N.md の名前、hash の先頭 12 桁、取り消し方法をユーザーに通知する。単位は plan-N.md の版と spec.md の版の組である。委任だけの実装フェーズで通した、いずれの plan にも含まれないファイルへの書き込みも、ファイルごとに 1 回通知する。記録は `<wfDir>/delegation-uses.log` に残る。このファイルへの Write / Edit / MultiEdit は deny される。
 
 **取り消し**: spec.md の承認行を `pending` に戻す。spec が未承認になり、委任も無効になる。その後の承認の質問で「委任しない」を選べば、plan-N.md は 1 つずつの承認に戻る。
 
-**同じファイルを複数の plan-N.md が挙げた場合**: 対象を挙げる最初の plan-N.md で結果が決まる。最初が委任で通る plan のときだけ、後ろに人間が承認した plan があればそちらが採られる。
+**同じファイルを複数の plan-N.md が挙げた場合**: 対象を挙げる最初の plan-N.md で結果が決まる。最初が委任で通る plan のときだけ、後ろに人間が承認した plan があればそちらが採用される。
 
 ## deny の診断
 
-guard の deny は診断を返す: どの条件（Plan/Review/Approval/marker verdict/hash）が不成立か、実際に見つかった status 行（ハイフン欠落や行末注記もそのまま表示）、期待する厳密形、次にやること。`workflow-cli status` で同じ診断を出せる。
+guard の deny は診断を返す。内容は、どの条件（Plan/Review/Approval/marker verdict/hash）が不成立か、実際に見つかった status 行（ハイフン欠落や行末注記もそのまま表示）、期待する厳密形、次に実行することである。`workflow-cli status` で同じ診断を出せる。
 
-**よくある固着**: `Review Status: pass` をハイフン無しで書くと判定 regex（`^- Review Status:\s*pass\s*$`）に一致せず deny される。`workflow-cli stamp` を使えば厳密形で書かれる。
+**よくある固着**: `Review Status: pass` をハイフンなしで書くと判定 regex（`^- Review Status:\s*pass\s*$`）に一致せず deny される。`workflow-cli stamp` を使えば厳密形で書かれる。
 
 ## Bash 経路と tripwire
 
-- 文書を Bash（`python3 - <<'PY'` 等のインタプリタ heredoc）で書き換えても、`workflow-bash-sync`（PostToolUse Bash）が wfDir 内文書の内容 hash 差分を検知してレビュー推奨を出す。subagent 由来の Bash（`agent_id` あり）は対象外。
-- 承認前のインタプリタ inline-script 書き込み（`python|node|bun|deno` の `-c`/`-e`/heredoc に書込指標があり、書込先が scratch root 外 or 証明不能）は deny される。scratch root は `/tmp` / `$CLAUDE_JOB_DIR` / `.tmp/` / 起動時に pin した `DOCUMENT_WORKFLOW_DIR`。読み取りのみの解析スクリプトは許可される。
-- gate 閉（承認前）に repo 内ファイルが書き換わると、tripwire が次の Bash 後に検知して `off-plan-writes.log` に記録し告知する。`git` 不在・200ms 超過では `.tripwire-disabled` を作り、一度だけ告知して skip する。委任だけで実装フェーズに入った場合も動く（上記「委任」）。
+- 文書を Bash（`python3 - <<'PY'` 等のインタプリタ heredoc）で書き換えても、`workflow-bash-sync`（PostToolUse Bash）が wfDir 内文書の内容 hash 差分を検知してレビュー推奨を出す。subagent 由来の Bash（`agent_id` あり）は対象外である。
+- 承認前のインタプリタ inline-script 書き込み（`python|node|bun|deno` の `-c`/`-e`/heredoc に書込指標があり、書込先が scratch root 外 or 証明不能）は deny される。scratch root は `/tmp` / `$CLAUDE_JOB_DIR` / `.tmp/` / 起動時に pin した `DOCUMENT_WORKFLOW_DIR` である。読み取りのみの解析スクリプトは許可される。
+- gate 閉（承認前）に repo 内ファイルが書き換わると、tripwire が次の Bash 後に検知して `off-plan-writes.log` に記録し告知する。`git` 不在・200ms 超過では `.tripwire-disabled` を作り、一度だけ告知して skip する。委任だけで実装フェーズに入った場合も動く（上記「委任」を参照）。
 
 ## 誤って入った場合の脱出
 
-同じセッションのまま承認を経ずに抜ける経路は、wfDir 直下の research.md と plan.md の**両方**を外すこと（一方が残ると armed のまま。Claude の `/clear` は会話文脈を失う代わりに新しい wfDir になる）。`workflow-cli reset` が直下を `archive/<日時>/` へ退避する。モデルは dry-run の出力（承認状態・対象・7 日の注記）を Claude Code では AskUserQuestion、Codex ではチャットで示し、利用者の承諾後に出力どおりの `workflow-cli reset --confirm <トークン>` を実行する。守りの主は退避による可逆性で、トークンは確認の質問と一覧を結びつけるだけであり、同意の証明ではない。`followups/` にファイルがあると拒否される。`DOCUMENT_WORKFLOW_WARN_ONLY=1` は脱出ではなく guard 全体の無効化なので使わない。手順と機構メモは [references/escape.md](references/escape.md)。
+同じセッションのまま承認を経ずに抜ける経路は、wfDir 直下の research.md と plan.md の**両方**を外すことだけである（一方が残ると armed のままになる。Claude の `/clear` は会話文脈を失う代わりに新しい wfDir になる）。
+
+`workflow-cli reset` が直下を `archive/<日時>/` へ退避する。モデルは dry-run の出力（承認状態・対象・7 日の注記）を Claude Code では AskUserQuestion、Codex ではチャットで示し、ユーザーの承諾後に出力どおりの `workflow-cli reset --confirm <トークン>` を実行する。守りの主は退避による可逆性であり、トークンは確認の質問と一覧を結びつけるだけで同意の証明ではない。
+
+`followups/` にファイルがあると拒否される。`DOCUMENT_WORKFLOW_WARN_ONLY=1` は脱出ではなく guard 全体の無効化であるため使わない。手順と機構メモは [references/escape.md](references/escape.md) を参照する。
 
 ## mechanical-lane（4 条件 AND）
 
-以下 **4 条件すべて（AND）** が成立する変更のみ mechanical-lane として plan.md-only 単層に routing する。1 条件でも非該当なら二層 row に fallback（no-fallback 例外なし）。
+以下 **4 条件すべて（AND）** が成立する変更のみ mechanical-lane として plan.md-only 単層に routing する。1 条件でも非該当なら二層 row に fallback する（no-fallback 例外なし）。
 
 - (i) スコープ内の全設計判断が「ユーザーがセッション内で明示確定済の、既存の規則や決定の特定の箇所の改訂」で、net-new な設計空間がゼロ
 - (ii) 残差が決定論的変換（rename / move / 文字列置換）で、新規 control flow / data model / API shape を導入しない
 - (iii) 既存テスト + typecheck が当該変換を被覆する
 - (iv) 変更の理由を commit の本文に書き、spec を設計記録として要しない
 
-mechanical-lane を選んだら 4 条件それぞれの判定根拠を plan.md に明記する（曖昧語のみの根拠は不可）。
+mechanical-lane を選んだ場合は、4 条件それぞれの判定根拠を plan.md に明記する（曖昧語のみの根拠は不可）。
 
 ## ISO 25010 特性選択ガイド
 
 - 状態を変更する CLI を計画に使う前に、書き込み経路を通して読み、上限超過時の削除と重複時の更新を確認する。
-- 元に戻す手順が CLI による再生成に依存する場合は、元の状態を再現できるか確かめる。再現できなければ、元に戻す必要のある操作自体を避ける案を検討する。
+- 元に戻す手順が CLI による再生成に依存する場合は、元の状態を再現できるか確認する。再現できなければ、元に戻す必要のある操作自体を避ける案を検討する。
 
-計画では入出力の契約、不変条件、境界入力への期待結果を定める。設計を左右する未確認事項は計画を書く前に実測し、コマンド・スキーマ・fixture は実物に通して終了コードと出力先、既存の lint との整合まで確かめる。前例を使う場合も、その前提が今回成り立つかを調べる。検査と記録の移管をタスクに含め、委譲先に未解決の設計判断を残さない。実装で生じた計画との差と plan に無い判断は報告させ、具体化・制約の強化・新しい決定に分けて採否を判断し、設計が変わるものは承認へ戻す。
+計画では入出力の契約、不変条件、境界入力への期待結果を定める。設計を左右する未確認事項は計画を書く前に実測し、コマンド・スキーマ・fixture は実物に通して終了コードと出力先、既存の lint との整合まで確認する。前例を使う場合も、その前提が今回成り立つかを調べる。
+
+検査と記録の移管をタスクに含め、委譲先に未解決の設計判断を残さない。実装で生じた計画との差と plan にない判断は報告させ、具体化・制約の強化・新しい決定に分けて採否を判断し、設計が変わるものは承認へ戻す。
 
 | 変更の種類            | 優先的に検討する品質特性             |
 | --------------------- | ------------------------------------ |
@@ -147,68 +158,70 @@ mechanical-lane を選んだら 4 条件それぞれの判定根拠を plan.md �
 
 継続利用する文書は 7 日で消えるセッション領域から分ける。`.tmp/docs/` は GC 対象外だが clone 後の復元は保証されないため、正本と再作成できる参照を区別する。引き継ぎには確認済みの事実、決定、未決事項、読む順と最初の作業を残し、推測を事実と混ぜない。
 
-Claude の hook は wfDir を `session_id` と cwd から導出する。`/clear` 後は成果物を新 wfDir へ `cp -a` し（宛先は `workflow-cli dir` の値をリテラルで貼り、シェル変数は使わない）、再起動なら `DOCUMENT_WORKFLOW_DIR` で pin する。コマンドは [references/session-handoff.md](references/session-handoff.md)。Codex は実 thread の識別を維持し、再開対象を `--wf-dir` で指定して `sync <doc>` → `status` を確認する。別 thread のレビューや承認発話を現 thread の証跡として流用しない。
+Claude の hook は wfDir を `session_id` と cwd から導出する。`/clear` 後は成果物を新 wfDir へ `cp -a` し（宛先は `workflow-cli dir` の値をリテラルで貼り、シェル変数は使わない）、再起動なら `DOCUMENT_WORKFLOW_DIR` で pin する。コマンドは [references/session-handoff.md](references/session-handoff.md) を参照する。
+
+Codex は実 thread の識別を維持し、再開対象を `--wf-dir` で指定して `sync <doc>` → `status` を確認する。別 thread のレビューや承認発話を現 thread の証跡として流用しない。
 
 ## worktree で Document Workflow を使う
 
-wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。共有 `.tmp` の実体は checkout の外にあり、worktree を消しても残る。
+wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。共有 `.tmp` の実体は checkout の外にあり、worktree を削除しても残る。
 
 worktree に入ったセッションでは、`workflow-cli dir` の `wfDirInWorktree` または EnterWorktree の案内に出る worktree のパスで成果物を書く。本体 checkout のパスへの Write は Claude Code の隔離によって拒否される。案内されたパスは本体側の wfDir と同じファイルを指し、approvals.log と承認行の保護も同じように適用される。
 
 ## S3 デプロイ移行手順（hash normalizer 変更時）
 
-hash 正規化を変えると承認済みの進行中成果物が deny される。現行設計では正規化を変えない。変える場合は移行手順を終えるまで実装を再開しない。手順は [references/s3-migration.md](references/s3-migration.md)。
+hash 正規化を変更すると承認済みの進行中成果物が deny される。現行設計では正規化を変更しない。変更する場合は移行手順を終えるまで実装を再開しない。手順は [references/s3-migration.md](references/s3-migration.md) を参照する。
 
 ## workflow-cli サブコマンド
 
 `workflow-cli` は marker / Review Status / Reviewer Outputs 骨格 / intent-triage marker を書く。
 
-- `workflow-cli status [<path>] [--wf-dir <dir>]`: 引数なしは主文書（plan.md / spec.md）の gate 診断と tripwire 状態。二層モードでは plan-N.md ごとに `plan: plan-N.md ✓`、委任で通っていれば `plan: plan-N.md ✓ (delegated)`、または最初に満たしていない条件を添えた `plan: plan-N.md ✗ <条件>` の行も出す（`parent-spec-hash` の不一致を含む）。委任の条件から外れた plan は `✗ Approval Status (delegation: <理由>)` になる。`delegation: active` / `delegation: none` の行で、委任が有効かどうかも出す。`<path>` を渡すと、そのファイルへの Write / Edit に guard が下す判定（近道で対象外、許可している文書名、off-plan、止まるなら診断）を表示する。`<path>` は CLI を実行した dir 基準。Bash のように対象が複数あるときの集合の扱いは表示しない。承認の記録がある文書ごとに `approval via: <doc> via=<utterance|ask|unknown>` の行も出す。
-- `workflow-cli round <doc> [--extend --reason "<text>" [--full]]`: `## Reviewer Outputs (Round N)` 骨格を marker 直前に挿入し、`.round-baseline` に round 番号と時刻を記録する。文書に round が 1 つでもあれば、`--extend --reason` が要る（「レビューは 1 round」）。
-- `workflow-cli stamp <doc> --verdict pass --reviewers a+b`: 今の round の triage の記録、reviewer の実行証跡（`reviewer-runs.log`）、`review-hash`、実行層の文書ではテストの証跡を確かめ、揃っていれば厳密形の Review Status と marker を書く。marker には `hash`、`design-hash`、`review-hash`、`round=N`、plan-N.md では `parent-spec-hash` が入る。
-- `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I`: round 番号つきの intent-triage marker を書く。stamp の前に打つ。`--plan` には計画で決める指摘と、実行層のテストケースに足した指摘を、`--impl` には `impl-notes.md` に書いた指摘を数える。
-- `workflow-cli review-request <doc> --reviewer <slug> [--target <既存 agent>] [--wf-dir <dir>]`: Codex の起動前登録。文書・round・session・baseline・nonce を記録し、新規起動用の `task_name` または再レビュー用の `target` と `message_prefix` を返す。登録は実行済みの記録ではなく、後の sync が実際の起動と完了を照合するためのもの。各登録は順次行う。
-- `workflow-cli sync <doc> [--wf-dir <dir>]`: Codex の実 session の rollout を照合し、現文書・現 round の完了レビュー証跡と、提示後の利用者の明示承認を取り込む。既存証跡の再取り込みは重複記録を増やさない。任意の transcript を指定したり、reviewer 名だけを自己申告して通したりはできない。証跡不足や未知の形式ではその条件を通さず、診断する。
-- `workflow-test-evidence <doc> [--wf-dir <dir>] (-- <command> | --none --reason "<text>")`: `workflow-cli` とは別の実行ファイル。テストの実行、またはテスト無しの理由を `test-evidence.log` に記録する（「テストの証跡」）。
-- `workflow-cli ask-approval [--wf-dir <dir>]`: 承認待ち（Plan complete・Review pass・hash 一致・未承認）の文書を先頭 3 件まで選ぶ。Claude は `{"questions":[...]}` を標準出力に出すので、そのまま AskUserQuestion に渡す。Codex は文書名・hash と明示承認の説明を出し、提示する版を記録する。利用者の返答後に `sync <doc>` で取り込む。承認待ちが 0 件なら非 0。Claude の候補に spec.md があり、委任できる Scope の行があるときは質問が 2 つになる（上記「委任」）。委任で通っている plan-N.md は候補に出ない。
+- `workflow-cli status [<path>] [--wf-dir <dir>]`: 引数なしは主文書（plan.md / spec.md）の gate 診断と tripwire 状態を表示する。二層モードでは plan-N.md ごとに `plan: plan-N.md ✓`、委任で通っていれば `plan: plan-N.md ✓ (delegated)`、または最初に満たしていない条件を添えた `plan: plan-N.md ✗ <条件>` の行も出力する（`parent-spec-hash` の不一致を含む）。委任の条件から外れた plan は `✗ Approval Status (delegation: <理由>)` になる。`delegation: active` / `delegation: none` の行で、委任が有効かどうかも表示する。`<path>` を渡すと、そのファイルへの Write / Edit に guard が下す判定（近道で対象外、許可している文書名、off-plan、停止する場合は診断）を表示する。`<path>` は CLI を実行した dir 基準である。Bash のように対象が複数あるときの集合の扱いは表示しない。承認の記録がある文書ごとに `approval via: <doc> via=<utterance|ask|unknown>` の行も出力する。
+- `workflow-cli round <doc> [--extend --reason "<text>" [--full]]`: `## Reviewer Outputs (Round N)` 骨格を marker 直前に挿入し、`.round-baseline` に round 番号と時刻を記録する。文書に round が 1 つでもあれば、`--extend --reason` が必要である（「レビューは 1 round」を参照）。
+- `workflow-cli stamp <doc> --verdict pass --reviewers a+b`: 現在の round の triage の記録、reviewer の実行証跡（`reviewer-runs.log`）、`review-hash`、実行層の文書ではテストの証跡を確認し、揃っていれば厳密形の Review Status と marker を書く。marker には `hash`、`design-hash`、`review-hash`、`round=N`、plan-N.md では `parent-spec-hash` が入る。
+- `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I`: round 番号つきの intent-triage marker を書く。stamp の前に実行する。`--plan` には計画で決める指摘と、実行層のテストケースに追加した指摘を、`--impl` には `impl-notes.md` に書いた指摘をカウントする。
+- `workflow-cli review-request <doc> --reviewer <slug> [--target <既存 agent>] [--wf-dir <dir>]`: Codex の起動前登録である。文書・round・session・baseline・nonce を記録し、新規起動用の `task_name` または再レビュー用の `target` と `message_prefix` を返す。登録は実行済みの記録ではなく、後の sync が実際の起動と完了を照合するためのものである。各登録は順次行う。
+- `workflow-cli sync <doc> [--wf-dir <dir>]`: Codex の実 session の rollout を照合し、現文書・現 round の完了レビュー証跡と、提示後のユーザーの明示承認を取り込む。既存証跡の再取り込みは重複記録を増やさない。任意の transcript を指定したり、reviewer 名だけを自己申告して通したりはできない。証跡不足や未知の形式ではその条件を通さず、診断する。
+- `workflow-test-evidence <doc> [--wf-dir <dir>] (-- <command> | --none --reason "<text>")`: `workflow-cli` とは別の実行ファイルである。テストの実行、またはテストなしの理由を `test-evidence.log` に記録する（「テストの証跡」を参照）。
+- `workflow-cli ask-approval [--wf-dir <dir>]`: 承認待ち（Plan complete・Review pass・hash 一致・未承認）の文書を先頭 3 件まで選ぶ。Claude は `{"questions":[...]}` を標準出力に出すため、そのまま AskUserQuestion に渡す。Codex は文書名・hash と明示承認の説明を出し、提示する版を記録する。ユーザーの返答後に `sync <doc>` で取り込む。承認待ちが 0 件なら非 0 を返す。Claude の候補に spec.md があり、委任できる Scope の行があるときは質問が 2 つになる（上記「委任」を参照）。委任で通っている plan-N.md は候補に出ない。
 
-Approval 行をモデルが直接変える操作は拒否し、`sync` の照合済み承認だけが記録処理を通じて更新する。wfDir は `--wf-dir`（`isStrictlyUnderProjectSubdir` で検証し、`.tmp/sessions` の外なら既定 dir に切り替えず非 0）か、harness ごとの開始 root と実 session から導出する（起動時 pin があればそれ）。`--wf-dir` が session の dir と違えば警告する。`workflow-cli dir` は wfDir と決定元を出す。Codex の識別に失敗したときに Claude の環境変数を代入して代用しない。
+Approval 行をモデルが直接変える操作は拒否し、`sync` の照合済み承認だけが記録処理を通じて更新する。wfDir は `--wf-dir`（`isStrictlyUnderProjectSubdir` で検証し、`.tmp/sessions` の外なら既定 dir に切り替えず非 0）か、harness ごとの開始 root と実 session から導出する（起動時 pin があればそれを使う）。`--wf-dir` が session の dir と違えば警告する。`workflow-cli dir` は wfDir と決定元を出す。Codex の識別に失敗したときに Claude の環境変数を代入して代用しない。
 
 ## レビューは 1 round
 
-1 つの文書のレビューは 1 round で終える。round を重ねると、前の round の修正で足した文が次の round の指摘の対象になり、指摘が減らなかったからである。
+1 つの文書のレビューは 1 round で終える。round を重ねると、前の round の修正で追記した文が次の round の指摘の対象になり、指摘が減らなかったためである。
 
-- レビュー依頼には、利用者が決めた採否と反映先を黙って変更していないかの確認を含める。
-- 指摘の採否は元の依頼と決定範囲で判断し、依頼を縮める提案も範囲外へ広げる提案もそのまま採らない。plan のレビューは spec の決定を前提に実物との整合を確かめる。
+- レビュー依頼には、ユーザーが決めた採否と反映先を黙って変更していないかの確認を含める。
+- 指摘の採否は元の依頼と決定範囲で判断し、依頼を縮める提案も範囲外へ広げる提案もそのまま採らない。plan のレビューは spec の決定を前提に実物との整合を確認する。
 - reviewer が報告する指摘は 3 種類である。後で痛みが大きいもの（戻せない決定、セキュリティの問題）、実装へ進むのに足りないもの、通常の使い方で起きる欠陥（入力と期待結果を添えたテストとして受ける）。
 
-**round の数え方**: 文書にある `## Reviewer Outputs (Round N)` の見出しの総数で数える。見出しが無ければ素の `round` が Round 1 を挿す。1 つでもあれば、素の `round` は拒否される。
+**round の数え方**: 文書にある `## Reviewer Outputs (Round N)` の見出しの総数でカウントする。見出しがなければ素の `round` が Round 1 を挿入する。1 つでもあれば、素の `round` は拒否される。
 
-**もう一度レビューが要るとき**: 利用者に理由を添えて頼む。利用者が認めたら `workflow-cli round <doc> --extend --reason "<理由>"` を使う。このときの reviewer は、前の round の verdict から決まる。`logic-validator`、verdict が `pass` で始まらない reviewer、前の round に現れない必須の reviewer を再実行し、残りは引き継ぐ。`--full` を付けると全員を再実行する。延長は `round-extensions.log` に記録され、`status` と `ask-approval` が回数を出す。
+**もう一度レビューが必要なとき**: ユーザーに理由を添えて依頼する。ユーザーが認めたら `workflow-cli round <doc> --extend --reason "<理由>"` を使う。このときの reviewer は前の round の verdict から決まり、`logic-validator`、verdict が `pass` で始まらない reviewer、前の round に現れない必須の reviewer を再実行し、残りは引き継ぐ。`--full` を付けると全員を再実行する。延長は `round-extensions.log` に記録され、`status` と `ask-approval` が回数を出力する。
 
-**stamp は反映の後に 1 回**: 計画で決める指摘を文書に反映してから、`stamp --verdict pass` を打つ。stamp は、設計を書く節（Key Decisions、Alternative Approaches、Files、Scope、Tasks）の hash を marker の `review-hash` に書く。同じ round の 2 回目以降の stamp は、今の文書から計算した値が `review-hash` と同じときだけ通る。設計の節を直した後の再 stamp と、`review-hash` の無い古い marker の後の再 stamp は拒否され、`--extend` の round が要る。設計の節のほか（Risks、テストケースの追記など）を直しただけなら、再 stamp できる。
+**stamp は反映の後に 1 回**: 計画で決める指摘を文書に反映してから、`stamp --verdict pass` を実行する。stamp は設計を書く節（Key Decisions、Alternative Approaches、Files、Scope、Tasks）の hash を marker の `review-hash` に書く。同じ round の 2 回目以降の stamp は、現在の文書から計算した値が `review-hash` と同じときだけ通る。設計の節を修正した後の再 stamp と、`review-hash` のない古い marker の後の再 stamp は拒否され、`--extend` の round が必要である。設計の節以外（Risks、テストケースの追記など）を修正しただけなら、再 stamp できる。
 
 ## テストの証跡
 
-実行層の文書（plan-N.md、単層の plan.md）の stamp は、テストを実際に流した記録を求める。設計層の spec.md には求めない。
+実行層の文書（plan-N.md、単層の plan.md）の stamp は、テストを実際に実行した記録を求める。設計層の spec.md には求めない。
 
-- **記録する**: `workflow-test-evidence <doc> -- <command>`。渡したコマンドを shell を介さずに実行し、終了コードと出力の末尾を `<wfDir>/test-evidence.log` に書く。記録を書いたら、コマンドが落ちていても、この実行ファイルの終了コードは 0 である。
+- **記録する**: `workflow-test-evidence <doc> -- <command>` を実行する。渡したコマンドを shell を介さずに実行し、終了コードと出力の末尾を `<wfDir>/test-evidence.log` に書く。記録を書いたら、コマンドが失敗していても、この実行ファイルの終了コードは 0 である。
 - **テストの置き場**: 承認前のテストは scratchpad に書く。承認前にリポジトリへ書くことは guard が拒否する。
-- **証跡として認められる記録**: git の管理下に無い、テストらしい名前のファイル（`*.test.*`、`*.spec.*`、`test_*`、`*_test.*`、`*_spec.*`、`_` を `-` に替えた `test-*`・`*-test.*`・`*-spec.*`、または `test`・`tests`・`__tests__`・`spec` のディレクトリの下）を引数に持つ実行が、0 でない終了コードで終わった記録。追跡されているテストファイルや、作業ツリーの中のディレクトリが引数に含まれる実行は認められない。元から落ちているテストや不安定なテストは証跡にならない。
-- **テストを書けない計画**: 文書だけを直す計画などは、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。
-- **本文を直したら流し直す**: 記録は本文の hash に結び付く。指摘を反映し終えてから記録する。
-- **承認の質問に出る**: `ask-approval` は、選択肢の説明文に記録の要約（`test: exit=<n> <コマンド>` か `NO TEST: <理由>`）を入れる。コマンド、終了コード、出力の末尾の全体は標準エラーに出るので、Executive Summary に写す。
+- **証跡として認められる記録**: git 管理下にない、テストらしい名前のファイル（`*.test.*`、`*.spec.*`、`test_*`、`*_test.*`、`*_spec.*`、`_` を `-` に替えた `test-*`・`*-test.*`・`*-spec.*`、または `test`・`tests`・`__tests__`・`spec` のディレクトリ配下）を引数に持つ実行が、0 でない終了コードで終わった記録である。追跡されているテストファイルや、作業ツリー内のディレクトリが引数に含まれる実行は認められない。元から失敗しているテストや不安定なテストは証跡にならない。
+- **テストを書けない計画**: 文書だけを修正する計画などは、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。
+- **本文を修正したら流し直す**: 記録は本文の hash に結び付くため、指摘を反映し終えてから記録する。
+- **承認の質問に出る**: `ask-approval` は、選択肢の説明文に記録の要約（`test: exit=<n> <コマンド>` か `NO TEST: <理由>`）を入れる。コマンド、終了コード、出力の末尾の全体は標準エラーに出るため、Executive Summary に写す。
 - **保護**: `test-evidence.log` への Write、Edit、MultiEdit は guard が拒否する。このログを書くのは `workflow-test-evidence` だけである。
 
 ## 記録の移し方
 
-移す前に、原本の見出し一覧と移管先の本文を突き合わせる。完了計画を削除する前は、パスだけでなく隣のファイル名・節名・間接参照も検索し、決定や却下理由を読むために要る内容が失われないか確かめる。現行値を載せる文書はコードの定数と照合し、過去の記録には測定時点を明記する。
+移す前に、原本の見出し一覧と移管先の本文を突き合わせる。完了計画を削除する前は、パスだけでなく隣のファイル名・節名・間接参照も検索し、決定や却下理由を読むために必要な内容が失われないか確認する。現行値を載せる文書はコードの定数と照合し、過去の記録には測定時点を明記する。
 
-作業の終わりに、決まった節を恒久の文書へ移し、spec・research・plan は残さない。移す作業は計画の最後のタスクにする。移して commit した後、次のフローを同じセッションで始めるときは `workflow-cli reset` で直下を退避する（`followups/` が残っていると拒否される）。節と行き先の表、最後のタスクの書き方、残件を書く時点、`docs/plans/` に置くもの、作業ツリーに無い記録の指し方は [references/record-migration.md](references/record-migration.md) にある。計画の最後のタスクを書くとき、作業を終えるとき、応答に残件が出たときに読む。
+作業の終わりに、決まった節を恒久の文書へ移し、spec・research・plan は残さない。移す作業は計画の最後のタスクにする。移して commit した後、次のフローを同じセッションで始めるときは `workflow-cli reset` で直下を退避する（`followups/` が残っていると拒否される）。節と行き先のテーブル、最後のタスクの書き方、残件を書く時点、`docs/plans/` に置くもの、作業ツリーにない記録の指し方は [references/record-migration.md](references/record-migration.md) にある。計画の最後のタスクを書くとき、作業を終えるとき、応答に残件が出たときに読む。
 
 ## prose だけの変更での追加レビュアー
 
-`## Files`（`~/.claude/hooks/lib/workflow-files.ts` の `parseFilesPaths`、guard と同じパーサ）のパスが 1 件以上あり、全件の拡張子（末尾の `.tmpl` は外して判定）が `.md` / `.mdx` / `.markdown` / `.txt` / `.rst` / `.adoc` なら、full round の推奨にキーワード選定の追加レビュアーを付けず、推奨文に skip の理由を 1 行出す。必須 reviewer は変わらない。Files が無い・空ならキーワード選定に戻る。spec.md は Files を持たないので常にキーワード選定になる。コードを触るのに Files に書き漏れがあると prose と判定されるので、推奨文は Files の補正を促す。
+`## Files`（`~/.claude/hooks/lib/workflow-files.ts` の `parseFilesPaths`、guard と同じパーサ）のパスが 1 件以上あり、全件の拡張子（末尾の `.tmpl` は外して判定）が `.md` / `.mdx` / `.markdown` / `.txt` / `.rst` / `.adoc` なら、full round の推奨にキーワード選定の追加レビュアーを付けず、推奨文に skip の理由を 1 行出力する。必須 reviewer は変わらない。Files がないか空ならキーワード選定に戻る。spec.md は Files を持たないため常にキーワード選定になる。コードを触るのに Files に書き漏れがあると prose と判定されるため、推奨文は Files の補正を促す。
 
 ## reviewer 実行台帳（reviewer-runs.log）
 
@@ -218,22 +231,22 @@ Codex は起動前の `review-request` と、`sync <doc>` が読む実起動・�
 
 ## reviewer の委譲先を route で決める
 
-operator guide の共通フロー 5.4 と 6 の詳細。
+operator guide の共通フロー 5.4 と 6 の詳細である。
 
-- round ごとに、reviewer を起動する前に `delegation route --harness <claude|codex> --kind review --size <S|M|L>` を 1 回引く。規模は文書の最初の `## Reviewer Outputs` より前の行数で、150 行以下が S、400 行以下が M、それより長ければ L。round を重ねても規模が変わらないように、Reviewer Outputs は数えない。
+- round ごとに、reviewer を起動する前に `delegation route --harness <claude|codex> --kind review --size <S|M|L>` を 1 回引く。規模は文書の最初の `## Reviewer Outputs` より前の行数で、150 行以下が S、400 行以下が M、それより長ければ L である。round を重ねても規模が変わらないように、Reviewer Outputs はカウントしない。
 - **Claude Code**: 推奨が codex（Terra か Luna max）なら下記の `executor: codex` の経路で起動する。Sonnet の推奨または route 自体の失敗では Agent を使う。
-- **Codex**: 比較基準は codex-luna-max。下記「Codex の native reviewer」の経路を使う。Sonnet/haiku/Agent を要求せず、route 自体が失敗したらメインループで継続する。委譲先の失敗は model-offloading skill の再 route 手順に従う。必須の独立レビューをメインループの自己申告で代替しない。独立 reviewer を起動できなければその制約を報告し、pass にしない。
+- **Codex**: 比較基準は codex-luna-max である。下記「Codex の native reviewer」の経路を使う。Sonnet/haiku/Agent を要求せず、route 自体が失敗したらメインループで継続する。委譲先の失敗は `model-offloading` スキルの再 route 手順に従う。必須の独立レビューをメインループの自己申告で代替しない。独立 reviewer を起動できなければその制約を報告し、pass にしない。
 - 同じ round の全 reviewer に同じ推奨を使う。Claude Code では Codex が失敗して Sonnet でやり直す場合がある。
-- 例外は、route が `試す effort:` の行を出したときである。その round に起動する reviewer が 2 名以上いて `scope-justification-reviewer` がその中にいれば、その 1 名だけ effort を下げる。依頼の `model:` は `推奨:` の行から、`effort:` は `試す effort:` の行から取る。前の round から引き継いだ reviewer は数えない。条件の理由は `~/.claude/rules/model-offloading.md` の手順 4 にある。
-- 試した effort を Codex が拒んだら、拒否された起動の行を `delegation lapse <id>` で閉じる。同じ reviewer は `推奨:` の行の effort で起動し直す。値を消す PR の扱いは、同じ rule の手順 3 の例外にある。
-- 結果を確かめて triage が済んだら、各 reviewer を `delegation record <id> --kind review --size <S|M|L> --verdict <adopted|patched|discarded> --triage-excluded <N>` で記録する。指摘をそのまま反映したら adopted、直して反映したら patched、全部除外したら discarded。`redone` は使わない。
-- Claude の Sonnet の reviewer の id は `[delegation]` の行から取る。Claude から Codex CLI で実行した reviewer の id は下記の選び方で pending の行を選ぶ。Codex native reviewer に pending が無い場合も、実際の model/effort を `record --manual --harness codex-cli` で記録する。manual では `--triage-excluded` を付けない。Workflow の `sync` は採否台帳の record の代わりにはならない。
+- 例外は、route が `試す effort:` の行を出したときである。その round に起動する reviewer が 2 名以上いて `scope-justification-reviewer` がその中にいれば、その 1 名だけ effort を下げる。依頼の `model:` は `推奨:` の行から、`effort:` は `試す effort:` の行から取る。前の round から引き継いだ reviewer はカウントしない。条件の理由は `~/.claude/rules/model-offloading.md` の手順 4 にある。
+- 試した effort を Codex が拒んだら、拒否された起動の行を `delegation lapse <id>` で閉じる。同じ reviewer は `推奨:` の行の effort で起動し直す。値を削除する PR の扱いは、同じ rule の手順 3 の例外にある。
+- 結果を確認して triage が済んだら、各 reviewer を `delegation record <id> --kind review --size <S|M|L> --verdict <adopted|patched|discarded> --triage-excluded <N>` で記録する。指摘をそのまま反映したら adopted、修正して反映したら patched、全部除外したら discarded とする。`redone` は使わない。
+- Claude の Sonnet の reviewer の id は `[delegation]` の行から取る。Claude から Codex CLI で実行した reviewer の id は下記の選び方で pending の行を選ぶ。Codex native reviewer に pending がない場合も、実際の model/effort を `record --manual --harness codex-cli` で記録する。manual では `--triage-excluded` を付けない。Workflow の `sync` は採否台帳の record の代わりにはならない。
 
 ## Codex の native reviewer
 
 Codex の親 session から `collaboration.spawn_agent` を使う。Claude の reviewer 定義を使う場合は役割の指示本文を読み、`executor:` の Claude 専用の起動指示は実行しない。
 
-1. `workflow-cli round <doc>` を実行し、文書の絶対パス・現 round・必要な reviewer を確かめる。
+1. `workflow-cli round <doc>` を実行し、文書の絶対パス・現 round・必要な reviewer を確認する。
 2. reviewer ごとに `workflow-cli review-request <doc> --reviewer <slug>` を順次実行する。書き込みを伴う登録を並行させない。返却された nonce 付き `task_name` をそのまま新規起動に使う。返却の `message_prefix` は、可能なら依頼の先頭に置く。形式は次の 1 行 JSON である。
 
    ```text
@@ -246,20 +259,20 @@ Codex の親 session から `collaboration.spawn_agent` を使う。Claude の r
 
 ## reviewer を Codex で実行する
 
-Claude Code の reviewer の依頼には、`workflow-cli round <doc>` が reviewer ごとに出す `workflow-review:` の行を先頭に置く。`executor: codex` の依頼では 5 行の設定の直後、6 行目に置く。行が無い記録は `stamp` に数えられない。記録が不足した場合は `stamp` が出す行を使って reviewer を起動し直せる。どうしても戻せない場合は `workflow-cli reset` で退避する。
+Claude Code の reviewer の依頼には、`workflow-cli round <doc>` が reviewer ごとに出す `workflow-review:` の行を先頭に置く。`executor: codex` の依頼では 5 行の設定の直後、6 行目に置く。行がない記録は `stamp` にカウントされない。記録が不足した場合は `stamp` が出す行を使って reviewer を起動し直せる。どうしても戻せない場合は `workflow-cli reset` で退避する。
 
 Claude Code では、帳簿に載る reviewer を `executor: codex` の依頼で Codex CLI に実行させられる。Codex の親 session では上記の native reviewer を使う。
 
-- 起動ごとに scratchpad に新しいディレクトリを作り、そこに brief を書く。やり直すときも別のディレクトリを使う。依頼は `executor: codex` / `brief: <パス>` / `root: <パス>` / `model: <モデル>` / `effort: <effort>` の 5 行に続けて `workflow-review:` の行を置き、Agent の `model: "haiku"` で起動する。haiku は定義の 1 行に従って `~/.claude/scripts/reviewer-codex-run.ts` を実行し、その出力を返すだけ。
+- 起動ごとに scratchpad に新しいディレクトリを作り、そこに brief を書く。やり直すときも別のディレクトリを使う。依頼は `executor: codex` / `brief: <パス>` / `root: <パス>` / `model: <モデル>` / `effort: <effort>` の 5 行に続けて `workflow-review:` の行を置き、Agent の `model: "haiku"` で起動する。haiku は定義の 1 行に従って `~/.claude/scripts/reviewer-codex-run.ts` を実行し、その出力を返すだけである。
 - `model:` と `effort:` は `delegation route --kind review` の推奨行（Terra か Luna max）の括弧内にある起動コマンドから、`-m` と `model_reasoning_effort=` の値だけを書く。括弧内のコマンドはそのまま起動しない。依頼の 5 行では値に引用符を付けない。haiku は Bash の起動コマンドを組み立てるときに、4 つの値を単引用符で囲む。`model:` は `^gpt-[0-9a-z.-]{1,32}$`、`effort:` は `low|medium|high|xhigh|max` に一致しなければならず、省略もできない。
-- 古い 3 行の依頼は定義の検査で失敗するので、その reviewer を `executor: codex` 無しで実行し直す。
+- 古い 3 行の依頼は定義の検査で失敗するため、その reviewer を `executor: codex` なしで実行し直す。
 - haiku の返答を起動完了の合図として使う。`reviewed-by: codex failed` で始まるときは答えを読まず、返答の `reason` を記録する。`bad-arguments: request` は依頼の行の不足、`bad-arguments: quote` は値に単引用符か改行があったことを示す。スクリプトも検査に失敗すると `bad-arguments: <理由>` を返す。
-- それ以外の返答では、依頼に使った brief と reviewer 名で `bun ~/.claude/scripts/reviewer-codex-answer.ts '<brief>' <reviewer>` を実行する。終了コード 0 なら標準出力を Reviewer Outputs に写す。終了コード 1 なら `answer-invalid` の理由を記録する。どちらの経路でも失敗した reviewer は `executor: codex` 無しで実行し直す。
+- それ以外の返答では、依頼に使った brief と reviewer 名で `bun ~/.claude/scripts/reviewer-codex-answer.ts '<brief>' <reviewer>` を実行する。終了コード 0 なら標準出力を Reviewer Outputs に写す。終了コード 1 なら `answer-invalid` の理由を記録する。どちらの経路でも失敗した reviewer は `executor: codex` なしで実行し直す。
 - Reviewer Outputs の各 reviewer に `- executor: codex <model>/<effort> (via haiku)` か `- executor: claude (sonnet)` の行を書く。実行し直したら `- note: codex failed (<理由>)` も書いてから stamp する。
-- 見出しは reviewer 名だけにする。hook が見出しを reviewer 名として読むため。
-- 採用率の記録は、reviewer の結果を確かめた後にメインループが `delegation record` で付ける。reviewer の背景の Bash `codex exec` は、親のセッションと同じ sessionId で pending に open の行を作る。`[delegation]` の行は出ず、id も返答に載らないので、次の手順で行を選ぶ。
-  - `~/.local/share/delegation-ledger/pending/*.json` から、次の 6 条件をすべて満たす行を選ぶ。sessionId が自分のセッションと等しい / `closedAt` が無い / harness が `codex-cli` / invocation の先頭が `reviewer-codex-run` か `reviewer-run`（logic-validator は起動口 `reviewer-run.ts` を通る） / model と effort が依頼の値と等しい / `openedAt` が今回の reviewer を起動した時刻以降。reviewer の数より多ければ `openedAt` の新しい順に reviewer の数だけ取る。
-  - reviewer 1 名につき 1 行ずつ `delegation record <id> --kind review --size <S|M|L> --verdict <…>` を打つ。同じ round の reviewer には同じ `--size` を書く（size は route の集計の単位で、行ごとに変えると集計が割れる）。
-  - `bad-arguments` で終わった起動の行は委譲先の結果ではないので、record せず `delegation lapse <id>` で閉じる。
+- 見出しは reviewer 名だけにする。hook が見出しを reviewer 名として読むためである。
+- 採用率の記録は、reviewer の結果を確認した後にメインループが `delegation record` で付ける。reviewer の背景の Bash `codex exec` は、親のセッションと同じ sessionId で pending に open の行を作る。`[delegation]` の行は出ず、id も返答に載らないため、次の手順で行を選ぶ。
+  - `~/.local/share/delegation-ledger/pending/*.json` から、次の 6 条件をすべて満たす行を選ぶ。sessionId が自身のセッションと等しい / `closedAt` がない / harness が `codex-cli` / invocation の先頭が `reviewer-codex-run` か `reviewer-run`（logic-validator は起動口 `reviewer-run.ts` を通る） / model と effort が依頼の値と等しい / `openedAt` が今回の reviewer を起動した時刻以降。reviewer の数より多ければ `openedAt` の新しい順に reviewer の数だけ取る。
+  - reviewer 1 名につき 1 行ずつ `delegation record <id> --kind review --size <S|M|L> --verdict <…>` を実行する。同じ round の reviewer には同じ `--size` を書く（size は route の集計単位であり、行ごとに変えると集計が割れる）。
+  - `bad-arguments` で終わった起動の行は委譲先の結果ではないため、record せず `delegation lapse <id>` で閉じる。
   - 合う行が足りなければ、足りない分を `delegation record --manual --harness codex-cli --model <m> --effort <e> --kind review --size <S|M|L> --verdict <…>` で記録する。
-  - record も lapse もしなかった行は 7 日で lapse になり、その委譲先の lapse 比を押し上げて、route の規則 1 から黙って外れうる。閉じ忘れないこと。
+  - record も lapse もしなかった行は 7 日で lapse になり、その委譲先の lapse 比を押し上げて、route のルール 1 から黙って外れうるため、閉じ忘れないようにする。

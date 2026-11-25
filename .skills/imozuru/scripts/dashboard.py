@@ -285,7 +285,7 @@ def write_bundle(topics: list[dict], root: Path, dest: Path) -> int:
     for f in files:
         print(f)
     print(f"→ {dest}（{len(files)} ファイル・{size / 1e6:.1f} MB。原文は入れていない）")
-    print("注意: 詳細レポートと抜き書きには原文からの引用が入る。束を人に渡すときや公開の場所へ置くときは中身を確かめる")
+    print("注意: 詳細レポートと抜き書きには原文からの引用が入る。束を人に渡すときや公開の場所へ置くときは中身を確認する")
     return 0
 
 
@@ -392,7 +392,7 @@ def make_handler(root: Path, runs: list[dict], token: str):
             if token and not any(secrets.compare_digest(token.encode("utf-8", errors="surrogateescape"),
                                                        s.encode("utf-8", errors="surrogateescape"))
                                  for s in (given, cookie.get("imozuru", ""))):
-                return self.reply(403, "text/plain; charset=utf-8", "合言葉が要る（起動したときに出た URL で開く）".encode())
+                return self.reply(403, "text/plain; charset=utf-8", "合言葉が必要である（起動したときに出た URL で開く）".encode())
             if path == "/manifest.webmanifest":
                 return self.reply(200, "application/manifest+json", json.dumps(manifest(token), ensure_ascii=False).encode())
             topics = collect(root, runs)
@@ -404,7 +404,7 @@ def make_handler(root: Path, runs: list[dict], token: str):
                 docs = {(t["slug"], n): root / t["slug"] / n for t in topics for n, _ in t["docs"]}
                 src = docs.get((slug, name))
                 if src is None or not topic_file(src):
-                    return self.reply(404, "text/plain; charset=utf-8", "無い".encode())
+                    return self.reply(404, "text/plain; charset=utf-8", "ない".encode())
                 q = parse_qs(query)
                 body = with_back(name, src.read_bytes(), slug, hud="embed" not in q, print_now="print" in q)
                 ctype = "text/html; charset=utf-8"
@@ -448,12 +448,12 @@ def serve(root: Path, runs: list[dict], port: int) -> int:
     token = os.environ.get("IMOZURU_SERVE_TOKEN")
     # 固定の短い鍵は総当たりできるので、生成する鍵と同様に十分な長さを求める（2026-10-22 脆弱性レビュー）
     if token is not None and len(token) < 16:
-        print("IMOZURU_SERVE_TOKEN は16文字以上にしてください", file=sys.stderr)
+        print("IMOZURU_SERVE_TOKEN は16文字以上にする", file=sys.stderr)
         return 2
     token = token if token is not None else secrets.token_urlsafe(16)
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(root, runs, token))
     print(f"→ http://127.0.0.1:{port}/?k={token}", flush=True)
-    print("この PC の中だけで開いている。スマホへは Tailscale serve で中継する（SKILL.md）。止めるときは Ctrl+C", flush=True)
+    print("この PC の中だけで開いている。スマホへは Tailscale serve で中継する（SKILL.md）。停止するときは Ctrl+C", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -485,7 +485,7 @@ def main() -> int:
         del args[i:i + 2]
     root = Path(args[0] if args else "~/.local/share/imozuru").expanduser()
     if not root.is_dir():
-        print(f"調査の置き場が無い: {root}", file=sys.stderr)
+        print(f"調査の置き場がない: {root}", file=sys.stderr)
         return 2
     topics = collect(root, load_runs(runs_path))
     for t in topics:
@@ -1656,16 +1656,16 @@ def topic_html(t: dict) -> str:
 # 画面名は、名前だけで何の画面かが分かる語にする（同「画面名は　自己紹介でなくてはならない」で紙面→トピック詳細）。
 # 部品は CSS のセレクタで、{dev} は端末（sp・pc）、{t} は撮るトピック詳細に置き換える
 GUIDE_SCREENS = [
-    ("home", "ホーム", [(".inst", "1", "アプリとして入れる。配信した画面（--serve）で開いたときに表示します", ""),
-                       (".fb", "2", "作者へ感想・要望を送る。送り先のフォームがあるときに表示します", ""), (".help", "3", "ヘルプを表示", ""),
-                       (".card.tally", "4", "全トピックの集計。下方に終了理由・原文の取得元・周回数の内訳が続きます", ""),
+    ("home", "ホーム", [(".inst", "1", "アプリとして入れる。配信した画面（--serve）で開いたときに表示する", ""),
+                       (".fb", "2", "作者へ感想・要望を送る。送り先のフォームがあるときに表示する", ""), (".help", "3", "ヘルプを表示", ""),
+                       (".card.tally", "4", "全トピックの集計。下方に終了理由・原文の取得元・周回数の内訳が続く", ""),
                        (".menu", "A", "サイドバーを表示", "sp")]),
-    ("side", "サイドバー", [(".home-link", "5", "ロゴ。押すとホームへ移動します", ""), (".find", "6", "検索欄", ""),
+    ("side", "サイドバー", [(".home-link", "5", "ロゴ。押すとホームへ移動する", ""), (".find", "6", "検索欄", ""),
                            (".pager.{dev}", "7", "ページ送り", ""),
                            ("aside li:first-child a", "8", "トピック1件。題名と日付。左端の色は終了理由の分類", ""),
                            (".menu", "B", "サイドバーを閉じる", "sp"),
-                           (".grip", "A", "サイドバーの幅を調整するつまみ。押すと折り畳みます", "pc")]),
-    ("topic", "トピック詳細", [("{t} dl.facts", "9", "トピックの記録", ""), ("{t} .docs", "10", "文書。選択すると、この枠内に表示します", ""),
+                           (".grip", "A", "サイドバーの幅を調整するつまみ。押すと折り畳む", "pc")]),
+    ("topic", "トピック詳細", [("{t} dl.facts", "9", "トピックの記録", ""), ("{t} .docs", "10", "文書。選択すると、この枠内に表示する", ""),
                       ("{t} ul.claims", "11", "調査の論点と、原文の有無を示す印", "")]),
     ("doc", "文書閲覧", [(".docview iframe", "12", "表示中の文書", ""), (".dochud", "13", "トピック詳細へ戻る", ""),
                      (".docprint", "14", "この文書を PDF で保存（印刷）", "")]),
@@ -1686,7 +1686,7 @@ def shot_html(name: str, caption: str, legend: list[tuple[str, str, str, str]]) 
     items = "".join(f'<li><span class="n{"" if n.isdigit() else " only"}">{esc(n)}</span>{esc(t)}</li>' for _, n, t, _ in legend)
     # 題 → 図 → 番号の説明の順。何の画面かを先に読んでから図を見る（2026-10-22 かしぇ「ガメンタイトル→スクショ→解説がいいな」）
     return (f'<figure class="shot"><figcaption>{esc(caption)}</figcaption>'
-            f'<img src="{src}" alt="{esc(caption)}。番号の印は下の説明と対応しています" loading="lazy"><ol class="legend">{items}</ol></figure>')
+            f'<img src="{src}" alt="{esc(caption)}。番号の印は下の説明と対応している" loading="lazy"><ol class="legend">{items}</ol></figure>')
 
 
 # 分類の意味。画面には名前だけを出し、意味は説明のページに置く
@@ -1738,8 +1738,8 @@ def guide_html(topics: list[dict]) -> str:
         return f'<span class="chip {reason_cls({"reason_class": label})}">{esc(label)}</span>'
     rules = "".join(f"<tr><td>{reason_chip(label)}</td><td>{esc(REASON_MEANING.get(label, ''))}</td><td>{esc('・'.join(words))}</td></tr>"
                     for label, words in REASON_RULES)
-    rules += f"<tr><td>{reason_chip('記録欠落')}</td><td>台帳に記録が無い</td><td>—</td></tr>"
-    fetch = (f"取得の成否の記録は {len(fetch_topics)}件にあります。" if fetch_topics else "取得の成否の記録があるトピックはまだありません。")
+    rules += f"<tr><td>{reason_chip('記録欠落')}</td><td>台帳に記録がない</td><td>—</td></tr>"
+    fetch = (f"取得の成否の記録は {len(fetch_topics)}件にある。" if fetch_topics else "取得の成否の記録があるトピックはまだない。")
 
     # 画面構成は、図があれば図で見せる。図が無いときだけ文字の3行で書く。
     # スマホとパソコンの図を1組ずつ畳みに入れる。両方とも開いた状態で書き、スクリプトが見ている端末の組だけを開いたまま残す
@@ -1748,9 +1748,9 @@ def guide_html(topics: list[dict]) -> str:
                           for dev in ("sp", "pc"))
     shots = "".join(f'<details class="more" data-dev="{dev}" open><summary>{label}</summary><div class="more-body">{html_}</div></details>'
                     for dev, label, html_ in (("sp", "スマホの画面", shots_sp), ("pc", "パソコンの画面", shots_pc)) if html_)
-    parts = ('<ul class="parts"><li><b>ホーム</b>最初に表示される画面です。全トピックの集計として、終了理由・原文の取得元・周回数の内訳を並べます</li>'
-             '<li><b>サイドバー</b>トピックを新しい順に並べます。パソコンでは常に表示し、スマホでは左上のボタンで表示します。左端の色の帯は終了理由の分類です</li>'
-             '<li><b>トピック詳細</b>サイドバーで選択したトピックの記録と文書です</li></ul>')
+    parts = ('<ul class="parts"><li><b>ホーム</b>最初に表示される画面である。全トピックの集計として、終了理由・原文の取得元・周回数の内訳を並べる</li>'
+             '<li><b>サイドバー</b>トピックを新しい順に並べる。パソコンでは常に表示し、スマホでは左上のボタンで表示する。左端の色の帯は終了理由の分類である</li>'
+             '<li><b>トピック詳細</b>サイドバーで選択したトピックの記録と文書である</li></ul>')
 
     def more(summary: str, body: str) -> str:
         return f'<details class="more"><summary>{summary}</summary><div class="more-body">{body}</div></details>'
@@ -1758,59 +1758,59 @@ def guide_html(topics: list[dict]) -> str:
     # 段は SKILL.md の「流れ」の 0〜4 と同じ番号と順にする。あとで SKILL.md を読む人が対応を取れるように
     # （2026-10-22 かしぇ「調べものの流れ　←スキルのフロー　とか　がいいかも」）
     flow = "".join(f"<li><div class=\"flow-step\">{esc(step)}。<span class=\"to\">{esc(item)}</span></div></li>" for step, item in (
-        ("調査する疑問と、回答に必要な論点を3〜6個決定します。論点は「定番の手法は何か」「どこで失敗するか」のように、疑問を分割した小さな設問です", "調査の論点"),
-        ("その分野の用語・人物・媒体を探索し、地図（map.md）に記録します。ここまでを0周目と呼びます", "文書の map.md"),
-        ("引用・リンク・著者を追跡して原文を保存し、地図に追記します。一巡を1周と数えます", "周回数・原文・取得元"),
-        ("各周の終了時に、継続か終了かを判断します。全論点に原文が付く、新規の資料が出現しなくなる、などの条件で終了します", "終了理由"),
-        ("原文の抜き書きと、解説付きの詳細レポートを作成して提出し、結果が感覚と合致したかを依頼者に確認します", "文書・ユーザーの反応")))
-    ops_sp = ("<li>サイドバーは、左上のボタンを押すか、本文を右へスワイプすると表示されます。左へスワイプするか、暗転した本文を押すと閉じます</li>"
-              "<li>サイドバー上部の検索欄は、題名・疑問・用語・人物・媒体を対象に検索します。ひらがなやローマ字でも一致します</li>"
-              "<li>サイドバーのページは、サイドバー表示中の右端の帯にある、× の下のボタンで送ります。サイドバーを上下にスワイプしても送れます（上へスワイプで次のページ）。番号を押すと直接入力できます</li>"
-              "<li>画面の最上部で下へ引くと、記録を再読み込みします</li>"
-              "<li>文書はトピック詳細の枠内に表示されます。左下のボタンでトピック詳細へ戻ります</li>")
-    ops_pc = ("<li>サイドバー右端のつまみをドラッグすると幅を調整でき、押すと折り畳みます</li>"
-              "<li>サイドバーのページは、サイドバー下端のボタンか、サイドバーの上でのホイール操作で送ります。番号を押すと直接入力できます</li>"
-              "<li>サイドバー上部のロゴを押すと、ホームへ移動します</li>"
-              "<li>配信した画面（<code>--serve</code>）を Chrome か Edge で開くと、右上の入れるボタンでアプリとして入れられます。タスクバーやスタートメニューから、ブラウザを開かずに起動できます</li>")
+        ("調査する疑問と、回答に必要な論点を3〜6個決定する。論点は「定番の手法は何か」「どこで失敗するか」のように、疑問を分割した小さな設問である", "調査の論点"),
+        ("その分野の用語・人物・媒体を探索し、地図（map.md）に記録する。ここまでを0周目と呼ぶ", "文書の map.md"),
+        ("引用・リンク・著者を追跡して原文を保存し、地図に追記する。一巡を1周と数える", "周回数・原文・取得元"),
+        ("各周の終了時に、継続か終了かを判断する。全論点に原文が付く、新規の資料が出現しなくなる、などの条件で終了する", "終了理由"),
+        ("原文の抜き書きと、解説付きの詳細レポートを作成して提出し、結果が感覚と合致したかを依頼者に確認する", "文書・ユーザーの反応")))
+    ops_sp = ("<li>サイドバーは、左上のボタンを押すか、本文を右へスワイプすると表示される。左へスワイプするか、暗転した本文を押すと閉じる</li>"
+              "<li>サイドバー上部の検索欄は、題名・疑問・用語・人物・媒体を対象に検索する。ひらがなやローマ字でも一致する</li>"
+              "<li>サイドバーのページは、サイドバー表示中の右端の帯にある、× の下のボタンで送る。サイドバーを上下にスワイプしても送れる（上へスワイプで次のページ）。番号を押すと直接入力できる</li>"
+              "<li>画面の最上部で下へ引くと、記録を再読み込みする</li>"
+              "<li>文書はトピック詳細の枠内に表示される。左下のボタンでトピック詳細へ戻る</li>")
+    ops_pc = ("<li>サイドバー右端のつまみをドラッグすると幅を調整でき、押すと折り畳む</li>"
+              "<li>サイドバーのページは、サイドバー下端のボタンか、サイドバーの上でのホイール操作で送る。番号を押すと直接入力できる</li>"
+              "<li>サイドバー上部のロゴを押すと、ホームへ移動する</li>"
+              "<li>配信した画面（<code>--serve</code>）を Chrome か Edge で開くと、右上の入れるボタンでアプリとして入れられる。タスクバーやスタートメニューから、ブラウザを開かずに起動できる</li>")
     # 両方の端末に共通の操作（2026-10-25 かしぇ「pdf出力」「フィードバック、レビュー送るモーダル」）
-    ops_both = ("<li>文書の表示中は、左下の2つ目のボタンで、その文書を PDF で保存（印刷）できます。根拠の引用は開いた状態で印刷されます</li>"
-                + ("<li>右上の吹き出しのボタンから、作者へ感想・要望を送れます。送るのは書いた内容とバージョン・ブラウザの種類だけです</li>" if feedback_form() else ""))
+    ops_both = ("<li>文書の表示中は、左下の2つ目のボタンで、その文書を PDF で保存（印刷）できる。根拠の引用は開いた状態で印刷される</li>"
+                + ("<li>右上の吹き出しのボタンから、作者へ感想・要望を送れる。送るのは書いた内容とバージョン・ブラウザの種類だけである</li>" if feedback_form() else ""))
     ops_sp += ops_both
     ops_pc += ops_both
-    phone = ("<ol><li>PC で <code>dashboard.py --serve</code> を実行します。合言葉付きの URL が表示されます</li>"
-             "<li>PC とスマホに Tailscale（自分の機器同士だけを接続する VPN）を導入して同じアカウントで接続し、PC で <code>tailscale serve --bg 8765</code> を実行します</li>"
-             "<li>スマホで <code>https://&lt;PC の名前&gt;.&lt;tailnet&gt;.ts.net/?k=&lt;合言葉&gt;</code> を開きます</li>"
-             "<li>右上の入れるボタン（下向きの矢印）を押し、表示された手順でホーム画面に追加すると、ロゴのアイコンから起動できます</li></ol>"
-             "<p>配信用の窓口は PC 内部（127.0.0.1）でのみ待ち受け、Tailscale が自分の機器にだけ中継します。"
-             "合言葉は <code>IMOZURU_SERVE_TOKEN</code> で固定できます。固定しないと起動ごとに変化し、ホーム画面のアイコンから開けなくなります。</p>")
+    phone = ("<ol><li>PC で <code>dashboard.py --serve</code> を実行する。合言葉付きの URL が表示される</li>"
+             "<li>PC とスマホに Tailscale（自分の機器同士だけを接続する VPN）を導入して同じアカウントで接続し、PC で <code>tailscale serve --bg 8765</code> を実行する</li>"
+             "<li>スマホで <code>https://&lt;PC の名前&gt;.&lt;tailnet&gt;.ts.net/?k=&lt;合言葉&gt;</code> を開く</li>"
+             "<li>右上の入れるボタン（下向きの矢印）を押し、表示された手順でホーム画面に追加すると、ロゴのアイコンから起動できる</li></ol>"
+             "<p>配信用の窓口は PC 内部（127.0.0.1）でのみ待ち受け、Tailscale が自分の機器にだけ中継する。"
+             "合言葉は <code>IMOZURU_SERVE_TOKEN</code> で固定できる。固定しないと起動ごとに変化し、ホーム画面のアイコンから開けなくなる。</p>")
     claims = '<ul class="claims">' + "".join(f"<li>{status_chip(st)}<span>{esc(text)}</span></li>" for st, text in (
-        ("根拠あり", "論点に原文の場所が付いています。"), ("一部のみ", "論点の一部にのみ原文が付いています。"),
-        ("根拠なし", "探索したものの、原文が付いていません。"), ("未確認", "抜き書きが未作成のトピックで、地図の論点にまだ印がありません。"))) + "</ul>"
-    counts = (f"<ul><li>トピック: 調査の保存先（既定 <code>~/.local/share/imozuru</code>）直下のフォルダ1つを1件と数えます</li>"
-              f"<li>原文: <code>sources/</code> のファイルを、拡張子を除いた名前で集計します（PDF とその文字起こしは1本）</li>"
-              f"<li>周回数: <code>log.md</code> の「N周目」の見出しと検索の記録から集計します。0周目（地図作成）は含みません。{n}件中 {with_rounds}件に記録があります</li>"
-              f"<li>取得元: <code>map.md</code> の原文の表の URL を、媒体ごとに集計します。ホームには上位{SHOWN_HOSTS}件を表示します。{n}件中 {with_hosts}件に記録があります</li>"
-              f"<li>検索と取得: <code>queries.jsonl</code> と <code>fetch-log.jsonl</code> から集計します。{fetch}</li>"
-              f"<li>終了理由・ユーザーの反応: 台帳（<code>--runs</code> で指定する <code>evals/runs.md</code>）から読み取ります。台帳に無いトピックは「記録欠落」「記録なし」となります。{n}件中 {with_reason}件に記録があります</li>"
-              "<li>台帳記載の周回数・原文数が集計値と異なる場合のみ、括弧で台帳の値を併記します</li>"
-              "<li>「記録なし」は、0 と区別するための表示です</li></ul>")
+        ("根拠あり", "論点に原文の場所が付いている。"), ("一部のみ", "論点の一部にのみ原文が付いている。"),
+        ("根拠なし", "探索したものの、原文が付いていない。"), ("未確認", "抜き書きが未作成のトピックで、地図の論点にまだ印がない。"))) + "</ul>"
+    counts = (f"<ul><li>トピック: 調査の保存先（既定 <code>~/.local/share/imozuru</code>）直下のフォルダ1つを1件と数える</li>"
+              f"<li>原文: <code>sources/</code> のファイルを、拡張子を除いた名前で集計する（PDF とその文字起こしは1本）</li>"
+              f"<li>周回数: <code>log.md</code> の「N周目」の見出しと検索の記録から集計する。0周目（地図作成）は含まない。{n}件中 {with_rounds}件に記録がある</li>"
+              f"<li>取得元: <code>map.md</code> の原文のテーブルの URL を、媒体ごとに集計する。ホームには上位{SHOWN_HOSTS}件を表示する。{n}件中 {with_hosts}件に記録がある</li>"
+              f"<li>検索と取得: <code>queries.jsonl</code> と <code>fetch-log.jsonl</code> から集計する。{fetch}</li>"
+              f"<li>終了理由・ユーザーの反応: 台帳（<code>--runs</code> で指定する <code>evals/runs.md</code>）から読み取る。台帳にないトピックは「記録欠落」「記録なし」となる。{n}件中 {with_reason}件に記録がある</li>"
+              "<li>台帳記載の周回数・原文数が集計値と異なる場合のみ、括弧で台帳の値を併記する</li>"
+              "<li>「記録なし」は、0 と区別するための表示である</li></ul>")
     return sentence_lines(f"""<h2><span lang="en">imozuru</span> 調査記録とは</h2>
-<p class="lead">imozuru で行った調査を、トピックごとに並べたダッシュボードです。トピックは1つの疑問について調べたひとまとまりのことを指します。過去のトピックとその文書を探し出し、それぞれがどこまで進んでどう終わったかを見比べられます。</p>
+<p class="lead">imozuru で行った調査を、トピックごとに並べたダッシュボードである。トピックは1つの疑問について調べたひとまとまりのことを指す。過去のトピックとその文書を探し出し、それぞれがどこまで進んでどう終わったかを見比べられる。</p>
 <div class="card"><h3>スキルのフロー</h3>
-<p>imozuru は1つのトピックを、次の段の順に進めます。各段の下の名前は、その結果が出る画面の項目です。</p>
+<p>imozuru は1つのトピックを、次の段の順に進める。各段の下の名前は、その結果が出る画面の項目である。</p>
 <ol class="flow" start="0">{flow}</ol></div>
 <div class="card"><h3>画面構成</h3>
 {shots or parts}
 {more("スマホでの操作", f"<ul>{ops_sp}</ul>")}
 {more("パソコンでの操作", f"<ul>{ops_pc}</ul>")}</div>
 <div class="card"><h3>スマホでの閲覧</h3>
-<p>PC で配信した画面を、スマホのブラウザで閲覧できます。</p>
+<p>PC で配信した画面を、スマホのブラウザで閲覧できる。</p>
 {more("手順", phone)}</div>
 <div class="card"><h3>分類と状態</h3>
-{more("終了理由の分類", f'<p>imozuru はトピックごとに、終了理由などを台帳（<code>evals/runs.md</code>）へ1行記録します。その「調査を区切った理由」の文に「判定語」のいずれかが含まれれば、その分類とします。上の行ほど優先して判定します。元の文は各トピック詳細に掲載しています。</p><div class="tablewrap"><table><thead><tr><th>分類</th><th>意味</th><th>判定語</th></tr></thead><tbody>{rules}</tbody></table></div>')}
-{more("調査の論点の状態", "<p>トピック詳細の「調査の論点」で、各論点の先頭に付く印です。</p>" + claims)}</div>
+{more("終了理由の分類", f'<p>imozuru はトピックごとに、終了理由などを台帳（<code>evals/runs.md</code>）へ1行記録する。その「調査を区切った理由」の文に「判定語」のいずれかが含まれれば、その分類とする。上の行ほど優先して判定する。元の文は各トピック詳細に掲載している。</p><div class="tablewrap"><table><thead><tr><th>分類</th><th>意味</th><th>判定語</th></tr></thead><tbody>{rules}</tbody></table></div>')}
+{more("調査の論点の状態", "<p>トピック詳細の「調査の論点」で、各論点の先頭に付く印である。</p>" + claims)}</div>
 <div class="card"><h3>集計方法</h3>
-<p>数値はすべて、各トピックのフォルダの記録から機械的に集計しています。</p>
+<p>数値はすべて、各トピックのフォルダの記録から機械的に集計している。</p>
 {more("項目別の集計方法", counts)}</div>""")
 
 
@@ -1877,19 +1877,19 @@ def install_html() -> str:
     """アプリとして入れる帯と、入れ方の手順の小窓。どちらもスクリプトが窓口で開いたときだけ出す（hidden で書いておく）。
     手順はブラウザごとに書き、スクリプトが見ている端末の組だけを残す。Chrome と Edge の項目の名前は版で変わるので、名前は書きすぎない"""
     steps = {
-        "ios": "<ol class=\"how\"><li>Safari の共有ボタン（四角から上向きの矢印）を押します</li><li>「ホーム画面に追加」を選び、「追加」を押します</li></ol>",
-        "android": "<ol class=\"how\"><li>Chrome の右上のメニュー（︙）を押します</li><li>「アプリをインストール」か「ホーム画面に追加」を選びます</li></ol>",
-        "chromium": ("<ol class=\"how\"><li>アドレスバーの右端にあるインストールのアイコンを押すか、ブラウザのメニューからアプリのインストールの項目を選びます</li>"
-                     "<li>見当たらない場合は、30秒ほどこの画面を操作してから、もう一度右上の入れるボタンを押します</li></ol>"),
-        "safari": "<ol class=\"how\"><li>メニューバーの「ファイル」を開きます</li><li>「Dock に追加」を選びます</li></ol>",
-        "firefox": "<p>Firefox はアプリとしての追加に対応していません。Chrome か Edge でこの画面を開くと入れられます。</p>",
+        "ios": "<ol class=\"how\"><li>Safari の共有ボタン（四角から上向きの矢印）を押す</li><li>「ホーム画面に追加」を選び、「追加」を押す</li></ol>",
+        "android": "<ol class=\"how\"><li>Chrome の右上のメニュー（︙）を押す</li><li>「アプリをインストール」か「ホーム画面に追加」を選ぶ</li></ol>",
+        "chromium": ("<ol class=\"how\"><li>アドレスバーの右端にあるインストールのアイコンを押すか、ブラウザのメニューからアプリのインストールの項目を選ぶ</li>"
+                     "<li>見当たらない場合は、30秒ほどこの画面を操作してから、もう一度右上の入れるボタンを押す</li></ol>"),
+        "safari": "<ol class=\"how\"><li>メニューバーの「ファイル」を開く</li><li>「Dock に追加」を選ぶ</li></ol>",
+        "firefox": "<p>Firefox はアプリとしての追加に対応していない。Chrome か Edge でこの画面を開くと入れられる。</p>",
     }
     plats = "".join(f'<div data-plat="{k}">{v}</div>' for k, v in steps.items())
     return (f'<section class="inst-bar" id="inst-bar" aria-labelledby="inst-h" hidden><span class="ic">{INSTALL_ICON}</span>'
-            '<div class="tx"><h2 id="inst-h">アプリとして入れる</h2><p>アイコンから、ブラウザを開かずに起動できます</p></div>'
+            '<div class="tx"><h2 id="inst-h">アプリとして入れる</h2><p>アイコンから、ブラウザを開かずに起動できる</p></div>'
             f'<button class="btn pri go" type="button">入れる</button><button class="x" type="button" aria-label="この案内を閉じる">{CLOSE_ICON}</button></section>'
             '<dialog class="dlg" id="inst-dlg" aria-labelledby="inst-dh"><div class="in"><h2 id="inst-dh">アプリとして入れる</h2>'
-            '<p class="lead">入れると、ホーム画面やタスクバーのアイコンから、この調査記録をすぐに開けます。合言葉の入力は要りません。</p>'
+            '<p class="lead">入れると、ホーム画面やタスクバーのアイコンから、この調査記録をすぐに開ける。合言葉の入力は不要である。</p>'
             f'{plats}<div class="acts"><button class="btn" type="button" data-close>閉じる</button></div>'
             f'<button class="x" type="button" aria-label="閉じる" data-close>{CLOSE_ICON}</button></div></dialog>')
 
@@ -1905,14 +1905,14 @@ def feedback_html(form: dict) -> str:
     hidden = (f'<input type="hidden" name="{form["version"]}" value="{esc(version)}">' if "version" in form else "") + \
              (f'<input type="hidden" name="{form["env"]}" value="" data-env>' if "env" in form else "")
     return ('<dialog class="dlg" id="fb-dlg" aria-labelledby="fb-h"><div class="in"><h2 id="fb-h">感想・要望を送る</h2>'
-            '<p class="lead">imozuru の作者に届きます。不具合の報告、ほしい機能、使ってみた感想をお寄せください。</p>'
+            '<p class="lead">imozuru の作者に届く。不具合の報告、ほしい機能、使ってみた感想を送れる。</p>'
             f'<form method="post" action="{esc(form["action"])}" target="_blank" rel="noopener noreferrer">'
             f'<fieldset><legend>種類</legend><div class="chips">{kinds}</div></fieldset>{rating}'
             '<label class="lbl" for="fb-body">内容</label><textarea id="fb-body" name="' + form["body"] + '" required maxlength="4000"></textarea>'
-            f'{hidden}<p class="what">送るのは、ここに書いた内容と、imozuru のバージョン（{esc(version)}）・ブラウザの種類だけです。調査の題や中身は送りません。'
-            '送ると、Google フォームの受付画面が別のタブで開きます。</p>'
+            f'{hidden}<p class="what">送るのは、ここに書いた内容と、imozuru のバージョン（{esc(version)}）・ブラウザの種類だけである。調査の題や中身は送らない。'
+            '送ると、Google フォームの受付画面が別のタブで開く。</p>'
             '<div class="acts"><button class="btn" type="button" data-close>取消</button><button class="btn pri" type="submit">送る</button></div></form>'
-            '<div class="done" role="status"><p>受付の画面を別のタブで開きました。そこに「回答を記録しました」と出ていれば届いています。ありがとうございます。</p>'
+            '<div class="done" role="status"><p>受付の画面を別のタブで開いた。そこに「回答を記録しました」と出ていれば届いている。</p>'
             '<div class="acts"><button class="btn pri" type="button" data-close>閉じる</button></div></div>'
             f'<button class="x" type="button" aria-label="閉じる" data-close>{CLOSE_ICON}</button></div></dialog>')
 

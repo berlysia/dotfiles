@@ -54,8 +54,8 @@ describe("agent caller wiring as a process", () => {
             },
           );
           const output = `${r.stdout} ${r.stderr}`;
-          ok(output.includes(agent ? HUMAN_ONLY : "store が無い"), output);
-          ok(!output.includes(agent ? "store が無い" : HUMAN_ONLY), output);
+          ok(output.includes(agent ? HUMAN_ONLY : "store がない"), output);
+          ok(!output.includes(agent ? "store がない" : HUMAN_ONLY), output);
           if (agent) deepStrictEqual(readdirSync(home), []);
         } finally {
           rmSync(home, { recursive: true, force: true });

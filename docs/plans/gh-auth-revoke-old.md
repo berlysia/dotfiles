@@ -1,36 +1,36 @@
 # gh-auth: keyring に残った古い OAuth トークンを `ghk revoke-old` で失効させる
 
-gh-auth を入れる前に `gh auth login` で作った OAuth トークンが、各環境の keyring に残っている。このトークンは `gho_` で始まり、期限が無く、scope は repo・read:org・gist・admin:public_key である。wrapper は常に `GH_TOKEN` を渡すので使われていないが、漏れれば期限なしで使えてしまう。`ghk` の usage には `revoke-old` が「plan-3 で予定」として載っており、今は exit 64 を返すだけである。
+gh-auth を導入する前に `gh auth login` で作成した OAuth トークンが、各環境の keyring に残存している。このトークンは `gho_` で始まり有効期限がなく、scope は repo・read:org・gist・admin:public_key である。wrapper が常に `GH_TOKEN` を渡すため現在は使用されていないが、漏洩すると無期限で悪用されうる。`ghk` の usage には `revoke-old` が「plan-3 で予定」として記載されており、現状は exit 64 を返すのみである。
 
-2026-11-09 に、BIXBITE の環境では手で失効させてログアウトした。ほかの環境には残っている。
+2026-11-09 に、BIXBITE 環境では手動で失効させてログアウトした。他の環境には残っている。
 
 ## 作るもの
 
-`ghk revoke-old` が、次の手順を 1 つのコマンドで行う。
+`ghk revoke-old` が、次の手順を 1 つのコマンドで実行する。
 
-1. 本物の gh（`mise which gh`）で `auth token -h github.com` を読み、keyring にトークンが無ければ「already gone」で終わる。
-2. そのトークン 1 つだけを、`DELETE /applications/{client_id}/token` で失効させる。client id と secret は gh の公開の値で、`lib/oauth.ts` の定数を使う。トークンは stdin と HTTP の本文だけを通し、表示しない。
+1. 本物の gh（`mise which gh`）で `auth token -h github.com` を読み取り、keyring にトークンが存在しなければ「already gone」と表示して終了する。
+2. 該当トークン 1 件のみを `DELETE /applications/{client_id}/token` で失効させる。client id と secret は gh の公開値であり、`lib/oauth.ts` の定数を使用する。トークンは stdin と HTTP 本文のみを通し、画面には表示しない。
 3. 本物の gh で `auth logout -h github.com -u <login>` を実行する。
-4. ログアウトで消える `git_protocol` を、元の値に戻す。
+4. ログアウトによって消える `git_protocol` を元の値に復元する。
 
-人だけが実行できるようにする（`isHuman`）。
+人間のみが実行できるよう制限する（`isHuman`）。
 
 ## 気をつけること
 
-- GitHub の設定画面（Authorized OAuth Apps → GitHub CLI）で Revoke してはいけない。`ghk login-org` の org トークンも同じ GitHub CLI の OAuth App で発行しているので、まとめて失効する。
-- `gh auth logout` だけでは、GitHub 側でトークンが有効なまま残る。
-- `gh auth logout` は `hosts.yml` の github.com の設定をまとめて消す。BIXBITE では `git_protocol` が ssh から https に変わった。
-- 失効の API は、成功で 204、すでに無いトークンで 404 を返す。どちらも次の手順へ進んでよい。
+- GitHub の設定画面（Authorized OAuth Apps → GitHub CLI）で Revoke してはならない。`ghk login-org` の org トークンも同一の GitHub CLI OAuth App で発行しているため、まとめて失効してしまう。
+- `gh auth logout` のみでは、GitHub 側のトークンが有効なまま残る。
+- `gh auth logout` は `hosts.yml` の github.com 設定をまとめて削除する。BIXBITE ではこれにより `git_protocol` が ssh から https に変化した。
+- 失効 API は成功時に 204、すでに存在しないトークンに対して 404 を返す。いずれの場合も次の手順へ進んでよい。
 
 ## 手で行うとき
 
-作るまでは、各環境の Claude Code の外のターミナルで次を 1 行ずつ実行する。
+実装が完了するまでは、各環境の Claude Code 外のターミナルで以下を 1 行ずつ実行する。
 
 ```
 G=$(mise which gh)
 ```
 
-client id と secret は、配備先の `lib/oauth.ts` の定数から読む。
+client id と secret は、配備先の `lib/oauth.ts` の定数から読み取る。
 
 ```
 ID=$(bun -e 'import { GH_OAUTH_CLIENT_ID as i } from "'"$HOME"'/.local/share/gh-auth/lib/oauth.ts"; console.log(i)')

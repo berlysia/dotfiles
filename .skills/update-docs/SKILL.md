@@ -6,11 +6,11 @@ context: inherit
 
 # Update Documentation
 
-コード変更に伴うドキュメント更新をサブエージェントに委任。
+コード変更に伴うドキュメント更新をサブエージェントに委任する。
 
 ## 実行
 
-Task tool (general-purpose) で以下を委任:
+Task tool (general-purpose) で以下を委任する:
 
 ```
 ドキュメントを更新してください。
@@ -41,7 +41,7 @@ Task tool (general-purpose) で以下を委任:
 
 ## 結果報告
 
-サブエージェントのサマリーをユーザーに提示。
+サブエージェントのサマリーをユーザーに提示する。
 
 ## バリエーション
 

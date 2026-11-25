@@ -457,7 +457,7 @@ describe("workflow-approval-record (spec K3/K5/K8)", () => {
     it("rejects the pre-identity fixed question text as the answer key", () => {
       const r = base();
       r.answers = {
-        "Document Workflow の承認: 承認する文書にチェックを付けてください（議論したいときは Esc）":
+        "Document Workflow の承認: 承認する文書にチェックを付ける（議論したい場合は Esc）":
           "spec.md",
       };
       assert.deepEqual(verify(r), { kind: "malformed" });

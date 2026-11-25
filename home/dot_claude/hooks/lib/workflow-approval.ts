@@ -274,7 +274,7 @@ function parseRecord(line: string): ApprovalRecord | null {
 
 export const APPROVAL_QUESTION_PREFIX = "Document Workflow の承認";
 const APPROVAL_QUESTION_BODY =
-  "承認する文書にチェックを付けてください（議論したいときは Esc）";
+  "承認する文書にチェックを付ける（議論したい場合は Esc）";
 export const APPROVAL_HEADER = "承認";
 export const DECLINE_LABEL = "承認しない";
 export const DECLINE_DESCRIPTION = "今は承認しない（何を直すか伝える）";

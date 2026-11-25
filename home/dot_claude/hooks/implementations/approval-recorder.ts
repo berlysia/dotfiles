@@ -72,7 +72,7 @@ const hook = defineHook({
       // another source, the user must learn the approval was not recorded.
       return context.json(
         approvalOutput(
-          `承認の形のプロンプトを受け取ったが、利用者が打ったものではない（source=${context.input.source ?? "none"}${context.input.agent_id !== undefined ? ", subagent" : ""}）ので記録していない。`,
+          `承認形式のプロンプトを受け取ったが、ユーザーが入力したものではない（source=${context.input.source ?? "none"}${context.input.agent_id !== undefined ? ", subagent" : ""}）ため記録していない。`,
         ),
       );
     }
@@ -107,9 +107,7 @@ const hook = defineHook({
         targets = listApprovalCandidates(wfDir, getProjectRoot());
         if (targets.length === 0) {
           return context.json(
-            approvalOutput(
-              "承認を待っている文書が無いので、何も記録していない。",
-            ),
+            approvalOutput("承認待ちの文書がないため、何も記録していない。"),
           );
         }
         if (targets.length > 1) {

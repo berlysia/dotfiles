@@ -154,7 +154,7 @@ function formatText(list: SessionList, overridden: boolean): string {
   if (list.shapeSuspect) lines.push("sessions の形が変わった疑い");
   if (list.runningVersion !== null && list.runningVersion !== VERIFIED_WITH) {
     lines.push(
-      `契約は ${VERIFIED_WITH} で確かめた。今は ${list.runningVersion}。確かめるには CLAUDE_SESSIONS_REAL_DIR=$HOME/.claude/sessions bun run test:heavy`,
+      `契約は ${VERIFIED_WITH} で検証済み。現在は ${list.runningVersion}。確認するには CLAUDE_SESSIONS_REAL_DIR=$HOME/.claude/sessions bun run test:heavy`,
     );
   }
   if (overridden) lines.push("読み先を CLAUDE_SESSIONS_DIR で変えている");

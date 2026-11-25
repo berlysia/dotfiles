@@ -293,7 +293,7 @@ describe("claude-sessions text output", () => {
     });
     ok(
       differ.stdout.includes(
-        `契約は ${VERIFIED_WITH} で確かめた。今は 2.1.400`,
+        `契約は ${VERIFIED_WITH} で検証済み。現在は 2.1.400`,
       ),
     );
     ok(

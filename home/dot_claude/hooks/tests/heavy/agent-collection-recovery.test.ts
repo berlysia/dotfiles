@@ -408,7 +408,7 @@ describe("失敗地点ごとの復旧", () => {
     await sendRouted(exec);
     await runProcess(exec);
     const again = await runProcess(exec);
-    ok(/処理する event が無い|変更なし/.test(again), again);
+    ok(/処理する event がない|変更なし/.test(again), again);
     ok(
       readFileSync(join(storeA, ".state/agent-collection-machine-id")).length >
         0,
@@ -564,7 +564,7 @@ describe("失敗地点ごとの復旧", () => {
     // 手元の cache と transport の複製だけを失う（中央の catalog は残る）。
     rmSync(destinationRoot(world.homeA), { recursive: true, force: true });
     const retried = await runProcess(execA);
-    ok(/処理する event が無い|変更なし|採用した/.test(retried), retried);
+    ok(/処理する event がない|変更なし|採用した/.test(retried), retried);
 
     const execB = shareDeps(world, world.homeB, world.sourceB, {
       execution: true,

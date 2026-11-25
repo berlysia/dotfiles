@@ -231,7 +231,7 @@ it("process は新しい event が無くても、列挙した端末の行を出�
   strictEqual(first.exitCode, 0, first.stderr + first.stdout);
   const second = await runShareCli(["process"], f.deps);
   strictEqual(second.exitCode, 0, second.stderr + second.stdout);
-  ok(second.stdout.includes("処理する event が無い"), second.stdout);
+  ok(second.stdout.includes("処理する event がない"), second.stdout);
   ok(
     second.stdout.includes(`端末: ${MACHINE_ID}（リモートから列挙）`),
     second.stdout,
@@ -296,7 +296,7 @@ it("process は inbox が 1 本も無ければ何も publish せず終了コー�
   const f = setup();
   const result = await runShareCli(["process"], f.deps);
   strictEqual(result.exitCode, 0, result.stderr + result.stdout);
-  ok(result.stdout.includes("処理する inbox が無い"), result.stdout);
+  ok(result.stdout.includes("処理する inbox がない"), result.stdout);
   ok(!result.stdout.includes("端末:"), result.stdout);
   strictEqual(f.publishes.length, 0);
 });

@@ -15,7 +15,7 @@ context: inherit
 Task tool (general-purpose agent) を起動し、以下のプロンプトを渡す:
 
 ```
-以下のファイルを読み、その手順に従ってユーザーの仕様を明確化してください。
+以下のファイルを読み、その手順に従ってユーザーの仕様を明確化すること。
 
 方法論ファイル（いずれかを読む）:
 - ~/.claude/skills/clarify/references/methodology.md
@@ -26,8 +26,8 @@ Task tool (general-purpose agent) を起動し、以下のプロンプトを渡�
 
 重要:
 - methodology.md の全フェーズに従うこと
-- 不明点は質問ツール（Claude Code: AskUserQuestion、Codex: request_user_input。利用できない場合はチャット）で質問すること（Claude Code は1回2-4問、Codex は1回1-3問、具体的選択肢付き）
-- 全ての不明点が解消されるまで反復すること
+- 不明点は質問ツール（Claude Code: AskUserQuestion、Codex: request_user_input。利用できない場合はチャット）で質問すること（Claude Code は 1 回 2-4 問、Codex は 1 回 1-3 問、具体的選択肢付き）
+- すべての不明点が解消されるまで反復すること
 - 最終仕様を簡潔なサマリーとして返すこと
 ```
 
@@ -42,4 +42,4 @@ Task tool (general-purpose agent) を起動し、以下のプロンプトを渡�
 ## 注意
 
 - 元の `/clarify:clarify`（マーケットプレイス版）は `context: fork` のため後続指示が途切れる
-- この `/clarify` は `context: inherit` + Task tool で同等の保護を実現しつつ継続性を確保
+- この `/clarify` は `context: inherit` + Task tool で同等の保護を実現しつつ継続性を確保する

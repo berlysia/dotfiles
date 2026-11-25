@@ -250,7 +250,7 @@ const probe = await (async () => {
     const root = checkRepo(w);
     const r = await sbx(w, root, ["ls"]);
     if (r.code === 0) return null;
-    return `sandbox を起動できない (bwrap か特権の無い user namespace が使えない): ${r.stderr.trim().split("\n").slice(-2).join(" | ")}`;
+    return `sandbox を起動できない (bwrap か特権のない user namespace が使えない): ${r.stderr.trim().split("\n").slice(-2).join(" | ")}`;
   } finally {
     w.cleanup();
   }

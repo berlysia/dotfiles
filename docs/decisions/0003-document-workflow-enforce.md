@@ -8,13 +8,13 @@ accepted
 
 ## Context
 
-Document Workflow Guard は ADR-0001 で、段階導入のため `DOCUMENT_WORKFLOW_WARN_ONLY=1` つきで入れた。guard は Write/Edit/Bash の呼び出しを横取りして、plan 承認前の実装を防ぐ。
+Document Workflow Guard は ADR-0001 で、段階導入のため `DOCUMENT_WORKFLOW_WARN_ONLY=1` 付きで導入した。guard は Write/Edit/Bash の呼び出しを監視して、plan 承認前の実装を防ぐ。
 
-移行の条件は、warn-only の期間に誤検知が観測されないこと。warn-only 期間の `[would-block]` は stderr にしか出ず、ログに残らなかったため、事後の分析はできなかった。代わりに、単体テストが承認前後の plan、auto-review marker、hash 検証、Bash 書き込み検出、セッション別 workflow ディレクトリを網羅して通ることを根拠に、解除条件を満たしたと判断した。
+移行の条件は、warn-only の期間に誤検知が観測されないことである。warn-only 期間の `[would-block]` は stderr にしか出ず、ログに残らなかったため、事後の分析はできなかった。代わりに、単体テストが承認前後の plan、auto-review marker、hash 検証、Bash 書き込み検出、セッション別 workflow ディレクトリを網羅して通ることを根拠に、解除条件を満たしたと判断した。
 
 ## Decision
 
-hook コマンドから `DOCUMENT_WORKFLOW_WARN_ONLY=1` を外し、enforce mode に移す。
+hook コマンドから `DOCUMENT_WORKFLOW_WARN_ONLY=1` を外し、enforce mode へ移行する。
 
 将来ほかのプロジェクトで段階導入するため、実装の `DOCUMENT_WORKFLOW_WARN_ONLY` の経路は残す。
 

@@ -425,7 +425,7 @@ function displayName(name: string): string {
 }
 
 const KEY_REISSUE_NOTE =
-  "緩いモードの間に鍵が他の利用者に読めた可能性がある。必要なら鍵を発行し直す";
+  "緩いモードの間に鍵が他のユーザーに読めた可能性がある。必要なら鍵を発行し直す";
 
 /**
  * Check the stored credentials and return the provider names they hold.
@@ -470,7 +470,7 @@ export function verifyAuthProviders(
   if (authDir.ownedBySelf === false) {
     return {
       ok: false,
-      reason: "認証の置き場の dir の所有者が自分でない。dir の所有者を確かめる",
+      reason: "認証の置き場の dir の所有者が自分でない。dir の所有者を確認する",
       recovery: [],
     };
   }
@@ -486,7 +486,7 @@ export function verifyAuthProviders(
   if (authFile.kind === "unreadable") {
     return { ok: false, reason: "auth.json unreadable", recovery: [] };
   }
-  const reopen = "recovery: opencode を一度起動して DB を作り直すか確かめる";
+  const reopen = "recovery: opencode を一度起動して DB を作り直すか確認する";
   if (authDb.kind === "unopenable") {
     return {
       ok: false,
@@ -497,7 +497,7 @@ export function verifyAuthProviders(
   if (authDb.kind === "no-table") {
     return {
       ok: false,
-      reason: "opencode.db に credential テーブルが無い",
+      reason: "opencode.db に credential テーブルがない",
       recovery: [reopen],
     };
   }
@@ -627,7 +627,7 @@ export function parseOffloadArgs(
       if (v === undefined || v === "") {
         return {
           ok: false,
-          reason: `${a} に値が無い`,
+          reason: `${a} に値がない`,
           model: null,
           exposure: null,
         };
@@ -665,14 +665,14 @@ export function parseOffloadArgs(
   });
 
   if (exposure === null)
-    return fail("--exposure private-ok か external-ok が要る");
+    return fail("--exposure private-ok か external-ok が必要である");
   if (exposure === "closed") return fail("--exposure closed では送れない");
-  if (model === null) return fail("--model が要る");
+  if (model === null) return fail("--model が必要である");
   if (!acceptedModels(exposure).includes(model)) {
     return fail(
       exposure === "private-ok"
-        ? "--model は自分の非公開を渡せる委譲先の model のどれとも一致しない"
-        : "--model は外へ送る委譲先の model のどれかと一致しない",
+        ? "--model は自分の非公開を渡せる委譲先の model のいずれとも一致しない"
+        : "--model は外へ送る委譲先の model のいずれとも一致しない",
     );
   }
   const briefFile = seen.get("--brief-file");
@@ -693,7 +693,7 @@ export function parseOffloadArgs(
     variantValue !== undefined &&
     !(OFFLOAD_VARIANTS as readonly string[]).includes(variantValue)
   ) {
-    return fail(`--variant は ${OFFLOAD_VARIANTS.join(" ")} のどれか`);
+    return fail(`--variant は ${OFFLOAD_VARIANTS.join(" ")} のいずれか`);
   }
   const variant = (variantValue as OffloadVariant | undefined) ?? null;
   const harnessValue = seen.get("--harness");
@@ -934,7 +934,7 @@ export function checkLaunchDir(opts: {
 }): DirCheck {
   const loaded = loadExposureRules();
   if (!loaded.ok) {
-    return { ok: false, reason: `規則を読めない: ${loaded.reason}` };
+    return { ok: false, reason: `ルールを読めない: ${loaded.reason}` };
   }
   const rules = loaded.rules;
   const budgetMs = opts.budgetMs ?? SCAN_BUDGET_MS;
@@ -1585,7 +1585,7 @@ function pluginsDirProblem(
       (t) => t.path === path && t.sha256 === entry.sha256,
     );
     if (entry.sha256 === null || !recorded) {
-      return `${path}: ハッシュが記録に無い`;
+      return `${path}: ハッシュが記録にない`;
     }
   }
   return null;
@@ -1681,7 +1681,7 @@ export function verifyOffload(
     return {
       ok: false,
       check: "resolve",
-      reason: "PATH に opencode が無い",
+      reason: "PATH に opencode がない",
       recovery: [],
     };
   }
@@ -1695,7 +1695,7 @@ export function verifyOffload(
     recovery,
   });
   const state = inputs.record;
-  if (state.kind === "missing") return refuse("確認済みの記録が無い");
+  if (state.kind === "missing") return refuse("確認済みの記録がない");
   if (state.kind === "broken") return refuse(`壊れた記録: ${state.reason}`);
   if (state.kind === "version") {
     return refuse(`形式の版が違う記録（v=${state.v}）`);
@@ -1713,7 +1713,7 @@ export function verifyOffload(
     if (req.path === null) return refuse(`${req.label} を解決できない`);
     if (!recordedPaths.has(req.path)) {
       return refuse(
-        `閉じ込めの確認が古い: ${req.label} が記録に無い（${req.path}）`,
+        `閉じ込めの確認が古い: ${req.label} が記録にない（${req.path}）`,
       );
     }
   }
@@ -1739,18 +1739,18 @@ export function verifyOffload(
   }
   if (inputs.foundConfigPaths.length > 0) {
     return refuse(
-      `記録に無い opencode の設定がある: ${inputs.foundConfigPaths.join(", ")}`,
+      `記録にない opencode の設定がある: ${inputs.foundConfigPaths.join(", ")}`,
     );
   }
   const pluginsProblem = pluginsDirProblem(inputs, record.targets);
   if (pluginsProblem !== null) {
-    return refuse(`記録に無い opencode の設定がある: ${pluginsProblem}`);
+    return refuse(`記録にない opencode の設定がある: ${pluginsProblem}`);
   }
   const auth = verifyAuthProviders(inputs, env);
   if (!auth.ok) return refuse(auth.reason, auth.recovery);
   const models = usableRows(record.rows, auth.providers).map((r) => r.model);
   if (models.length === 0) {
-    return refuse("使える model の行が記録に無い");
+    return refuse("使える model の行が記録にない");
   }
   return { ok: true, models };
 }
@@ -2032,7 +2032,7 @@ function writeChangeReport(dir: string, env: Env): string[] {
   }
   return [
     "delegation offload: --write の後の変わったパス（git status）:",
-    ...(lines.length > 0 ? lines : ["(変わったパスは無い)"]),
+    ...(lines.length > 0 ? lines : ["(変わったパスはない)"]),
     READ_DIFF_LINE,
   ];
 }
@@ -2106,7 +2106,7 @@ export async function runOffloadWithIo(
   if (harness === "codex" && !isToolUseId(session))
     return refuse(
       "args",
-      "Codex の実行には --session または CODEX_THREAD_ID が要る",
+      "Codex の実行には --session または CODEX_THREAD_ID が必要である",
     );
   fields.agent = offloadAgentName(args.write);
   fields.dir = args.dir;
@@ -2146,7 +2146,7 @@ export async function runOffloadWithIo(
   if (!verdict.models.includes(args.model)) {
     return refuse(
       "verify",
-      "確認済みの記録にこの model が無い",
+      "確認済みの記録にこの model がない",
       withModel([VERIFY_RECOVERY]),
     );
   }
@@ -2228,7 +2228,7 @@ export async function runOffloadWithIo(
   if (!recheck.models.includes(args.model)) {
     return refuse(
       "verify",
-      "起動直前の再照合で確認済みの記録にこの model が無い",
+      "起動直前の再照合で確認済みの記録にこの model がない",
       withModel([VERIFY_RECOVERY]),
     );
   }

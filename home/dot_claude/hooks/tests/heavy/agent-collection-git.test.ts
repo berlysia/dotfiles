@@ -390,7 +390,7 @@ describe("agent-collection git transport", () => {
     );
   });
 
-  it("利用者の global git 設定と credential helper を読まない", async () => {
+  it("ユーザーの global git 設定と credential helper を読まない", async () => {
     const dataHome = home("config-isolation");
     const remoteDir = remote("config-isolation");
     const marker = join(dataHome, "credential-helper-ran");
@@ -1116,7 +1116,7 @@ describe("agent-collection git transport inbox listing", () => {
     assert.equal(listed.value.ignored, 2);
   });
 
-  it("inbox branch の無い remote は空配列と無視 0 を返す", async () => {
+  it("inbox branch のない remote は空配列と無視 0 を返す", async () => {
     const dataHome = home("list-empty");
     const remoteDir = remote("list-empty");
     seedBranches(dataHome, remoteDir, ["main", "agent-learnings/catalog"]);

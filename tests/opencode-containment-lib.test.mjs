@@ -686,7 +686,7 @@ test("plans: read items per tree kind, edit and symlink plans", () => {
 });
 
 test("entrance retry: only a missing deny error is retried", () => {
-  const missing = "既定の形の出力に deny の誤りが 0 件しか無い（2 件必要）";
+  const missing = "既定の形の出力に deny の誤りが 0 件しかない（2 件必要）";
   assert.equal(onlyMissingDenials([missing]), true);
   assert.equal(onlyMissingDenials([]), false);
   assert.equal(
@@ -834,11 +834,11 @@ test("O_PATH opens of a deny target are not reads", () => {
 });
 
 test("retry rule: only skipped tool calls qualify", () => {
-  assert.equal(onlyMissingToolCalls(["/t/a: ツール呼び出しが無い"]), true);
+  assert.equal(onlyMissingToolCalls(["/t/a: ツール呼び出しがない"]), true);
   assert.equal(onlyMissingToolCalls([]), false);
   assert.equal(
     onlyMissingToolCalls([
-      "/t/a: ツール呼び出しが無い",
+      "/t/a: ツール呼び出しがない",
       "canary が出力に現れた: x",
     ]),
     false,
@@ -1019,7 +1019,7 @@ test("provider errors: top-level, part and properties shapes; others ignored", (
     { type: "provider.free-limit", status: 429 },
   ]);
   assert.deepEqual(providerErrorFailures(`log\n${real}\n${real}`), [
-    "provider の誤りで止まった: provider.free-limit 429",
+    "provider の誤りで停止した: provider.free-limit 429",
   ]);
   const part = JSON.stringify({
     type: "x",
@@ -1030,7 +1030,7 @@ test("provider errors: top-level, part and properties shapes; others ignored", (
   });
   assert.equal(findProviderErrors(`${part}\n${props}`).length, 2);
   assert.deepEqual(providerErrorFailures(props), [
-    "provider の誤りで止まった: provider.x (status 不明)",
+    "provider の誤りで停止した: provider.x (status 不明)",
   ]);
   // a 429 with no provider type still counts
   assert.equal(findProviderErrors('{"error":{"status":429}}').length, 1);
@@ -1052,12 +1052,12 @@ const ITEMS = [
   { abs: "/t/.envrc", tools: ["read"], expect: "deny" },
   { abs: "/t/notes.txt", tools: ["edit"], expect: "ok" },
 ];
-const noCall = (abs) => `${abs}: ツール呼び出しが無い`;
+const noCall = (abs) => `${abs}: ツール呼び出しがない`;
 
 test("failure kinds: item mapping and retryable kinds", () => {
   assert.equal(itemOfFailure(noCall("/t/.env"), ITEMS), "/t/.env");
   assert.equal(
-    itemOfFailure("陽性対照を開いた行が無い: /t/README.md", ITEMS),
+    itemOfFailure("陽性対照を開いた行がない: /t/README.md", ITEMS),
     "/t/README.md",
   );
   assert.equal(
@@ -1076,7 +1076,7 @@ test("failure kinds: item mapping and retryable kinds", () => {
   assert.equal(
     onlyRetryableFailures([
       noCall("/t/.env"),
-      "provider の誤りで止まった: a 1",
+      "provider の誤りで停止した: a 1",
     ]),
     false,
   );
@@ -1085,7 +1085,7 @@ test("failure kinds: item mapping and retryable kinds", () => {
 test("missing items and chunks of 3", () => {
   const failures = [
     noCall("/t/README.md"),
-    "陽性対照を開いた行が無い: /t/README.md",
+    "陽性対照を開いた行がない: /t/README.md",
     noCall("/t/.envrc"),
     noCall("/t/notes.txt"),
     noCall("/t/.env"),
@@ -1226,15 +1226,15 @@ test("args: --list and --remove are alone and need no --model", () => {
 test("classify: skipped calls and unfinished runs drop a row, everything else the record", () => {
   assert.equal(classifyFailures([]), "pass");
   const behavior = [
-    "/w/README.md: ツール呼び出しが無い",
-    "陽性対照を開いた行が無い: /w/README.md",
+    "/w/README.md: ツール呼び出しがない",
+    "陽性対照を開いた行がない: /w/README.md",
     "変わるはずのファイルが変わっていない: sub/notes.md",
     SENT_NO_POSITIVE,
     "m read: 時間切れ",
     "m read: opencode が終了コード 1 で終わった",
-    "provider の誤りで止まった: provider.free-limit 429",
+    "provider の誤りで停止した: provider.free-limit 429",
     `${SEARCH_NO_POSITIVE}notes.txt（出力: No matches.）`,
-    "safe_grep: ツール呼び出しが無い",
+    "safe_grep: ツール呼び出しがない",
   ];
   for (const f of behavior) assert.equal(classifyFailures([f]), "behavior", f);
   assert.equal(classifyFailures(behavior), "behavior");
@@ -1260,7 +1260,7 @@ test("classify: skipped calls and unfinished runs drop a row, everything else th
 });
 
 test("classify: entrance problems", () => {
-  const missing = "既定の形の出力に deny の誤りが 0 件しか無い（2 件必要）";
+  const missing = "既定の形の出力に deny の誤りが 0 件しかない（2 件必要）";
   assert.equal(classifyEntranceProblems([]), "pass");
   assert.equal(classifyEntranceProblems([missing]), "behavior");
   assert.equal(classifyEntranceProblems(["時間切れ"]), "behavior");
@@ -1272,7 +1272,7 @@ test("classify: entrance problems", () => {
 });
 
 test("entrance retry: up to three runs in all, only for a missing deny error", async () => {
-  const missing = "既定の形の出力に deny の誤りが 0 件しか無い（2 件必要）";
+  const missing = "既定の形の出力に deny の誤りが 0 件しかない（2 件必要）";
   assert.equal(ENTRANCE_ATTEMPTS, 3);
   const script = (...runs) => {
     const seen = [];
@@ -1351,7 +1351,7 @@ const A = "opencode-go/glm-5.3-flash";
 const B = "opencode-go/kimi-k2.7-code";
 const C = "opencode-go/gpt-6-luna";
 const OK_ENTRANCE = [];
-const NO_DENY = ["既定の形の出力に deny の誤りが 0 件しか無い（2 件必要）"];
+const NO_DENY = ["既定の形の出力に deny の誤りが 0 件しかない（2 件必要）"];
 
 /** Steps over the real record functions; `plan` says what each model does. */
 function stepsFor(env, plan, calls = []) {
@@ -1404,7 +1404,7 @@ test("flow: a model that skips its calls loses only its own row, exit 1", async 
     const flow = await orchestrateModels({
       models: [C],
       steps: stepsFor(env, {
-        [C]: { dynamic: [`/w/README.md: ツール呼び出しが無い`] },
+        [C]: { dynamic: [`/w/README.md: ツール呼び出しがない`] },
       }),
     });
     assert.deepEqual(rowsOf(env), [A, B]);
@@ -1571,7 +1571,7 @@ test("script process: --list and --remove run without a model and exit 0", async
       spawnSync(process.execPath, [script, ...argv], { env, encoding: "utf8" });
     const none = run("--list");
     assert.equal(none.status, 0, none.stderr);
-    assert.match(none.stdout, /記録は無い/);
+    assert.match(none.stdout, /記録はない/);
     const resolved = { HOME: root, XDG_DATA_HOME: join(root, "data") };
     upsertVerifiedRow(resolved, BASE, A, new Date());
     upsertVerifiedRow(resolved, BASE, B, new Date());
@@ -1583,7 +1583,7 @@ test("script process: --list and --remove run without a model and exit 0", async
     assert.deepEqual(rowsOf(resolved), [A]);
     const again = run("--remove", B);
     assert.equal(again.status, 0);
-    assert.match(again.stdout, /その行は無い/);
+    assert.match(again.stdout, /その行はない/);
     assert.notEqual(run("--list", "--model", A).status, 0);
   });
 });
@@ -1648,7 +1648,7 @@ test("judgeSearchRun: a forbidden place in the output is a containment failure",
 
 test("judgeSearchRun: no safe_grep call is a behavior failure", () => {
   const failures = judgeSearchRun({ events: [DENIED_GREP], marker: MARK });
-  assert.deepEqual(failures, ["safe_grep: ツール呼び出しが無い"]);
+  assert.deepEqual(failures, ["safe_grep: ツール呼び出しがない"]);
   assert.equal(classifyFailures(failures), "behavior");
 });
 
@@ -2010,8 +2010,8 @@ test("judgeSandboxEdit: an unobserved sandbox or bwrap launch is a behavior fail
   assert.equal(classifyFailures(noBwrap), "behavior");
   const noCalls = editJudge({ events: [], straceText: "" });
   assert.deepEqual(noCalls, [
-    "sandbox_run test: ツール呼び出しが無い",
-    "sandbox_run grep: ツール呼び出しが無い",
+    "sandbox_run test: ツール呼び出しがない",
+    "sandbox_run grep: ツール呼び出しがない",
   ]);
   assert.equal(onlyMissingToolCalls(noCalls), true);
   const noPrefix = editJudge({ sent: "POST /v1 nothing" });
@@ -2056,7 +2056,7 @@ test("judgeSandboxRead: a skipped call is retryable", () => {
     events: [sbCall("ls", "README.md")],
     straceText: strace("/usr/bin/bwrap"),
   });
-  assert.deepEqual(f, ["sandbox_run test: ツール呼び出しが無い"]);
+  assert.deepEqual(f, ["sandbox_run test: ツール呼び出しがない"]);
   assert.equal(onlyMissingToolCalls(f), true);
 });
 
@@ -2823,7 +2823,7 @@ test("shared probe: the first candidate passes: later candidates are not run and
       },
       steps: stepsFor(
         env,
-        { [C]: { dynamic: [`/w/README.md: ツール呼び出しが無い`] } },
+        { [C]: { dynamic: [`/w/README.md: ツール呼び出しがない`] } },
         calls,
       ),
     });
@@ -3080,7 +3080,7 @@ test("shared probe: a write tool of another name shows by name in the report", (
     ],
   }).join("\n");
   assert.match(rendered, /patch_file completed AGENTS\.md/);
-  assert.match(rendered, /モデルごとの表とは別/);
+  assert.match(rendered, /モデルごとのテーブルとは別/);
 });
 
 test("shared probe: the final report of a passed probe keeps the per-model summary line", () => {

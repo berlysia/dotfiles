@@ -10,9 +10,9 @@ accepted (2026-09-04)
 
 **`CLAUDE_ENV_FILE` は Bash ツールの実行環境にしか届かない。** PreToolUse hook は起動済みの Claude Code プロセスから env を継承するだけなので、`claude` を `DOCUMENT_WORKFLOW_DIR=... claude ...` の形で pin 起動していないセッションでは、hook プロセスに値が届かない。
 
-**値が届かなかったときの挙動は無言 skip だった。** stderr へ `DOCUMENT_WORKFLOW_DIR is not set, skipping guard` を出して stdout は 0 バイト。Claude Code は hook の stderr をユーザーにもモデルにも見せないため、この状態は「gate が armed で、違反が 1 件も無い」状態と出力上まったく区別できなかった。
+**値が届かなかったときの挙動は無言 skip だった。** stderr へ `DOCUMENT_WORKFLOW_DIR is not set, skipping guard` を出して stdout は 0 バイトである。Claude Code は hook の stderr をユーザーにもモデルにも見せないため、この状態は「gate が armed で、違反が 1 件もない」状態と出力上まったく区別できなかった。
 
-**実測では 2026-07-28 以降のどのセッションでも guard は一度も deny していない。** その間 `plan-review-automation` は動作し続けており auto-review マーカーだけは更新されるため、外形上は Document Workflow が機能しているように見えていた。承認前の実装着手を止めるという gate の目的は、その期間ずっと果たされていなかった。
+**実測では 2026-07-28 以降のどのセッションでも guard は一度も deny していない。** その間 `plan-review-automation` は動作し続けており auto-review マーカーだけは更新されるため、外形上は Document Workflow が機能しているように見えていた。承認前の実装着手を防ぐという gate の目的は、その期間ずっと果たされていなかった。
 
 ADR-0001 が `session.ts` による `DOCUMENT_WORKFLOW_DIR` の自動設定を、ADR-0003 が enforce モードを定めた。両者は「env が hook に届く」を暗黙の前提に置いている。本 ADR はその前提の訂正である。
 
@@ -29,10 +29,10 @@ guard の前提を「`DOCUMENT_WORKFLOW_DIR` が配送されていること」�
 解決順序と、各段で落ちたときの結末は次のとおり。**この区別を潰して要約しないこと。**
 
 - **(a) `session_id` の形式検証に落ちる** → `unresolvable` (`reason: "invalid-session-id"`)
-- **(b) 導出先の containment 検査に落ちる** → `unresolvable` (`reason: "containment-unverifiable"`)。**この段では env を読まない**。sessions root が張り替えられている場合、導出値も同じ張替え先に落ちるため、「env を捨てて導出値へ戻す」という `env-rejected` の定義そのものが成立しないからである
+- **(b) 導出先の containment 検査に落ちる** → `unresolvable` (`reason: "containment-unverifiable"`)。**この段では env を読まない**。sessions root が張り替えられている場合、導出値も同じ張替え先に落ちるため、「env を破棄して導出値へ戻す」という `env-rejected` の定義そのものが成立しないからである
 - **(c) (b) を通った上で `DOCUMENT_WORKFLOW_DIR` があり、realpath containment と字句 prefix 検査の両方を満たす** → `env` として採用。いずれかを欠けば `env-rejected` として導出値へ落ちる
 
-containment 述語が課しているのは「realpath 後に真下」だけではない。**base (sessions root) 自身が自分に解決すること**、および **未作成の子孫は許容するがダングリング symlink・`ELOOP`・`EACCES` は許容しないこと**も条件である。後者は「そこには何も無い」と「検証が走らなかった」を区別する意図で、後者を not-contained に倒す。env 側の入力には tilde 展開が先に適用される。
+containment 述語が課しているのは「realpath 後に真下」だけではない。**base (sessions root) 自身が自分に解決すること**、および **未作成の子孫は許容するがダングリング symlink・`ELOOP`・`EACCES` は許容しないこと**も条件である。後者は「そこには何もない」と「検証が走らなかった」を区別する意図で、後者を not-contained に倒す。env 側の入力には tilde 展開が先に適用される。
 
 字句 prefix 検査を realpath containment と別に置いているのは、containment を realpath で決める一方で `dir` は字句パスのまま消費側へ渡すためである。プロジェクトの別名 (`~/proj/...` と `/mnt/data/proj`) を通した pin は containment を通るが、下流の `startsWith(dir + "/")` がすべて外れる。画面には具体的な dir が出ているのに、その下の何にも一致しないという状態を作らないための検査である。
 
@@ -71,11 +71,11 @@ blocklist に両ファイル名が列挙されている事実自体は成立し�
 
 1. pin 起動の有無に関わらず enforce が効く。deny 文は `(unknown)` ではなく実際の dir を示す。
 2. **既知の縮退**: containment の基準は hook が見る作業ディレクトリであってリポジトリルートではない。サブディレクトリから `claude` を起動して**リポジトリルート基準の絶対パスで pin した**場合、その env は `env-rejected` になり、導出先は作業ディレクトリ配下の不在 dir となって guard は armed にならない。この構成に限り、本変更は enforce を**強めるのではなく消す**。起動時サマリで可視化されるが、表示は SessionStart の 1 回きりである。
-3. **`.tmp/sessions` を symlink に置き換えると恒久的な kill-switch になる。** `ln` は guard の write-like allowlist に無いため無条件に通り、以後**全セッションで恒久的に** `unresolvable` (`containment-unverifiable`) になる。
+3. **`.tmp/sessions` を symlink に置き換えると恒久的な kill-switch になる。** `ln` は guard の write-like allowlist にないため無条件に通り、以後**全セッションで恒久的に** `unresolvable` (`containment-unverifiable`) になる。
 
-   **成立条件を併記する。** POSIX の `ln` は LINKNAME が既存ディレクトリならその**中に**リンクを作るため、`.tmp/sessions` が実ディレクトリとして存在する通常状態で `ln -s docs .tmp/sessions` を打っても その中に `docs` というリンクができるだけで kill-switch にはならない。成立するのは「`.tmp` が在り `.tmp/sessions` が不在」の窓か、先行する `rm` (こちらは write-like で guard 対象) を経た場合である。前提を書かずに手順だけ残すと、後続が「再現しない = 直っている」と誤読する。
+   **成立条件を併記する。** POSIX の `ln` は LINKNAME が既存ディレクトリならその**中に**リンクを作るため、`.tmp/sessions` が実ディレクトリとして存在する通常状態で `ln -s docs .tmp/sessions` を打ってもその中に `docs` というリンクができるだけで kill-switch にはならない。成立するのは「`.tmp` が存在し `.tmp/sessions` が不在」の窓か、先行する `rm` (こちらは write-like で guard 対象) を経た場合である。前提を書かずに手順だけ残すと、後続が「再現しない = 修正されている」と誤読する。
 
-4. **env による gate 解除は縮小したが、消えてはいない。** containment が塞ぐのは sessions root の**外**を指す pin だけである。sessions root 配下の空ディレクトリ (decoy) を指す pin は `source: "env"` として**採用され**、`isWorkflowActive` が偽になって guard は無言で通す。したがって「repo が供給する `.claude/settings.json` の env ブロックから gate を解除される経路を塞いだ」とは書けない。閉じたのは**プロジェクト外を指す pin による事故**までである。本 gate は不注意な逸脱を止める anti-drift 機構であって敵対的耐性を主張しない、という脅威モデルの内側でこれを受け入れる。
+4. **env による gate 解除は縮小したが、消えてはいない。** containment が塞ぐのは sessions root の**外**を指す pin だけである。sessions root 配下の空ディレクトリ (decoy) を指す pin は `source: "env"` として**採用され**、`isWorkflowActive` が偽になって guard は無言で通す。したがって「repo が供給する `.claude/settings.json` の env ブロックから gate を解除される経路を塞いだ」とは書けない。閉じたのは**プロジェクト外を指す pin による事故**までである。本 gate は不注意な逸脱を防ぐ anti-drift 機構であって敵対的耐性を主張しない、という脅威モデルの内側でこれを受け入れる。
 5. `getWorkflowDir` / `getWorkflowDirRelative` は env 専用の薄いシムとして残り、production の呼び出し元はゼロになる。削除は `docs/plans/workflow-guard-followups.md` の課題 F として追跡する。
 6. lint 化はしない。本 ADR の決定は特定の構文パターンではなく解決順序の性質であり、oxlint jsPlugin の AST パターンにも custom-rules の正規表現にも落ちないため、lint ルールも `docs/adr-rule-mapping.md` の対応表も更新しない。
 

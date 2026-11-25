@@ -229,7 +229,7 @@ export function diagnoseGate(
       firstFailure === primary.conditions.approvalStatus ||
       firstFailure === primary.conditions.approvalRecord
     ) {
-      nextAction = `\`workflow-cli ask-approval\` で承認の質問を出すか、会話で \`approve ${basename(primaryPath)}\` と打つ（承認は利用者の操作でだけ記録される）。Run \`workflow-cli status\` to see the full checklist.`;
+      nextAction = `\`workflow-cli ask-approval\` で承認の質問を出すか、会話で \`approve ${basename(primaryPath)}\` と入力する（承認はユーザーの操作のみで記録される）。Run \`workflow-cli status\` to see the full checklist.`;
     } else if (
       firstFailure === primary.conditions.markerVerdict ||
       firstFailure === primary.conditions.reviewStatus
@@ -242,8 +242,8 @@ export function diagnoseGate(
     }
   } else if (specOk) {
     nextAction = delegating
-      ? "`workflow-cli status` で各 plan-N.md の状態を見る。`✓ (delegated)` は委任で通っている。`✗` はその行が示す条件を満たす。委任の条件から外れる plan-N.md は、`workflow-cli ask-approval` で利用者の承認を得る。"
-      : "`workflow-cli ask-approval` で承認の質問を出すか、会話で `approve plan-N.md`（対象を列挙している plan）と打つ。`workflow-cli status <path>` で、どの plan が対象を列挙しているかと、足りない条件を確かめる。";
+      ? "`workflow-cli status` で各 plan-N.md の状態を確認する。`✓ (delegated)` は委任で通過している。`✗` はその行が示す条件を満たすこと。委任条件から外れる plan-N.md は `workflow-cli ask-approval` でユーザーの承認を得る。"
+      : "`workflow-cli ask-approval` で承認の質問を出すか、会話で `approve plan-N.md`（対象を列挙している plan）と入力する。`workflow-cli status <path>` で、どの plan が対象を列挙しているかと不足条件を確認する。";
   } else {
     nextAction = "The gate conditions are satisfied.";
   }

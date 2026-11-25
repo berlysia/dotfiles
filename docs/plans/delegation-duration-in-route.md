@@ -1,24 +1,24 @@
 # 実装の委譲で所要時間を route の判断に入れる
 
-ADR-0072（実装の委譲では Terra を先に勧め、Sol を委譲先に加える）で、次の課題に回したもの。
+ADR-0072（実装の委譲では Terra を先に推奨し、Sol を委譲先に加える）で、次の課題として持ち越した内容である。
 
 ## 課題
 
-2026-11-06、impl の委譲で Luna max が 35 分を超えた（feedback #54）。改訂後の route は、impl と mechanical で順序によって決まる推奨を Terra にする。
-ただし規則 1 は採用率で選ぶので、Luna max の impl の採用率が Terra と Sol より高ければ Luna max を勧める。その場合は #54 の遅さが残る。
-route の規則は所要時間を使っていない。
+2026-11-06、impl の委譲で Luna max が 35 分を超過した（feedback #54）。改訂後の route では、impl と mechanical において順序で決まる推奨先を Terra にしている。
+ただし、ルール 1 は採用率で選定するため、Luna max の impl 採用率が Terra・Sol より高い場合は Luna max が推奨される。その場合、#54 の遅延問題が残る。
+現在の route ルールは所要時間を考慮していない。
 
 ## 見直しを始める条件
 
-- impl×M か impl×L のどちらかの cell で、Terra と Sol の `durationMs` 付きの記録が各 5 件以上になったとき
-- `delegation review` は `kind×size` の cell ごとに 5 件から採用率を出すので、cell 単位で数える
-- `durationMs` は Bash から起動した `codex exec` の記録に自動で付く。`record --manual` の記録には付かないので数えない
-- 比べるときは、数えた期間に `delegation review --since` を合わせる
-- Luna max は改訂で M・L の試す候補から外したので、記録が増えにくい。そのときある記録で比べる
-- M・L の effort の比較は対象にしない。Sol の effort は impl×S の「試す effort」の記録がそろってから、S について見直す
+- impl×M または impl×L のいずれかの cell で、Terra と Sol の `durationMs` 付き記録が各 5 件以上に達したとき。
+- `delegation review` は `kind×size` の cell ごとに 5 件から採用率を算出するため、cell 単位でカウントする。
+- `durationMs` は Bash から起動した `codex exec` の記録に自動付与される。`record --manual` の記録には付かないためカウント対象外とする。
+- 比較時は、カウントした期間に `delegation review --since` を合わせる。
+- Luna max は改訂で M・L の試行候補から除外したため記録が増えにくい。見直し時点で存在する記録で比較する。
+- M・L の effort 比較は対象外とする。Sol の effort は impl×S の「試す effort」の記録がそろってから S について見直す。
 
 ## 決めること
 
-- 所要時間を規則 1 の比較に入れるか、規則 1 の後に別の規則として足すか
-- kind ごとに待てる時間を決めるか
-- Terra と Sol の順序を、記録で入れ替えるか
+- 所要時間をルール 1 の比較に組み込むか、ルール 1 の後に別ルールとして追加するか。
+- kind ごとに許容する待ち時間を設定するか。
+- 記録結果に基づき Terra と Sol の順序を入れ替えるか。

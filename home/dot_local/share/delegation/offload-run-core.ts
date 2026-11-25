@@ -105,7 +105,7 @@ function checkSedArgv(argv: readonly string[]): string | null {
       return "sed の w コマンドは使えない";
     }
   }
-  return quiet ? null : "sed は -n が要る";
+  return quiet ? null : "sed は -n が必要である";
 }
 
 /**
@@ -115,7 +115,7 @@ function checkSedArgv(argv: readonly string[]): string | null {
  */
 export function parseOffloadRunArgs(argv: readonly string[]): ParsedArgs {
   const [command, ...rest] = argv;
-  if (command === undefined) return usage("サブコマンドが要る");
+  if (command === undefined) return usage("サブコマンドが必要である");
   if (isCheckCommand(command)) {
     return rest.length === 0
       ? { ok: true, kind: "check", command }
@@ -276,7 +276,7 @@ export function planCheckRun(
     return {
       ok: false,
       code: 65,
-      reason: `package.json に scripts.${scriptName} が無い`,
+      reason: `package.json に scripts.${scriptName} がない`,
     };
   }
   const pm = detectPackageManager(lockfiles);
@@ -702,7 +702,7 @@ export function runPreflight(input: PreflightInput): PreflightResult {
     code: 70,
     reason,
   });
-  if (!input.rules.ok) return refuse(`規則を読めない: ${input.rules.reason}`);
+  if (!input.rules.ok) return refuse(`ルールを読めない: ${input.rules.reason}`);
   if (input.mountinfo === null) return refuse("mountinfo を読めない");
   const mounts = findMountsBelow(input.mountinfo, input.root);
   if (mounts.length > 0) {
@@ -819,7 +819,7 @@ export function copyWorktree(
     try {
       st = lstatSync(abs);
     } catch {
-      skipped.push({ path, reason: "作業ツリーに無い" });
+      skipped.push({ path, reason: "作業ツリーにない" });
       continue;
     }
     if (st.isSymbolicLink()) {
@@ -891,7 +891,7 @@ function symlinkEntry(realRoot: string, path: string): CopyEntry | string {
   try {
     real = realpathSync(abs);
   } catch {
-    return "リンク先が無い";
+    return "リンク先がない";
   }
   if (real === realRoot || !within(realRoot, real)) {
     return "リンク先が作業ツリーの外";
@@ -1356,8 +1356,8 @@ export function decideOutcome(outcome: RunOutcome): Decision {
       notes,
       messages: [
         outcome.stop === "timeout"
-          ? "時間の上限を超えたので止めた"
-          : "出力の上限を超えたので止めた",
+          ? "時間の上限を超えたので停止した"
+          : "出力の上限を超えたので停止した",
       ],
     };
   }
@@ -1369,7 +1369,7 @@ export function decideOutcome(outcome: RunOutcome): Decision {
       result: { code: 1, reason: "check-failed" },
       notes: [...notes, "oom"],
       messages: [
-        "メモリの上限（MemoryMax）に達したので実行全体を止めた（OOM）",
+        "メモリの上限（MemoryMax）に達したので実行全体を停止した（OOM）",
       ],
     };
   }
@@ -1718,7 +1718,7 @@ function writeOne(input: ApplyInput, op: WriteOp): string | null {
     const next = join(parent, part);
     let st = lstatOrNull(next);
     if (st === null) {
-      if (op.op === "replace") return "親が作業ツリーから無くなった";
+      if (op.op === "replace") return "親が作業ツリーからなくなった";
       try {
         mkdirSync(next, { mode: 0o755 });
       } catch {
@@ -1755,7 +1755,7 @@ function writeOne(input: ApplyInput, op: WriteOp): string | null {
       }
       mode = st.mode & 0o777;
     } catch {
-      return "作業ツリーのファイルを確かめられなかった";
+      return "作業ツリーのファイルを確認できなかった";
     } finally {
       if (fd !== undefined) closeSync(fd);
     }

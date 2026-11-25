@@ -1040,7 +1040,7 @@ describe("runLearningsCli show filters", () => {
       const r = await show(deps, "--grep=zzz-nomatch");
       strictEqual(r.exitCode, 0);
       strictEqual(r.stdout, "");
-      ok(r.stderr.includes("一致する学びが無い"));
+      ok(r.stderr.includes("一致する学びがない"));
       ok(!r.stderr.includes("zzz-nomatch"));
     }));
   it("matches that all fail re-validation are not a zero-match", () =>

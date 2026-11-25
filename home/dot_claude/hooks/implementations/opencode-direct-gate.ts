@@ -50,10 +50,10 @@ const ALLOWED_ARGS: readonly (readonly string[])[] = [
 ];
 
 const RULE_REASON =
-  "Bash から opencode を起動できません。外部へ送る委譲は `delegation offload` を使ってください（model-offloading.md の OpenCode の節）。読み取りだけなら `opencode --version`・`opencode models`・`opencode debug config|agents|paths` は通ります。";
+  "Bash から opencode を起動できない。外部へ送る委譲は `delegation offload` を使う（model-offloading.md の OpenCode の節）。読み取りのみなら `opencode --version`・`opencode models`・`opencode debug config|agents|paths` は通る。";
 
 const GIVE_UP_HINT =
-  "heredoc の本文に opencode が入るなら、メッセージをファイルに書いて `-F` で渡してください。";
+  "heredoc の本文に opencode が入るなら、メッセージをファイルに書いて `-F` で渡す。";
 
 // The mark is taken before the parser runs, as home-destruction-guard does: a
 // give-up raised by the next call would otherwise go unseen.
@@ -172,12 +172,12 @@ export async function judgeOpencodeCommand(
   if (finding.kind === "depth") {
     return {
       decision: "deny",
-      reason: `${RULE_REASON}\nシェルの入れ子が深く、中身を判定できませんでした。${shown}`,
+      reason: `${RULE_REASON}\nシェルの入れ子が深く、中身を判定できなかった。${shown}`,
     };
   }
   return {
     decision: "deny",
-    reason: `${RULE_REASON}\nコマンドを解析できませんでした（${finding.why}）。${GIVE_UP_HINT}${shown}`,
+    reason: `${RULE_REASON}\nコマンドを解析できなかった（${finding.why}）。${GIVE_UP_HINT}${shown}`,
   };
 }
 
@@ -209,7 +209,7 @@ export async function runOpencodeGate<C extends GateContext>(
     // runs first), so failing closed stops nothing else.
     return context.json(
       createDenyResponse(
-        `opencode の直接起動の判定でエラーが出ました: ${error}`,
+        `opencode の直接起動の判定でエラーが発生した: ${error}`,
       ),
     ) as ReturnType<C["json"]>;
   }

@@ -119,7 +119,7 @@ describe("agent-collection origin", () => {
     strictEqual(result.reason, "ambiguous-origin");
   });
 
-  it("origin が無い repo は no-origin（upstream だけでも同じ）", () => {
+  it("origin がない repo は no-origin（upstream だけでも同じ）", () => {
     const missing = readSourceOrigin({ runGit: noOriginGit, cwd: "/repo" });
     if (missing.ok) throw new Error("expected no-origin");
     strictEqual(missing.reason, "no-origin");

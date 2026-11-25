@@ -242,7 +242,7 @@ describe("question", () => {
     );
     assert.ok(
       reach.question.includes(
-        "必須の check が無い repo では merge せず人間に戻す",
+        "必須の check がない repo では merge せず人間に戻す",
       ),
     );
     assert.deepEqual(
@@ -261,8 +261,8 @@ describe("question", () => {
     const text = `${method.question}\n${method.options.map((o) => o.description).join("\n")}`;
     assert.match(text, /CI/);
     assert.match(text, /事前|前/);
-    assert.match(text, /規則/);
-    assert.match(text, /merge のときだけ/);
+    assert.match(text, /ルール/);
+    assert.match(text, /merge の場合のみ/);
   });
 
   it("isDeliveryPolicyQuestion holds for the prefix whatever the repo name", () => {

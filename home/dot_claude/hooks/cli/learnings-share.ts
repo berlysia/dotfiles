@@ -487,7 +487,7 @@ async function runStatus(
     stringOf(parsed.values, "cwd"),
     stringOf(parsed.values, "destination"),
   );
-  if (decision === null) return fail("宛先が設定に無い");
+  if (decision === null) return fail("宛先が設定にない");
   const loaded = loadCollectionConfig({ home: deps.home, io: nodeConfigIo() });
   const view = await buildCollectionStatus({
     home: deps.home,
@@ -526,7 +526,7 @@ async function runConflicts(
     stringOf(parsed.values, "destination"),
   );
   if (decision === null || decision.kind !== "routed")
-    return done(0, "宛先が決まっていない（比較する共有が無い）\n");
+    return done(0, "宛先が決まっていない（比較する共有がない）\n");
   const view = await readDestinationStatus({
     home: deps.home,
     destination: decision.destination,
@@ -595,7 +595,7 @@ async function runNetwork(
     stringOf(parsed.values, "cwd"),
     stringOf(parsed.values, "destination"),
   );
-  if (decision === null) return fail("宛先が設定に無い");
+  if (decision === null) return fail("宛先が設定にない");
   const routed = routedOf(decision);
   if (routed === null)
     return fail(
@@ -669,7 +669,7 @@ async function runNetwork(
     const receiveOnce = async (): Promise<ShareCliResult> => {
       if (deps.execution === undefined)
         return fail(
-          "通信の設定が無い（token-env の authProfile と宛先を確認する）",
+          "通信の設定がない（token-env の authProfile と宛先を確認する）",
           2,
         );
       const verified = await deps.execution.authorize(destination);
@@ -691,7 +691,7 @@ async function runNetwork(
         case "unchanged":
           return done(0, `変更なし: ${destination.id}\n`);
         case "empty":
-          return done(0, `まだ catalog が無い: ${destination.id}\n`);
+          return done(0, `まだ catalog がない: ${destination.id}\n`);
         case "failed":
           return fail(
             `受信できなかった（${received.reason}: ${received.detail}）`,
@@ -736,7 +736,7 @@ async function runNetwork(
         if (listed.machines.length === 0)
           return done(
             0,
-            `処理する inbox が無い: ${destination.id}${
+            `処理する inbox がない: ${destination.id}${
               listed.ignored > 0
                 ? `（形の合わない inbox branch を ${listed.ignored} 本無視）`
                 : ""
@@ -754,7 +754,7 @@ async function runNetwork(
         case "idle":
           return done(
             0,
-            `${listedMachinesLine(listed)}処理する event が無い: ${destination.id}（${collected.reason}）\n`,
+            `${listedMachinesLine(listed)}処理する event がない: ${destination.id}（${collected.reason}）\n`,
           );
         case "failed":
           return fail(
@@ -772,7 +772,7 @@ async function runNetwork(
       if (!pending.ok)
         return fail(`pending を読めない（${pending.reason}）`, 2);
       if (pending.events.length === 0)
-        return done(0, `送る event が無い: ${destination.id}\n`);
+        return done(0, `送る event がない: ${destination.id}\n`);
       // inbox を読む（git を起動する）前に宛先を確かめる。送る側の再検証
       // （sendPending の authorize）はそのまま残す。同じ AuthDeps なので
       // ghtkn の起動はこの実行で 1 回だけ。
@@ -859,7 +859,7 @@ async function runNetwork(
       case "send": {
         const who = identity();
         if (!who.ok) return fail(who.message, 2);
-        if (deps.execution === undefined) return fail("通信の設定が無い", 2);
+        if (deps.execution === undefined) return fail("通信の設定がない", 2);
         return sendOnce(deps.execution, who.machineId);
       }
       case "process": {
@@ -867,7 +867,7 @@ async function runNetwork(
           return fail(
             `process は人が明示して実行する (${(deps.humanFailures ?? ["human-required"]).join(", ")})`,
           );
-        if (deps.execution === undefined) return fail("通信の設定が無い", 2);
+        if (deps.execution === undefined) return fail("通信の設定がない", 2);
         // --machine 無しは、リモートの inbox を列挙して全部処理する。
         const central = await collectCentralOnce(
           deps.execution,
@@ -989,7 +989,7 @@ async function runMigrate(
     );
   const cwd = parsed.cwd ?? deps.cwd;
   const repoKey = resolveRepoKey(cwd, deps.runGit);
-  if (repoKey === null) return fail("repo を解決できない（--cwd を確かめる）");
+  if (repoKey === null) return fail("repo を解決できない（--cwd を確認する）");
   const decision = routeOf(deps, cwd, undefined);
   const routed = routedOf(decision);
   if (parsed.destinationId !== undefined) {
@@ -1202,7 +1202,7 @@ async function runMerge(
     policyHash: routed.destination.policyHash,
   });
   if (!cached.ok)
-    return fail(`共有 cache が無いので merge しない（${cached.reason}）`, 2);
+    return fail(`共有 cache がないので merge しない（${cached.reason}）`, 2);
   const plan = planCatalogMerge({
     destinationId: routed.destination.id,
     state: cached.generation.catalog.state,
@@ -1218,7 +1218,7 @@ async function runMerge(
       0,
       `merge 計画（--apply で公開する）: ${plan.aliasId} → ${plan.canonicalId}（revision ${plan.canonicalRevision}）\n`,
     );
-  if (deps.execution === undefined) return fail("通信の設定が無い", 2);
+  if (deps.execution === undefined) return fail("通信の設定がない", 2);
   const authorized = await deps.execution.authorize(routed.destination);
   if (!authorized.ok) return unauthorized(authorized.reason);
   const built = buildCatalogTreeRecords(
@@ -1862,7 +1862,7 @@ export async function runSharedMutation(
     return done(
       2,
       "",
-      `共有 entry ${referenceText} への ${command} は保留した（sandbox の依頼形式には宛先と revision を固定する項目が無い。inbox の schema を広げず、何も書いていない）\n`,
+      `共有 entry ${referenceText} への ${command} は保留した（sandbox の依頼形式には宛先と revision を固定する項目がない。inbox の schema を広げず、何も書いていない）\n`,
     );
   const cached = readCachedGeneration({
     home: deps.home,
@@ -1871,7 +1871,7 @@ export async function runSharedMutation(
   });
   if (!cached.ok)
     return fail(
-      `共有 cache が無いので ${command} しない（${cached.reason}）`,
+      `共有 cache がないので ${command} しない（${cached.reason}）`,
       2,
     );
   const catalog = cached.generation.catalog;

@@ -13,8 +13,8 @@ if [ -n "${WSL_DISTRO_NAME:-}" ]; then
     _wslg_crashes=$(grep -c -E 'terminated with signal [0-9]+, .*/usr/bin/weston' "$_wslg_log" 2>/dev/null)
     if [ "${_wslg_crashes:-0}" -ge "$_wslg_threshold" ] 2>/dev/null; then
       printf '%s\n' \
-        "warning: WSLg の weston がこの起動から ${_wslg_crashes} 回異常終了しています。" \
-        "  keyring の解除ダイアログが出ず、gh などが待たされます。PowerShell で wsl --shutdown を実行してください。" >&2
+        "warning: WSLg の weston がこの起動から ${_wslg_crashes} 回異常終了している。" \
+        "  keyring の解除ダイアログが出ず、gh などが待たされる。PowerShell で wsl --shutdown を実行する。" >&2
     fi
   fi
   unset _wslg_log _wslg_threshold _wslg_crashes

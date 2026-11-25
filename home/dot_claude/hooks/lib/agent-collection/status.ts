@@ -305,7 +305,7 @@ const catalogStateText = (
         ? "cache あり（commit 不明）"
         : `cache あり commit ${catalog.commit}`;
     case "missing":
-      return "未受信（catalog の cache が無い）";
+      return "未受信（catalog の cache がない）";
     case "policy-mismatch":
       return "cache は policy が違う（使わない）";
     case "invalid":
