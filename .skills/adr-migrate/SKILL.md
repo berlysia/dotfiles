@@ -6,7 +6,7 @@ context: inherit
 
 # ADR Migrate
 
-既存の ADR ファイルに YAML frontmatter を追加するマイグレーションスキル。
+既存の ADR ファイルに YAML frontmatter を追加するマイグレーションスキルである。
 
 ## Workflow
 

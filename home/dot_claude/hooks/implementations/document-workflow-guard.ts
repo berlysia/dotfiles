@@ -85,10 +85,10 @@ function withScratchHint(reason: string): string {
 }
 
 const ASK_PREFILLED_DENY =
-  "承認の質問の回答は利用者が選ぶもので、`answers` / `annotations` を model が入れることはできない。`workflow-cli ask-approval` の出力をそのまま AskUserQuestion に渡す";
+  "承認の質問の回答はユーザーが選ぶものであり、`answers` / `annotations` をモデルが入力することはできない。`workflow-cli ask-approval` の出力をそのまま AskUserQuestion に渡す";
 
 const DELIVERY_POLICY_ASK_DENY =
-  "Delivery policy の質問の回答は利用者が選ぶもので、`answers` / `annotations` を model が入れることはできない。`~/.local/bin/delivery-policy ask` の出力をそのまま AskUserQuestion に渡す";
+  "Delivery policy の質問の回答はユーザーが選ぶものであり、`answers` / `annotations` をモデルが入力することはできない。`~/.local/bin/delivery-policy ask` の出力をそのまま AskUserQuestion に渡す";
 
 interface WriteAnalysis {
   isWriteLike: boolean;
@@ -163,7 +163,7 @@ const hook = defineHook({
           if (isApprovalShapedPrompt(prompt)) {
             return context.json(
               createDenyResponse(
-                "承認は利用者が行うもので、予約したプロンプトでは記録しない（課題 J）。`承認` / `approve` だけのプロンプトは予約できない。承認が必要なら、`workflow-cli ask-approval` の出力で AskUserQuestion を出すか、利用者に会話で `approve` と打ってもらう",
+                "承認はユーザーが行うものであり、予約プロンプトでは記録しない（課題 J）。`承認` / `approve` のみのプロンプトは予約できない。承認が必要な場合は `workflow-cli ask-approval` の出力で AskUserQuestion を出すか、ユーザーに会話で `approve` と入力してもらう",
               ),
             );
           }
@@ -171,7 +171,7 @@ const hook = defineHook({
         } catch {
           return context.json(
             createDenyResponse(
-              "予約するプロンプトを検査できなかったので予約を止めた（課題 J）。承認は利用者が行うもので、承認が必要なら、`workflow-cli ask-approval` の出力で AskUserQuestion を出すか、利用者に会話で `approve` と打ってもらう",
+              "予約プロンプトを検査できなかったため予約を停止した（課題 J）。承認はユーザーが行うものであり、承認が必要な場合は `workflow-cli ask-approval` の出力で AskUserQuestion を出すか、ユーザーに会話で `approve` と入力してもらう",
             ),
           );
         }
@@ -530,7 +530,7 @@ function delegationNotice(
   const recordLabel = unrecorded
     ? `記録できなかった（${logLabel} に書けない。この通知は書き込みのたびに出る）`
     : `記録: ${logLabel}`;
-  return `[document-workflow-guard] 委任で通した最初の書き込み: ${used.join(", ")}。この plan は利用者が個別に承認していない（spec.md の委任による）。取り消すには ${wfDirLabel}/spec.md の \`- Approval Status:\` の行を pending に戻す。${recordLabel}`;
+  return `[document-workflow-guard] 委任で通した最初の書き込み: ${used.join(", ")}。この plan はユーザーが個別に承認していない（spec.md の委任による）。取り消すには ${wfDirLabel}/spec.md の \`- Approval Status:\` の行を pending に戻す。${recordLabel}`;
 }
 
 interface DelegatedOffPlan {
@@ -556,7 +556,7 @@ function delegatedOffPlanNotice(
       recordDelegatedOffPlanWrite(wfDir, { target, specHash }).first,
   );
   if (fresh.length === 0) return null;
-  return `[document-workflow-guard] どの plan-N.md にも無いファイルへの書き込みを、委任だけの実装フェーズで通した: ${fresh.map(({ label }) => sanitizeForDisplay(label)).join(", ")}（spec.md の Scope の内側）。利用者が承認した plan に基づかない書き込みである。同じファイルへの以後の書き込みは知らせない。記録: ${wfDirLabel}/off-plan-writes.log`;
+  return `[document-workflow-guard] いずれの plan-N.md にもないファイルへの書き込みを、委任のみの実装フェーズで通した: ${fresh.map(({ label }) => sanitizeForDisplay(label)).join(", ")}（spec.md の Scope 内）。ユーザーが承認した plan に基づかない書き込みである。同一ファイルへの以後の書き込みは通知しない。記録: ${wfDirLabel}/off-plan-writes.log`;
 }
 
 function getTargetFilePath(

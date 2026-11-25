@@ -51,6 +51,7 @@ function retryBusy<T>(error: T): boolean {
 export type FlushResult = { kind: "done" } | { kind: "busy" };
 export type FlushOptions = {
   maxReacquires?: number;
+  scheduled?: boolean;
   /** 親から引き継いだ宛先。無ければ従来の個人用 root をそのまま使う。 */
   scope?: FeedbackScope;
 };
@@ -77,14 +78,18 @@ export async function flush(
   };
   let lastError: FeedbackError | null = null;
   let delivered = false;
+  let lastMessage: string | undefined;
+  const attempted = new Set<string>();
   let busy = false;
   async function due(): Promise<string[]> {
     const ids: string[] = [];
     for (const name of (await deps.fs.readdir(join(root, "pending"))).sort()) {
       const id = name.endsWith(".json") ? name.slice(0, -5) : "";
-      if (!isFeedbackId(id)) continue;
+      if (!isFeedbackId(id) || (!options.scheduled && attempted.has(id)))
+        continue;
       try {
-        if (await retry.isDue(id, deps.now())) ids.push(id);
+        if (!options.scheduled || (await retry.isDue(id, deps.now())))
+          ids.push(id);
       } catch (error) {
         if (!retryBusy(error)) {
           console.error("dotfiles-feedback: retry lookup failed");
@@ -108,7 +113,11 @@ export async function flush(
         await spool.moveToFailed(claimed ?? id, reason);
         return;
       }
-      const result = await retry.recordFailure(id, deps.now());
+      const result = await retry.recordFailure(
+        id,
+        deps.now(),
+        options.scheduled === true,
+      );
       if (result.exhausted) {
         await spool.moveToFailed(claimed ?? id, "retries-exhausted");
         return;
@@ -128,13 +137,14 @@ export async function flush(
       );
   }
   function saveCache() {
-    if (delivered) clearLastFlush(cache);
-    else if (lastError)
+    if (lastError)
       writeLastFlush(cache, {
         v: 1,
         at: deps.now().toISOString(),
         error: lastError,
+        ...(lastMessage === undefined ? {} : { message: lastMessage }),
       });
+    else if (delivered) clearLastFlush(cache);
   }
   for (let round = 0; ; round++) {
     const release = await acquireLock(
@@ -162,6 +172,7 @@ export async function flush(
         }
         if (!ready.ok) {
           lastError = ready.error;
+          lastMessage = ready.message;
           for (const id of ids) await fail(id, null, false, ready.message);
           saveCache();
           stop = true;
@@ -169,6 +180,7 @@ export async function flush(
           for (const id of ids.slice(0, MAX_FLUSH_ITEMS)) {
             const claimed = await spool.claim(id);
             if (!claimed) continue;
+            attempted.add(id);
             const deadline = deps.now().getTime() + ITEM_DEADLINE_MS;
             const perItemGh = openGh(ghDeps, () =>
               Math.min(GH_TIMEOUT_MS, deadline - deps.now().getTime()),
@@ -260,7 +272,8 @@ export async function flush(
                   await retry.reset(id);
                 }
               } else {
-                if (!result.permanent) lastError = result.error;
+                lastError = result.error;
+                lastMessage = result.message;
                 await fail(id, claimed, result.permanent, result.message);
               }
             } catch (error) {

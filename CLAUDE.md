@@ -8,72 +8,72 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 
 ### Document Workflow 方針
 
-- このプロジェクトでは Plan Mode より **Document Workflow** を優先する（`@~/.claude/rules/workflow.md` 参照）
-- 複数セッション並行可能（session ID ごとに `.tmp/sessions/<id 先頭8桁>` で分離。`workflow-cli dir` で確認）
+- このプロジェクトでは Plan Mode より **Document Workflow** を優先する（`@~/.claude/rules/workflow.md` を参照）。
+- 複数セッションを並行実行できる（セッション ID ごとに `.tmp/sessions/<id 先頭8桁>` で分離。現在のディレクトリは `workflow-cli dir` で確認する）。
 
 ### Chezmoi ファイル管理
 
 #### 一般的なルール
 
-- apply 前に設定上の source と再帰的な diff を確認する。worktree の cwd では適用元は変わらず、他の作業途中の変更も配置先に反映される。
-- merge しただけでは配置先が変わらない。`~/.local/bin` の CLI や `~/.claude` の hook は、本体の checkout の master を進めて apply するまで古い版で動く。新しい挙動を前提にするときは、配置先の版を先に確かめる。
-- status と apply は同じ umask で実行し、配布後のモードも照合する。権限だけの差でも、非対話の apply 全体が止まる。
+- `apply` 前に設定上の source と再帰的な diff を確認する。worktree 内で実行しても適用元は変わらないため、他の作業途中の変更も配置先へ反映される。
+- マージしただけでは配置先は変わらない。`~/.local/bin` の CLI や `~/.claude` の hook は、本体 checkout の master を更新して `apply` するまで旧バージョンで動作する。新しい挙動を前提とする場合は、先に配置先のバージョンを確認する。
+- `status` と `apply` は同じ `umask` で実行し、配布後のパーミッションも照合する。権限の差分だけでも非対話の `apply` 全体が停止する。
 
 #### ディレクトリ構造
 
-- **`.chezmoiroot`**: リポジトリルートの `.chezmoiroot` ファイルに `home` と記載
-  - chezmoi source stateは `${projectRoot}/home/` 配下に格納
+- **`.chezmoiroot`**: リポジトリルートの `.chezmoiroot` に `home` と記載している。
+  - chezmoi source state は `${projectRoot}/home/` 配下に格納する。
   - `.chezmoi.sourceDir` → `${projectRoot}/home/`
   - `.chezmoi.workingTree` → `${projectRoot}/`（リポジトリルート、不変）
-  - リポジトリルートにあるファイル（`package.json`等）を参照するテンプレートでは `workingTree` を使用
+  - リポジトリルートにあるファイル（`package.json` 等）を参照するテンプレートでは `workingTree` を使用する。
 
 #### このプロジェクト独自のルール
 
 - **グローバル設定**: `${projectRoot}/home/dot_claude/CLAUDE.md` → `~/.claude/CLAUDE.md`
-  - 編集する場合は `${projectRoot}/home/dot_claude/CLAUDE.md` を変更してから `chezmoi apply` を実行
+  - 変更する場合は `${projectRoot}/home/dot_claude/CLAUDE.md` を編集してから `chezmoi apply` を実行する。
 
-- **Settings.json分割管理**: `.settings.base.json.tmpl`, `.settings.permissions.json`, `.settings.hooks.json.tmpl` → `run_onchange_update-settings-json.sh.tmpl` で jq 統合
-  - **重要**: hooks変更は `.settings.hooks.json.tmpl` を編集 → `chezmoi apply`
-  - `enabledPlugins` は `claude plugin` CLI が管理、settings.json 更新時に保持
+- **Settings.json 分割管理**: `.settings.base.json.tmpl`、`.settings.permissions.json`、`.settings.hooks.json.tmpl` → `run_onchange_update-settings-json.sh.tmpl` で `jq` 統合する。
+  - **重要**: hooks の変更は `.settings.hooks.json.tmpl` を編集し、`chezmoi apply` を実行する。
+  - `enabledPlugins` は `claude plugin` CLI が管理しており、`settings.json` 更新時に保持される。
 
-- **~/.claude.json自動管理**: `package.json` の dependencies からバージョン読み取り → jq マージ
+- **`~/.claude.json` 自動管理**: `package.json` の `dependencies` からバージョンを読み取り、`jq` でマージする。
 
-- **プラグイン管理**: `home/.chezmoidata/claude_plugins.yaml` で宣言管理 → `chezmoi apply` で自動インストール/削除
-- **グローバル textlint**: `home/dot_config/textlint/`（package.json + `.textlintrc.json`）→ `~/.config/textlint/`。`run_after_10-install-textlint-deps.sh.tmpl` が apply 末尾で `bun install --frozen-lockfile --ignore-scripts`（`bun.lock` を追跡）。走らせるのは第三者の `preset-japanese` だけで、tanteki の独自ルール 2 本は japanese-check の `check --profile` にある。`~/.local/bin/textlint-global` ラッパがどこからでも同 config で実行（`--text "..."` / `-` で stdin）。rule 追加は package.json と `.textlintrc.json` を編集 → `chezmoi apply`
-- **formal-check のランタイム**: `home/dot_config/formal-check/`（package.json + bun.lock の z3-solver）→ `~/.config/formal-check/`。`run_after_10-install-formal-check-deps.sh.tmpl` が `bun install --frozen-lockfile --ignore-scripts` を走らせ、成功時に `.install-state` を書く。`tla2tools.jar` は `home/.chezmoiexternal.toml.tmpl` の external。状態の読み手は `.skills/formal-check/scripts/lib/runtime.mjs`
-- **ja-check-keep の注記**: 理由の末尾に `shiori: JA-<番号>` を付ける。同じ番号を `.config/shiori/registry.json` に `kind: intentional` で書く（番号は台帳の最大の次）。CI の「Lint」workflow の shiori の step が、台帳に無い番号と文書から消えた番号を落とす。書き方の例には実在の番号を書かない（ADR-0048）
+- **プラグイン管理**: `home/.chezmoidata/claude_plugins.yaml` で宣言的に管理し、`chezmoi apply` で自動インストール／削除する。
+- **グローバル textlint**: `home/dot_config/textlint/`（`package.json` + `.textlintrc.json`）→ `~/.config/textlint/`。`run_after_10-install-textlint-deps.sh.tmpl` が `apply` 末尾で `bun install --frozen-lockfile --ignore-scripts` を実行する（`bun.lock` を追跡）。ここで実行するのはサードパーティの `preset-japanese` のみであり、`tanteki` の独自ルール 2 本は `japanese-check` の `check --profile` に含まれる。`~/.local/bin/textlint-global` ラッパーにより、どこからでも同一設定で実行できる（`--text "..."` または `-` で標準入力）。ルールを追加する場合は `package.json` と `.textlintrc.json` を編集し、`chezmoi apply` を実行する。
+- **formal-check のランタイム**: `home/dot_config/formal-check/`（`package.json` + `bun.lock` の `z3-solver`）→ `~/.config/formal-check/`。`run_after_10-install-formal-check-deps.sh.tmpl` が `bun install --frozen-lockfile --ignore-scripts` を実行し、成功時に `.install-state` を出力する。`tla2tools.jar` は `home/.chezmoiexternal.toml.tmpl` の external として管理する。状態の読み込みは `.skills/formal-check/scripts/lib/runtime.mjs` が行う。
+- **`ja-check-keep` の注記**: 理由の末尾に `shiori: JA-<番号>` を付与し、同じ番号を `.config/shiori/registry.json` に `kind: intentional` として登録する（番号は台帳の最大値の次）。CI の「Lint」ワークフローにある shiori ステップは、台帳に存在しない番号や文書から消えた番号をエラーにする。記述例には実在する番号を書かない（ADR-0048）。
 
 ### Claude Code & Agent Skills Management
 
-- **手作りスキル**: `${projectRoot}/.skills/` で一元管理、`chezmoi apply` で `~/.claude/skills/`、`~/.codex/skills/`、`~/.gemini/config/skills/` に rsync 同期
-  - rsync は run script が行うため `chezmoi apply <path>` では反映されない。スキル変更後は引数なしの `chezmoi apply` を実行する
-  - スキルを新しく足す PR では、`home/dot_claude/skill-approvals.md` の `## Self-made` の末尾にも `- [x] <name>` を足す。足し忘れると、merge 後の apply が本体の作業ツリーにこの行を書き足し、そのためだけの PR が別に要る
-- **外部スキル**: `home/dot_apm/apm.yml` で宣言的管理、APM (`apm install -g`) 経由でインストール
-  - `apm.lock.yaml` で追跡、手作りスキルとの共存は rsync 除外で維持
+- **手作りスキル**: `${projectRoot}/.skills/` で一元管理し、`chezmoi apply` で `~/.claude/skills/`、`~/.codex/skills/`、`~/.gemini/config/skills/` へ `rsync` 同期する。
+  - `rsync` は run script が実行するため、`chezmoi apply <path>` では反映されない。スキル変更後は引数なしの `chezmoi apply` を実行する。
+  - スキルを新規追加する PR では、`home/dot_claude/skill-approvals.md` の `## Self-made` 末尾にも `- [x] <name>` を追加する。追加し忘れると、マージ後の `apply` が本体の作業ツリーへこの行を追記してしまい、それだけのための別 PR が必要になる。
+- **外部スキル**: `home/dot_apm/apm.yml` で宣言的に管理し、APM（`apm install -g`）経由でインストールする。
+  - `apm.lock.yaml` で追跡し、手作りスキルとの共存は `rsync` の除外設定で維持する。
 
 #### 変更手順
 
-1. `home/dot_apm/apm.yml` を編集（追加/削除）
-2. `chezmoi apply` を実行
-3. スキル検索: `apm search <query>`
+1. `home/dot_apm/apm.yml` を編集する（追加／削除）。
+2. `chezmoi apply` を実行する。
+3. スキル検索には `apm search <query>` を使用する。
 
 ### Claude Code Mods
 
-- **ソース**: `mods/<name>/`（Mod のそのままの形。名前は `^[a-z0-9][a-z0-9._-]*$`、違反は apply を止める）。何が Mod か・配布先は `home/.chezmoitemplates/claude-mod-names` / `claude-mods-dir` に 1 か所だけ書く
-- **配布**: 引数なしの `chezmoi apply` で `run_after_sync-mods` が `~/.claude/mods/` へ rsync（テストは配布しない）し、settings の `env.CLAUDE_CODE_PLUGIN_DIRS` は自動生成される
-- **開発と検証**: 開発中は `claude --plugin-dir mods/<name>` で hot reload。検証は `claude plugin validate|test mods/<name>`（CI は Mod を検証しない）
-- **workflow-band の見た目**: `workflow-band-preview` がセッションなしで帯を描く（引数なしは状態の一覧、`--live` は今の workflow dir）。配備前は `bun mods/workflow-band/preview.ts`
+- **ソース**: `mods/<name>/`（Mod のそのままの構成。名前は `^[a-z0-9][a-z0-9._-]*$` とし、違反すると `apply` が停止する）。対象 Mod 一覧と配布先は `home/.chezmoitemplates/claude-mod-names` / `claude-mods-dir` の 1 か所のみで管理する。
+- **配布**: 引数なしの `chezmoi apply` で `run_after_sync-mods` が `~/.claude/mods/` へ `rsync` 同期し（テストは配布しない）、`settings` の `env.CLAUDE_CODE_PLUGIN_DIRS` を自動生成する。
+- **開発と検証**: 開発中は `claude --plugin-dir mods/<name>` でホットリロードする。検証は `claude plugin validate|test mods/<name>` で行う（CI は Mod を検証しない）。
+- **`workflow-band` の見た目**: `workflow-band-preview` でセッションなしに帯を描画できる（引数なしは状態一覧、`--live` は現在の workflow dir）。配備前は `bun mods/workflow-band/preview.ts` を実行する。
 
 ### Hooks Development
 
-- 配置の成功と読み込みは分けて検証する。既存 hook の本体は次の呼び出しで動くが、新規登録や agent 定義は新規セッションで確かめる。
+- 配置の成功と読み込みは分けて検証する。既存 hook の本体変更は次の呼び出しから反映されるが、新規登録や agent 定義の変更は新規セッションで確認する。
 
-フック（`~/.claude/hooks/`）は bun で絶対パス実行（`bun ~/.claude/hooks/implementations/*.ts`）。
+フック（`~/.claude/hooks/`）は `bun` で絶対パス実行する（`bun ~/.claude/hooks/implementations/*.ts`）。
 
 **パッケージ管理**:
 
-- **hook依存の定義**: `home/dot_claude/package.json`（bun workspace パッケージ）
+- **hook 依存の定義**: `home/dot_claude/package.json`（bun workspace パッケージ）
 - **開発時**: `bun install` → `home/dot_claude/node_modules/`
-- **deploy後**: `chezmoi apply` → `~/.claude/` で `bun install`
+- **デプロイ後**: `chezmoi apply` → `~/.claude/` で `bun install`
 
 **依存パッケージ追加**: `home/dot_claude/package.json` に追加 → `bun install` → `chezmoi apply`

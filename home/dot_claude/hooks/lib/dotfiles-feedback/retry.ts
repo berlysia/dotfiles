@@ -176,16 +176,24 @@ export function openRetry(
     async recordFailure(
       id: string,
       now: Date,
+      scheduled = true,
     ): Promise<{ exhausted: boolean; attempts: number; nextAt: string }> {
       check(id);
       return transaction(true, (state) => {
-        const attempts = (state.items[id]?.attempts ?? 0) + 1;
+        const attempts = (state.items[id]?.attempts ?? 0) + (scheduled ? 1 : 0);
         const nextAt = new Date(
           now.getTime() +
-            Math.min(2 ** attempts * RETRY_BASE_MS, RETRY_MAX_DELAY_MS),
+            Math.min(
+              2 ** (scheduled ? attempts : attempts + 1) * RETRY_BASE_MS,
+              RETRY_MAX_DELAY_MS,
+            ),
         ).toISOString();
         state.items[id] = { attempts, nextAt };
-        return { exhausted: attempts >= MAX_RETRY_ATTEMPTS, attempts, nextAt };
+        return {
+          exhausted: scheduled && attempts >= MAX_RETRY_ATTEMPTS,
+          attempts,
+          nextAt,
+        };
       });
     },
     // 孤立した項目（確保中も含め、どの待ち場所にも無い id）を消す。

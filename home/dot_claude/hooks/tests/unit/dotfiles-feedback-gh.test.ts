@@ -185,7 +185,7 @@ it("gh: partial pagination and malformed data never become an empty success", as
     ok(!(await gh.findIssueById(id, now.toISOString(), now)).ok);
   }
 });
-it("gh: timeout is bounded per call and messages are truncated before stripping", async () => {
+it("gh: timeout is bounded per call and messages are redacted after stripping", async () => {
   const fake = fakeGh();
   const gh = openGh(
     { home: "/h", repo: FEEDBACK_REPO, runGh: fake.run },
@@ -198,7 +198,7 @@ it("gh: timeout is bounded per call and messages are truncated before stripping"
   });
   const result = await gh.checkDestination();
   ok(!result.ok);
-  strictEqual(result.message, "x".repeat(198));
+  strictEqual(result.message, "[REDACTED]");
   strictEqual(fake.calls[0]!.options.timeoutMs, 123);
 });
 

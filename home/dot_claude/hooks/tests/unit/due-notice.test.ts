@@ -107,7 +107,7 @@ test("notice boundaries, order, counts and untrusted titles", () => {
   );
   strictEqual(
     buildDueNotice([], 2, "2026-12-06"),
-    "[due] docs/plans/due.md に読めない行 2 件。→ 行の形を直すか、hooks の版を確かめる",
+    "[due] docs/plans/due.md に読めない行 2 件。→ 行形式を修正するか、hooks の版を確認する",
   );
   strictEqual(buildDueNotice([], 0, "2026-12-06"), null);
   ok(

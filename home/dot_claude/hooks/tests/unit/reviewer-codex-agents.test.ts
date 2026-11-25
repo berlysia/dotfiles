@@ -22,17 +22,17 @@ export function checkEntranceDefinition(slug: string, text: string): void {
   const paragraph = paragraphs[0] ?? "";
   ok(
     paragraph.includes(
-      "1 行目が `executor:` で始まらないときは、この段落を飛ばし、下の本文に従ってレビューする",
+      "1 行目が `executor:` で始まらない場合は、この段落をスキップし以下の本文に従ってレビューする",
     ),
     `${slug}.md: a request without an executor line is reviewed as usual`,
   );
   ok(
     paragraph.includes(
-      "値が `codex` でなければ、レビューせず、`reviewed-by: unknown failed` と `reason: bad-arguments` の 2 行を返す",
+      "値が `codex` でない場合はレビューせず、`reviewed-by: unknown failed` と `reason: bad-arguments` の 2 行のみを返す",
     ),
     `${slug}.md: rejects other executors without reviewing`,
   );
-  ok(paragraph.includes("通常のレビューには切り替えない"));
+  ok(paragraph.includes("通常レビューへは切り替えない"));
   ok(paragraph.includes("`bun ~/.claude/scripts/reviewer-run.ts codex "));
   ok(!text.includes("opencode-go/gpt-6-luna"));
   checkTools(slug, text);

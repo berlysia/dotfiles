@@ -365,14 +365,14 @@ describe("agent-learnings show --archived", () => {
     );
     strictEqual(none.exitCode, 0);
     strictEqual(none.stdout, "");
-    ok(none.stderr.includes("一致する学びが無い"));
+    ok(none.stderr.includes("一致する学びがない"));
   });
   it("exits 0 with empty stdout and a note on stderr when there is no archive", async () => {
     const { deps } = setup();
     const r = await runLearningsCli(["show", "--archived"], deps);
     strictEqual(r.exitCode, 0);
     strictEqual(r.stdout, "");
-    ok(r.stderr.includes("archive はまだ無い"));
+    ok(r.stderr.includes("archive はまだない"));
   });
   it("rejects --archived together with --retired", async () => {
     const { deps } = setup();
@@ -1843,7 +1843,7 @@ describe("agent-learnings human changes", () => {
     const result = await runLearningsCli(["abandon"], deps);
 
     strictEqual(result.exitCode, 1);
-    ok(result.stderr.includes("止まっている適用は無い"));
+    ok(result.stderr.includes("止まっている適用はない"));
     strictEqual(entries(store, COMMON_KEY).length, 0);
     strictEqual(entries(store, "retired").length, 1);
     const ledger = readLedger(store);
@@ -2261,7 +2261,7 @@ describe("agent-learnings feedback", () => {
         r.stderr.includes("Codex の開始時と失敗の直後は評価の対象外"),
         r.stderr,
       );
-      ok(!r.stderr.includes("注入の記録が無い"));
+      ok(!r.stderr.includes("注入の記録がない"));
       strictEqual(read(paths.codexFeedbackLog), "");
     }
   });
@@ -2273,7 +2273,7 @@ describe("agent-learnings feedback", () => {
       deps,
     );
     strictEqual(r.exitCode, 1);
-    ok(r.stderr.includes("注入の記録が無い"));
+    ok(r.stderr.includes("注入の記録がない"));
     strictEqual(existsSync(paths.feedbackLog), false);
   });
   it("rejects the same id from another repo", async () => {

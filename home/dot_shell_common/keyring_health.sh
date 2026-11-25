@@ -26,8 +26,8 @@ if command -v busctl >/dev/null 2>&1 && command -v time_limit_available >/dev/nu
   fi
   if [ -n "$_kr_warn" ]; then
     printf '%s\n' \
-      "warning: keyring (Secret Service) が ${_kr_limit} 秒以内に応答しません。gh などが待たされます。" \
-      "  WSL なら PowerShell で wsl --shutdown を実行してください（weston の異常終了で解除ダイアログが出ないことがあります）。" >&2
+      "warning: keyring (Secret Service) が ${_kr_limit} 秒以内に応答しない。gh などが待たされる。" \
+      "  WSL の場合は PowerShell で wsl --shutdown を実行する（weston の異常終了で解除ダイアログが出ないことがある）。" >&2
   fi
   unset _kr_limit _kr_out _kr_rc _kr_warn
 fi

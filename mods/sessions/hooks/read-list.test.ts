@@ -282,7 +282,7 @@ test("malformed shapes: sessions {} is unavailable; null rows are dropped; numer
 
 test("version note: last when runningVersion differs; absent for a malformed one", () => {
   const view = viewOf(withRow({}, { runningVersion: "9.9.9", skipped: 2 }));
-  expect(view.notes.at(-1)).toBe("契約は 2.1.312 で確かめた。今は 9.9.9");
+  expect(view.notes.at(-1)).toBe("契約は 2.1.312 で確認した。今は 9.9.9");
   expect(
     viewOf(withRow({}, { runningVersion: "x\n" })).notes.some((n) =>
       n.startsWith("契約は"),

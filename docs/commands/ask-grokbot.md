@@ -1,37 +1,25 @@
 # ask-grokbot
 
-`ask-grokbot` は、手元のコーディングエージェントから Grok Bot へ依頼を渡すコマンドです。
-依頼は routine の webhook へ JSON で送り、成功すると返信ファイルの絶対パスを標準出力に出します。
+`ask-grokbot` は、手元のコーディングエージェントから Grok Bot へ依頼を渡すコマンドである。依頼を routine の webhook へ JSON で送信し、成功すると返信ファイルの絶対パスを標準出力へ出力する。
 
-`chezmoi apply` が、このコマンドを `~/.local/bin/ask-grokbot` に置きます。
-`~/.local/bin` は、このリポジトリのシェル設定ですでに PATH に入っています。
-送信には `curl` と、JSON を組む `jq` が要ります。
+`chezmoi apply` により `~/.local/bin/ask-grokbot` に配置される。`~/.local/bin` は本リポジトリのシェル設定で既に `PATH` に含まれている。送信には `curl` と JSON 組み立て用の `jq` が必要である。
 
-## 認証を置く
+## 認証設定
 
-webhook の URL は `ASK_GROKBOT_WEBHOOK_URL`、`Authorization` ヘッダの値は `ASK_GROKBOT_AUTH` です。
-設定画面に出る Authorization の値を、そのまま入れます。
-コマンドは、その値の前に `Bearer` を付けません。
-どちらかが未設定か空なら、`~/.config/ask-grokbot/env` を読みます。
-このファイルはリポジトリの外にあり、コミットしません。
-環境変数が既にある項目は、ファイルの値で上書きしません。
+webhook の URL は `ASK_GROKBOT_WEBHOOK_URL`、`Authorization` ヘッダーの値は `ASK_GROKBOT_AUTH` で指定する。設定画面に表示される Authorization の値をそのまま設定する（コマンド側で先頭に `Bearer` は付与しない）。いずれかが未設定または空の場合は `~/.config/ask-grokbot/env` を読み込む。このファイルはリポジトリ外に配置し、コミットしない。既に設定済みの環境変数はファイルの値で上書きしない。
 
-1. `mkdir -p ~/.config/ask-grokbot` を実行します。
-2. `chmod 700 ~/.config/ask-grokbot` を実行します。
-3. `~/.config/ask-grokbot/env` に次の形で 2 行を書き、`chmod 600` します。
+1. `mkdir -p ~/.config/ask-grokbot` を実行する。
+2. `chmod 700 ~/.config/ask-grokbot` を実行する。
+3. `~/.config/ask-grokbot/env` に以下の形式で 2 行を記述し、`chmod 600` を設定する。
 
 ```
 ASK_GROKBOT_WEBHOOK_URL=https://example.invalid/webhook
 ASK_GROKBOT_AUTH=Bearer ...
 ```
 
-行の形は `KEY=value` です。
-`#` で始まる行は読み飛ばします。
-値の `$` やコマンド置換は展開しません。
-行頭の `export ` と、値を囲む一組の引用符は外します。
-引用符が無い値は、前後の空白を外します。
+行形式は `KEY=value` とする。`#` で始まる行はスキップし、値の中の `$` やコマンド置換は展開しない。行頭の `export ` と値を囲む一組の引用符は除去し、引用符のない値は前後の空白を除去する。
 
-## 呼び出す
+## 使い方
 
 ```bash
 ask-grokbot "依頼の本文"
@@ -41,33 +29,22 @@ ask-grokbot --wait 120 "依頼の本文"
 ask-grokbot --dry-run "依頼の本文"
 ```
 
-引数が無いときは、標準入力を依頼として読みます。
-標準入力が端末で、引数も無いときは、待たずに終了コード 1 で終わります。
-`-t` を付けると、JSON の `to` にその名前が入ります。
-`-t` が無いときは、`to` を送りません。
+引数がない場合は標準入力を依頼本文として読み込む。標準入力が端末かつ引数もない場合は待機せず終了コード 1 で終了する。`-t` を指定すると JSON の `to` フィールドにその名前が設定される（未指定時は `to` を送信しない）。
 
-`--wait` の秒数を省くと 120 秒待ち、返信ファイルが現れて中身が空でないとき、パスの次の行からその中身を出します。
-時間内に現れなければ、終了コード 1 です。
-`--dry-run` は JSON を標準出力に出し、送信しません。
-認証が無くても実行できます。
+`--wait` の秒数を省略すると 120 秒待機し、返信ファイルが生成されて中身が空でなくなった時点で、パスの次の行からその内容を出力する。時間内に返信が現れない場合は終了コード 1 で終了する。`--dry-run` は送信せず JSON を標準出力へ出力する（認証設定なしでも実行可能）。
 
-## 送る JSON
+## 送信 JSON 仕様
 
-- `machine` は `ASK_GROKBOT_MACHINE`。無ければ `hostname` の出力
-- `agent` は `ASK_GROKBOT_AGENT`。無ければ `claude-code`
-- `cwd` は実行時の `$PWD`
-- `session` は `CLAUDE_CODE_SESSION_ID`。無ければ `CLAUDE_SESSION_ID`。どちらも無ければ空文字
-- `request` は依頼の本文
-- `reply_to` は `~/.ask-grokbot/inbox/<時刻>-<pid>.md` の絶対パス
-- `to` は `-t` を付けたときだけ入る項目
+- `machine`: `ASK_GROKBOT_MACHINE`（未設定時は `hostname` の出力）
+- `agent`: `ASK_GROKBOT_AGENT`（未設定時は `claude-code`）
+- `cwd`: 実行時の `$PWD`
+- `session`: `CLAUDE_CODE_SESSION_ID`（未設定時は `CLAUDE_SESSION_ID`、いずれも未設定なら空文字）
+- `request`: 依頼本文
+- `reply_to`: `~/.ask-grokbot/inbox/<時刻>-<pid>.md` の絶対パス
+- `to`: `-t` 指定時のみ含まれる項目
 
-WSL では `hostname` が Windows のマシン名と違うので、`ASK_GROKBOT_MACHINE` に Windows 側の名前を入れます。
-送信の前に `~/.ask-grokbot/inbox/` を作り、モードを 700 にします。
-返信ファイルそのものは作らず、受けた側が `reply_to` のパスへ書きます。
+WSL 環境では `hostname` が Windows のマシン名と異なるため、`ASK_GROKBOT_MACHINE` に Windows 側の名前を設定する。送信前に `~/.ask-grokbot/inbox/` をパーミッション `700` で作成する。返信ファイル自体は作成せず、受信側が `reply_to` のパスへ書き込む。
 
-## 失敗したとき
+## 失敗時の挙動
 
-URL か Authorization が無いときは、足りない変数名と `~/.config/ask-grokbot/env` を示し、終了コード 1 で終わります。
-URL が `http://` か `https://` で始まらないときも、送らずに終わります。
-HTTP の失敗は `curl -fsS` の終了コードのままです。
-そのとき、返信パスは成功として出しません。
+URL または Authorization が不足している場合は、不足している変数名と `~/.config/ask-grokbot/env` を提示して終了コード 1 で終了する。URL が `http://` または `https://` で始まらない場合も送信せず終了する。HTTP エラー時は `curl -fsS` の終了コードをそのまま返し、返信パスは出力しない。

@@ -582,7 +582,7 @@ describe("buildSummaryReminder", () => {
   // Each marker word must be in workflow.md's summary section and, unless it is
   // workflow.md only, in the shared rule line named by `line` (0-based).
   const MARKERS: { word: string; line: number | null }[] = [
-    { word: "最後の発言さえ", line: 0 },
+    { word: "直前の発言さえ", line: 0 },
     { word: "どの作業か", line: 1 },
     { word: "中身", line: 3 },
     { word: "除外した指摘", line: 4 },
@@ -622,7 +622,7 @@ describe("buildSummaryReminder", () => {
     );
     strictEqual(
       lineStartingWith(result, "Next Action"),
-      "- **Next Action**: 続けて出す承認の質問で文書を選んでください / 議論したいときは Esc でキャンセルしてチャットし、済んだら `approve` / 追加修正を依頼してください",
+      "- **Next Action**: 続けて出す承認の質問で文書を選択 / 議論したい場合は Esc でキャンセルしてチャットし、合意後に `approve` / 追加修正を依頼",
     );
   });
 

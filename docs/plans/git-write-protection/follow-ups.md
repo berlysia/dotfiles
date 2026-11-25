@@ -1,72 +1,72 @@
 # Follow-ups: git write protection
 
-git write protection の作業（spec.md、plan-1.md、plan-2.md）で、範囲の外として次に回したもの。どれも別の作業として、Document Workflow で始める想定。
+git write protection の作業（spec.md、plan-1.md、plan-2.md）でスコープ外とし、後続タスクに回した項目をまとめる。いずれも別作業として Document Workflow で開始する想定である。
 
 ## 1. Bash の境界としてのサンドボックス（dotfiles 以外の repo）
 
 ### 背景
 
-- フックの Bash の字句の判定は best-effort で、境界ではない。自動レビューは判定の穴を見つけ続けた。
-  - 例: グロブ、くっついた短いオプション、`sh -c`、ラッパーの後ろのコマンド。
-  - 直すたびに hold が増えるだけで、閉じきれない。
-- 許可する側の一覧（head の allowlist）に反転する案は却下した。開発のコマンド（`pnpm install`、`make`、`bun run test`）の多くは任意のコードを実行するので、一覧が成り立たない。
-- Claude Code の sandbox（`sandbox.enabled`）は、コマンドの形によらず、OS のレベルで書き込みを止める。子プロセスにも効く（sandboxing.md「Protected paths」）。
-  - 作業ディレクトリの `.git/hooks`、`.git/config`、`.gitconfig`、bare repo 化、`~/.claude` のほとんどを、既に拒否する。
-  - linked worktree の中から本体の repo の `.git` に書くのは許すが、その中の `hooks/` と `config` は拒否のまま。
-  - 既定では、作業ディレクトリと temp 以外に書けない。
+- フックによる Bash 字句判定は best-effort であり、境界ではない。自動レビューは判定の抜け穴を繰り返し検出した。
+  - 例: グロブ、結合された短いオプション、`sh -c`、ラッパーの後ろのコマンド。
+  - 修正するたびに hold が増加するのみで、完全に閉じきれない。
+- 許可側の一覧（head の allowlist）へ反転する案は却下した。開発用コマンド（`pnpm install`、`make`、`bun run test`）の多くは任意コードを実行するため、一覧が成立しない。
+- Claude Code の sandbox（`sandbox.enabled`）はコマンド形式によらず OS レベルで書き込みを制限し、子プロセスにも適用される（sandboxing.md「Protected paths」）。
+  - 作業ディレクトリの `.git/hooks`、`.git/config`、`.gitconfig`、bare repo 化、`~/.claude` の大部分を既定で拒否する。
+  - linked worktree 内から本体 repo の `.git` への書き込みは許可するが、その配下の `hooks/` と `config` は拒否のまま維持される。
+  - 既定では、作業ディレクトリと temp 以外に書き込めない。
 
 ### 決まっていること
 
-- サンドボックスを境界にする方向は正しい。ただし、使い物にするには agent-vm のような周辺の道具が要る。
-  - 許可するドメインの調整、書き込み先の調整、通らなかったコマンドの扱い、プロジェクトごとの有効化など。
-- dotfiles の repo では使わない。作業そのもの（`chezmoi apply` で home に配る）が、サンドボックスとぶつかる。dotfiles では残余を一定許容する。
-- `excludedCommands` に `chezmoi apply` を入れる逃がし方は採らない。Claude が chezmoi のソースの `run_*` を編集してから、サンドボックスの外で実行できてしまう。
+- サンドボックスを境界とする方針は妥当である。ただし実用化するには agent-vm のような周辺ツールが必要である。
+  - 許可ドメインの調整、書き込み先の調整、拒否されたコマンドの扱い、プロジェクトごとの有効化など。
+- dotfiles リポジトリでは使用しない。作業自体（`chezmoi apply` による home への配布）がサンドボックスと衝突するためである。dotfiles では残余リスクを一定範囲で許容する。
+- `excludedCommands` に `chezmoi apply` を追加する回避策は採用しない。Claude が chezmoi のソースの `run_*` を編集したうえで、サンドボックス外で実行できてしまうためである。
 
 ### 未決
 
-- 有効にする範囲。`~/workspace` の repo ごとか、user settings で全体にして dotfiles だけ外すか。
-- 抜け道の扱い。`allowUnsandboxedCommands: false` で閉じるか。`excludedCommands` に何を入れるか。
-- ネットワーク。許可するドメインの初期値（npm、GitHub など）。
-- agent-vm との役割の分担。
-- ドッグフーディング。道具は dotfiles の repo で作るのに、この repo はサンドボックスの外で作業するというねじれをどう扱うか。
-  - 候補: 試すときだけ `claude --settings '{"sandbox": {...}}'` でセッションに限って有効にする。または agent-vm の中で検証する。
+- 有効化の範囲: `~/workspace` の repo ごとに設定するか、user settings で全体有効化して dotfiles のみ除外するか。
+- 抜け道の扱い: `allowUnsandboxedCommands: false` で閉じるか。`excludedCommands` に何を含めるか。
+- ネットワーク: 許可ドメインの初期値（npm、GitHub など）。
+- agent-vm との役割分担。
+- ドッグフーディング: ツール自体は dotfiles リポジトリで開発する一方、このリポジトリはサンドボックス外で作業するというねじれをどう扱うか。
+  - 候補: 検証時のみ `claude --settings '{"sandbox": {...}}'` でセッション限定で有効化する、または agent-vm 内で検証する。
 
 ### 最初の 1 手
 
-- `https://code.claude.com/docs/en/sandboxing.md` と settings reference の `sandbox.*` を読み、research.md を書く。
-- `~/workspace` の代表的な repo で `/sandbox` を有効にし、日常の作業（install、test、git、worktree）で何が止まるかを記録する。
+- `https://code.claude.com/docs/en/sandboxing.md` と settings reference の `sandbox.*` を読み込み、`research.md` を作成する。
+- `~/workspace` の代表的な repo で `/sandbox` を有効化し、日常作業（install、test、git、worktree）で何が停止するかを記録する。
 
 ## 2. `chezmoi apply` の自動承認
 
-- 現状: `Bash(chezmoi apply *)` と `Bash(chezmoi apply)` が allow にある（`home/dot_claude/.settings.permissions.json`）。Claude は chezmoi のソースを編集して、確認なしで home に配備できる。
-- 案: allow から外し、配備の瞬間を必ず人間の確認に通す。サンドボックスの「配備は人間が打つ」を、規則で近似する形。
-- 決まっていること: 見送っている（ユーザーの判断）。1 のサンドボックスの spec か、別の小さな作業で扱う。
-- 未決: 毎回の確認の手間を許容できるか。
+- 現状: `Bash(chezmoi apply *)` と `Bash(chezmoi apply)` が allow に含まれている（`home/dot_claude/.settings.permissions.json`）。Claude が chezmoi ソースを編集し、確認なしで home へ配備できる状態である。
+- 案: allow から除外し、配備のタイミングを必ず人間の確認に通す。サンドボックスにおける「配備は人間が実行する」をルールで近似する形である。
+- 決定事項: 見送っている（ユーザーの判断）。1 のサンドボックスの spec、または別の小規模作業で扱う。
+- 未決: 毎回の確認コストを許容できるか。
 
 ## 3. chezmoi のソースの一般の配布路
 
-- `home/dot_zshrc`、`home/.chezmoiscripts/run_*`、`home/dot_claude/**` などのソースは、配布されると本体の protected なファイル（`~/.zshrc` など）や、`chezmoi apply` で実行されるスクリプトになる。
-- ところが、ソースの名前は本体の protected の一覧に該当しない。git 関連のソース（`*dot_gitconfig*`、`*dot_config/*git/**`）だけを、今回 ask にした。
-- spec.md「Phase 1 で意図的に提供しない体験」を参照。2 と組み合わせて考える。
+- `home/dot_zshrc`、`home/.chezmoiscripts/run_*`、`home/dot_claude/**` などのソースは、配布されると本体の protected なファイル（`~/.zshrc` など）や `chezmoi apply` で実行されるスクリプトになる。
+- しかし、ソースのファイル名は本体の protected 一覧に該当しない。今回は git 関連ソース（`*dot_gitconfig*`、`*dot_config/*git/**`）のみを ask とした。
+- spec.md「Phase 1 で意図的に提供しない体験」を参照し、項目 2 とあわせて検討する。
 
 ## 4. 既存の Bash の allow の過大さ
 
-本体がコマンドの形で承認する範囲の問題なので、フックの hold では閉じない（spec.md「Phase 1 で意図的に提供しない体験」）。
+本体がコマンド形式で承認する範囲の問題であり、フックの hold では閉じられない（spec.md「Phase 1 で意図的に提供しない体験」）。
 
-- `Bash(xargs *)`: フラグ付きの `xargs` を介した任意のコマンドを承認する（permissions.md「Wrappers」）。
-- `Bash(gh config *)`: `gh config set editor` などで、gh がコマンドを実行する経路になる。
-- `Bash(git rebase *)`、`Bash(git fetch *)`、`Bash(git worktree *)` など: サブコマンドのオプションによっては、config を使わずに外部のコマンドを起動できる。
-- 1 のサンドボックスで閉じるか、ask 規則で絞るかを決める。
+- `Bash(xargs *)`: フラグ付き `xargs` を介した任意コマンドを承認してしまう（permissions.md「Wrappers」）。
+- `Bash(gh config *)`: `gh config set editor` などで、gh が任意コマンドを実行する経路になる。
+- `Bash(git rebase *)`、`Bash(git fetch *)`、`Bash(git worktree *)` など: サブコマンドのオプションによっては、config を使わずに外部コマンドを起動できる。
+- 項目 1 のサンドボックスで閉じるか、ask ルールで絞り込むかを決定する。
 
 ## 5. 検証していない自動レビューの指摘
 
-Bash の hold の追加に対する自動レビューの指摘のうち、3 件は要約しか届いていない。
+Bash の hold 追加に対する自動レビュー指摘のうち、次の 3 件は要約のみが届いている。
 
-- 拒否リストが不完全で、ラッパーで迂回できる（`bash-write-hold.ts`）。単純コマンドの名前だけを見る判定は、`command sh -c …` のようなラッパーの後ろを見落としうる。
-- 検証が不完全（`bash-write-hold.ts`）
-- パーサーとの食い違い（`bash-write-hold.ts`）
+- 拒否リストが不完全で、ラッパーで迂回できる（`bash-write-hold.ts`）。単純コマンド名のみを見る判定では、`command sh -c …` のようなラッパーの後ろを見落としうる。
+- 検証が不完全（`bash-write-hold.ts`）。
+- パーサーとの食い違い（`bash-write-hold.ts`）。
 
-扱いの方針（README「自動承認の hold」）: 追加するのは、「フック固有の承認の根拠から、protected なパスへの書き込みが自動承認される」と確かめられた形だけにする。それ以外は残余として README に書く。1 のサンドボックスが入れば、多くは意味を失う。
+対応方針（README「自動承認の hold」）: 追加するのは「フック固有の承認根拠によって protected パスへの書き込みが自動承認される」と検証できたパターンのみに限定し、それ以外は残余リスクとして README に記載する。項目 1 のサンドボックスを導入すれば、多くは不要になる。
 
 ## 参照
 

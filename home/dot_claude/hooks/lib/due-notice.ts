@@ -125,7 +125,7 @@ export function buildDueNotice(
     );
   if (due.length === 0)
     return invalid > 0
-      ? `[due] docs/plans/due.md に読めない行 ${invalid} 件。→ 行の形を直すか、hooks の版を確かめる`
+      ? `[due] docs/plans/due.md に読めない行 ${invalid} 件。→ 行形式を修正するか、hooks の版を確認する`
       : null;
   const items = due
     .slice(0, 3)

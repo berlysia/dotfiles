@@ -1,6 +1,6 @@
 ---
 name: disk-cleanup
-description: macOS のディスクの空きが足りないときに、消してよいものを探して消す。容量が足りない、ディスクを空けたい、と頼まれたときに使う。特定のファイルを 1 つ消すだけの依頼や、repo の中の生成物の整理には使わない。
+description: macOS のディスク空き容量が不足しているときに、削除可能な対象を探して削除する。容量が足りない、ディスクを空けたい、と依頼されたときに使う。特定のファイルを 1 つ削除するだけの依頼や、repo 内の生成物の整理には使わない。
 disable-model-invocation: true
 ---
 
@@ -8,49 +8,49 @@ disable-model-invocation: true
 
 ## 利用者の方針
 
-- Claude Desktop は使っているので、`~/Library/Application Support/Claude/vm_bundles` を含めて消さない
-- iOS 関連（Xcode の iOS DeviceSupport、シミュレータ、DerivedData）は、直近で使う予定がなければ消してよい。使うときに再ダウンロードする
+- Claude Desktop を使用しているため、`~/Library/Application Support/Claude/vm_bundles` を含めて削除しない
+- iOS 関連（Xcode の iOS DeviceSupport、シミュレータ、DerivedData）は、直近で使う予定がなければ削除してよい。利用時に再ダウンロードする
 
 ## 手順
 
-1. `df -h /System/Volumes/Data` で空きを記録する。効果はこの値の前後の差で測る
-2. `du -xhd1` で大きい順に見る。対象は `~`、`~/Library` とその下の `Caches`・`Application Support`・`Group Containers`・`Developer` である。`~/.local/share`、`~/worktrees`、`~/workspace` も見る
-3. 候補を下の表で分け、消すものを AskUserQuestion で選んでもらう。再ダウンロードになるもの、作業が失われうるものは別の質問にする
-4. 選ばれたものを消し、もう一度 `df` で測る。空きは数分かけて増えることがある
+1. `df -h /System/Volumes/Data` で空き容量を記録する。効果はこの値の前後の差で測る
+2. `du -xhd1` でサイズの大きい順に確認する。対象は `~`、`~/Library` とその配下の `Caches`・`Application Support`・`Group Containers`・`Developer` である。`~/.local/share`、`~/worktrees`、`~/workspace` も確認する
+3. 候補を下のテーブルで分類し、削除する対象を AskUserQuestion でユーザーに選んでもらう。再ダウンロードが必要なものと、作業内容が失われうるものは別の質問に分ける
+4. 選ばれた対象を削除し、再度 `df` で測定する。空き容量の増加には数分かかることがある
 
 ## 候補と消し方
 
-| 対象                                                                          | 消す前に確かめること                                      | 消し方                                                                                                           |
+| 対象                                                                          | 削除前の確認事項                                          | 削除方法                                                                                                         |
 | ----------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `~/worktrees/<repo>/`                                                         | なし（下の CLI が判定する）                               | 対象の外の cwd から、repo ごとに `git-worktree-cleanup --non-interactive`                                        |
-| agent-vm の作業用 VM                                                          | `agent-vm list` で、最近使っていない repo の VM か        | その repo で `agent-vm rm`（確認の入力が要る）                                                                   |
+| agent-vm の作業用 VM                                                          | `agent-vm list` で、最近使っていない repo の VM か        | その repo で `agent-vm rm`（確認入力が必要）                                                                     |
 | アプリの更新用キャッシュ（`~/Library/Caches/*.ShipIt`）、Chrome のキャッシュ  | なし                                                      | `rm -rf`                                                                                                         |
 | Discord の `Cache` と古い `app-*`、`Application Support/Google/GoogleUpdater` | Discord は最新の `app-*` を残す                           | `rm -rf`                                                                                                         |
 | VSCode 拡張の古い版                                                           | `~/.vscode/extensions/extensions.json` が参照していないか | 参照されていない版を `rm -rf`                                                                                    |
 | Xcode                                                                         | 上の方針                                                  | iOS DeviceSupport と DerivedData を `rm -rf`、`xcrun simctl delete unavailable`                                  |
 | パッケージのキャッシュ                                                        | なし                                                      | `~/.npm/_npx` と `~/Library/Caches/mise/npm` を `rm -rf`、`bun pm cache rm`、`pnpm store prune`、`mise prune -y` |
 | docker                                                                        | `docker system df -v` の UNIQUE SIZE                      | `docker builder prune -af`                                                                                       |
-| しばらく触っていない repo の `node_modules`                                   | 最後のコミットの日付                                      | 利用者に `! rm -rf <path>/node_modules` を実行してもらう                                                         |
+| しばらく触っていない repo の `node_modules`                                   | 最後のコミットの日付                                      | ユーザーに `! rm -rf <path>/node_modules` を実行してもらう                                                       |
 
-次のものは残す。
+次の対象は残す。
 
-- 未コミットの変更や、未 push のコミットがある worktree
-- 今使っている版の拡張やランタイム。`~/.cache/codex-runtimes` のように 1 つしかないものを含む
+- 未コミットの変更や未 push のコミットがある worktree
+- 現在使用中のバージョンの拡張機能やランタイム。`~/.cache/codex-runtimes` のように 1 つしかないものを含む
 - agent-vm の golden（`agent-vm-golden`）
 
 ## 表示どおりには空かないもの
 
-`du` の値と、消して実際に空く量は一致しないことが多い。見積もりには `du` を使わず、消した後の `df` で確かめる。
+`du` の値と、削除後に実際に増える空き容量は一致しないことが多い。見積もりには `du` を使わず、削除後の `df` で確認する。
 
-- **APFS のクローン**: bun と pnpm は macOS で `node_modules` をクローンで作る。共有している相手が残っていれば、消しても空かない。2 repo の `node_modules` 約 1.4GB を消して、空きが変わらなかったことがある
-- **ハードリンク**: Linux の bun は、キャッシュから `node_modules` へハードリンクを張る。リンク数が 1 のファイルだけが、消せば空く分である。`find <dir> -type f -links 1 -printf '%s\n'` の合計で見積もる
-- **agent-vm の作業用 VM**: golden の clone なので、OrbStack の表示（7.2GB）より空く量はずっと小さい（1 台消して約 1GB 空いた）。golden とその中のキャッシュは、消しても 1 回きりで効果が小さいので触らない
+- **APFS のクローン**: bun と pnpm は macOS で `node_modules` をクローンとして作成する。共有先が残っていれば、削除しても空き容量は増えない。2 repo の `node_modules` 約 1.4GB を削除して、空き容量が変わらなかった事例がある
+- **ハードリンク**: Linux の bun は、キャッシュから `node_modules` へハードリンクを張る。リンク数が 1 のファイルだけが、削除により空き容量が増える分である。`find <dir> -type f -links 1 -printf '%s\n'` の合計で見積もる
+- **agent-vm の作業用 VM**: golden のクローンであるため、OrbStack の表示（7.2GB）より実際に空く量は大幅に小さい（1 台削除して約 1GB 空いた）。golden とその中のキャッシュは、削除しても 1 回きりで効果が小さいため触らない
 - **docker のイメージ**: タグが多くても、レイヤーを共有していれば UNIQUE SIZE は小さい
 
 ## 詰まりやすいところ
 
-- `node_modules` を含む `rm` は guard が止める。書き方を変えて回避せず、利用者に `!` で実行してもらう
-- `git-worktree-cleanup` は、プロセスの cwd になっている worktree を残す。対象の repo の外から実行するか、本体の checkout から実行する
+- `node_modules` を含む `rm` は guard が停止する。書き方を変えて回避せず、ユーザーに `!` で実行してもらう
+- `git-worktree-cleanup` は、プロセスの cwd になっている worktree を残す。対象 repo の外から実行するか、本体の checkout から実行する
 - zsh では `echo ======` が `=` 展開で失敗し、`&&` の後ろが実行されない。区切りには別の文字を使う
-- `orb run` に長い複合コマンドを渡すと guard が解析できずに止める。短いコマンドに分ける
-- Chrome のキャッシュのように、アプリが開いているファイルは、アプリを閉じるまで空かない。`lsof -nP +L1` で確かめられる
+- `orb run` に長い複合コマンドを渡すと guard が解析できずに停止する。短いコマンドに分ける
+- Chrome のキャッシュのように、アプリが開いているファイルは、アプリを閉じるまで空き容量が増えない。`lsof -nP +L1` で確認できる

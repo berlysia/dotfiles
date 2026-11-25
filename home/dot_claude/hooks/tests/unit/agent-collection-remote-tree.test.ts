@@ -170,7 +170,7 @@ describe("agent-collection remote tree", () => {
     deepStrictEqual(validateCatalogConsistency(snapshot), { ok: true });
   });
 
-  it("state が無い・許可外のパス・非 UTF-8 を拒否する", () => {
+  it("state がない・許可外のパス・非 UTF-8 を拒否する", () => {
     strictEqual(
       errorOf(
         validRecords().filter((r) => r.path !== LEARNINGS_CATALOG_STATE_PATH),

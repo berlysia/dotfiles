@@ -50,9 +50,9 @@ type OpenResult =
   | { kind: "tracked"; rows: Tracked[] };
 
 const UNKNOWN_CHECK_NOTICE =
-  "[delegation] 拒否された呼び出しなら delegation amend <id> --exclude denied で外してください";
+  "[delegation] 拒否された呼び出しなら delegation amend <id> --exclude denied で除外する";
 const LARGE_COMMAND_DENY =
-  "委譲を含む Bash は 256KB 以内にしてください。依頼の本文はファイルに書いて渡してください。";
+  "委譲を含む Bash は 256KB 以内にする。依頼の本文はファイルに書いて渡す。";
 
 /** Runs `delegation`, or null on a rejection or a timeout. */
 async function runDelegation(
@@ -129,11 +129,11 @@ async function discardDelegation(
 
 function discardFailureNotice(rows: readonly Tracked[]): string {
   if (rows.length === 0) {
-    return "[delegation] pending を消せませんでした。delegation の pending 一覧から対象を確認してください";
+    return "[delegation] pending を削除できなかった。delegation の pending 一覧から対象を確認する";
   }
-  return `[delegation] pending を消せませんでした。${rows
+  return `[delegation] pending を削除できなかった。${rows
     .map((row) => `delegation lapse ${row.id}`)
-    .join(" または ")} を実行してください`;
+    .join(" または ")} を実行する`;
 }
 
 function withNotices(

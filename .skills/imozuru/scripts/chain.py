@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """論文の引用を前へ・後ろへたどる（OpenAlex）。
 
-Bates 1989 の footnote chasing（後ろへ）と citation searching（前へ）を道具でやる。
+Bates 1989 の footnote chasing（後ろへ）と citation searching（前へ）をツールで実行する。
 引用をたどると、その分野の言葉を知らなくても次の論文に行ける（Bates 1989 L301-302）。
 
 OpenAlex は1日 1,000 回まで無料の枠（x-ratelimit-limit-usd 0.1）。プリペイドの残高が
-0 なら枠を超えても止まるだけで課金されない。API キーや支払いの登録はしない。
+0 なら枠を超えても停止するだけで課金されない。API キーや支払いの登録はしない。
 
 使い方:
     chain.py find  <DOI か題名>          … 論文を特定して ID を出す（題名なら候補5件）
@@ -13,7 +13,7 @@ OpenAlex は1日 1,000 回まで無料の枠（x-ratelimit-limit-usd 0.1）。�
     chain.py cites <ID か DOI> [-n 20]    … 前へ: その論文を引いている文献（被引用の多い順）
     chain.py author <著者名か著者ID> [-n 20] … 著者で追う: その人の論文（被引用の多い順）
                                             名前なら「# 別の候補」の行に同名の別人の ID も出す
-    --log <topic_dir> --round N を付けると、出した一覧を詳細レポートの記録（queries.jsonl）にも足す
+    --log <topic_dir> --round N を付けると、出した一覧を詳細レポートの記録（queries.jsonl）にも追記する
 出力: 1行1本、タブ区切り（年 被引用数 ID 題名 DOI 無料PDF）
 """
 

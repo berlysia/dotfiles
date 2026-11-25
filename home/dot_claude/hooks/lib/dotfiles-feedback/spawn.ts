@@ -6,6 +6,7 @@ export function flushArgv(cliPath: string, destination?: string): string[] {
     process.execPath,
     cliPath,
     "flush",
+    "--scheduled",
     ...(destination === undefined ? [] : ["--destination", destination]),
   ];
 }

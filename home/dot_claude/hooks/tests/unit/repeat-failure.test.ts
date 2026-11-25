@@ -73,9 +73,9 @@ test("blocked threshold, parallel calls, keys and fourth attempt", () => {
   assert.equal(f.pre(), null);
   f.tick(10000);
   assert.equal(f.pre("Edit", "/other"), null);
-  assert.match(f.pre() ?? "", /届きません/);
+  assert.match(f.pre() ?? "", /実行に至らなかった/);
   f.tick(10000);
-  assert.match(f.pre() ?? "", /届きません/);
+  assert.match(f.pre() ?? "", /実行に至らなかった/);
   const g = fixture();
   assert.equal(g.pre(), null);
   g.tick(100);
@@ -280,7 +280,7 @@ test("a sweep failure keeps the notice and is logged", () => {
   writeFileSync(locked, '{"ev":"pre"}\n');
   chmodSync(locked, 0o000);
   try {
-    assert.match(f.pre() ?? "", /届きません/);
+    assert.match(f.pre() ?? "", /実行に至らなかった/);
     assert.ok(existsSync(locked));
     assert.match(
       readFileSync(join(f.stateDir, "errors.log"), "utf8"),

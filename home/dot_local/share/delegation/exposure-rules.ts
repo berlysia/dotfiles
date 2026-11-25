@@ -60,10 +60,10 @@ function stringList(value: unknown, name: string): string[] | string {
 /** Validate parsed JSON into rules; every failure is a reason, never an empty rule. */
 export function parseExposureRules(value: unknown): RulesLoad {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return { ok: false, reason: "規則の JSON がオブジェクトでない" };
+    return { ok: false, reason: "ルールの JSON がオブジェクトでない" };
   }
   const obj = value as Record<string, unknown>;
-  if (obj.v !== 1) return { ok: false, reason: "規則の v が 1 でない" };
+  if (obj.v !== 1) return { ok: false, reason: "ルールの v が 1 でない" };
   const lists: Record<string, string[]> = {};
   for (const key of ["readDeny", "editDenyExtra", "secretFilePatterns"]) {
     const list = stringList(obj[key], key);
@@ -143,7 +143,7 @@ export function loadExposureRules(): RulesLoad {
       ok: false,
       reason:
         code === "ENOENT"
-          ? `${EXPOSURE_RULES_FILE} が無い`
+          ? `${EXPOSURE_RULES_FILE} がない`
           : `${EXPOSURE_RULES_FILE} を読めない（${code ?? "JSON として読めない"}）`,
     };
     return rulesMemo;

@@ -358,7 +358,7 @@ describe("english-reply-gate hook (as a process)", () => {
       );
       assert.equal(code, 0);
       assert.match(stdout, /"decision":\s*"block"/);
-      assert.match(stdout, /直前の返答が英語でした/);
+      assert.match(stdout, /直前の返答が英語だった/);
       const logFile = join(logsDir, "events.jsonl");
       assert.ok(existsSync(logFile));
       const logged = readFileSync(logFile, "utf-8");

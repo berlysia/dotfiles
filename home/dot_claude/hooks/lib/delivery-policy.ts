@@ -510,7 +510,7 @@ const DELIVERY_POLICY_HEADER = "Delivery";
 const DELIVERY_POLICY_METHOD_HEADER = "Merge 方法";
 const MERGE_WARNING =
   "merge を選ぶと、この repo では agent が自分の PR を、確認なしで default branch に merge する";
-const NO_CHECK_NOTE = "必須の check が無い repo では merge せず人間に戻す";
+const NO_CHECK_NOTE = "必須の check がない repo では merge せず人間に戻す";
 
 /** The reach question's answers; `merge` is refined by the method question. */
 export const REACH_LABELS = ["commit", "push", "pr", "merge"] as const;
@@ -537,7 +537,7 @@ const METHOD_DESCRIPTIONS: Record<MethodLabel, string> = {
   "via-pr":
     "PR を作り、CI が通ったら agent が merge する。到達点が merge のときだけ効く",
   "no-pr":
-    "PR を作らず default branch へ直接 push する（direct）。merge の前に CI で確かめられない。PR や必須 check の規則がある branch では止まって人間に戻す。到達点が merge のときだけ効く",
+    "PR を作らず default branch へ直接 push する（direct）。merge 前に CI で確認できない。PR や必須 check のルールがある branch では停止して人間に戻す。到達点が merge の場合のみ有効",
 };
 
 /** The two questions depend on the repo and the remote URL alone, so a hook can rebuild them. */

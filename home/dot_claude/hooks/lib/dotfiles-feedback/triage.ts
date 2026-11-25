@@ -117,7 +117,7 @@ export function parseTriageArgs(
   if (parsed.positionals.length !== 1)
     return { ok: false, reason: "対象は 1 つだけ指定する" };
   if (to === undefined || !TARGETS.includes(to as TriageTo))
-    return { ok: false, reason: "--to は issue / plan / reject のどれか" };
+    return { ok: false, reason: "--to は issue / plan / reject のいずれか" };
   if (to === "plan" && (path === undefined || reason !== undefined))
     return { ok: false, reason: "--to plan は --path だけを取る" };
   if (to === "reject" && (reason === undefined || path !== undefined))
@@ -165,7 +165,7 @@ async function checkPlanPath(
     if (!real.startsWith(`${top}/docs/plans/`))
       return "--path の実パスが docs/plans/ の外にある";
   } catch {
-    return "--path のファイルを確かめられない";
+    return "--path のファイルを確認できない";
   }
   return null;
 }
@@ -225,7 +225,7 @@ async function prepare(
   const kind = classifyIssue(target.issue, actor);
   if (kind.kind === "not-target") return rejected("対象の issue ではない");
   if (kind.kind === "unreadable")
-    return rejected("読めない版か、マーカーの無い issue は振り分けない");
+    return rejected("読めない版か、マーカーのない issue は振り分けない");
   const gh = openGh(ghDepsFor(deps, deps.scope));
   const comments = await gh.listComments(target.issue.number);
   if (!comments.ok) return ghFailed(comments);
@@ -242,7 +242,7 @@ const isOutcome = (value: Prepared | TriageOutcome): value is TriageOutcome =>
 const CONTINUE_ADVICE =
   "`--to issue` をもう一度実行すれば、作った public issue を使って続きから進む";
 const WAIT_ADVICE =
-  "時間をおいて `--to issue` を再実行する。public issue が無いと確かめるまでコメントを消さない";
+  "時間をおいて `--to issue` を再実行する。public issue がないと確認するまでコメントを消さない";
 
 // 起票済みの public issue を、origin のマーカーで探す。since はマーカーのコメントの 1 日前。
 async function findPublicByOrigin(
@@ -320,7 +320,7 @@ async function pin(
   );
   return !pinned || pinned.to !== to
     ? rejected(
-        "読み直しで行き先を確かめられなかった。label と close はしていない",
+        "読み直しで行き先を確認できなかった。label と close はしていない",
       )
     : null;
 }
@@ -405,7 +405,7 @@ const changeMessage = (
   where: string,
 ) =>
   rejected(
-    `${where}に端末で表示できない文字がある（${change.codePoint}、${change.line} 行目）。取り除いて書き直す`,
+    `${where}に端末で表示できない文字がある（${change.codePoint}、${change.line} 行目）。削除して書き直す`,
   );
 
 async function readDraft(
@@ -502,7 +502,7 @@ async function draftPublicIssue(
     if (lines.every((line) => line.trim() === ""))
       return cancelled("下書きが空");
     const rawTitle = lines[0] ?? "";
-    if (rawTitle.trim() === "") return cancelled("タイトルが無い");
+    if (rawTitle.trim() === "") return cancelled("タイトルがない");
     const rawBody = lines
       .slice(1)
       .join("\n")
@@ -532,7 +532,7 @@ async function draftPublicIssue(
     const shown = [
       ...(warnings.length > 0
         ? [
-            "警告: 公開してよいか確かめる",
+            "警告: 公開してよいか確認する",
             ...warnings.map((w) => `  - ${w}`),
             "",
           ]

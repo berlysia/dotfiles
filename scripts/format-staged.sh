@@ -105,9 +105,9 @@ for path in "${PARTIAL[@]+"${PARTIAL[@]}"}"; do
 done
 
 if [ ${#VIOLATIONS[@]} -gt 0 ]; then
-    echo -e "${RED}❌ stage 済みの中身が整形されていません (一部だけ stage したファイル):${NC}"
+    echo -e "${RED}❌ stage 済みの中身が整形されていない (一部だけ stage したファイル):${NC}"
     printf '    %s\n' "${VIOLATIONS[@]}"
-    echo -e "${YELLOW}   作業ツリーで整形し (bun run format:files <path>)、stage し直してから commit してください${NC}"
+    echo -e "${YELLOW}   作業ツリーで整形し (bun run format:files <path>)、stage し直してから commit する${NC}"
     EXIT_CODE=1
 fi
 

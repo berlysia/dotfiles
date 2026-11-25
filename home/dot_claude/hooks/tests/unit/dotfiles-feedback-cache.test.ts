@@ -245,3 +245,20 @@ it("each destination area keeps its own inbox and last-flush files", () => {
     );
   });
 });
+
+it("last flush message is bounded and ignores non-strings", () =>
+  fixture((path) => {
+    const base = { v: 1, at: "2026-10-29T00:00:00Z", error: "auth" };
+    writeFileSync(path, JSON.stringify({ ...base, message: 5 }));
+    deepStrictEqual(
+      readLastFlush(path, new Date("2026-10-29T01:00:00Z"), true),
+      base,
+    );
+    writeFileSync(
+      path,
+      JSON.stringify({ ...base, message: `hello\n${"x".repeat(10000)}` }),
+    );
+    const result = readLastFlush(path, new Date("2026-10-29T01:00:00Z"), true);
+    strictEqual(result?.message?.length, 200);
+    strictEqual(result?.message?.includes("\n"), false);
+  }));

@@ -263,7 +263,7 @@ const USAGE = [
   "                   --expired は期限切れの学びの id と期限だけを出す（見出しと本文は出さない。他の絞り込みとは同時に使えない）",
   "                   --destination=ID は共有の学びを宛先つきの ID（ID:L-…）で出す（--on とは併用しない）",
   "                   --archived は上限を超えて追い出した学び（archive）を本文つきで出す（--retired とは同時に使えない）",
-  "                   --on=TRIGGER は on がその trigger に等しい項目だけ（session は on の無い項目も含む）",
+  "                   --on=TRIGGER は on がその trigger に等しい項目だけ（session は on のない項目も含む）",
   "                   --grep は見出し・本文・id の部分一致（大文字小文字を区別しない、複数で AND）。--id は複数で OR",
   "  path [--common]",
   "  add --title=T --body=B [--common] [--on=TRIGGER]... [--why=EVIDENCE] [--until=YYYY-MM-DD]",
@@ -515,7 +515,7 @@ function runShowArchived(
   const total =
     (repoRead.ok ? repoRead.value.entries.length : 0) +
     (commonRead.ok ? commonRead.value.entries.length : 0);
-  if (total === 0) return done(0, "", "archive はまだ無い\n");
+  if (total === 0) return done(0, "", "archive はまだない\n");
   const repoAll = repoRead.ok ? repoRead.value : emptyFile(repoKey);
   const commonAll = commonRead.ok ? commonRead.value : emptyFile(COMMON_KEY);
   const repo = filterShow(activeEntries(repoAll, now), show);
@@ -540,7 +540,7 @@ function runShowArchived(
       : []),
   ].filter((part) => part !== "");
   if (parts.length === 0)
-    return done(0, "", "一致する学びが無い（show --archived）\n");
+    return done(0, "", "一致する学びがない（show --archived）\n");
   return done(0, `${parts.join("\n")}\n`);
 }
 
@@ -693,7 +693,7 @@ function runShowShared(
         destination.learningsRepo !== null,
     )
   )
-    return fail("宛先が設定に無い");
+    return fail("宛先が設定にない");
   const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, deps.runGit);
   if (repoKey === null)
     return done(0, "", "repo を解決できないので共有を表示しない\n");
@@ -713,7 +713,7 @@ function runShowShared(
   );
   const rendered = renderSharedEntries(entries);
   return rendered.text === ""
-    ? done(0, "", `一致する共有の学びが無い（共有 ${view.shared}）\n`)
+    ? done(0, "", `一致する共有の学びがない（共有 ${view.shared}）\n`)
     : done(0, `## 共有の学び（宛先 ${show.destination}）\n${rendered.text}\n`);
 }
 
@@ -774,7 +774,7 @@ function runShow(
             0,
             "",
             retiredRead.value.entries.length > 0
-              ? "一致する学びが無い（show --retired の項目）\n"
+              ? "一致する学びがない（show --retired の項目）\n"
               : "",
           )
         : done(0, `${rendered}\n`);
@@ -843,7 +843,7 @@ function runShow(
     ];
     if (show.expired) {
       return expiredAll.length === 0
-        ? done(0, "", "期限切れの学びは無い\n")
+        ? done(0, "", "期限切れの学びはない\n")
         : done(
             0,
             `${[EXPIRED_HEADING, ...renderExpiredMarks(expiredAll)].join("\n")}\n`,
@@ -935,7 +935,7 @@ function runShow(
           "",
           unreadable.length > 0
             ? `学びファイルを読めなかった（${unreadable.join(" / ")}）\n`
-            : `一致する学びが無い（全文: ${repoPath} / ${commonPath}）\n`,
+            : `一致する学びがない（全文: ${repoPath} / ${commonPath}）\n`,
         );
       }
     }
@@ -1479,7 +1479,7 @@ async function runAdd(
 
   const store = defaultStoreDir(deps.home);
   if (!storeExists(store))
-    return fail("store が無い。人が `agent-learnings init` を実行する");
+    return fail("store がない。人が `agent-learnings init` を実行する");
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   if (!values.common && repoKey === null)
     return fail("git リポジトリの中で実行する（共通の学びは --common）");
@@ -1976,7 +1976,7 @@ async function runAbandon(
       const preview = readAbandonPreview(store);
       if (!preview.ok)
         return preview.reason === "not-inconsistent"
-          ? fail("止まっている適用は無い")
+          ? fail("止まっている適用はない")
           : fail("台帳を読めない。agent-learnings status を確認する");
       previewValue.value = preview.value;
       return done(0);
@@ -1985,7 +1985,7 @@ async function runAbandon(
   if (!previewLock.ok) return fail("store の lock を取れなかった", 2);
   if (previewLock.value.exitCode !== 0) return previewLock.value;
   const confirmed = previewValue.value;
-  if (!confirmed) return fail("止まっている適用は無い");
+  if (!confirmed) return fail("止まっている適用はない");
   const prompt = [
     "次の止まっている適用をまとめて中断する:",
     ...confirmed.applies.map(
@@ -2006,7 +2006,7 @@ async function runAbandon(
       const current = readAbandonPreview(store);
       if (!current.ok)
         return current.reason === "not-inconsistent"
-          ? fail("止まっている適用は無い")
+          ? fail("止まっている適用はない")
           : fail("台帳を読めない。agent-learnings status を確認する");
       const currentIds = current.value.applies.map((apply) => apply.id);
       if (
@@ -2069,7 +2069,7 @@ async function runRemove(
     );
   }
   const store = defaultStoreDir(deps.home);
-  if (!storeExists(store)) return fail("store が無い");
+  if (!storeExists(store)) return fail("store がない");
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   if (isHumanCaller(deps)) {
     const repo = repoKey === null ? null : readLearnings(store, repoKey);
@@ -2220,7 +2220,7 @@ async function runUntil(
     return fail(`until <L-id> <YYYY-MM-DD|-> の形で渡す（- は外す）\n${USAGE}`);
   const next = value === "-" ? null : value;
   const store = defaultStoreDir(deps.home);
-  if (!storeExists(store)) return fail("store が無い");
+  if (!storeExists(store)) return fail("store がない");
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   const locked = await withReconciledStoreLock(
     store,
@@ -2468,7 +2468,7 @@ async function runTag(
           : `--from-file が長すぎる（${fileOps.error}）`,
       );
     ops = fileOps.ops;
-    if (ops.length === 0) return fail("--from-file に付け替える行が無い");
+    if (ops.length === 0) return fail("--from-file に付け替える行がない");
   } else {
     const id = positionals[0];
     if (positionals.length !== 1 || id === undefined || !ID_PATTERN.test(id))
@@ -2484,7 +2484,7 @@ async function runTag(
   }
 
   const store = defaultStoreDir(deps.home);
-  if (!storeExists(store)) return fail("store が無い");
+  if (!storeExists(store)) return fail("store がない");
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   if (repoKey === null) return fail("git リポジトリの中で実行する");
   const extraRedact = loadRedactList(
@@ -2594,7 +2594,7 @@ async function runPromote(
     );
   }
   const store = defaultStoreDir(deps.home);
-  if (!storeExists(store)) return fail("store が無い");
+  if (!storeExists(store)) return fail("store がない");
   const repoKey = resolveRepoKey(deps.cwd, deps.runGit);
   if (repoKey === null) return fail("git リポジトリの中で実行する");
   const newId = (): string => `L-${randomBytes(6).toString("hex")}`;
@@ -2615,7 +2615,7 @@ async function runPromote(
       if (shown === undefined)
         return {
           ok: false as const,
-          reason: `${id} は現在の repo のファイルに無い（common.md の項目は移せない）`,
+          reason: `${id} は現在の repo のファイルにない（common.md の項目は移せない）`,
         };
       const preview = promoteManually({
         now: deps.now,
@@ -2816,7 +2816,7 @@ async function runRekey(
       return fail(describeBadRepoKey(label, key, store));
   }
   if (oldKey === newKey) return fail(`<old> と <new> が同じ: ${oldKey}`);
-  if (!storeExists(store)) return fail("store が無い");
+  if (!storeExists(store)) return fail("store がない");
   const oldPath = repoFilePath(store, oldKey);
   const newPath = repoFilePath(store, newKey);
   const present = (path: string): boolean => {
@@ -2827,7 +2827,7 @@ async function runRekey(
       return false;
     }
   };
-  if (!present(oldPath)) return fail(`${oldKey} のファイルが無い`);
+  if (!present(oldPath)) return fail(`${oldKey} のファイルがない`);
   if (present(newPath)) return fail(`${newKey} のファイルが既にある`);
 
   const locked = await withReconciledStoreLock(
@@ -3102,7 +3102,7 @@ function runFeedback(
       existsSync(`${path}.1`),
     );
     return fail(
-      `注入の記録が無い（直近 14 日にこの repo でこの場面に出た学びだけを評価できる）${
+      `注入の記録がない（直近 14 日にこの repo でこの場面に出た学びだけを評価できる）${
         rotated ? "\n直近の回転で記録が .1 に移った可能性がある" : ""
       }`,
     );
@@ -3125,7 +3125,7 @@ function runFeedback(
     );
     return fail(
       full
-        ? "記録のログが上限に達している（agent-learnings status で確かめる）"
+        ? "記録のログが上限に達している（agent-learnings status で確認する）"
         : "記録できなかった",
     );
   }
@@ -3213,7 +3213,7 @@ function expiryStatusLines(store: string, deps: RunLearningsCliDeps): string[] {
   const lines: string[] = [];
   if (expired.length > 0)
     lines.push(
-      `expired: ${expired.join(", ")}（show --expired で確かめる。片付けは人が retire・remove・until で決める）`,
+      `expired: ${expired.join(", ")}（show --expired で確認する。片付けは人が retire・remove・until で決める）`,
     );
   if (invalid.length > 0)
     lines.push(

@@ -1,4 +1,10 @@
 import { execFile } from "node:child_process";
+import { join } from "node:path";
+import {
+  sanitize,
+  COMPACTION_EXTRA_PATTERNS,
+  loadRedactList,
+} from "../redact-secrets.ts";
 import { stripInvisible } from "../invisible-chars.ts";
 import type { FeedbackError } from "./cache.ts";
 import type { FeedbackDeps, GhRunResult } from "./deps.ts";
@@ -182,7 +188,14 @@ export const runGh: FeedbackDeps["runGh"] = (argv, options) =>
     });
     child.stdin?.end(options.stdin);
   });
-function failure(result: GhRunResult, creating: boolean): GhResult<never> {
+export const GH_TOKEN_PATTERNS = [
+  /\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g,
+];
+function failure(
+  result: GhRunResult,
+  creating: boolean,
+  home: string,
+): GhResult<never> {
   const error: FeedbackError =
     result.spawnError === "ENOENT"
       ? "gh-missing"
@@ -197,9 +210,13 @@ function failure(result: GhRunResult, creating: boolean): GhResult<never> {
     ok: false,
     error,
     permanent: creating && /HTTP 422/.test(result.stderr),
-    message: stripInvisible(result.stderr.slice(0, 200), {
-      keepNewlines: false,
-    }),
+    message: sanitize(stripInvisible(result.stderr, { keepNewlines: false }), [
+      ...COMPACTION_EXTRA_PATTERNS,
+      ...GH_TOKEN_PATTERNS,
+      ...loadRedactList(join(home, ".claude", "insight-distill-redact.txt")),
+    ])
+      .text.replace(/[A-Za-z0-9_-]{20,}/g, "[REDACTED]")
+      .slice(0, 200),
   };
 }
 export function openGh(
@@ -254,7 +271,7 @@ export function openGh(
     });
     return result.code === 0 && !result.spawnError && !result.timedOut
       ? { ok: true, value: result.stdout }
-      : failure(result, creating);
+      : failure(result, creating, deps.home);
   }
   const malformed = (): GhResult<never> => ({
     ok: false,

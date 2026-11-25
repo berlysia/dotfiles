@@ -2,14 +2,14 @@
 
 ## 背景
 
-delivery-policy の merge 判定では、`integration_id` の無い必須の context を、check run でも満たせる。Bot が付けた commit status でも満たせる。agent は SSH の push で別の branch に `statuses: write`（または `checks: write`）の workflow を置ける。その workflow は github-actions 名義で、任意の sha に同名の status や check run を付けられる。そのため必須の context を偽れる。PR の diff の保護パス（`.github/`）は、別の branch への push を見ない。
+delivery-policy の merge 判定では、`integration_id` のない必須 context を check run でも Bot が付与した commit status でも満たせる。agent は SSH 経由の push で別 branch に `statuses: write`（または `checks: write`）権限を持つ workflow を配置できる。この workflow は github-actions 名義で任意の sha へ同名の status や check run を付与できるため、必須 context を偽装できる。PR の diff に対する保護パス（`.github/`）は別 branch への push を検知しない。
 
 ## 決めること
 
-- ruleset の「Restrict file paths」で、全 branch の `.github/workflows/**` の変更を禁じ、bypass を人間だけにするか。
-- あわせて、Actions の「Require approval for all outside collaborators」などの承認を使うか。
-- 代わりに、必須の context を check run にして `integration_id` を github-actions（15368）に固定するか。固定しても、github-actions 名義の workflow なら同じ名前で作れる点は変わらない。
+- ruleset の「Restrict file paths」で全 branch の `.github/workflows/**` 変更を禁止し、bypass を人間のみに限定するか。
+- あわせて、Actions の「Require approval for all outside collaborators」などの承認設定を有効にするか。
+- 代替案として、必須 context を check run に統一して `integration_id` を github-actions（15368）へ固定するか。ただし固定しても、github-actions 名義の workflow から同名で作成できる問題は残る。
 
 ## 出どころ
 
-ADR-0046 の Amendments（2026-10-25）の受け入れた限界の 1 つ目。
+ADR-0046 の Amendments（2026-10-25）に記載された受け入れ済み限界の 1 点目である。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""原文を1本落とし、本物かどうか確かめてから sources/ に残す。
+"""原文を1本落とし、本物かどうか確認してから sources/ に残す。
 
 検索結果の URL は古いことが多く、2026-10-09 の試行では 11 本中 5 本が
 404・ログインの壁・PDF のふりをした HTML だった。拡張子や HTTP の成否では
@@ -130,7 +130,7 @@ def _pinned_connection(host: str, port: int, timeout, source_address):
             return _dial(addr, port, timeout, source_address)
         except OSError as e:
             err = e
-    raise err or OSError(f"{host} の宛先が無い")
+    raise err or OSError(f"{host} の宛先がない")
 
 
 class _PinnedMixin:
@@ -208,7 +208,7 @@ def url_problem(url: str) -> str | None:
     if p.scheme.lower() not in {"http", "https"}:
         return "http(s) の URL だけを取りに行く"
     if not host:
-        return "URL にホストが無い"
+        return "URL にホストがない"
     if "@" in p.netloc or "%" in p.netloc:
         return "URL のホストに「@」か「%」が入っている"
     if os.environ.get("IMOZURU_ALLOW_PRIVATE") == "1":
@@ -529,7 +529,7 @@ def ocr_if_longer(pdf: Path, text: str) -> tuple[str, str]:
         return text, note
     pdf.with_suffix(".txt").write_text(
         f"（OCR で起こした本文。{OCR_MAX_PAGES} ページを超える分は起こしていない。"
-        "誤りが残るので、引用は原本の PDF で確かめる）\n\n" + ocr, encoding="utf-8")
+        "誤りが残るので、引用は原本の PDF で確認する）\n\n" + ocr, encoding="utf-8")
     return ocr, ""
 
 
@@ -736,7 +736,7 @@ def youtube_to_md(url: str, out: Path) -> str:
         printed = meta.stdout
         if any(tmp.glob("*.vtt")):
             break
-        kind = "自動（誤変換あり・引用は動画で確かめる）"
+        kind = "自動（誤変換あり・引用は動画で確認する）"
         # 言語は en-US のように地域つきで来るが、字幕は en-orig。分からなければ日本語か英語の元の字幕
         spoken = printed.rstrip("\n").split("\t")[-1].split("-")[0]
         # 言語の名乗りは動画の持ち主が決める。「all」などで字幕を全部落とさせないよう、言語の形だけ通す
@@ -851,7 +851,7 @@ def _jats_blocks(el, level: int, out: list[str]) -> None:
         elif tag in ("list",):
             out += ["- " + _jats_flat(item) for item in child if _local(item.tag) == "list-item"]
         elif tag in ("fig", "table-wrap", "supplementary-material"):
-            label = _jats_flat(child.find("label")) or {"fig": "図", "table-wrap": "表"}.get(tag, "補足")
+            label = _jats_flat(child.find("label")) or {"fig": "図", "table-wrap": "テーブル"}.get(tag, "補足")
             caption = _jats_flat(child.find("caption"))
             out.append(f"[{label}] {caption}".rstrip())
             for row in child.iter():
@@ -1020,13 +1020,13 @@ def fetch_source(sources: Path, name: str, url: str, destination: Path) -> int:
         return 1
     if is_youtube(url):
         if missing("yt-dlp"):
-            print(f"FAIL\t{name}\tyt-dlp が無いので字幕を落とせない")
+            print(f"FAIL\t{name}\tyt-dlp がないので字幕を落とせない")
             return 1
         kept = sources / f"{name}.md"
         body = youtube_to_md(url, kept)
         if len(body) < MIN_TRANSCRIPT_CHARS:
             kept.unlink(missing_ok=True)
-            print(f"FAIL\t{name}\t字幕が無いか短すぎる（{len(body)}文字）")
+            print(f"FAIL\t{name}\t字幕がないか短すぎる（{len(body)}文字）")
             return 1
         kept = save_verified(kept, kept, destination)
         print(f"OK\t{name}\t{kept}\t{len(body)}\t{first_line(body)}")
@@ -1040,7 +1040,7 @@ def fetch_source(sources: Path, name: str, url: str, destination: Path) -> int:
         try:
             text = jats_to_md(download(xml_url)[0], url, xml_url)
         except Exception as e:  # 全文が無い（OA でない）と 404 などが返る。XML が壊れていても同じく取れない
-            print(f"FAIL\t{name}\tEurope PMC に全文 XML が無い（{type(e).__name__}: {clean(str(e))}）。"
+            print(f"FAIL\t{name}\tEurope PMC に全文 XML がない（{type(e).__name__}: {clean(str(e))}）。"
                   "PMC は captcha なので、ブラウザで開いてもらう候補")
             return 1
         kept = saved = sources / f"{name}.md"
@@ -1145,7 +1145,7 @@ def verify_and_save(name: str, text: str, saved: Path, kept: Path, destination: 
         # PDF の文字起こしに要るコマンドが欠けていたなら、短い理由はたいていそれ
         lacking = missing("pdftotext", "pdftoppm", "tesseract") if saved.suffix == ".pdf" else []
         if lacking:
-            reason += f"。{'・'.join(lacking)} が無い"
+            reason += f"。{'・'.join(lacking)} がない"
         elif ocr_note and saved.suffix == ".pdf":
             reason += f"。{ocr_note}"
         print(f"FAIL\t{name}\t{reason}")

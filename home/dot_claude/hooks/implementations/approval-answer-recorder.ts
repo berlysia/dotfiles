@@ -53,21 +53,21 @@ function describeVerification(result: AnswerVerification): Reply | null {
       return null;
     case "afk":
       return {
-        text: "記録していない。利用者が離席していた。利用者が戻って発言するまで質問を出し直さない。",
+        text: "記録していない。ユーザーが離席していた。ユーザーが戻って発言するまで質問を出し直さない。",
       };
     case "freeText":
       return {
-        text: `記録していない。利用者の入力は承認ではなく発言として扱い、内容に答える。入力: ${JSON.stringify(result.text)}`,
+        text: `記録していない。ユーザーの入力は承認ではなく発言として扱い、内容に答える。入力: ${JSON.stringify(result.text)}`,
       };
     case "malformed":
       return {
-        text: `承認の質問の形と違うので記録していない。${RETRY_COMMAND} の出力をそのまま AskUserQuestion に渡してやり直す。やり直しても同じ返答になったときは、それ以上出し直さず、利用者に \`approve <文書名>\` と打つよう伝える。`,
-        userText: `承認の質問の形と違うので記録していない。${RETRY_COMMAND} の出力をそのまま渡してやり直すか、利用者が \`approve <文書名>\` と打つ。`,
+        text: `承認の質問形式が異なるため記録していない。${RETRY_COMMAND} の出力をそのまま AskUserQuestion に渡してやり直す。やり直しても同じ返答になった場合は、それ以上出し直さず、ユーザーに \`approve <文書名>\` と入力するよう伝える。`,
+        userText: `承認の質問形式が異なるため記録していない。${RETRY_COMMAND} の出力をそのまま渡してやり直すか、ユーザーが \`approve <文書名>\` と入力する。`,
       };
     case "answerShape": {
       const found = `承認の質問は生成したものと一致したが、回答の形が想定と違う（answers の値: ${result.shape}）ので記録していない。`;
       return {
-        text: `${found}質問を出し直しても同じ形で届くことがあるので、出し直さず、利用者に \`approve <文書名>\` と打つよう伝える。`,
+        text: `${found}質問を出し直しても同じ形で届くことがあるため、出し直さず、ユーザーに \`approve <文書名>\` と入力するよう伝える。`,
         userText: `${found}\`approve ${result.docs.join(" ")}\` と打つと記録できる。`,
       };
     }
@@ -77,11 +77,11 @@ function describeVerification(result: AnswerVerification): Reply | null {
       };
     case "decline":
       return {
-        text: "記録していない。利用者は承認しなかった。何を直すか聞く。",
+        text: "記録していない。ユーザーは承認しなかった。修正すべき点を確認する。",
       };
     case "notes":
       return {
-        text: `記録していない。利用者の指摘があるので先にこの指摘を扱う。指摘: ${JSON.stringify(result.notes)}`,
+        text: `記録していない。ユーザーの指摘があるため先にこの指摘を扱う。指摘: ${JSON.stringify(result.notes)}`,
       };
     case "recorded": {
       const failed = result.results.filter((r) => r.state !== "recorded");

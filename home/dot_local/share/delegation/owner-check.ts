@@ -238,7 +238,7 @@ export async function checkRepoOwner(
   const uid = opts.uid ?? process.getuid?.() ?? -1;
 
   const url = readOrigin(opts.root, opts.env);
-  if (url === null || url === "") return unverifiable("origin が無い");
+  if (url === null || url === "") return unverifiable("origin がない");
   const origin = parseGithubOrigin(url);
   if (origin === null) return unverifiable("origin が github.com の形でない");
   // A name starting with "-" would reach gh as an option.
@@ -256,7 +256,7 @@ export async function checkRepoOwner(
   if (!who.ok) return unverifiable(who.why);
   const login = who.stdout.trim();
   if (!LOGIN_PATTERN.test(login))
-    return unverifiable("利用者の login を読めない");
+    return unverifiable("ユーザーの login を読めない");
 
   const dir = cacheDir(opts.env);
   const key = cacheKey(login, origin.owner, origin.repo);
@@ -304,7 +304,7 @@ export async function checkRepoOwner(
     return {
       ok: false,
       reason: "not-own-repo",
-      detail: "持ち主が利用者でない",
+      detail: "持ち主がユーザーでない",
     };
   }
 

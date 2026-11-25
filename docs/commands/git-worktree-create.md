@@ -4,27 +4,23 @@ Create a new git worktree in `~/worktrees/<repo>/`
 
 ## 概要
 
-`git-worktree-create` は、gitリポジトリ内で複数のブランチを同時に作業できるworktreeを簡単に作成するコマンドです。worktree は `~/worktrees/<repo>/<branch-name>` に作成されます。
+`git-worktree-create` は、Git リポジトリ内で複数ブランチを並行作業するための worktree を作成するコマンドである。worktree は `~/worktrees/<repo>/<branch-name>` に作成される。
 
 ## Codex で作業するとき
 
-作成と、その Codex セッションからの編集可否は別です。
-登録済み worktree の絶対パスを `git worktree list --porcelain` と `realpath` で確認し、通常は次の形で起動します。
+worktree の作成と、実行中の Codex セッションからの編集可否は別問題である。登録済み worktree の絶対パスを `git worktree list --porcelain` と `realpath` で確認し、通常は以下の形式で起動する。
 
 ```bash
 codex -C <対象worktreeの絶対パス>
 ```
 
-本体 checkout を作業ルートにする必要がある場合は、対象だけを追加します。
+本体 checkout を作業ルートにする必要がある場合は、対象 worktree のみを追加許可する。
 
 ```bash
 codex -C <本体checkoutの絶対パス> --add-dir <対象worktreeの絶対パス>
 ```
 
-この指定は新しく起動するセッションに適用されます。
-すでに動いているセッションで許可外なら、必要な操作だけ昇格するか、対象を指定した新しいセッションを起動します。
-`~/worktrees` 全体への常設許可や、別 repo の内側への移設で対処しません。
-Git の管理領域への書き込み許可は別に確認します。
+この指定は新規起動するセッションに適用される。既存セッションで許可外となった場合は、必要な操作のみ昇格するか、対象を指定して新しいセッションを起動する。`~/worktrees` 全体の常設許可や別リポジトリ内側への移設では対処しない。Git 管理領域への書き込み許可は別途確認する。
 
 ## 使用方法
 
@@ -35,234 +31,234 @@ git-worktree-create --help
 
 ## 引数
 
-- `<branch-name>`: worktreeで使用するブランチ名
-- `<base>`: 新しいブランチを切る起点（コミットを指すものなら何でもよい）。省略すると、fetch した origin の既定ブランチから切る。origin が無いときは現在の HEAD から切る。積み重ねる作業は `HEAD` を渡す。新しいブランチを作るときだけ使う
+- `<branch-name>`: worktree で使用するブランチ名
+- `<base>`: 新規ブランチを切る起点（コミットへ解決できる指定であれば任意）。省略時は fetch した `origin` の既定ブランチ、origin がない場合は現在の `HEAD` から切る。積み重ね作業では `HEAD` を渡す。新規ブランチ作成時のみ有効である。
 
 ## オプション
 
-- `--no-install`: 依存をインストールせず、実行するコマンドの表示だけにする。ブランチ名の前後どちらに置いてもよい
-- `--help`, `-h`: ヘルプメッセージを表示。どの位置にあっても、worktree を作らずに help を出して終了コード 0 で終わる
+- `--no-install`: 依存関係をインストールせず、実行すべきコマンドの表示のみ行う（ブランチ名の前後どちらにも配置可）。
+- `--help`, `-h`: ヘルプを表示する（どの位置にあっても worktree を作成せずヘルプを出して終了コード 0 で終了）。
 
 ## 動作
 
-コマンドは以下の優先順位でブランチを処理します：
+以下の優先順位でブランチを処理する：
 
-1. **ローカルブランチが存在する場合**: 既存のローカルブランチからworktreeを作成
-2. **リモートブランチが存在する場合**: リモートブランチをトラッキングするローカルブランチを作成し、worktreeを作成
-3. **ブランチが存在しない場合**: `<base>` を渡したときはそこから、渡さないときは fetch した origin の既定ブランチから新しいブランチを作成する。origin が無ければ現在のHEADから作る。その後 worktree を作成する
+1. **ローカルブランチが存在する場合**: 既存ローカルブランチから worktree を作成する。
+2. **リモートブランチが存在する場合**: リモートブランチを追跡するローカルブランチを作成し、worktree を作成する。
+3. **ブランチが存在しない場合**: `<base>` 指定時はそこから、未指定時は fetch した `origin` の既定ブランチ（origin がなければ現在 `HEAD`）から新規ブランチを作成し、worktree を作成する。
 
-`<base>` の扱いは次のとおりである。
+`<base>` の扱いは以下のとおりである：
 
-- ローカルか origin に同名のブランチがあるときに `<base>` を渡すと、worktree を作らずに終了コード 1 で終わる。エラーには一致した ref（`refs/heads/<b>` か `refs/remotes/origin/<b>`）を出す。既存のブランチを `<base>` へ動かしたり、`<base>` を黙って捨てたりしないためである。
-- 3 つ目以降の位置引数は、`Too many arguments` で終了コード 1 になる。以前は黙って捨てていた。
-- 2 つ目の位置にある `help` は `<base>` として扱う。以前は help を出して終了コード 0 で終わった。先頭の `help` と `--help`、`-h` は今までどおり help である。
-- `<base>` を渡して作った新しいブランチには upstream が付かない。`git worktree add` に解決した SHA を渡すためである。最初の push には `git push -u` か `push.autoSetupRemote` が要る。`<base>` を渡さなければ、upstream の扱いは変わらない。
-- 検査はどれも worktree の保存先を作る前に行う。ブランチ名が ref として不正（`a/../x`、`@{-1}`、`HEAD` など）なら、`Not a valid branch name` で終了コード 1 になる。`<base>` をコミットに解決できないときも、`Not a commit` で終了コード 1 になる。
+- ローカルまたは origin に同名ブランチが存在する状態で `<base>` を渡した場合、worktree を作成せず終了コード 1 で終了し、一致した ref（`refs/heads/<b>` または `refs/remotes/origin/<b>`）をエラー出力する（既存ブランチの移動や `<base>` の暗黙破棄を防ぐため）。
+- 3 つ目以降の位置引数は `Too many arguments` で終了コード 1 とする（以前は暗黙に無視していた）。
+- 2 つ目の位置引数にある `help` は `<base>` として扱う（先頭の `help` および `--help` / `-h` は従来どおりヘルプ表示）。
+- `<base>` を指定して作成した新規ブランチには upstream が付かない（`git worktree add` へ解決済み SHA を渡すため）。初回 push には `git push -u` または `push.autoSetupRemote` が必要である（`<base>` 未指定時の upstream の扱いは変わらない）。
+- すべての検証は worktree ディレクトリ作成前に実施する。ブランチ名が ref として不正（`a/../x`、`@{-1}`、`HEAD` 等）なら `Not a valid branch name`、`<base>` がコミットに解決できない場合は `Not a commit` で終了コード 1 とする。
 
 ### fetch と既定の起点
 
-ローカルに同名のブランチが無く、origin があるときは、作る前に `git fetch --quiet origin` を 1 回実行する。ローカルにブランチがあるときと、origin が無いときは fetch しない。
+ローカルに同名ブランチがなく `origin` が存在する場合、作成前に `git fetch --quiet origin` を 1 回実行する（ローカルブランチが存在する場合および `origin` がない場合は fetch しない）。
 
-- 確認の順は、引数、ブランチ名、`Worktree already exists`、fetch、既存ブランチに `<base>` を渡していないか、`<base>` がコミットか、の順である。失敗が決まっている呼び出しでは通信しない。fetch は既存ブランチの確認より前なので、前回の fetch の後に origin へ push されたブランチも見つかる。
-- fetch は入力待ちで止まらないようにしてある。標準入力は `/dev/null`、`GIT_TERMINAL_PROMPT=0`、`GIT_ASKPASS=true` を渡す。`GIT_SSH_COMMAND` と `core.sshCommand` がどちらも未設定のときだけ、`ssh -o BatchMode=yes -o ConnectTimeout=10` を使う。自分の ssh 設定は上書きしない。
-- `timeout` コマンドがあれば、30 秒で打ち切る（`GIT_WORKTREE_CREATE_FETCH_TIMEOUT` で秒数を変えられる。TERM に応じない場合は 5 秒後に KILL する）。`timeout` が無い環境では打ち切らない。自分の ssh 設定があるときの入力待ちは、この打ち切りだけが止める。
-- fetch が失敗しても作成は止めない。手元の ref で続ける。stderr には次の警告を出す（打ち切りは status 124）。
+- 検証順序は、引数 → ブランチ名 → `Worktree already exists` → fetch → 既存ブランチへの `<base>` 指定有無 → `<base>` のコミット解決、の順である。失敗確定の呼び出しでは通信せず、かつ fetch を既存ブランチ確認より先に行うことで直前に origin へ push されたブランチも検出できる。
+- fetch が入力待ちで停止しないよう、stdin は `/dev/null`、`GIT_TERMINAL_PROMPT=0`、`GIT_ASKPASS=true` を設定する。`GIT_SSH_COMMAND` と `core.sshCommand` がともに未設定の場合のみ `ssh -o BatchMode=yes -o ConnectTimeout=10` を使用し、ユーザー独自の SSH 設定は上書きしない。
+- `timeout` コマンドが利用可能であれば 30 秒で打ち切る（`GIT_WORKTREE_CREATE_FETCH_TIMEOUT` で秒数変更可。SIGTERM に応じなければ 5 秒後に SIGKILL）。`timeout` がない環境では打ち切らない。独自 SSH 設定時の入力待ちはこのタイムアウトのみで停止させる。
+- fetch が失敗しても作成は中断せず手元の ref で続行し、stderr に以下の警告を出力する（タイムアウト時は status 124）：
 
   ```text
   Could not fetch origin (status N); using the refs from the last fetch
   ```
 
-  stdout の `Creating new branch` の行の末尾にも `, not fetched` を付ける。git 自身の stderr は出さない。
+  stdout の `Creating new branch` 行末尾にも `, not fetched` を付与し、`git` 自体の stderr は出力しない。
 
-`<base>` が無く新しいブランチを作るときの起点は、`refs/remotes/origin/HEAD` の指す先である。
+`<base>` 未指定で新規ブランチを作成する場合の起点は `refs/remotes/origin/HEAD` の参照先とする。
 
-- `origin/HEAD` が無く、fetch が成功していれば、先に `git remote set-head origin --auto` を 1 回試す。`git remote add` の後の fetch は `origin/HEAD` を作らないためである。失敗しても作成は続く。fetch と set-head の両方が止まると、待ち時間は打ち切りの秒数の約 2 倍になる。
-- 起点にするのは、`refs/remotes/origin/` の下を指し、コミットに解決できるものだけである。解決した SHA を `git worktree add` に渡すので、upstream は付かない。
-- 決まらないとき（`origin/HEAD` が無い、指す先が無効、`refs/remotes/origin/` の外を指す）は、今の HEAD から切る。stderr には次の警告を出す。origin が無いときは今の HEAD から切り、警告は出さない。
+- `origin/HEAD` がなく fetch に成功している場合は、先に `git remote set-head origin --auto` を 1 回試行する（`git remote add` 後の fetch では `origin/HEAD` が生成されないため）。失敗しても作成は続行する（fetch と set-head の両方がハングすると待ち時間はタイムアウト秒数の約 2 倍になる）。
+- 起点として採用するのは `refs/remotes/origin/` 配下を指しコミットに解決できるもののみである。解決済み SHA を `git worktree add` へ渡すため upstream は付かない。
+- 起点が決まらない場合（`origin/HEAD` 不在、参照先無効、`refs/remotes/origin/` 外を参照）は現在 `HEAD` から切り、stderr に以下の警告を出す（`origin` 自体がない場合は警告なしで現在 `HEAD` から切る）：
 
   ```text
   origin's default branch is unknown (origin/HEAD is missing or invalid); starting from the current HEAD (to fix: git remote set-head origin --auto)
   ```
 
-- origin が既定ブランチの名前を変えても、古い `origin/HEAD` は有効なまま残るので、古いブランチから切られる。直すには `git remote set-head origin --auto` を実行する（通信が 1 回増えるので、毎回は実行しない）。
-- 起点が `origin/<default>` のときは、upstream との遅れを比べない。今の HEAD に戻ったときは、下の規則で比べる。
-- 今の HEAD から切りたいとき（積み重ねる作業）は `git-worktree-create <branch> HEAD` と書く。
-- この既定の起点で作った新しいブランチも、新しいブランチとして install を実行する。`git pull` してから install するのと同じ扱いである。他人の repo を clone しただけの場合は、fetch した、まだ読んでいないコードで install を実行する。lifecycle scripts を初期設定で実行する npm では、この影響が大きい。避けるには `--no-install` を付ける。
+- origin 側で既定ブランチ名が変わっても古い `origin/HEAD` は有効なまま残るため旧ブランチから切られる。更新するには `git remote set-head origin --auto` を実行する（通信が 1 回増えるため毎回は実行しない）。
+- 起点が `origin/<default>` の場合は upstream との遅れを比較しない。現在 `HEAD` へフォールバックした場合は下記ルールで比較する。
+- 現在 `HEAD` から切りたい場合（積み重ね作業）は `git-worktree-create <branch> HEAD` を指定する。
+- この既定起点で作成した新規ブランチも新規ブランチ扱いとして依存インストールを実行する（`git pull` 後のインストールと同等）。他者リポジトリを clone した直後は未確認コード上でインストールが走るため、lifecycle scripts を既定実行する npm 等で避けたい場合は `--no-install` を付ける。
 
 ### 起点の表示と遅れの警告
 
-新しいブランチを作るときは、起点の名前と短い SHA を stdout に出す。例: `📝 Creating new branch 'feat' from 'main' (abc1234)`。
+新規ブランチ作成時は起点名と短縮 SHA を stdout へ出力する（例：`📝 Creating new branch 'feat' from 'main' (abc1234)`）。
 
-- 起点の名前は、`<base>` を渡したときはその文字列、渡さなければ `origin/<既定ブランチ>` である。origin の既定ブランチが決まらないときは今のブランチ名になる。detached HEAD で `<base>` が無いときは `detached HEAD` と出す（以前は空の `''` だった）。
-- 起点がローカルのブランチで、upstream より遅れているとする。このときは上の行の末尾に `, N behind <upstream>` を付け、stderr にも警告を出す。
-  - 警告は `✓ Worktree created` の直後に出る。`To switch` の行と install より前である。
-  - 例:
+- 起点名は `<base>` 指定時はその文字列、未指定時は `origin/<既定ブランチ>`（未解決時は現在ブランチ名、detached HEAD かつ `<base>` 未指定時は `detached HEAD`）となる。
+- 起点がローカルブランチで upstream より遅れている場合、上記行の末尾に `, N behind <upstream>` を付与し stderr にも警告を出す：
+  - 警告は `✓ Worktree created` の直後（`To switch` 行およびインストールより前）に出力する。
+  - 例：
 
     ```text
     'main' is 1 commit(s) behind origin/main (as of the last fetch); to catch up: git -C <wt> merge --ff-only <upstream>
     ```
 
-  - 作成は成功のままで、終了コードは 0 である。
-- 起点が upstream から分岐しているときは、末尾に `, diverged from <upstream>` を付ける。警告は `'main' has diverged from origin/main (as of the last fetch)` だけで、追いつく手順は出さない。
-- 起点は `<base>` が `HEAD`、`@`、ブランチ名のとき、または `<base>` が無くて今の HEAD がブランチにあるときのローカルのブランチである。remote-tracking ref、タグ、SHA、detached HEAD は比べない。upstream を持たないブランチも比べない（`origin/<name>` があっても推測しない）。
-- 比べるのは fetch 後（fetch に失敗したときは最後の fetch 時点）の upstream である。起点がローカルのブランチ（`HEAD` など）で警告が出ないことは、origin が最新であることの保証ではない。
-- 積み重ねる作業（feature ブランチから派生させる場合）で、起点が upstream より遅れているのが意図どおりなら、警告は無視してよい。
-- 追いつく手順が直すのは、新しい worktree のブランチだけである。本体の checkout のブランチは動かない。`--ff-only` は分岐していれば失敗して何も変えない。この merge は reflog に記録を付けるので、`git-worktree-cleanup` はそのブランチを「作ったばかり」と判定しなくなる。
-- 警告に使う git の呼び出し（upstream の解決など）が失敗しても、警告を出さずに作成を続ける。同名のタグとブランチがある、upstream の ref が消えている、などの場合である。
-- 表示する値（ブランチ名、`<base>`、ref 名）は、制御文字を取り除いてから出す。
+  - 作成自体は成功扱いとなり終了コードは 0 である。
+- 起点が upstream から分岐している場合は末尾に `, diverged from <upstream>` を付け、警告は `'main' has diverged from origin/main (as of the last fetch)` のみ出力する（追いつき手順は出さない）。
+- 比較対象の起点は `<base>` が `HEAD` / `@` / ブランチ名の場合、または `<base>` 未指定で現在 `HEAD` がブランチ上にある場合のローカルブランチのみである。remote-tracking ref・タグ・SHA・detached HEAD・upstream 未設定ブランチは比較しない（`origin/<name>` が存在しても推測しない）。
+- 比較対象は fetch 後（fetch 失敗時は前回 fetch 時点）の upstream である。ローカルブランチ起点で警告が出なくても origin が最新である保証にはならない。
+- feature ブランチからの積み重ね作業で遅れが意図どおりであれば警告は無視してよい。
+- 追いつき手順が更新するのは新しい worktree のブランチのみであり、本体 checkout のブランチは動かない。`--ff-only` は分岐時に失敗して何も変更しない。なおこの merge は reflog に記録されるため、`git-worktree-cleanup` はそのブランチを「作業開始直後」とみなさなくなる。
+- 警告用の `git` 呼び出し（upstream 解決等）が失敗した場合は警告なしで作成を続行する（同名タグ・ブランチの衝突や upstream ref 消失時等）。
+- 表示する値（ブランチ名、`<base>`、ref 名）は制御文字を除去してから出力する。
 
 ## 依存のインストール
 
-worktree を作った直後に、その worktree のルートで依存をインストールする。作った worktree で、そのままテストや lint を実行できるようにするためである。実際の処理は [git-worktree-deps](./git-worktree-deps.md) が行う。
+worktree 作成直後にそのルートで依存関係をインストールし、そのままテストや lint を実行できる状態にする。実処理は [git-worktree-deps](./git-worktree-deps.md) が担う。
 
-### package manager の判定
+### パッケージマネージャーの判定
 
-worktree のルートの `package.json` だけを見る。`package.json` が無ければ、何もしない。
+worktree ルートの `package.json` のみを参照する（`package.json` がなければ何もしない）。
 
-1. `packageManager` フィールドが `pnpm@` / `bun@` / `npm@` / `yarn@` で始まれば、その package manager（PM）を使う。
-2. そうでなければ lockfile を数える。pnpm は `pnpm-lock.yaml`、bun は `bun.lock` / `bun.lockb`、npm は `package-lock.json` / `npm-shrinkwrap.json`、yarn は `yarn.lock`。
-   - lockfile を持つ PM が 1 つなら、それを使う。
-   - 2 つ以上なら、何も実行せず、見つけた lockfile の名前を警告する。
-   - 0 なら、何も出さない。PM を決める手がかりが無く、提示するコマンドを作れない。
+1. `packageManager` フィールドが `pnpm@` / `bun@` / `npm@` / `yarn@` で始まればそのパッケージマネージャー（PM）を採用する。
+2. 該当しない場合は lockfile を数える（pnpm: `pnpm-lock.yaml`、bun: `bun.lock` / `bun.lockb`、npm: `package-lock.json` / `npm-shrinkwrap.json`、yarn: `yarn.lock`）。
+   - lockfile を持つ PM が 1 つならそれを採用する。
+   - 2 つ以上なら実行せず、検出した lockfile 名を警告する。
+   - 0 個なら何も出力しない（PM を特定できず提示コマンドを作れないため）。
 
-PM を取り違えると `node_modules` を壊すので、既定の PM も、lockfile どうしの優先順位も持たない。`packageManager` は `"packageManager"` を含む最初の行だけを読む。読めなければ、宣言なしとして lockfile の判定に進む。
+PM の取り違えは `node_modules` を壊すため、既定 PM も lockfile 間の優先順位も設けない。`packageManager` は `"packageManager"` を含む先頭行のみを読み、読めなければ宣言なしとして lockfile 判定へ進む。
 
 ### 実行するコマンド
 
-実行するのは、lockfile を書き換えない install だけである。作ったばかりの worktree に差分を作らないためである。
+実行するのは lockfile を書き換えないインストールのみである（作成したばかりの worktree に差分を出さないため）。
 
-| PM   | コマンド                              |
-| ---- | ------------------------------------- |
-| pnpm | `pnpm install --frozen-lockfile`      |
-| bun  | `bun install --frozen-lockfile`       |
-| npm  | `npm ci`                              |
-| yarn | 実行しない。`yarn install` を提示する |
+| PM   | コマンド                           |
+| ---- | ---------------------------------- |
+| pnpm | `pnpm install --frozen-lockfile`   |
+| bun  | `bun install --frozen-lockfile`    |
+| npm  | `npm ci`                           |
+| yarn | 自動実行せず `yarn install` を提示 |
 
-- 実行するのは、判定した PM 自身の lockfile があるときだけである。
-- yarn は、lockfile を固定するフラグが v1（`--frozen-lockfile`）と v2 以降（`--immutable`）で違う。v2 以降の既定（PnP）は `node_modules` ではなく `.pnp.cjs` と `.yarn/` を書くので、agent-vm の差し替え（`node_modules` だけが対象）の外に出る。
-- PM の実行ファイルは、worktree に `cd` する前に絶対パスで解決する。PATH の相対のエントリにある、checkout したブランチの中のファイルを実行しないためである。PM が起動する子プロセス（`node`、`sh`）の解決までは保証しない。
-- install の間は、作成の完了が遅れる。install の標準入力は閉じてある（`/dev/null`）。確認を求める PM や corepack が、入力待ちで止まらないためである。確認が要る場合、install は失敗し、警告になる。
+- 実行するのは判定した PM 自身の lockfile が存在する場合のみである。
+- yarn は lockfile 固定フラグが v1（`--frozen-lockfile`）と v2 以降（`--immutable`）で異なり、さらに v2 以降の既定（PnP）は `node_modules` ではなく `.pnp.cjs` と `.yarn/` を生成するため `agent-vm` の差し替え対象外になる。
+- PM 実行ファイルは worktree へ `cd` する前に絶対パスで解決する（`PATH` の相対エントリ経由で checkout 先ブランチ内のファイルを実行するのを防ぐため。PM が起動する `node` / `sh` 等の子プロセス解決までは保証しない）。
+- インストール中は作成完了まで待機する。確認プロンプトでハングしないよう stdin は `/dev/null` に閉じており、確認が必要な場合は失敗・警告扱いとなる。
 
 ### 出力
 
-`<wt>` は引用した worktree のパス、`<cmd>` は上のコマンドである。終了コードはすべて 0 である。`💡 To switch to this worktree: cd <path>` は `✓ Worktree created` の直後（install より前）に出す。パスは `printf '%q'` で引用する。
+`<wt>` はクォート済み worktree パス、`<cmd>` は上表のコマンドであり、終了コードはいずれも 0 である。`💡 To switch to this worktree: cd <path>` は `✓ Worktree created` の直後（インストール前）に出力する（パスは `printf '%q'` でクォート）。
 
-| 条件                                                      | 出力先 | 行                                                                                                                                                                                    |
-| --------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `package.json` が無い、または PM の宣言も lockfile も無い | —      | なし                                                                                                                                                                                  |
-| install を実行する                                        | stdout | `📦 Installing dependencies: <cmd>`                                                                                                                                                   |
-| install が終了コード 0                                    | stdout | `✓ Dependencies installed`                                                                                                                                                            |
-| install が終了コード N（N≠0）                             | stderr | `⚠️  dependencies are not installed in <wt> (<cmd>: status N); the worktree itself is created. To retry: cd <wt> && <cmd>`                                                            |
-| 実行しない（下の 4 つの理由のどれか）                     | stdout | `💡 Dependencies are not installed (<reason>). To install them: cd <wt> && <cmd>`                                                                                                     |
-| PM のコマンドが PATH に無い（絶対パスで解決できない）     | stderr | `⚠️  dependencies are not installed in <wt> (<pm> is not on PATH). Once it is: cd <wt> && <cmd>`                                                                                      |
-| lockfile を持つ PM が 2 つ以上で、`packageManager` 無し   | stderr | `⚠️  dependencies are not installed in <wt> (found <lockfile>, <lockfile> and no packageManager field in package.json); install with the project's package manager`                   |
-| VM で `attach` が失敗                                     | —      | 追加の行なし（既存の警告のみ）                                                                                                                                                        |
-| VM でヘルパーが無く、PM か lockfile が見つかる            | stderr | `⚠️  dependencies are not installed in <wt> (agent-vm-node-modules is missing, so node_modules here is shared with the host); recreate the machine from the host: agent-vm rm <repo>` |
+| 条件                                                    | 出力先 | 行                                                                                                                                                                                    |
+| ------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `package.json` がない、または PM 宣言も lockfile もない | —      | なし                                                                                                                                                                                  |
+| インストールを実行する                                  | stdout | `📦 Installing dependencies: <cmd>`                                                                                                                                                   |
+| インストールが終了コード 0                              | stdout | `✓ Dependencies installed`                                                                                                                                                            |
+| インストールが終了コード N（N≠0）                       | stderr | `⚠️  dependencies are not installed in <wt> (<cmd>: status N); the worktree itself is created. To retry: cd <wt> && <cmd>`                                                            |
+| 実行しない（下記 4 理由のいずれか）                     | stdout | `💡 Dependencies are not installed (<reason>). To install them: cd <wt> && <cmd>`                                                                                                     |
+| PM コマンドが `PATH` にない（絶対パス解決不可）         | stderr | `⚠️  dependencies are not installed in <wt> (<pm> is not on PATH). Once it is: cd <wt> && <cmd>`                                                                                      |
+| lockfile を持つ PM が 2 つ以上で `packageManager` なし  | stderr | `⚠️  dependencies are not installed in <wt> (found <lockfile>, <lockfile> and no packageManager field in package.json); install with the project's package manager`                   |
+| VM で `attach` が失敗                                   | —      | 追加行なし（既存の警告のみ）                                                                                                                                                          |
+| VM でヘルパーがなく PM または lockfile を検出           | stderr | `⚠️  dependencies are not installed in <wt> (agent-vm-node-modules is missing, so node_modules here is shared with the host); recreate the machine from the host: agent-vm rm <repo>` |
 
-`<repo>` は引用した本体の checkout である。
+`<repo>` はクォート済みの本体 checkout パスである。
 
-実行しない場合の `<reason>` は、上から順に最初に当てはまるものを使う。
+実行しない場合の `<reason>` は上から最初に一致したものを採用する：
 
-| 条件                              | `<reason>`                                                                                                                          | `<cmd>`        |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `--no-install`                    | `--no-install`                                                                                                                      | 上のコマンド   |
-| origin のブランチから作った       | `not run automatically because the branch comes from origin; an install runs the scripts of its package.json, so review them first` | 上のコマンド   |
-| 判定した PM の lockfile が無い    | `<pm> has no lockfile here, and an install would write one`                                                                         | `<pm> install` |
-| PM が yarn で、`yarn.lock` がある | `yarn is not run automatically`                                                                                                     | `yarn install` |
+| 条件                             | `<reason>`                                                                                                                          | `<cmd>`        |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `--no-install`                   | `--no-install`                                                                                                                      | 上表コマンド   |
+| origin ブランチから作成          | `not run automatically because the branch comes from origin; an install runs the scripts of its package.json, so review them first` | 上表コマンド   |
+| 判定した PM の lockfile がない   | `<pm> has no lockfile here, and an install would write one`                                                                         | `<pm> install` |
+| PM が yarn かつ `yarn.lock` あり | `yarn is not run automatically`                                                                                                     | `yarn install` |
 
-VM の 2 つの場合（`attach` の失敗、ヘルパーなし）は、上のどの行よりも優先する。
+VM の 2 条件（`attach` 失敗、ヘルパー不在）は上表のいずれよりも優先する。
 
 ### 呼び出し側の読み方
 
-install の失敗は、作成を失敗させない。作成の経路の終了コード 0 は「worktree を作った」を意味し、依存が入ったことは意味しない。ルートの install が成功した合図は、成功時だけに出る `✓ Dependencies installed` の行である。install の失敗、実行しない場合、Bash の制限時間による打ち切りのどれでも、この行は出ない。
+インストール失敗は worktree 作成自体を失敗させない。終了コード 0 は「worktree 作成完了」を意味し、依存導入完了を意味しない。ルートインストール成功の合図は成功時のみ出力される `✓ Dependencies installed` 行であり、失敗・スキップ・Bash タイムアウト打ち切り時は出力されない。
 
-出力の行から、取る行動を決める。上から順に、最初に当てはまる行に従う。`dependencies are not installed` は大文字と小文字を区別せずに探す。
+出力行から次の行動を決める際は、上から最初に一致した行に従う（`dependencies are not installed` は大文字・小文字を区別せず検索）。
 
-| 出力にある行                                                               | 意味                                                         | 取る行動                                                                                                                                                             |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `✓ Dependencies installed`                                                 | ルートの install が終了コード 0 で終わった                   | 作業を始める                                                                                                                                                         |
-| `do not install there until this succeeds`                                 | VM で差し替えが済んでいない                                  | install しない。その警告の回復手順（`agent-vm-node-modules attach <wt>`）を実行し、成功してから project の PM で install する                                        |
-| `agent-vm-node-modules is missing`                                         | VM にヘルパーが無く、`node_modules` が host と共有されている | install しない。host で machine を作り直す必要があることを、ユーザーに伝える                                                                                         |
-| `dependencies are not installed` で、理由が `the branch comes from origin` | origin のブランチなので、自動では実行しなかった              | 行に書いてあるとおり、そのブランチの `package.json` の `scripts`（と `.pnpmfile.cjs`）を見てから、表示されたコマンドを実行する。判断がつかなければユーザーに確かめる |
-| `dependencies are not installed`（上の 3 つ以外）                          | install していない                                           | その行の手順に従う。行にコマンドが無い場合（lockfile が 2 種類）は、どの PM を使うかをユーザーに確かめる                                                             |
-| `📦 Installing dependencies` があり、上のどれも無い                        | install の途中で打ち切られた                                 | `💡 To switch` の行のパスに移り、`📦` の行のコマンドを、制限時間を延ばして実行する                                                                                   |
-| どれも無い                                                                 | スクリプトは install を始めていない                          | install しない（Node の project ではないか、PM を決める手がかりが無い）                                                                                              |
+| 出力にある行                                                               | 意味                                                  | 取るべき行動                                                                                                                                               |
+| -------------------------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `✓ Dependencies installed`                                                 | ルートのインストールが終了コード 0 で完了             | 作業を開始する                                                                                                                                             |
+| `do not install there until this succeeds`                                 | VM の差し替えが未完了                                 | インストールせず、警告の回復手順（`agent-vm-node-modules attach <wt>`）を実行し、成功後にプロジェクトの PM でインストールする                              |
+| `agent-vm-node-modules is missing`                                         | VM にヘルパーがなく `node_modules` がホストと共有状態 | インストールせず、ホストでマシンを作り直す必要がある旨をユーザーへ伝える                                                                                   |
+| `dependencies are not installed` かつ理由が `the branch comes from origin` | origin ブランチのため自動実行しなかった               | 案内のとおり対象ブランチの `package.json` の `scripts`（および `.pnpmfile.cjs`）を確認してから表示コマンドを実行する。判断できない場合はユーザーに確認する |
+| `dependencies are not installed`（上記 3 件以外）                          | 未インストール                                        | 該当行の手順に従う。コマンド記載がない場合（lockfile 2 種）は使用 PM をユーザーへ確認する                                                                  |
+| `📦 Installing dependencies` があり上記いずれもなし                        | インストール途中で打ち切られた                        | `💡 To switch` 行のパスへ移動し、`📦` 行のコマンドをタイムアウト延長して実行する                                                                           |
+| いずれもなし                                                               | インストールを開始していない                          | インストールしない（Node プロジェクトでないか PM の手がかりがない）                                                                                        |
 
-- `✓ Dependencies installed` が意味するのは、ルートの install の成功だけである。ルート以外の独立したパッケージ（workspace でないもの）と、host で作ったときの VM 側の install は含まない。
-- パスをプログラムとして使うときは、`✓ Worktree created:` の行の値（引用していない）を読む。出力の最後の行をパスとして読まない。`💡 To switch` の行はシェルに貼るための行で、パスは引用してある（空白は `\ ` になる）。
-- host で install が打ち切られた場合は、後に続く `agent-vm node-modules-sync` も走っていない。動いている machine があれば、次の起動か `agent-vm node-modules-sync <repo>` で揃う。
-- install が Bash の制限時間（既定で 120 秒）を超える repo では、`--no-install` を付けて作り、表示されたコマンドを制限時間を延ばして実行する。
+- `✓ Dependencies installed` が保証するのはルートインストールの成功のみである（workspace 外の独立パッケージや、ホスト作成時の VM 側インストールは含まない）。
+- プログラムからパスを読む際はクォートなしの `✓ Worktree created:` 行を参照し、最終行をパス扱いしないこと（`💡 To switch` 行はシェル貼り付け用にクォート済み）。
+- ホスト側でインストールが打ち切られた場合、後続の `agent-vm node-modules-sync` も実行されない。稼働中マシンがある場合は次回起動または `agent-vm node-modules-sync <repo>` で同期する。
+- インストールが Bash タイムアウト（既定 120 秒）を超えるリポジトリでは、`--no-install` で作成し表示コマンドをタイムアウト延長して実行する。
 
-### script の実行と、origin のブランチ
+### スクリプト実行と origin ブランチ
 
-install は、checkout したブランチのルートの `package.json` の script（`preinstall` / `postinstall` / `prepare`）と `.pnpmfile.cjs` を実行する。依存パッケージの script の可否は、PM と repo の設定（pnpm の `onlyBuiltDependencies`、bun の `trustedDependencies`、`.npmrc`）に従い、このスクリプトは PM のフラグで上書きしない。これは手で install する場合と同じである。
+インストール時は checkout したブランチのルート `package.json` のスクリプト（`preinstall` / `postinstall` / `prepare`）と `.pnpmfile.cjs` が実行される。依存パッケージのスクリプト可否は PM とリポジトリの設定（pnpm の `onlyBuiltDependencies`、bun の `trustedDependencies`、`.npmrc`）に従い、本スクリプトはフラグで上書きしない（手動インストールと同等）。
 
-- 自分の checkout にあるコード（ローカルのブランチと、今の HEAD から作る新しいブランチ）では、実行する。ローカルのブランチが、以前に origin から取り込んだ他人のコードである場合も実行される。避けるには `--no-install` を付ける。
-- ローカルに無く `origin/<branch>` にあるブランチは、この checkout が初めて持ってくるコードである。origin のブランチには、自分以外が書いた内容が入りうる（Renovate / Dependabot の PR の中身も、上流パッケージ経由で部分的に攻撃者の影響下にある）。そのため install を実行せず、コマンドを提示する。`package.json` の script を確かめてから、表示された 1 行を実行する。この線引きは「ローカルに既にあるか」だけを見るので、`gh pr checkout` などで先に取り込んだブランチでは実行される。
+- 自身の checkout にあるコード（ローカルブランチおよび現在 `HEAD` からの新規ブランチ）では自動実行する（ローカルブランチが過去に origin から取り込んだ他者コードであっても実行されるため、避ける場合は `--no-install` を指定する）。
+- ローカルになく `origin/<branch>` にあるブランチはこの checkout が初めて取り込むコードであり、他者コード（上流パッケージ経由で攻撃者影響を受け得る Renovate / Dependabot PR を含む）が混入し得るため自動実行せずコマンドのみ提示する。`package.json` のスクリプトを確認してから提示コマンドを実行する（判定は「ローカルに既存か」のみを見るため、`gh pr checkout` 等で事前取得済みのブランチでは自動実行される）。
 
 ### launcher との違い
 
-agent-vm の launcher は、起動時に install を実行しない。作成時だけ実行するのは、launcher の自動 install を却下した理由が、作成直後の worktree には当てはまらないためである。作業している agent がいなくて競合せず、PM は一意に決まらなければ実行せず、script の方針は PM と repo の設定に従う。詳細は `docs/decisions/0022-agent-vm-node-modules.md` の Amendments にある。
+`agent-vm` の launcher は起動時に自動インストールを行わない。作成時のみ実行するのは、launcher での自動インストールを却下した理由（作業中エージェントとの競合、PM の不確定さ等）が作成直後の worktree には当てはまらないためである（詳細は `docs/decisions/0022-agent-vm-node-modules.md` の Amendments 参照）。
 
 ### 制限
 
-- ルート以外にある独立したパッケージ（workspace でないもの）は install しない。
-- `completion-gate` の PM 判定とは規則が違う。`completion-gate` は `packageManager` を読まず、lockfile に優先順位（bun → pnpm → yarn → npm）を付ける。このコマンドは宣言を先に読み、lockfile が 2 種類で宣言が無ければ実行しない。`packageManager: pnpm@...` を宣言し、pnpm と bun の lockfile を持つ repo では、作成時は pnpm、`completion-gate` は bun を選ぶ。
+- ルート以外の独立パッケージ（workspace 外）はインストールしない。
+- `completion-gate` の PM 判定とはルールが異なる（`completion-gate` は `packageManager` を読まず lockfile 優先順位 `bun → pnpm → yarn → npm` で判定する）。本コマンドは宣言を優先し、宣言なしで lockfile が 2 種類ある場合は実行しない。したがって `packageManager: pnpm@...` と pnpm/bun 両 lockfile を持つリポジトリでは、作成時は pnpm、`completion-gate` は bun を選ぶ。
 
 ## agent-vm との連携
 
-agent-vm を使う repo では、作った worktree の `node_modules` を VM ローカルに差し替える（`docs/decisions/0022-agent-vm-node-modules.md`）。
+`agent-vm` を使用するリポジトリでは、作成した worktree の `node_modules` を VM ローカルへ差し替える（`docs/decisions/0022-agent-vm-node-modules.md` 参照）。
 
-- **VM の中**（`/etc/agent-vm` があり、`agent-vm-node-modules` がある）: 作成の後に `agent-vm-node-modules attach <worktree>` を実行する。失敗したら、警告と回復手順を 1 行出す。作成そのものは成功のままである。警告が出ている間は、その worktree で install しない（host の worktree に linux 用のパッケージが入る）。
-  - `attach` が成功したら、依存をインストールする（終了コード 0。ヘルパーは、対象のパッケージを 1 つでも取りこぼすと 0 以外で終わる）。mount された `node_modules` に対する `npm ci`、`pnpm install --force`、`bun install --force` で mount が保たれることは、実機で確かめてある（`docs/agent-vm.md` の V28）。ここで実行する `--frozen-lockfile` の形そのものは、VM の実機では確かめていない。
-  - `attach` が失敗したら、install しない。既存の警告が回復手順を出すので、依存に関する行は足さない。lockfile が 2 種類ある場合の警告も出さない。
-  - `agent-vm-node-modules` が無ければ、install しない。`package.json` から PM か lockfile が見つかる worktree に限り、理由と回復手順（host での `agent-vm rm <repo>`）を警告する。`--no-install` を付けていても、install を勧めない。
-- **host**（`agent-vm` がある）: 依存をインストールした後に、`agent-vm node-modules-sync <repo>` を実行する。この repo の machine が動いていなければ、何もしない。動いていれば、起動中の処理が repo の lock を持っている間（最大で約 5 秒）と VM での sync の間、作成の完了が遅れる。失敗したら、agent-vm の警告に続けて 1 行出す。次の agent-vm の起動で揃う。sync の成否は install に影響しない。
-  - install を先にするのは、sync が VM に、host と共有するツリーの中へ mount 先の `node_modules` を作らせるためである。sync の後に host で `node_modules` を消して作り直すと、VM の mount は失効し、次の sync まで張り直されない。
-  - 動いている machine があると、sync は `node_modules in the VM is empty for <wt> (the host has one)` の案内を出す。VM 側にも install が要る、という案内である。
-- どちらも無い環境では、依存のインストールだけが動く。
+- **VM 内**（`/etc/agent-vm` と `agent-vm-node-modules` が存在）: 作成後に `agent-vm-node-modules attach <worktree>` を実行する。失敗時は警告と回復手順を 1 行出力する（作成自体は成功扱い）。警告中はその worktree でインストールしないこと（ホスト側 worktree に Linux 向けパッケージが入るため）。
+  - `attach` 成功時（終了コード 0。ヘルパーは対象パッケージを 1 つでも取りこぼすと非 0 終了）に依存をインストールする。マウント済み `node_modules` に対する `npm ci`・`pnpm install --force`・`bun install --force` でマウントが維持されることは実機確認済み（`docs/agent-vm.md` の V28）。ここで実行する `--frozen-lockfile` 形式自体は VM 実機では未確認である。
+  - `attach` 失敗時はインストールせず、追加の依存関連行や lockfile 重複警告も出さない（既存の警告が回復手順を出すため）。
+  - `agent-vm-node-modules` がない場合はインストールせず、`package.json` から PM または lockfile を検出した worktree に限り理由と回復手順（ホストでの `agent-vm rm <repo>`）を警告する（`--no-install` 指定時もインストールは勧めない）。
+- **ホスト**（`agent-vm` が存在）: 依存インストール後に `agent-vm node-modules-sync <repo>` を実行する。対象リポジトリのマシンが停止中なら何もしない。稼働中であれば起動処理ロック待ち（最大約 5 秒）と VM 側 sync の分だけ完了が遅れる。失敗時は `agent-vm` の警告に続けて 1 行出力し、次回 `agent-vm` 起動時に同期される（sync の成否はインストールに影響しない）。
+  - インストールを先に実行するのは、sync がホスト共有ツリー内へマウント先の `node_modules` を VM へ作成させるためである。sync 後にホスト側で `node_modules` を削除・再作成すると VM マウントが失効し、次回 sync まで張り直されない。
+  - 稼働中マシンがある場合、sync は `node_modules in the VM is empty for <wt> (the host has one)` を出力し、VM 側でのインストールが必要である旨を案内する。
+- いずれもない環境では依存インストールのみ実行される。
 
 ## 使用例
 
-### 既存ブランチのworktreeを作成
+### 既存ブランチの worktree を作成
 
 ```bash
 git-worktree-create feature-login
 ```
 
-### 新規ブランチのworktreeを作成（fetch した origin の既定ブランチから）
+### 新規ブランチの worktree を作成（fetch した origin の既定ブランチから）
 
 ```bash
 git-worktree-create new-feature
 ```
 
-### 起点を指定して新規ブランチのworktreeを作成
+### 起点を指定して新規ブランチの worktree を作成
 
 ```bash
 git-worktree-create new-feature origin/release
 ```
 
-### 今の HEAD から積み重ねる
+### 現在の HEAD から積み重ねる
 
 ```bash
 git-worktree-create stacked-feature HEAD
 ```
 
-### リモートブランチからworktreeを作成
+### リモートブランチから worktree を作成
 
 ```bash
 git-worktree-create origin-feature
 ```
 
-## worktreeの場所
+## worktree の場所
 
-Worktreeは以下の場所に作成されます：
+worktree は以下の場所に作成される：
 
 ```
 <repo-root>/.git/worktree/<branch-name>
 ```
 
-`<repo-root>` は本体の checkout です。linked worktree の中で実行しても、`git rev-parse --git-common-dir` で本体の `.git/worktree/` を求めてそこに作ります。
+`<repo-root>` は本体の checkout である。linked worktree 内で実行しても、`git rev-parse --git-common-dir` で本体の `.git/worktree/` を解決してそこへ作成する。
 
 例：
 
@@ -272,19 +268,18 @@ Worktreeは以下の場所に作成されます：
 
 ## 注意事項
 
-- worktreeは既にディレクトリが存在する場合は作成されません
-- `-` で始まる未知の引数は、worktree を作らずに usage を出して終了コード 1 で終わる（`--no-instal` のような綴り違いに、原因の分かるエラーを返すため）
-- 2 つ目の位置引数は `<base>` で、3 つ目以降はエラーになる。`help` という語は、先頭の引数のときだけ help として扱う
-- リポジトリのルートディレクトリ内でgitコマンドが実行可能である必要があります
+- 対象ディレクトリが既に存在する場合は worktree を作成しない。
+- `-` で始まる未知の引数は worktree を作成せず usage を出力して終了コード 1 で終了する（`--no-instal` のようなタイプミスへ明確なエラーを返すため）。
+- 2 つ目の位置引数は `<base>`、3 つ目以降はエラーとする。`help` は先頭引数の場合のみヘルプとして扱う。
+- リポジトリルート内で `git` コマンドが実行可能である必要がある。
 
 ## 関連コマンド
 
-- `git-worktree-cleanup`: 不要なworktreeを削除
-- `git worktree list`: 既存のworktreeを一覧表示
-- `git worktree remove`: 特定のworktreeを削除
+- `git-worktree-cleanup`: 不要な worktree を削除する
+- `git worktree list`: 既存の worktree を一覧表示する
+- `git worktree remove`: 特定の worktree を削除する
 
 ## 実装
 
-スクリプトの場所: `~/.local/bin/git-worktree-create`
-
-ソースコード: `dot_local/bin/executable_git-worktree-create`
+- スクリプト配置先: `~/.local/bin/git-worktree-create`
+- ソースコード: `dot_local/bin/executable_git-worktree-create`

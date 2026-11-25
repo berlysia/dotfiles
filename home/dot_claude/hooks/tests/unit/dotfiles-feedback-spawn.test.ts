@@ -8,12 +8,12 @@ import {
 } from "../../lib/dotfiles-feedback/spawn.ts";
 it("spawn: fixed argv and detached process with ignored stdio", async () => {
   const argv = flushArgv("/cli.ts");
-  deepStrictEqual(argv, [process.execPath, "/cli.ts", "flush"]);
+  deepStrictEqual(argv, [process.execPath, "/cli.ts", "flush", "--scheduled"]);
   let unrefs = 0;
   strictEqual(
     await spawnDetached(argv, (file, args, options) => {
       strictEqual(file, process.execPath);
-      deepStrictEqual(args, ["/cli.ts", "flush"]);
+      deepStrictEqual(args, ["/cli.ts", "flush", "--scheduled"]);
       deepStrictEqual(options, {
         detached: true,
         stdio: "ignore",
@@ -79,3 +79,13 @@ it("spawn: gives up after one second when neither spawn nor error arrives", asyn
     mock.timers.reset();
   }
 });
+
+it("spawn: scheduled destination", () =>
+  deepStrictEqual(flushArgv("/cli.ts", "x"), [
+    process.execPath,
+    "/cli.ts",
+    "flush",
+    "--scheduled",
+    "--destination",
+    "x",
+  ]));

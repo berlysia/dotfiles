@@ -41,20 +41,20 @@ Before executing `ExitPlanMode`:
 
 ### 1. Auto-Review via plan-review-automation (Required)
 
-手順は `~/.claude/rules/workflow.md` の共通フロー 5 に従う。レビューは 1 文書 1 round で、reviewer が報告する指摘は 3 種類である。後で痛みが大きいもの（戻せない決定、セキュリティの問題）、実装へ進むのに足りないもの、通常の使い方で起きる欠陥（入力と期待結果を添えたテストとして受ける）。層ごとの常駐レビュアーと守備範囲:
+手順は `~/.claude/rules/workflow.md` の共通フロー 5 に従う。レビューは 1 文書につき 1 round とし、reviewer が報告する指摘は次の 3 種類に限定する：後から痛みが大きいもの（戻せない決定、セキュリティ上の問題）、実装へ進むのに不足しているもの、通常の使い方で発生する欠陥（入力と期待結果を添えたテストとして受ける）。層ごとの常駐レビュアーと守備範囲は以下のとおりである。
 
-#### spec 層（spec.md、単層の plan.md）
+#### spec 層（`spec.md`、単層の `plan.md`）
 
 <!-- ssot:spec-reviewers:start -->
 
 - **logic-validator**: 論理整合性・仮定・矛盾の検証
-- **scope-justification-reviewer**: 各変更のエビデンス検証・scope coherence・近未来必要性（守備範囲: plan/spec に書かれている変更）
-- **decision-quality-reviewer**: dominant-axis misalignment 検出
-- **greenfield-perspective-reviewer**: 白紙設計案を独自再構築し現計画との野心ギャップ検出（守備範囲: plan/spec に書かれていない改善）
+- **scope-justification-reviewer**: 各変更のエビデンス検証・scope coherence・近未来必要性（守備範囲: plan/spec に記載された変更）
+- **decision-quality-reviewer**: dominant-axis misalignment の検出
+- **greenfield-perspective-reviewer**: 白紙設計案を独自に再構築し、現計画との野心ギャップを検出（守備範囲: plan/spec に記載されていない改善）
 
 <!-- ssot:spec-reviewers:end -->
 
-#### plan 層（二層モードの plan-N.md）
+#### plan 層（二層モードの `plan-N.md`）
 
 <!-- ssot:plan-reviewers:start -->
 
@@ -63,7 +63,7 @@ Before executing `ExitPlanMode`:
 
 <!-- ssot:plan-reviewers:end -->
 
-plan 層では設計判断が spec 層で決着している前提なので、`decision-quality-reviewer` / `greenfield-perspective-reviewer` は常駐させず、内容に応じて再選定する。追加レビュアー（最大 3 名）は hook が本文のキーワードから選んで推奨する。もう一度レビューが要るときの手順は `/document-workflow-reference`「レビューは 1 round」にある。
+plan 層では設計判断が spec 層で完了している前提のため、`decision-quality-reviewer` と `greenfield-perspective-reviewer` は常駐させず、内容に応じて再選定する。追加レビュアー（最大 3 名）は hook が本文のキーワードから選定して推奨する。再レビューが必要な場合の手順は `/document-workflow-reference` の「レビューは 1 round」を参照する。
 
 ### 2. External Perspective Review (Optional)
 

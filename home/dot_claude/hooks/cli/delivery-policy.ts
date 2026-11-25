@@ -782,7 +782,7 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
             {
               label: "direct",
               description:
-                "PR を作らず default branch へ直接 push する。取り込み前に CI で確かめられない。PR や必須 check の規則がある branch では止まる",
+                "PR を作らず default branch へ直接 push する。取り込み前に CI で確認できない。PR や必須 check のルールがある branch では停止する",
             },
           ],
           instruction:

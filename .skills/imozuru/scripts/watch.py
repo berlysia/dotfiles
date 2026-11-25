@@ -3,19 +3,19 @@
 
 検索ではなく RSS / Atom を引く。検索は結果が揺れて費用もかかるが、フィードは
 「その場所に新しく出たもの」をそのまま返す。決まった Qiita・Zenn・X を毎回検索する代わりに、
-掘って見つけた場所を見張るための道具。
+掘って見つけた場所を見張るためのツール。
 
 新着には要約をつけない。代わりにフィードに入っている原文の冒頭を1行そのまま載せる
 （エージェントの言葉を挟まずに、選ぶ手がかりだけ出す）。
 
 使い方:
-    watch.py add   <topic_dir> <url> [名前]   … 見張る先を足す（RSS の場所は自動で探す）
+    watch.py add   <topic_dir> <url> [名前]   … 見張る先を追加する（RSS の場所は自動で探す）
     watch.py list  <topic_dir>               … 見張る先の一覧
     watch.py check <topic_dir> [--days N] [--fresh]
                                              … 新着を出して watch/<日付-時刻>.md に残す
                                                初回のフィードは直近 N 日（既定14）だけ
                                                --fresh は見た記録を無視して窓だけで選び直す
-                                               新着の無い場所も、最新の1件を窓に関係なく出す
+                                               新着のない場所も、最新の1件を窓に関係なく出す
 
 置き場（<topic_dir> = ~/.local/share/imozuru/<話題>/、リポジトリの作業なら <repo>/.tmp/docs/research/<話題>/）:
     watch.tsv          種類・名前・フィードの URL・元の URL（タブ区切り）
@@ -92,7 +92,7 @@ def url_problem(url: str) -> str | None:
     if p.scheme.lower() not in {"http", "https"}:
         return "http(s) の URL だけを取りに行く"
     if not host:
-        return "URL にホストが無い"
+        return "URL にホストがない"
     if "@" in p.netloc or "%" in p.netloc:
         return "URL のホストに「@」か「%」が入っている"
     if os.environ.get("IMOZURU_ALLOW_PRIVATE") == "1":
@@ -173,7 +173,7 @@ def _pinned_connection(host: str, port: int, timeout, source_address):
             return _dial(addr, port, timeout, source_address)
         except OSError as e:
             err = e
-    raise err or OSError(f"{host} の宛先が無い")
+    raise err or OSError(f"{host} の宛先がない")
 
 
 class _PinnedMixin:
@@ -298,7 +298,7 @@ def discover(url: str) -> tuple[str, str]:
                 feed = urllib.parse.urljoin(final, html.unescape(href.group(1)).strip())
                 kind = "youtube" if "youtube.com/feeds" in feed else "site"
                 return kind, feed
-    raise SystemExit(f"RSS が見つからない: {url}（ページに RSS の案内が無い。X・pixiv はそもそも出していない）")
+    raise SystemExit(f"RSS が見つからない: {url}（ページに RSS の案内がない。X・pixiv はそもそも出していない）")
 
 
 def plain(s: str | None) -> str:
@@ -435,10 +435,10 @@ def cmd_add(topic: Path, url: str, name: str | None) -> int:
         kind, feed = discover(url)
         found = items(fetch(feed)[0])  # 引けないフィードは足さない
     except SystemExit as e:
-        print(f"足せなかった: {clean(str(e))}")
+        print(f"追加できなかった: {clean(str(e))}")
         return 1
     except Exception as e:
-        print(f"足せなかった: {clean(url)}（{type(e).__name__}: {clean(str(e))}）")
+        print(f"追加できなかった: {clean(url)}（{type(e).__name__}: {clean(str(e))}）")
         return 1
     for row in load_watch(topic):
         if row[2] == feed:
@@ -456,7 +456,7 @@ def cmd_add(topic: Path, url: str, name: str | None) -> int:
         label = re.sub(r"^https?://(www\.)?", "", url).rstrip("/")[:40]
     # フィードの URL はページを書いた他人が決める。&#9; や &#10; で列や行を足されないよう、制御文字を断る
     if any(clean(s) != s for s in (feed, url)):
-        print(f"足せなかった: {clean(url)}（URL に空白・タブ・改行・制御文字が入っている）")
+        print(f"追加できなかった: {clean(url)}（URL に空白・タブ・改行・制御文字が入っている）")
         return 1
     label = clean(label)
     topic.mkdir(parents=True, exist_ok=True)
@@ -465,7 +465,7 @@ def cmd_add(topic: Path, url: str, name: str | None) -> int:
         p.write_text("# 種類\t名前\tフィード\t元の URL\n", encoding="utf-8")
     with p.open("a", encoding="utf-8") as f:
         f.write(f"{kind}\t{label}\t{feed}\t{url}\n")
-    print(f"足した: {kind}\t{label}\t{feed}（いま {len(found)} 件）")
+    print(f"追加した: {kind}\t{label}\t{feed}（いま {len(found)} 件）")
     return 0
 
 
@@ -477,7 +477,7 @@ def cmd_check(topic: Path, days: int, fresh: bool) -> None:
     """
     rows = load_watch(topic)
     if not rows:
-        raise SystemExit(f"見張る先が無い: {topic}/watch.tsv（watch.py add で足す）")
+        raise SystemExit(f"見張る先がない: {topic}/watch.tsv（watch.py add で追加する）")
     state_p = topic / "watch-state.json"
     state = json.loads(state_p.read_text(encoding="utf-8")) if state_p.exists() else {}
     now = dt.datetime.now(dt.timezone.utc)
@@ -520,7 +520,7 @@ def cmd_check(topic: Path, days: int, fresh: bool) -> None:
     if total == 0:
         lines += ["新着なし", ""]
     if quiet:
-        lines += ["## 新着の無かった場所（窓に関係なく最新の1件）", *quiet, ""]
+        lines += ["## 新着のなかった場所（窓に関係なく最新の1件）", *quiet, ""]
     # 秒まで入れる。日付だけだと同じ日の2回目が1回目を上書きして消した（2026-10-10 の試行）。
     out = topic / "watch" / f"{now.astimezone():%Y-%m-%d-%H%M%S}.md"
     n = 2

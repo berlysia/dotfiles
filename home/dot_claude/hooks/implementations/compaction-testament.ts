@@ -23,7 +23,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { getHomeDir } from "../lib/path-utils.ts";
 import { defineHook } from "cc-hooks-ts";
 import {
@@ -52,6 +52,7 @@ import { getProjectRoot } from "../lib/project-root.ts";
 import { COMPACTION_EXTRA_PATTERNS, sanitize } from "../lib/redact-secrets.ts";
 import { realpathInsideWorkflowDir } from "../lib/workflow-fs.ts";
 import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
+import { findLinkedWorktree, spellWorktreeTmp } from "../lib/shared-tmp.ts";
 import "../types/tool-schemas.ts";
 
 // Widening tail windows: a single huge tool result can push the newest usage
@@ -269,6 +270,27 @@ function resolvePaths(cwd: string, sessionId: string): WorkflowPaths | null {
 
 // --- testament write detection (K7) ----------------------------------------
 
+/**
+ * The testament path to show the model. A session isolated in a linked
+ * worktree cannot Write through the root checkout's spelling (Claude Code
+ * refuses it), so when the worktree's .tmp leads to the same store, show the
+ * worktree spelling; it is the same file, and isTestamentWrite compares
+ * realpaths, so the write is still recorded.
+ */
+function displayTestamentPath(
+  paths: WorkflowPaths,
+  projectDir: string,
+  cwd: string,
+): string {
+  const worktree = findLinkedWorktree(cwd, projectDir);
+  if (worktree.kind !== "same-repo" || worktree.root === resolve(projectDir))
+    return paths.testament;
+  const alias = join(worktree.root, relative(projectDir, paths.testament));
+  return spellWorktreeTmp(alias, projectDir) === paths.testament
+    ? alias
+    : paths.testament;
+}
+
 function isTestamentWrite(
   toolName: string,
   toolInput: unknown,
@@ -364,7 +386,11 @@ function handlePostToolUse(input: {
     if (decision.request !== null) {
       additionalContext = buildTestamentRequest({
         kind: decision.request satisfies RequestKind,
-        testamentPath: paths.testament,
+        testamentPath: displayTestamentPath(
+          paths,
+          input.projectDir,
+          input.toolCwd,
+        ),
         window,
       });
     }
@@ -384,6 +410,7 @@ type StopResult = { reason?: string; systemMessage?: string };
 function handleStop(input: {
   sessionId: string;
   projectDir: string;
+  cwd: string;
   transcriptPath: string;
   stopHookActive: boolean;
 }): StopResult {
@@ -413,7 +440,7 @@ function handleStop(input: {
   if (decision.block && tokens !== null && th !== null) {
     result.reason = buildTestamentRequest({
       kind: tokens >= th.updateAt ? "write-urgent" : "write",
-      testamentPath: paths.testament,
+      testamentPath: displayTestamentPath(paths, input.projectDir, input.cwd),
       window,
     });
   }
@@ -694,6 +721,7 @@ export function createHook(getEnv: () => HookEnv = defaultEnv) {
           const result = handleStop({
             sessionId: input.session_id,
             projectDir,
+            cwd: getWorkingDirectory(input.cwd),
             transcriptPath: input.transcript_path,
             stopHookActive: input.stop_hook_active === true,
           });

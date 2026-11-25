@@ -1,8 +1,8 @@
 # Hook Implementations Unit Tests
 
-Claude Code の hook 実装の単体テスト。Node.js 組み込みの test runner（`node:test`）と `node:assert` を使う。
+Claude Code の hook 実装の単体テストである。Node.js 組み込みのテストランナー（`node:test`）と `node:assert` を使用する。
 
-テスト対象は `home/dot_claude/hooks/implementations/` と `home/dot_claude/hooks/lib/` の実装。
+テスト対象は `home/dot_claude/hooks/implementations/` および `home/dot_claude/hooks/lib/` の実装である。
 
 ## Running Tests
 
@@ -17,7 +17,7 @@ bun run test:heavy
 node --import ./home/dot_claude/hooks/tests/preload-test-env.mjs --test home/dot_claude/hooks/tests/unit/session.test.ts
 ```
 
-実時間を測る（perf）テストは `home/dot_claude/hooks/tests/perf/` に置き、`bun run test:perf` で実行する。git を起動するテストと負荷に弱いテストは `home/dot_claude/hooks/tests/heavy/` に置き、`bun run test:heavy` で実行する。unit のテストは git を起動しない。詳細は `home/dot_claude/hooks/tests/README_TESTING.md` の「node:test のスイート（unit / perf / heavy）」を参照。
+実時間を計測する（perf）テストは `home/dot_claude/hooks/tests/perf/` に配置し、`bun run test:perf` で実行する。`git` を起動するテストと負荷に弱いテストは `home/dot_claude/hooks/tests/heavy/` に配置し、`bun run test:heavy` で実行する。unit テストは `git` を起動しない。詳細は `home/dot_claude/hooks/tests/README_TESTING.md` の「node:test のスイート（unit / perf / heavy）」を参照する。
 
 ## Test Structure
 

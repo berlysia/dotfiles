@@ -104,7 +104,7 @@ function notesOf(
     VERSION.test(verifiedWith) &&
     runningVersion !== verifiedWith
   ) {
-    notes.push(`契約は ${verifiedWith} で確かめた。今は ${runningVersion}`);
+    notes.push(`契約は ${verifiedWith} で確認した。今は ${runningVersion}`);
   }
   return notes;
 }

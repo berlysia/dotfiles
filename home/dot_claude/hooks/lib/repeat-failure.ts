@@ -235,9 +235,9 @@ export function record(
         recent[0] === recent[1]
       ) {
         if (recent[0] === "blocked")
-          notice = `[repeat-failure] ${event.tool} の同じ対象への直前 2 回は実行まで届きませんでした。拒否や失敗の理由を確認し、やり方を見直してください。理由を確認した再試行なら続けてかまいません。`;
+          notice = `[repeat-failure] ${event.tool} の同一対象への直前 2 回は実行に至らなかった。拒否や失敗の理由を確認し、手順を見直すこと。理由を確認したうえでの再試行なら継続してよい。`;
         else if (recent[0].startsWith("exit:") && event.tool === "Bash")
-          notice = `[repeat-failure] Bash の同じ呼び出しは直前 2 回とも終了コード ${recent[0].slice(5)} で失敗しました。失敗の出力を確認し、やり方を見直してください。原因を修正した後の確認なら続けてかまいません。`;
+          notice = `[repeat-failure] Bash の同一呼び出しが直前 2 回とも終了コード ${recent[0].slice(5)} で失敗した。失敗出力を確認し、手順を見直すこと。原因を修正した後の確認なら継続してよい。`;
       }
       row = { ev: "pre", key, id: event.id, at: now };
     } else row = { ev: "post", id: event.id, outcome: event.outcome, at: now };

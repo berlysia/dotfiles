@@ -17,7 +17,7 @@ import { isDeliveryPolicyQuestion } from "./delivery-policy.ts";
 import { isApprovalLikeQuestion } from "./workflow-approval.ts";
 
 export const PREFLIGHT_REASON =
-  "AskUserQuestion を出す前に点検する。(1) この質問と同じ対象・同じ選択肢について、利用者のこれまでの発言か過去の AskUserQuestion への回答に、答えがはっきり書かれている（その後に事情が変わっていれば該当しない）。(2) ファイル、コード、文書を読めば決まる。(3) 規則か承認済みの計画が、すでに決めている手順である。(4) 自分の推奨を受けるかどうかだけを聞く確認で、争点がなく、作業ツリーの中で完結し、元に戻せる。どれかに該当すれば聞かずに進め、該当した番号と根拠を 1 行で報告する。どれにも該当しなければ、同じ質問を AskUserQuestion でもう一度出す（次は通る）。文章で聞き直さない。次の質問は、該当しても聞く: 承認、元に戻せない操作、外部への送信・公開、設計判断（API・アーキテクチャ・データモデル）、スコープ、利用者の意図の解釈、規則が人間への確認を定めている質問（Scope Guard の戦略、reframer の後の進め方、委任、利用者の提案が問題に合わないときの判断）";
+  "AskUserQuestion を出す前に点検する。(1) この質問と同一対象・同一選択肢について、ユーザーのこれまでの発言や過去の AskUserQuestion 回答に答えが明記されている（その後に事情が変わっていれば該当しない）。(2) ファイル・コード・文書を読めば確定する。(3) ルールまたは承認済み計画で既に決まっている手順である。(4) 自身の推奨を受けるかどうかの確認のみで争点がなく、作業ツリー内で完結し元に戻せる。いずれかに該当すれば質問せず進め、該当番号と根拠を 1 行で報告する。いずれにも該当しなければ同じ質問を AskUserQuestion で再度出す（次回は通過する）。文章で聞き直さない。以下は該当しても質問する：承認、元に戻せない操作、外部への送信・公開、設計判断（API・アーキテクチャ・データモデル）、スコープ、ユーザーの意図の解釈、ルールで人間確認を定めている質問（Scope Guard の戦略、reframer 後の進め方、委任、ユーザーの提案が問題に合わない場合の判断）";
 
 // --- irreversible-operation words -----------------------------------------
 
@@ -319,15 +319,15 @@ const COUNT_NOTE = "累計は decisions.jsonl に残る分で数えた。";
 export function buildNotificationMessage(summary: DecisionSummary): string {
   const head = `[ask-preflight] AskUserQuestion の点検の差し戻しが ${summary.bounces} 件に達した。${COUNT_NOTE}`;
   if (summary.promptsSinceRecent === 0) {
-    return `${head}利用者の入力で走る分岐の記録が無い。settings の UserPromptSubmit に ask-preflight のエントリがあるか確かめる。`;
+    return `${head}ユーザー入力で走る分岐の記録がない。settings の UserPromptSubmit に ask-preflight のエントリがあるか確認する。`;
   }
   const rate = summary.rate;
   if (rate === null) {
-    return `${head}出直さなかった割合は、分母が 0 で数えられなかった。文章での質問と言い換えた出し直しは transcript の再計測で確かめる。`;
+    return `${head}出直さなかった割合は、分母が 0 のため算出できなかった。文章での質問と言い換えた出し直しは transcript の再計測で確認する。`;
   }
   const share = `出直さなかった割合は ${(rate * 100).toFixed(1)}%（${summary.notReturned}/${summary.eligible}）。`;
   const remeasure =
-    "文章での質問と言い換えた出し直しは transcript の再計測で確かめる。";
+    "文章での質問と言い換えた出し直しは transcript の再計測で確認する。";
   if (rate >= WITHDRAWAL_RATE_THRESHOLD) {
     return `${head}${share}${remeasure}`;
   }
