@@ -6,7 +6,7 @@ accepted (2026-10-21)
 
 ## Context
 
-新規 TS プロジェクトの推奨（`home/dot_claude/rules/typescript-new-project.md`、`.skills/apply-harness-practices/`）は prettier と knip を推奨しており、bundler と GitHub Actions の lint については記載がなかった。推奨を管理するこのリポジトリ自身も二段構えになっていた。
+新規 TS プロジェクトの推奨（`git show e9f9ecdd7e:home/dot_claude/rules/typescript-new-project.md`、`.skills/apply-harness-practices/`）は prettier と knip を推奨しており、bundler と GitHub Actions の lint については記載がなかった。推奨を管理するこのリポジトリ自身も二段構えになっていた。
 
 - 整形: oxfmt の後に yml/yaml のみ prettier に回していた
 - dead code: 週 1 回の gc が `bunx knip` で報告していた

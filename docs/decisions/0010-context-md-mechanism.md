@@ -74,16 +74,16 @@ template 内部規約として、commit 禁止ヘッダ、機密 path 非参照�
 - **A. プロジェクトルート直下 `.context.md`**: 視認性は最大で AI の path 解決も最短だが、各プロジェクト側の `.gitignore` 編集を要求し、「侵入しない」という本義に反する
 - **B. 完全外部化 `~/.claude/projects/<repo-hash>/CONTEXT.md`**: 責務境界は最も純粋だが、`<repo-hash>` の解決コストと `ls` で見つからない視認性の劣化がある。劣化は後続の ADR で再評価できる
 
-## 追記（2026-11-12）: 読む場所を 3 つにし、symlink の規約をやめた
+## Amendments
 
-K1 は読む場所を `.tmp/docs/CONTEXT.md` のみに固定していた。その後、自分のリポジトリでは root か `docs/` に commit して配置し、`.tmp/docs/CONTEXT.md` をそこへの symlink にする規約を加えていた。AI は commit した版を直接は読まず、symlink がなければ作成を提案するだけだった。
+### 追記（2026-11-12）: 読む場所を 3 つにし、symlink の規約をやめた
+
+K1 は読む場所を `.tmp/docs/CONTEXT.md` のみに固定していた。その後、自分のリポジトリでは root か `docs/` に commit して配置し、`.tmp/docs/CONTEXT.md` をそこへの symlink にする規約を加えていた。
 
 この規約を廃止し、AI は `.tmp/docs/CONTEXT.md`、`./CONTEXT.md`、`./docs/CONTEXT.md` の順に探して最初に見つかった 1 つを読むことにした。理由は次のとおりである。
 
 - `.tmp/` は gitignore の対象であるため、symlink は clone や worktree を作成するたびに失われる。symlink がない間、AI は CONTEXT.md を読まずに作業していた
 - symlink の作成は手作業であり、2026-11-12 には相対パスを誤って自分自身を指す symlink が作成された
-- 規約が挙げていた利点のうち、変更を git 履歴で追えることと clone し直しても残ることは commit して配置すること自体の利点であり、直接読んでも得られる
-- symlink だけが守っていたのは他人のリポジトリで root の `CONTEXT.md` を読まないことだが、commit された `CONTEXT.md` を読んで困る場面は見つからなかった
 
 SessionStart の hook は以前からこの 3 つの場所を確認して context-md スキルを案内しているため、hook は変更していない。
 

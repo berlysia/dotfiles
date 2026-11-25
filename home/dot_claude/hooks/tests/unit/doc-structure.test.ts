@@ -11,6 +11,7 @@ import {
   createPathExists,
   checkMissingPaths,
   checkExceptionSet,
+  exceptionsAboveNumber,
   isNewFormatTarget,
   violationKey,
   checkDuplicateNumbers,
@@ -99,6 +100,31 @@ test("(b) .tmp/sessions/ is reported with its line", () => {
   deepEqual(checkSessionPaths("see .tmp/docs/CONTEXT.md\n"), []);
 });
 
+test("(b) a placeholder name describes the shape and is not a reference", () => {
+  deepEqual(checkSessionPaths("`.tmp/sessions/<id>/spec.md`\n"), []);
+  deepEqual(
+    checkSessionPaths("`<worktree>/.tmp/sessions/<id>` の wfDir\n"),
+    [],
+  );
+  deepEqual(checkSessionPaths("see .tmp/sessions/<id>\n"), []);
+});
+
+test("(b) the directory itself and a glued placeholder are still references", () => {
+  deepEqual(checkSessionPaths("`.tmp/sessions/` 配下\n"), [
+    "line 1: references .tmp/sessions/",
+  ]);
+  deepEqual(checkSessionPaths("`.tmp/sessions/<id>suffix/spec.md`\n"), [
+    "line 1: references .tmp/sessions/",
+  ]);
+});
+
+test("(b) a line with a placeholder and a concrete path is one violation", () => {
+  deepEqual(
+    checkSessionPaths("`.tmp/sessions/<id>` と `.tmp/sessions/abc/x.md`\n"),
+    ["line 1: references .tmp/sessions/"],
+  );
+});
+
 test("(c) an ADR file name followed by a line suffix is a violation", () => {
   const adr = "0029-workflow-records-move-into-adr.md";
   equal(checkAdrLineRefs(`see ${adr}${"#L"}12`).length, 1);
@@ -185,6 +211,17 @@ test("exception set: a violation outside the set is reported", () => {
     new Set(["new.md"]),
   );
   deepEqual(problems, ["unexpected violation: new.md"]);
+});
+
+test("write-time exceptions: entries above the number cap are returned", () => {
+  deepEqual(exceptionsAboveNumber(["0078-a.md", "0095-x.md"], 94), [
+    "0095-x.md",
+  ]);
+  deepEqual(exceptionsAboveNumber(["0094-a.md"], 94), []);
+});
+
+test("write-time exceptions: an entry without an ADR number is returned", () => {
+  deepEqual(exceptionsAboveNumber(["README.md"], 94), ["README.md"]);
 });
 
 // ---------------------------------------------------------------------------
