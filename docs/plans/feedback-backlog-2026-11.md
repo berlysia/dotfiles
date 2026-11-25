@@ -14,12 +14,6 @@
 - 現状: `home/dot_local/share/ai-usage/history.ts` の observations の表に、出どころの列が無い。後から出どころを補うことはできない。
 - 判断すること: schema の移行、Mod からの取り込み、`--json` の出力をどう変えるかを決める。ADR-0069 に追記する。
 
-## 設計のテンプレートに、操作の流れを模す段を足す
-
-- 対象: #53
-- 現状: `home/dot_claude/templates/spec.md` に、日々の操作を順にたどって確かめる節が無い。
-- 判断すること: その節を必須にするか任意にするか。reviewer の観点に足すかどうか。
-
 ## japanese-document-gate の帰属と読み込みの量
 
 - 対象: #27、#35
