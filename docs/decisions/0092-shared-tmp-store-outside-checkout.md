@@ -1,6 +1,6 @@
 # ADR-0092: 共有の .tmp の実体を checkout の外の置き場に置く
 
-本体の checkout と worktree が共有する `.tmp` の実体を、checkout 外の置き場 `${XDG_STATE_HOME:-$HOME/.local/state}/shared-tmp/<本体の checkout の名前>-<common dir の realpath の sha256 の先頭 12 桁>` に配置する。本体の `.tmp` も worktree の `.tmp` も、その置き場への symlink とする。これにより、worktree を削除しても文書が残り、Claude Code の worktree 隔離下でも wfDir に書き込める。
+本体の checkout と worktree が共有する `.tmp` の実体を、checkout 外の `${XDG_STATE_HOME:-$HOME/.local/state}/shared-tmp/<本体の checkout 名>-<common dir の realpath の hash>` に置き、両方の `.tmp` をそこへの symlink にする。worktree を削除しても文書が残り、worktree 隔離下でも wfDir に書き込めるからである。
 
 ## Status
 
@@ -44,5 +44,5 @@ WorktreeRemove（`claude-worktree.ts`）と `git-worktree-cleanup` は、worktre
 
 ### 決定しないこと
 
-- 起動の root が本体になる経路（EnterWorktree、別セッションからの起動で `CLAUDE_PROJECT_DIR` が本体を指す件、dotfiles-feedback #79）は扱わない。`docs/plans/enterworktree-vs-wfdir.md` に残す。
+- 起動の root が本体になる経路（EnterWorktree、別セッションからの起動で `CLAUDE_PROJECT_DIR` が本体を指す件、dotfiles-feedback #79）は扱わない。`git show a0beff55bd:docs/plans/enterworktree-vs-wfdir.md` に残す。
 - worktree の `.tmp` を Codex の `workspace-write` から書けるようにすることは扱わない。現在も worktree の外にあり、変わらない。

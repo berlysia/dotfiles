@@ -131,19 +131,11 @@ ADR-0028 により、承認質問に 2 問目を追加した。ユーザーが `
 
 ### 改訂（2026-11-17）: 台帳への Bash の書き込みは止めない
 
-guard は、workflow dir の台帳への Write / Edit / MultiEdit を拒否する。Bash による書き込み（`echo ... >> approvals.log` など）は拒否しない。delivery-policy の台帳（`docs/decisions/0046-delivery-policy-ledger.md`）と同様に、パスを含む Bash を拒否するルールを適用するかを検討し、適用しないと決定した。
+guard は、workflow dir の台帳への Write / Edit / MultiEdit を拒否する。Bash による書き込み（`echo ... >> approvals.log` など）は拒否しない。
 
-- **決定**:
-  - `approvals.log`、`test-evidence.log`、`delegation-uses.log`、reviewer 実行台帳への Bash による書き込みは、guard で拒否しない。
-  - reviewer 実行台帳（`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）を、Write / Edit / MultiEdit の拒否対象に追加する。`workflow-cli stamp` が reviewer を実行した証跡として参照するにもかかわらず、対象から漏れていたためである。
-- **理由**:
-  - delivery-policy のルールは、コマンド文字列に台帳のパスが含まれるかのみを判定する。変数や glob でパスを組み立てた書き込みや、`cd` 後の書き込みは捕捉できない。同じ方式を適用しても、同じ抜け道が残る。
-  - 台帳のファイル名のみで拒否すると、本リポジトリで名前を検索する Bash（`git grep approvals.log`）や、名前を含む commit メッセージ・PR 本文も拒否される。
-  - 台帳を偽造して得られるのは実装の着手までである。変更は commit と PR に現れ、merge 前にユーザーが確認する。delivery-policy の台帳は偽造すると merge や push まで進むため、扱いを分離する。
-- **却下した案**:
-  - 台帳のファイル名を含む Bash をすべて拒否する案は、通常の作業を巻き込むため不採用とした。
-  - `.tmp/sessions` と台帳ファイル名の両方を含む Bash のみを拒否する案は、巻き込みは減るが `cd` 後の書き込みを捕捉できないため不採用とした。
-- **受け入れた差**: モデルが Bash で台帳に行を書き込めば、ユーザーの承認、テスト実行、reviewer 実行のいずれも実施せずに記録のみを作成できる。guard の拒否文面では、台帳を書くのは recorder と CLI のみであることを伝える。それを読んだうえで Bash に書き換える操作は防がない。
+- **決定**: `approvals.log`、`test-evidence.log`、`delegation-uses.log`、reviewer 実行台帳への Bash による書き込みは、guard で拒否しない。reviewer 実行台帳（`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）を、Write / Edit / MultiEdit の拒否対象に追加する。
+- **理由**: delivery-policy のルールは、コマンド文字列に台帳のパスが含まれるかのみを判定する。変数や glob でパスを組み立てた書き込みや、`cd` 後の書き込みは捕捉できない。
+- **受け入れた差**: モデルが Bash で台帳に行を書き込めば、ユーザーの承認、テスト実行、reviewer 実行のいずれも実施せずに記録のみを作成できる。
 - **再評価の条件**: Bash で台帳に書き込んだ記録が、セッション記録または台帳の点検で 1 件でも見つかった場合は再検討する。
 
 ## References
