@@ -4,12 +4,16 @@ import { strict as assert } from "node:assert";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
+  mkdtempSync,
   readFileSync,
+  realpathSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -699,6 +703,45 @@ describe("compaction-testament hook", () => {
       assert.equal(
         JSON.parse(readFileSync(recordPath(env), "utf8")).sha256,
         sha256Hex("via alias"),
+      );
+    });
+
+    it("asks a session inside a linked worktree to write through the worktree spelling of the shared .tmp", async () => {
+      const env = setup();
+      anchorHookOnProjectDir(envHelper, env);
+      mkdirSync(join(env.repo, ".git"), { recursive: true });
+      const wt = realpathSync(mkdtempSync(join(tmpdir(), "ct-wt-")));
+      dirs.push(wt);
+      const admin = join(env.repo, ".git/worktrees", basename(wt));
+      mkdirSync(admin, { recursive: true });
+      writeFileSync(join(admin, "commondir"), "../..\n");
+      writeFileSync(join(wt, ".git"), `gitdir: ${admin}\n`);
+      symlinkSync(join(env.repo, ".tmp"), join(wt, ".tmp"));
+      const ctx = createPostToolUseContextFor(
+        hook,
+        "Bash",
+        { command: "ls" },
+        {},
+        { cwd: wt },
+      );
+      (ctx.input as { transcript_path: string }).transcript_path = transcriptAt(
+        env,
+        870_000,
+      );
+      await invokeRun(hook, ctx);
+      const text = additionalContextOf(ctx);
+      assert.ok(
+        text.includes(join(wt, relative(env.repo, env.wfDir), "testament.md")),
+        text,
+      );
+      assert.ok(!text.includes(join(env.wfDir, "testament.md")), text);
+    });
+
+    it("keeps the root spelling for a session in the root checkout", async () => {
+      const env = setup();
+      const { ctx } = await post(env, transcriptAt(env, 870_000));
+      assert.ok(
+        additionalContextOf(ctx).includes(join(env.wfDir, "testament.md")),
       );
     });
 
