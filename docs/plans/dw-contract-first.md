@@ -22,7 +22,7 @@ DW は条件 3 を単一の作業内でしか満たしておらず、条件 4 �
 1. **契約のテストを区別する**（済み）: タイトルの接頭辞 `contract DW-<番号>: ` と台帳 `home/dot_claude/hooks/tests/CONTRACTS.md` で区別する。ルールは `home/dot_claude/hooks/tests/README_TESTING.md` の「契約のテスト」に記載している。
 2. **コアアイデアは数行だけ書く**（済み）: 台帳の `### Core ideas` に 4 行で記載した。
 3. **DW の承認の中心を、契約の差分にする**: spec の中心は、追加・変更・削除する契約シナリオと性質とする。spec と plan の文章は使い捨てとし、7 日で削除されてよい。
-4. **ADR の役割を縮める**: 済み（ADR-0094）。既存 ADR の仕分けは `adr-fact-choice-split.md` に回した。
+4. **ADR の役割を縮める**: 済み（ADR-0094）。既存 ADR の仕分けも済み、索引 `docs/adr-facts.md` にある。台帳へ寄せるかは `adr-fact-choice-split.md` に残した。
 5. **形式モデルを DW の gate で試す**: 承認と gate の状態機械（hash の連鎖、承認条件）を formal-check で最初に検証する。
 
 進める順序は 3 が 1 の区別を前提とする。4 と 5 は独立して進めてよい。
