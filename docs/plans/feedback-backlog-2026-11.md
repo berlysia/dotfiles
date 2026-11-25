@@ -14,12 +14,6 @@
 - 現状: `home/dot_local/share/ai-usage/history.ts` の observations テーブルに、発生元の列がない。後から発生元を補完することはできない。
 - 判断すること: schema の移行、Mod からの取り込み、`--json` の出力をどのように変更するかを決定し、ADR-0069 に追記する。
 
-## 設計のテンプレートに、操作の流れを模す段を足す
-
-- 対象: #53
-- 現状: `home/dot_claude/templates/spec.md` に、日常の操作手順を順にたどって検証する節がない。
-- 判断すること: その節を必須にするか任意にするか、および reviewer の観点に追加するかを決定する。
-
 ## japanese-document-gate の帰属と読み込みの量
 
 - 対象: #27、#35
