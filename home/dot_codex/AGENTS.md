@@ -67,7 +67,7 @@ package manager はプロジェクトの設定（lockfile / `packageManager` フ
 
 ## Pointers
 
-- Architecture decisions: `docs/decisions/`
+- Architecture decisions: `docs/decisions/`。ADR は経緯の記録で、今の姿はコードと契約のテストが持つ。外部の事実（他者に公開した契約、他者との合意、利用者が述べた要件、セキュリティの要件、外のツールの観察した挙動、測った事実）は拘束として扱い、まだ成り立つかを確かめる。その時点の選択は既定であり、目標に合わなければ理由を commit の本文に書いて覆してよい。ADR に反することを、案や指摘を退ける理由にしない。repo に `docs/adr-facts.md` があれば、読む ADR の節から読み始める。拘束かどうかは索引に載っているかでなく事実の性質で決まり、索引に無い外部の事実を本文で見つけたら、拘束として扱い、索引に足す
 - Tests: co-located `*.test.ts` files
 - Type definitions: `*.d.ts` or inline TypeScript types
 - Execution policy: `~/.codex/rules/`

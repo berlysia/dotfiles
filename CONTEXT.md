@@ -32,6 +32,7 @@ ADR: `docs/decisions/0010-context-md-mechanism.md`
 経緯の記録。拘束ではない。外部の事実（利用者が述べた要件、公開した契約、ツールの観察した挙動など）だけが前提で、その時点の選択は既定として読む（ADR-0094）。今の姿はコードと契約のテストが持つ。
 
 - @docs/decisions/ — 全 ADR。Document Workflow / hooks 体系 / レビュアー / mechanical-lane / CONTEXT.md 機構ほか
+- @docs/adr-facts.md — ADR-0001〜0094 の外部の事実と根拠の文の索引。ADR を読むときは該当の節から読み始める。索引に無い外部の事実を本文で見つけたら、拘束として扱い、索引に足す
 
 ## Personal observations
 
