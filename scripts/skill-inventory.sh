@@ -61,14 +61,14 @@ warn() {
 set_add() {
   local cur="${!1}"
   case $'\n'"$cur" in
-    *$'\n'"$2"$'\n'*) return 0 ;;
+  *$'\n'"$2"$'\n'*) return 0 ;;
   esac
   printf -v "$1" '%s%s\n' "$cur" "$2"
 }
 
 set_has() {
   case $'\n'"${!1}" in
-    *$'\n'"$2"$'\n'*) return 0 ;;
+  *$'\n'"$2"$'\n'*) return 0 ;;
   esac
   return 1
 }
@@ -102,11 +102,11 @@ parse_args() {
   SUBCMD=$1
   shift
   case $SUBCMD in
-    allow | sync-md) ;;
-    *)
-      usage
-      exit 2
-      ;;
+  allow | sync-md) ;;
+  *)
+    usage
+    exit 2
+    ;;
   esac
   while [[ $# -gt 0 ]]; do
     if [[ $# -lt 2 ]]; then
@@ -114,17 +114,17 @@ parse_args() {
       exit 2
     fi
     case $1 in
-      --md) MD=$2 ;;
-      --self-skills-dir) SELF_DIR=$2 ;;
-      --commands-dir) CMD_DIR=$2 ;;
-      --private-dir) PRIVATE_DIR=$2 ;;
-      --apm-lock) APM_LOCK=$2 ;;
-      --chezmoi-external) EXTERNAL_FILE=$2 ;;
-      --installed-skills-dir) INSTALLED_DIR=$2 ;;
-      *)
-        usage
-        exit 2
-        ;;
+    --md) MD=$2 ;;
+    --self-skills-dir) SELF_DIR=$2 ;;
+    --commands-dir) CMD_DIR=$2 ;;
+    --private-dir) PRIVATE_DIR=$2 ;;
+    --apm-lock) APM_LOCK=$2 ;;
+    --chezmoi-external) EXTERNAL_FILE=$2 ;;
+    --installed-skills-dir) INSTALLED_DIR=$2 ;;
+    *)
+      usage
+      exit 2
+      ;;
     esac
     shift 2
   done
@@ -411,7 +411,7 @@ read_allowed_tools() {
       else
         raw=$val
         case $val in
-          '|' | '>' | '|-' | '>-' | '|+' | '>+') raw="" ;;
+        '|' | '>' | '|-' | '>-' | '|+' | '>+') raw="" ;;
         esac
       fi
     else
@@ -421,11 +421,11 @@ read_allowed_tools() {
   if ((first)); then
     return 0 # empty file: no frontmatter
   fi
-  if ((!closed)); then
+  if ((! closed)); then
     FM_RESULT="unknown"
     return 0
   fi
-  if ((!found)); then
+  if ((! found)); then
     return 0
   fi
   val=$(sanitize_value "$raw")
@@ -564,7 +564,7 @@ cmd_sync_md() {
   if [[ ! -e $MD && ! -L $MD ]]; then
     created=1
   fi
-  if ((new_self == 0 && new_ext == 0 && !created)); then
+  if ((new_self == 0 && new_ext == 0 && ! created)); then
     return 0
   fi
 
@@ -624,7 +624,7 @@ cmd_sync_md() {
       fi
     done
     if ((self_missing)); then
-      if ((emitted && !last_blank)); then printf '\n'; fi
+      if ((emitted && ! last_blank)); then printf '\n'; fi
       printf '## Self-made\n\n'
       for l in ${self_lines[@]+"${self_lines[@]}"}; do printf '%s\n' "$l"; done
       emitted=1
@@ -632,7 +632,7 @@ cmd_sync_md() {
       if ((new_self == 0)); then last_blank=1; fi
     fi
     if ((ext_missing)); then
-      if ((emitted && !last_blank)); then printf '\n'; fi
+      if ((emitted && ! last_blank)); then printf '\n'; fi
       printf '## External\n\n'
       for l in ${ext_lines[@]+"${ext_lines[@]}"}; do printf '%s\n' "$l"; done
     fi
