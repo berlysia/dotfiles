@@ -32,7 +32,7 @@ disable-model-invocation: true
 | docker                                                                        | `docker system df -v` の UNIQUE SIZE                      | `docker builder prune -af`                                                                                       |
 | しばらく触っていない repo の `node_modules`                                   | 最後のコミットの日付                                      | ユーザーに `! rm -rf <path>/node_modules` を実行してもらう                                                       |
 | macOS のゴミ箱（`~/.Trash`）                                                  | `ls -A ~/.Trash` の一覧をユーザーに示す                   | `osascript -e 'tell application "Finder" to empty trash'`                                                        |
-| gomi のゴミ箱（`~/.local/share/Trash`）                                       | `gomi --prune=0d --dry-run=text` の一覧                   | ユーザーに `! gomi --prune=0d` を実行してもらう。worktree の整理より後に行う                                     |
+| gomi のゴミ箱（`~/.local/share/Trash`）                                       | `gomi --prune=0d --dry-run=text` の一覧                   | `gomi --prune=0d -f`。ほかの対象をすべて削除した後に行う                                                         |
 
 次の対象は残す。
 
@@ -54,8 +54,8 @@ disable-model-invocation: true
 - `node_modules` を含む `rm` は guard が停止する。書き方を変えて回避せず、ユーザーに `!` で実行してもらう
 - `git-worktree-cleanup` は、プロセスの cwd になっている worktree を残す。対象 repo の外から実行するか、本体の checkout から実行する
 - zsh では `echo ======` が `=` 展開で失敗し、`&&` の後ろが実行されない。区切りには別の文字を使う
-- `git-worktree-cleanup` などが削除したファイルは gomi のゴミ箱へ移るため、その時点では空き容量が増えない（worktree 整理の後に 51MB から 5.4GB へ増えた事例がある）。gomi のゴミ箱の整理を最後に回す
-- `~/.local/share/Trash` は deny ルールで読めず、`rm` も使わない。`gomi --prune` は確認に TTY を要し、`yes |` で応答しても取り消される
+- Bash の `rm` は gomi に置き換えられているため、`rm -rf` したファイルは gomi のゴミ箱へ移るだけで、空き容量は増えない（キャッシュ類を消した後に 51MB から 5.4GB へ増えた事例がある）。gomi のゴミ箱の整理を最後に回す
+- `~/.local/share/Trash` は deny ルールで読めず、`rm` も使わない。`gomi --prune` は `-f` を付けないと確認で止まり、`yes |` や `!` からの実行でも `Operation canceled.` で終わる
 - agent-vm の作業用 VM は、`agent-vm list` に記録が残っていても OrbStack 上の実体が消えている場合がある。`orb list` で実体を確かめ、実体がなければ容量は空かないので候補から外す
 - `orb run` に長い複合コマンドを渡すと guard が解析できずに停止する。短いコマンドに分ける
 - Chrome のキャッシュのように、アプリが開いているファイルは、アプリを閉じるまで空き容量が増えない。`lsof -nP +L1` で確認できる
