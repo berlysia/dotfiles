@@ -55,7 +55,10 @@ export async function refresh(
   const retry = openRetry(root, deps);
 
   // 1. flush は refresh.lock の外で行う。flush は長く走りうるが、refresh.lock は 5 分で奪われる。
-  await flush(deps, scope === undefined ? {} : { scope });
+  await flush(deps, {
+    ...(scope === undefined ? {} : { scope }),
+    scheduled: true,
+  });
 
   const acquire = () =>
     acquireLock(lockPath, { staleMs: REFRESH_LOCK_STALE_MS }, deps);

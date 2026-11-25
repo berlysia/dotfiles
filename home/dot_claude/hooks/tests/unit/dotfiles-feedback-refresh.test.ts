@@ -395,3 +395,14 @@ it("refresh: a mark that cannot be written is logged and the second attempt stil
     strictEqual((await refresh(failing)).kind, "busy");
     strictEqual(logs.length, 1);
   }));
+
+it("refresh respects retry backoff", () =>
+  fixture(async ({ root, fake, deps }) => {
+    await (
+      await openSpool(root, deps)
+    ).writePending(item(id()), { origin: "local" });
+    await openRetry(root, deps).recordFailure(id(), now);
+    await refresh(deps);
+    strictEqual(fake.issues.length, 0);
+    strictEqual((await nodeFs.readdir(join(root, "pending"))).length, 1);
+  }));

@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { buildCliDeps } from "../../cli/dotfiles-feedback.ts";
+import { openSpool } from "../../lib/dotfiles-feedback/spool.ts";
+import { openRetry } from "../../lib/dotfiles-feedback/retry.ts";
 import { renderIssue } from "../../lib/dotfiles-feedback/issue-body.ts";
 
 const HOOKS = join(import.meta.dirname, "../..");
@@ -197,6 +199,49 @@ describe("dotfiles-feedback as a process", () => {
     ok(existsSync(join(root, "held", name)));
     deepStrictEqual(files(root, "pending"), []);
     ok(!existsSync(join(s.fakeDir, "calls.log")));
+  });
+
+  it("manual process flush ignores backoff and scheduled destination parses", async () => {
+    const s = setup();
+    const deps = buildCliDeps(s.home, { root: s.root });
+    const spool = await openSpool(s.root, deps);
+    const id = "20261029T100000Z-000000000001";
+    await spool.writePending(
+      {
+        schemaVersion: 1,
+        id,
+        createdAt: "2026-10-29T10:00:00Z",
+        title: "title",
+        target: "target",
+        kind: "bug",
+        body: "body",
+        source: {
+          agent: "human",
+          repoKey: "github.com/berlysia/dotfiles",
+          host: "host",
+          vm: false,
+        },
+      },
+      { origin: "local" },
+    );
+    await openRetry(s.root, deps).recordFailure(
+      id,
+      new Date(Date.now() + 86400000),
+    );
+    const parsed = spawnSync(
+      "bun",
+      [CHILD, s.root, s.home, "flush", "--scheduled", "--destination", "x"],
+      {
+        cwd: s.base,
+        env: childEnv(s.fakeDir, s.home),
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    );
+    ok(!parsed.stderr.includes("Unknown option"), parsed.stderr);
+    const result = await runChild(s, ["flush"]);
+    strictEqual(result.code, 0, result.stdout);
+    ok(existsSync(join(s.fakeDir, "calls.log")));
   });
 
   it("send returns before a slow gh finishes", async (t) => {

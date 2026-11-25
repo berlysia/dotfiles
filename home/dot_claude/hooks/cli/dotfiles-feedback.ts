@@ -241,7 +241,7 @@ function lastFlushLine(
     hasPending,
   );
   return last
-    ? `直近の送信の失敗: ${last.error} (${last.at}) 対処: ${ERROR_HINTS[last.error] ?? ""}`
+    ? `直近の送信の失敗: ${last.error} (${last.at}) 対処: ${ERROR_HINTS[last.error] ?? ""}${last.message === undefined ? "" : `\n  message: ${last.message}`}`
     : null;
 }
 
@@ -492,7 +492,7 @@ const flushCommand: Command = async (args, deps) => {
   }
   const { values } = parseArgs({
     args: split.args,
-    options: { retry: { type: "string" } },
+    options: { retry: { type: "string" }, scheduled: { type: "boolean" } },
     strict: true,
   });
   const choice = chooseScope(deps, split.destination);
@@ -519,7 +519,10 @@ const flushCommand: Command = async (args, deps) => {
       await openRetry(root, runDeps).reset(values.retry);
     }
   }
-  const result = await flush(runDeps, scope === undefined ? {} : { scope });
+  const result = await flush(runDeps, {
+    ...(scope === undefined ? {} : { scope }),
+    scheduled: values.scheduled === true,
+  });
   deps.stdout(
     result.kind === "busy"
       ? "別の flush が実行中（終わると結果が status に出る）\n"

@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 
 const edges: Record<string, readonly string[]> = {
   constants: [],
-  cache: ["constants"],
+  cache: ["constants", "../invisible-chars"],
   deps: ["cache"],
   item: [
     "constants",
@@ -95,6 +95,7 @@ const edges: Record<string, readonly string[]> = {
     "constants",
     "deps",
     "../invisible-chars",
+    "../redact-secrets",
     // plan-5 T2: 宛先の既定値は共通層の個人用の定義を借りる。
     "../agent-collection/types",
   ],

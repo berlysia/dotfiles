@@ -489,7 +489,14 @@ it("routing: send from a company repo writes a stamped company pending and spawn
   ok(stored.destination.policyHash.length === 64);
   // 子の flush にも同じ宛先を渡す（親と別の個人 root へ戻らない）。
   deepStrictEqual(spawned, [
-    [process.execPath, "/abs/cli.ts", "flush", "--destination", "acme"],
+    [
+      process.execPath,
+      "/abs/cli.ts",
+      "flush",
+      "--scheduled",
+      "--destination",
+      "acme",
+    ],
   ]);
 });
 

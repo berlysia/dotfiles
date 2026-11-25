@@ -12,6 +12,7 @@ import {
   FEEDBACK_REPO,
   ITEM_DEADLINE_MS,
 } from "../../lib/dotfiles-feedback/constants.ts";
+import { GH_TOKEN_PATTERNS } from "../../lib/dotfiles-feedback/gh.ts";
 import { fakeGh } from "../support/dotfiles-feedback-fake-gh.ts";
 const start = Date.parse("2026-10-29T10:00:00Z");
 function item(index = 0): FeedbackItemV1 {
@@ -227,7 +228,7 @@ for (const stage of ["destination", "label", "lookup", "create"] as const)
       (stage === "create" && argv[0] === "issue")
         ? { code: 1, stdout: "", stderr: "connection failed" }
         : null;
-    await flush(f.deps);
+    await flush(f.deps, { scheduled: true });
     strictEqual(
       (await f.read(`failed/${item().id}.json`)).reason,
       "retries-exhausted",
@@ -257,7 +258,7 @@ it("flush: a create exceeding deadline returns item to pending", async (t) => {
     if (argv[0] === "issue") f.advance(ITEM_DEADLINE_MS + 1);
     return null;
   };
-  await flush(f.deps);
+  await flush(f.deps, { scheduled: true });
   strictEqual((await f.names("pending")).length, 1);
   strictEqual((await f.read("state/retry.json")).items[item().id].attempts, 1);
 });
@@ -284,7 +285,7 @@ for (const reason of ["auth", "public", "label"] as const)
         argv[0] === (reason === "auth" ? "api" : "label")
           ? { code: reason === "auth" ? 4 : 1, stdout: "", stderr: "failure" }
           : null;
-    await flush(f.deps);
+    await flush(f.deps, { scheduled: true });
     strictEqual(f.fake.issues.length, 0);
     strictEqual((await f.names("pending")).length, 3);
     strictEqual(f.spawned(), 0);
@@ -374,7 +375,7 @@ for (const stage of ["due", "failure", "sort"] as const)
         await makeBusy();
         return { code: 1, stdout: "", stderr: "connection" };
       };
-    await flush(f.deps);
+    await flush(f.deps, { scheduled: true });
     ok(!(await f.names("state")).includes("flush.lock"));
     strictEqual(
       (await f.names(stage === "sort" ? "held" : "pending")).length,
@@ -387,7 +388,7 @@ it("flush: future retry time and live flush lock never invoke gh", async (t) => 
   const f = await fixture(t);
   await f.seed();
   await f.retry.recordFailure(item().id, f.deps.now());
-  await flush(f.deps);
+  await flush(f.deps, { scheduled: true });
   strictEqual(f.fake.calls.length, 0);
   f.advance(5 * 60000);
   await fs.writeFile(
@@ -399,10 +400,10 @@ it("flush: future retry time and live flush lock never invoke gh", async (t) => 
       acquiredAt: f.deps.now().toISOString(),
     }),
   );
-  await flush(f.deps);
+  await flush(f.deps, { scheduled: true });
   strictEqual(f.fake.calls.length, 0);
 });
-it("flush: one successful delivery clears cache even with a later transient error", async (t) => {
+it("flush: one successful delivery retains a later transient error", async (t) => {
   const f = await fixture(t);
   await f.seed(2);
   f.fake.intercept = async ({ argv }) =>
@@ -412,7 +413,7 @@ it("flush: one successful delivery clears cache even with a later transient erro
   await fs.writeFile(join(f.root, "state/last-flush.json"), "{}");
   await flush(f.deps);
   strictEqual(f.fake.issues.length, 1);
-  ok(!(await f.names("state")).includes("last-flush.json"));
+  strictEqual((await f.read("state/last-flush.json")).message, "connection");
 });
 for (const permanent of [false, true])
   it(`flush: no delivery or transient failure preserves cache (permanent=${permanent})`, async (t) => {
@@ -431,10 +432,14 @@ for (const permanent of [false, true])
           : null;
     }
     await flush(f.deps);
-    strictEqual(
-      await fs.readFile(join(f.root, "state/last-flush.json"), "utf8"),
-      previous,
-    );
+    if (permanent) {
+      strictEqual((await f.read("state/last-flush.json")).message, "HTTP 422");
+    } else {
+      strictEqual(
+        await fs.readFile(join(f.root, "state/last-flush.json"), "utf8"),
+        previous,
+      );
+    }
   });
 
 const labelCreates = (f: { fake: ReturnType<typeof fakeGh> }) =>
@@ -596,4 +601,115 @@ it("flush: failing to reacquire the lock in a later round is done, not busy", as
   };
   deepStrictEqual(await flush(f.deps), { kind: "done" });
   strictEqual(f.fake.issues.length, 10);
+});
+
+it("manual flush ignores backoff and does not consume retries", async (t) => {
+  const f = await fixture(t);
+  await f.seed();
+  await f.retry.recordFailure(item().id, f.deps.now());
+  f.fake.failWhen(
+    (argv) => argv[0] === "issue" && argv[1] === "create",
+    "network",
+  );
+  await flush(f.deps, { scheduled: true });
+  strictEqual(f.fake.calls.length, 0);
+  for (let i = 0; i < 20; i++) await flush(f.deps);
+  strictEqual(
+    f.fake.calls.filter((c) => c.argv[0] === "issue" && c.argv[1] === "create")
+      .length,
+    20,
+  );
+  const state = await f.read("state/retry.json");
+  strictEqual(state.items[item().id].attempts, 1);
+  ok(Date.parse(state.items[item().id].nextAt) > start);
+  strictEqual((await f.names("pending")).length, 1);
+  f.advance(86400000);
+  await flush(f.deps, { scheduled: true });
+  strictEqual((await f.read("state/retry.json")).items[item().id].attempts, 2);
+});
+
+it("flush records redacted full stderr alongside failures", async (t) => {
+  const f = await fixture(t);
+  await f.seed();
+  f.fake.intercept = async ({ argv }) =>
+    argv[0] === "issue" && argv[1] === "create"
+      ? {
+          code: 1,
+          stdout: "",
+          stderr: `${"x".repeat(180)}ghp_${"A".repeat(36)}`,
+        }
+      : null;
+  await flush(f.deps);
+  const result = await f.read("state/last-flush.json");
+  strictEqual(result.error, "other");
+  ok(!result.message.includes("ghp_") && !result.message.includes("AAAA"));
+});
+
+it("gh token patterns cover every prefix at the minimum length", () => {
+  for (const prefix of [
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+  ]) {
+    const token = `${prefix}${"A".repeat(20)}`;
+    let hits = 0;
+    const pattern = GH_TOKEN_PATTERNS[0];
+    ok(pattern);
+    const result = ` ${token} `.replace(pattern, () => {
+      hits++;
+      return "[REDACTED]";
+    });
+    strictEqual(hits, 1);
+    ok(!result.includes(token));
+  }
+});
+it("gh failures redact invisible tokens, bearer values and the home list", async (t) => {
+  const f = await fixture(t);
+  f.deps.home = f.root;
+  await fs.mkdir(join(f.root, ".claude"));
+  await fs.writeFile(
+    join(f.root, ".claude/insight-distill-redact.txt"),
+    "shortsecret\n",
+  );
+  await f.seed();
+  const token = `ghp_${"A".repeat(10)}\u200b${"A".repeat(26)}`;
+  f.fake.intercept = async ({ argv }) =>
+    argv[0] === "issue"
+      ? {
+          code: 1,
+          stdout: "",
+          stderr: `could not resolve host api.github.com ${token} shortsecret Authorization: Bearer abc`,
+        }
+      : null;
+  await flush(f.deps);
+  const message = (await f.read("state/last-flush.json")).message as string;
+  ok(message.includes("api.github.com"));
+  for (const secret of ["ghp_", "AAAA", "shortsecret", "abc"])
+    ok(!message.includes(secret));
+});
+
+it("permanent failure stores a redacted reason", async (t) => {
+  const f = await fixture(t);
+  await f.seed();
+  f.fake.intercept = async ({ argv }) =>
+    argv[0] === "issue"
+      ? { code: 1, stdout: "", stderr: `HTTP 422 ghp_${"A".repeat(36)}` }
+      : null;
+  await flush(f.deps);
+  const reason = (await f.read(`failed/${item().id}.json`)).reason as string;
+  ok(reason.includes("HTTP 422"));
+  ok(!reason.includes("ghp_") && !reason.includes("AAAA"));
+});
+it("long harmless failure text is truncated after sanitizing", async (t) => {
+  const f = await fixture(t);
+  await f.seed();
+  f.fake.intercept = async ({ argv }) =>
+    argv[0] === "issue"
+      ? { code: 1, stdout: "", stderr: "words ".repeat(50) }
+      : null;
+  await flush(f.deps);
+  strictEqual((await f.read("state/last-flush.json")).message.length, 200);
 });
