@@ -81,6 +81,15 @@ refreshPeriod = "168h" # 1 week
 [".local/share/private-skills".pull]
 args = ["--ff-only"]
 
+{{ if ne .chezmoi.os "windows" }}
+[".local/share/quipu"]
+type = "git-repo"
+url = "git@github.com:berlysia/quipu.git"
+refreshPeriod = "168h"
+[".local/share/quipu".pull]
+args = ["--ff-only"]
+{{ end }}
+
 {{/* wsl2-ssh-agent is only needed in WSL2 environment */}}
 {{ if and (eq .chezmoi.os "linux") (.chezmoi.kernel.osrelease | lower | contains "microsoft") }}
 [".local/bin/wsl2-ssh-agent"]

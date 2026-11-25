@@ -1,0 +1,101 @@
+{{ if ne .chezmoi.os "windows" -}}
+#!/bin/bash
+# Builds the quipu CLI from the clone that chezmoi keeps at ~/.local/share/quipu
+# (an external git-repo that follows master) and publishes it as the "active
+# version": ~/.local/share/quipu-active, a symlink to quipu-builds/<sha>. The
+# wrapper ~/.local/bin/quipu and run_after_sync-skills both read the active
+# version, so the CLI and the deployed quipu skills always come from one commit.
+#
+# Each commit is built in a temp dir from `git archive` and switched to only
+# after the build and the required files check pass; a failure leaves the
+# previous active version in place, records ~/.claude/.quipu-install-failed for
+# zz-verify-provisioning, and exits 0 so the remaining run_after_ scripts run.
+#
+# The build runs quipu's own build script with the user's privileges.
+# --ignore-scripts stops only dependency lifecycle scripts. Pinning a reviewed
+# commit was considered and not taken: the same GitHub account can rewrite this
+# dotfiles repository, so a pin here would narrow little (user's decision,
+# 2026-11-26).
+#
+# The symlink switch uses node's fs.renameSync, not `mv -T`, which macOS mv
+# lacks. node is already required for the build.
+set -uo pipefail
+
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] [${2:-INFO}] $1"; }
+{{ template "record-provisioning-failure.sh" . }}
+case "${CHEZMOI_QUIPU_SRC:-}" in
+    /*) src=$CHEZMOI_QUIPU_SRC ;;
+    *) src="$HOME/.local/share/quipu" ;;
+esac
+case "${CHEZMOI_QUIPU_HOME:-}" in
+    /*) base=$CHEZMOI_QUIPU_HOME ;;
+    *) base="$HOME/.local/share" ;;
+esac
+builds="$base/quipu-builds"
+active="$base/quipu-active"
+marker="$HOME/.claude/.quipu-install-failed"
+recover='chezmoi apply'
+tmp=''
+link_tmp=''
+fail() {
+    [ -z "$tmp" ] || rm -rf "$tmp"
+    [ -z "$link_tmp" ] || rm -f "$link_tmp"
+    log "$1" ERROR
+    log "Recover with: $recover" ERROR
+    record_provisioning_failure "$marker" "$1" "$recover" || log "Could not record failure marker" WARNING
+    exit 0
+}
+[ -d "$src/.git" ] || { log "quipu clone missing at $src" WARNING; exit 0; }
+sha=$(git -C "$src" rev-parse --verify HEAD) || fail 'Could not read quipu HEAD'
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid quipu HEAD'
+previous=$(readlink "$active" 2>/dev/null) || previous=''
+if [ "$previous" = "$builds/$sha" ] && [ -d "$active" ]; then
+    rm -f "$marker"
+    exit 0
+fi
+if command -v mise >/dev/null 2>&1; then
+    if mise_env=$(mise env --shell bash 2>/dev/null); then eval "$mise_env"; fi
+fi
+if ! command -v node >/dev/null 2>&1; then
+    log "node is missing" WARNING
+    record_provisioning_failure "$marker" "node-missing" "$recover" || log "Could not record failure marker" WARNING
+    exit 0
+fi
+major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null) || major=0
+if ! [[ "$major" =~ ^[0-9]+$ ]] || [ "$major" -lt 24 ]; then
+    log "node 24 or newer is required" WARNING
+    record_provisioning_failure "$marker" "node-version-too-old" "$recover" || log "Could not record failure marker" WARNING
+    exit 0
+fi
+if ! command -v pnpm >/dev/null 2>&1; then
+    log "pnpm is missing" WARNING
+    record_provisioning_failure "$marker" "pnpm-missing" "$recover" || log "Could not record failure marker" WARNING
+    exit 0
+fi
+mkdir -p "$builds" || fail 'Could not create builds directory'
+tmp="$builds/$sha.tmp.$$"
+mkdir "$tmp" || fail 'Could not create temporary build'
+if ! (set -o pipefail; git -C "$src" archive HEAD | tar -x -C "$tmp"); then fail 'Could not archive quipu'; fi
+if ! (cd "$tmp" && pnpm install --frozen-lockfile --ignore-scripts && pnpm run build); then fail 'quipu build failed'; fi
+for file in dist/src/cli.js skills/quipu/SKILL.md skills/quipu-card/SKILL.md \
+    skills/quipu/references/{facts,audience,structure,notation,paragraph,explain-first,card}.md; do
+    [ -f "$tmp/$file" ] || fail "Missing required file: $file"
+done
+# A prior build of this commit can remain after switching away; replace it only
+# after the new build is complete and while it is not active.
+if [ -e "$builds/$sha" ]; then rm -rf "${builds:?}/$sha" || fail 'Could not replace old build'; fi
+mv "$tmp" "$builds/$sha" || fail 'Could not publish build'
+tmp=''
+link_tmp="$base/.quipu-active.tmp.$$"
+ln -s "$builds/$sha" "$link_tmp" || fail 'Could not create active symlink'
+node -e 'require("fs").renameSync(process.argv[1], process.argv[2])' "$link_tmp" "$active" || fail 'Could not switch active symlink'
+link_tmp=''
+rm -f "$marker"
+for dir in "$builds"/*; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+    name=${dir##*/}
+    [[ "$name" =~ ^[0-9a-fA-F]{40}$ ]] || continue
+    [ "$dir" = "$builds/$sha" ] || [ "$dir" = "$previous" ] || rm -rf "$dir"
+done
+exit 0
+{{ end -}}

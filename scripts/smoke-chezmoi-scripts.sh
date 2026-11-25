@@ -59,6 +59,23 @@ for script_dir in "${SMOKE_ROOT}"/*/; do
     continue
   fi
 
+  # A group with its own run.sh renders the template and isolates HOME itself:
+  # its cases need a shared fake git repository and successive builds, which the
+  # one-shot setup/verify pair cannot express.
+  runner="${script_dir}run.sh"
+  if [[ -f "$runner" ]]; then
+    echo "═══════════════════════════════════════════════"
+    echo "Smoke: ${script_name} / run.sh"
+    echo "═══════════════════════════════════════════════"
+    if TMPDIR="$SMOKE_TMP_ROOT" bash "$runner"; then
+      echo -e "${GREEN}✓ PASS${NC}"
+      PASS_COUNT=$((PASS_COUNT + 1))
+    else
+      echo -e "${RED}✗ FAIL (run.sh exited with $?)${NC}"
+      FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+  fi
+
   for scenario_dir in "${script_dir}"*/; do
     scenario_name="$(basename "$scenario_dir")"
     setup_script="${scenario_dir}setup.sh"
