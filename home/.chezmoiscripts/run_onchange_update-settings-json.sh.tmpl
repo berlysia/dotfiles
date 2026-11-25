@@ -13,7 +13,7 @@
 # (onepassword / exec / output / secret) を入れないこと。includeTemplate は
 # chezmoi status / diff でも評価されるため、dry-run で秘密取得や外部コマンド
 # 実行が走るようになる。
-# Hash: {{ includeTemplate "dot_claude/.settings.base.json.tmpl" . | sha256sum }}{{ includeTemplate "dot_claude/.settings.permissions.json" . | sha256sum }}{{ includeTemplate "dot_claude/.settings.hooks.json.tmpl" . | sha256sum }}{{ include (print .chezmoi.sourceDir "/dot_claude/skill-approvals.md") | sha256sum }}{{ include (print .chezmoi.workingTree "/scripts/skill-inventory.sh") | sha256sum }}{{ include (print .chezmoi.sourceDir "/.chezmoiexternal.toml.tmpl") | sha256sum }}{{ glob (print .chezmoi.workingTree "/.skills/*") }}{{ glob (print .chezmoi.sourceDir "/dot_claude/commands/*.md") }}{{ glob (print .chezmoi.homeDir "/.local/share/private-skills/*") }}{{ $apmLock := print .chezmoi.homeDir "/.apm/apm.lock.yaml" }}{{ with stat $apmLock }}{{ if not .isDir }}{{ include $apmLock | sha256sum }}{{ end }}{{ end }}{{ $allowMarker := print .chezmoi.homeDir "/.claude/.skill-allow-failed" }}{{ with stat $allowMarker }}{{ if not .isDir }}{{ include $allowMarker | sha256sum }}{{ end }}{{ end }}
+# Hash: {{ includeTemplate "dot_claude/.settings.base.json.tmpl" . | sha256sum }}{{ includeTemplate "dot_claude/.settings.permissions.json" . | sha256sum }}{{ includeTemplate "dot_claude/.settings.hooks.json.tmpl" . | sha256sum }}{{ include (print .chezmoi.sourceDir "/dot_claude/skill-approvals.md") | sha256sum }}{{ include (print .chezmoi.workingTree "/scripts/skill-inventory.sh") | sha256sum }}{{ include (print .chezmoi.sourceDir "/.chezmoiexternal.toml.tmpl") | sha256sum }}{{ glob (print .chezmoi.workingTree "/.skills/*") }}{{ glob (print .chezmoi.sourceDir "/dot_claude/commands/*.md") }}{{ glob (print .chezmoi.homeDir "/.local/share/private-skills/*") }}{{ glob (print .chezmoi.homeDir "/.local/share/quipu-active/skills/*") }}{{ $apmLock := print .chezmoi.homeDir "/.apm/apm.lock.yaml" }}{{ with stat $apmLock }}{{ if not .isDir }}{{ include $apmLock | sha256sum }}{{ end }}{{ end }}{{ $allowMarker := print .chezmoi.homeDir "/.claude/.skill-allow-failed" }}{{ with stat $allowMarker }}{{ if not .isDir }}{{ include $allowMarker | sha256sum }}{{ end }}{{ end }}
 #
 # 上の第 4 項以降は skill-inventory.sh allow の入力 (Skill(...) 許可の計算元)。
 # skill-approvals.md・inventory スクリプト・供給源の一覧 (.skills / commands /
@@ -42,11 +42,17 @@ SKILL_MARKER="$HOME/.claude/.skill-allow-failed"
 SKILL_REASON="skill-inventory-allow-failed"
 SKILL_RECOVER="bash {{ .chezmoi.workingTree }}/scripts/skill-inventory.sh allow (same arguments as this settings step), fix the reported error, then chezmoi apply"
 
+QUIPU_ARGS=()
+while IFS= read -r name; do
+    QUIPU_ARGS+=(--private-skill "$HOME/.local/share/quipu-active/skills/$name")
+done < <(bash "{{ .chezmoi.workingTree }}/scripts/skill-inventory.sh" quipu-names)
+
 if ! SKILL_NAMES=$(bash "{{ .chezmoi.workingTree }}/scripts/skill-inventory.sh" allow \
     --md "{{ .chezmoi.sourceDir }}/dot_claude/skill-approvals.md" \
     --self-skills-dir "{{ .chezmoi.workingTree }}/.skills" \
     --commands-dir "{{ .chezmoi.sourceDir }}/dot_claude/commands" \
     --private-dir "$HOME/.local/share/private-skills" \
+    ${QUIPU_ARGS[@]+"${QUIPU_ARGS[@]}"} \
     --apm-lock "$HOME/.apm/apm.lock.yaml" \
     --chezmoi-external "{{ .chezmoi.sourceDir }}/.chezmoiexternal.toml.tmpl"); then
     echo "WARNING: skill-inventory.sh allow failed; keeping the existing Skill(...) permissions in ~/.claude/settings.json" >&2

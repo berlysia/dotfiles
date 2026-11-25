@@ -1,0 +1,9 @@
+{{ if ne .chezmoi.os "windows" -}}
+#!/bin/sh
+if [ ! -f "$HOME/.local/share/quipu-active/dist/src/cli.js" ]; then
+    echo 'quipu has no active version.' >&2
+    echo 'Recover with: chezmoi apply' >&2
+    exit 1
+fi
+exec node "$HOME/.local/share/quipu-active/dist/src/cli.js" "$@"
+{{ end -}}

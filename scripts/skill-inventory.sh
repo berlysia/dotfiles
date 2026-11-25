@@ -41,9 +41,12 @@ apply は未掲載のスキルを追記するだけで、行を消さない。'
 usage() {
   cat >&2 <<'EOF'
 Usage: skill-inventory.sh <allow|sync-md> \
-  --md FILE --self-skills-dir DIR --commands-dir DIR --private-dir DIR \
-  --apm-lock FILE --chezmoi-external FILE [--installed-skills-dir DIR]
-(--installed-skills-dir is required for sync-md)
+  --md FILE --self-skills-dir DIR --commands-dir DIR --private-dir DIR... \
+  [--private-skill DIR...] --apm-lock FILE --chezmoi-external FILE \
+  [--installed-skills-dir DIR]
+       skill-inventory.sh quipu-names
+(--installed-skills-dir is required for sync-md; --private-dir may repeat;
+ --private-skill adds one skill dir, by its basename, as private)
 EOF
 }
 
@@ -85,11 +88,20 @@ valid_name() {
 
 # --- argument parsing ---
 
+# The quipu skills that dotfiles deploys and allows. quipu's own tests pin the
+# same set; a skill quipu adds later is neither synced nor allowed until it is
+# listed here. sync-skills and both skill-inventory callers read this list.
+if [[ ${1:-} == quipu-names && $# == 1 ]]; then
+  printf '%s\n' quipu quipu-card
+  exit 0
+fi
+
 SUBCMD=""
 MD=""
 SELF_DIR=""
 CMD_DIR=""
-PRIVATE_DIR=""
+PRIVATE_DIRS=()
+PRIVATE_SKILLS=()
 APM_LOCK=""
 EXTERNAL_FILE=""
 INSTALLED_DIR=""
@@ -117,7 +129,8 @@ parse_args() {
     --md) MD=$2 ;;
     --self-skills-dir) SELF_DIR=$2 ;;
     --commands-dir) CMD_DIR=$2 ;;
-    --private-dir) PRIVATE_DIR=$2 ;;
+    --private-dir) PRIVATE_DIRS+=("$2") ;;
+    --private-skill) PRIVATE_SKILLS+=("$2") ;;
     --apm-lock) APM_LOCK=$2 ;;
     --chezmoi-external) EXTERNAL_FILE=$2 ;;
     --installed-skills-dir) INSTALLED_DIR=$2 ;;
@@ -128,7 +141,7 @@ parse_args() {
     esac
     shift 2
   done
-  if [[ -z $MD || -z $SELF_DIR || -z $CMD_DIR || -z $PRIVATE_DIR || -z $APM_LOCK || -z $EXTERNAL_FILE ]]; then
+  if [[ -z $MD || -z $SELF_DIR || -z $CMD_DIR || ${#PRIVATE_DIRS[@]} -eq 0 || -z $APM_LOCK || -z $EXTERNAL_FILE ]]; then
     usage
     exit 2
   fi
@@ -254,8 +267,15 @@ collect_chezmoi_external() {
 }
 
 collect_sources() {
-  local n
-  collect_dir_names "$PRIVATE_DIR" "--private-dir" PRIVATE
+  local n dir name
+  for dir in "${PRIVATE_DIRS[@]}"; do
+    collect_dir_names "$dir" "--private-dir" PRIVATE
+  done
+  for dir in ${PRIVATE_SKILLS[@]+"${PRIVATE_SKILLS[@]}"}; do
+    [[ -d $dir ]] || continue
+    name=${dir##*/}
+    valid_name "$name" && set_add PRIVATE "$name"
+  done
   collect_apm
   collect_chezmoi_external
   collect_self_dirs

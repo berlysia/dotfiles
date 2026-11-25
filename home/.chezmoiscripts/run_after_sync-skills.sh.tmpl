@@ -58,6 +58,16 @@ if [ -d "$PRIVATE_SKILLS_SOURCE" ]; then
   done
 fi
 
+QUIPU_SKILLS_SOURCE="$HOME/.local/share/quipu-active/skills"
+QUIPU_NAMES=()
+while IFS= read -r name; do
+  QUIPU_NAMES+=("$name")
+  PRIVATE_EXCLUDE_ARGS+=(--exclude="$name")
+  if [ -d "$SKILLS_SOURCE/$name" ]; then
+    echo "WARNING: skill '$name' is in both .skills and quipu; the .skills copy is not synced. recover: remove the duplicate from .skills" >&2
+  fi
+done < <(bash "{{ .chezmoi.workingTree }}/scripts/skill-inventory.sh" quipu-names)
+
 # Directories the tools themselves own inside the skills dir. Anchored to the
 # destination root so a skill that happens to contain e.g. `synced/` is still synced.
 # - ui-skills: managed by chezmoi external
@@ -89,6 +99,14 @@ if [ -d "$PRIVATE_SKILLS_SOURCE" ]; then
     rsync -a --delete --exclude=".git" "$src" "$GEMINI_SKILLS/$name/"
   done
 fi
+
+for name in ${QUIPU_NAMES[@]+"${QUIPU_NAMES[@]}"}; do
+  src="$QUIPU_SKILLS_SOURCE/$name"
+  [ -d "$src" ] || continue
+  for dest in "$CLAUDE_SKILLS" "$CODEX_SKILLS" "$GEMINI_SKILLS"; do
+    rsync -a --delete --exclude=".git" "$src/" "$dest/$name/"
+  done
+done
 
 echo "✅ Handcrafted skills synced successfully"
 {{ end -}}

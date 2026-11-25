@@ -852,3 +852,23 @@ describe("skill-inventory: extra boundaries", () => {
     strictEqual(readMd(env), "- [x] ext8 — allowed-tools: Read\n");
   });
 });
+
+describe("multiple private skill sources", () => {
+  it("allows both directories and omits their names from the checklist", () => {
+    const env = makeEnv();
+    addPrivate(env, "x");
+    const second = join(env.root, "quipu-skills");
+    for (const name of ["quipu", "quipu-card"]) {
+      mkdirSync(join(second, name), { recursive: true });
+    }
+    const args = [...baseArgs(env), "--private-dir", second];
+    const result = run(env, "allow", { args });
+    strictEqual(result.status, 0, result.stderr);
+    deepStrictEqual(JSON.parse(result.stdout), ["quipu", "quipu-card", "x"]);
+    const synced = run(env, "sync-md", { args });
+    strictEqual(synced.status, 0, synced.stderr);
+    for (const name of ["quipu", "quipu-card", "x"]) {
+      ok(!readMd(env).includes(`] ${name}`));
+    }
+  });
+});

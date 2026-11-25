@@ -31,11 +31,17 @@ RECOVER_COMMAND="bash {{ .chezmoi.workingTree }}/scripts/skill-inventory.sh sync
 
 {{ template "record-provisioning-failure.sh" . }}
 
+QUIPU_ARGS=()
+while IFS= read -r name; do
+    QUIPU_ARGS+=(--private-skill "$HOME/.local/share/quipu-active/skills/$name")
+done < <(bash "{{ .chezmoi.workingTree }}/scripts/skill-inventory.sh" quipu-names)
+
 if bash "{{ .chezmoi.workingTree }}/scripts/skill-inventory.sh" sync-md \
     --md "{{ .chezmoi.sourceDir }}/dot_claude/skill-approvals.md" \
     --self-skills-dir "{{ .chezmoi.workingTree }}/.skills" \
     --commands-dir "{{ .chezmoi.sourceDir }}/dot_claude/commands" \
     --private-dir "$HOME/.local/share/private-skills" \
+    ${QUIPU_ARGS[@]+"${QUIPU_ARGS[@]}"} \
     --apm-lock "$HOME/.apm/apm.lock.yaml" \
     --chezmoi-external "{{ .chezmoi.sourceDir }}/.chezmoiexternal.toml.tmpl" \
     --installed-skills-dir "$HOME/.claude/skills"; then
