@@ -11,8 +11,8 @@
 
 始める条件: 索引の項目が選択を拘束として示し、そのために案や指摘が退けられた実例が出たら、該当の ADR の節を本文と照らして直す。全件の見直しは、実例が 2 件を超えたら考える。
 
-## ADR の本文の書き直しと ADR-0094
+## ADR の書式を定義し直し、検査と ADR を合わせる
 
-ADR-0094 の K2 と `.skills/adr-session/references/adr-authoring.md` の ADR-F3 は、書いた ADR の背景と決定を後から書き換えないと定めている。8a59d0fea は、全 ADR の日本語の文体を書き直した。中身は変えていないが、K2 と F3 は文体の書き直しを例外にしていない。
+doc-structure の heavy test（`home/dot_claude/hooks/tests/heavy/doc-structure.test.ts`）は、ADR-0094 より前の書式の規則で ADR を検査しており、master で 7 件落ちる（`heavy-test-failures-on-master.md`）。利用者は 2026-11-26 に、ADR の書式を新しく定義し、検査と ADR の両方をその定義に合わせると決めた。
 
-決めること: 文体だけの書き直しを ADR-F3 の例外として書くか、今後の書き直しから ADR を外すか。どちらにしても、ADR を書き直すと索引の引用が本文と一致しなくなり、`tests/adr-facts.test.mjs` が落ちる。書き直す作業では、同じ変更の中で索引の引用も付け直す。
+ADR-F3 は、書いた ADR を文体の書き直しも含めて変えないと定めている。書式に合わせて ADR を直す作業は、F3 との関係を計画の中で決める。ADR の文言を変えたら、同じ変更で `docs/adr-facts.md` の引用も付け直す。設計の変更なので、Document Workflow で計画を立ててから進める。
