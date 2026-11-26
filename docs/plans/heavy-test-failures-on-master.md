@@ -10,7 +10,7 @@ GitHub Actions の利用上限により CI が停止していた期間に、mast
 
 - `.skills/document-workflow-reference/SKILL.md` の 49 行目: 「理由は ADR-0023 の 2026-11-17 の改訂を参照」
 - 当時の札の SKILL.md（commit e754f4d14 の版）の 49 行目: 例として書いた「ADR-0084 の K5 のまま送らない」。札は dotfiles から消したので、feat/quipu-rewire ではこの検査に出ない（2026-11-26 に確認）。同じ例は quipu-card の SKILL.md の 49 行目にある。
-  - 対象: quipu（quipu-card の SKILL.md）。quipu で扱う。
+  - 対象: quipu。quipu の `docs/plans/ja-carry-over-followups.md`の「札の例が dotfiles の ADR の ID を指している」に移した。
 
 ## 2026-11-26 に新たに見た失敗
 

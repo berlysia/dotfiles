@@ -9,7 +9,7 @@ yomiyasu の上流追従を終了し、発想を取り込む方針は ADR-0082 �
 - **内容**: 一括置換で修正しないルールと、読みやすくなった点を説明できない案を採用しないルールを、koncise と tanteki にも適用するか決定する。
 - **分かっていること**: 現在は yomiyasu の Step 2 にのみ記載されている。
 - **再開の入口**: 他の入口で同じ修正方法の失敗を確認した場合、quipu の facts.md へ移すか決定する。
-- 対象: dotfiles（koncise、tanteki）と quipu（facts.md）。quipu 側は quipu で扱う。
+- 対象: dotfiles（koncise、tanteki）と quipu（facts.md）。quipu 側はquipu の `docs/plans/ja-carry-over-followups.md`に移した。
 
 ## 短い目的語の「を、」と、読点が増えたことの検出
 

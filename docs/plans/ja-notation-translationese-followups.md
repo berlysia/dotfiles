@@ -18,7 +18,7 @@
 
 残存する行を含むファイルを編集すると、hook が警告を出力する。言い換え先は文脈によって異なる（原文を書いた人なら「筆者」、文書を読む人なら「読者」、推敲を依頼した人なら「依頼者」）。yomiyasu の本文は上流（nanaism/yomiyasu）から取り込んだものであるため、上流との差分の扱いも決める必要がある。着手時は語の選定と上流との関係を決めるため、Document Workflow（plan.md）を通す。
 
-- 対象: dotfiles（yomiyasu、koncise）と quipu（audience.md、notation.md）。quipu 側は quipu で扱う。
+- 対象: dotfiles（yomiyasu、koncise）と quipu（audience.md、notation.md）。quipu 側はquipu の `docs/plans/ja-carry-over-followups.md`に移した。
 
 ## 工程の意味の「段」を skill の用語から外す
 
@@ -38,4 +38,4 @@
 
 着手時は、「検査の段」の言い換え先（候補は「検査のまとまり」）と一覧に追加するパターンを決めるため、Document Workflow（plan.md）を通す。
 
-- 対象: dotfiles（japanese-check、japanese-tech-writing、koncise）と quipu（paragraph.md、structure.md、explain-first.md）。quipu 側は quipu で扱う。
+- 対象: dotfiles（japanese-check、japanese-tech-writing、koncise）と quipu（paragraph.md、structure.md、explain-first.md）。quipu 側はquipu の `docs/plans/ja-carry-over-followups.md`に移した。
