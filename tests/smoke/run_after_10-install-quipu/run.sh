@@ -2,12 +2,32 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 test_root=$(mktemp -d "${TMPDIR:-/tmp}/quipu-test.XXXXXX")
-trap 'rm -rf "$test_root"' EXIT
+# A failing check exits through set -e without a message, and the install
+# output lives under $test_root, which the EXIT trap deletes. Print both first
+# so a rare failure (one seen while other tests ran) can be read afterwards.
+failed_line='' failed_cmd=''
+trap 'failed_line=$LINENO failed_cmd=$BASH_COMMAND' ERR
+report_failure() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    {
+      echo "FAIL rc=$rc line=${failed_line:-?} cmd=${failed_cmd:-?}"
+      echo "--- install output"
+      cat "$test_root/output" 2>/dev/null || echo "(none)"
+    } >&2
+  fi
+  rm -rf "$test_root"
+}
+trap report_failure EXIT
+# Resolve the real node binary before HOME moves. When the caller's PATH holds
+# only the mise shim (mise activate sets PATH per directory, and a script's own
+# cd does not update it), the shim run under the fake HOME cannot trust the
+# mise config and fails, so the installer sees no node 24 and skips the build.
+real_node=$(mise which node 2>/dev/null || command -v node)
 export HOME="$test_root/home" XDG_CONFIG_HOME="$test_root/config" XDG_CACHE_HOME="$test_root/cache" XDG_DATA_HOME="$test_root/data" XDG_STATE_HOME="$test_root/state"
 mkdir -p "$HOME/.claude" "$test_root/bin" "$test_root/repo"
 export CHEZMOI_QUIPU_SRC="$test_root/repo" CHEZMOI_QUIPU_HOME="$test_root/data"
 export PATH="$test_root/bin:$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-real_node=$(command -v node)
 cat >"$test_root/bin/node" <<STUB
 #!/bin/bash
 if [ "\${NODE_OLD:-0}" = 1 ] && [ "\${1:-}" = -p ]; then echo 22; else exec "$real_node" "\$@"; fi
