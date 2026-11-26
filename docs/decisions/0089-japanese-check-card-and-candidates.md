@@ -6,6 +6,8 @@
 
 accepted (2026-11-14)
 
+ADR-0096 で、この ADR が指す ja系のスキルを消し、規範を quipu に移した（2026-11-26）。
+
 ## Context
 
 本決定に先立ち、日本語文書についてモデルが読む規範の量と check の出力規模を計測した（対象はこのリポジトリの文書）。日本語の文章スキルは、ルールを持つ役割スキルと、ユーザーが名指しして呼ぶ入口スキルの 2 層に分かれている。入口スキルは tanteki、yomiyasu、koncise、japanese-tech-writing の 4 つ、役割スキルは ja-notation、ja-check などの 7 つである。

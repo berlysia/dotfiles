@@ -9,7 +9,8 @@ GitHub Actions の利用上限により CI が停止していた期間に、mast
 2026-11-26 に origin/master（`7dc2d9887`）へ rebase したブランチで実行したところ、次の 2 か所も違反として出た。
 
 - `.skills/document-workflow-reference/SKILL.md` の 49 行目: 「理由は ADR-0023 の 2026-11-17 の改訂を参照」
-- `.skills/ja-core/SKILL.md` の 49 行目: 例として書いた「ADR-0084 の K5 のまま送らない」
+- 当時の札の SKILL.md（commit e754f4d14 の版）の 49 行目: 例として書いた「ADR-0084 の K5 のまま送らない」。札は dotfiles から消したので、feat/quipu-rewire ではこの検査に出ない（2026-11-26 に確認）。同じ例は quipu-card の SKILL.md の 49 行目にある。
+  - 対象: quipu（quipu-card の SKILL.md）。quipu で扱う。
 
 ## 2026-11-26 に新たに見た失敗
 

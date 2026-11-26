@@ -12,5 +12,6 @@
 
 - 対象: #27、#35
 - 現状（#27）: `attributeBashWrites`（`lib/japanese-document-gate/gate.ts`）は、Bash 実行の前後で cwd の git toplevel における `git status` に現れる文書の hash を比較し、変化した文書をすべて自セッションに追跡する。報告されたケースは、本体の checkout を 2 つのセッションが共有し、別セッションが README を編集していた場合である。`git status` は worktree 単位であるため、帰属を cwd の worktree に絞ってもこのケースは解消しない（2026-11-25 に確認済み）。公開判定（`gate.ts` の `tracked(session)`）は、push や PR の差分を参照せず、追跡中の文書すべてを検査する。
-- 現状（#35）: gate の通知自体はスキル読み込みを要求していない。スキルを読み込ませているのは ADR-0046 の requires-skills（pr-description → ja-core 5,559 バイト、visual-eli → stop-describing-ui 5,579 バイト）と、モデルが自律的に読む文章系スキルである。1 回の発火あたりの読み込み量は推定 2〜4k トークン程度である（実際の tokenizer では未計測）。
+- 現状（#35）: gate の通知自体はスキル読み込みを要求していない。スキルを読み込ませているのは ADR-0046 の requires-skills（pr-description → 当時の札 5,559 バイト（今は quipu-card）、visual-eli → stop-describing-ui 5,579 バイト）と、モデルが自律的に読む文章系スキルである。1 回の発火あたりの読み込み量は推定 2〜4k トークン程度である（実際の tokenizer では未計測）。
 - 判断すること: #27 は、公開判定を push・commit・PR に実際に含まれる文書へ絞るかを決定する。git の起動と ADR-0047 の設計変更を伴うため、Document Workflow で計画を作成する。それまでは `exclude` で回避できる。#35 は、文章系スキルの読み込み量を削減するか（文書の種類や長さに応じて読み込み量を変える等）を決定する。
+- 対象: dotfiles

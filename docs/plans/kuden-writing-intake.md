@@ -6,7 +6,8 @@ shokai/agent-skills の kuden の writing スキルから、作文の心得の�
 
 ## 置き場
 
-- 心得1（解釈がぶれない文の書き方）は、ja-notation に型として追加する。どの入口から執筆しても参照されるようにするためである。
+- 心得1（解釈がぶれない文の書き方）は、quipu の notation.md に型として追加する。どの入口から執筆しても参照されるようにするためである。
+  - 対象: quipu（notation.md）。quipu で扱う。
 - 心得1 のうち機械検出できる型は、japanese-check の phrases に追加する（例: 「〜用に、」で切れる断片）。PR や commit の本文作成時は先にスキルを読まないため、そこで機能するのは japanese-check のみである。
 - 心得2（太字で強調しない）と心得3（丸括弧で補足しない）は、付随文書のみに適用する。japanese-tech-writing の用語定義の太字と、pr-description の初出言い換えの括弧は維持する。
 - 心得5（URL で終わる行に句点を付けない）は、japanese-check に追加する。

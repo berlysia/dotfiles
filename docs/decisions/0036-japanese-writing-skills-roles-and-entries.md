@@ -4,6 +4,8 @@
 
 accepted (2026-10-20)
 
+ADR-0096 で、この ADR が指す ja系のスキルを消し、規範を quipu に移した（2026-11-26）。
+
 ## Context
 
 koncise、tanteki、yomiyasu、japanese-tech-writing の 4 つの文章スキルは、それぞれ単独で完結するように作られていた。そのため、事実を変えないルール、文書の種類と読み手の判定、構成と順序、表記と文体、機械検査を、4 つがそれぞれ異なる書き方で持っていた。なお tanteki は apm で導入しており、yomiyasu は未導入だった。
