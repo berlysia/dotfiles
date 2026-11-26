@@ -19,23 +19,3 @@
 残存する行を含むファイルを編集すると、hook が警告を出力する。言い換え先は文脈によって異なる（原文を書いた人なら「筆者」、文書を読む人なら「読者」、推敲を依頼した人なら「依頼者」）。yomiyasu の本文は上流（nanaism/yomiyasu）から取り込んだものであるため、上流との差分の扱いも決める必要がある。着手時は語の選定と上流との関係を決めるため、Document Workflow（plan.md）を通す。
 
 - 対象: dotfiles（yomiyasu、koncise）と quipu（audience.md、notation.md）。quipu 側はquipu の `docs/plans/ja-carry-over-followups.md`に移した。
-
-## 工程の意味の「段」を skill の用語から外す
-
-ユーザーは、発表資料の「計画の段に寄せる」における「段」を、工程を指す不自然な言い方として指摘した（2026-10-28）。対応範囲はユーザーが次のように決定した。
-
-- japanese-check が定義する用語「検査の段」を言い換える。対象は次の 2 種類である
-  - japanese-check、japanese-tech-writing、koncise の SKILL.md と、quipu の paragraph.md、structure.md、explain-first.md
-  - `tests/check-skill-refs/run.sh` の fixture（koncise と japanese-tech-writing の本文と同一文字列のため同時に修正する）
-- 名指しの直訳語一覧には、誤検出のない狭いパターンだけを追加する
-- ADR は経緯の記録であるため書き換えない。docs/plans/ とコードコメントも修正しない
-
-分かっていること:
-
-- 工程の意味の「段」は、リポジトリ全体に約 99 か所ある（subagent が分類し、手動で集計した概数）。内訳は ADR と plans に約 43、コードコメントに約 32、スキルに約 18 である
-- 3 つのパターン（`の段(に|で|まで|へ|から|では|を|が|は)`、`(この|その|どの|各|次の|前の|後の)段`、`(前|後)段`）を組み合わせても、工程の意味で使われた行の約 41% しか検出できない。最初のパターンは「左右の段が」（2 段組）と「見出しの段を」も誤検出する。残りの 2 つには誤検出がなかった
-- quipu の notation.md の「語義の取り違え」には、手順の step を「段」とする例がすでにある。機械検出する項目は「段N」のみである
-
-着手時は、「検査の段」の言い換え先（候補は「検査のまとまり」）と一覧に追加するパターンを決めるため、Document Workflow（plan.md）を通す。
-
-- 対象: dotfiles（japanese-check、japanese-tech-writing、koncise）と quipu（paragraph.md、structure.md、explain-first.md）。quipu 側はquipu の `docs/plans/ja-carry-over-followups.md`に移した。
