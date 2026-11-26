@@ -61,10 +61,15 @@ export function checkAdrHeadings(text: string): string[] {
 }
 
 /** (b) `.tmp/sessions/` is a session scratch path, GC'd after 7 days. */
+// `.tmp/sessions/` followed by a whole `<name>` describes the shape of a
+// workflow dir, not an artifact that the GC removes. A placeholder glued to more
+// text (`<id>suffix`) is treated as a reference, so the exemption stays narrow.
+const SESSION_PATH = /\.tmp\/sessions\/(?!<[^>\s]*>(?:[/\s`]|$))/;
+
 export function checkSessionPaths(text: string): string[] {
   const violations: string[] = [];
   text.split("\n").forEach((line, index) => {
-    if (line.includes(".tmp/sessions/")) {
+    if (SESSION_PATH.test(line)) {
       violations.push(`line ${index + 1}: references .tmp/sessions/`);
     }
   });
@@ -236,6 +241,23 @@ const NO_AMENDMENT_HEADING = "(見出し無し)";
 export function adrNumberOf(fileName: string): number | undefined {
   const match = ADR_FILE_NAME.exec(fileName);
   return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * Entries of a write-time exception list that may not be there: those numbered
+ * above `maxNumber`, and names without an ADR number. A write-time rule is
+ * fixed when an ADR is written, so only ADRs written before the rule split may
+ * be excepted. Kept apart from checkExceptionSet so a missing file cannot mask
+ * an entry over the cap.
+ */
+export function exceptionsAboveNumber(
+  exceptions: Iterable<string>,
+  maxNumber: number,
+): string[] {
+  return [...exceptions].filter((name) => {
+    const number = adrNumberOf(name);
+    return number === undefined || number > maxNumber;
+  });
 }
 
 /** True when the ADR number is at or above `threshold`. */

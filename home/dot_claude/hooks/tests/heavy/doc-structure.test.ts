@@ -14,6 +14,7 @@ import {
   createPathExists,
   isPathCheckTarget,
   checkExceptionSet,
+  exceptionsAboveNumber,
   adrNumberOf,
   isNewFormatTarget,
   violationKey,
@@ -88,7 +89,6 @@ const ADR_DUPLICATE_NUMBER_EXCEPTIONS: ReadonlySet<string> = new Set([
 // is allowed until it is shortened; an entry that grows further is not
 // detected (known limit).
 const ADR_AMENDMENT_LENGTH_EXCEPTIONS: ReadonlySet<string> = new Set([
-  "0006-document-workflow-two-layer.md#Amendment (2026-10-06): plan-N の承認を委任できる",
   "0020-boundary-deny-rephrase.md#F3b: データとしてだけ使う heredoc の本文を判定から外す（2026-10-02）",
   "0020-boundary-deny-rephrase.md#綴りの deny に何に当たったかを出し、案内を分ける（2026-10-06）",
   "0020-boundary-deny-rephrase.md#deny-node-modules は ask を返さない（2026-10-10）",
@@ -106,6 +106,22 @@ const ADR_AMENDMENT_LENGTH_EXCEPTIONS: ReadonlySet<string> = new Set([
   "0046-delivery-policy-ledger.md#2026-11-01: 範囲に `push` と `direct` を足し、PR なしの着地は `land` が判定する",
   "0048-japanese-check-keep-markers.md#2026-10-25: dotfiles の注記を shiori の台帳で追い、CI で台帳と比べる",
   "0056-codex-delegation-destinations.md#Sarashina を委譲先に加える (2026-10-29)",
+]);
+
+// (i) D-10 and (k) ADR-N1 are write-time rules: fixing them later would add to
+// Decision or cut the body, which ADR-F3 forbids. A new ADR must meet them and
+// is never listed here; only ADRs numbered at or below
+// WRITE_TIME_EXCEPTION_MAX_NUMBER that were found violating after they were
+// written may be. The sets are exact: an entry that stops violating fails.
+const WRITE_TIME_EXCEPTION_MAX_NUMBER = 94;
+const ADR_BODY_LENGTH_EXCEPTIONS: ReadonlySet<string> = new Set([
+  "0078-triage-routes-details-to-implementation.md",
+  "0083-ssh-route.md",
+]);
+const ADR_UNDECIDED_EXCEPTIONS: ReadonlySet<string> = new Set([
+  "0084-agent-learnings-expiry.md",
+  "0086-agent-collection-inbox-listing.md",
+  "0093-reviewer-evidence-per-document.md",
 ]);
 
 function listTrackedFiles(): string[] {
@@ -279,12 +295,28 @@ test("(h) the summary paragraph follows H1 within its limits (new ADRs)", () => 
   assertNewFormat((text) => checkSummaryParagraph(text));
 });
 
-test("(i) the body stays within its line limit (new ADRs)", () => {
-  assertNewFormat((text) => checkBodyLength(text));
+function assertWriteTimeExceptions(
+  exceptions: ReadonlySet<string>,
+  check: (text: string) => string[],
+): void {
+  deepEqual(
+    exceptionsAboveNumber(exceptions, WRITE_TIME_EXCEPTION_MAX_NUMBER),
+    [],
+  );
+  const violating = new Set<string>();
+  for (const { name, text } of readAdrTexts()) {
+    if (!isNewFormatTarget(name, NEW_FORMAT_THRESHOLD)) continue;
+    if (check(text).length > 0) violating.add(name);
+  }
+  deepEqual(checkExceptionSet(exceptions, violating, adrNames), []);
+}
+
+test("(i) the body stays within its line limit (new ADRs, write-time exceptions)", () => {
+  assertWriteTimeExceptions(ADR_BODY_LENGTH_EXCEPTIONS, checkBodyLength);
 });
 
-test("(k) Decision has the undecided section (new ADRs)", () => {
-  assertNewFormat((text) => checkUndecidedSection(text));
+test("(k) Decision has the undecided section (new ADRs, write-time exceptions)", () => {
+  assertWriteTimeExceptions(ADR_UNDECIDED_EXCEPTIONS, checkUndecidedSection);
 });
 
 test("(l) Amendments entries stay within their line limit (exceptions must shrink)", () => {

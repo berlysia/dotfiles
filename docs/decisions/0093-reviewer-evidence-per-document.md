@@ -1,6 +1,6 @@
 # ADR-0093: round の基準時刻と reviewer の実行記録を文書単位で管理する
 
-Document Workflow における round の基準時刻（`.round-baseline`）と、Claude 経路の reviewer 実行記録（`reviewer-runs.log`）に文書名を持たせる。Claude 経路の reviewer 依頼にも Codex 経路と同一形式の `workflow-review: {"doc":…,"round":…,"reviewer":…}` 行を含め、`stamp` はその行で対象文書と round が一致する記録のみを集計する。
+round の基準時刻（`.round-baseline`）と、Claude 経路の reviewer 実行記録（`reviewer-runs.log`）に文書名を持たせる。Claude 経路の reviewer 依頼にも Codex 経路と同一形式の `workflow-review: {"doc":…,"round":…,"reviewer":…}` 行を含め、`stamp` はその行で対象文書と round が一致する記録のみを集計する。
 
 ## Status
 
