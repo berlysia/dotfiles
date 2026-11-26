@@ -15,7 +15,8 @@
 #     filename only: CI does not install quipu. quipu-card/SKILL.md is external too.
 # (3) Entries declare exactly one norm set, composition mode and fixed fact line between
 #     their first two headings, outside code fences and quotes. Sets must match ENTRY_NORMS.
-# (3b) Conditional references occur outside the norm line, fences and quotes.
+# (3b) Conditional references, and every entry's line pointing at japanese-check's entries.md and
+#      stacking.md, occur outside the norm line, fences and quotes.
 # (4) Norm lines contain only QUIPU_REFS names and japanese-check, without duplicates.
 # (5) tanteki/yomiyasu references may name facts.md, but no other quipu norm or japanese-check.
 # (S) No symlinks are allowed outside tool-owned directories.
@@ -29,7 +30,7 @@ TOOL_OWNED=(ui-skills claude-recall .system synced .trash)
 QUIPU_REFS=(facts audience structure notation paragraph explain-first card)
 ENTRY_MODES=(koncise=動かす tanteki=動かす yomiyasu=動かさない japanese-tech-writing=動かさない)
 ENTRY_NORMS=(koncise=facts+explain-first tanteki=facts+audience+structure+notation+paragraph+explain-first+japanese-check yomiyasu=facts+audience+structure+notation+explain-first+japanese-check japanese-tech-writing=facts+structure+notation+paragraph+explain-first)
-ENTRY_COND_REFS=(koncise=japanese-check/references/stacking.md+japanese-check/SKILL.md japanese-tech-writing=japanese-check/SKILL.md)
+ENTRY_COND_REFS=(koncise=japanese-check/references/entries.md+japanese-check/references/stacking.md+japanese-check/SKILL.md tanteki=japanese-check/references/entries.md+japanese-check/references/stacking.md yomiyasu=japanese-check/references/entries.md+japanese-check/references/stacking.md japanese-tech-writing=japanese-check/references/entries.md+japanese-check/references/stacking.md+japanese-check/SKILL.md)
 BACKREF_ENTRIES=(tanteki yomiyasu)
 BACKREF_NAMES=(audience structure notation paragraph explain-first card)
 # Copied from spec C2 (3rd line). Changing it means changing every entry's SKILL.md and this
