@@ -284,7 +284,8 @@ export async function buildCollectionStatus(input: {
  * notice（SessionStart）と share の CLI が同じ文を使う。1 か所で持つ。
  */
 const CREDENTIALS_NEXT: Readonly<Record<string, string>> = {
-  "credentials-locked": "next: ghk unlock mine",
+  "credentials-locked":
+    "next: ghk unlock mine（AI は待つなら ghk wait mine を background で）",
   "credentials-agent-down": "next: ghtkn agent を起動してから ghk unlock mine",
   "credentials-unavailable": "next: 対話端末で ghk unlock mine",
 };

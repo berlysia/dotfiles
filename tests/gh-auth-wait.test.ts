@@ -49,8 +49,20 @@ function simulation(states: Partial<Record<WaitAgent, WaitState[]>>) {
   };
 }
 
-test("wait arguments default to all and 60 minutes and accept the bounds", () => {
-  assert.deepEqual(parseWaitArgs([]), { target: "all", timeoutMinutes: 60 });
+test("wait arguments default to all and 1440 minutes and accept the bounds", () => {
+  assert.deepEqual(parseWaitArgs([]), { target: "all", timeoutMinutes: 1440 });
+  assert.deepEqual(parseWaitArgs(["mine"]), {
+    target: "mine",
+    timeoutMinutes: 1440,
+  });
+  assert.deepEqual(parseWaitArgs(["mine", "--timeout", "1440"]), {
+    target: "mine",
+    timeoutMinutes: 1440,
+  });
+  assert.throws(
+    () => parseWaitArgs(["mine", "--timeout", "1441"]),
+    /1 to 1440/,
+  );
   assert.deepEqual(parseWaitArgs(["--timeout", "480", "pat"]), {
     target: "pat",
     timeoutMinutes: 480,
@@ -63,7 +75,7 @@ test("wait arguments default to all and 60 minutes and accept the bounds", () =>
 
 for (const args of [
   ["--timeout", "0"],
-  ["--timeout", "481"],
+  ["--timeout", "1441"],
   ["--timeout", "abc"],
   ["--timeout", "1.5"],
   ["--timeout"],
@@ -236,7 +248,7 @@ test("ghk wait rejects invalid arguments with 64 and explains all in help", asyn
   const ctx = processFixture(t);
   for (const args of [
     ["--timeout", "0"],
-    ["--timeout", "481"],
+    ["--timeout", "1441"],
     ["--timeout", "abc"],
     ["foo"],
   ]) {

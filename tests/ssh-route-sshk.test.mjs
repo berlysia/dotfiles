@@ -991,6 +991,7 @@ describe("sshk unlock --lifetime", concurrency, () => {
       const r = await run(ctx, "unlock", { extra: args });
       assert.equal(r.status, 64, `${args.join(" ")}: ${r.err}`);
       assert.match(r.err, /Usage: sshk unlock/);
+      if (args[1] === "481") assert.match(r.err, /1 to 480/);
     }
     assert.deepEqual(ctx.calls(), []);
     assert.deepEqual(ctx.agentIds(), []);
@@ -1178,15 +1179,15 @@ describe("sshk wait (functions)", concurrency, () => {
     };
   };
 
-  test("arguments: default 60, bounds, and rejects", () => {
-    assert.deepEqual(parseWaitArgs([]), { timeoutMinutes: 60 });
+  test("arguments: default 1440, bounds, and rejects", () => {
+    assert.deepEqual(parseWaitArgs([]), { timeoutMinutes: 1440 });
     assert.deepEqual(parseWaitArgs(["--timeout", "1"]), { timeoutMinutes: 1 });
-    assert.deepEqual(parseWaitArgs(["--timeout", "480"]), {
-      timeoutMinutes: 480,
+    assert.deepEqual(parseWaitArgs(["--timeout", "1440"]), {
+      timeoutMinutes: 1440,
     });
     for (const bad of [
       ["--timeout", "0"],
-      ["--timeout", "481"],
+      ["--timeout", "1441"],
       ["--timeout", "x"],
       ["--timeout"],
       ["--timeout", "5", "--timeout", "6"],
@@ -1314,7 +1315,7 @@ describe("sshk wait (process)", concurrency, () => {
       const key = ctx.genKey("k");
       ctx.addToAgent(ctx.fixedSock, key);
       const started = Date.now();
-      const r = await wait(ctx).done;
+      const r = await wait(ctx, ["--timeout", "1440"]).done;
       assert.equal(r.status, 0, r.err);
       assert.ok(Date.now() - started < 1000);
       assert.match(r.out, /holds a key/);
@@ -1335,7 +1336,7 @@ describe("sshk wait (process)", concurrency, () => {
     assert.equal(r.status, 0, r.err);
     assert.match(
       r.out,
-      /waiting for a key in the agent \(up to 60 min\); run: sshk unlock/,
+      /waiting for a key in the agent \(up to 1440 min\); run: sshk unlock/,
     );
     assert.match(r.out, /holds a key/);
     assert.deepEqual(ctx.calls(), []);
@@ -1390,7 +1391,7 @@ describe("sshk wait (process)", concurrency, () => {
     const ctx = setup(t);
     for (const args of [
       ["--timeout", "0"],
-      ["--timeout", "481"],
+      ["--timeout", "1441"],
       ["--timeout", "x"],
       ["--timeout", "5", "--timeout", "6"],
       ["extra"],
@@ -1398,6 +1399,7 @@ describe("sshk wait (process)", concurrency, () => {
       const r = await wait(ctx, args).done;
       assert.equal(r.status, 64, args.join(" "));
       assert.match(r.err, /Usage: sshk wait/);
+      if (args[1] === "1441") assert.match(r.err, /1 to 1440/);
     }
   });
 

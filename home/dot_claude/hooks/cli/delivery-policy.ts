@@ -243,7 +243,7 @@ const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | merge
   merge <PR number>  merge the PR once every required check is green; a PR
                      touching a protected path is never merged here (31)
   wait <PR number>   wait for every required check, merge nothing, read no ledger
-  wait-unlock        wait for gh authentication to open
+  wait-unlock        wait up to 1440 minutes for gh authentication to open
 
 exit codes:
   0   merged / checks passed (wait) / already merged
@@ -1513,7 +1513,7 @@ async function runLoop(
 }
 
 async function runWaitUnlock(deps: DeliveryPolicyCliDeps): Promise<number> {
-  const deadline = deps.monotonic() + 60 * 60_000;
+  const deadline = deps.monotonic() + 1440 * 60_000;
   let lastLine: string | undefined;
   const finish = (code: number, reason: string) => {
     deps.out(`delivery-policy: ${code}: ${sanitizeLine(reason)}\n`);
