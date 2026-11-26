@@ -444,13 +444,29 @@ describe("delivery-policy CLI", () => {
     };
     const start = mono;
     assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 10);
-    assert.equal(mono - start, 3_600_000);
-    assert.equal(times.length, 240);
+    assert.equal(mono - start, 86_400_000);
+    assert.equal(times.length, 5760);
     assert.ok(times.every((time, i) => time === start + i * 15_000));
     assert.equal(
       lastLine(),
       "delivery-policy: 10: gh-auth still closed: gh-auth: not running",
     );
+  });
+
+  it("wait-unlock keeps waiting at 1439 minutes and expires at 1440", async () => {
+    const custom = deps();
+    const start = mono;
+    const times: number[] = [];
+    custom.gh = async () => {
+      times.push(mono - start);
+      if (times.length === 1) mono = start + 1439 * 60_000;
+      else mono = start + 1440 * 60_000;
+      return { status: 111, stdout: "", stderr: "gh-auth: locked" };
+    };
+    sleepHook = () => {};
+    assert.equal(await runDeliveryPolicyCli(["wait-unlock"], custom), 10);
+    assert.ok(times.some((time) => time >= 1439 * 60_000));
+    assert.equal(mono - start, 1440 * 60_000);
   });
 
   it("wait-unlock reports no answer after repeated timeouts", async () => {
@@ -610,7 +626,7 @@ describe("delivery-policy CLI", () => {
     let count = 0;
     custom.gh = async (_args, options) => {
       count++;
-      if (count === 1) mono += 3_580_000;
+      if (count === 1) mono += 86_380_000;
       else assert.ok((options?.timeoutMs ?? Infinity) <= 5000);
       return { status: null, stdout: "", stderr: "", timedOut: true };
     };
@@ -644,6 +660,13 @@ describe("delivery-policy CLI", () => {
     const codexDeps: DeliveryPolicyCliDeps = { ...deps(), codexSession };
     assert.equal(await runDeliveryPolicyCli(["ask"], codexDeps), 0);
     const question = JSON.parse(out) as { nonce: string; reply: string };
+    const details = JSON.parse(out) as {
+      scopes: Array<{ label: string; description: string }>;
+      instruction: string;
+    };
+    const local = details.scopes.find((scope) => scope.label === "local");
+    assert.match(local?.description ?? "", /push.*fast-forward/);
+    assert.match(details.instruction, /local/);
     assert.match(question.nonce, /^[a-f0-9]{32}$/);
     assert.equal(
       question.reply,
@@ -719,7 +742,11 @@ describe("delivery-policy CLI", () => {
     assert.equal(!resolved.ok && resolved.exitCode, 2);
     const relative = resolveCliDeps(["--cwd", "relative", "show"]);
     assert.equal(relative.ok, false);
-    const good = resolveCliDeps(["--cwd", tmpdir(), "show"]);
+    const good = resolveCliDeps(
+      ["--cwd", tmpdir(), "show"],
+      undefined,
+      tmpdir(),
+    );
     assert.equal(good.ok && good.args.join(" "), "show");
   });
 

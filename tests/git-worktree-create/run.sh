@@ -757,6 +757,7 @@ test_N1_default_start_is_the_fetched_origin_default_branch() {
   local new
   new=$(git -C "$OTHER" rev-parse HEAD)
   assert_eq 0 "$STATUS" "N1 exit 0"
+  assert_eq main "$(git -C "$REPO" config --local --get branch.feat.integrate || true)" "N1 records default integration target"
   assert_eq "$new" "$(wt_head feat)" "N1 HEAD is the new origin/main"
   assert_eq "'origin/main' ($(git -C "$OTHER" rev-parse --short HEAD))" "$(creating_suffix)" "N1 Creating line"
   assert_no_upstream "$WORKTREE_ROOT/feat" feat "N1 no upstream"
@@ -828,8 +829,24 @@ test_N7_fetch_finds_a_branch_pushed_later() {
 test_N8_explicit_base_is_resolved_after_the_fetch() {
   clone_repo n8
   origin_advance
-  run_create_split "$AGENT_VM_MARKER" feat origin/main
-  assert_eq "$(git -C "$OTHER" rev-parse HEAD)" "$(wt_head feat)" "N8 HEAD is the new origin/main"
+  git -C "$OTHER" push -q origin HEAD:refs/heads/rel
+  run_create_split "$AGENT_VM_MARKER" feat origin/rel
+  assert_eq "$(git -C "$OTHER" rev-parse HEAD)" "$(wt_head feat)" "N8 HEAD is the new origin/rel"
+  assert_eq rel "$(git -C "$REPO" config --local --get branch.feat.integrate || true)" "N8 records origin base"
+}
+
+test_integrate_target_selection() {
+  make_repo integrate_target
+  git -C "$REPO" checkout -qb task1
+  run_create_split "$AGENT_VM_MARKER" task2 HEAD
+  assert_eq task1 "$(git -C "$REPO" config --local --get branch.task2.integrate || true)" "HEAD records current branch"
+  git -C "$REPO" config branch.saved.integrate keep
+  git -C "$REPO" branch saved
+  run_create_split "$AGENT_VM_MARKER" saved
+  assert_eq keep "$(git -C "$REPO" config --local --get branch.saved.integrate || true)" "existing branch keeps target"
+  git -C "$REPO" checkout -q --detach
+  run_create_split "$AGENT_VM_MARKER" task4 HEAD
+  assert_eq "" "$(git -C "$REPO" config --local --get branch.task4.integrate || true)" "detached HEAD has no target"
 }
 test_N9_existing_branch_check_comes_after_the_fetch() {
   clone_repo n9

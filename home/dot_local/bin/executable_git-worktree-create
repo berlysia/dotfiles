@@ -402,6 +402,18 @@ else
     else
         git worktree add "$worktree_path" -b "$branch_name"
     fi
+    integrate_target=""
+    if [[ -n "$default_start" ]]; then
+        integrate_target=${default_start#origin/}
+    else
+        case "$start_ref" in
+        refs/heads/*) integrate_target=${start_ref#refs/heads/} ;;
+        refs/remotes/origin/*) integrate_target=${start_ref#refs/remotes/origin/} ;;
+        esac
+    fi
+    if [[ -n "$integrate_target" ]] && ! git config --local "branch.$branch_name.integrate" "$integrate_target" 2>/dev/null; then
+        say_warn "Could not record integration target for '$branch_name'"
+    fi
 fi
 
 link_shared_tmp() {

@@ -38,6 +38,11 @@ import {
   type CheckRun,
   createGh,
   decideLandLedger,
+  decideIntegrateLedger,
+  judgeIntegrateTarget,
+  judgeIntegrateRefs,
+  judgeIntegrateHead,
+  judgeIntegrateWorktree,
   decideLandOwner,
   decideLedger,
   decideMerge,
@@ -225,13 +230,14 @@ type Parsed =
   | { kind: "merge"; pr: number }
   | { kind: "wait"; pr: number }
   | { kind: "land"; sha: string }
+  | { kind: "integrate"; sha: string; target?: string }
   | { kind: "help" }
   | { kind: "usage" };
 
 const USAGE_LINE =
-  "delivery-policy: usage: delivery-policy show | ask | sync | land <sha> | merge <PR number> | wait <PR number> | wait-unlock\n";
+  "delivery-policy: usage: delivery-policy show | ask | sync | land <sha> | integrate <sha> [<branch>] | merge <PR number> | wait <PR number> | wait-unlock\n";
 
-const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | merge <PR number> | wait <PR number> | wait-unlock
+const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | integrate <sha> [<branch>] | merge <PR number> | wait <PR number> | wait-unlock
 
   show               print the recorded delivery scope
   ask                Claude: print the AskUserQuestion input; Codex: create a
@@ -240,10 +246,11 @@ const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | merge
                      the recorded scope with show. No scope/transcript argument
   land <sha>         judge a direct push of <sha> (40 hex digits) to the default
                      branch; pushes nothing, prints the git push to start (32)
+  integrate <sha> [<branch>]  fast-forward a local integration branch
   merge <PR number>  merge the PR once every required check is green; a PR
                      touching a protected path is never merged here (31)
   wait <PR number>   wait for every required check, merge nothing, read no ledger
-  wait-unlock        wait for gh authentication to open
+  wait-unlock        wait up to 1440 minutes for gh authentication to open
 
 exit codes:
   0   merged / checks passed (wait) / already merged
@@ -279,6 +286,16 @@ function parseArgs(args: readonly string[]): Parsed {
   if (args.length === 1 && args[0] === "sync") return { kind: "sync" };
   if (args.length === 1 && args[0] === "wait-unlock")
     return { kind: "wait-unlock" };
+  if (
+    (args.length === 2 || args.length === 3) &&
+    args[0] === "integrate" &&
+    /^[0-9a-f]{40}$/.test(args[1] ?? "")
+  )
+    return {
+      kind: "integrate",
+      sha: args[1] as string,
+      ...(args[2] === undefined ? {} : { target: args[2] }),
+    };
   if (
     args.length === 2 &&
     args[0] === "land" &&
@@ -784,9 +801,14 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
               description:
                 "PR を作らず default branch へ直接 push する。取り込み前に CI で確認できない。PR や必須 check のルールがある branch では停止する",
             },
+            {
+              label: "local",
+              description:
+                "push も PR もせず、作業をローカルの統合先へ fast-forward して止まる。push は人が後で行う",
+            },
           ],
           instruction:
-            "Show the repo, scopes and reply template to the user. Present this formal approval in chat, not request_user_input; use request_user_input only for requirements, preferences or how to proceed. Ask for the exact one-line reply with <scope> replaced by commit, push, pr, merge or direct. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.",
+            "Show the repo, scopes and reply template to the user. Present this formal approval in chat, not request_user_input; use request_user_input only for requirements, preferences or how to proceed. Ask for the exact one-line reply with <scope> replaced by commit, push, pr, merge, direct or local. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.",
         })}\n`,
       );
       return 0;
@@ -852,6 +874,165 @@ async function runSync(deps: DeliveryPolicyCliDeps): Promise<number> {
 
 function alreadyMergedReason(sha: string): string {
   return `already merged at ${sha.slice(0, 12)}; merger not determined`;
+}
+
+async function runIntegrate(
+  deps: DeliveryPolicyCliDeps,
+  sha: string,
+  explicit?: string,
+): Promise<number> {
+  const finish = (code: 0 | 20 | 30 | 40, reason: string) => {
+    deps.out(`delivery-policy: ${code}: ${sanitizeLine(reason)}\n`);
+    return code;
+  };
+  const git = deps.git;
+  const originUrl = await git(["remote", "get-url", "origin"]);
+  const repo = originUrl.status === 0 ? parsePushUrl(originUrl.stdout) : null;
+  if (repo === null || !repo.ok)
+    return finish(40, "cannot identify repository from origin URL");
+  const ledgerVerdict = decideIntegrateLedger(
+    readLedger(deps.home),
+    repo.value.repo,
+  );
+  if (ledgerVerdict.kind === "stop")
+    return finish(ledgerVerdict.code, ledgerVerdict.reason);
+  const branchResult = await git([
+    "symbolic-ref",
+    "--quiet",
+    "--short",
+    "HEAD",
+  ]);
+  const current =
+    branchResult.status === 0 ? branchResult.stdout.trim() : undefined;
+  let configured: string | undefined;
+  if (explicit === undefined && current !== undefined) {
+    const config = await git([
+      "config",
+      "--local",
+      "--get",
+      `branch.${current}.integrate`,
+    ]);
+    if (config.status === 0) configured = config.stdout.trim();
+    else if (config.status !== 1)
+      return finish(40, "cannot read integration target");
+  }
+  const candidate = explicit ?? configured;
+  const valid =
+    candidate !== undefined &&
+    (await git(["check-ref-format", "--branch", candidate])).status === 0;
+  const targetVerdict = judgeIntegrateTarget(explicit, configured, valid);
+  if (targetVerdict.kind === "stop")
+    return finish(targetVerdict.code, targetVerdict.reason);
+  if (!("target" in targetVerdict))
+    return finish(40, "cannot determine integration target");
+  const target = targetVerdict.target;
+  const head = await git(["rev-parse", "HEAD"]);
+  if (head.status !== 0) return finish(40, "cannot read HEAD");
+  const headVerdict = judgeIntegrateHead(
+    sha,
+    head.stdout.trim(),
+    current,
+    target,
+  );
+  if (headVerdict.kind === "stop")
+    return finish(headVerdict.code, headVerdict.reason);
+  const localRef = `refs/heads/${target}`;
+  const originRef = `refs/remotes/origin/${target}`;
+  const localResult = await git(["show-ref", "--verify", "--quiet", localRef]);
+  const originResult = await git([
+    "show-ref",
+    "--verify",
+    "--quiet",
+    originRef,
+  ]);
+  if (
+    ![0, 1].includes(localResult.status ?? -1) ||
+    ![0, 1].includes(originResult.status ?? -1)
+  )
+    return finish(40, "cannot read integration refs");
+  const localExists = localResult.status === 0;
+  const originExists = originResult.status === 0;
+  const base = localExists ? localRef : originRef;
+  const targetAncestry =
+    localExists || originExists
+      ? await git(["merge-base", "--is-ancestor", base, sha])
+      : null;
+  const shaAncestry = localExists
+    ? await git(["merge-base", "--is-ancestor", sha, localRef])
+    : null;
+  if (
+    (targetAncestry && ![0, 1].includes(targetAncestry.status ?? -1)) ||
+    (shaAncestry && ![0, 1].includes(shaAncestry.status ?? -1))
+  )
+    return finish(40, "cannot read integration ancestry");
+  const targetAncestor = targetAncestry?.status === 0;
+  const shaAncestor = shaAncestry?.status === 0;
+  const refsVerdict = judgeIntegrateRefs(
+    localExists,
+    originExists,
+    targetAncestor,
+    shaAncestor,
+  );
+  if (refsVerdict.kind === "stop")
+    return finish(refsVerdict.code, refsVerdict.reason);
+  if (refsVerdict.kind === "already")
+    return finish(0, `already integrated ${sha} into ${target}`);
+  const worktrees = await git(["worktree", "list", "--porcelain", "-z"]);
+  if (worktrees.status !== 0) return finish(40, "cannot read worktrees");
+  let path: string | undefined;
+  let checkout: string | undefined;
+  for (const item of worktrees.stdout.split("\0")) {
+    if (item.startsWith("worktree ")) path = item.slice(9);
+    if (item === `branch ${localRef}`) checkout = path;
+  }
+  let update;
+  if (checkout !== undefined) {
+    const status = await git([
+      "-C",
+      checkout,
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+    ]);
+    if (status.status !== 0)
+      return finish(40, "cannot read integration worktree status");
+    const worktreeVerdict = judgeIntegrateWorktree(status.stdout === "");
+    if (worktreeVerdict.kind === "stop")
+      return finish(worktreeVerdict.code, worktreeVerdict.reason);
+    const branch = await git(["-C", checkout, "symbolic-ref", "HEAD"]);
+    if (branch.status !== 0 || branch.stdout.trim() !== localRef)
+      return finish(30, "integration worktree changed branch");
+    update = await git([
+      "-C",
+      checkout,
+      "merge",
+      "--ff-only",
+      "--no-overwrite-ignore",
+      sha,
+    ]);
+  } else {
+    update = await git(["fetch", ".", `${sha}:${localRef}`]);
+  }
+  if (update.status !== 0)
+    return finish(
+      30,
+      `git refused update: ${(update.stderr || update.stdout).split(/\r?\n/)[0] || "unknown error"}`,
+    );
+  let ahead = `no origin/${target}`;
+  if (originExists) {
+    const count = await git([
+      "rev-list",
+      "--count",
+      `${originRef}..${localRef}`,
+    ]);
+    if (count.status !== 0 || !/^\d+\s*$/.test(count.stdout))
+      return finish(40, "cannot count commits ahead of origin");
+    ahead = `${count.stdout.trim()} ahead of origin/${target}`;
+  }
+  return finish(
+    0,
+    `integrated ${sha} into ${target}; ${ahead}; push: git push origin ${localRef}:${localRef}`,
+  );
 }
 
 // --- land ------------------------------------------------------------------
@@ -1513,7 +1694,7 @@ async function runLoop(
 }
 
 async function runWaitUnlock(deps: DeliveryPolicyCliDeps): Promise<number> {
-  const deadline = deps.monotonic() + 60 * 60_000;
+  const deadline = deps.monotonic() + 1440 * 60_000;
   let lastLine: string | undefined;
   const finish = (code: number, reason: string) => {
     deps.out(`delivery-policy: ${code}: ${sanitizeLine(reason)}\n`);
@@ -1572,6 +1753,8 @@ export async function runDeliveryPolicyCli(
         return await runWaitUnlock(deps);
       case "land":
         return runLand(deps, parsed.sha);
+      case "integrate":
+        return await runIntegrate(deps, parsed.sha, parsed.target);
       case "merge":
         return runLoop(deps, parsed.pr, "merge");
       case "wait":

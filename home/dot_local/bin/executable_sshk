@@ -17,7 +17,7 @@ Usage: sshk <subcommand>
   lock     Remove every key from the agent. Does not need a human.
   status   Show whether the agent runs and which keys it holds. Does not need a human.
   wait [--timeout <minutes>]
-           Wait until the agent holds a key (default 60 minutes; range 1-480).
+           Wait until the agent holds a key (default 1440 minutes; range 1-1440).
            Takes no lock and does not call 1Password. Does not need a human.
 SSHK_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
 Exit codes: 0 ok, 2 config (key list, gh-auth config, XDG_RUNTIME_DIR, op choice,

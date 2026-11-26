@@ -216,7 +216,7 @@ describe("credentials next line", () => {
   it("資格情報の失敗 3 種に、それぞれ固定の復旧の行を返す", () => {
     strictEqual(
       credentialsNextLine("credentials-locked"),
-      "next: ghk unlock mine",
+      "next: ghk unlock mine（AI は待つなら ghk wait mine を background で）",
     );
     strictEqual(
       credentialsNextLine("credentials-agent-down"),

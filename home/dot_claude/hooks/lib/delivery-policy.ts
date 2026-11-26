@@ -25,13 +25,14 @@ import {
 } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
-export type Scope = "commit" | "push" | "pr" | "merge" | "direct";
+export type Scope = "commit" | "push" | "pr" | "merge" | "direct" | "local";
 export const SCOPES: readonly Scope[] = [
   "commit",
   "push",
   "pr",
   "merge",
   "direct",
+  "local",
 ];
 
 export function isScope(value: unknown): value is Scope {
@@ -516,7 +517,7 @@ const NO_CHECK_NOTE = "必須の check がない repo では merge せず人間�
 export const REACH_LABELS = ["commit", "push", "pr", "merge"] as const;
 export type ReachLabel = (typeof REACH_LABELS)[number];
 /** The method question's answers; they matter only when the reach is `merge`. */
-export const METHOD_LABELS = ["via-pr", "no-pr"] as const;
+export const METHOD_LABELS = ["via-pr", "no-pr", "local"] as const;
 export type MethodLabel = (typeof METHOD_LABELS)[number];
 
 export interface DeliveryPolicyQuestion {
@@ -538,6 +539,8 @@ const METHOD_DESCRIPTIONS: Record<MethodLabel, string> = {
     "PR を作り、CI が通ったら agent が merge する。到達点が merge のときだけ効く",
   "no-pr":
     "PR を作らず default branch へ直接 push する（direct）。merge 前に CI で確認できない。PR や必須 check のルールがある branch では停止して人間に戻す。到達点が merge の場合のみ有効",
+  local:
+    "push も PR もせず、作業をローカルの統合先へ fast-forward して止まる。push は人が後で行う。到達点が merge のときだけ効く",
 };
 
 /** The two questions depend on the repo and the remote URL alone, so a hook can rebuild them. */
@@ -585,6 +588,7 @@ export function scopeFromAnswers(
     return null;
   }
   if (reach === "merge" && method === "no-pr") return "direct";
+  if (reach === "merge" && method === "local") return "local";
   return reach as Scope;
 }
 
@@ -1013,6 +1017,7 @@ const LEDGER_DIR_MARK = ".claude/state/delivery-policy";
 const WRAPPER_MARK = ".local/bin/delivery-policy";
 const SHELL_METACHARACTERS = /[;&|><`\n\r]|\$\(/;
 const LAND_SHAPE = /^land [0-9a-f]{40}$/;
+const INTEGRATE_SHAPE = /^integrate [0-9a-f]{40}(?: [A-Za-z0-9._/-]+)?$/;
 const MERGE_FOREGROUND_REASON =
   "`delivery-policy merge`, `wait` and `wait-unlock` can outlast a foreground Bash call. Start it again with `run_in_background: true`; it then runs across turns and a notification arrives when it finishes. Do not poll the output file.";
 
@@ -1048,6 +1053,7 @@ export function judgeDeliveryPolicyBash(
         return null;
       }
       if (rest !== null && LAND_SHAPE.test(rest)) return null;
+      if (rest !== null && INTEGRATE_SHAPE.test(rest)) return null;
       // The flag is a cutoff guard, not a permission: the shape above has
       // already cleared the command, only its wait needs the background.
       if (
@@ -1058,7 +1064,7 @@ export function judgeDeliveryPolicyBash(
       }
     }
   }
-  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `sync`, `land <40 hex sha>`, `merge <PR number>`, `wait <PR number>` or `wait-unlock`, with no redirection, chaining or extra arguments.";
+  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `sync`, `land <40 hex sha>`, `integrate <40 hex sha> [branch]`, `merge <PR number>`, `wait <PR number>` or `wait-unlock`, with no redirection, chaining or extra arguments.";
 }
 
 // --- land decision ---------------------------------------------------------
@@ -1112,6 +1118,60 @@ export function decideLandOwner(
 }
 
 const SAFE_BRANCH_NAME = /^[A-Za-z0-9._/-]+$/;
+
+export function decideIntegrateLedger(
+  ledger: Ledger,
+  repo: string,
+): LandVerdict {
+  if (ledger.readError !== undefined || ledger.invalid.length > 0)
+    return landStop(40, "ledger cannot be read or has invalid lines");
+  const scope = ledger.latest.get(repo)?.scope;
+  return scope === "local"
+    ? LAND_OK
+    : landStop(20, `scope is ${scope ?? "unrecorded"}, not local`);
+}
+
+export function judgeIntegrateTarget(
+  explicit: string | undefined,
+  configured: string | undefined,
+  validRef: boolean,
+): LandVerdict | { kind: "ok"; target: string } {
+  const target = explicit ?? configured;
+  if (target === undefined)
+    return landStop(20, "integration target is not configured");
+  if (!SAFE_BRANCH_NAME.test(target) || target.startsWith("-") || !validRef)
+    return landStop(40, "invalid integration target");
+  return { kind: "ok", target };
+}
+
+export function judgeIntegrateRefs(
+  localExists: boolean,
+  originExists: boolean,
+  targetAncestor: boolean,
+  shaAncestor: boolean,
+): LandVerdict | { kind: "already" } {
+  if (localExists && shaAncestor) return { kind: "already" };
+  if (!localExists && !originExists)
+    return landStop(30, "integration target does not exist");
+  return targetAncestor
+    ? LAND_OK
+    : landStop(30, "integration is not fast-forward");
+}
+
+export function judgeIntegrateHead(
+  sha: string,
+  head: string,
+  current: string | undefined,
+  target: string,
+): LandVerdict {
+  if (sha !== head) return landStop(30, "sha does not match HEAD");
+  if (current === target) return landStop(30, "HEAD is the integration target");
+  return LAND_OK;
+}
+
+export function judgeIntegrateWorktree(clean: boolean): LandVerdict {
+  return clean ? LAND_OK : landStop(30, "integration worktree is dirty");
+}
 
 /** The default branch name goes into API paths and into the push line. */
 export function judgeLandBranchName(name: string): LandVerdict {

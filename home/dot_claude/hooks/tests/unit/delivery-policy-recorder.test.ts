@@ -100,6 +100,7 @@ describe("delivery-policy-recorder", () => {
       ["pr", "no-pr", "pr"],
       ["merge", "no-pr", "direct"],
       ["merge", "via-pr", "merge"],
+      ["merge", "local", "local"],
     ];
     for (const [reach, method, scope] of pairs) {
       const { output } = await fire(answered(reach, method));
@@ -118,7 +119,7 @@ describe("delivery-policy-recorder", () => {
     const lines = ledgerLines().map((l) => JSON.parse(l));
     assert.deepEqual(
       lines.map((l) => l.scope),
-      ["commit", "push", "pr", "direct", "merge"],
+      ["commit", "push", "pr", "direct", "merge", "local"],
     );
     assert.deepEqual(lines[4], {
       v: 1,
@@ -128,7 +129,7 @@ describe("delivery-policy-recorder", () => {
     });
     assert.equal(
       readLedger(home).latest.get("berlysia/dotfiles")?.scope,
-      "merge",
+      "local",
     );
   });
 

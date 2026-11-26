@@ -116,7 +116,10 @@ it("missing and invalid have their own lines", () => {
 // ghtkn の資格情報で止まっているときは、refresh/list ではなく unlock を指す。
 // 案内は固定の文で、行に差し込むのは記録の code だけ。
 const UNLOCK: ReadonlyArray<readonly [FeedbackError, string]> = [
-  ["credentials-locked", "→ ghk unlock mine"],
+  [
+    "credentials-locked",
+    "→ ghk unlock mine（AI は待つなら ghk wait mine を background で）",
+  ],
   ["credentials-agent-down", "→ ghtkn agent を起動してから ghk unlock mine"],
   ["credentials-unavailable", "→ 対話端末で ghk unlock mine"],
 ];

@@ -17,7 +17,7 @@ const USAGE = "Usage: ghk wait [mine|pat|org|all] [--timeout <minutes>]";
 
 export function parseWaitArgs(args: string[]): WaitOptions {
   let target: WaitTarget | undefined;
-  let timeoutMinutes = 60;
+  let timeoutMinutes = 1440;
   let hasTimeout = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -28,10 +28,10 @@ export function parseWaitArgs(args: string[]): WaitOptions {
         !value ||
         !/^\d+$/.test(value) ||
         Number(value) < 1 ||
-        Number(value) > 480
+        Number(value) > 1440
       ) {
         throw new Error(
-          "--timeout must be specified once, in whole minutes from 1 to 480",
+          "--timeout must be specified once, in whole minutes from 1 to 1440",
         );
       }
       hasTimeout = true;

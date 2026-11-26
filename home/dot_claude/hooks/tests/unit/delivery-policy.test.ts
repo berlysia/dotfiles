@@ -251,7 +251,7 @@ describe("question", () => {
     );
     assert.deepEqual(
       method.options.map((o) => o.label),
-      ["via-pr", "no-pr"],
+      ["via-pr", "no-pr", "local"],
     );
   });
 
@@ -291,8 +291,11 @@ describe("question", () => {
 });
 
 describe("scope values", () => {
-  it("has the five scopes, and push and direct are valid ledger lines while land is not", () => {
-    assert.deepEqual([...SCOPES], ["commit", "push", "pr", "merge", "direct"]);
+  it("has the six scopes, and push and direct are valid ledger lines while land is not", () => {
+    assert.deepEqual(
+      [...SCOPES],
+      ["commit", "push", "pr", "merge", "direct", "local"],
+    );
     const ledger = ledgerOf(LINE("push"), LINE("direct"));
     assert.deepEqual(ledger.invalid, []);
     assert.equal(ledger.latest.get("berlysia/dotfiles")?.scope, "direct");
@@ -327,6 +330,11 @@ describe("scope values", () => {
   });
 
   it("scopeFromAnswers maps the pair, and rejects labels of the other question", () => {
+    assert.equal(scopeFromAnswers("merge", "local"), "local");
+    assert.equal(scopeFromAnswers("push", "local"), "push");
+    const localLedger = parseLedger(LINE("local"));
+    assert.deepEqual(localLedger.invalid, []);
+    assert.equal(localLedger.latest.get("berlysia/dotfiles")?.scope, "local");
     assert.equal(scopeFromAnswers("merge", "no-pr"), "direct");
     assert.equal(scopeFromAnswers("merge", "via-pr"), "merge");
     assert.equal(scopeFromAnswers("pr", "no-pr"), "pr");

@@ -416,10 +416,11 @@ const WAIT_USAGE = "Usage: sshk wait [--timeout <minutes>]";
 const WAIT_PROBE_TIMEOUT_MS = 2000;
 const WAIT_INTERVAL_MS = 2000;
 
-// One option that takes whole minutes from 1 to 480, given at most once.
+// One option that takes whole minutes up to the specified limit, given at most once.
 function parseMinutesOption(
   option: string,
   args: string[],
+  maxMinutes: number,
 ): number | undefined {
   let minutes: number | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -430,10 +431,10 @@ function parseMinutesOption(
       !value ||
       !/^\d+$/.test(value) ||
       Number(value) < 1 ||
-      Number(value) > 480
+      Number(value) > maxMinutes
     ) {
       throw new Error(
-        `${option} must be specified once, in whole minutes from 1 to 480`,
+        `${option} must be specified once, in whole minutes from 1 to ${maxMinutes}`,
       );
     }
     minutes = Number(value);
@@ -442,13 +443,15 @@ function parseMinutesOption(
 }
 
 export function parseWaitArgs(args: string[]): { timeoutMinutes: number } {
-  return { timeoutMinutes: parseMinutesOption("--timeout", args) ?? 60 };
+  return {
+    timeoutMinutes: parseMinutesOption("--timeout", args, 1440) ?? 1440,
+  };
 }
 
 export function parseUnlockArgs(args: string[]): {
   lifetimeMinutes: number | undefined;
 } {
-  return { lifetimeMinutes: parseMinutesOption("--lifetime", args) };
+  return { lifetimeMinutes: parseMinutesOption("--lifetime", args, 480) };
 }
 
 // Asks the fixed agent whether it holds a key, by the exit code of ssh-add -l

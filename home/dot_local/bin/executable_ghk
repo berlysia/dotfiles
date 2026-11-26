@@ -19,7 +19,7 @@ Usage: ghk <subcommand> [args]
                                 Does not need a human.
   status                        Show all three agents and any refresh-pending notice.
   wait [mine|pat|org|all] [--timeout <minutes>]
-                                Wait for open agents (default: all, 60 minutes; range 1-480).
+                                Wait for open agents (default: all, 1440 minutes; range 1-1440).
                                 all means mine and org, excluding PAT. Does not need a human.
   login-org                     Sign in for the org OAuth token and store it in 1Password.
   revoke-old                    Not available yet (plan-3).
