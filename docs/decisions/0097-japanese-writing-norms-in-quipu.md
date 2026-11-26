@@ -1,6 +1,6 @@
-# ADR-0096: 日本語の文章の規範を quipu に移し、ja系のスキル8つを消す
+# ADR-0097: 日本語の文章の規範を quipu に移し、ja系のスキル8つを消す
 
-日本語の文章の規範を持つ ja系のスキル8つを消し、入口のスキルが読む規範を quipu のスキルと札の quipu-card に付け替える。利用者が、ja系のスキルを消して規範を quipu に移すと決めたためである。形態素解析による検出、受領証、語の一覧、hook は dotfiles に残す。quipu の中の規範の書き方は決めない。
+日本語の文章の規範を持つ ja系のスキル8つを消し、入口のスキルが読む規範を quipu のスキルと札の quipu-card に付け替える。利用者が規範を quipu に移すと決めたためで、形態素解析による検出、受領証、語の一覧、hook は dotfiles に残す。quipu の中の規範の書き方は決めない。
 
 ## Status
 
@@ -26,7 +26,7 @@ dotfiles は、日本語の文章の規範を ja系のスキル8つ（ja-core、
 
 ### K2: quipu は master を追う
 
-quipu はバージョンを固定せず、apply のたびに master を取得して build する。build や配置に失敗したら、apply の最後に失敗を知らせ、復旧の手順を示す。
+quipu はバージョンを固定せず、master を取得して build する。apply が quipu を取得するのは、前の取得から 168 時間（refreshPeriod）が過ぎたときである。すぐに取得するときは `chezmoi apply --refresh-externals` を使う。build や配置に失敗したら、apply の最後に失敗を知らせ、復旧の手順を示す。
 
 ### 決定しないこと
 
