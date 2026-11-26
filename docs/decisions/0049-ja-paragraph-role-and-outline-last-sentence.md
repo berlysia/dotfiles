@@ -62,7 +62,7 @@ structure.md の 2 件は、先頭の文と末尾の文が別の話題を述べ�
 ## References
 
 - 役割と入口の 2 層: ADR-0036
-- 役割の手順: `.skills/ja-paragraph/SKILL.md`
+- 役割の手順: `git show e754f4d14:.skills/ja-paragraph/SKILL.md`
 - 段落の文の分け方と `outline`: `home/dot_local/share/japanese-check/analyze.ts`
 - 入口の「役割:」の行の正本: `.github/scripts/check-skill-refs.sh`
 - 段落の作法の調べもの（作業の中で使い、リポジトリには残していない）:

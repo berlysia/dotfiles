@@ -308,12 +308,21 @@ interface CheckInput {
   apmText: string;
 }
 
+const quipuNamesResult = spawnSync(
+  "bash",
+  [join(REPO_ROOT, "scripts/skill-inventory.sh"), "quipu-names"],
+  { encoding: "utf8" },
+);
+strictEqual(quipuNamesResult.status, 0, quipuNamesResult.stderr);
+const quipuNames = quipuNamesResult.stdout.trim().split("\n");
+
 /** Returns the problems of every declaration under skillsDir; empty when none. */
 function checkDeclarations({ skillsDir, apmText }: CheckInput): string[] {
   const problems: string[] = [];
   const known = new Set([
     ...readdirSync(skillsDir),
     ...extractApmSkillNames(apmText),
+    ...quipuNames,
   ]);
   const { declarations, skipped } = readDeclarations(skillsDir);
   for (const { skill, reason } of skipped) {
@@ -363,19 +372,16 @@ describe("skill declarations in the repository", () => {
     ok(names.has("docx"), "list form");
   });
 
-  it("has the directories the pr-description declaration names", () => {
-    const dirsInSkills = readdirSync(skillsDir);
-    for (const name of ["ja-core"]) {
-      ok(dirsInSkills.includes(name), name);
-    }
+  it("lists quipu-card in the external quipu inventory", () => {
+    ok(quipuNames.includes("quipu-card"));
   });
 
-  it("makes pr-description require only ja-core", () => {
+  it("makes pr-description require only quipu-card", () => {
     const declaration = readDeclarations(skillsDir).declarations.find(
       (d) => d.skill === "pr-description",
     );
     ok(declaration, "pr-description declaration");
-    deepStrictEqual(declaration.requires, ["ja-core"]);
+    deepStrictEqual(declaration.requires, ["quipu-card"]);
   });
 });
 

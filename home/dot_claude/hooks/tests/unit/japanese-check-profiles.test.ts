@@ -347,8 +347,8 @@ describe("tanteki's document types map to the profiles table", () => {
   });
 });
 
-describe("the ja-check skill runs the checks the profiles need", () => {
-  const text = () => skill("ja-check/SKILL.md");
+describe("the japanese-check skill runs the checks the profiles need", () => {
+  const text = () => skill("japanese-check/SKILL.md");
   it("passes --profile to every check of a tanteki document, the final draft included", () => {
     assert.match(text(), /check` はすべて `--profile/u);
     assert.match(text(), /最終稿にかける `check` も同じ指定/u);

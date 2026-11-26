@@ -4,9 +4,11 @@
 
 accepted (2026-10-27)
 
+ADR-0096 で、この ADR が指す ja系のスキルを消し、規範を quipu に移した（2026-11-26）。
+
 ## Context
 
-ADR-0036 は、日本語の文章スキルを、ルールを持つ役割（`ja-*`）と、読者と目的を持つ 4 つの入口（koncise、tanteki、yomiyasu、japanese-tech-writing）に分けた。入口は冒頭の `役割:` の行で読む役割を宣言する。ADR-0052（ja-explain-first の役割）で試験をしたところ、japanese-tech-writing を名前で呼び、原文なしで書かせると、`役割:` の行の役割を一つも読まなかった。ADR-0052 はこれを残る限界とし、`docs/plans/ja-skills-role-relations.md` に残件として記載した。
+ADR-0036 は、日本語の文章スキルを、ルールを持つ役割（`ja-*`）と、読者と目的を持つ 4 つの入口（koncise、tanteki、yomiyasu、japanese-tech-writing）に分けた。入口は冒頭の `役割:` の行で読む役割を宣言する。ADR-0052（ja-explain-first の役割）で試験をしたところ、japanese-tech-writing を名前で呼び、原文なしで書かせると、`役割:` の行の役割を一つも読まなかった。ADR-0052 はこれを残る限界とし、`git show e754f4d14:docs/plans/ja-skills-role-relations.md` に残件として記載した。
 
 2026-10-27 に、配布済みのスキルで同じ条件の試験を実施した。`claude -p --model sonnet --output-format stream-json` で、ツールは Read と Skill だけ、MCP は読み込ませず、判定は tool_use の Read の path で行った。
 

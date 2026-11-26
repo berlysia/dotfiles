@@ -54,4 +54,4 @@ shiori 0.3.0 が Markdown のコメントを読むようになったため、dot
 ## References
 
 - ADR-0047: 日本語文書のゲートが状態を置く場所
-- `.skills/ja-check/references/human-documents.md`: 注記の書き方と使い分け
+- `git show e754f4d14:.skills/ja-check/references/human-documents.md`: 注記の書き方と使い分け

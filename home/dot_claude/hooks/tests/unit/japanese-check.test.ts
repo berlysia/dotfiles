@@ -2532,7 +2532,7 @@ describe("check output CLI process", () => {
   });
 });
 
-describe("the rule table of the ja-check skill", () => {
+describe("the rule table of the japanese-check skill", () => {
   it("names every rule check can report, each with its own question", () => {
     const rules = [
       "nominalized-action",
@@ -2560,7 +2560,10 @@ describe("the rule table of the ja-check skill", () => {
     );
     const skill = readFileSync(
       fileURLToPath(
-        new URL("../../../../../.skills/ja-check/SKILL.md", import.meta.url),
+        new URL(
+          "../../../../../.skills/japanese-check/SKILL.md",
+          import.meta.url,
+        ),
       ),
       "utf8",
     );

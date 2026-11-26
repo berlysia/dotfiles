@@ -36,9 +36,6 @@
 - [x] imozuru
 - [x] intent-alignment-triage
 - [x] issue-pr
-- [x] ja-explain-first
-- [x] ja-fact-preservation
-- [x] ja-paragraph
 - [x] japanese-tech-writing
 - [x] koncise
 - [x] learnings
@@ -75,9 +72,9 @@
 - [x] document-workflow-operator
 - [x] model-offloading
 - [x] disk-cleanup
-- [x] ja-core
 - [x] typescript-new-project
 - [x] figure-routing
+- [x] japanese-check
 
 ## External
 
@@ -106,10 +103,6 @@
 - [x] webapp-testing
 - [x] xlsx
 - [x] stop-describing-ui
-- [x] ja-doc-profile
-- [x] ja-structure
-- [x] ja-check
-- [x] ja-notation
 - [x] usage-budget
 - [x] chrome-extensions
 - [x] modern-web-guidance

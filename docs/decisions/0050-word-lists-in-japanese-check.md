@@ -80,10 +80,10 @@ yomiyasu 2.3.0 から 3.0.0 の語と句の型を、`review` の 58 項目とし
 
 ### このリポジトリの文書での候補の数
 
-`docs/decisions/` の 52 本と `.skills/ja-check/SKILL.md` に、新しい `check` を実行した。
+`docs/decisions/` の 52 本と `git show e754f4d14:.skills/ja-check/SKILL.md` に、新しい `check` を実行した。
 
 - `rule` ごとの合計: `word-jargon` 504、`translation-candidate` 413、`word-metaphor-verb` 131、`word-slop` 7
-- 1 文書あたりの `review` 候補の中央値は 6 件である。多かったのは `.skills/ja-check/SKILL.md` の 67 件、ADR-0036 の 51 件、ADR-0023 の 50 件であり、ほぼすべてが用語（検査、照合、走る）だった
+- 1 文書あたりの `review` 候補の中央値は 6 件である。多かったのは `git show e754f4d14:.skills/ja-check/SKILL.md` の 67 件、ADR-0036 の 51 件、ADR-0023 の 50 件であり、ほぼすべてが用語（検査、照合、走る）だった
 
 ユーザーは現行のまま受け入れることを選んだ。文書ごとに用語を宣言して候補から除外する仕組みは、残件として別途計画する。宣言した文書では比喩用法まで除外されるため、取り漏らしとのトレードオフになる（`docs/plans/japanese-check-detection-followups.md`）。
 
