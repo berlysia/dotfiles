@@ -55,8 +55,8 @@ skill() {
 }
 
 # Conditional-read sentences of koncise and japanese-tech-writing (ENTRY_COND_ROLES in the script).
-COND_KONCISE='1 つの依頼で、ほかの入口も順に指定されているときは、`../japanese-check/references/stacking.md` を読む。最後で、重ねた入口に tanteki か yomiyasu があるときは、`../japanese-check/SKILL.md` を読み、検査の段を行う。'
-COND_JTW='このスキルが最後で、重ねた入口に tanteki か yomiyasu があるときは、`../japanese-check/SKILL.md` を読み、検査の段を行う。'
+COND_KONCISE='1 つの依頼で、ほかの入口も順に指定されているときは、`../japanese-check/references/stacking.md` を読む。最後で、重ねた入口に tanteki か yomiyasu があるときは、`../japanese-check/SKILL.md` を読み、仕上げの検査を行う。'
+COND_JTW='このスキルが最後で、重ねた入口に tanteki か yomiyasu があるときは、`../japanese-check/SKILL.md` を読み、仕上げの検査を行う。'
 
 # entry_md <name> <mode> <body>: valid entry SKILL.md (title, C2 block, body). The "規範:" line holds
 # the always-read roles of ENTRY_ROLES in the script; koncise and japanese-tech-writing also get

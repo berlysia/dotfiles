@@ -176,7 +176,7 @@ rewrite でも、変えないこと、足さないこと、消さないこと、
 
 tanteki、yomiyasu、japanese-tech-writing と同時に使うときは、事実と意味を変えない規則（`../quipu/references/facts.md` の規則）を、ほかのどの規則よりも優先する。koncise は表記と文体を決めず、重ねたほかの入口（と、それが読む `../quipu/references/notation.md`）に任せる。koncise が決めるのは、構成と順序（何を先に、何を後ろへ置くか）だけである。
 
-1 つの依頼で、ほかの入口も順に指定されているときは、`../japanese-check/references/stacking.md` を読む。このスキルは機械の検査を持たないので、最後でなければ検査を走らせない。最後で、重ねた入口に tanteki か yomiyasu があるときは、`../japanese-check/SKILL.md` を読み、検査の段を行う。
+1 つの依頼で、ほかの入口も順に指定されているときは、`../japanese-check/references/stacking.md` を読む。このスキルは機械の検査を持たないので、最後でなければ検査を走らせない。最後で、重ねた入口に tanteki か yomiyasu があるときは、`../japanese-check/SKILL.md` を読み、仕上げの検査を行う。
 
 ---
 

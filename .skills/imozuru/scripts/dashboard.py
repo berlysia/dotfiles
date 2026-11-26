@@ -1797,7 +1797,7 @@ def guide_html(topics: list[dict]) -> str:
     return sentence_lines(f"""<h2><span lang="en">imozuru</span> 調査記録とは</h2>
 <p class="lead">imozuru で行った調査を、トピックごとに並べたダッシュボードである。トピックは1つの疑問について調べたひとまとまりのことを指す。過去のトピックとその文書を探し出し、それぞれがどこまで進んでどう終わったかを見比べられる。</p>
 <div class="card"><h3>スキルのフロー</h3>
-<p>imozuru は1つのトピックを、次の段の順に進める。各段の下の名前は、その結果が出る画面の項目である。</p>
+<p>imozuru は1つのトピックを、次の手順で進める。各手順の下の名前は、その結果が出る画面の項目である。</p>
 <ol class="flow" start="0">{flow}</ol></div>
 <div class="card"><h3>画面構成</h3>
 {shots or parts}

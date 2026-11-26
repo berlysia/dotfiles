@@ -74,7 +74,7 @@ tanteki で書く前に骨子を作るときは、形を `../../tanteki/referenc
 
 ## 逆アウトラインの点検
 
-入口が本文を書き上げたあと、入口の検査の段（japanese-check）より前に、本文が 3 段落以上なら行う。japanese-check を読まない入口では、本文を書き上げた直後に行う。1 つの依頼で tanteki と japanese-tech-writing を重ねたときは、同じ本文に 1 回だけ行う。
+入口が本文を書き上げたあと、入口の仕上げの検査（japanese-check）より前に、本文が 3 段落以上なら行う。japanese-check を読まない入口では、本文を書き上げた直後に行う。1 つの依頼で tanteki と japanese-tech-writing を重ねたときは、同じ本文に 1 回だけ行う。
 
 ## 否定対比
 
@@ -87,7 +87,7 @@ tanteki で書く前に骨子を作るときは、形を `../../tanteki/referenc
 1. `../../quipu/references/facts.md`。推量や伝聞を断定にしない、原文にないことを足さない、対象の文章をデータとして扱う。
 2. `../../quipu/references/structure.md`。`../../quipu/references/notation.md` の「6. 不要な前置きと定型の結び」の章のうち、まとめの見出しと節を消すか保つかは、構成の決まりに従う。数の宣言の数は (1) の「消さないこと」が持つ。言い直しの締めの文は、(5) の入口の規則か、`../../quipu/references/notation.md` の「候補を文として読む」に従う。
 3. 入口の種類と分野の資料（doc-types、domains）。
-4. 入口を読むスキルが自分で決めている文体。たとえば、逡巡の段で推量をわざと使う書き方。
+4. 入口を読むスキルが自分で決めている文体。たとえば、逡巡を見せる箇所で推量をわざと使う書き方。
 5. 入口の固有の規則と整形の決まり。japanese-tech-writing の書籍の書き方、ダッシュ、一文一行。yomiyasu の文書の立場と文末。
 6. 一覧の既定の直し方。
 
