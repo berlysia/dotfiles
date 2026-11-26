@@ -34,7 +34,7 @@ accepted (2026-10-23)
 
 - コードは `japanese-check/` の state・receipts・tracking と、`hooks/lib/japanese-document-gate/` の gate・discovery・publication・shared に分離された。`japanese-check/` は hooks を import しない
 - 配布後は、検査器のハッシュと配置先が変わるため、既存の記録はすべて `stale` または `missing` になる。追跡中の文書は `check` を再実行する
-- 限界は `.skills/ja-check/references/human-documents.md` に記載した。主なものは次のとおりである
+- 限界は `git show e754f4d14:.skills/ja-check/references/human-documents.md` に記載した。主なものは次のとおりである
   - 1 回のコマンド実行中に他者が同じ文書を変更すると、自身の変更として追跡する
   - ゲートは自己申告であり、故障を起こせば通過できる
   - `bash -c`、`eval`、スクリプト内の公開と、workflow dir 配下の本文ファイルは監視対象外とする

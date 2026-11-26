@@ -11,7 +11,7 @@
 #   See docs/decisions/0017-provisioning-after-deploy.md.
 #
 # This script deliberately initializes no toolchain and spawns no package
-# manager. Its whole job is to stat marker files.
+# manager. It checks marker files and deployed quipu reference files.
 #
 # Markers are echoed as-is. That is safe only while record_provisioning_failure
 # keeps to fixed key=value fields; if a writer ever copies command output, this
@@ -63,6 +63,52 @@ report_marker "$HOME/.claude/.skill-allow-failed" "skill-allow" \
 report_marker "$HOME/.claude/.skill-approvals-sync-failed" "skill-approvals" \
     "skill-approvals.md could not be updated with newly installed skills." \
     "bash {{ .chezmoi.workingTree }}/scripts/skill-inventory.sh sync-md (same arguments as run_after_update-skill-approvals), fix the reported error, then chezmoi apply"
+
+# Without an active version, the installer marker above reports the failure.
+case "${CHEZMOI_QUIPU_HOME:-}" in
+    /*) quipu_base=$CHEZMOI_QUIPU_HOME ;;
+    *) quipu_base="$HOME/.local/share" ;;
+esac
+if [ -d "$quipu_base/quipu-active" ]; then
+    checked_refs=$'\n'
+    check_quipu_ref() {
+        local skills_dir="$1" name="$2" key="$1/$2"
+        [[ "$checked_refs" != *$'\n'"$key"$'\n'* ]] || return 0
+        checked_refs+="$key"$'\n'
+        if [ ! -f "$skills_dir/quipu/references/$name.md" ]; then
+            failed=1
+            echo "[quipu-skills] Missing $skills_dir/quipu/references/$name.md" >&2
+            echo "[quipu-skills] Recover with: chezmoi apply" >&2
+        fi
+    }
+    for skills_dir in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/config/skills"; do
+        for entry in koncise tanteki yomiyasu japanese-tech-writing; do
+            [ -f "$skills_dir/$entry/SKILL.md" ] || continue
+            while IFS= read -r file; do
+                while IFS= read -r line || [ -n "$line" ]; do
+                    # Norm declarations also cover the C2 filename placeholder.
+                    if [[ "$line" == 規範:* ]]; then
+                        names="${line#規範:}"
+                        names="${names//,/ }"
+                        for name in $names; do
+                            case "$name" in
+                                facts|audience|structure|notation|paragraph|explain-first|card)
+                                    check_quipu_ref "$skills_dir" "$name" ;;
+                            esac
+                        done
+                    fi
+                    ref_pattern='\.\./quipu/references/([a-z-]+)\.md'
+                    while [[ "$line" =~ $ref_pattern ]]; do
+                        name="${BASH_REMATCH[1]}"
+                        matched="${BASH_REMATCH[0]}"
+                        check_quipu_ref "$skills_dir" "$name"
+                        line="${line#*"$matched"}"
+                    done
+                done < "$file"
+            done < <(find "$skills_dir/$entry" -type f \( -path "$skills_dir/$entry/SKILL.md" -o -path "$skills_dir/$entry/references/*.md" \) -print)
+        done
+    done
+fi
 
 exit "$failed"
 {{ end -}}

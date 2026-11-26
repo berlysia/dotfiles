@@ -65,7 +65,7 @@ ADR-0036「発火」節の「役割は入口からの参照か、名前での依
 
 ## References
 
-- 役割の手順: `.skills/ja-explain-first/SKILL.md`
+- 役割の手順: `git show e754f4d14:.skills/ja-explain-first/SKILL.md`
 - 常時ルール: `home/dot_claude/CLAUDE.md` の Language 節
 - 入口が読む役割の正本: `.github/scripts/check-skill-refs.sh` の `ENTRY_ROLES`
 - 役割と入口の分け方: ADR-0036

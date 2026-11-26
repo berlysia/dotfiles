@@ -302,7 +302,7 @@ function buildMessage(parts: {
       out.push(`ほか ${lines.length - MAX_REPORTED_HITS} 件`);
     }
     out.push(
-      "直すかどうかは文脈で決める。直し方に迷うときは ja-notation を読む。",
+      "直すかどうかは文脈で決める。直し方に迷うときは quipu の notation（`~/.claude/skills/quipu/references/notation.md`）を読む。",
     );
   }
   if (parts.seenCount > 0) {

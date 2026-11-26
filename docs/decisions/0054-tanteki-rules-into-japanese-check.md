@@ -85,4 +85,4 @@ Qiita の技術記事 34 万字（8,901 行）で比較したところ、design 
 
 - 前提の決定: ADR-0036（文章スキルの役割と入口）、ADR-0047（日本語文書のゲート）、ADR-0048（keep の印）、ADR-0051（形態素解析の語の契約）
 - コード（いずれも `home/dot_local/share/japanese-check/` 配下）: `blocks.ts`、`markdown.ts`、`data/profiles.json`
-- 手順: `.skills/ja-check/SKILL.md`、`.skills/tanteki/references/document-types.md`
+- 手順: `git show e754f4d14:.skills/ja-check/SKILL.md`、`.skills/tanteki/references/document-types.md`
