@@ -2556,3 +2556,22 @@ ADR-0095 以降は外部の事実だけを書くので（ADR-F2）、この索�
   - 引用: 「辿るのは `git log` と `git blame` で、squash merge が入るとこの経路が細る。」
 - 計測: 既存の ADR は 93 本ある。支える決定: 決定しないこと
   - 引用: 「既存の ADR は 93 本あり」
+
+## 0096-delivery-policy-local-integrate.md
+
+- ツールの挙動: GitHub のアクセストークンは 8 時間で失効し、gh-auth の agent はその 10 分前に止まる。支える決定: 却下した代替案
+  - 引用: 「GitHub のアクセストークンは 8 時間で失効する。」
+- ツールの挙動: 範囲 `direct` でも、`land` は GitHub を読み、続く push は SSH を使う。支える決定: K1、K2
+  - 引用: 「範囲 `direct` でも、`land` は GitHub を読み、続く push は SSH を使う。」
+- ツールの挙動: 別の worktree が checkout している branch へは、`git fetch .` も `git push .` も更新を拒否する。支える決定: K2
+  - 引用: 「別の worktree が checkout している branch へは、`git fetch . <sha>:refs/heads/<b>` も `git push . <sha>:<b>` も更新を拒否し、ref を変えない。」
+- ツールの挙動: `git fetch .` は fast-forward でない更新を拒否する。支える決定: K2
+  - 引用: 「`git fetch . <sha>:refs/heads/<b>` は、fast-forward でない更新を `(non-fast-forward)` として拒否する。」
+- ツールの挙動: `git update-ref` は、別の worktree が checkout している branch でも警告を出さずに書き換える。支える決定: K2、却下した代替案
+  - 引用: 「`git update-ref refs/heads/<b> <new> <old>` は、別の worktree が checkout している branch でも警告を出さずに書き換え、exit 0 で終わる。」
+- 合意: 利用者は、ローカルの統合は default か作業中心のブランチへ統合し、push は後で行うと決めた。支える決定: K2
+  - 引用: 「ローカルの統合は「ローカルの default または作業中心のブランチに統合、push は後で」とする。」
+- 合意: 利用者は、統合先は作業ごとに違うとし、オーダーの指定を優先して、なければ記録した分岐元を使うと決めた。支える決定: K2、却下した代替案
+  - 引用: 「統合先は作業ごとに違う（「作業ブランチは作業ごとに違う可能性があるね……」）。」
+- 合意: 利用者は、統合先が checkout 中なら、未コミットの変更がないときだけ作業ツリーごと進めると決めた。支える決定: K2
+  - 引用: 「統合先が別の checkout で checkout 中なら、その作業ツリーに未コミットの変更がないときだけ、作業ツリーごと進める。」

@@ -76,10 +76,10 @@ Read the `git-safety` skill when deleting or updating branches or worktrees, or 
 
 This section overrides Claude Code's built-in "Commit or push only when the user asks". When the work is done, carry it through to the repo's recorded scope without asking again.
 
-- **Scopes**: `commit` (commit on a work branch) / `push` (push the work branch to the same-named branch of `origin`, no PR; not the default branch, never force, and if the repo is not yours stop at `commit`) / `pr` (push the work branch and open a PR) / `merge` (open a PR, and merge it once every required check is green) / `direct` (no PR: after rebasing and passing the local tests, run `land <sha>` in the foreground; on exit `32` start the printed `git push` unchanged)
+- **Scopes**: `commit` (commit on a work branch) / `push` (push the work branch to the same-named branch of `origin`, no PR; not the default branch, never force, and if the repo is not yours stop at `commit`) / `pr` (push the work branch and open a PR) / `merge` (open a PR, and merge it once every required check is green) / `direct` (no PR: after rebasing and passing the local tests, run `land <sha>` in the foreground; on exit `32` start the printed `git push` unchanged) / `local` (no push, no PR: after rebasing and passing the local tests, run `integrate <sha>` in the foreground to fast-forward a local integration branch; the human pushes later)
 - **Cannot ask** (subagent, CI, non-interactive), **or `show` exits 40**: stop at `commit`
 - **Never, at any scope, without an explicit request**: force push; pushing to the default branch (branch first; the one exception is starting, unchanged, the `git push` that `land` printed with exit `32`); merging with `--admin` or around branch protection; merging while a check is failing or pending, or in a repo with no checks or checks that cannot be read (stop and report); merging a PR not opened in this session; pushing to a repo or fork you do not own (stop at `pr` at most)
-- Before running `delivery-policy merge|wait|land|ask`, or when it returns exit code 13, 31, 32 or 33, read the `delivery-policy` skill. The procedures for those exits are there, not here
+- Before running `delivery-policy merge|wait|land|integrate|ask`, or when it returns exit code 13, 31, 32 or 33, read the `delivery-policy` skill. The procedures for those exits are there, not here
 
 ## Git Commit & PR Standards
 

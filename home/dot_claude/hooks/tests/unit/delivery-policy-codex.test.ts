@@ -127,7 +127,14 @@ afterEach(() => {
 
 describe("Codex delivery-policy answer recording", () => {
   it("records each exact scope once from the parent's real user message", () => {
-    for (const scope of ["commit", "push", "pr", "merge", "direct"] as const) {
+    for (const scope of [
+      "commit",
+      "push",
+      "pr",
+      "merge",
+      "direct",
+      "local",
+    ] as const) {
       const f = fixture();
       const nonce = ask(f);
       assert.match(nonce, /^[a-f0-9]{32}$/);
@@ -187,6 +194,7 @@ describe("Codex delivery-policy answer recording", () => {
       (nonce) => user(` delivery-policy ${REPO} commit ${nonce}`),
       (nonce) => user(`delivery-policy elsewhere/repo commit ${nonce}`),
       (nonce) => user(`delivery-policy ${REPO} unknown ${nonce}`),
+      (nonce) => user(`delivery-policy ${REPO} Local ${nonce}`),
       (nonce) => user(`Quote: delivery-policy ${REPO} commit ${nonce}`),
       (nonce) =>
         user(

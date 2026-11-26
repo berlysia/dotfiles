@@ -660,6 +660,13 @@ describe("delivery-policy CLI", () => {
     const codexDeps: DeliveryPolicyCliDeps = { ...deps(), codexSession };
     assert.equal(await runDeliveryPolicyCli(["ask"], codexDeps), 0);
     const question = JSON.parse(out) as { nonce: string; reply: string };
+    const details = JSON.parse(out) as {
+      scopes: Array<{ label: string; description: string }>;
+      instruction: string;
+    };
+    const local = details.scopes.find((scope) => scope.label === "local");
+    assert.match(local?.description ?? "", /push.*fast-forward/);
+    assert.match(details.instruction, /local/);
     assert.match(question.nonce, /^[a-f0-9]{32}$/);
     assert.equal(
       question.reply,
@@ -735,7 +742,11 @@ describe("delivery-policy CLI", () => {
     assert.equal(!resolved.ok && resolved.exitCode, 2);
     const relative = resolveCliDeps(["--cwd", "relative", "show"]);
     assert.equal(relative.ok, false);
-    const good = resolveCliDeps(["--cwd", tmpdir(), "show"]);
+    const good = resolveCliDeps(
+      ["--cwd", tmpdir(), "show"],
+      undefined,
+      tmpdir(),
+    );
     assert.equal(good.ok && good.args.join(" "), "show");
   });
 
