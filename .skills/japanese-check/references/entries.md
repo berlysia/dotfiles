@@ -4,11 +4,11 @@ tanteki、yomiyasu、koncise、japanese-tech-writing が、単独で使うとき
 
 ## 種類の決め方
 
-文書の種類と読み手の決め方は、`../../quipu/references/audience.md` に従う。入口ごとの既定は次のとおりである。
+文書の種類と読者の決め方は、`../../quipu/references/audience.md` に従う。入口ごとの既定は次のとおりである。
 
-- tanteki と yomiyasu は、文書の種類と読み手を判定する。koncise と japanese-tech-writing は判定しない。
+- tanteki と yomiyasu は、文書の種類と読者を判定する。koncise と japanese-tech-writing は判定しない。
 - 尋ねないときは、tanteki は最も近い種類に決める。yomiyasu は種類を決めない。
-- tanteki は、種類を決めたら、尋ねたかどうかによらず、作業メモに `種類: <tanteki の種類>` の 1 行を書く。区分と読み手はこの行に混ぜず、別の行に書く。
+- tanteki は、種類を決めたら、尋ねたかどうかによらず、作業メモに `種類: <tanteki の種類>` の 1 行を書く。区分と読者はこの行に混ぜず、別の行に書く。
 - 原文にも資料にも用語の説明が無いときは、yomiyasu は「ここに説明が必要です」の印を置き、tanteki は確かめたい点に出す。
 
 ## 一覧の直し方の欄の扱い
@@ -16,7 +16,7 @@ tanteki、yomiyasu、koncise、japanese-tech-writing が、単独で使うとき
 `../../quipu/references/notation.md` の一覧の直し方の欄には、yomiyasu 固有の手順への参照が混じる。読む入口が持つものだけを当てる。
 
 - 欄が yomiyasu の SKILL.md の節、「筆者に確かめたい点」の欄、種類の資料（doc-types）、語の一覧（lists）を指しているとき、読む入口がそれに相当するものを持っていれば、その指す先に従う。持っていない入口は、その参照を「直し方の考え」として読む。
-- 一覧の本文に書かれた例外（メールや手紙の結びの挨拶は残す、など）を当てるときは、tanteki と yomiyasu は、文書の種類と読み手を判定してから、その例外に該当するかを決める。japanese-tech-writing は種類を判定しない。本文から読み取れる例外だけを当てる。
+- 一覧の本文に書かれた例外（メールや手紙の結びの挨拶は残す、など）を当てるときは、tanteki と yomiyasu は、文書の種類と読者を判定してから、その例外に該当するかを決める。japanese-tech-writing は種類を判定しない。本文から読み取れる例外だけを当てる。
 - yomiyasu の種類の資料（doc-types）と分野の資料（domains）にだけ書かれた例外は、それを持たない入口（tanteki、japanese-tech-writing）は当てない。一覧の既定の直し方を当てる。
 
 ## 英語を写した言い方を残して報告するときの出し先
