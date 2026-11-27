@@ -38,39 +38,15 @@ ADR: `docs/decisions/0010-context-md-mechanism.md`
 
 ### Document Workflow 用語
 
-- **モード判定**: `plan.md-only`（3〜5 ステップ + 単一判断）／`spec + plan-N`（3〜5 ステップ + 複数判断、または 6 ステップ以上、または複数サブシステム）／`mechanical-lane`（4 条件 AND で `plan.md-only` に縮約、ADR-0009）
-- **三状態承認**: 各成果物は `Plan Status`（draft/complete）+ `Review Status`（pending/pass/needs-work/blocker）+ `Approval Status`（pending/approved、人間のみ）の三状態を満たすことで実装可能になる。
-- **hash 機構**:
-  - `auto-review hash`: 成果物全体のハッシュ（marker と実ファイルの照合用）
-  - `design-hash`: Key Decisions / Files / Scope / Tasks セクションのみのハッシュ
-  - `review-hash`: Key Decisions / Alternative Approaches / Files / Scope / Tasks のハッシュ。同一 round での再 stamp 可否の判定に使う（ADR-0090）。
-  - `parent-spec-hash`: `plan-N.md` が指す `spec.md` のハッシュ（K7 連鎖検証用）
-- **K7 連鎖検証**: `document-workflow-guard` hook が実装系書き込み時に、(a) `spec.md` の三状態 + hash 一致、(b) 対象ファイルが属する `plan-N.md` の三状態 + hash 一致、(c) `plan-N.md` の `parent-spec-hash` と現在の `spec.md` hash 一致を検証する。いずれか欠けると conservative deny とする。
-- **off-plan-writes 緩和**: 実装フェーズで `Files` セクション外へ書き込む際、`spec` + `plan` の三状態 + hash 一致を満たしていれば deny ではなく warn + `<wfDir>/off-plan-writes.log` 記録へ降格する。
-- **レビューは 1 round（ADR-0090）**: 1 文書のレビューは 1 round までとする。次の round を起こせるのは、人間が認めた `round --extend --reason` のみである。`stamp` は指摘を反映した後に `pass` で 1 回実行する。
-- **3 つの行き先**: 採用した指摘を「計画で決める」（戻せない決定、セキュリティ上の問題、目的を果たさないもの）、「テストを書く」（通常の使い方で頻繁に発生する欠陥）、「実装で拾う」（それ以外。`impl-notes.md`）の 3 つに分類する。
-- **テストの証跡**: 実行層文書の `stamp` の前提条件。`workflow-test-evidence` が、新規テストの失敗記録または理由付きのテストなし記録を `test-evidence.log` に出力する。
-- **Reviewer Outputs (Round N)**: `workflow.md` 5.1 で MANDATORY。各 reviewer の verdict と主指摘（1〜2 文）を auto-review marker 直前に追記する。
-- **intent triage**: `workflow.md` step 6 で MANDATORY。divergent（本来の意図を歪める指摘）を除外する。「未実装機能のリスク対策」「dominant axis を勝手に変える」「先回り対応」が典型パターンである。
-- **常時必須レビュアー（層別）**:
-  - spec 層 4 名: `logic-validator` + `scope-justification-reviewer` + `decision-quality-reviewer` + `greenfield-perspective-reviewer`
-  - plan 層 2 名 + コンテンツベース: `logic-validator` + `scope-justification-reviewer` + content-selected（`architecture-boundary-analyzer` / `security-vulnerability-analyzer` / `data-contract-evolution-evaluator` / `test-quality-evaluator` 等から最大 3 名）
-  - SSoT は `SPEC_REVIEWERS` / `PLAN_REVIEWERS` 定数（実体は `lib/workflow-review-core.ts`、`plan-review-automation.ts` が re-export）。
-- **ADR-0015 の語彙**:
-  - **workflow-cli**: `status` / `round` / `stamp` / `triage` で Review Status・marker・Reviewer Outputs 骨格・triage marker を書き込む CLI。モデルは hash を転記せず、Approval 行には触れない。
-  - **reviewer-runs.log**: `reviewer-run-recorder`（PostToolUse `Agent`）が記録する reviewer 起動台帳。`stamp` は必須 reviewer の証跡がなければ通過しない。
-  - **workflow-bash-sync**: PostToolUse `Bash` で wfDir 文書の内容 hash 差分を検知して推奨を出す hook。subagent 由来（`agent_id` あり）は対象外とする。
-  - **tripwire**: gate 閉時のリポジトリ内書き換えを rolling `git status` baseline で事後検知する機構（`.tripwire-baseline` / `.tripwire-disabled`）。
-  - **診断 deny**: guard の deny 出力は「不成立条件・検出した status 行・次にやるべきこと」で構成する。`lib/workflow-gate.ts` の `diagnoseGate` を CLI `status` と共有している。
-  - **pointer**: 同一 round 内の 2 回目以降の推奨は 160B 以下に収める。全文表示は `## Reviewer Outputs (Round N)` の数が増えた最初の変更時のみ行う。
-  - **operator guide / reference skill**: `rules/workflow.md`（13KB 以下、行動順）と `.skills/document-workflow-reference/SKILL.md`（機構仕様）の分離。
-- **ADR-0028 の語彙**:
-  - **委任（delegation）**: 人間が spec の承認時に選択すると、spec の `## Scope` に収まる `plan-N.md` が個別の承認なしで gate を通過する。記録は `approvals.log` の `spec.md` 行における `delegate: "plans-in-scope"` である。
-  - **`## Scope`**: `spec.md` に記載する、委任された `plan-N.md` が書き込み可能なパスの一覧。行の文字・長さ・形式に制約があり、違反があると全体が無効になる。
-  - **保護対象**: `Scope` に記載しても委任されないパス（承認機構の実装、設定、決定記録、モデルが従う指示）。`lib/workflow-files.ts` の定数で定義している。
-  - **classifyPlan**: `plan-N.md` を `approved` / `delegated` / `blocked` に分類する gate の関数。書き込み判定・診断・`status` がこれを参照する。
-  - **委任のみの実装フェーズ（delegated-only）**: 人間が承認した `plan-N.md` がなく、委任で通る plan のみが存在する状態。off-plan 緩和は `Scope` 内に限定され、インタプリタ書き込み検査と tripwire は有効なまま残る。
-  - **delegation-uses.log**: 委任で通過させた書き込みをユーザーへ通知した記録。重複通知を防ぐための状態管理も兼ねる。
+機構の今の姿は書き写さない。仕組みは `@home/dot_claude/rules/workflow.md` と `@.skills/document-workflow-reference/SKILL.md`、守る契約は `@home/dot_claude/hooks/tests/CONTRACTS.md`、gate が保証する性質と残る反例は `@docs/formal/dw-gate/ledger.md` が持つ。ここには語の意味だけを置く。
+
+- **Contract Delta**: 設計層（spec.md、単層 plan.md）の中心の節。足す・変える・消す契約と、それを守るテストや性質を書く。承認はこの差分に対して行う
+- **三状態**: `Plan Status`・`Review Status`・`Approval Status`。Approval を承認にするのは人だけ
+- **hash の連鎖**: 文書の hash、design-hash、review-hash、`parent-spec-hash`。承認の後に本文が変わったことを検出する。人が見たことの証明は `approvals.log` の行だけが持つ
+- **委任**: spec の承認で、Scope に収まる plan-N を個別の承認なしで通すこと
+- **off-plan**: 承認の後、どの plan の Files にも無いファイルへの書き込み。拒まず警告する
+- **3 つの行き先**: 採用した指摘を「計画で決める」「テストを書く」「実装で拾う」に分けること
+- **tripwire**: gate が閉じている間のリポジトリの書き換えを事後に検知する仕組み
 
 ### Chezmoi 用語
 

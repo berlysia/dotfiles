@@ -70,7 +70,17 @@ export function docText({
   scopeHeading = "## Scope",
   extra = "",
 }) {
-  const parts = [`# ${title}`, "", "## Goal", goal, ""];
+  // DW-21: a pass stamp of a design document needs a Contract Delta row.
+  const parts = [
+    `# ${title}`,
+    "",
+    "## Goal",
+    goal,
+    "",
+    "## Contract Delta",
+    "- なし: model",
+    "",
+  ];
   if (keyDecisions) parts.push("## Key Decisions", "- K1", "");
   if (scope) parts.push(scopeHeading, fence(scope), "");
   if (files) parts.push(filesHeading, fence(files), "");
@@ -133,7 +143,17 @@ export function variantText(base, variant, parent = null) {
 }
 
 /** The ledger line this variant implies, or null. */
-export function variantLedger(name, text, variant, delegate = false) {
+/**
+ * The ledger line for one document variant. A plan-N.md line carries `spec`,
+ * the spec.md hash the user approved it against, as recordOne writes it.
+ */
+export function variantLedger(
+  name,
+  text,
+  variant,
+  delegate = false,
+  spec = undefined,
+) {
   if (variant === "ledger-none") return null;
   const hash = variant === "ledger-stale" ? STALE : hashOf(text);
   return {
@@ -143,6 +163,7 @@ export function variantLedger(name, text, variant, delegate = false) {
     at: "2026-11-27T00:00:00.000Z",
     via: "utterance",
     ...(delegate ? { delegate: "plans-in-scope" } : {}),
+    ...(spec === undefined ? {} : { spec }),
   };
 }
 

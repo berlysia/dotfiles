@@ -2,7 +2,7 @@
 
 題が `contract <ID>: ` で始まるテストは、下の契約を守る。この台帳に領域があるテストのうち、印の無いものは消して書き直してよい（範囲は README_TESTING.md の「契約のテスト」）。
 契約を足す・変える・消すときは、台帳とテストを同じ commit で変える。消した契約の ID は `### Retired` に移し、再び使わない。
-hook と CLI を実プロセスでつないだシナリオで守るのは DW-1、2、3、8、13 だけである。ほかの契約は関数を直接呼ぶテストだけで守り、入口の配線が壊れても落ちない。
+hook と CLI を実プロセスでつないだシナリオで守るのは DW-1、2、3、8、10、13、21、22 だけである。ほかの契約は関数を直接呼ぶテストだけで守り、入口の配線が壊れても落ちない。
 形式モデル `docs/formal/dw-gate/` は、DW-1、2、9、10、14、17 と Core ideas の性質を、実装を import した全列挙で確かめる。gate が保証する性質と未解決の反例は、その `ledger.md` にある。
 
 ## DW: Document Workflow
@@ -20,8 +20,10 @@ hook と CLI を実プロセスでつないだシナリオで守るのは DW-1�
   - unit/document-workflow-contract.test.ts > contract DW-1: approval allows writes until the plan changes
   - unit/document-workflow-guard.test.ts > contract DW-1: allows Write after plan approval
   - unit/workflow-gate.test.ts > contract DW-1: evaluateTarget: a ledger entry for an older version does not approve the current one
-- DW-2: 二層では spec と、対象を `## Files` に持つ plan-N の両方が通る必要があり、`parent-spec-hash` が今の spec と違うか欠けると拒む
+- DW-2: 二層では spec と、対象を `## Files` に持つ plan-N の両方が通る必要があり、`parent-spec-hash` が今の spec と違うか欠けると拒む。利用者の plan-N の承認は、承認した時点の spec の版にだけ効く（台帳の行の `spec`）。spec が変わった後は、marker を今の spec に結び直しても、plan-N を承認し直すか委任の条件を満たすまで拒む
   - unit/document-workflow-contract.test.ts > contract DW-2: a newly approved spec invalidates its unchanged plan
+  - unit/document-workflow-contract.test.ts > contract DW-2: an approval of a plan-N.md holds only for the spec it was approved against
+  - unit/workflow-gate.test.ts > contract DW-2: a plan-N.md ledger line without spec no longer approves, and the plan is offered again
   - unit/document-workflow-guard.test.ts > contract DW-2: blocks Write when parent-spec-hash mismatches current spec.md hash (K7 stale plan detection)
   - unit/document-workflow-guard.test.ts > contract DW-2: blocks Write when parent-spec-hash field is omitted (K7 conservative deny on missing field)
 - DW-3: 会話での承認は、発話の全体が所定の形で、利用者が打ち、サブエージェントの外のときだけ記録する。記録が途中で止まっても、同じ発話をもう一度打てば完了する
@@ -47,7 +49,8 @@ hook と CLI を実プロセスでつないだシナリオで守るのは DW-1�
   - unit/workflow-cli.test.ts > contract DW-9: stamp still requires the re-run reviewers
   - unit/workflow-cli-one-round.test.ts > contract DW-9: refuses stamp without triage, then accepts it after triage
   - unit/workflow-cli-one-round.test.ts > contract DW-9: a stamp of a document without design sections writes a marker the gate reads
-- DW-10: 同じ round の再 stamp は、設計の節の hash が変わっていないときだけ通る
+- DW-10: 同じ round の再 stamp は、設計の節の hash が変わっておらず、plan-N では前の marker の `parent-spec-hash` が今の spec と同じときだけ通る
+  - unit/document-workflow-contract.test.ts > contract DW-10: a re-stamp in the same round is refused once the spec has changed
   - unit/workflow-cli-one-round.test.ts > contract DW-10: rejects changed Key Decisions in the same round
   - unit/workflow-cli-one-round.test.ts > contract DW-10: allows a risk edit after the first stamp
   - unit/workflow-files.test.ts > contract DW-10: Files and Scope are read only under the heading the review hash covers
@@ -81,5 +84,10 @@ hook と CLI を実プロセスでつないだシナリオで守るのは DW-1�
   - heavy/workflow-bash-sync.test.ts > contract DW-19: reports a gate-closed repo change outside wfDir, recorded via Bash-tripwire
 - DW-20: workflow dir は `.tmp/sessions` の下に限り、外を指す `--wf-dir` は既定の dir へ逃がさずに拒む
   - unit/workflow-cli.test.ts > contract DW-20: refuses a --wf-dir outside .tmp/sessions instead of falling back to the default dir
+- DW-21: spec と単層の plan の pass の stamp は、`## Contract Delta` に形式どおりの行が 1 行以上あるときだけ通る。`足す` と `変える` は空でない「守るもの」を、`なし` は空でない理由を要る
+  - unit/document-workflow-contract.test.ts > contract DW-21: a pass stamp of a design document needs a Contract Delta row
+- DW-22: `## Contract Delta`（plan-N は親の spec）に `足す` か `変える` の行がある計画では、`workflow-test-evidence --none` を拒む。`消す` と `なし` だけなら受ける
+  - unit/document-workflow-contract.test.ts > contract DW-22: --none is refused for a plan whose spec adds or changes a contract
+  - unit/document-workflow-contract.test.ts > contract DW-22: --none is accepted for a single-layer plan that changes no contract
 
 ### Retired

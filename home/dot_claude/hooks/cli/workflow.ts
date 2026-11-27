@@ -17,6 +17,10 @@
  * environment; `runWorkflowCli` itself stays pure.
  */
 
+import {
+  CONTRACT_DELTA_FORMAT,
+  parseContractDelta,
+} from "../lib/contract-delta.ts";
 import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
@@ -1157,6 +1161,16 @@ function cmdStamp(
     );
   }
 
+  // The design layer's center is its Contract Delta (DW-21): a pass stamp
+  // needs at least one well-formed row. Whether the rows are true is the
+  // reviewers' question.
+  if (verdict === "pass" && documentType !== "plan-numbered") {
+    const delta = parseContractDelta(oldContent);
+    if (!delta.ok) {
+      return err(`${docName}: ${delta.reason}. ${CONTRACT_DELTA_FORMAT}`);
+    }
+  }
+
   const reviewHash = computeReviewHash(oldContent);
   const roundMarkers = [...oldContent.matchAll(REVIEW_MARKER_REGEX)]
     .map((m) => m[0])
@@ -1173,6 +1187,27 @@ function cmdStamp(
       return err(
         `design sections changed or the prior review hash is missing; ask the user to run round ${docName} --extend --reason "<reason>"`,
       );
+    }
+    // The review of this round was given against the spec.md its marker
+    // names. A re-stamp that would move the plan to another spec.md is a
+    // new review, which only the human's extension starts.
+    if (documentType === "plan-numbered") {
+      const priorParent =
+        /(?:auto-review:|;)\s*parent-spec-hash=([^;\s]+)/.exec(
+          lastRoundMarker,
+        )?.[1];
+      const specPath = resolveWorkflowPaths(wfDir).spec;
+      const currentParent = existsSync(specPath)
+        ? computeDocumentHash(readFileSync(specPath, "utf-8"), SPEC_NORMALIZERS)
+        : null;
+      // A prior marker without the field was not written by stamp (stamp
+      // always writes it for plan-N.md); refusing it would stop nothing a
+      // tool Edit of the marker could not already do.
+      if (priorParent !== undefined && priorParent !== currentParent) {
+        return err(
+          `parent-spec-hash changed since this round's stamp (spec.md changed after the plan was reviewed); the plan needs a new review: ask the user to run round ${docName} --extend --reason "<reason>"`,
+        );
+      }
     }
   }
 

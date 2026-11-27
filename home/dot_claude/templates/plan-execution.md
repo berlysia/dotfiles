@@ -4,6 +4,8 @@
 
 > **Template usage**: 二層モードの実行層。1 つの spec から N 個の plan を切り出し、各 `plan-N.md` を独立して承認・実装する。ファイル名は `plan-1.md` / `plan-2.md` … とする（連番、欠番可）。
 
+実現する親の行: <spec.md の Contract Delta のうち、この plan が実現する行（`なし` の spec では `なし`）>
+
 ## Files
 
 実装で変更するファイルを **fenced code block + 1 行 1 パス（プロジェクトルート相対）** で列挙する。`document-workflow-guard` はこのコードブロックを `realpath` 完全一致でパースする。`#` 始まりの行と空行は無視され、それ以外の非パス行（インデント・タブ混入・複数パス連結等）は形式違反として実装がブロックされる。
@@ -79,7 +81,7 @@ plan に記載するのは、実行するまで確定できない決定事項の
 
 ## ISO 25010 具体テストケース
 
-stamp 前にテストケースを scratchpad へ実テストとして実装し、`workflow-test-evidence <doc> -- <command>` で失敗結果を記録する。証跡として認められるのは新規作成したテストの失敗記録のみである。テストを書けない計画（文書修正のみの計画等）は、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。
+stamp 前にテストケースを scratchpad へ実テストとして実装し、`workflow-test-evidence <doc> -- <command>` で失敗結果を記録する。証跡として認められるのは新規作成したテストの失敗記録のみである。親の spec（単層は自分）の Contract Delta に足す・変えるの行があれば、その契約を守るテストの失敗を記録する。テストを書けない計画は、Contract Delta が消すか `なし` だけのときに限り、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。
 
 `spec.md` で選択した品質特性について、具体的なテストケースを「入力/操作 → 期待される結果」形式で記述する。曖昧語（「正しく」「適切に」「問題なく」）は使用せず、境界値・異常値も具体的な値を明記する。
 

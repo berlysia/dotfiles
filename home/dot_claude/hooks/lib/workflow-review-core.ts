@@ -439,6 +439,14 @@ const REVIEW_FOCUS_LINE =
   "Reviewer briefs: report irreversible decisions and security issues; gaps blocking implementation; and ordinary-use defects with a test input and expected result.";
 
 /**
+ * The approval centers on the design document's `## Contract Delta`; the
+ * rest of the prose is disposable. stamp checks only that the rows are
+ * written (DW-21), so whether they are true is the reviewers' question.
+ */
+const CONTRACT_DELTA_FOCUS_LINE =
+  "Contract Delta (spec.md / plan.md; a plan-N.md names the parent rows it realizes): the approval centers on it. Check each row states observable behavior and names a test or property that exists or that the plan's test cases add; each 消す row has a reason; a なし row is true; no change outside the rows alters a contract.";
+
+/**
  * K6 pointer: emitted instead of the full recommendation when the document's
  * round count has not advanced since the last full-text emission. Kept under
  * 160 bytes (UTF-8) and always names `workflow-cli` as the next step so the
@@ -588,6 +596,7 @@ export function buildRecommendation(
       (r, i) => `${i + 1}. subagent_type: ${r.subagentType} — ${r.description}`,
     ),
     REVIEW_FOCUS_LINE,
+    CONTRACT_DELTA_FOCUS_LINE,
   );
 
   if (roundPlan.kind === "full" && isProseOnlyChange(planContent)) {
@@ -702,7 +711,7 @@ export function buildSummaryReminder(planPath: string): string {
     "",
     "## Executive Summary (Review Request)",
     "- **前提**: <どの作業か（文書の題・作業ツリー・ブランチ・session-id）→ spec.md と単層 plan.md は元のオーダーの引用、plan-N.md は親 spec の K-id / Scope → オーダー以降の発言と、その反映>",
-    "- **目指す状態**: <Goal。plan-N.md は担う K の完了像>",
+    "- **目指す状態**: <Goal と Contract Delta の行（承認の中心）。plan-N.md は担う K と親の行の完了像>",
     "- **今の状態**: <research.md で観察した現状>",
     "- **やり方**: <方針と Tasks の順、途中の確認点>",
     "- **確かめ方**: <テスト計画の「入力 → 期待結果」の主なもの。spec.md は選んだ品質特性>",

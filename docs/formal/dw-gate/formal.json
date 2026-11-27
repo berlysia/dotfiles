@@ -12,11 +12,11 @@
       "brokenBy": "gate-target-broken",
       "note": "DW-1, DW-2, DW-14, DW-17 (two-layer) and the Core ideas as one decision table over 17,507 abstract states; the real evaluateTarget decides.",
       "sync": {
-        "commit": "e399440feb440760ccbfa6e2cb0858433770c8df",
+        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "99ece177bcba34a6724357b94f6014fa9696a544975d91aad3827924371cea54"
+            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -24,7 +24,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval.ts",
-            "sha256": "9b03efc0da67c67b0961da87175dd8a8093e8fc7c5222c1cfaaa4e536c70c945"
+            "sha256": "f593b025fdb983609b6f43232a13f66b375b29b593ebc73172529aec045a6feb"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-marker.ts",
@@ -32,7 +32,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/document-hash.ts",
-            "sha256": "f2a0fc9e8fd7961a41e2cb89d3a816182e82e2bffad604178d8e5a17750abe19"
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
           }
         ]
       },
@@ -65,11 +65,11 @@
       "brokenBy": "history-human-broken",
       "note": "Core idea: only a human approves. Every sequence of four agent or human actions from an approved two-layer workflow, run through the real stamp and recorder.",
       "sync": {
-        "commit": "e399440feb440760ccbfa6e2cb0858433770c8df",
+        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "99ece177bcba34a6724357b94f6014fa9696a544975d91aad3827924371cea54"
+            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -77,7 +77,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval.ts",
-            "sha256": "9b03efc0da67c67b0961da87175dd8a8093e8fc7c5222c1cfaaa4e536c70c945"
+            "sha256": "f593b025fdb983609b6f43232a13f66b375b29b593ebc73172529aec045a6feb"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-marker.ts",
@@ -85,15 +85,15 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/document-hash.ts",
-            "sha256": "f2a0fc9e8fd7961a41e2cb89d3a816182e82e2bffad604178d8e5a17750abe19"
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
           },
           {
             "path": "home/dot_claude/hooks/cli/workflow.ts",
-            "sha256": "3984828067976ab1be3fee6e69bf62f70dec8e607fe2c4ed9a6d80923ab53a79"
+            "sha256": "da97ebdb28f27d9a0e6f1e22351825294f75e3c56b45d694f69e98224595cac3"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval-record.ts",
-            "sha256": "d1c70c5425782cf250fd97d8602d452e90e5122b5d478428dd50fa07a35549b3"
+            "sha256": "abb802a9f5df5ea4381b16b85d985a142f3832c990f47a859b29b1cd50d42fbd"
           }
         ]
       },
@@ -117,14 +117,17 @@
       "id": "review-hash-sections",
       "kind": "enumerate",
       "model": "review-hash-sections.mjs",
-      "imports": ["docs/formal/dw-gate/lib.mjs"],
+      "imports": [
+        "docs/formal/dw-gate/lib.mjs",
+        "home/dot_claude/hooks/lib/contract-delta.ts"
+      ],
       "property": "ReviewHashCoversGateSections",
       "expect": "hold",
       "role": "contract",
       "brokenBy": "review-hash-sections-broken",
       "note": "DW-10: review-hash covers every Files and Scope entry the gate reads, under every heading spelling.",
       "sync": {
-        "commit": "e399440feb440760ccbfa6e2cb0858433770c8df",
+        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -132,7 +135,11 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/document-hash.ts",
-            "sha256": "f2a0fc9e8fd7961a41e2cb89d3a816182e82e2bffad604178d8e5a17750abe19"
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/contract-delta.ts",
+            "sha256": "b02c104d797c908a40f32e2fb0644f5712911e001de4f91fc8dd6dfbc6c9b797"
           }
         ]
       }
@@ -143,11 +150,21 @@
       "model": "review-hash-sections-broken.mjs",
       "imports": [
         "docs/formal/dw-gate/lib.mjs",
-        "docs/formal/dw-gate/review-hash-sections.mjs"
+        "docs/formal/dw-gate/review-hash-sections.mjs",
+        "home/dot_claude/hooks/lib/contract-delta.ts"
       ],
       "property": "ReviewHashCoversGateSections",
       "expect": "violate",
-      "role": "broken-variant"
+      "role": "broken-variant",
+      "sync": {
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/contract-delta.ts",
+            "sha256": "b02c104d797c908a40f32e2fb0644f5712911e001de4f91fc8dd6dfbc6c9b797"
+          }
+        ],
+        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd"
+      }
     },
     {
       "id": "stamp-marker",
@@ -160,11 +177,11 @@
       "brokenBy": "stamp-marker-broken",
       "note": "DW-9 and the hash chain: the marker stamp writes is the marker the gate reads, for every subset of design sections.",
       "sync": {
-        "commit": "e399440feb440760ccbfa6e2cb0858433770c8df",
+        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
         "covers": [
           {
             "path": "home/dot_claude/hooks/cli/workflow.ts",
-            "sha256": "3984828067976ab1be3fee6e69bf62f70dec8e607fe2c4ed9a6d80923ab53a79"
+            "sha256": "da97ebdb28f27d9a0e6f1e22351825294f75e3c56b45d694f69e98224595cac3"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-marker.ts",
@@ -172,7 +189,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/document-hash.ts",
-            "sha256": "f2a0fc9e8fd7961a41e2cb89d3a816182e82e2bffad604178d8e5a17750abe19"
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
           }
         ]
       }
@@ -199,16 +216,15 @@
         "docs/formal/dw-gate/history-human.mjs"
       ],
       "property": "PlanApprovedAgainstCurrentSpec",
-      "expect": "violate",
-      "role": "finding",
-      "question": "After spec.md changes and the user approves it again, `workflow-cli stamp plan-1.md` in the same round (or a marker appended by a tool Edit) re-links the unchanged plan-1.md to the new spec, and the gate allows writes without a new review or a new approval of plan-1.md. rules/workflow.md says such a plan is reviewed and approved again. Should plan-1.md's approval be tied to the spec version it was approved against?",
-      "note": "Witness: editSpec, stampSpec, stampPlan, approveSpec.",
+      "expect": "hold",
+      "role": "contract",
+      "note": "DW-2: a user's approval of plan-1.md holds only for the spec.md it was approved against (the ledger line's spec). Was the q1 finding (witness editSpec, stampSpec, stampPlan, approveSpec) until decision 3.",
       "sync": {
-        "commit": "e399440feb440760ccbfa6e2cb0858433770c8df",
+        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "99ece177bcba34a6724357b94f6014fa9696a544975d91aad3827924371cea54"
+            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -216,7 +232,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval.ts",
-            "sha256": "9b03efc0da67c67b0961da87175dd8a8093e8fc7c5222c1cfaaa4e536c70c945"
+            "sha256": "f593b025fdb983609b6f43232a13f66b375b29b593ebc73172529aec045a6feb"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-marker.ts",
@@ -224,18 +240,34 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/document-hash.ts",
-            "sha256": "f2a0fc9e8fd7961a41e2cb89d3a816182e82e2bffad604178d8e5a17750abe19"
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
           },
           {
             "path": "home/dot_claude/hooks/cli/workflow.ts",
-            "sha256": "3984828067976ab1be3fee6e69bf62f70dec8e607fe2c4ed9a6d80923ab53a79"
+            "sha256": "da97ebdb28f27d9a0e6f1e22351825294f75e3c56b45d694f69e98224595cac3"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval-record.ts",
-            "sha256": "d1c70c5425782cf250fd97d8602d452e90e5122b5d478428dd50fa07a35549b3"
+            "sha256": "abb802a9f5df5ea4381b16b85d985a142f3832c990f47a859b29b1cd50d42fbd"
           }
         ]
       },
+      "timeoutSec": 300,
+      "brokenBy": "history-relink-broken"
+    },
+    {
+      "id": "history-relink-broken",
+      "kind": "enumerate",
+      "model": "history-relink-broken.mjs",
+      "imports": [
+        "docs/formal/dw-gate/lib.mjs",
+        "docs/formal/dw-gate/history-lib.mjs",
+        "docs/formal/dw-gate/history-human.mjs",
+        "docs/formal/dw-gate/history-relink.mjs"
+      ],
+      "property": "PlanApprovedAgainstCurrentSpec",
+      "expect": "violate",
+      "role": "broken-variant",
       "timeoutSec": 300
     },
     {
@@ -249,11 +281,11 @@
       "question": "When two plan-N.md list the same target, the first one in file-name order decides (plan-10.md sorts before plan-2.md), so a blocked plan denies a write that an approved plan lists. Is that the intended rule, and should the order be the plan number that `workflow-cli status` shows?",
       "note": "Fails closed (deny). workflow-gate.ts evaluateTarget says the first listing plan decides; findPlanNumberedFiles sorts by name, summarizePlans by number.",
       "sync": {
-        "commit": "e399440feb440760ccbfa6e2cb0858433770c8df",
+        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "99ece177bcba34a6724357b94f6014fa9696a544975d91aad3827924371cea54"
+            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -261,7 +293,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval.ts",
-            "sha256": "9b03efc0da67c67b0961da87175dd8a8093e8fc7c5222c1cfaaa4e536c70c945"
+            "sha256": "f593b025fdb983609b6f43232a13f66b375b29b593ebc73172529aec045a6feb"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-marker.ts",
@@ -269,7 +301,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/document-hash.ts",
-            "sha256": "f2a0fc9e8fd7961a41e2cb89d3a816182e82e2bffad604178d8e5a17750abe19"
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
           }
         ]
       }
@@ -285,11 +317,11 @@
       "question": "In single-layer mode an approved plan.md allows writes to any file, listed in its ## Files or not, with no warning and no off-plan-writes.log line. DW-17 and the Core ideas say a write to a file no plan lists is warned. Is single-layer meant to be exempt, so DW-17 should say two-layer only?",
       "note": "evaluateTarget returns allow for every target once plan.md is approved.",
       "sync": {
-        "commit": "e399440feb440760ccbfa6e2cb0858433770c8df",
+        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "99ece177bcba34a6724357b94f6014fa9696a544975d91aad3827924371cea54"
+            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -297,7 +329,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval.ts",
-            "sha256": "9b03efc0da67c67b0961da87175dd8a8093e8fc7c5222c1cfaaa4e536c70c945"
+            "sha256": "f593b025fdb983609b6f43232a13f66b375b29b593ebc73172529aec045a6feb"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-marker.ts",
@@ -305,7 +337,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/document-hash.ts",
-            "sha256": "f2a0fc9e8fd7961a41e2cb89d3a816182e82e2bffad604178d8e5a17750abe19"
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
           }
         ]
       }

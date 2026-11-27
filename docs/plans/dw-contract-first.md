@@ -1,6 +1,6 @@
 # Document Workflow の上の層を、検証できる契約へ移す
 
-決定 1、2、4、5 は完了した。決定 3 は未着手である。2026-11-24 のセッションで、ユーザーと以下の方針を決定した。この順序で、項目ごとに別の Document Workflow として進める。
+決定 1〜5 はすべて完了した。残るのは下の 2 つの残件と、決定 5 の台帳の確認質問 q2、q3 である。2026-11-24 のセッションで、ユーザーと以下の方針を決定した。この順序で、項目ごとに別の Document Workflow として進める。
 
 ## 背景
 
@@ -21,22 +21,13 @@ DW は条件 3 を単一の作業内でしか満たしておらず、条件 4 �
 
 1. **契約のテストを区別する**（済み）: タイトルの接頭辞 `contract DW-<番号>: ` と台帳 `home/dot_claude/hooks/tests/CONTRACTS.md` で区別する。ルールは `home/dot_claude/hooks/tests/README_TESTING.md` の「契約のテスト」に記載している。
 2. **コアアイデアは数行だけ書く**（済み）: 台帳の `### Core ideas` に 4 行で記載した。
-3. **DW の承認の中心を、契約の差分にする**: spec の中心は、追加・変更・削除する契約シナリオと性質とする。spec と plan の文章は使い捨てとし、7 日で削除されてよい。
+3. **DW の承認の中心を、契約の差分にする**（済み、2026-11-27）: 設計層の中心を `## Contract Delta` にし、stamp（DW-21）、テストの証跡（DW-22）、review-hash、レビューの観点をこの節に結んだ。決定 5 の q1 も直し、plan-N の承認を承認時の spec の版に結んだ（DW-2、DW-10）。仕組みは reference スキル「契約の差分」にある。
 4. **ADR の役割を縮める**: 済み（ADR-0094）。既存 ADR の仕分けも済み、索引 `docs/adr-facts.md` にある。台帳へ寄せるかは `adr-fact-choice-split.md` に残した。
-5. **形式モデルを DW の gate で試す**: 承認と gate の状態機械（hash の連鎖、承認条件）を formal-check で最初に検証する。済み（2026-11-27）。モデル、gate が保証する性質、未解決の反例 3 件（確認質問 q1〜q3）は `docs/formal/dw-gate/ledger.md` にある。決定 3 はこの台帳を前提に読む。
-
-進める順序は 3 が 1 の区別を前提とする。4 と 5 は独立して進めてよい。
-
-## 照合で分かった事実（2026-11-24 時点）
-
-- spec テンプレートの `## Architecture` と `## Experience Delta` は、記録移行の対応表（`.skills/document-workflow-reference/references/record-migration.md`）のいずれの行にもない。全体の構造を記述する節に行き先がない状態である。
-- root の `CONTEXT.md` の「Document Workflow 用語」は DW の現行設計の要約になっており、すでに実態と乖離している。workflow.md を「13KB 以下」と記載しているが、実際の上限は `home/dot_claude/hooks/tests/unit/workflow-md-budget.test.ts` の `BUDGET_BYTES`（14080）であり、実ファイルも 13KB を超えている。文書で現在の姿を保持すると実態とずれる実例である。
-- DW のルール、reference、テンプレートは、formal-check にも結合シナリオにも触れていない。`workflow-test-evidence` は「新しく書いたテストが落ちた記録」を求めるのみで、契約のテストかどうかは問わない。
-- dotfiles 内にある `formal.json` は、`.skills/formal-check/examples/` の 3 件のみである。
+5. **形式モデルを DW の gate で試す**: 承認と gate の状態機械（hash の連鎖、承認条件）を formal-check で最初に検証する。済み（2026-11-27）。モデル、gate が保証する性質、反例の確認質問は `docs/formal/dw-gate/ledger.md` にある。q1 は決定 3 で直した。q2、q3 は未回答である。
 
 ## 残件: 関数テストだけで守る契約にシナリオを足す
 
-台帳の契約のうち、hook や CLI を実プロセスで接続したシナリオで守るのは DW-1、2、3、8、13 のみである。DW-4〜7、9〜12、14〜18、20 は関数を直接呼び出すテストの印だけで守っており、入口の配線が壊れても失敗しない。DW-19（tripwire）は git を起動するため heavy に配置されており、PR の CI では実行されない。
+台帳の契約のうち、hook や CLI を実プロセスで接続したシナリオで守るのは DW-1、2、3、8、10、13、21、22 のみである。DW-4〜7、9、11、12、14〜18、20 は関数を直接呼び出すテストの印だけで守っており、入口の配線が壊れても失敗しない。DW-19（tripwire）は git を起動するため heavy に配置されており、PR の CI では実行されない。
 
 - 追加方法: `unit/document-workflow-contract.test.ts` と同様に、起動コマンドを `.settings.hooks.json.tmpl` から読み込み、作業場を `mkdtemp` で作成する。CLI の分岐（stamp、round の延長、Codex の証跡）は、review 台帳・reviewer 起動記録・Codex session 記録を作業場に組み立てる必要があり、入力形式は実際の記録から取得する。
 - 追加後は、台帳の参照をシナリオに差し替え、台帳冒頭の「実プロセス」の列挙を更新する。

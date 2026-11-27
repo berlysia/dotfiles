@@ -126,6 +126,28 @@ describe("workflow-approval (spec K8)", () => {
     assert.equal(r.readError, undefined);
   });
 
+  it("keeps spec only when it is a full hash", () => {
+    const wf = realpathSync(mkdtempSync(join(tmpdir(), "approvals-")));
+    appendApproval(wf, {
+      doc: "plan-1.md",
+      hash: H1,
+      session: "s",
+      at: "t",
+      spec: H2,
+    });
+    appendApproval(wf, {
+      doc: "plan-2.md",
+      hash: H1,
+      session: "s",
+      at: "t",
+      spec: H2.slice(1),
+    });
+    const r = readLatestApprovals(wf);
+    assert.equal(r.latest.get("plan-1.md")?.spec, H2);
+    assert.equal(r.latest.get("plan-2.md")?.spec, undefined);
+    assert.equal(r.latest.get("plan-2.md")?.hash, H1);
+  });
+
   it("keeps delegate only when it is the known value", () => {
     const wf = realpathSync(mkdtempSync(join(tmpdir(), "approvals-")));
     appendApproval(wf, {

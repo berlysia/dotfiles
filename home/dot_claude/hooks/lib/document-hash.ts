@@ -80,6 +80,7 @@ const PLAN_NORMALIZERS: ReadonlyArray<Normalizer> = SPEC_NORMALIZERS;
 
 const DESIGN_SECTION_HEADINGS = ["Files", "Key Decisions", "Scope", "Tasks"];
 const REVIEW_SECTION_HEADINGS = [
+  "Contract Delta",
   "Key Decisions",
   "Alternative Approaches (Greenfield View)",
   "Files",

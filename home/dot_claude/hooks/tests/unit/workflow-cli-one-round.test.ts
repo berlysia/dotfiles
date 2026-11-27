@@ -400,6 +400,21 @@ describe("re-stamping review sections", () => {
     assert.equal(readFileSync(f.path, "utf8"), before);
   });
 
+  it("rejects a changed Contract Delta in the same round", () => {
+    const f = fixture("spec.md");
+    assert.equal(f.stamp().exitCode, 0);
+    writeFileSync(
+      f.path,
+      readFileSync(f.path, "utf8").replace(
+        "- なし: fixture",
+        "- なし: fixture\n- 消す: DW-99",
+      ),
+    );
+    const result = f.stamp();
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stderr, /--extend/);
+  });
+
   it("contract DW-10: allows a risk edit after the first stamp", () => {
     const f = fixture();
     assert.equal(f.stamp().exitCode, 0);

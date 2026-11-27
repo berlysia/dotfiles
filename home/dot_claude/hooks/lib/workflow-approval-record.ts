@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
+import { computeDocumentHash, SPEC_NORMALIZERS } from "./document-hash.ts";
 import {
   type ApprovalDelegate,
   type ApprovalQuestion,
@@ -79,6 +80,8 @@ export function setApprovalLineApproved(path: string): boolean {
   return true;
 }
 
+const PLAN_NUMBERED_DOC = /^plan-[0-9]+\.md$/;
+
 export type RecordState = "recorded" | "loggedOnly" | "failed";
 
 export interface RecordResult {
@@ -109,6 +112,15 @@ export function recordOne(
   const path = resolve(wfDir, doc);
   let logged = false;
   try {
+    // A plan-N.md approval holds only for the spec.md it was approved
+    // against. The value is read here, never taken from a caller, so no
+    // route can bind an approval to a spec the user did not see.
+    const spec = PLAN_NUMBERED_DOC.test(doc)
+      ? computeDocumentHash(
+          readFileSync(resolve(wfDir, "spec.md"), "utf-8"),
+          SPEC_NORMALIZERS,
+        )
+      : undefined;
     appendApproval(wfDir, {
       doc,
       hash,
@@ -116,6 +128,7 @@ export function recordOne(
       at,
       via,
       ...(delegate === undefined ? {} : { delegate }),
+      ...(spec === undefined ? {} : { spec }),
     });
     logged = true;
     if (!lstatSync(path).isFile()) {

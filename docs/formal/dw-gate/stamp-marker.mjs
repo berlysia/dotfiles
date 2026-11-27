@@ -65,6 +65,10 @@ export function stampOnce(s) {
       "## Goal",
       "g",
       "",
+      // DW-21: a pass stamp of a design document needs a Contract Delta row.
+      "## Contract Delta",
+      "- なし: model",
+      "",
       ...s.sections.flatMap((h) => [`## ${h}`, SECTIONS[h], ""]),
       outputs,
       "## Approval",

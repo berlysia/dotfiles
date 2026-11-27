@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { changesContracts } from "../lib/contract-delta.ts";
 import { computeStampHash } from "../lib/document-hash.ts";
 import {
   isRegularDocument,
@@ -95,6 +96,22 @@ export async function runEvidenceCli(argv: string[]): Promise<number> {
       );
     }
     return exit;
+  }
+  // A plan that adds or changes a contract must show its new test failing
+  // (DW-22). plan-N.md carries no delta of its own; it realizes its spec's.
+  const deltaSource =
+    doc === "plan.md" ? docPath : resolve(target.wfDir, "spec.md");
+  let deltaText = "";
+  try {
+    deltaText = readFileSync(deltaSource, "utf8");
+  } catch {
+    deltaText = "";
+  }
+  if (changesContracts(deltaText)) {
+    process.stderr.write(
+      `--none refused: the Contract Delta of ${doc === "plan.md" ? "plan.md" : "spec.md"} adds or changes a contract, so record the new test failing: workflow-test-evidence ${doc} -- <command>\n`,
+    );
+    return 2;
   }
   try {
     recordNone(target.wfDir, doc, hash, reason ?? "");

@@ -119,6 +119,20 @@ describe("workflow-approval-record (spec K3/K5/K8)", () => {
       );
     });
 
+    it("binds a plan-N.md line to the current spec.md and leaves spec.md lines unbound", () => {
+      recordOne(wf, "spec.md", specHash, "s", "t", "ask");
+      recordOne(wf, "plan-1.md", plan1Hash, "s", "t", "ask");
+      assert.equal(logLines()[0]?.spec, undefined);
+      assert.equal(logLines()[1]?.spec, specHash);
+    });
+
+    it("records nothing for a plan-N.md when spec.md cannot be read", () => {
+      renameSync(join(wf, "spec.md"), join(wf, "gone.md"));
+      const result = recordOne(wf, "plan-1.md", plan1Hash, "s", "t", "ask");
+      assert.equal(result.state, "failed");
+      assert.deepEqual(logLines(), []);
+    });
+
     it("reports loggedOnly for a symlinked document", () => {
       renameSync(join(wf, "spec.md"), join(wf, "real-spec.md"));
       symlinkSync(join(wf, "real-spec.md"), join(wf, "spec.md"));
