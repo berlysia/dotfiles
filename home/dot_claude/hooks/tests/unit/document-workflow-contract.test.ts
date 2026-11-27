@@ -26,6 +26,7 @@ const settings = readFileSync(
   "utf8",
 );
 const cli = join(hooks, "cli/workflow.ts");
+const evidenceCli = join(hooks, "cli/workflow-test-evidence.ts");
 const session = "abcd1234-test";
 const pending = {
   planStatus: "complete",
@@ -312,6 +313,71 @@ it("contract DW-10: a re-stamp in the same round is refused once the spec has ch
     assert.match(again.stderr, /parent-spec-hash changed/);
     assert.match(again.stderr, /--extend/);
     assert.equal(readFileSync(join(f.wf, "plan-1.md"), "utf8"), before);
+  } finally {
+    f.cleanup();
+  }
+});
+const withDelta = (path: string, rows: string) =>
+  writeFileSync(
+    path,
+    `## Contract Delta\n\n${rows}\n\n${readFileSync(path, "utf8")}`,
+  );
+it("contract DW-21: a pass stamp of a design document needs a Contract Delta row", () => {
+  const f = fixture(true);
+  try {
+    f.review("spec.md");
+    const path = join(f.wf, "spec.md");
+    const before = readFileSync(path, "utf8");
+    const missing = f.stamp("spec.md");
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /no `## Contract Delta` section/);
+    assert.match(missing.stderr, /- なし: <理由>/);
+    assert.equal(readFileSync(path, "utf8"), before);
+    withDelta(path, "- なし: ");
+    assert.match(f.stamp("spec.md").stderr, /なし needs a reason/);
+    writeFileSync(path, before);
+    withDelta(path, "- 足す: DW-9 — x（守るもの: ）");
+    assert.match(f.stamp("spec.md").stderr, /needs a non-empty/);
+    writeFileSync(path, before);
+    withDelta(path, "- なし: 文書だけの変更");
+    const ok = f.stamp("spec.md");
+    assert.equal(ok.status, 0, ok.stderr);
+  } finally {
+    f.cleanup();
+  }
+});
+it("contract DW-22: --none is refused for a plan whose spec adds or changes a contract", () => {
+  const f = fixture(true);
+  try {
+    const spec = join(f.wf, "spec.md");
+    const original = readFileSync(spec, "utf8");
+    const none = () =>
+      f.cliRun(
+        ["plan-1.md", "--wf-dir", f.wf, "--none", "--reason", "docs only"],
+        evidenceCli,
+      );
+    withDelta(spec, "- 変える: DW-1 — x（守るもの: t）");
+    const refused = none();
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /--none refused/);
+    assert.equal(existsSync(join(f.wf, "test-evidence.log")), false);
+    writeFileSync(spec, original);
+    withDelta(spec, "- 消す: DW-99");
+    const accepted = none();
+    assert.equal(accepted.status, 0, accepted.stderr);
+  } finally {
+    f.cleanup();
+  }
+});
+it("contract DW-22: --none is accepted for a single-layer plan that changes no contract", () => {
+  const f = fixture();
+  try {
+    withDelta(join(f.wf, "plan.md"), "- なし: 文書だけの変更");
+    const r = f.cliRun(
+      ["plan.md", "--wf-dir", f.wf, "--none", "--reason", "docs only"],
+      evidenceCli,
+    );
+    assert.equal(r.status, 0, r.stderr);
   } finally {
     f.cleanup();
   }

@@ -513,6 +513,17 @@ describe("buildSummaryReminder", () => {
     }
   });
 
+  it("tells every layer's reviewers that the approval centers on the Contract Delta", () => {
+    for (const path of ["/tmp/spec.md", "/tmp/plan-1.md", "/tmp/plan.md"]) {
+      const text = buildRecommendation(path, null, "# Doc\n");
+      ok(
+        text.includes("Contract Delta") &&
+          text.includes("the approval centers on it"),
+        path,
+      );
+    }
+  });
+
   it("does not contain the retired Goal / Proposed Approach / Experience Delta labels", () => {
     const result = buildSummaryReminder("/tmp/plan.md");
     ok(!result.includes("**Goal**"));
@@ -523,7 +534,7 @@ describe("buildSummaryReminder", () => {
   it("carries the per-layer source words in both the hook output and workflow.md", () => {
     const sources: Record<string, string[]> = {
       前提: ["親 spec", "オーダー"],
-      目指す状態: ["Goal", "K"],
+      目指す状態: ["Goal", "Contract Delta", "K"],
       確かめ方: ["入力 → 期待", "品質特性"],
     };
     const hook = buildSummaryReminder("/tmp/plan.md");

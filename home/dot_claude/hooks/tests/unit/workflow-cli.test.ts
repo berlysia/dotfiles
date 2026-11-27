@@ -847,6 +847,9 @@ function writeSpecAfterRound1(wf: string, withRound2: boolean): void {
   writeFileSync(
     join(wf, "spec.md"),
     [
+      "## Contract Delta",
+      "- なし: fixture",
+      "",
       "## Key Decisions",
       "- K1",
       "",
@@ -1545,6 +1548,10 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
     assert.equal(
       readFileSync(join(wf, "reviewer-runs.codex.jsonl"), "utf8"),
       "",
+    );
+    writeFileSync(
+      join(wf, "plan.md"),
+      `## Contract Delta\n- なし: fixture\n\n${readFileSync(join(wf, "plan.md"), "utf8")}`,
     );
     seedTriage(wf, "plan.md");
     const stamp = runWorkflowCli(
@@ -2639,6 +2646,8 @@ describe("workflow-cli: reset", () => {
       [
         "## Goal",
         "g",
+        "## Contract Delta",
+        "- なし: fixture",
         ...Array.from({ length: rounds }, (_, i) =>
           [
             `## Reviewer Outputs (Round ${i + 1})`,
@@ -3248,7 +3257,7 @@ describe("workflow-cli: next action and impl-notes (T1)", () => {
     const path = join(wf, "plan.md");
     writeFileSync(
       path,
-      "## Key Decisions\n- K1: classify findings\n## Approval\n- Plan Status: complete\n- Review Status: pending\n- Approval Status: pending\n",
+      "## Contract Delta\n- なし: fixture\n## Key Decisions\n- K1: classify findings\n## Approval\n- Plan Status: complete\n- Review Status: pending\n- Approval Status: pending\n",
     );
     writeFileSync(
       join(wf, "reviewer-runs.log"),

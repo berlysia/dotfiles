@@ -17,6 +17,10 @@
  * environment; `runWorkflowCli` itself stays pure.
  */
 
+import {
+  CONTRACT_DELTA_FORMAT,
+  parseContractDelta,
+} from "../lib/contract-delta.ts";
 import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
@@ -1155,6 +1159,16 @@ function cmdStamp(
     return err(
       `no "## Reviewer Outputs (Round N)" section found in ${docName}; run \`workflow-cli round ${docName}\` first`,
     );
+  }
+
+  // The design layer's center is its Contract Delta (DW-21): a pass stamp
+  // needs at least one well-formed row. Whether the rows are true is the
+  // reviewers' question.
+  if (verdict === "pass" && documentType !== "plan-numbered") {
+    const delta = parseContractDelta(oldContent);
+    if (!delta.ok) {
+      return err(`${docName}: ${delta.reason}. ${CONTRACT_DELTA_FORMAT}`);
+    }
   }
 
   const reviewHash = computeReviewHash(oldContent);

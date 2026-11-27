@@ -875,6 +875,9 @@ export function seedWorkflow(options: SeedWorkflowOptions): {
   }
 
   const docContent = [
+    "## Contract Delta",
+    "- なし: fixture",
+    "",
     "## Files",
     "```",
     "src/a.ts",

@@ -2,7 +2,7 @@
 
 題が `contract <ID>: ` で始まるテストは、下の契約を守る。この台帳に領域があるテストのうち、印の無いものは消して書き直してよい（範囲は README_TESTING.md の「契約のテスト」）。
 契約を足す・変える・消すときは、台帳とテストを同じ commit で変える。消した契約の ID は `### Retired` に移し、再び使わない。
-hook と CLI を実プロセスでつないだシナリオで守るのは DW-1、2、3、8、10、13 だけである。ほかの契約は関数を直接呼ぶテストだけで守り、入口の配線が壊れても落ちない。
+hook と CLI を実プロセスでつないだシナリオで守るのは DW-1、2、3、8、10、13、21、22 だけである。ほかの契約は関数を直接呼ぶテストだけで守り、入口の配線が壊れても落ちない。
 形式モデル `docs/formal/dw-gate/` は、DW-1、2、9、10、14、17 と Core ideas の性質を、実装を import した全列挙で確かめる。gate が保証する性質と未解決の反例は、その `ledger.md` にある。
 
 ## DW: Document Workflow
@@ -84,5 +84,10 @@ hook と CLI を実プロセスでつないだシナリオで守るのは DW-1�
   - heavy/workflow-bash-sync.test.ts > contract DW-19: reports a gate-closed repo change outside wfDir, recorded via Bash-tripwire
 - DW-20: workflow dir は `.tmp/sessions` の下に限り、外を指す `--wf-dir` は既定の dir へ逃がさずに拒む
   - unit/workflow-cli.test.ts > contract DW-20: refuses a --wf-dir outside .tmp/sessions instead of falling back to the default dir
+- DW-21: spec と単層の plan の pass の stamp は、`## Contract Delta` に形式どおりの行が 1 行以上あるときだけ通る。`足す` と `変える` は空でない「守るもの」を、`なし` は空でない理由を要る
+  - unit/document-workflow-contract.test.ts > contract DW-21: a pass stamp of a design document needs a Contract Delta row
+- DW-22: `## Contract Delta`（plan-N は親の spec）に `足す` か `変える` の行がある計画では、`workflow-test-evidence --none` を拒む。`消す` と `なし` だけなら受ける
+  - unit/document-workflow-contract.test.ts > contract DW-22: --none is refused for a plan whose spec adds or changes a contract
+  - unit/document-workflow-contract.test.ts > contract DW-22: --none is accepted for a single-layer plan that changes no contract
 
 ### Retired

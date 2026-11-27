@@ -70,7 +70,17 @@ export function docText({
   scopeHeading = "## Scope",
   extra = "",
 }) {
-  const parts = [`# ${title}`, "", "## Goal", goal, ""];
+  // DW-21: a pass stamp of a design document needs a Contract Delta row.
+  const parts = [
+    `# ${title}`,
+    "",
+    "## Goal",
+    goal,
+    "",
+    "## Contract Delta",
+    "- なし: model",
+    "",
+  ];
   if (keyDecisions) parts.push("## Key Decisions", "- K1", "");
   if (scope) parts.push(scopeHeading, fence(scope), "");
   if (files) parts.push(filesHeading, fence(files), "");

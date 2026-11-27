@@ -25,7 +25,7 @@ Document Workflow の操作ガイド。機構の詳細は `/document-workflow-re
 ## 共通フロー（8 ステップ）
 
 1. **調査**: 対象コードを読み込み `<wfDir>/research.md` を作成する。
-2. **計画**: モードに応じ `plan.md`（単層）または `spec.md` + `plan-1.md`…（二層）を作成する。テンプレートは `~/.claude/templates/spec.md` / `plan-execution.md`。
+2. **計画**: モードに応じ `plan.md`（単層）または `spec.md` + `plan-1.md`…（二層）を作成する。テンプレートは `~/.claude/templates/spec.md` / `plan-execution.md`。承認の中心は設計層の `## Contract Delta`（足す・変える・消す契約と守るテスト）で、他の節は使い捨て。
 3. **注釈反復**: ユーザー注釈を反映し、都度「まだ実装しない」を明示する。
    - **コードベース探索ゲート**: コードから判明する不明点は質問せず自力解消し、事実と推奨案を出す。質問はコードだけでは決まらない点のみ。
    - **依存質問の逐次化**: 前の回答に依存する質問は次ラウンドへ回す。
@@ -50,7 +50,7 @@ Document Workflow の操作ガイド。機構の詳細は `/document-workflow-re
 - `spec.md` = 設計承認単位、`plan-N.md` = 実行承認単位（`parent-spec-hash` で `spec.md` に連鎖）。
 - 承認順: `spec.md` を complete → pass → 承認後、各 `plan-N.md` を同手順で独立承認する。
 - 委任: `spec.md` 承認質問の 2 問目でユーザーが委任を選ぶと、spec の `## Scope` 内の `plan-N.md` は承認待ちせず通過する（`workflow-cli status` の `✓ (delegated)`）。条件は reference スキル「委任」。
-- `spec.md` の hash が変わると全 `plan-N.md` の `parent-spec-hash` が不一致となり実装がブロックされる。再レビュー・再承認する。
+- `spec.md` の hash が変わると全 `plan-N.md` の `parent-spec-hash` が不一致となり実装がブロックされる。再レビュー・再承認する（plan-N の承認は承認時の spec の版にだけ効く）。
 - **ワークフロー成果物は Edit / Write で書く**。インタプリタの heredoc（`python3 - <<…` 等）は guard が書き込み判定し得る。Edit / Write なら `plan-review-automation` も発火する。
 
 ## 常時必須レビュアー（層別、並列実行）
@@ -102,7 +102,7 @@ plan に `## テスト計画 (ISO 25010)` を設け、関連品質特性（最�
 自動レビューとトリアージ完了後、`workflow-cli ask-approval` の注記を読み、承認依頼の冒頭に `## Executive Summary (Review Request)` を置く。読み手は直前の発言さえ覚えていないと仮定する。事実は文書・オーダー・ユーザー発言・レビュー出力から転記し創作せず、なければ `N/A`。前提は毎回「どの作業か」から書き、ID に中身、決定に理由と除外した指摘を添える。先頭 5 項目はこの順に前を受けて書く（前提以外は 1〜2 行）。
 
 - **前提**: `plan-N.md` は親 spec の K-id / Scope、`spec.md` と単層 `plan.md` は元オーダーの引用
-- **目指す状態**: Goal（`plan-N.md` は担当 K の完了像）
+- **目指す状態**: Goal と Contract Delta（`plan-N.md` は担当 K と親の行の完了像）
 - **今の状態**: `research.md` で観察した現状
 - **やり方**: 方針と Tasks の順、途中の確認点
 - **確かめ方**: テスト計画の「入力 → 期待結果」の主なもの（`spec.md` は選択した品質特性）

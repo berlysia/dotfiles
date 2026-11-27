@@ -117,7 +117,10 @@
       "id": "review-hash-sections",
       "kind": "enumerate",
       "model": "review-hash-sections.mjs",
-      "imports": ["docs/formal/dw-gate/lib.mjs"],
+      "imports": [
+        "docs/formal/dw-gate/lib.mjs",
+        "home/dot_claude/hooks/lib/contract-delta.ts"
+      ],
       "property": "ReviewHashCoversGateSections",
       "expect": "hold",
       "role": "contract",
@@ -133,6 +136,10 @@
           {
             "path": "home/dot_claude/hooks/lib/document-hash.ts",
             "sha256": "f2a0fc9e8fd7961a41e2cb89d3a816182e82e2bffad604178d8e5a17750abe19"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/contract-delta.ts",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
           }
         ]
       }
@@ -143,11 +150,20 @@
       "model": "review-hash-sections-broken.mjs",
       "imports": [
         "docs/formal/dw-gate/lib.mjs",
-        "docs/formal/dw-gate/review-hash-sections.mjs"
+        "docs/formal/dw-gate/review-hash-sections.mjs",
+        "home/dot_claude/hooks/lib/contract-delta.ts"
       ],
       "property": "ReviewHashCoversGateSections",
       "expect": "violate",
-      "role": "broken-variant"
+      "role": "broken-variant",
+      "sync": {
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/contract-delta.ts",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ]
+      }
     },
     {
       "id": "stamp-marker",

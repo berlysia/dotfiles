@@ -24,8 +24,18 @@ hash は次のとおりであり、いずれも `workflow-cli` が計算して m
 
 - **auto-review hash**: 成果物全体の正規化 hash である。marker の `hash=` と実ファイルの照合に使う。正規化は marker / intent-triage marker / Reviewer Outputs セクション / Approval Status 値 / チェックボックス状態を除外するため、これらの編集では hash は変化しない。**Review Status の値は除外しない**ため、needs-work → pass で hash が変化する（stamp は Review Status を書いた後の内容で hash を計算するので整合する）。
 - **design-hash**: Key Decisions / Files / Scope / Tasks セクションだけの hash である。marker に記録する。
-- **review-hash**: Key Decisions / Alternative Approaches / Files / Scope / Tasks の hash である。同じ round の再 stamp を通すかの判定に使う（「レビューは 1 round」を参照）。
+- **review-hash**: Contract Delta / Key Decisions / Alternative Approaches / Files / Scope / Tasks の hash である。同じ round の再 stamp を通すかの判定に使う（「レビューは 1 round」を参照）。
 - **parent-spec-hash**: plan-N.md が指す spec.md の hash である。K7 連鎖検証に使う。
+
+## 契約の差分（Contract Delta）
+
+設計層（spec.md、単層の plan.md）の中心は `## Contract Delta` である。承認はこの差分に対して行い、他の節の文章は作業が終われば消えてよい。
+
+- **行の形**: `- 足す|変える|消す: <契約の ID または名前> — <観測できる振る舞い>（守るもの: <テストの題または check id>）`。契約を変えない作業は `- なし: <理由>` の 1 行にする。見出しは `## Contract Delta` に完全一致する行だけを読み、コードブロックの中の行と、ほかの文は数えない。
+- **stamp**: pass の stamp は、形式どおりの行が 1 行以上あるときだけ通る。`足す` / `変える` は空でない「守るもの」を、`なし` は空でない理由を要る。plan-N.md には求めない（親の spec の行を実現する側である。テンプレートの「実現する親の行」に書く）。
+- **証跡**: `足す` / `変える` の行があると `workflow-test-evidence --none` は拒否される（「テストの証跡」）。
+- **機械が見ないこと**: 行が本当か（`なし` が正しいか、守るものが実在するか、plan-N.md が名指しした行を実現するか）はレビューで見る。推奨文がレビュアーにこの観点を渡す。
+- **記録**: 作業の終わりに移さない。契約はテストと、プロジェクトの契約の台帳（dotfiles では `home/dot_claude/hooks/tests/CONTRACTS.md`）が持つ。
 
 ## 承認の記録
 
@@ -41,9 +51,9 @@ hash は次のとおりであり、いずれも `workflow-cli` が計算して m
 - 照合は全か無か（1 つでも合わなければ何も記録しない）。記録は文書ごとに行われ、一部が失敗した場合は失敗した文書だけ `ask-approval` を再実行すると質問に出る。ユーザーが `approve <文書名>` と打つ回復も使える
 - ledger の行には記録した経路 `via`（`utterance` / `ask`）が入る。gate は読まず、`workflow-cli status` が `approval via:` で表示する。spec.md の行には `delegate` が付くことがある（下記「委任」）。gate はこれを読む
 - guard は承認らしい質問の `answers` / `annotations` を model が埋めた AskUserQuestion を deny する
-- Claude では人間が会話で `承認`（複数が承認待ちなら `承認 plan-2.md`）と書くと、`approval-recorder`（UserPromptSubmit）が `<wfDir>/approvals.log` に `{"v":1,"doc","hash","session","at"}` を 1 行追記し、承認行を approved に書き換える。発話の全体がこの形で、`source` が `user` または未設定であり、サブエージェントの外のときだけ記録する
-- gate の条件は、3 status 行・marker verdict・hash 一致に加えて「log の同じ `doc` の最後の行の hash = 現在の文書 hash」である。`session` は照合に使わないため、wfDir を複製しても同じ版の承認は引き継がれる
-- 診断には `approval: recorded=<12 桁 | none> current=<12 桁>` が出る。読み飛ばした行があれば `; ignored-lines=<N>`、log が読めなければ `; ledger-unreadable`（gate は閉じたまま）と表示される
+- Claude では人間が会話で `承認`（複数が承認待ちなら `承認 plan-2.md`）と書くと、`approval-recorder`（UserPromptSubmit）が `<wfDir>/approvals.log` に `{"v":1,"doc","hash","session","at"}`（plan-N.md は `spec` も）を 1 行追記し、承認行を approved に書き換える。発話の全体がこの形で、`source` が `user` または未設定であり、サブエージェントの外のときだけ記録する
+- gate の条件は、3 status 行・marker verdict・hash 一致に加えて「log の同じ `doc` の最後の行の hash = 現在の文書 hash」である。plan-N.md ではさらに、その行の `spec`（記録の時点の spec.md の hash。記録の処理が自分で読み、経路から受け取らない）が今の spec.md の hash と等しいことを要る。`spec` の無い古い行は不一致と同じに扱い、plan-N.md は承認待ちの候補に戻る（承認し直せば通る。委任の条件を満たせば委任で通る）。marker の `parent-spec-hash` はツールで書き換えられるため、人がどの spec に対して承認したかを示せるのはこの行だけである。`session` は照合に使わないため、wfDir を複製しても同じ版の承認は引き継がれる
+- 診断には `approval: recorded=<12 桁 | none> current=<12 桁>` が出る（plan-N.md は `; spec=<12 桁 | none> current-spec=<12 桁>` も）。読み飛ばした行があれば `; ignored-lines=<N>`、log が読めなければ `; ledger-unreadable`（gate は閉じたまま）と表示される
 - 名前付きの承認（`承認 spec.md plan-1.md`）は全か無かである。1 つでも承認以外の条件を満たさなければ何も記録しない。名前なしは、承認待ちがちょうど 1 件のときだけ記録する。2 件以上なら記録せず、model に `ask-approval` で聞き直させる
 - 承認後に hash が変化する改訂を行うと再承認が必要である（Reviewer Outputs・marker・チェックボックスは hash に含まれない。承認後の stamp は Review Status 行を書くため再承認が必要である）。取り消しは承認行を pending に戻す
 - model の Write / Edit / MultiEdit で承認行を approved にする操作、または台帳（`approvals.log`、`test-evidence.log`、`delegation-uses.log`、`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）に書く操作は guard が deny する（Bash は対象外。コマンドの文字列に台帳のパスがあるかで判定しても、変数や glob で組み立てたパスと `cd` の後の書き込みは捕まえられないからである。その代わり、Bash で台帳に行を書けば承認や実行なしに記録を作れる差が残る）
@@ -199,7 +209,7 @@ Approval 行をモデルが直接変える操作は拒否し、`sync` の照合�
 
 **もう一度レビューが必要なとき**: ユーザーに理由を添えて依頼する。ユーザーが認めたら `workflow-cli round <doc> --extend --reason "<理由>"` を使う。このときの reviewer は前の round の verdict から決まり、`logic-validator`、verdict が `pass` で始まらない reviewer、前の round に現れない必須の reviewer を再実行し、残りは引き継ぐ。`--full` を付けると全員を再実行する。延長は `round-extensions.log` に記録され、`status` と `ask-approval` が回数を出力する。
 
-**stamp は反映の後に 1 回**: 計画で決める指摘を文書に反映してから、`stamp --verdict pass` を実行する。stamp は設計を書く節（Key Decisions、Alternative Approaches、Files、Scope、Tasks）の hash を marker の `review-hash` に書く。同じ round の 2 回目以降の stamp は、現在の文書から計算した値が `review-hash` と同じときだけ通る。設計の節を修正した後の再 stamp と、`review-hash` のない古い marker の後の再 stamp は拒否され、`--extend` の round が必要である。設計の節以外（Risks、テストケースの追記など）を修正しただけなら、再 stamp できる。
+**stamp は反映の後に 1 回**: 計画で決める指摘を文書に反映してから、`stamp --verdict pass` を実行する。stamp は設計を書く節（Contract Delta、Key Decisions、Alternative Approaches、Files、Scope、Tasks）の hash を marker の `review-hash` に書く。plan-N.md では、前の marker の `parent-spec-hash` が今の spec.md の hash と違う再 stamp も拒否する（spec が変わった後のレビューは新しい round である）。同じ round の 2 回目以降の stamp は、現在の文書から計算した値が `review-hash` と同じときだけ通る。設計の節を修正した後の再 stamp と、`review-hash` のない古い marker の後の再 stamp は拒否され、`--extend` の round が必要である。設計の節以外（Risks、テストケースの追記など）を修正しただけなら、再 stamp できる。
 
 ## テストの証跡
 
@@ -208,7 +218,7 @@ Approval 行をモデルが直接変える操作は拒否し、`sync` の照合�
 - **記録する**: `workflow-test-evidence <doc> -- <command>` を実行する。渡したコマンドを shell を介さずに実行し、終了コードと出力の末尾を `<wfDir>/test-evidence.log` に書く。記録を書いたら、コマンドが失敗していても、この実行ファイルの終了コードは 0 である。
 - **テストの置き場**: 承認前のテストは scratchpad に書く。承認前にリポジトリへ書くことは guard が拒否する。
 - **証跡として認められる記録**: git 管理下にない、テストらしい名前のファイル（`*.test.*`、`*.spec.*`、`test_*`、`*_test.*`、`*_spec.*`、`_` を `-` に替えた `test-*`・`*-test.*`・`*-spec.*`、または `test`・`tests`・`__tests__`・`spec` のディレクトリ配下）を引数に持つ実行が、0 でない終了コードで終わった記録である。追跡されているテストファイルや、作業ツリー内のディレクトリが引数に含まれる実行は認められない。元から失敗しているテストや不安定なテストは証跡にならない。
-- **テストを書けない計画**: 文書だけを修正する計画などは、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。
+- **テストを書けない計画**: 文書だけを修正する計画などは、`workflow-test-evidence <doc> --none --reason "<理由>"` で記録する。Contract Delta（plan-N.md は親の spec.md の節、単層は自分の節）に `足す` か `変える` の行があれば `--none` は拒否される。契約を足す・変える計画は、その契約を守るテストの失敗を記録する。
 - **本文を修正したら流し直す**: 記録は本文の hash に結び付くため、指摘を反映し終えてから記録する。
 - **承認の質問に出る**: `ask-approval` は、選択肢の説明文に記録の要約（`test: exit=<n> <コマンド>` か `NO TEST: <理由>`）を入れる。コマンド、終了コード、出力の末尾の全体は標準エラーに出るため、Executive Summary に写す。
 - **保護**: `test-evidence.log` への Write、Edit、MultiEdit は guard が拒否する。このログを書くのは `workflow-test-evidence` だけである。
