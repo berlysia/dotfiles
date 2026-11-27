@@ -60,7 +60,7 @@ Phase 1 で定義した型は「依存 bot PR の CI 修正」の 1 件のみだ
 
 停止前の `.github/workflows/auto-fix-dependencies.yml` がこの型を実装していた。`workflow_run`（CI Status Check failure）に反応し、bot author（`allowed_bots`）の PR のみを対象に修正を commit/push し、マージは auto-merge へ委譲していた。
 
-復元は停止コミットの `git revert` で行う。再開前に `docs/plans/ci-cost-followups.md` の項目 2 を解消すること。停止判断の経緯は ADR-0087 を参照する。
+復元は停止コミットの `git revert` で行う。再開前に `docs/plans/ci-cost-followups.md` の項目 2 を解消すること。停止したのは、2026-11-11〜12 に success で終わった 18 件の run がすべて対象の PR を特定できずに終わる空振りで、Actions の分数だけを使っていたからである。修正して使い続ける案もあったが、ユーザーは停止を選んだ。
 
 **Phase 2 移行トリガー**: format 自動修正や fallow によるデッドコード削除などの新規自律型候補が実際に発生した時点。型ごとに C1/C2/C3 適合性と injection 面評価（上記 named invariant）を実施したうえで個別追加する。
 

@@ -46,7 +46,7 @@ hash は次のとおりであり、いずれも `workflow-cli` が計算して m
 - 診断には `approval: recorded=<12 桁 | none> current=<12 桁>` が出る。読み飛ばした行があれば `; ignored-lines=<N>`、log が読めなければ `; ledger-unreadable`（gate は閉じたまま）と表示される
 - 名前付きの承認（`承認 spec.md plan-1.md`）は全か無かである。1 つでも承認以外の条件を満たさなければ何も記録しない。名前なしは、承認待ちがちょうど 1 件のときだけ記録する。2 件以上なら記録せず、model に `ask-approval` で聞き直させる
 - 承認後に hash が変化する改訂を行うと再承認が必要である（Reviewer Outputs・marker・チェックボックスは hash に含まれない。承認後の stamp は Review Status 行を書くため再承認が必要である）。取り消しは承認行を pending に戻す
-- model の Write / Edit / MultiEdit で承認行を approved にする操作、または台帳（`approvals.log`、`test-evidence.log`、`delegation-uses.log`、`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）に書く操作は guard が deny する（Bash は対象外。理由は ADR-0023 の 2026-11-17 の改訂を参照）
+- model の Write / Edit / MultiEdit で承認行を approved にする操作、または台帳（`approvals.log`、`test-evidence.log`、`delegation-uses.log`、`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）に書く操作は guard が deny する（Bash は対象外。コマンドの文字列に台帳のパスがあるかで判定しても、変数や glob で組み立てたパスと `cd` の後の書き込みは捕まえられないからである。その代わり、Bash で台帳に行を書けば承認や実行なしに記録を作れる差が残る）
 - 承認の形のプロンプト（`承認` / `approve` だけなど）を `CronCreate` / `ScheduleWakeup`（`/loop` を含む）で予約することも guard が deny する。予約したプロンプトは UserPromptSubmit でユーザーの入力と区別できないためである
 
 ## K7 連鎖検証（二層）
