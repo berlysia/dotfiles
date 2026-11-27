@@ -5,6 +5,7 @@
  */
 
 import { resolve } from "node:path";
+import { extractSectionBody } from "./document-hash.ts";
 import { expandTilde } from "./path-utils.ts";
 import { resolveWithMissingTail } from "./workflow-fs.ts";
 import { findLinkedWorktree } from "./shared-tmp.ts";
@@ -16,16 +17,16 @@ const PROSE_EXTENSIONS = [".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"];
  * `#` lines and blank lines are skipped. A block containing any line with
  * internal whitespace is dropped whole (conservative: a malformed block must
  * not partially authorize writes in the guard).
+ *
+ * The section is found by `extractSectionBody`, the same reader the review
+ * hash uses, so the gate never reads entries under a heading spelling (a
+ * trailing space, a tab) that a same-round re-stamp does not see change.
  */
 function parseSectionPaths(content: string, heading: string): string[] {
-  const sections = content.split(/^##\s+/m);
-  const section = sections.find(
-    (s) => (s.split("\n")[0] ?? "").trim() === heading,
-  );
-  if (!section) return [];
-  const body = section.slice(section.indexOf("\n") + 1);
+  const body = extractSectionBody(content, heading);
+  if (body === null) return [];
   const collected: string[] = [];
-  for (const match of body.matchAll(/^```[^\n]*\n([\s\S]*?)\n```/gm)) {
+  for (const match of `${body}\n`.matchAll(/^```[^\n]*\n([\s\S]*?)\n```/gm)) {
     const block = match[1];
     if (block === undefined) continue;
     const blockPaths: string[] = [];

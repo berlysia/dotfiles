@@ -17,6 +17,7 @@ import {
   computeStampHash,
 } from "../../lib/document-hash.ts";
 import { evaluateTarget } from "../../lib/workflow-gate.ts";
+import { parseLatestAutoReviewMarker } from "../../lib/workflow-marker.ts";
 import { mkdirSync } from "node:fs";
 import {
   seedWorkflow,
@@ -410,6 +411,25 @@ describe("re-stamping review sections", () => {
     );
     f.edit("Risks");
     assert.equal(f.stamp().exitCode, 0);
+  });
+
+  it("contract DW-9: a stamp of a document without design sections writes a marker the gate reads", () => {
+    const f = fixture("spec.md");
+    writeFileSync(
+      f.path,
+      readFileSync(f.path, "utf8")
+        .replace(/## Files\n```\nsrc\/a.ts\n```\n/, "")
+        .replace(/## (Key Decisions|Tasks)\n(original|- T1: implement)\n/g, ""),
+    );
+    assert.doesNotMatch(
+      readFileSync(f.path, "utf8"),
+      /^## (Files|Key Decisions|Scope|Tasks)$/m,
+    );
+    assert.equal(f.stamp().exitCode, 0);
+    const content = readFileSync(f.path, "utf8");
+    const marker = parseLatestAutoReviewMarker(content);
+    assert.equal(marker?.verdict, "pass");
+    assert.equal(marker?.hash, computeDocumentHash(content));
   });
 
   it("accepts an approved plan marker containing a review hash at the gate", () => {

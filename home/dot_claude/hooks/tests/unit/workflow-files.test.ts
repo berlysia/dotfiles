@@ -25,6 +25,7 @@ import {
   scopeRowsForOffer,
   targetWithinScope,
 } from "../../lib/workflow-files.ts";
+import { computeReviewHash } from "../../lib/document-hash.ts";
 
 const doc = (block: string) =>
   `# Plan\n\n## Files\n\n\`\`\`\n${block}\n\`\`\`\n\n## Tasks\n`;
@@ -229,6 +230,31 @@ describe("parseScope", () => {
       valid: false,
       reason: "empty",
     });
+  });
+
+  it("contract DW-10: Files and Scope are read only under the heading the review hash covers", () => {
+    for (const section of ["Files", "Scope"]) {
+      for (const heading of [
+        `## ${section}`,
+        `## ${section} `,
+        `##  ${section}`,
+        `##\t${section}`,
+      ]) {
+        const doc = (entry: string) =>
+          `# D\n\n${heading}\n\`\`\`\n${entry}\n\`\`\`\n`;
+        const read = (text: string) =>
+          JSON.stringify(
+            section === "Files" ? parseFilesPaths(text) : parseScope(text),
+          );
+        if (read(doc("src/a.ts")) !== read(doc("src/b.ts"))) {
+          ok(
+            computeReviewHash(doc("src/a.ts")) !==
+              computeReviewHash(doc("src/b.ts")),
+            `${JSON.stringify(heading)}: the gate reads entries the review hash does not cover`,
+          );
+        }
+      }
+    }
   });
 
   it("contract DW-14: one bad entry invalidates the whole Scope", () => {

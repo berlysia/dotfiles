@@ -1277,7 +1277,8 @@ function cmdStamp(
       `test evidence not accepted for ${sanitizeEvidenceText(docName).replace(/[\r\n]/g, " ")}: ${evidenceRejectionText(evidence)}\ntest evidence missing for ${docName}; write a new test in scratchpad and run workflow-test-evidence ${docName} -- <command> or, when tests cannot be written, workflow-test-evidence ${docName} --none --reason "<reason>"`,
     );
   }
-  const designHash = computeDesignHash(withStatus) ?? "<no design sections>";
+  // The marker parser stops at the first `>`, so the placeholder must not contain one.
+  const designHash = computeDesignHash(withStatus) ?? "none";
   const markerLine = buildMarkerLine({
     verdict,
     hash,

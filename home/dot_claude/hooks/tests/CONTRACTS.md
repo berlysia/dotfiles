@@ -45,9 +45,11 @@ hook と CLI を実プロセスでつないだシナリオで守るのは DW-1�
   - unit/workflow-cli.test.ts > contract DW-9: writes strict Review Status and appends a marker when the ledger is complete
   - unit/workflow-cli.test.ts > contract DW-9: stamp still requires the re-run reviewers
   - unit/workflow-cli-one-round.test.ts > contract DW-9: refuses stamp without triage, then accepts it after triage
+  - unit/workflow-cli-one-round.test.ts > contract DW-9: a stamp of a document without design sections writes a marker the gate reads
 - DW-10: 同じ round の再 stamp は、設計の節の hash が変わっていないときだけ通る
   - unit/workflow-cli-one-round.test.ts > contract DW-10: rejects changed Key Decisions in the same round
   - unit/workflow-cli-one-round.test.ts > contract DW-10: allows a risk edit after the first stamp
+  - unit/workflow-files.test.ts > contract DW-10: Files and Scope are read only under the heading the review hash covers
 - DW-11: Codex のレビューは、実際の session の記録だけを証跡として取り込み、依頼の登録だけでは証跡にしない
   - unit/workflow-cli.test.ts > contract DW-11: registers an assignment without treating the request as a completed review
   - unit/workflow-codex.test.ts > contract DW-11: collects only completed, scoped reviewer evidence and is read-only/idempotent
