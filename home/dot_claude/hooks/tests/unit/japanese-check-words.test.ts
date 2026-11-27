@@ -86,9 +86,9 @@ describe("data/words.json", () => {
     });
   };
 
-  it("loads all 35 named entries and every review entry without notices", () => {
+  it("loads all 36 named entries and every review entry without notices", () => {
     ok(parsed.ok);
-    strictEqual(named().length, 35);
+    strictEqual(named().length, 36);
     deepStrictEqual(parsed.notices, []);
     const compiled = compileEntries(parsed.entries);
     deepStrictEqual(compiled.notices, []);
@@ -154,15 +154,15 @@ const OFF_WORDS = [
 describe("data/words.json tiers", () => {
   const parsed = parseWordList(WORDS_JSON);
 
-  it("is schema 3 and reads 161 entries without notices: warn 35, candidate 121, off 5", () => {
+  it("is schema 3 and reads 162 entries without notices: warn 36, candidate 121, off 5", () => {
     strictEqual(JSON.parse(WORDS_JSON).schema, 3);
     strictEqual(WORD_LIST_SCHEMA, 3);
     ok(parsed.ok, JSON.stringify(parsed));
     deepStrictEqual(parsed.notices, []);
-    strictEqual(parsed.entries.length, 161);
+    strictEqual(parsed.entries.length, 162);
     const count = (tier: "warn" | "candidate" | "off") =>
       selectEntries(parsed.entries, { tier }).length;
-    strictEqual(count("warn"), 35);
+    strictEqual(count("warn"), 36);
     strictEqual(count("candidate"), 121);
     strictEqual(count("off"), 5);
   });

@@ -764,10 +764,10 @@ describe("review entries in the new list", () => {
 });
 
 describe("the words the hook reads (tier: warn)", () => {
-  it("compiles the 35 warn entries and no candidate or off entry", async () => {
+  it("compiles the 36 warn entries and no candidate or off entry", async () => {
     const loaded = await loadList(DATA_LIST);
     ok(typeof loaded !== "string", String(loaded));
-    strictEqual(loaded.compiled.length, 35);
+    strictEqual(loaded.compiled.length, 36);
     deepStrictEqual(loaded.notices, []);
     const warn = new Set(
       dataEntries.filter((e) => e.tier === "warn").map((e) => e.word),
