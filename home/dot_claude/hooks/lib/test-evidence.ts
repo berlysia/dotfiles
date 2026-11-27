@@ -163,17 +163,36 @@ function testName(path: string): boolean {
   );
 }
 
-function classify(
-  args: string[],
-  error: (message: string) => void,
-): { files: number; fresh: string[]; trackedTests: string[] } {
-  let files = 0;
-  const fresh: string[] = [];
-  const trackedTests: string[] = [];
+/** The part of a git run that classify reads. */
+export interface GitResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  error?: Error;
+}
+
+/** Runs `git -C <dir> <argv>` for classify; recordRun takes another for tests. */
+export type GitRunner = (dir: string, argv: string[]) => GitResult;
+
+function spawnGit(dir: string, argv: string[]): GitResult {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
   );
   env.LC_ALL = "C";
+  return spawnSync("git", ["-C", dir, "-c", "core.fsmonitor=false", ...argv], {
+    env,
+    encoding: "utf8",
+  });
+}
+
+function classify(
+  args: string[],
+  error: (message: string) => void,
+  runGit: GitRunner,
+): { files: number; fresh: string[]; trackedTests: string[] } {
+  let files = 0;
+  const fresh: string[] = [];
+  const trackedTests: string[] = [];
   for (const arg of args) {
     let path: string;
     let directory: boolean;
@@ -187,11 +206,7 @@ function classify(
     }
     if (!directory) files++;
     const gitDir = directory ? path : dirname(path);
-    const git = (argv: string[]) =>
-      spawnSync("git", ["-C", gitDir, "-c", "core.fsmonitor=false", ...argv], {
-        env,
-        encoding: "utf8",
-      });
+    const git = (argv: string[]) => runGit(gitDir, argv);
     const worktree = git(["rev-parse", "--is-inside-work-tree"]);
     if (worktree.status !== 0) {
       if (!worktree.error && /not a git repository/i.test(worktree.stderr)) {
@@ -228,6 +243,7 @@ export async function recordRun(
     timeoutMs?: number;
     output?: (chunk: string) => void;
     error?: (message: string) => void;
+    git?: GitRunner;
   } = {},
 ): Promise<number> {
   const output =
@@ -235,7 +251,11 @@ export async function recordRun(
   const error =
     options.error ??
     ((message: string) => process.stderr.write(`${message}\n`));
-  const classification = classify(argv.slice(1), error);
+  const classification = classify(
+    argv.slice(1),
+    error,
+    options.git ?? spawnGit,
+  );
   let captured = "";
   let stdoutEndsLine = true;
   const [command, ...args] = argv;

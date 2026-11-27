@@ -10,7 +10,22 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseEvidenceLine, readEvidence } from "../../lib/test-evidence.ts";
+import {
+  parseEvidenceLine,
+  readEvidence,
+  recordRun,
+  type GitRunner,
+} from "../../lib/test-evidence.ts";
+
+// Answers as git does outside a repository, so the test file counts as new
+// without starting git (README_TESTING.md (g)). The real-process scenario
+// with git is heavy/document-workflow-contract-evidence.test.ts.
+const outsideRepo: GitRunner = () => ({
+  status: 128,
+  stdout: "",
+  stderr:
+    "fatal: not a git repository (or any of the parent directories): .git\n",
+});
 
 it("ignores a malformed evidence line", () => {
   assert.equal(parseEvidenceLine("broken"), null);
@@ -35,10 +50,6 @@ it("parses a recorded no-test reason", () => {
 });
 
 it("contract DW-12: passes shell metacharacters as literal arguments", async () => {
-  // recordRun asks git whether the test file is tracked; like the next test,
-  // run it with the PATH from before the preload put the git shim first.
-  process.env.PATH = process.env.CLAUDE_TEST_ORIGINAL_PATH ?? process.env.PATH;
-  const { recordRun } = await import("../../lib/test-evidence.ts");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "evidence-shell-")));
   try {
     const marker = join(dir, "marker");
@@ -51,7 +62,7 @@ it("contract DW-12: passes shell metacharacters as literal arguments", async () 
         "plan.md",
         "a".repeat(64),
         [process.execPath, "-e", "throw'failed'", file, arg],
-        { output: () => {}, error: () => {} },
+        { output: () => {}, error: () => {}, git: outsideRepo },
       ),
       0,
     );
@@ -65,8 +76,6 @@ it("contract DW-12: passes shell metacharacters as literal arguments", async () 
 });
 
 it("contract DW-12: records a failing command and its sanitized output", async () => {
-  process.env.PATH = process.env.CLAUDE_TEST_ORIGINAL_PATH ?? process.env.PATH;
-  const { recordRun } = await import("../../lib/test-evidence.ts");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "evidence-run-")));
   try {
     const file = join(dir, "new.test.mjs");
@@ -81,7 +90,7 @@ it("contract DW-12: records a failing command and its sanitized output", async (
         "console.log('hello\\u001b\\u202e'); process.exit(1)",
         file,
       ],
-      { output: () => {}, error: () => {} },
+      { output: () => {}, error: () => {}, git: outsideRepo },
     );
     assert.equal(result, 0);
     const record = readEvidence(dir)[0];

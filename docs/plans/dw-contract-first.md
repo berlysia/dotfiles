@@ -1,6 +1,6 @@
 # Document Workflow の上の層を、検証できる契約へ移す
 
-決定 1〜5 はすべて完了した。残るのは下の 2 つの残件と、決定 5 の台帳の確認質問 q2、q3 である。2026-11-24 のセッションで、ユーザーと以下の方針を決定した。この順序で、項目ごとに別の Document Workflow として進める。
+決定 1〜5 はすべて完了した。残るのは、下の「印の無い DW のテストの扱い」と、決定 5 の台帳の確認質問 q2 である。2026-11-24 のセッションで、ユーザーと以下の方針を決定した。この順序で、項目ごとに別の Document Workflow として進める。
 
 ## 背景
 
@@ -23,17 +23,14 @@ DW は条件 3 を単一の作業内でしか満たしておらず、条件 4 �
 2. **コアアイデアは数行だけ書く**（済み）: 台帳の `### Core ideas` に 4 行で記載した。
 3. **DW の承認の中心を、契約の差分にする**（済み、2026-11-27）: 設計層の中心を `## Contract Delta` にし、stamp（DW-21）、テストの証跡（DW-22）、review-hash、レビューの観点をこの節に結んだ。決定 5 の q1 も直し、plan-N の承認を承認時の spec の版に結んだ（DW-2、DW-10）。仕組みは reference スキル「契約の差分」にある。
 4. **ADR の役割を縮める**: 済み（ADR-0094）。既存 ADR の仕分けも済み、索引 `docs/adr-facts.md` にある。台帳へ寄せるかは `adr-fact-choice-split.md` に残した。
-5. **形式モデルを DW の gate で試す**: 承認と gate の状態機械（hash の連鎖、承認条件）を formal-check で最初に検証する。済み（2026-11-27）。モデル、gate が保証する性質、反例の確認質問は `docs/formal/dw-gate/ledger.md` にある。q1 は決定 3 で直した。q2、q3 は未回答である。
+5. **形式モデルを DW の gate で試す**: 承認と gate の状態機械（hash の連鎖、承認条件）を formal-check で最初に検証する。済み（2026-11-27）。モデル、gate が保証する性質、反例の確認質問は `docs/formal/dw-gate/ledger.md` にある。q1 は決定 3 で直した。q3 は DW-17 を二層に限る書き方に直した（2026-11-28）。q2 は未回答である。
 
-## 残件: 関数テストだけで守る契約にシナリオを足す
+## 済み: 関数テストだけで守る契約にシナリオを足す（2026-11-28）
 
-台帳の契約のうち、hook や CLI を実プロセスで接続したシナリオで守るのは DW-1、2、3、8、10、13、21、22 のみである。DW-4〜7、9、11、12、14〜18、20 は関数を直接呼び出すテストの印だけで守っており、入口の配線が壊れても失敗しない。DW-19（tripwire）は git を起動するため heavy に配置されており、PR の CI では実行されない。
-
-- 追加方法: `unit/document-workflow-contract.test.ts` と同様に、起動コマンドを `.settings.hooks.json.tmpl` から読み込み、作業場を `mkdtemp` で作成する。CLI の分岐（stamp、round の延長、Codex の証跡）は、review 台帳・reviewer 起動記録・Codex session 記録を作業場に組み立てる必要があり、入力形式は実際の記録から取得する。
-- 追加後は、台帳の参照をシナリオに差し替え、台帳冒頭の「実プロセス」の列挙を更新する。
+DW-19 を除く契約に、hook と CLI を実プロセスでつないだシナリオを足した。fixture は `home/dot_claude/hooks/tests/support/dw-contract-fixture.ts` にあり、hook を登録された起動コマンド、event、matcher のまま起動する。DW-12 のシナリオは git を起動するため heavy にある。台帳は関数のテストの印を残し、シナリオの参照を足した。
 
 ## 残件: 印の無い DW のテストの扱い
 
 `status <path>` の表示、`reset` の手順、hash 対象節の分割方法のテストは、契約に含めなかったため印がなく、ルール上は削除してよい側にある。削除時に困る振る舞いが見つかった場合は、契約として台帳に追加する。
 
-`unit/test-evidence.test.ts` の DW-12 の 2 件は、`recordRun` が git に追跡有無を問い合わせるため、PATH を preload 前の値に戻して実物の git を起動している（README_TESTING.md の (g) では heavy に配置すべき形）。2 件目は従来からの形であり、1 件目はそれに合わせた。`recordRun` に git の問い合わせを注入できるようにすれば unit に残せる。
+`unit/test-evidence.test.ts` の DW-12 の 2 件は、`recordRun` が git に追跡有無を問い合わせるため、PATH を preload 前の値に戻して実物の git を起動している（README_TESTING.md の (g) では heavy に配置すべき形）。2 件目は従来からの形であり、1 件目はそれに合わせた。`recordRun` に git の問い合わせ（`options.git`）を注入できるようにし、2 件は git を起動せずに unit に残した（2026-11-28）。
