@@ -652,8 +652,9 @@ export interface TargetQuery {
  * `workflow-cli status <path>` so the two cannot disagree on a gated
  * target (#209-2). The guard's shortcuts for workflow documents and paths
  * outside the project run before this (classifyExemption, T3).
- * - allow: single-layer plan.md approved, or the plan-N.md listing the
- *   target approved with parent-spec-hash equal to the current spec.md hash.
+ * - allow: single-layer plan.md approved, or a plan-N.md listing the
+ *   target approved (or delegated) with parent-spec-hash equal to the
+ *   current spec.md hash. One such plan is enough when several list it.
  * - no-plan-owner: two-layer, spec.md approved, no plan-N.md lists the
  *   target. The guard relaxes it to warn + off-plan log during
  *   implementation phase.
@@ -690,7 +691,12 @@ export function evaluateTarget(query: TargetQuery): TargetEvaluation {
     return deny();
   }
 
+  // Any plan-N.md listing the target can let it through: one the user
+  // approved first, else one delegated. A blocked plan does not veto the
+  // others, so the result does not depend on the order of the files (q2 of
+  // docs/formal/dw-gate/ledger.md).
   let delegatedOwner: { path: string; planHash: string } | undefined;
+  let listed = false;
   for (const planPath of findPlanNumberedFiles(query.wfDir)) {
     let planContent: string;
     try {
@@ -701,17 +707,12 @@ export function evaluateTarget(query: TargetQuery): TargetEvaluation {
     if (!listsTarget(planContent, query.target, query.projectRoot)) {
       continue;
     }
+    listed = true;
     const planClass = classifyPlan(planPath, ctx);
     if (planClass.kind === "approved") {
       return { kind: "allow", owner: planPath, basis: "approved" };
     }
-    if (planClass.kind === "blocked") {
-      // The first plan listing the target decides, as before. A blocked
-      // plan after a delegated one is passed over while looking for a plan
-      // the user approved.
-      if (delegatedOwner === undefined) return deny();
-      continue;
-    }
+    if (planClass.kind === "blocked") continue;
     delegatedOwner ??= { path: planPath, planHash: planClass.planHash };
   }
   if (delegatedOwner !== undefined) {
@@ -724,6 +725,7 @@ export function evaluateTarget(query: TargetQuery): TargetEvaluation {
       specHash: ctx.specHash,
     };
   }
+  if (listed) return deny();
 
   const basis = implementationPhaseBasis(
     query.wfDir,

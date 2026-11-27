@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   computeDocumentHash,
   SPEC_NORMALIZERS,
@@ -1187,7 +1187,7 @@ test("formatTargetEvaluation: says when a write clears by delegation", () => {
   ok(!/delegation/.test(formatTargetEvaluation(a, "src/a.ts", "spec.md")));
 });
 
-test("evaluateTarget: a blocked first plan still denies, as before", () => {
+test("evaluateTarget: a blocked plan does not veto an approved plan listing the same target", () => {
   const { repo, wf } = delegatedRepo(
     ["src/"],
     [
@@ -1195,14 +1195,13 @@ test("evaluateTarget: a blocked first plan still denies, as before", () => {
       { name: "plan-2.md", files: ["src/a.ts"], approved: true },
     ],
   );
-  equal(
-    evaluateTarget({
-      wfDir: wf,
-      target: join(repo, "src", "a.ts"),
-      projectRoot: repo,
-    }).kind,
-    "deny",
-  );
+  const result = evaluateTarget({
+    wfDir: wf,
+    target: join(repo, "src", "a.ts"),
+    projectRoot: repo,
+  });
+  equal(result.kind, "allow");
+  equal(result.kind === "allow" && basename(result.owner), "plan-2.md");
 });
 
 test("off-plan under delegation only: relaxed inside the Scope, denied outside", () => {

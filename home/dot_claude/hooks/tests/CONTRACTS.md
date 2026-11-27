@@ -20,9 +20,10 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-contract.test.ts > contract DW-1: approval allows writes until the plan changes
   - unit/document-workflow-guard.test.ts > contract DW-1: allows Write after plan approval
   - unit/workflow-gate.test.ts > contract DW-1: evaluateTarget: a ledger entry for an older version does not approve the current one
-- DW-2: 二層では spec と、対象を `## Files` に持つ plan-N の両方が通る必要があり、`parent-spec-hash` が今の spec と違うか欠けると拒む。利用者の plan-N の承認は、承認した時点の spec の版にだけ効く（台帳の行の `spec`）。spec が変わった後は、marker を今の spec に結び直しても、plan-N を承認し直すか委任の条件を満たすまで拒む
+- DW-2: 二層では spec と、対象を `## Files` に持つ plan-N の両方が通る必要がある。対象を持つ plan-N が複数あれば、どれか 1 つが通れば足り、ほかの plan や番号の順には左右されない。plan-N は `parent-spec-hash` が今の spec と違うか欠けると拒む。利用者の plan-N の承認は、承認した時点の spec の版にだけ効く（台帳の行の `spec`）。spec が変わった後は、marker を今の spec に結び直しても、plan-N を承認し直すか委任の条件を満たすまで拒む
   - unit/document-workflow-contract.test.ts > contract DW-2: a newly approved spec invalidates its unchanged plan
   - unit/document-workflow-contract.test.ts > contract DW-2: an approval of a plan-N.md holds only for the spec it was approved against
+  - unit/document-workflow-contract.test.ts > contract DW-2: one approved plan-N.md listing the target is enough, whatever the others and their numbers
   - unit/workflow-gate.test.ts > contract DW-2: a plan-N.md ledger line without spec no longer approves, and the plan is offered again
   - unit/document-workflow-guard.test.ts > contract DW-2: blocks Write when parent-spec-hash mismatches current spec.md hash (K7 stale plan detection)
   - unit/document-workflow-guard.test.ts > contract DW-2: blocks Write when parent-spec-hash field is omitted (K7 conservative deny on missing field)

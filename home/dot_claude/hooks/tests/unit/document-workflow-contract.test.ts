@@ -7,11 +7,15 @@ import {
   command,
   evidenceCli,
   fixture,
+  pending,
   settings,
   specHashOf,
   withDelta,
 } from "../support/dw-contract-fixture.ts";
-import { computeWorkflowRepoPlanHash } from "../support/test-helpers.ts";
+import {
+  buildPlanNContent,
+  computeWorkflowRepoPlanHash,
+} from "../support/test-helpers.ts";
 
 it("contract DW-1: approval allows writes until the plan changes", () => {
   const f = fixture();
@@ -127,6 +131,25 @@ it("contract DW-2: an approval of a plan-N.md holds only for the spec it was app
     assert.match(f.status(), /plan-1.md ✗ approval/);
     f.approve("approve plan-1.md");
     assert.doesNotMatch(f.write(), /"deny"/);
+  } finally {
+    f.cleanup();
+  }
+});
+it("contract DW-2: one approved plan-N.md listing the target is enough, whatever the others and their numbers", () => {
+  const f = fixture(true);
+  try {
+    // plan-10.md sorts before plan-2.md by name; neither order nor number
+    // decides, since plan numbers do not follow the order work starts in.
+    for (const name of ["plan-2.md", "plan-10.md"])
+      writeFileSync(
+        join(f.wf, name),
+        buildPlanNContent(pending, ["src/a.ts"], specHashOf(f.wf)),
+      );
+    f.approve("approve spec.md");
+    assert.match(f.write(), /"deny"/);
+    f.approve("approve plan-2.md");
+    assert.doesNotMatch(f.write(), /"deny"/);
+    assert.match(f.status(), /plan: plan-10\.md ✗/);
   } finally {
     f.cleanup();
   }
