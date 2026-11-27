@@ -12,11 +12,11 @@
       "brokenBy": "gate-target-broken",
       "note": "DW-1, DW-2, DW-14, DW-17 (two-layer) and the Core ideas as one decision table over 17,507 abstract states; the real evaluateTarget decides.",
       "sync": {
-        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
+        "commit": "db4643119306949e7a81d3ebfffbf8acb8a41f25",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
+            "sha256": "b6824d14452fccc7ff47a965e5ae9a0d58f78c5019858333f8eb202c9c64e78d"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -65,11 +65,11 @@
       "brokenBy": "history-human-broken",
       "note": "Core idea: only a human approves. Every sequence of four agent or human actions from an approved two-layer workflow, run through the real stamp and recorder.",
       "sync": {
-        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
+        "commit": "db4643119306949e7a81d3ebfffbf8acb8a41f25",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
+            "sha256": "b6824d14452fccc7ff47a965e5ae9a0d58f78c5019858333f8eb202c9c64e78d"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -220,11 +220,11 @@
       "role": "contract",
       "note": "DW-2: a user's approval of plan-1.md holds only for the spec.md it was approved against (the ledger line's spec). Was the q1 finding (witness editSpec, stampSpec, stampPlan, approveSpec) until decision 3.",
       "sync": {
-        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
+        "commit": "db4643119306949e7a81d3ebfffbf8acb8a41f25",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
+            "sha256": "b6824d14452fccc7ff47a965e5ae9a0d58f78c5019858333f8eb202c9c64e78d"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -278,13 +278,13 @@
       "property": "AnyApprovedListingPlanAllows",
       "expect": "hold",
       "role": "contract",
-      "note": "q2 answered 2026-11-28: when several plan-N.md list the target, one that clears is enough; the file order and the plan numbers do not decide (numbers do not follow the order work starts in). workflow-gate.ts evaluateTarget passes over a blocked plan. No broken-variant yet; the sync is left stale until this is re-run.",
+      "note": "q2 answered 2026-11-28: when several plan-N.md list the target, one that clears is enough; the file order and the plan numbers do not decide (numbers do not follow the order work starts in). workflow-gate.ts evaluateTarget passes over a blocked plan.",
       "sync": {
-        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
+        "commit": "db4643119306949e7a81d3ebfffbf8acb8a41f25",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
+            "sha256": "b6824d14452fccc7ff47a965e5ae9a0d58f78c5019858333f8eb202c9c64e78d"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",
@@ -303,7 +303,20 @@
             "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
           }
         ]
-      }
+      },
+      "brokenBy": "plan-order-broken"
+    },
+    {
+      "id": "plan-order-broken",
+      "kind": "enumerate",
+      "model": "plan-order-broken.mjs",
+      "imports": [
+        "docs/formal/dw-gate/lib.mjs",
+        "docs/formal/dw-gate/plan-order.mjs"
+      ],
+      "property": "AnyApprovedListingPlanAllows",
+      "expect": "violate",
+      "role": "broken-variant"
     },
     {
       "id": "single-layer-off-plan",
@@ -316,11 +329,11 @@
       "question": "In single-layer mode an approved plan.md allows writes to any file, listed in its ## Files or not, with no warning and no off-plan-writes.log line. DW-17 and the Core ideas say a write to a file no plan lists is warned. Is single-layer meant to be exempt, so DW-17 should say two-layer only?",
       "note": "evaluateTarget returns allow for every target once plan.md is approved.",
       "sync": {
-        "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
+        "commit": "db4643119306949e7a81d3ebfffbf8acb8a41f25",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
-            "sha256": "0b36265d75dbdd6526e85444cf30a831d0d23e4703534497e5c7bc211f0c520c"
+            "sha256": "b6824d14452fccc7ff47a965e5ae9a0d58f78c5019858333f8eb202c9c64e78d"
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-files.ts",

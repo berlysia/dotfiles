@@ -28,7 +28,8 @@
 | 実装の書き込みは、research.md、spec.md の 6 条件、対象を Files に持つ plan-N.md の 6 条件と今の spec の `parent-spec-hash` がそろったときだけ、利用者の承認として通る                                                                        | DW-1、DW-2                             | gate-target           |
 | 委任で通るのは、spec の承認に委任があり、Scope が全行有効で、plan-N.md が承認以外の条件と `parent-spec-hash` を満たし、Files の全行が Scope 内かつ保護外のときだけである                                                                     | DW-14                                  | gate-target           |
 | どの plan にも無い対象は、利用者が承認した plan があれば警告で通り、委任の plan しかなければ Scope 内かつ保護外のときだけ警告で通る。それ以外は拒む                                                                                          | DW-17（二層）                          | gate-target           |
-| 対象を Files に持つ plan-N.md が複数あるとき、どれか 1 つが利用者の承認で通れば、ほかの plan の状態と plan の番号に関わらず通る（2026-11-28 の変更の後は未実行）                                                                             | DW-2                                   | plan-order            |
+| 対象を Files に持つ plan-N.md が複数あるとき、どれか 1 つが利用者の承認で通れば、ほかの plan の状態と plan の番号に関わらず通る                                                                                                              | DW-2                                   | plan-order            |
+| 承認の行が今の版を指さないと（承認が古い版にだけある）、上の性質は崩れる。どの plan も通らないとき gate は拒む                                                                                                                               | DW-1、DW-2                             | plan-order-broken     |
 | research.md と plan.md がどちらも無い二層の wfDir では gate が働かない（文書化した抜け道）                                                                                                                                                   | 対象外の確認                           | gate-target           |
 | 承認済みの状態から、エージェントの操作（spec・plan の編集、stamp、ツールの Edit による marker の偽造）と人の承認を任意の順で 4 回まで行っても、gate が通す書き込みは、今の spec.md と今の plan-1.md の本文を人が承認した記録に必ず支えられる | Core ideas（承認するのは人だけ）、DW-1 | history-human         |
 | approvals.log へのエージェントの追記（DW-13 が拒むもの）を許すと、上の性質は崩れる。人だけが承認する性質は、hash でも marker でもなく、台帳への書き込みの保護だけに支えられている                                                            | DW-13                                  | history-human-broken  |
@@ -137,6 +138,13 @@ plan-N.md の行は、承認した時点の spec.md の hash（`spec`）も持�
 
   > {"plans":["plan-1.md","plan-2.md"],"approvedOne":"plan-2.md"}
 
+- 日付: 2026-11-28（q2 の修正の後）
+- verdict: hold（contract）。壊したモデル plan-order-broken（承認の行が古い版を指す）は violate。witness は次のとおり。
+
+  > {"plans":["plan-1.md","plan-2.md"],"approvedOne":"plan-1.md"}
+
+- 実コードを壊す確認: `evaluateTarget` で拒む plan が先にあれば拒む旧規則に戻すと violate
+
 <!-- check: single-layer-off-plan -->
 
 - 日付: 2026-11-27
@@ -161,12 +169,15 @@ plan-N.md の行は、承認した時点の spec.md の hash（`spec`）も持�
 
 元の HEAD は、修正の commit を書式の修正で amend する前のものである。壊した 3 ファイルの内容は amend の前後で同じである。
 
+- 開始: 2026-11-28、worktree /tmp/tmp.NovipuyBrC/formal-check-break-dwgate、元の HEAD db4643119306949e7a81d3ebfffbf8acb8a41f25、元の status ` M docs/formal/dw-gate/formal.json`、`?? docs/formal/dw-gate/plan-order-broken.mjs`、壊す予定のファイル home/dot_claude/hooks/lib/workflow-gate.ts、コピーしたファイル docs/formal/dw-gate/formal.json、docs/formal/dw-gate/plan-order-broken.mjs
+- 終わり: 2026-11-28、worktree /tmp/tmp.NovipuyBrC/formal-check-break-dwgate、元の HEAD と status が記録と同じ
+
 ## 確認質問
 
 | 質問 id | check id              | 問い                                                                                                                                                                                                                                                                                                                                                                                            | 答え                                                                                                                                                                                                                                                                                                                                                                |
 | ------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | q1      | history-relink        | 「spec.md を変えて利用者が承認し直した後、変えていない plan-1.md を同じ round で `workflow-cli stamp` すると（またはツールの Edit で marker を足すと）、plan-1.md は新しい spec に結び直り、再レビューも plan-1.md の再承認もなしに gate が書き込みを通す。rules/workflow.md はこの plan を再レビュー・再承認すると書いている。plan-1.md の承認を、承認した時点の spec の版に結びつけるべきか」 | 決定 3 で直した（2026-11-27）。plan-N.md の台帳の行に `spec` を書き、`approvalRecord` で照合する。同じ round の再 stamp は親が変われば拒む。委任の plan の marker の偽造は、受け入れた残りとして「gate が保証する性質」の下に書いた                                                                                                                                 |
-| q2      | plan-order            | 「同じ対象を Files に持つ plan-N.md が 2 つあると、ファイル名順で最初の plan が決める（plan-10.md は plan-2.md より前に来る）。そのため、承認済みの plan が持つ対象でも、先の plan が拒めば拒む。これは意図した規則か。順序は `workflow-cli status` が示す番号順にすべきか」                                                                                                                    | 「承認済みの plan が 1 つあれば通す」に決めた（2026-11-28、利用者の回答）。plan の番号は着手の順と一致しないため、順序で決める規則は採らない。`evaluateTarget` は拒む plan を飛ばして、対象を持つ plan のどれかが承認か委任で通れば通す。DW-2 の文言とシナリオを足した。check は `contract`/`hold` に変えたが、この変更の後はまだ実行していない                     |
+| q2      | plan-order            | 「同じ対象を Files に持つ plan-N.md が 2 つあると、ファイル名順で最初の plan が決める（plan-10.md は plan-2.md より前に来る）。そのため、承認済みの plan が持つ対象でも、先の plan が拒めば拒む。これは意図した規則か。順序は `workflow-cli status` が示す番号順にすべきか」                                                                                                                    | 「承認済みの plan が 1 つあれば通す」に決めた（2026-11-28、利用者の回答）。plan の番号は着手の順と一致しないため、順序で決める規則は採らない。`evaluateTarget` は拒む plan を飛ばして、対象を持つ plan のどれかが承認か委任で通れば通す。DW-2 の文言とシナリオを足した。check は `contract`/`hold` に変え、修正の後に hold を確かめた（2026-11-28）                 |
 | q3      | single-layer-off-plan | 「一層では、承認済みの plan.md があれば Files に無いファイルへの書き込みも、警告も off-plan-writes.log もなく通る。DW-17 と Core ideas は、どの plan にも無いファイルへの書き込みを警告すると書いている。一層は例外とし、DW-17 を二層に限る書き方に直すか」                                                                                                                                     | 一層を例外とし、DW-17、Core ideas、rules/workflow.md、CONTEXT.md の off-plan を二層に限る書き方に直した（2026-11-28）。単層の plan.md は spec のテンプレートで書き Files を持たないため、警告にするとすべての書き込みが警告になる。gate-target の期待値（単層は承認だけで通す）とも合う。check は `violate` の finding のまま、単層が警告しないことの記録として残す |
 
 q1 の補足: 原因は、plan-N.md の台帳の hash が marker を除いて計算されること（`document-hash.ts:70-77`）にあった。`parent-spec-hash` は marker の中にしかないため、marker を書き直すだけで、台帳の行を変えずに親が替わった。決定 3 で台帳の行に `spec` を持たせ、marker ではなく台帳で親を照合する。
