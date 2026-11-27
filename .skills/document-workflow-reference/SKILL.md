@@ -68,6 +68,7 @@ hash は次のとおりであり、いずれも `workflow-cli` が計算して m
 3. その plan-N.md の `parent-spec-hash` = 現 spec.md hash
 
 `parent-spec-hash` が欠落した plan-N.md は不一致と同じく deny する。
+対象を Files に持つ plan-N.md が複数あるときは、どれか 1 つが 2 と 3（または委任の条件）を満たせば通る。ほかの plan の状態や番号の順には左右されない（plan の番号は着手の順と一致しない）。
 spec の hash が変わると、配下の全 plan は以前の承認だけでは通らない。現 spec に対するレビューと再承認が必要なため、spec には方針と境界を置き、実行の細部は plan に置く。
 
 ## 委任

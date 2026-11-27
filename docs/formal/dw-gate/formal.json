@@ -276,10 +276,9 @@
       "model": "plan-order.mjs",
       "imports": ["docs/formal/dw-gate/lib.mjs"],
       "property": "AnyApprovedListingPlanAllows",
-      "expect": "violate",
-      "role": "finding",
-      "question": "When two plan-N.md list the same target, the first one in file-name order decides (plan-10.md sorts before plan-2.md), so a blocked plan denies a write that an approved plan lists. Is that the intended rule, and should the order be the plan number that `workflow-cli status` shows?",
-      "note": "Fails closed (deny). workflow-gate.ts evaluateTarget says the first listing plan decides; findPlanNumberedFiles sorts by name, summarizePlans by number.",
+      "expect": "hold",
+      "role": "contract",
+      "note": "q2 answered 2026-11-28: when several plan-N.md list the target, one that clears is enough; the file order and the plan numbers do not decide (numbers do not follow the order work starts in). workflow-gate.ts evaluateTarget passes over a blocked plan. No broken-variant yet; the sync is left stale until this is re-run.",
       "sync": {
         "commit": "b1708883afabbc22f29dd7d6828a3a2d6d1497cd",
         "covers": [
