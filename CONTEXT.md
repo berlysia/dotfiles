@@ -44,7 +44,7 @@ ADR: `docs/decisions/0010-context-md-mechanism.md`
 - **三状態**: `Plan Status`・`Review Status`・`Approval Status`。Approval を承認にするのは人だけ
 - **hash の連鎖**: 文書の hash、design-hash、review-hash、`parent-spec-hash`。承認の後に本文が変わったことを検出する。人が見たことの証明は `approvals.log` の行だけが持つ
 - **委任**: spec の承認で、Scope に収まる plan-N を個別の承認なしで通すこと
-- **off-plan**: 承認の後、どの plan の Files にも無いファイルへの書き込み。拒まず警告する
+- **off-plan**: 二層で承認の後、どの plan-N.md の Files にも無いファイルへの書き込み。拒まず警告する。単層には無い
 - **3 つの行き先**: 採用した指摘を「計画で決める」「テストを書く」「実装で拾う」に分けること
 - **tripwire**: gate が閉じている間のリポジトリの書き換えを事後に検知する仕組み
 

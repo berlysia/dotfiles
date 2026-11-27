@@ -94,7 +94,7 @@ plan に `## テスト計画 (ISO 25010)` を設け、関連品質特性（最�
 - hash が変わる改訂には再承認が必要。取り消しは承認行を pending へ戻す（詳細: reference スキル「承認の記録」）。
 - research/spec/plan/plan-N への編集は承認前でも許可。
 - 承認前の使い捨て作業はセッションの scratchpad または `mktemp -d` 出力先へリテラル絶対パスで書く（`.tmp/` も guard 対象。他リポジトリ・`$HOME`・dotfiles へは書かない）。
-- 実装フェーズでは、承認済み三状態 + hash 一致が揃っていれば Files 外への書き込みは deny ではなく warn + `off-plan-writes.log` になる。hash drift / `parent-spec-hash` 不一致 / 未承認は引き続き deny。
+- 二層の実装フェーズでは、承認済み三状態 + hash 一致が揃っていれば、どの plan-N.md の Files にも無い書き込みは deny ではなく warn + `off-plan-writes.log` になる。単層の plan.md は Files を持たず、承認がすべての書き込みに効く。hash drift / `parent-spec-hash` 不一致 / 未承認は引き続き deny。
 - 委任を記録できるのはユーザーの回答のみ。Claude は 2 問目の `answers` も入れない。
 
 ## Executive Summary（レビュー依頼時 MANDATORY）

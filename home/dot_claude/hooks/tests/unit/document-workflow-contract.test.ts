@@ -1,173 +1,17 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
-import { computeStampHash } from "../../lib/document-hash.ts";
-import { appendEvidence } from "../../lib/test-evidence.ts";
 import {
-  buildPlanContent,
-  buildPlanNContent,
-  computeWorkflowRepoPlanHash,
-} from "../support/test-helpers.ts";
-
-const hooks = join(import.meta.dirname, "../..");
-const settings = readFileSync(
-  join(hooks, "../.settings.hooks.json.tmpl"),
-  "utf8",
-);
-const cli = join(hooks, "cli/workflow.ts");
-const evidenceCli = join(hooks, "cli/workflow-test-evidence.ts");
-const session = "abcd1234-test";
-const pending = {
-  planStatus: "complete",
-  approvalStatus: "pending",
-  review: { verdict: "pass" },
-} as const;
-
-function command(text: string, name: string): string {
-  const matches = [...text.matchAll(/"command": "([^"]+)"/g)]
-    .map((m) => m[1] ?? "")
-    .filter((s) => s.includes(name));
-  assert.equal(matches.length, 1, `expected one registration for ${name}`);
-  return matches[0]!
-    .replaceAll("{{ .chezmoi.homeDir }}/.claude/hooks/", `${hooks}/`)
-    .replace("run-guard.sh", "executable_run-guard.sh")
-    .replace(/ \|\| exit 2$/, "");
-}
-
-function fixture(two = false) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "dw-contract-")));
-  const wf = join(root, ".tmp/sessions/abcd1234");
-  mkdirSync(wf, { recursive: true });
-  writeFileSync(join(wf, "research.md"), "research\n");
-  if (two) {
-    const spec = buildPlanContent(pending);
-    writeFileSync(join(wf, "spec.md"), spec);
-    writeFileSync(
-      join(wf, "plan-1.md"),
-      buildPlanNContent(
-        pending,
-        ["src/a.ts"],
-        computeWorkflowRepoPlanHash(spec),
-      ),
-    );
-  } else writeFileSync(join(wf, "plan.md"), buildPlanContent(pending));
-  const env = { ...process.env, HOME: root, CLAUDE_PROJECT_DIR: root };
-  delete env.DOCUMENT_WORKFLOW_DIR;
-  delete env.CODEX_THREAD_ID;
-  const base = {
-    session_id: session,
-    transcript_path: join(root, "transcript"),
-    cwd: root,
-  };
-  const run = (cmd: string, input: object) => {
-    const result = spawnSync("sh", ["-c", cmd], {
-      cwd: root,
-      env,
-      input: JSON.stringify(input),
-      encoding: "utf8",
-    });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout;
-  };
-  const approve = (prompt: string, extra: object = {}) =>
-    run(command(settings, "approval-recorder.ts"), {
-      ...base,
-      hook_event_name: "UserPromptSubmit",
-      prompt,
-      ...extra,
-    });
-  const guard = (tool_name: string, tool_input: object) =>
-    run(command(settings, "document-workflow-guard.ts"), {
-      ...base,
-      hook_event_name: "PreToolUse",
-      tool_use_id: "test-id",
-      tool_name,
-      tool_input,
-    });
-  const write = () =>
-    guard("Write", { file_path: join(root, "src/a.ts"), content: "x" });
-  const status = () => {
-    const r = spawnSync("bun", [cli, "status", "--wf-dir", wf], {
-      cwd: root,
-      env,
-      encoding: "utf8",
-    });
-    assert.equal(r.status, 0, r.stderr);
-    return r.stdout;
-  };
-  const reviewersOf = (doc: string) =>
-    doc === "spec.md" || doc === "plan.md"
-      ? [
-          "logic-validator",
-          "scope-justification-reviewer",
-          "decision-quality-reviewer",
-          "greenfield-perspective-reviewer",
-        ]
-      : ["logic-validator", "scope-justification-reviewer"];
-  // Give `doc` one finished review round (Reviewer Outputs, triage marker,
-  // reviewer ledger rows, round baseline), as the hooks and the CLI leave it.
-  const review = (doc: string) => {
-    const at = new Date(Date.now() - 60_000).toISOString();
-    const path = join(wf, doc);
-    const slugs = reviewersOf(doc);
-    writeFileSync(
-      path,
-      `${readFileSync(path, "utf8")}\n## Reviewer Outputs (Round 1)\n\n${slugs.map((r) => `### ${r}\n\n- verdict: pass\n`).join("\n")}\n<!-- intent-triage: adopted=0; excluded=0; plan=0; impl=0; round=1; at=${at} -->\n`,
-    );
-    writeFileSync(join(wf, ".round-baseline"), `1\t${at}\t${doc}\n`, {
-      flag: "a",
-    });
-    writeFileSync(
-      join(wf, "reviewer-runs.log"),
-      slugs.map((r) => `s\t${r}\t${at}\t${doc}\t1\n`).join(""),
-      { flag: "a" },
-    );
-  };
-  const cliRun = (args: string[], file = cli) =>
-    spawnSync("bun", [file, ...args], { cwd: root, env, encoding: "utf8" });
-  // workflow-cli stamp in its own process. For an execution-layer document
-  // the test evidence is recorded first, as workflow-test-evidence would.
-  const stamp = (doc: string) => {
-    if (doc !== "spec.md") {
-      const hash = computeStampHash(readFileSync(join(wf, doc), "utf8"));
-      if (hash)
-        appendEvidence(wf, doc, hash, "none", null, { reason: "fixture" });
-    }
-    return cliRun([
-      "stamp",
-      doc,
-      "--wf-dir",
-      wf,
-      "--verdict",
-      "pass",
-      "--reviewers",
-      reviewersOf(doc).join("+"),
-    ]);
-  };
-  return {
-    root,
-    wf,
-    approve,
-    guard,
-    write,
-    status,
-    review,
-    stamp,
-    cliRun,
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
-  };
-}
+  changeSpec,
+  command,
+  evidenceCli,
+  fixture,
+  settings,
+  specHashOf,
+  withDelta,
+} from "../support/dw-contract-fixture.ts";
+import { computeWorkflowRepoPlanHash } from "../support/test-helpers.ts";
 
 it("contract DW-1: approval allows writes until the plan changes", () => {
   const f = fixture();
@@ -258,19 +102,6 @@ it("contract DW-2: a newly approved spec invalidates its unchanged plan", () => 
     f.cleanup();
   }
 });
-const specHashOf = (wf: string) =>
-  computeWorkflowRepoPlanHash(readFileSync(join(wf, "spec.md"), "utf8"));
-const changeSpec = (wf: string) => {
-  const path = join(wf, "spec.md");
-  const changed = `${readFileSync(path, "utf8")}\nchanged\n`;
-  writeFileSync(
-    path,
-    changed.replace(
-      /hash=[a-f0-9]{64}/,
-      `hash=${computeWorkflowRepoPlanHash(changed)}`,
-    ),
-  );
-};
 it("contract DW-2: an approval of a plan-N.md holds only for the spec it was approved against", () => {
   const f = fixture(true);
   try {
@@ -317,11 +148,6 @@ it("contract DW-10: a re-stamp in the same round is refused once the spec has ch
     f.cleanup();
   }
 });
-const withDelta = (path: string, rows: string) =>
-  writeFileSync(
-    path,
-    `## Contract Delta\n\n${rows}\n\n${readFileSync(path, "utf8")}`,
-  );
 it("contract DW-21: a pass stamp of a design document needs a Contract Delta row", () => {
   const f = fixture(true);
   try {
@@ -422,6 +248,35 @@ it("contract DW-13: tools cannot write the approval ledger", () => {
       }),
       /"deny"/,
     );
+  } finally {
+    f.cleanup();
+  }
+});
+it("contract DW-16: a Bash write is denied before approval and passes after it", () => {
+  const f = fixture();
+  try {
+    const bash = () => f.guard("Bash", { command: "echo hi > src/a.ts" });
+    assert.match(bash(), /"deny"/);
+    assert.doesNotMatch(f.guard("Bash", { command: "cat src/a.ts" }), /"deny"/);
+    f.approve("approve");
+    assert.doesNotMatch(bash(), /"deny"/);
+  } finally {
+    f.cleanup();
+  }
+});
+it("contract DW-17: after approval a write outside every plan-N.md is warned and logged, not denied", () => {
+  const f = fixture(true);
+  try {
+    f.approve("approve spec.md");
+    f.approve("approve plan-1.md");
+    const out = f.writeResult("src/b.ts");
+    assert.doesNotMatch(out.stdout, /"deny"/);
+    assert.match(out.stderr, /\[off-plan\].*src\/b\.ts/);
+    assert.match(
+      readFileSync(join(f.wf, "off-plan-writes.log"), "utf8"),
+      /tool=Write\tpath="[^"]*\/src\/b\.ts"/,
+    );
+    assert.doesNotMatch(f.write("src/a.ts"), /"deny"/);
   } finally {
     f.cleanup();
   }
