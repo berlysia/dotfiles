@@ -142,7 +142,7 @@ export function materialize(s) {
       parent,
     );
     writeDoc(c.wf, "plan-1.md", plan);
-    ledger.push(variantLedger("plan-1.md", plan, s.planV));
+    ledger.push(variantLedger("plan-1.md", plan, s.planV, false, hashOf(spec)));
   }
   for (const record of ledger) if (record) appendApproval(c.wf, record);
   return c;

@@ -38,7 +38,10 @@ export function property(s) {
         parent,
       );
       writeDoc(c.wf, name, plan);
-      appendApproval(c.wf, variantLedger(name, plan, "ok"));
+      appendApproval(
+        c.wf,
+        variantLedger(name, plan, "ok", false, hashOf(spec)),
+      );
     }
     return gateOutcome(c.wf, c.root, "src/a.ts") === "allow-approved";
   } finally {

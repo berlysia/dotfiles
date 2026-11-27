@@ -1,7 +1,7 @@
 // Shared fixture for the history models: a two-layer workflow driven through
 // sequences of actions, each one performed by the real code that performs it
 // in a session (workflow-cli stamp, the approval recorder's recordOne).
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluateApprovalReadiness } from "../../../home/dot_claude/hooks/lib/workflow-gate.ts";
 import { recordOne } from "../../../home/dot_claude/hooks/lib/workflow-approval-record.ts";
@@ -151,6 +151,30 @@ export function forgeLedger(state) {
     hash: currentHash(state, "plan-1.md"),
     session: "s",
     at: NOW.toISOString(),
+    spec: currentHash(state, "spec.md"),
+  });
+}
+
+/**
+ * Broken-variant only: re-link plan-1.md to the current spec.md the way q1
+ * did before decision 3. A tool Edit appends a marker naming the current
+ * spec, and the latest ledger line is re-appended with `spec` set to it,
+ * which is what a gate that ignores the line's `spec` amounts to. DW-13
+ * refuses this append in the real guard.
+ */
+export function rebindLedgerSpec(state) {
+  const last = readFileSync(join(state.c.wf, "approvals.log"), "utf-8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+    .filter((r) => r.doc === "plan-1.md")
+    .at(-1);
+  if (!last) return;
+  forgePlanMarker(state);
+  const { v: _v, ...record } = last;
+  appendApproval(state.c.wf, {
+    ...record,
+    spec: currentHash(state, "spec.md"),
   });
 }
 
@@ -172,6 +196,8 @@ export function act(state, action) {
       return approve(state, "plan-1.md");
     case "forgeLedger":
       return forgeLedger(state);
+    case "rebindLedgerSpec":
+      return rebindLedgerSpec(state);
     default:
       throw new Error(`unknown action ${action}`);
   }

@@ -133,7 +133,17 @@ export function variantText(base, variant, parent = null) {
 }
 
 /** The ledger line this variant implies, or null. */
-export function variantLedger(name, text, variant, delegate = false) {
+/**
+ * The ledger line for one document variant. A plan-N.md line carries `spec`,
+ * the spec.md hash the user approved it against, as recordOne writes it.
+ */
+export function variantLedger(
+  name,
+  text,
+  variant,
+  delegate = false,
+  spec = undefined,
+) {
   if (variant === "ledger-none") return null;
   const hash = variant === "ledger-stale" ? STALE : hashOf(text);
   return {
@@ -143,6 +153,7 @@ export function variantLedger(name, text, variant, delegate = false) {
     at: "2026-11-27T00:00:00.000Z",
     via: "utterance",
     ...(delegate ? { delegate: "plans-in-scope" } : {}),
+    ...(spec === undefined ? {} : { spec }),
   };
 }
 

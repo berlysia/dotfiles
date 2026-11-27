@@ -127,9 +127,18 @@ export function evaluateDocument(path: string): DocumentDiagnosis {
   const marker = parseLatestAutoReviewMarker(content);
   const computedHash = computeDocumentHash(content, SPEC_NORMALIZERS);
   const ledger = readLatestApprovals(dirname(path));
-  const recorded = ledger.readError
+  const latestRecord = ledger.readError
     ? undefined
-    : ledger.latest.get(basename(path))?.hash;
+    : ledger.latest.get(basename(path));
+  const recorded = latestRecord?.hash;
+  // A plan-N.md approval holds only while spec.md has the hash it was
+  // approved against (the ledger line's `spec`). The marker's
+  // parent-spec-hash cannot carry this: markers are tool-writable and
+  // excluded from the document hash, so rewriting one re-links the plan
+  // without touching its ledger line.
+  const specBinding = PLAN_NUMBERED_FILENAME_REGEX.test(basename(path))
+    ? readSpecBinding(dirname(path), latestRecord?.spec)
+    : null;
   const notes = [
     ledger.ignoredLines > 0 ? `; ignored-lines=${ledger.ignoredLines}` : "",
     ledger.readError ? "; ledger-unreadable" : "",
@@ -155,10 +164,11 @@ export function evaluateDocument(path: string): DocumentDiagnosis {
         expected: "- Approval Status: approved",
       },
       approvalRecord: {
-        ok: recorded === computedHash,
-        foundLine: `recorded=${recorded ? recorded.slice(0, 12) : "none"} current=${computedHash.slice(0, 12)}${notes}`,
-        expected:
-          "approvals.log records the current hash (the human answers the question from `workflow-cli ask-approval`, or says `approve` in the conversation)",
+        ok: recorded === computedHash && (specBinding?.ok ?? true),
+        foundLine: `recorded=${recorded ? recorded.slice(0, 12) : "none"} current=${computedHash.slice(0, 12)}${specBinding ? specBinding.foundLine : ""}${notes}`,
+        expected: specBinding
+          ? "approvals.log records the current hash, approved against the current spec.md (after spec.md changes, the human approves this plan-N.md again: the question from `workflow-cli ask-approval`, or `approve <plan-N.md>` in the conversation)"
+          : "approvals.log records the current hash (the human answers the question from `workflow-cli ask-approval`, or says `approve` in the conversation)",
       },
       markerVerdict: {
         ok: marker?.verdict === "pass",
@@ -173,6 +183,33 @@ export function evaluateDocument(path: string): DocumentDiagnosis {
         expected: "marker hash == computed document hash",
       },
     },
+  };
+}
+
+/**
+ * Whether a plan-N.md ledger line was given against the current spec.md.
+ * A line without `spec` (written before the binding existed) or an
+ * unreadable spec.md is a mismatch, as a missing parent-spec-hash is.
+ */
+function readSpecBinding(
+  wfDir: string,
+  approvedSpec: string | undefined,
+): { ok: boolean; foundLine: string } {
+  let current: string | null = null;
+  try {
+    current = computeDocumentHash(
+      readFileSync(resolveWorkflowPaths(wfDir).spec, "utf-8"),
+      SPEC_NORMALIZERS,
+    );
+  } catch {
+    current = null;
+  }
+  return {
+    ok:
+      approvedSpec !== undefined &&
+      current !== null &&
+      approvedSpec === current,
+    foundLine: `; spec=${approvedSpec ? approvedSpec.slice(0, 12) : "none"} current-spec=${current ? current.slice(0, 12) : "none"}`,
   };
 }
 
@@ -424,6 +461,17 @@ export function classifyPlan(planPath: string, ctx: SpecContext): PlanClass {
     return parentOk
       ? { kind: "approved" }
       : { kind: "blocked", blockedBy: "parent-spec-hash" };
+  }
+  // An approved plan whose marker points at another spec.md also fails its
+  // ledger row (a plan-N.md approval is bound to the spec.md it was approved
+  // against). Name the stale parent, the cause, rather than that row.
+  if (
+    diagnosis.exists &&
+    !parentOk &&
+    diagnosis.conditions.approvalStatus.ok &&
+    rows.every(([name, condition]) => APPROVAL_ROWS.has(name) || condition.ok)
+  ) {
+    return { kind: "blocked", blockedBy: "parent-spec-hash" };
   }
   if (ctx.delegation === null || !diagnosis.exists) {
     return { kind: "blocked", blockedBy: unmet[0] };

@@ -22,6 +22,7 @@ import {
   classifyPlan,
   diagnoseGate,
   evaluateApprovalReadiness,
+  evaluateDocument,
   evaluateTarget,
   formatGateDiagnosis,
   formatTargetEvaluation,
@@ -1375,4 +1376,71 @@ test("no-plan-owner carries what the implementation phase rests on", () => {
     projectRoot: approved.repo,
   });
   ok(a.kind === "no-plan-owner" && a.phaseBasis === "approved");
+});
+
+/** Two-layer, spec and plan-1 approved by the user, plan-1's ledger line rewritten by `edit`. */
+function approvedPlanWithLedger(
+  edit: (line: Record<string, unknown>) => Record<string, unknown>,
+  options: { delegate?: boolean } = {},
+) {
+  const { repo, wf } = delegatedRepo(
+    ["src/"],
+    [{ name: "plan-1.md", files: ["src/a.ts"], approved: true }],
+    { delegate: options.delegate ?? false },
+  );
+  const log = join(wf, "approvals.log");
+  const lines = readFileSync(log, "utf-8").split("\n").filter(Boolean);
+  writeFileSync(
+    log,
+    `${lines
+      .map((l) => {
+        const record = JSON.parse(l) as Record<string, unknown>;
+        return JSON.stringify(
+          record.doc === "plan-1.md" ? edit(record) : record,
+        );
+      })
+      .join("\n")}\n`,
+  );
+  return { repo, wf };
+}
+
+test("contract DW-2: a plan-N.md ledger line without spec no longer approves, and the plan is offered again", () => {
+  const { repo, wf } = approvedPlanWithLedger(
+    ({ spec: _spec, ...rest }) => rest,
+  );
+  const d = diagnoseGate(wf, join(repo, "src", "a.ts"), repo);
+  equal(d.primary.conditions.approvalRecord.ok, true);
+  const ctx = resolveSpecContext(wf, repo);
+  const c = classifyPlan(join(wf, "plan-1.md"), ctx);
+  equal(c.kind === "blocked" && c.blockedBy, "approval");
+  const plan = evaluateApprovalReadiness(wf, "plan-1.md");
+  equal(plan.ready, true);
+  equal(plan.alreadyApproved, false);
+  ok(listApprovalCandidates(wf).includes("plan-1.md"));
+});
+
+test("evaluateDocument: a plan-N.md line for another spec names both hashes and the re-approval", () => {
+  const { wf } = approvedPlanWithLedger((r) => ({
+    ...r,
+    spec: "d".repeat(64),
+  }));
+  const { approvalRecord } = diagnoseGate(wf, "/x").primary.conditions;
+  equal(approvalRecord.ok, true); // spec.md itself is unaffected
+  const planRecord = evaluateDocument(join(wf, "plan-1.md")).conditions
+    .approvalRecord;
+  equal(planRecord.ok, false);
+  match(
+    planRecord.foundLine ?? "",
+    /spec=dddddddddddd current-spec=[0-9a-f]{12}/,
+  );
+  match(planRecord.expected, /approves this plan-N\.md again/);
+});
+
+test("classifyPlan: a stale user approval falls through to the spec's delegation", () => {
+  const { repo, wf } = approvedPlanWithLedger(
+    (r) => ({ ...r, spec: "d".repeat(64) }),
+    { delegate: true },
+  );
+  const c = classifyPlan(join(wf, "plan-1.md"), resolveSpecContext(wf, repo));
+  equal(c.kind, "delegated");
 });

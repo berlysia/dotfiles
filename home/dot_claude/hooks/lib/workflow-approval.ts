@@ -176,6 +176,11 @@ export interface ApprovalRecord {
   at: string;
   via?: ApprovalVia;
   delegate?: ApprovalDelegate;
+  /**
+   * plan-N.md lines only: the spec.md hash the plan was approved against.
+   * The gate counts the approval only while spec.md still has this hash.
+   */
+  spec?: string;
 }
 
 export interface LatestApprovals {
@@ -248,7 +253,7 @@ function parseRecord(line: string): ApprovalRecord | null {
     return null;
   }
   if (typeof value !== "object" || value === null) return null;
-  const { v, doc, hash, session, at, via, delegate } = value as Record<
+  const { v, doc, hash, session, at, via, delegate, spec } = value as Record<
     string,
     unknown
   >;
@@ -263,6 +268,7 @@ function parseRecord(line: string): ApprovalRecord | null {
   const record: ApprovalRecord = { doc, hash, session, at };
   if (via === "utterance" || via === "ask") record.via = via;
   if (delegate === "plans-in-scope") record.delegate = delegate;
+  if (typeof spec === "string" && HASH_PATTERN.test(spec)) record.spec = spec;
   return record;
 }
 

@@ -5,6 +5,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -714,6 +715,13 @@ export function recordApprovalsForTest(
       continue;
     const content = readFileSync(join(wfDir, name), "utf-8");
     if (!STRICT_APPROVAL_STATUS.test(content)) continue;
+    // A plan-N.md approval carries the spec.md it was approved against, as
+    // recordOne writes it.
+    const specPath = join(wfDir, "spec.md");
+    const spec =
+      /^plan-[0-9]+\.md$/.test(name) && existsSync(specPath)
+        ? computeWorkflowRepoPlanHash(readFileSync(specPath, "utf-8"))
+        : undefined;
     appendApproval(wfDir, {
       doc: name,
       hash: computeWorkflowRepoPlanHash(content),
@@ -722,6 +730,7 @@ export function recordApprovalsForTest(
       ...(options.delegateSpec && name === "spec.md"
         ? { delegate: "plans-in-scope" as const }
         : {}),
+      ...(spec === undefined ? {} : { spec }),
     });
   }
 }

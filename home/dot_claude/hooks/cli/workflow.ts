@@ -1174,6 +1174,27 @@ function cmdStamp(
         `design sections changed or the prior review hash is missing; ask the user to run round ${docName} --extend --reason "<reason>"`,
       );
     }
+    // The review of this round was given against the spec.md its marker
+    // names. A re-stamp that would move the plan to another spec.md is a
+    // new review, which only the human's extension starts.
+    if (documentType === "plan-numbered") {
+      const priorParent =
+        /(?:auto-review:|;)\s*parent-spec-hash=([^;\s]+)/.exec(
+          lastRoundMarker,
+        )?.[1];
+      const specPath = resolveWorkflowPaths(wfDir).spec;
+      const currentParent = existsSync(specPath)
+        ? computeDocumentHash(readFileSync(specPath, "utf-8"), SPEC_NORMALIZERS)
+        : null;
+      // A prior marker without the field was not written by stamp (stamp
+      // always writes it for plan-N.md); refusing it would stop nothing a
+      // tool Edit of the marker could not already do.
+      if (priorParent !== undefined && priorParent !== currentParent) {
+        return err(
+          `parent-spec-hash changed since this round's stamp (spec.md changed after the plan was reviewed); the plan needs a new review: ask the user to run round ${docName} --extend --reason "<reason>"`,
+        );
+      }
+    }
   }
 
   const triagePlan = latestTriagePlan(oldContent, currentRound);
