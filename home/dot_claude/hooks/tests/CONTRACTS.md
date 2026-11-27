@@ -3,6 +3,7 @@
 題が `contract <ID>: ` で始まるテストは、下の契約を守る。この台帳に領域があるテストのうち、印の無いものは消して書き直してよい（範囲は README_TESTING.md の「契約のテスト」）。
 契約を足す・変える・消すときは、台帳とテストを同じ commit で変える。消した契約の ID は `### Retired` に移し、再び使わない。
 hook と CLI を実プロセスでつないだシナリオで守るのは DW-1、2、3、8、13 だけである。ほかの契約は関数を直接呼ぶテストだけで守り、入口の配線が壊れても落ちない。
+形式モデル `docs/formal/dw-gate/` は、DW-1、2、9、10、14、17 と Core ideas の性質を、実装を import した全列挙で確かめる。gate が保証する性質と未解決の反例は、その `ledger.md` にある。
 
 ## DW: Document Workflow
 
@@ -45,9 +46,11 @@ hook と CLI を実プロセスでつないだシナリオで守るのは DW-1�
   - unit/workflow-cli.test.ts > contract DW-9: writes strict Review Status and appends a marker when the ledger is complete
   - unit/workflow-cli.test.ts > contract DW-9: stamp still requires the re-run reviewers
   - unit/workflow-cli-one-round.test.ts > contract DW-9: refuses stamp without triage, then accepts it after triage
+  - unit/workflow-cli-one-round.test.ts > contract DW-9: a stamp of a document without design sections writes a marker the gate reads
 - DW-10: 同じ round の再 stamp は、設計の節の hash が変わっていないときだけ通る
   - unit/workflow-cli-one-round.test.ts > contract DW-10: rejects changed Key Decisions in the same round
   - unit/workflow-cli-one-round.test.ts > contract DW-10: allows a risk edit after the first stamp
+  - unit/workflow-files.test.ts > contract DW-10: Files and Scope are read only under the heading the review hash covers
 - DW-11: Codex のレビューは、実際の session の記録だけを証跡として取り込み、依頼の登録だけでは証跡にしない
   - unit/workflow-cli.test.ts > contract DW-11: registers an assignment without treating the request as a completed review
   - unit/workflow-codex.test.ts > contract DW-11: collects only completed, scoped reviewer evidence and is read-only/idempotent
