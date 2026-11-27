@@ -111,7 +111,7 @@ python3 -I ../yomiyasu/scripts/yomiyasu_check.py run --source <原文のコピ�
 - `--material` を受け付けるのは `yomiyasu_check.py run` であり、japanese-check の `check` では使えない。
 - `--final` は最終稿のファイル。ファイルを作らない対話では `--stdin` を使い、標準入力に原文、最終稿、資料を区切りの行つきで渡す。
 - `--stance` は、文書の主たる立場（勧め、決まり、説明）。決めきれないときは省く。
-- `--doc-type` と `--reader` は、入口が種類と読み手の段階を決めたときだけ足す。
+- `--doc-type` と `--reader` は、入口が種類と読者の段階を決めたときだけ足す。
 - `--fact-gaps` は、最終稿にある曖昧な文を数える。原文とは比べない。事実が原文と一致しているかの照合ではない。
 - `--no-record` は記録を残さない指定。付ける条件は「記録」に書く。
 - `-I` は、`PYTHONPATH` などの環境変数と、利用者ごとの site-packages を Python に読ませない指定である。スクリプトは隣のファイルをパスで読むので、`-I` を付けても動く。verify にも付ける。
