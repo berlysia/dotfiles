@@ -14,7 +14,7 @@ import {
 } from "../../lib/document-hash.ts";
 
 describe("document-hash shared module — base normalizers", () => {
-  it("strips auto-review marker, blanks Approval value, resets checkbox, trimEnd", () => {
+  it("contract DW-24: strips auto-review marker, blanks Approval value, resets checkbox, trimEnd", () => {
     const content = [
       "## Plan",
       "- [x] done",
@@ -83,7 +83,7 @@ describe("R3: Reviewer Outputs section boundary (anchored ^## Reviewer Outputs \
     strictEqual(stripReviewerOutputsSections(src), src);
   });
 
-  it("(ii) stops at the next ## heading even if section body contains ### subheads", () => {
+  it("contract DW-24: a Reviewer Outputs section stops at the next ## heading even if its body contains ### subheads", () => {
     const src = [
       "## Reviewer Outputs (Round 1)",
       "### nested",
@@ -113,7 +113,7 @@ describe("R3: Reviewer Outputs section boundary (anchored ^## Reviewer Outputs \
 });
 
 describe("bookkeeping hash-neutralization (摩擦B/C 解消)", () => {
-  it("appending Reviewer Outputs section + intent-triage marker does NOT change hash", () => {
+  it("contract DW-24: appending Reviewer Outputs section + intent-triage marker does NOT change hash", () => {
     const before = [
       "## Key Decisions",
       "- K1: ceremony proxy",

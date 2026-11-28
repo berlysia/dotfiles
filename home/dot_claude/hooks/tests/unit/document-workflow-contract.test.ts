@@ -8,6 +8,7 @@ import {
   evidenceCli,
   fixture,
   pending,
+  session,
   settings,
   specHashOf,
   withDelta,
@@ -313,4 +314,67 @@ it("requires exactly one matching hook registration", () => {
       ),
     /expected one/,
   );
+});
+it("contract DW-23: reset archives only with the dry-run token, and the next flow starts unapproved", () => {
+  const f = fixture();
+  try {
+    f.approve("approve");
+    assert.doesNotMatch(f.write(), /"deny"/);
+    const approved = f.read("plan.md");
+    // reset acts only on the dir of the session that runs it.
+    f.env.CLAUDE_CODE_SESSION_ID = session;
+    const reset = (...args: string[]) => f.cliRun(["reset", ...args]);
+    const dry = reset();
+    assert.equal(dry.status, 0, dry.stderr);
+    const token = /^confirm token: ([0-9a-f]{12})$/m.exec(dry.stdout)?.[1];
+    assert.ok(token, dry.stdout);
+    assert.equal(reset("--confirm", "000000000000").status, 1);
+    assert.doesNotMatch(f.write(), /"deny"/);
+    const done = reset("--confirm", token);
+    assert.equal(done.status, 0, done.stderr);
+    writeFileSync(join(f.wf, "research.md"), "research\n");
+    writeFileSync(join(f.wf, "plan.md"), approved);
+    assert.match(f.write(), /"deny"/);
+  } finally {
+    f.cleanup();
+  }
+});
+it("contract DW-24: bookkeeping edits keep the approval, and any other edit, even after Reviewer Outputs, voids it", () => {
+  const f = fixture();
+  try {
+    const path = join(f.wf, "plan.md");
+    const base = [
+      "## Tasks",
+      "- [ ] t1",
+      "## Approval",
+      "- Plan Status: complete",
+      "- Review Status: pass",
+      "- Approval Status: pending",
+    ].join("\n");
+    writeFileSync(
+      path,
+      `${base}\n\n<!-- auto-review: verdict=pass; hash=${computeWorkflowRepoPlanHash(base)}; at=2026-02-19T00:00:00.000Z; reviewers=logic-validator -->`,
+    );
+    f.approve("approve");
+    assert.doesNotMatch(f.write(), /"deny"/);
+    const booked = f
+      .read("plan.md")
+      .replace("- [ ] t1", "- [x] t1")
+      .replace(
+        "## Approval",
+        "## Reviewer Outputs (Round 1)\n\n### logic-validator\n\n- verdict: pass\n## Approval",
+      );
+    writeFileSync(
+      path,
+      `${booked}\n<!-- intent-triage: adopted=0; excluded=0; plan=0; impl=0; round=1; at=2026-02-19T00:00:00.000Z -->\n`,
+    );
+    assert.doesNotMatch(f.write(), /"deny"/);
+    writeFileSync(
+      path,
+      f.read("plan.md").replace("## Approval", "## Notes\nadded\n## Approval"),
+    );
+    assert.match(f.write(), /"deny"/);
+  } finally {
+    f.cleanup();
+  }
 });

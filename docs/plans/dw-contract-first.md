@@ -1,6 +1,6 @@
 # Document Workflow の上の層を、検証できる契約へ移す
 
-決定 1〜5 はすべて完了した。残るのは、下の「印の無い DW のテストの扱い」である。形式モデルは q2 の修正の後に実行し直し、すべての check が期待どおりだった（2026-11-28）。2026-11-24 のセッションで、ユーザーと以下の方針を決定した。この順序で、項目ごとに別の Document Workflow として進める。
+決定 1〜5 と、下の 2 つの追加の作業はすべて完了した（2026-11-28）。形式モデルは q2 の修正の後に実行し直し、すべての check が期待どおりだった（2026-11-28）。2026-11-24 のセッションで、ユーザーと以下の方針を決定した。この順序で、項目ごとに別の Document Workflow として進める。
 
 ## 背景
 
@@ -29,8 +29,13 @@ DW は条件 3 を単一の作業内でしか満たしておらず、条件 4 �
 
 DW-19 を除く契約に、hook と CLI を実プロセスでつないだシナリオを足した。fixture は `home/dot_claude/hooks/tests/support/dw-contract-fixture.ts` にあり、hook を登録された起動コマンド、event、matcher のまま起動する。DW-12 のシナリオは git を起動するため heavy にある。台帳は関数のテストの印を残し、シナリオの参照を足した。
 
-## 残件: 印の無い DW のテストの扱い
+## 済み: 印の無い DW のテストの扱い（2026-11-28）
 
-`status <path>` の表示、`reset` の手順、hash 対象節の分割方法のテストは、契約に含めなかったため印がなく、ルール上は削除してよい側にある。削除時に困る振る舞いが見つかった場合は、契約として台帳に追加する。
+`status <path>` の表示、`reset` の手順、hash 対象節の分割方法のテストを、消したときに困るかで仕分けた。
 
-`unit/test-evidence.test.ts` の DW-12 の 2 件は、`recordRun` が git に追跡有無を問い合わせるため、PATH を preload 前の値に戻して実物の git を起動している（README_TESTING.md の (g) では heavy に配置すべき形）。2 件目は従来からの形であり、1 件目はそれに合わせた。`recordRun` に git の問い合わせ（`options.git`）を注入できるようにし、2 件は git を起動せずに unit に残した（2026-11-28）。
+- `reset` は DW-23 にした。古い token で archive せず、archive の後は同じ内容の文書を書き直しても承認が無く、round と reviewer の記録も持ち越さない。崩れると、承認の無い実装が通るか、途中の文書が黙って消える。
+- 承認の hash から除く部分（marker、`## Reviewer Outputs (Round N)` の節、Approval Status の値、checkbox）は DW-24 にした。除きすぎると承認後の変更が承認を外さず、除き足りないと stamp や checkbox の更新のたびに承認が外れる。
+- `status <path>` の表示は印を付けなかった。gate と同じ不成立の条件を出すことは DW-8 が守り、残りは表示の形である。
+- design hash（`computeDesignHash`）の節の分割は印を付けなかった。design hash は marker に書くだけで、gate も CLI も読まない。再 stamp の判定は review hash が担い、DW-10 が守っている。
+
+`unit/test-evidence.test.ts` の DW-12 の 2 件は、`recordRun` に git の問い合わせ（`options.git`）を注入できるようにし、git を起動せずに unit に残した（2026-11-28）。

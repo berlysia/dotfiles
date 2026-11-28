@@ -105,4 +105,15 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-contract.test.ts > contract DW-22: --none is refused for a plan whose spec adds or changes a contract
   - unit/document-workflow-contract.test.ts > contract DW-22: --none is accepted for a single-layer plan that changes no contract
 
+- DW-23: `reset` は、dry-run が示した token が今の状態と一致するときだけ workflow dir を archive へ移す。移した後の流れは、同じ内容の文書を書き直しても承認が無く、round と reviewer の実行の記録も持ち越さない
+  - unit/document-workflow-contract.test.ts > contract DW-23: reset archives only with the dry-run token, and the next flow starts unapproved
+  - unit/workflow-cli.test.ts > contract DW-23: rejects the old token after a document is added
+  - unit/workflow-cli.test.ts > contract DW-23: a plan.md rewritten after reset is not approved
+  - unit/workflow-cli.test.ts > contract DW-23: does not carry round budget or reviewer runs into the next flow
+- DW-24: 承認の hash は、review と triage の marker、`## Reviewer Outputs (Round N)` の節（次の `## ` の見出しまで）、Approval Status の値、checkbox の完了だけを除いた本文で決まる。それ以外の変更は、Reviewer Outputs の後ろの節でも hash を変え、承認を外す
+  - unit/document-workflow-contract.test.ts > contract DW-24: bookkeeping edits keep the approval, and any other edit, even after Reviewer Outputs, voids it
+  - unit/document-hash.test.ts > contract DW-24: strips auto-review marker, blanks Approval value, resets checkbox, trimEnd
+  - unit/document-hash.test.ts > contract DW-24: a Reviewer Outputs section stops at the next ## heading even if its body contains ### subheads
+  - unit/document-hash.test.ts > contract DW-24: appending Reviewer Outputs section + intent-triage marker does NOT change hash
+
 ### Retired
