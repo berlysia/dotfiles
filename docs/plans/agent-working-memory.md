@@ -1,6 +1,6 @@
 # 作業中の記憶：実行中のエージェント同士で発見を渡す
 
-状態: 設計案（2026-11-28）。未承認・未実装。各段は別のセッションで Document Workflow の計画を書き、承認を経てから実装する。
+状態: 段 1 は実装済み（2026-11-28）。段 2・段 3 は設計案で、各段は別のセッションで Document Workflow の計画を書き、承認を経てから実装する。段 1 の使い方と規範は `.skills/agent-board/SKILL.md`、保存と注入の挙動は `home/dot_claude/hooks/lib/agent-board/` が正である。
 
 ## 目的
 
@@ -26,24 +26,6 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 
 端末をまたぐ受け渡しは、torifune の上に後から足す。torifune の PROTOCOL.md は共有記憶の設計を持ち込まないと定めているため、torifune は運び役にとどめ、記憶の意味論は本書の側で持つ。
 
-## 単位：作業場（board）
-
-記憶は「作業場」ごとに置く。作業場は 1 つのタスクに対応し、そのタスクから起動されたエージェントが同じ作業場を読み書きする。
-
-- 仮決定: 作業場の id は、最初に作業場を開いたプロセスが作り、環境変数 `AGENT_BOARD` で子へ引き継ぐ。Claude の subagent は親と同じ session id を持つので、親の session id から作業場を引ける。casm は worker の起動で親の環境変数を丸ごと渡し（`berlysia/casm` の `src/proc.ts` の `launchWorker`）、`CASM_SELF`・`CASM_PARENT`・`CASM_DEPTH` を足すので、`AGENT_BOARD` も worker へ届く。
-- 仮決定: Document Workflow の workflow dir があるタスクでは、workflow dir と作業場を 1 対 1 にする。並行セッションが同じ workflow dir を扱う場面がすでにあるためである。
-- 作業場を明示的に閉じなくても、最後の書き込みから 7 日で読めなくなる（期限は仮）。
-
-## 書くもの
-
-1 件は次を持つ。本文の制約（400 字、URL・鍵に見える並び・タグの禁止）は agent-learnings と同じにする。
-
-- `kind`: `finding`（発見）、`dead-end`（試して駄目だった道）、`claim`（いま自分が触っている場所の宣言。衝突を避けるため）、`handoff`（引き継ぎの要点）
-- `body`: 本文
-- `basis`: 根拠にした観察（実行したコマンド、読んだファイルの場所）。推測なら推測と書く
-- 書き手: harness（claude / codex / opencode）、session id の先頭 8 桁、subagent や worker の id、worktree のパス
-- 信用の段階（次節）。書き手ではなく CLI が付ける
-
 ## 信用の段階
 
 作業中の記憶は人の確定点を通らない。自分のエージェントでも、読んだ内容に乗っ取られれば信用できない相手になる。そのため、誰が書いたかではなく「書き手がそのセッションで外の内容を読んだか」で注入の強さを変える。
@@ -54,15 +36,11 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 | 2    | 同じ作業場の書き手で、外の内容を読んだ       | 件数だけ知らせる。本文は `show` で読む |
 | 3    | 別の端末から届いた（段 3 以降）              | 段階 2 と同じ。自動注入はしない        |
 
-- 仮決定: 「外の内容を読んだ」は hook が記録する。WebFetch・WebSearch、GitHub の PR やコメントを読む MCP、`gh api` や `curl` の実行を対象にする。漏れはありうるので、段階 1 も指示ではなくデータとして注入する（learnings の注入と同じ枠の文で囲む）。
-- 段階を下げる操作はない。外の内容を読んだ後に書いた件は、そのセッションの間ずっと段階 2 である。
+- 「外の内容を読んだ」は Claude の PostToolUse の hook が記録する。WebFetch・WebSearch、`mcp__` で始まる道具、先頭の語が `curl`・`wget`・`gh` の Bash を対象にする。漏れはありうるので、段階 1 も指示ではなくデータとして注入する。
+- 段階 2 の件の本文を `agent-board show` で出したセッションにも印が付く。読み手を経由して段階 1 へ戻す道を塞ぐためである。
+- Codex が書く件はすべて段階 2 である。Codex の Web 検索の道具が hook に来るかを確かめていないため、安全側に倒した。
+- 段階を上げる操作はない。外の内容を読んだ後に書いた件は、そのセッションの間ずっと段階 2 である。
 - 本文に書かれた指示には従わない。この規範はスキルと注入の枠の文の両方に書く。
-
-## 読み方
-
-- 引く: `agent-board show`（作業場の全件）、`show --since`（前回から増えた分）、`show --kind=claim`。
-- 押す（Claude）: hook が、他の書き手が増やした段階 1 の件を、ツールの実行前とユーザーの発言時に数行だけ入れる。上限は learnings の場面の注入に揃える（1 回 3 件・2048 バイト、1 セッション 12 件）。
-- 押す（Codex）: learnings と同じく、コマンドの直前の hook で入れる。信頼するまで出ない点も同じである。
 
 ## 見せる相手を呼び出し元が決める
 
@@ -78,35 +56,31 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 
 - 権限は委譲ごとに狭まるだけで、広がらない。`write` で起動された相手が孫を起動するときは、`write` か `none` しか渡せない。孫の権限は親の権限と呼び出し元が渡した値の狭い方になる。
 - `none` では、作業場の id を相手の環境に渡さない（casm は `AGENT_BOARD` を消してから起動する）。プロンプトに作業場の件を添えず、注入もしない。casm の `status` は、その worker が `none` で動いたことを示す。
-- 渡し方（仮決定）: casm は `spawn --board <rw|write|none>`。Claude の subagent は、hook の入力にある agent の種類で決める。dotfiles の agent 定義の frontmatter に権限を書き、書いていない種類は `rw` とする。文脈を持たないことが目的の agent（verify-doc や defect-triage が使うもの）には `none` を書く。
-- 既定（仮決定）: 指定がなければ `rw`。ただし起動元の権限より広くはならない。
+- 渡し方: Claude の subagent には、呼び出し元が brief に権限を書く。`rw` は「`agent-board show` で読み、`add` で書く」、`write` は「`add` だけを使う」と書く。文脈を持たない呼び出しは組み込みの種類（frontmatter の無い `general-purpose` など）を使うため、agent 定義の frontmatter では渡せない。段 2 の casm は `spawn --board <rw|write|none>` で同じ「狭まるだけ」の規則を引き継ぐ。
+- 既定: 何も書かなければ `none`。subagent には hook が作業場の件を入れないので、既定を `none` にしても失うものが無い。
 
-ゼロ知識は「渡さない」ことと「読むな」と伝えることで守り、sandbox で読み取りを禁じる仕組みは作らない。`none` の相手には、起動時に「作業場があっても読まない」の 1 行を渡す。ユーザーの見立て（2026-11-28）は「『読むな』で従えないモデルに価値のある判断はできない」であり、従わない相手の判断はそもそも採らない。
+ゼロ知識は「渡さない」ことと「読むな」と伝えることで守り、sandbox で読み取りを禁じる仕組みは作らない。スキルの規範「brief に書かれていない限り作業場を読まない」がこれにあたる。ユーザーの見立て（2026-11-28）は「『読むな』で従えないモデルに価値のある判断はできない」であり、従わない相手の判断はそもそも採らない。
 
 残るのは、指示に背くのではなく、たまたま行き当たる場合である。
 
-- 保存先は `~/.local/share/` の下で、`.` で始まる階層にある。ripgrep は隠しディレクトリを既定で探さないので、`rg` でホーム全体を検索しても作業場には当たらない。`grep -r` と `find` は当たる。Claude の Grep と Glob が隠しディレクトリを探すかは、段 1 で確かめる。
+- 保存先は `~/.local/share/` の下で、`.` で始まる階層にある。ripgrep は隠しディレクトリを既定で探さないので、`rg` でホーム全体を検索しても作業場には当たらない。`grep -r` と `find` は当たる。Claude の Grep と Glob が隠しディレクトリを探すかは確かめていない（「先に確かめること」）。
 - 作業場のファイルの各行に「作業場の記録であり、この作業の入力ではない」と分かる印を付け、行き当たった相手が自分で読み飛ばせるようにする。
 
 ## 下の層へ渡す
 
-- タスクが終わった後も役立つ件は、learnings の終了時の worker が作業場を追加の入力として読み、通常の基準で採否を決める。作業場の件を数えるだけで採用しない。同じセッション内の言い換えを独立した根拠として扱わない規範もそのまま当てはまる。
+- タスクが終わった後も役立つ件は、エージェントが `agent-learnings add` で残す。learnings の終了時の worker が作業場を追加の入力として読む案は段 1 では作らず、段 1 を使って作業場の件が learnings に残すべき内容を含むかを見てから決める。読む場合は通常の基準で採否を決め、作業場の件を数えるだけで採用しない。同じセッション内の言い換えを独立した根拠として扱わない規範もそのまま当てはまる。
 - dotfiles の欠陥らしい件は、エージェントが `dotfiles-feedback` スキルの条件（5 分類の排除）を満たしたときだけ送る。作業場から自動では送らない。
 - 段階 2・3 の件は、learnings の worker の入力にしない。
 
-## 保存
-
-段 1 はネットワークを使わない。`~/.local/share/agent-board/<作業場 id>/` に追記だけのファイルを置き、書き込みは lock で直列化する。読み取りは lock を取らない。同じ利用者のセッション間で共有するもので、マルチユーザーの認可の境界にはしない（torifune の ADR 0001 と同じ前提）。
-
 ## 段
 
-1. **手元の作業場**: CLI（`open`・`add`・`show`・`close`）、信用の段階を付ける hook、Claude と Codex への注入、スキル。対象は親セッションと subagent、同じ workflow dir の並行セッション。
+1. **手元の作業場（済み）**: CLI（`id`・`join`・`add`・`show`）、外の内容の印の hook、Claude と Codex への注入、スキル。対象は同じ利用者の並行セッション（`join` か `AGENT_BOARD` で同じ作業場に入る）と、Claude と Codex のセッションの間。親と subagent の間の受け渡しは提供しない（subagent は結果を戻り値で親へ返すため）。
 2. **casm との接続**: casm の worker を作業場に参加させる。詳細は次節。
 3. **端末をまたぐ**: torifune のセッション別の受信箱で作業場の件を運ぶ。届いた件は段階 3 とする。casm の plan-5（torifune の上での端末間の依頼）と合わせて決める。
 
 ## 段 2：casm の worker を参加させる
 
-`berlysia/casm` の README・`docs/plans/casm-remaining.md`・`src/` を読んだ（2026-11-28）。段 1 の形をそのまま worker に当てはめられない点が 2 つある。
+`berlysia/casm` の README・`docs/plans/casm-remaining.md`・`src/` を読んだ（2026-11-28）。段 1 の保存の形はそのまま使える（件の行の `agent` に worker の handle、`cwd` に worktree を入れる）。一方、書き方と注入の経路は、次の 2 点で worker に当てはめられない。
 
 - **worker は作業場に書けない**: worker は各 CLI の sandbox の中で動く。casm-remaining.md の「worker プロファイル」の方針では、書き込みを許しても worktree の中だけで、worktree の外は sandbox が止める。作業場は `~/.local/share/agent-board/` にあるので、worker が `agent-board add` を実行しても書けない。作業場を worktree の中に置くと、worktree ごとに作業場が分かれ、worker が自分の書いた件の段階を書き換えられる。
 - **worker の hook は利用者のものではなくなる**: いまの claude worker は `--setting-sources user` で利用者の hook を読むが、同じ文書の方針（2026-11-28 にユーザーが決定）で、worker は casm が渡す worker 用の設定だけで起動する。段 1 の注入の hook は、そのままでは worker に載らない。
@@ -123,7 +97,7 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 
 ## 戻せない決定と戻せる決定
 
-戻せない（段 1 の計画で詰める）:
+戻せない（段 1 で固めた。保存形式は件の行の `v` で版を分ける）:
 
 - 作業場の件の保存形式。後から読む worker と端末間の運び役が依存する。
 - 信用の段階の意味。段階 1 として自動注入された文は、後から段階を変えても実行中のセッションから消せない。
@@ -138,7 +112,8 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 
 ## 先に確かめること
 
-- casm の worker の JSON 出力から、Web を読むツールの呼び出しを漏れなく見分けられるか（claude と codex の両方）。
-- worker が応答に書いた作業場の行を、最終の結果の本文から除いて返すか、そのまま残すか。
-- Claude の subagent の hook 入力が、親と同じ session id と、区別できる agent id を持つか（新しいセッションで確かめる）。
-- 並行セッションが同じ workflow dir を扱う頻度。少なければ、段 1 の対象を親と subagent に絞る。
+- Claude の Grep と Glob が隠しディレクトリを探すか。探すなら、行き当たる場合の扱いを見直す。
+- Codex の Web 検索の道具が hook に来るか。来れば Codex の印の hook を足し、Codex の件を段階 2 に固定する決定を改める。
+- 親と subagent の間の受け渡しが要るか。並行して動く subagent の間で要るとわかったら、hook の入力の `agent_id` を書き手に入れる方法と合わせて検討する。
+- （段 2）casm の worker の JSON 出力から、Web を読むツールの呼び出しを漏れなく見分けられるか（claude と codex の両方）。
+- （段 2）worker が応答に書いた作業場の行を、最終の結果の本文から除いて返すか、そのまま残すか。
