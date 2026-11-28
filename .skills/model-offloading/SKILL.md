@@ -68,7 +68,7 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
    - exclude は委譲全体を集計から除外する。個別の欠陥報告を訂正・取り消す機能ではない。個別訂正は未対応であるため、誤報を消すために採否や所要時間まで除外しない。
 7. route か record が振り返りを促したら `delegation review` を読み、閾値と既知のモデル ID の一覧を変えるべきかをユーザーに提案する。
    - `effort の見直しの条件に当たる` の行は、現行の effort と試した effort の記録がどちらも 5 件以上そろったことだけを示す。良し悪しは示さない。比較方法は cell の kind で分ける。
-   - kind が review の cell: review の記録は reviewer の役割を分けない。試す effort を使うのは `scope-justification-reviewer` だけであるため、cell の数値は同じ reviewer どうしの比較にならない。そこで、試した effort の reviewer の出力を、同じ round に同じ文書を見た他の reviewer の出力と比較する。他の reviewer だけが挙げた指摘を検証し、実際の見落としが確認できた場合は、手順 6 で欠陥を記録し、`delegation amend <id> --verdict patched --reason <見落としの説明>` で採否も訂正する。
+   - kind が review の cell: `delegation review` は組の行の下に役割ごとの小計を出す（invocation の `subagent:<name>` と `reviewer:<name>` を同じ役割として数え、どちらも無い旧行は「役割不明」）。試す effort を使うのは `scope-justification-reviewer` だけなので、その役割の小計で、現行の effort と試した effort を値ごと（max 対 high、max 対 xhigh）に比べる。両側が 5 件以上そろうまでは判断しない。他の reviewer の出力との突き合わせは、各 reviewer の担当の線引きで結果が変わり、現行の effort 側の基準も取れないため、判断の根拠にしない。後から見落としが確かめられたら、手順 6 で欠陥を記録し、`delegation amend <id> --verdict patched --reason <見落としの説明>` で採否も訂正する。
    - それ以外の kind の cell（impl×S など）: 比較する reviewer がいない。`delegation review` は同じ cell に、現行の effort と試した effort の組の行を出す。その行の数値（adopted 率、委譲先の欠陥、所要時間）を比較する。
    - 比較した結果、effort を下げてよいと判断したら、`destinations.ts` の effort を書き換える変更をユーザーに提案する。route は effort を自動で選ばない。
 

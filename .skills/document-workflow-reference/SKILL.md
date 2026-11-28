@@ -281,9 +281,10 @@ Claude Code では、帳簿に載る reviewer を `executor: codex` の依頼で
 - それ以外の返答では、依頼に使った brief と reviewer 名で `bun ~/.claude/scripts/reviewer-codex-answer.ts '<brief>' <reviewer>` を実行する。終了コード 0 なら標準出力を Reviewer Outputs に写す。終了コード 1 なら `answer-invalid` の理由を記録する。どちらの経路でも失敗した reviewer は `executor: codex` なしで実行し直す。
 - Reviewer Outputs の各 reviewer に `- executor: codex <model>/<effort> (via haiku)` か `- executor: claude (sonnet)` の行を書く。実行し直したら `- note: codex failed (<理由>)` も書いてから stamp する。
 - 見出しは reviewer 名だけにする。hook が見出しを reviewer 名として読むためである。
-- 採用率の記録は、reviewer の結果を確認した後にメインループが `delegation record` で付ける。reviewer の背景の Bash `codex exec` は、親のセッションと同じ sessionId で pending に open の行を作る。`[delegation]` の行は出ず、id も返答に載らないため、次の手順で行を選ぶ。
-  - `~/.local/share/delegation-ledger/pending/*.json` から、次の 6 条件をすべて満たす行を選ぶ。sessionId が自身のセッションと等しい / `closedAt` がない / harness が `codex-cli` / invocation の先頭が `reviewer-codex-run` か `reviewer-run`（logic-validator は起動口 `reviewer-run.ts` を通る） / model と effort が依頼の値と等しい / `openedAt` が今回の reviewer を起動した時刻以降。reviewer の数より多ければ `openedAt` の新しい順に reviewer の数だけ取る。
-  - reviewer 1 名につき 1 行ずつ `delegation record <id> --kind review --size <S|M|L> --verdict <…>` を実行する。同じ round の reviewer には同じ `--size` を書く（size は route の集計単位であり、行ごとに変えると集計が割れる）。
-  - `bad-arguments` で終わった起動の行は委譲先の結果ではないため、record せず `delegation lapse <id>` で閉じる。
-  - 合う行が足りなければ、足りない分を `delegation record --manual --harness codex-cli --model <m> --effort <e> --kind review --size <S|M|L> --verdict <…>` で記録する。
+- 採用率の記録は、reviewer の結果を確認した後にメインループが `delegation record` で付ける。`reviewer-codex-run.ts` は自分で台帳の行を開き、終了時に所要時間と終了理由を書いて閉じる。行の invocation には `reviewer:<slug>` が入る。
+  - id は haiku の返答にある `delegation: <id>` 行から取る（verdict 行か `reason:` 行の直前にある）。`reviewer-codex-answer.ts` は answer の本文だけを返し、この行を含まない。
+  - 返答に id の行が無ければ、`delegation pending --session <自身の session 先頭 8 桁>` から invocation が `reviewer:<slug>` の行を選ぶ。
+  - reviewer 1 名につき 1 行ずつ `delegation record <id> --kind review --size <S|M|L> --verdict <…> --reworks <回数>` を実行する。同じ round の reviewer には同じ `--size` を書く（size は route の集計単位であり、行ごとに変えると集計が割れる）。
+  - `bad-arguments` で終わった起動は、引数の検査で止まったものなら行を作らない。行がある場合（`brief-dir-used` など、codex の実行後に止まったもの）は委譲先の結果ではないため、record せず `delegation lapse <id>` で閉じる。
+  - どちらでも行が見つからなければ（open の失敗。runner は stderr に `delegation: open failed` か `delegation: no session id` を出す）、`delegation record --manual --harness codex-cli --model <m> --effort <e> --kind review --size <S|M|L> --verdict <…>` で記録する。
   - record も lapse もしなかった行は 7 日で lapse になり、その委譲先の lapse 比を押し上げて、route のルール 1 から黙って外れうるため、閉じ忘れないようにする。
