@@ -43,7 +43,7 @@ skill() {
   mkdir -p "$S/$1"
   case "$1" in
   koncise | tanteki) entry_md "$1" 動かす "${2:-}" ;;
-  yomiyasu | japanese-tech-writing) entry_md "$1" 動かさない "${2:-}" ;;
+  japanese-tech-writing) entry_md "$1" 動かさない "${2:-}" ;;
   *)
     printf '# %s\n\n%s\n' "$1" "${2:-}" >"$S/$1/SKILL.md"
     if [[ "$1" == japanese-check ]]; then
@@ -55,8 +55,8 @@ skill() {
 }
 
 # Conditional-read sentences of koncise and japanese-tech-writing (ENTRY_COND_ROLES in the script).
-COND_KONCISE='1 つの依頼で、ほかの入口も順に指定されているときは、`../japanese-check/references/stacking.md` を読む。最後で、重ねた入口に tanteki か yomiyasu があるときは、`../japanese-check/SKILL.md` を読み、仕上げの検査を行う。'
-COND_JTW='このスキルが最後で、重ねた入口に tanteki か yomiyasu があるときは、`../japanese-check/SKILL.md` を読み、仕上げの検査を行う。'
+COND_KONCISE='1 つの依頼で、ほかの入口も順に指定されているときは、`../japanese-check/references/stacking.md` を読む。最後で、重ねた入口に tanteki があるときは、`../japanese-check/SKILL.md` を読み、仕上げの検査を行う。'
+COND_JTW='このスキルが最後で、重ねた入口に tanteki があるときは、`../japanese-check/SKILL.md` を読み、仕上げの検査を行う。'
 
 # entry_md <name> <mode> <body>: valid entry SKILL.md (title, C2 block, body). The "規範:" line holds
 # the always-read roles of ENTRY_ROLES in the script; koncise and japanese-tech-writing also get
@@ -65,7 +65,6 @@ entry_md() {
   local roles cond=""
   case "$1" in
   tanteki) roles="facts, audience, structure, notation, japanese-check, paragraph, explain-first" ;;
-  yomiyasu) roles="facts, audience, structure, notation, japanese-check, explain-first" ;;
   japanese-tech-writing)
     roles="facts, structure, notation, paragraph, explain-first"
     cond="$COND_JTW"
@@ -263,7 +262,6 @@ test_c2_valid_entries() {
   skill explain-first
   raw_skill koncise "$c2_ok"
   raw_skill tanteki $'---\nname: tanteki\n---\n\n# tanteki\n\n規範: facts, audience, structure, notation, japanese-check, paragraph, explain-first\n構成: 動かす\n'"$FACT_LINE"$'\n'"$AGREE_LINE"
-  raw_skill yomiyasu $'# y\n\n規範: audience、`facts`、structure notation japanese-check explain-first\n構成: 動かさない\n'"$FACT_LINE"$'\n'"$AGREE_LINE"
   raw_skill japanese-tech-writing $'# j\n規範: facts, structure, notation, paragraph, explain-first\n構成: 動かさない\n'"$FACT_LINE"$'\n'"$AGREE_LINE"$'\n\n'"$COND_JTW"
   run_s
   assert_eq 0 "$RC" "valid entries exit 0 ($STDERR)"
@@ -316,15 +314,14 @@ test_c2_role_set_per_entry() {
 test_entry_references_no_backref() {
   new_case
   skill tanteki
-  file yomiyasu/references/doc-types/manual.md 'plain text'
-  skill yomiyasu
+  file tanteki/references/doc-types/manual.md 'plain text'
   run_s
   assert_eq 0 "$RC" "entry references without audience exit 0 ($STDERR)"
-  file yomiyasu/references/doc-types/manual.md 'see quipu/references/audience.md'
+  file tanteki/references/doc-types/manual.md 'see quipu/references/audience.md'
   run_s
-  assert_eq 1 "$RC" "yomiyasu/references mentioning audience exits 1"
-  assert_contains "$STDERR" 'yomiyasu/references/doc-types/manual.md: entry references must not mention audience.md' "backref is reported"
-  file yomiyasu/references/doc-types/manual.md 'plain text'
+  assert_eq 1 "$RC" "tanteki/references mentioning audience exits 1"
+  assert_contains "$STDERR" 'tanteki/references/doc-types/manual.md: entry references must not mention audience.md' "backref is reported"
+  file tanteki/references/doc-types/manual.md 'plain text'
   file tanteki/references/types/runbook.md 'quipu/references/audience.md'
   run_s
   assert_eq 1 "$RC" "tanteki/references mentioning audience exits 1"
@@ -336,13 +333,7 @@ test_entry_references_no_backref() {
 test_c2_mode_mismatch() {
   new_case
   skill facts
-  raw_skill yomiyasu $'# y\n\n規範: facts\n構成: 動かす\n'"$FACT_LINE"
-  run_s
-  assert_eq 1 "$RC" "yomiyasu with 構成: 動かす exits 1"
-  assert_contains "$STDERR" 'yomiyasu/SKILL.md: C2 needs exactly one composition line' "mode mismatch is reported"
-  assert_contains "$STDERR" 'keep-order' "expected mode is described in English"
   raw_skill koncise $'# k\n\n規範: facts\n構成: 動かす場合\n'"$FACT_LINE"
-  rm -r "$S/yomiyasu"
   run_s
   assert_eq 1 "$RC" "構成: 動かす場合 exits 1"
 }
@@ -408,18 +399,23 @@ edit_skill() {
   c=$(<"$f")
   printf '%s\n' "${c/"$2"/"$3"}" >"$f"
 }
-# all_entries: the four entries, valid, with the roles they need
+# all_entries: the three entries, valid, with the roles they need
 all_entries() {
   new_case
   skill koncise
   skill tanteki
-  skill yomiyasu
   skill japanese-tech-writing
+}
+test_yomiyasu_is_not_an_entry() {
+  all_entries
+  raw_skill yomiyasu '# upstream skill without an entry contract'
+  run_s
+  assert_eq 0 "$RC" "yomiyasu without norm lines exits 0 ($STDERR)"
 }
 test_entry_roles_valid() {
   all_entries
   run_s
-  assert_eq 0 "$RC" "all four entries with their role sets exit 0 ($STDERR)"
+  assert_eq 0 "$RC" "all three entries with their role sets exit 0 ($STDERR)"
 }
 test_jtw_role_line_without_structure() {
   all_entries
@@ -435,13 +431,7 @@ test_koncise_role_line_with_structure() {
   assert_eq 1 "$RC" "koncise listing structure on the norm line exits 1"
   assert_contains "$STDERR" 'koncise/SKILL.md: norm line lists structure, which this entry must not list' "extra structure is reported"
 }
-test_yomiyasu_role_line_without_check() {
-  all_entries
-  edit_skill yomiyasu '規範: facts, audience, structure, notation, japanese-check' '規範: facts, audience, structure, notation'
-  run_s
-  assert_eq 1 "$RC" "yomiyasu without japanese-check on the norm line exits 1"
-  assert_contains "$STDERR" 'yomiyasu/SKILL.md: norm line does not list japanese-check' "missing japanese-check is reported"
-}
+
 test_explain_first_tanteki_role_line_without_it() {
   all_entries
   edit_skill tanteki ', explain-first' ''
@@ -458,7 +448,7 @@ test_koncise_cond_sentence_removed() {
 }
 test_agree_line_removed_from_each_entry() {
   local e
-  for e in tanteki yomiyasu koncise japanese-tech-writing; do
+  for e in tanteki koncise japanese-tech-writing; do
     all_entries
     edit_skill "$e" "$AGREE_LINE" ''
     run_s
@@ -500,14 +490,14 @@ test_cond_reference_in_fence_or_quote() {
 # ---- (5) references must not name any role but facts -------------------------------
 test_references_backref_names() {
   all_entries
-  file yomiyasu/references/doc-types/manual.md 'facts の足さないこと'
+  file tanteki/references/doc-types/manual.md 'facts の足さないこと'
   run_s
   assert_eq 0 "$RC" "references naming facts exit 0 ($STDERR)"
-  file yomiyasu/references/doc-types/manual.md 'quipu/references/structure.md'
+  file tanteki/references/doc-types/manual.md 'quipu/references/structure.md'
   run_s
-  assert_eq 1 "$RC" "yomiyasu/references mentioning structure exits 1"
-  assert_contains "$STDERR" 'yomiyasu/references/doc-types/manual.md: entry references must not mention structure.md' "structure backref is reported"
-  file yomiyasu/references/doc-types/manual.md 'plain'
+  assert_eq 1 "$RC" "tanteki/references mentioning structure exits 1"
+  assert_contains "$STDERR" 'tanteki/references/doc-types/manual.md: entry references must not mention structure.md' "structure backref is reported"
+  file tanteki/references/doc-types/manual.md 'plain'
   file tanteki/references/lint.md '../japanese-check/SKILL.md'
   run_s
   assert_eq 1 "$RC" "tanteki/references mentioning japanese-check exits 1"
@@ -531,10 +521,10 @@ test_koncise_role_line_with_notation() {
 }
 test_entry_references_mention_notation() {
   all_entries
-  file yomiyasu/references/doc-types/promo.md 'see quipu/references/notation.md'
+  file tanteki/references/doc-types/promo.md 'see quipu/references/notation.md'
   run_s
-  assert_eq 1 "$RC" "yomiyasu/references mentioning notation exits 1"
-  assert_contains "$STDERR" 'yomiyasu/references/doc-types/promo.md: entry references must not mention notation.md' "notation backref is reported"
+  assert_eq 1 "$RC" "tanteki/references mentioning notation exits 1"
+  assert_contains "$STDERR" 'tanteki/references/doc-types/promo.md: entry references must not mention notation.md' "notation backref is reported"
 }
 
 # ---- paragraph: role reference rules, role-line membership, backrefs -----------------------------
@@ -567,15 +557,7 @@ test_paragraph_jtw_role_line_without_it() {
   assert_eq 1 "$RC" "paragraph-8 japanese-tech-writing without paragraph on the norm line exits 1"
   assert_contains "$STDERR" 'norm line does not list paragraph' "paragraph-8 missing role is reported"
 }
-test_paragraph_yomiyasu_must_not_list() {
-  all_entries
-  skill paragraph
-  skill explain-first
-  edit_skill yomiyasu '規範: facts, audience, structure, notation, japanese-check' '規範: facts, audience, structure, notation, japanese-check, paragraph'
-  run_s
-  assert_eq 1 "$RC" "paragraph-9 yomiyasu listing paragraph exits 1"
-  assert_contains "$STDERR" 'must not list' "paragraph-9 extra role is reported"
-}
+
 test_paragraph_koncise_must_not_list() {
   all_entries
   skill paragraph
@@ -584,15 +566,6 @@ test_paragraph_koncise_must_not_list() {
   run_s
   assert_eq 1 "$RC" "paragraph-10 koncise listing paragraph exits 1"
   assert_contains "$STDERR" 'must not list' "paragraph-10 extra role is reported"
-}
-test_paragraph_backref_yomiyasu_references() {
-  all_entries
-  skill paragraph
-  skill explain-first
-  file yomiyasu/references/x.md 'quipu/references/paragraph.md'
-  run_s
-  assert_eq 1 "$RC" "paragraph-11 yomiyasu/references mentioning paragraph exits 1"
-  assert_contains "$STDERR" 'must not mention paragraph.md' "paragraph-11 backref is reported"
 }
 
 # ---- external quipu references and norm sets ---------------------------------------------------
@@ -653,13 +626,13 @@ test_external_ref_in_entry_reference() {
 }
 test_cli_and_local_reference_names() {
   all_entries
-  file yomiyasu/references/extra.md 'Run japanese-check check draft.md; see local `audience.md`.'
+  file tanteki/references/extra.md 'Run japanese-check check draft.md; see local `audience.md`.'
   run_s
   assert_eq 0 "$RC" "CLI commands and local audience.md remain valid ($STDERR)"
-  file yomiyasu/references/extra.md 'Read quipu の `audience.md`.'
+  file tanteki/references/extra.md 'Read quipu の `audience.md`.'
   run_s
   assert_eq 1 "$RC" "prose naming a different quipu norm exits 1"
-  file yomiyasu/references/extra.md 'Read ../quipu-card/SKILL.md'
+  file tanteki/references/extra.md 'Read ../quipu-card/SKILL.md'
   run_s
   assert_eq 1 "$RC" "entry references must not name quipu-card"
 }

@@ -82,7 +82,7 @@ if [ -d "$quipu_base/quipu-active" ]; then
         fi
     }
     for skills_dir in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/config/skills"; do
-        for entry in koncise tanteki yomiyasu japanese-tech-writing; do
+        for entry in koncise tanteki japanese-tech-writing; do
             [ -f "$skills_dir/$entry/SKILL.md" ] || continue
             while IFS= read -r file; do
                 while IFS= read -r line || [ -n "$line" ]; do

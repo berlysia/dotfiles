@@ -63,7 +63,6 @@
 - [x] verify-doc
 - [x] visual-eli
 - [x] visualize
-- [x] yomiyasu
 - [x] commit-standards
 - [x] context-md
 - [x] debugging
@@ -111,3 +110,4 @@
 - [x] socratic-tutor
 - [x] mutator
 - [x] mutation-test-loop
+- [x] yomiyasu

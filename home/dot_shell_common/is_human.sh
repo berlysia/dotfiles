@@ -29,5 +29,7 @@ clear_inherited_ai_env() {
   [ "${GIT_PAGER:-}" = cat ] && unset GIT_PAGER
   [ "${MANPAGER:-}" = cat ] && unset MANPAGER
   [ "${GIT_TERMINAL_PROMPT:-}" = 0 ] && unset GIT_TERMINAL_PROMPT
+  # shellcheck disable=SC2088 # compares the literal tilde that ai.env.sh exports
+  [ "${YOMIYASU_STATE_DIR:-}" = '~/.local/state/yomiyasu' ] && unset YOMIYASU_STATE_DIR
   return 0
 }
