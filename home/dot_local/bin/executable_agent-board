@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# agent-board: thin wrapper around cli/agent-board.ts. Codex and Claude both
+# call it from PATH; the real logic lives at ~/.claude/hooks/cli/agent-board.ts
+# (home/dot_claude/hooks/cli/agent-board.ts in source).
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.claude/hooks/cli/agent-board.ts" "$@"
