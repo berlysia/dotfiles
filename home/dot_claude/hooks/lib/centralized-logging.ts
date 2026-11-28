@@ -3,6 +3,7 @@
  * Hook実装で使用する統一ログ機能
  */
 
+import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -121,7 +122,10 @@ class CentralizedLogger {
           .toISOString()
           .replace(/[:.]/g, "-")
           .slice(0, 19);
-        const backupFile = `${logFile}.${timestamp}`;
+        // pid + random suffix keeps every backup name unique, so a rename
+        // can never replace a backup made by another process in the same
+        // second (POSIX rename overwrites an existing target).
+        const backupFile = `${logFile}.${timestamp}-${process.pid}-${randomBytes(4).toString("hex")}`;
 
         renameSync(logFile, backupFile);
         this.cleanOldBackups(category);

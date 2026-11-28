@@ -11,6 +11,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -18,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { createUnifiedVoiceConfig } from "../../../lib/unified-audio-config.ts";
 import { logMessage } from "../../../lib/unified-audio-engine.ts";
 
@@ -145,6 +146,66 @@ describe("Log Rotation", () => {
       assert.ok(existsSync(config.paths.logFile));
       const content = readFileSync(config.paths.logFile, "utf-8");
       assert.ok(content.includes("First message"));
+    });
+  });
+
+  describe("centralized logging rotation", () => {
+    it("keeps both generations when two rotations happen in the same second", async () => {
+      const logDir = join(testDir, ".claude", "central-logs");
+      mkdirSync(logDir, { recursive: true });
+
+      // The module reads CLAUDE_LOGS_DIR when it loads, so set the isolated
+      // directory before the dynamic import (never the real ~/.claude/logs).
+      const previousLogsDir = process.env.CLAUDE_LOGS_DIR;
+      process.env.CLAUDE_LOGS_DIR = logDir;
+      mock.timers.enable({
+        apis: ["Date"],
+        now: Date.parse("2026-01-01T00:00:00.000Z"),
+      });
+
+      try {
+        const { logEvent } = await import("../../lib/centralized-logging.ts");
+        const logFile = join(logDir, "events.jsonl");
+        const oldTimestamp = "2020-01-01T00:00:00.000Z";
+
+        const writeGeneration = (marker: string) => {
+          const lines = Array.from({ length: 1001 }, (_, i) =>
+            JSON.stringify({
+              timestamp: oldTimestamp,
+              marker: `${marker}-${i}`,
+            }),
+          );
+          writeFileSync(logFile, `${lines.join("\n")}\n`);
+        };
+
+        // Rotate twice at the same frozen instant. The second rotation must
+        // not rename onto (and replace) the first rotation's backup.
+        writeGeneration("first");
+        logEvent("SessionStart", "same-second-1");
+        writeGeneration("second");
+        logEvent("SessionStart", "same-second-2");
+
+        const backups = readdirSync(logDir)
+          .filter((name) => name.startsWith("events.jsonl."))
+          .map((name) => readFileSync(join(logDir, name), "utf-8"))
+          .join("\n");
+
+        assert.ok(
+          backups.includes("first-0"),
+          "the first rotated generation must survive in a backup",
+        );
+        assert.ok(
+          backups.includes("second-0"),
+          "the second rotated generation must survive in a backup",
+        );
+      } finally {
+        mock.timers.reset();
+        if (previousLogsDir === undefined) {
+          delete process.env.CLAUDE_LOGS_DIR;
+        } else {
+          process.env.CLAUDE_LOGS_DIR = previousLogsDir;
+        }
+      }
     });
   });
 });
