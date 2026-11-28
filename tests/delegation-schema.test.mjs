@@ -52,6 +52,45 @@ const base = {
 };
 const line = (o) => JSON.stringify(o);
 
+test("lapse reason keeps known values, omits legacy fields and tolerates unknown values", () => {
+  for (const reason of ["stale", "capacity", "manual", "zzz", undefined]) {
+    const r = parseRow(line({ ...base, type: "lapse", reason }));
+    assert.equal(r.ok, true);
+    assert.equal(r.row.reason, reason === "zzz" ? "?" : reason);
+    assert.equal("reason" in r.row, reason !== undefined);
+  }
+});
+
+test("durationBasis survives parsing and writing without changing legacy bytes", () => {
+  for (const type of ["delegation", "lapse"]) {
+    for (const durationBasis of [
+      "notified",
+      "unknown-result",
+      "zzz",
+      undefined,
+    ]) {
+      const r = parseRow(line({ ...base, type, durationBasis }));
+      assert.equal(r.ok, true);
+      assert.equal(
+        r.row.durationBasis,
+        durationBasis === "zzz" ? "?" : durationBasis,
+      );
+      assert.equal("durationBasis" in r.row, durationBasis !== undefined);
+    }
+  }
+  const legacy = JSON.stringify(buildDelegationRow(base));
+  assert.equal(
+    JSON.stringify(buildDelegationRow({ ...base, durationBasis: undefined })),
+    legacy,
+  );
+  for (const durationBasis of ["notified", "unknown-result"]) {
+    assert.equal(
+      buildDelegationRow({ ...base, durationBasis }).durationBasis,
+      durationBasis,
+    );
+  }
+});
+
 test("constants carry the known model list and limits", () => {
   for (const m of [
     "sonnet",

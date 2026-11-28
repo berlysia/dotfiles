@@ -19,6 +19,7 @@ import {
   isBashCandidate,
   isTrackedAgent,
   parseOpenStdoutAll,
+  parseTaskNotification,
   pushBounded,
   readCloseReason,
   reminderLine,
@@ -38,6 +39,10 @@ const CALL_TIMEOUT_MS = 3000;
 const STATE_RETRIES = 3;
 
 const PENDING = { plugin: "delegation-budget", key: "pending" } as const;
+const BASH_PENDING = {
+  plugin: "delegation-budget",
+  key: "bashPending",
+} as const;
 const NOTICES = { plugin: "delegation-budget", key: "notices" } as const;
 
 // The engine follows `$` only into functions declared at the top level of
@@ -110,12 +115,14 @@ async function closeDelegation(
   selector: readonly string[],
   reason: CloseReason | undefined,
   durationMs: string | undefined,
+  durationBasis?: "notified" | "unknown-result",
 ): Promise<void> {
   await runDelegation($, [
     "close",
     ...selector,
     ...(reason === undefined ? [] : ["--reason", reason]),
     ...(durationMs === undefined ? [] : ["--duration-ms", durationMs]),
+    ...(durationBasis === undefined ? [] : ["--duration-basis", durationBasis]),
   ]);
 }
 
@@ -150,11 +157,12 @@ function withNotices(
 async function closeTrackedRows(
   $: EngineInterface,
   rows: readonly Tracked[],
-  reason: CloseReason,
+  reason: CloseReason | undefined,
   durationMs: string | undefined,
+  durationBasis?: "notified" | "unknown-result",
 ): Promise<void> {
   for (const row of rows) {
-    await closeDelegation($, [row.id], reason, durationMs);
+    await closeDelegation($, [row.id], reason, durationMs, durationBasis);
   }
 }
 
@@ -167,6 +175,7 @@ async function completeToolCall(
   isBashBackground: boolean,
   result: ToolCallResult,
   startedAt: number | null,
+  isMainLoop: boolean,
 ): Promise<ToolCallResult> {
   const openResult = await opened;
   if (openResult.kind === "ignored") return result;
@@ -193,7 +202,9 @@ async function completeToolCall(
 
   const unknownNotice = checkState === "unknown" ? [UNKNOWN_CHECK_NOTICE] : [];
   if (isBashBackground) {
-    // Its end cannot be tied back to this call; the pending lapses.
+    if (isMainLoop && startedAt !== null) {
+      await addBashPending($, toolUseId, rows, startedAt);
+    }
     return withNotices(result, unknownNotice);
   }
 
@@ -209,7 +220,6 @@ async function completeToolCall(
     }
     return withNotices(result, unknownNotice);
   }
-  if (launch?.kind === "unknown") return withNotices(result, unknownNotice);
 
   const endedAt = await nowOrNull($);
   const durationMs =
@@ -217,12 +227,22 @@ async function completeToolCall(
       ? undefined
       : durationArg(startedAt, endedAt);
   const reason =
-    result.deny !== undefined
-      ? "aborted"
-      : isAgent
-        ? "answer"
-        : bashReason(result.isError);
-  await closeTrackedRows($, rows, reason, durationMs);
+    launch?.kind === "unknown"
+      ? result.isError === true
+        ? "error"
+        : undefined
+      : result.deny !== undefined
+        ? "aborted"
+        : isAgent
+          ? "answer"
+          : bashReason(result.isError);
+  await closeTrackedRows(
+    $,
+    rows,
+    reason,
+    durationMs,
+    launch?.kind === "unknown" ? "unknown-result" : undefined,
+  );
   return withNotices(result, [...rows.map(reminderLine), ...unknownNotice]);
 }
 
@@ -309,6 +329,68 @@ async function takePending($: EngineInterface, agentId: string) {
     if (written.isSet) return found;
   }
   return undefined;
+}
+
+async function addBashPending(
+  $: EngineInterface,
+  toolUseId: string,
+  rows: readonly Tracked[],
+  startedAt: number,
+): Promise<void> {
+  for (let attempt = 0; attempt < STATE_RETRIES; attempt++) {
+    const held = await $.state.get(BASH_PENDING);
+    const entry = {
+      toolUseId,
+      rows: rows.map((row) => ({ ...row, startedAt })),
+    };
+    const written = await $.state.set(
+      BASH_PENDING,
+      pushBounded(
+        (held.value ?? []).filter((p) => p.toolUseId !== toolUseId),
+        entry,
+        PENDING_LIMIT,
+      ),
+      { ifVersion: held.version },
+    );
+    if (written.isSet) return;
+  }
+}
+
+async function takeBashPending($: EngineInterface, toolUseId: string) {
+  for (let attempt = 0; attempt < STATE_RETRIES; attempt++) {
+    const held = await $.state.get(BASH_PENDING);
+    const list = held.value ?? [];
+    const found = list.find((p) => p.toolUseId === toolUseId);
+    if (found === undefined) return undefined;
+    const written = await $.state.set(
+      BASH_PENDING,
+      list.filter((p) => p.toolUseId !== toolUseId),
+      { ifVersion: held.version },
+    );
+    if (written.isSet) return found;
+  }
+  return undefined;
+}
+
+async function finishBashNotification(
+  $: EngineInterface,
+  text: string,
+): Promise<void> {
+  const notification = parseTaskNotification(text);
+  if (notification === null) return;
+  const receivedAt = await nowOrNull($);
+  const entry = await takeBashPending($, notification.toolUseId);
+  if (entry === undefined) return;
+  for (const row of entry.rows) {
+    await closeDelegation(
+      $,
+      [row.id],
+      notification.reason,
+      receivedAt === null ? undefined : durationArg(row.startedAt, receivedAt),
+      "notified",
+    );
+  }
+  for (const row of entry.rows) await addNotice($, reminderLine(row));
 }
 
 async function addNotice($: EngineInterface, line: string): Promise<void> {
@@ -401,6 +483,7 @@ export const register: Register = (on) => {
     let lines: string[] = [];
     if (e.origin.kind === "task-notification") {
       try {
+        await finishBashNotification($, e.text);
         lines = await drainNotices($);
       } catch {
         lines = [];
@@ -454,8 +537,8 @@ async function trackToolCall(
   }
 
   inFlightChecks.set(toolUseId, "not-fired");
-  const opened = openDelegation($, e as never);
   const startedAt = await nowOrNull($);
+  const opened = openDelegation($, e as never);
   try {
     let result: ToolCallResult;
     try {
@@ -485,6 +568,7 @@ async function trackToolCall(
           (e as { run_in_background?: unknown }).run_in_background === true,
         result,
         startedAt,
+        e.agentId === undefined,
       );
     } catch (error) {
       console.error("delegation-budget: call bookkeeping failed", error);

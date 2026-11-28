@@ -249,7 +249,7 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
     }
   });
 
-  it("open: codex exec and reviewer-codex-run are codex-cli", async () => {
+  it("open: codex exec is captured and reviewer-codex-run is ignored", async () => {
     const sb = sandbox();
     try {
       const a = await sb.open({
@@ -266,7 +266,8 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         sessionId: "s1",
         command: "bun ~/.claude/hooks/reviewer-codex-run.ts plan.md",
       });
-      assert.match(b.stdout, /codex-cli unknown unknown\n$/);
+      assert.equal(b.status, 1);
+      assert.equal(b.stdout, "");
       const p = readPending(sb.store(), idOf(a));
       assert.deepEqual(p.invocation, ["codex exec", "sandbox:read-only"]);
     } finally {
@@ -274,7 +275,7 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
     }
   });
 
-  it("capture reads the launch lines written in the real agent definition", () => {
+  it("capture ignores the runner launch lines written in the real agent definition", () => {
     const text = readFileSync(
       new URL("../home/dot_claude/agents/logic-validator.md", import.meta.url),
       "utf8",
@@ -291,15 +292,10 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         .replace("<brief の値>", "/a")
         .replace("<root の値>", "/b"),
     );
-    assert.deepEqual(codex, {
-      harness: "codex-cli",
-      invocation: ["reviewer-run", "executor:codex"],
-      model: "gpt-6.1-terra",
-      effort: "high",
-    });
+    assert.equal(codex, null);
   });
 
-  it("open: reviewer entrance accepts Codex and refuses OpenCode like an unknown executor", async () => {
+  it("open: reviewer entrance is ignored for every executor", async () => {
     const sb = sandbox();
     try {
       const codex = await sb.open({
@@ -309,8 +305,8 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         command:
           "bun ~/.claude/scripts/reviewer-run.ts codex -m gpt-6-luna -c model_reasoning_effort=high logic-validator /a /b",
       });
-      assert.match(codex.stdout, /codex-cli gpt-6-luna high\n$/);
-      assert.equal(readPending(sb.store(), idOf(codex)).harness, "codex-cli");
+      assert.equal(codex.stdout, "");
+      assert.equal(codex.status, 1);
 
       const open = (executor, toolUseId) =>
         sb.open({
@@ -326,13 +322,13 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         [opencode.status, opencode.stdout, opencode.stderr],
         [unknown.status, unknown.stdout, unknown.stderr],
       );
-      assert.equal(listPending(sb.store()).length, 1);
+      assert.equal(listPending(sb.store()).length, 0);
     } finally {
       sb.done();
     }
   });
 
-  it("open: the direct reviewer-codex runner remains captured", async () => {
+  it("open: the direct reviewer-codex runner is ignored", async () => {
     const sb = sandbox();
     try {
       const direct = await sb.open({
@@ -342,11 +338,9 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         command:
           "bun ~/.claude/scripts/reviewer-codex-run.ts -m gpt-6-luna -c model_reasoning_effort=high logic-validator /a /b",
       });
-      assert.match(direct.stdout, /codex-cli gpt-6-luna high\n$/);
-      assert.equal(
-        readPending(sb.store(), idOf(direct)).invocation[0],
-        "reviewer-codex-run",
-      );
+      assert.equal(direct.stdout, "");
+      assert.equal(direct.status, 1);
+      assert.equal(listPending(sb.store()).length, 0);
     } finally {
       sb.done();
     }

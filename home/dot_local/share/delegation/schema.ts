@@ -36,6 +36,10 @@ export const KINDS = [
 export const SIZES = ["S", "M", "L"] as const;
 export const VERDICTS = ["adopted", "patched", "redone", "discarded"] as const;
 export const END_REASONS = ["answer", "aborted", "refusal", "error"] as const;
+export const LAPSE_REASONS = ["stale", "capacity", "manual"] as const;
+export const DURATION_BASES = ["notified", "unknown-result"] as const;
+export type LapseReason = (typeof LAPSE_REASONS)[number];
+export type DurationBasis = (typeof DURATION_BASES)[number];
 export const ATTRIBUTIONS = ["delegate", "main", "unknown"] as const;
 export type Attribution = (typeof ATTRIBUTIONS)[number];
 export const FOUND_BYS = ["main", "user", "reviewer", "ci", "other"] as const;
@@ -71,6 +75,7 @@ export type DelegationRow = {
   sessionId: string | null;
   manual: boolean;
   durationMs: number | null;
+  durationBasis?: Loose<DurationBasis>;
   endReason: Loose<EndReason> | null;
   shapeErrors?: number;
   reworks?: number;
@@ -102,6 +107,8 @@ export type LapseRow = {
   effort: Loose<Effort>;
   sessionId: string | null;
   durationMs: number | null;
+  durationBasis?: Loose<DurationBasis>;
+  reason?: Loose<LapseReason>;
   endReason: Loose<EndReason> | null;
 };
 export type ReviewRow = { v: 1; type: "review"; at: string };
@@ -121,6 +128,7 @@ export type Pending = {
   closedAt: string | null;
   endReason: EndReason | null;
   durationMs: number | null;
+  durationBasis?: Loose<DurationBasis>;
   launchIndex?: number;
 };
 
@@ -156,6 +164,10 @@ export function boundedInt(v: unknown, max: number): number | null {
     : null;
 }
 export const durationOrNull = (v: unknown) => boundedInt(v, MAX_DURATION_MS);
+export const durationBasisFields = (
+  v: unknown,
+): Pick<Pending, "durationBasis"> =>
+  v === undefined ? {} : { durationBasis: looseEnum(DURATION_BASES, v) };
 export const countOrNull = (v: unknown) => boundedInt(v, MAX_COUNT);
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -218,6 +230,7 @@ export function parseRow(line: string): ParseResult {
         sessionId: typeof raw.sessionId === "string" ? raw.sessionId : null,
         manual: raw.manual === true,
         durationMs: durationOrNull(raw.durationMs),
+        ...durationBasisFields(raw.durationBasis),
         endReason: isOneOf(END_REASONS, raw.endReason)
           ? raw.endReason
           : raw.endReason == null
@@ -310,6 +323,10 @@ export function parseRow(line: string): ParseResult {
           effort: looseEnum(EFFORTS, raw.effort),
           sessionId: typeof raw.sessionId === "string" ? raw.sessionId : null,
           durationMs: durationOrNull(raw.durationMs),
+          ...durationBasisFields(raw.durationBasis),
+          ...(raw.reason === undefined
+            ? {}
+            : { reason: looseEnum(LAPSE_REASONS, raw.reason) }),
           endReason: isOneOf(END_REASONS, raw.endReason)
             ? raw.endReason
             : raw.endReason == null
@@ -376,6 +393,7 @@ export type DelegationInput = {
   sessionId: string | null;
   manual: boolean;
   durationMs: number | null;
+  durationBasis?: Loose<DurationBasis>;
   endReason: EndReason | null;
   verdict: Verdict;
   shapeErrors?: number;
@@ -400,6 +418,7 @@ export function buildDelegationRow(input: DelegationInput): DelegationRow {
     sessionId: input.sessionId,
     manual: input.manual,
     durationMs: durationOrNull(input.durationMs),
+    ...durationBasisFields(input.durationBasis),
     endReason: input.endReason,
     verdict: input.verdict,
   };

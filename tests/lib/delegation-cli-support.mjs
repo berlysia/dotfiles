@@ -193,6 +193,15 @@ export const agent = (extra = {}) => ({
   effort: "high",
   ...extra,
 });
+export const runner = (extra = {}) => ({
+  source: "runner",
+  runner: "reviewer-codex-run",
+  reviewer: "scope-justification-reviewer",
+  model: "gpt-6-luna",
+  effort: "max",
+  sessionId: "s1",
+  ...extra,
+});
 export const ID_RE = /^d-[0-9a-f]{12}$/;
 export const idOf = (r) => r.stdout.trim().split(" ")[0];
 export const REC = ["--kind", "impl", "--size", "M", "--verdict", "adopted"];

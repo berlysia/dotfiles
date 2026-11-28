@@ -12,6 +12,7 @@ import {
 
 import { join } from "node:path";
 import {
+  createPending,
   listPending,
   readLedger,
 } from "../home/dot_local/share/delegation/store.ts";
@@ -19,11 +20,412 @@ import { describe, it } from "node:test";
 import { NON_DELEGATION_SUBCOMMANDS } from "../mods/delegation-budget/hooks/track.ts";
 import {
   sandbox,
+  agent,
+  runner,
+  idOf,
+  REC,
+  recordedRow,
   addHostExecutable,
   seedVerifiedOpencode,
   seedRouteUsage,
   routeUsageEntry,
 } from "./lib/delegation-cli-support.mjs";
+
+describe("delegation cli: record reworks notice", () => {
+  for (const manual of [false, true]) {
+    for (const explicit of [false, true]) {
+      it(`record ${manual ? "manual" : "pending"} ${explicit ? "with --reworks 0 is silent" : "without --reworks prints one notice"}`, async () => {
+        const sb = sandbox();
+        try {
+          const id = manual ? null : idOf(await sb.open(agent()));
+          const args = manual
+            ? [
+                "record",
+                "--manual",
+                "--harness",
+                "codex-cli",
+                "--model",
+                "gpt-6-luna",
+                "--effort",
+                "max",
+                "--kind",
+                "review",
+                "--size",
+                "S",
+                "--verdict",
+                "adopted",
+              ]
+            : [
+                "record",
+                id,
+                "--kind",
+                "impl",
+                "--size",
+                "S",
+                "--verdict",
+                "adopted",
+              ];
+          const r = await sb.run([
+            ...args,
+            ...(explicit ? ["--reworks", "0"] : []),
+          ]);
+          assert.equal(r.status, 0, r.stderr);
+          const [row] = readLedger(sb.store()).rows;
+          assert.equal(r.stdout, `recorded ${row.id}\n`);
+          if (explicit) {
+            assert.equal(r.stderr, "");
+            assert.equal(row.reworks, 0);
+          } else {
+            assert.equal(
+              r.stderr,
+              `reworks 未記入: 手直しを頼んだ回数を delegation amend ${row.id} --rework で足せる\n`,
+            );
+            assert.equal(row.reworks, undefined);
+          }
+        } finally {
+          sb.done();
+        }
+      });
+    }
+  }
+});
+
+describe("delegation cli: review details", () => {
+  const seed = (sb, rows) => {
+    const store = sb.store();
+    writeFileSync(
+      store.ledgerPath,
+      `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`,
+    );
+  };
+  const row = (i, extra = {}) => ({
+    ...recordedRow(`d-${i.toString(16).padStart(12, "0")}`, "adopted"),
+    kind: "review",
+    ...extra,
+  });
+
+  it("review combines subagent and reviewer roles and shows an unknown-role subtotal", async () => {
+    const sb = sandbox();
+    try {
+      seed(sb, [
+        row(1, { invocation: ["subagent:logic-validator"], durationMs: 60000 }),
+        row(2, {
+          invocation: ["reviewer-codex-run", "reviewer:logic-validator"],
+          durationMs: 120000,
+        }),
+        row(3, { invocation: ["reviewer-codex-run"], durationMs: 30000 }),
+      ]);
+      const r = await sb.run(["review"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(
+        r.stdout,
+        /logic-validator n=2 .*無修正採用率.*所要時間 中央値 90000ms/,
+      );
+      assert.match(r.stdout, /役割不明 n=1 .*所要時間 中央値 30000ms/);
+    } finally {
+      sb.done();
+    }
+  });
+
+  for (const durationBasis of ["notified", "unknown-result", "future-basis"]) {
+    it(`review excludes ${durationBasis} duration and counts the estimate`, async () => {
+      const sb = sandbox();
+      try {
+        seed(sb, [
+          row(1, { durationMs: 60000 }),
+          row(2, { durationMs: 900000, durationBasis }),
+        ]);
+        const r = await sb.run(["review"]);
+        assert.equal(r.status, 0, r.stderr);
+        const lines = r.stdout
+          .split("\n")
+          .filter((line) => line.includes("所要時間 中央値"));
+        assert.equal(lines.length, 2);
+        for (const line of lines) {
+          assert.match(line, /中央値 60000ms .*有効 1 \/ 欠測 0 \/ 推定 1 件/);
+          assert.doesNotMatch(line, /900000|480000/);
+        }
+      } finally {
+        sb.done();
+      }
+    });
+  }
+
+  it("review shows lapse counts by reason including legacy and unknown values", async () => {
+    const sb = sandbox();
+    try {
+      const lapse = (i, extra = {}) => ({
+        ...row(i),
+        type: "lapse",
+        openedAt: "2026-10-29T00:00:00.000Z",
+        ...extra,
+      });
+      seed(sb, [
+        lapse(1, { reason: "stale" }),
+        lapse(2, { reason: "stale" }),
+        lapse(3),
+      ]);
+      const r = await sb.run(["review"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /stale 2 \/ capacity 0 \/ manual 0 \/ 理由不明 1/);
+      seed(sb, [
+        lapse(1, { reason: "capacity" }),
+        lapse(2, { reason: "manual" }),
+        lapse(3, { reason: "zzz" }),
+        lapse(4, { reason: "stale", openedAt: "2026-01-01T00:00:00.000Z" }),
+      ]);
+      const second = await sb.run(["review"]);
+      assert.equal(second.status, 0, second.stderr);
+      assert.match(
+        second.stdout,
+        /stale 0 \/ capacity 1 \/ manual 1 \/ 理由不明 1/,
+      );
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("impl cells keep their group line without role subtotals", async () => {
+    const sb = sandbox();
+    try {
+      seed(sb, [
+        row(1, { kind: "impl", invocation: ["subagent:logic-validator"] }),
+      ]);
+      const r = await sb.run(["review"]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /impl×M:/);
+      assert.doesNotMatch(r.stdout, /logic-validator|役割不明/);
+    } finally {
+      sb.done();
+    }
+  });
+});
+
+describe("delegation cli: runner open", () => {
+  it("runner open writes its invocation and unique toolUseId through close and record", async () => {
+    const sb = sandbox();
+    try {
+      const r = await sb.open(runner());
+      assert.equal(r.status, 0, r.stderr);
+      const id = idOf(r);
+      assert.equal(r.stdout, `${id} codex-cli gpt-6-luna max\n`);
+      assert.equal(r.stderr, "");
+      const [p] = listPending(sb.store());
+      assert.equal(p.id, id);
+      assert.equal(p.harness, "codex-cli");
+      assert.equal(p.toolUseId, `runner-${id}`);
+      assert.deepEqual(p.invocation, [
+        "reviewer-codex-run",
+        "reviewer:scope-justification-reviewer",
+      ]);
+      const close = await sb.run([
+        "close",
+        id,
+        "--reason",
+        "answer",
+        "--duration-ms",
+        "120000",
+      ]);
+      assert.equal(close.status, 0, close.stderr);
+      const record = await sb.run(["record", id, ...REC]);
+      assert.equal(record.status, 0, record.stderr);
+      const [row] = readLedger(sb.store()).rows;
+      assert.deepEqual(row.invocation, p.invocation);
+      assert.equal(row.durationMs, 120000);
+      assert.equal(row.endReason, "answer");
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("identical runner inputs create independent pending ids and close only their own row", async () => {
+    const sb = sandbox();
+    try {
+      const results = await Promise.all([sb.open(runner()), sb.open(runner())]);
+      for (const r of results) assert.equal(r.status, 0, r.stderr);
+      const [a, b] = results.map(idOf);
+      assert.notEqual(a, b);
+      assert.equal(listPending(sb.store()).length, 2);
+      assert.equal(
+        (
+          await sb.run([
+            "close",
+            a,
+            "--reason",
+            "answer",
+            "--duration-ms",
+            "10",
+          ])
+        ).status,
+        0,
+      );
+      const pending = listPending(sb.store());
+      assert.notEqual(pending.find((p) => p.id === a).closedAt, null);
+      assert.equal(pending.find((p) => p.id === b).closedAt, null);
+    } finally {
+      sb.done();
+    }
+  });
+
+  for (const [field, value] of [
+    ["reviewer", "../x"],
+    ["reviewer", "valid\n"],
+    ["reviewer", ""],
+    ["reviewer", "a".repeat(65)],
+    ["runner", "other"],
+    ["source", "x"],
+    ["model", "sonnet"],
+    ["effort", "unknown"],
+    ["sessionId", ""],
+  ]) {
+    it(`runner rejects invalid ${field}=${JSON.stringify(value)} without writes`, async () => {
+      const sb = sandbox();
+      try {
+        const store = sb.store();
+        writeFileSync(store.ledgerPath, "");
+        const before = readFileSync(store.ledgerPath);
+        const r = await sb.open(runner({ [field]: value }));
+        assert.equal(r.status, 2, r.stderr);
+        assert.equal(r.stdout, "");
+        assert.equal(r.stderr.trimEnd().split("\n").length, 1);
+        assert.notEqual(r.stderr, "");
+        assert.equal(listPending(store).length, 0);
+        assert.deepEqual(readFileSync(store.ledgerPath), before);
+      } finally {
+        sb.done();
+      }
+    });
+  }
+
+  it("runner rejection preserves existing pending files and ledger bytes", async () => {
+    const sb = sandbox();
+    try {
+      assert.equal((await sb.open(agent())).status, 0);
+      const store = sb.store();
+      writeFileSync(
+        store.ledgerPath,
+        `${JSON.stringify(recordedRow("d-aaaaaaaaaaaa", "adopted"))}\n`,
+      );
+      const before = readFileSync(store.ledgerPath);
+      const pendingBefore = readdirSync(store.pendingDir).map((name) => [
+        name,
+        readFileSync(join(store.pendingDir, name), "utf8"),
+      ]);
+      for (const payload of [
+        { runner: "other" },
+        { source: "x" },
+        { model: "sonnet" },
+        { effort: "unknown" },
+        { sessionId: "" },
+        { reviewer: "../x" },
+      ]) {
+        const r = await sb.open(runner(payload));
+        assert.equal(r.status, 2, r.stderr);
+        assert.deepEqual(readFileSync(store.ledgerPath), before);
+        assert.deepEqual(
+          readdirSync(store.pendingDir).map((name) => [
+            name,
+            readFileSync(join(store.pendingDir, name), "utf8"),
+          ]),
+          pendingBefore,
+        );
+      }
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("Bash open keeps its existing codex exec row", async () => {
+    const sb = sandbox();
+    try {
+      const r = await sb.open({
+        tool: "Bash",
+        tool_use_id: "bash-1",
+        sessionId: "s1",
+        command: "codex exec -m gpt-6-luna -c model_reasoning_effort=max brief",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const [p] = listPending(sb.store());
+      assert.equal(p.toolUseId, "bash-1");
+      assert.equal(p.harness, "codex-cli");
+      assert.equal(p.model, "gpt-6-luna");
+      assert.equal(p.effort, "max");
+      assert.deepEqual(p.invocation, ["codex exec"]);
+    } finally {
+      sb.done();
+    }
+  });
+});
+
+describe("delegation cli: lapse reasons", () => {
+  it("runner open at capacity uses the same oldest-first eviction", async () => {
+    const sb = sandbox();
+    try {
+      const seed = idOf(await sb.open(agent()));
+      const store = sb.store();
+      const [p] = listPending(store);
+      for (let i = 1; i < 200; i++) {
+        createPending(store, {
+          ...p,
+          id: `d-${i.toString(16).padStart(12, "0")}`,
+          toolUseId: `seed-${i}`,
+          openedAt: "2026-10-29T00:00:01.000Z",
+        });
+      }
+      const r = await sb.open(runner(), { now: "2026-10-29T00:00:02.000Z" });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(listPending(store).length, 200);
+      const [lapse] = readLedger(store).rows;
+      assert.equal(lapse.id, seed);
+      assert.equal(lapse.reason, "capacity");
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("open at capacity lapses the oldest pending with reason capacity", async () => {
+    const sb = sandbox();
+    try {
+      const seed = idOf(await sb.open(agent()));
+      const store = sb.store();
+      const [p] = listPending(store);
+      for (let i = 1; i < 200; i++) {
+        const id = `d-${i.toString(16).padStart(12, "0")}`;
+        createPending(store, {
+          ...p,
+          id,
+          toolUseId: `seed-${i}`,
+          openedAt: "2026-10-29T00:00:01.000Z",
+        });
+      }
+      const r = await sb.open(agent({ tool_use_id: "new" }), {
+        now: "2026-10-29T00:00:02.000Z",
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(listPending(store).length, 200);
+      const lapse = readLedger(store).rows.find((r) => r.type === "lapse");
+      assert.equal(lapse.id, seed);
+      assert.equal(lapse.reason, "capacity");
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("lapse writes reason manual and exits zero", async () => {
+    const sb = sandbox();
+    try {
+      const id = idOf(await sb.open(agent()));
+      const r = await sb.run(["lapse", id]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(listPending(sb.store()).length, 0);
+      const [row] = readLedger(sb.store()).rows;
+      assert.equal(row.id, id);
+      assert.equal(row.reason, "manual");
+    } finally {
+      sb.done();
+    }
+  });
+});
 
 // Agent definitions decide the model when the call carries none. Only the
 // entrypoint wiring is exercised here; the parsing boundaries are in
@@ -626,6 +1028,104 @@ describe("delegation cli: pending", { concurrency: 4 }, () => {
       assert.equal(r.status, 0);
       assert.equal(r.stdout, "");
       assert.match((await sb.run(["--help"])).stdout, /\n {2}pending /);
+    } finally {
+      sb.done();
+    }
+  });
+});
+
+describe("delegation cli: close duration basis", () => {
+  for (const basis of ["notified", "unknown-result"]) {
+    it(`close persists ${basis} through record`, async () => {
+      const sb = sandbox();
+      try {
+        const id = idOf(await sb.open(agent()));
+        const result = await sb.run([
+          "close",
+          id,
+          "--reason",
+          "answer",
+          "--duration-ms",
+          "1234",
+          "--duration-basis",
+          basis,
+        ]);
+        assert.equal(result.status, 0, result.stderr);
+        const pending = listPending(sb.store()).find((p) => p.id === id);
+        assert.equal(pending.durationBasis, basis);
+        assert.equal(pending.durationMs, 1234);
+        assert.equal((await sb.run(["record", id, ...REC])).status, 0);
+        assert.equal(readLedger(sb.store()).rows[0].durationBasis, basis);
+      } finally {
+        sb.done();
+      }
+    });
+  }
+  it("close after a 25-hour notification stores null duration and notified basis", async () => {
+    const sb = sandbox();
+    try {
+      const id = idOf(await sb.open(agent()));
+      const result = await sb.run(
+        [
+          "close",
+          id,
+          "--reason",
+          "answer",
+          "--duration-ms",
+          String(25 * 3600000),
+          "--duration-basis",
+          "notified",
+        ],
+        { now: "2026-10-30T01:00:00.000Z" },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const pending = listPending(sb.store()).find((p) => p.id === id);
+      assert.equal(pending.durationMs, null);
+      assert.equal(pending.durationBasis, "notified");
+      assert.equal(pending.endReason, "answer");
+      assert.equal(pending.closedAt, "2026-10-30T01:00:00.000Z");
+    } finally {
+      sb.done();
+    }
+  });
+  for (const value of ["bogus", "", "notified\n"]) {
+    it(`close refuses invalid duration basis ${JSON.stringify(value)}`, async () => {
+      const sb = sandbox();
+      try {
+        const id = idOf(await sb.open(agent()));
+        assert.equal(
+          (await sb.run(["close", id, "--duration-basis", value])).status,
+          2,
+        );
+        assert.equal(listPending(sb.store())[0].closedAt, null);
+      } finally {
+        sb.done();
+      }
+    });
+  }
+  it("close without duration basis preserves measured rows", async () => {
+    const sb = sandbox();
+    try {
+      const id = idOf(await sb.open(agent()));
+      assert.equal(
+        (
+          await sb.run([
+            "close",
+            id,
+            "--reason",
+            "answer",
+            "--duration-ms",
+            "42",
+          ])
+        ).status,
+        0,
+      );
+      assert.equal((await sb.run(["record", id, ...REC])).status, 0);
+      assert.equal(
+        Object.hasOwn(readLedger(sb.store()).rows[0], "durationBasis"),
+        false,
+      );
+      assert.equal(readLedger(sb.store()).rows[0].durationMs, 42);
     } finally {
       sb.done();
     }

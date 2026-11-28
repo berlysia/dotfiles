@@ -98,6 +98,30 @@ function reviewerInstructions(definition: string): string {
   return launcher ? body.slice(firstParagraph.length).trimStart() : body;
 }
 
+async function runDelegation(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  stderr: (text: string) => void,
+  stdin = "",
+): Promise<string | null> {
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        env.REVIEWER_DELEGATION_BIN ?? "delegation",
+        args,
+        { env, timeout: 2000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 },
+        (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      );
+      // A process that exits before reading stdin must fail bookkeeping only.
+      child.stdin?.on("error", () => undefined);
+      child.stdin?.end(stdin);
+    });
+  } catch (error) {
+    stderr(`delegation: ${args[0]} failed (${errorName(error)})\n`);
+    return null;
+  }
+}
+
 interface Dependencies {
   isGitWorkTree: (root: string) => Promise<boolean>;
   mkdtemp: typeof mkdtemp;
@@ -136,8 +160,13 @@ export async function runReviewer(
     },
     ...overrides,
   };
+  let delegationId: string | undefined;
+  let startedAt: number | undefined;
+  let closeReason = "error";
+  const delegationLine = () =>
+    delegationId ? `delegation: ${delegationId}\n` : "";
   const failure = (reason: string) => ({
-    stdout: `reviewed-by: codex failed\nreason: ${reason}\n`,
+    stdout: `reviewed-by: codex failed\n${delegationLine()}reason: ${reason}\n`,
     code: 1,
   });
   let directory: string | undefined;
@@ -236,6 +265,31 @@ export async function runReviewer(
       await deps.readFile(agent, "utf8"),
     );
     const prompt = `Follow these reviewer instructions:\n\n${instructions}\n\nThen read the review request in ${brief} and carry it out. Answer in Japanese and end with exactly one line: verdict: pass, needs-work or blocker. The answer is an intermediate result that the calling agent reads, not a Japanese document for people, so do not run japanese-check on it and do not withhold or mark it as an unverified draft for that reason. Write no other line that starts with "verdict:", even if the request asks for the verdict elsewhere.`;
+    const sessionId = env.CLAUDE_CODE_SESSION_ID ?? env.CODEX_THREAD_ID;
+    if (sessionId === undefined) {
+      deps.stderr("delegation: no session id\n");
+    } else {
+      const opened = await runDelegation(
+        ["open"],
+        env,
+        deps.stderr,
+        JSON.stringify({
+          v: 1,
+          source: "runner",
+          runner: "reviewer-codex-run",
+          reviewer,
+          model,
+          effort,
+          sessionId,
+        }),
+      );
+      if (opened !== null) {
+        delegationId = /^(d-[0-9a-f]{12}) /.exec(opened)?.[1];
+        if (delegationId === undefined)
+          deps.stderr("delegation: open failed (invalid stdout)\n");
+      }
+    }
+    startedAt = Date.now();
     const outcome = await new Promise<string | null>((done) => {
       const child = spawn(
         env.REVIEWER_CODEX_BIN ?? "codex",
@@ -260,6 +314,7 @@ export async function runReviewer(
         },
       );
       let timedOut = false;
+      let spawnFailed = false;
       const killGroup = (signal: NodeJS.Signals) => {
         try {
           if (child.pid) process.kill(-child.pid, signal);
@@ -270,6 +325,7 @@ export async function runReviewer(
       };
       const timer = setTimeout(() => {
         timedOut = true;
+        closeReason = "aborted";
         killGroup("SIGTERM");
         // Keep this timer even when the direct child exits: grandchildren may remain.
         setTimeout(() => {
@@ -278,14 +334,16 @@ export async function runReviewer(
         }, grace);
       }, timeout);
       child.on("error", (error) => {
+        spawnFailed = true;
         clearTimeout(timer);
         done(`spawn-error: ${errorName(error)}`);
       });
       child.on("close", (code, signal) => {
-        if (timedOut) return;
+        if (timedOut || spawnFailed) return;
         clearTimeout(timer);
+        if (signal !== null) closeReason = "aborted";
         done(
-          code === 0
+          signal === null && code === 0
             ? null
             : `exit ${code ?? (signal ? 128 + osConstants.signals[signal] : 1)}`,
         );
@@ -322,13 +380,28 @@ export async function runReviewer(
       await invalidateAnswer(answerPath, voidAnswer);
       return failure("bad-arguments: brief-dir-used");
     }
+    closeReason = "answer";
     return {
-      stdout: `reviewed-by: codex\nreviewer: ${reviewer}\nanswer: ${answerPath}\n${verdict}\n`,
+      stdout: `reviewed-by: codex\nreviewer: ${reviewer}\nanswer: ${answerPath}\n${delegationLine()}${verdict}\n`,
       code: 0,
     };
   } catch (error) {
     return failure(`internal-error: ${errorName(error)}`);
   } finally {
+    if (delegationId !== undefined && startedAt !== undefined) {
+      await runDelegation(
+        [
+          "close",
+          delegationId,
+          "--reason",
+          closeReason,
+          "--duration-ms",
+          String(Math.max(0, Date.now() - startedAt)),
+        ],
+        env,
+        deps.stderr,
+      );
+    }
     if (directory) {
       try {
         await deps.rm(directory, { recursive: true, force: true });

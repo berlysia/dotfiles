@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { sandbox as cliSandbox, REC } from "./lib/delegation-cli-support.mjs";
 import { parseRow } from "../home/dot_local/share/delegation/schema.ts";
 import {
   StoreError,
@@ -23,6 +24,7 @@ import {
   createPending,
   foldLedger,
   listPending,
+  lapsePending,
   newDelegationId,
   openStore,
   readLedger,
@@ -107,6 +109,99 @@ const A = "d-aaaaaaaaaaaa";
 const B = "d-bbbbbbbbbbbb";
 const C = "d-cccccccccccc";
 const fast = { retryDelayMs: 0 };
+
+test("pending durationBasis normalizes unknown values and omits legacy fields", () => {
+  const sb = cliSandbox();
+  try {
+    const store = sb.store();
+    for (const durationBasis of [
+      "notified",
+      "unknown-result",
+      "zzz",
+      undefined,
+    ]) {
+      writeFileSync(
+        join(store.pendingDir, `${A}.json`),
+        JSON.stringify(pendingOf(A, { durationBasis })),
+      );
+      const p = readPending(store, A);
+      assert.equal(
+        p.durationBasis,
+        durationBasis === "zzz" ? "?" : durationBasis,
+      );
+      assert.equal("durationBasis" in p, durationBasis !== undefined);
+    }
+  } finally {
+    sb.done();
+  }
+});
+
+test("an operation sweeps an eight-day-old pending with reason stale", async () => {
+  const sb = cliSandbox();
+  try {
+    const store = sb.store();
+    createPending(
+      store,
+      pendingOf(A, { openedAt: "2026-10-21T00:00:00.000Z" }),
+    );
+    const r = await sb.run(["review"]);
+    assert.equal(r.status, 0, r.stderr);
+    const lapse = readLedger(store).rows.find((r) => r.type === "lapse");
+    assert.equal(lapse.id, A);
+    assert.equal(lapse.reason, "stale");
+    assert.equal(readPending(store, A), null);
+  } finally {
+    sb.done();
+  }
+});
+
+test("record preserves durationBasis from pending", async () => {
+  const sb = cliSandbox();
+  try {
+    createPending(sb.store(), pendingOf(A, { durationBasis: "notified" }));
+    const r = await sb.run(["record", A, ...REC]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readLedger(sb.store()).rows[0].durationBasis, "notified");
+  } finally {
+    sb.done();
+  }
+});
+
+test("record after capacity lapse preserves durationBasis and excludes estimated duration", async () => {
+  const sb = cliSandbox();
+  try {
+    const store = sb.store();
+    createPending(
+      store,
+      pendingOf(A, {
+        durationBasis: "notified",
+        durationMs: 900000,
+        closedAt: "2026-10-29T00:15:00.000Z",
+        endReason: "answer",
+      }),
+    );
+    assert.equal(
+      lapsePending(store, A, new Date("2026-10-29T00:15:00.000Z"), "capacity"),
+      true,
+    );
+    assert.equal(readLedger(store).rows[0].durationBasis, "notified");
+    const r = await sb.run(["record", A, ...REC], {
+      now: "2026-10-29T00:16:00.000Z",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const row = readLedger(store).rows.find((r) => r.type === "delegation");
+    assert.equal(row.durationBasis, "notified");
+    assert.equal(row.durationMs, 900000);
+    const review = await sb.run(["review"], {
+      now: "2026-10-29T00:16:00.000Z",
+    });
+    assert.equal(review.status, 0, review.stderr);
+    assert.match(review.stdout, /所要時間 中央値 - /);
+    assert.doesNotMatch(review.stdout, /900000ms/);
+  } finally {
+    sb.done();
+  }
+});
 
 test("relative XDG_DATA_HOME is ignored", () => {
   const sb = sandbox();

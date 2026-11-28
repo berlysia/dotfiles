@@ -6,7 +6,7 @@ import { mock } from "claude-code/testing";
 const NOW = Date.UTC(2026, 9, 29, 12, 0, 0);
 const OPEN_OK = "d-0123456789ab claude-code-agent sonnet high";
 const LINE =
-  "[delegation] d-0123456789ab (claude-code-agent/sonnet/high) 完了。採否を delegation record で記録";
+  "[delegation] d-0123456789ab (claude-code-agent/sonnet/high) 完了。delegation record d-0123456789ab --kind <k> --size <S|M|L> --verdict <v> --reworks <回数> で記録";
 
 // The toolUseId is random per test call; the fixed text is the K5 contract:
 // the record could not be confirmed, look with `delegation pending`, record
@@ -25,7 +25,11 @@ type Setup = {
   nexts: unknown[];
   clock: ReturnType<typeof mock.clock>;
   state: Map<string, { value: unknown; version: number }>;
-  options: { open?: Proc | "reject" | "hang" | "throw" };
+  options: {
+    open?: Proc | "reject" | "hang" | "throw";
+    stateGet?: "throw";
+    stateConflicts?: number;
+  };
 };
 
 // Stands for the engine beneath the plugin: a recording tool.call core, a
@@ -40,6 +44,7 @@ function setup(
     responder?: Responder;
     check?: CheckOption;
     stateGet?: "throw";
+    stateConflicts?: number;
   } = {},
 ): Setup {
   const s: Setup = {
@@ -100,6 +105,10 @@ function setup(
     return { value: held } as never;
   });
   on("state.set", (_, e) => {
+    if (options.stateConflicts !== undefined && options.stateConflicts > 0) {
+      options.stateConflicts--;
+      return { value: { isSet: false, version: 0 } } as never;
+    }
     const held = s.state.get(e.key) ?? { value: undefined, version: 0 };
     if (e.ifVersion !== undefined && e.ifVersion !== held.version) {
       return { value: { isSet: false, version: held.version } } as never;
@@ -266,7 +275,7 @@ describe("delegation-budget: open output is untrusted", () => {
         `d-0123456789ab claude-code-agent ${bad} high\n`,
       );
       expect(out.context?.at(-1)).toBe(
-        "[delegation] d-0123456789ab (claude-code-agent/?/high) 完了。採否を delegation record で記録",
+        "[delegation] d-0123456789ab (claude-code-agent/?/high) 完了。delegation record d-0123456789ab --kind <k> --size <S|M|L> --verdict <v> --reworks <回数> で記録",
       );
     }
   });
@@ -516,14 +525,21 @@ describe("delegation-budget: background Agent", () => {
     expect(sub(s, "close")[0]!.argv).not.toContain("--reason");
   });
 
-  test("a result that is neither async nor has content -> not tracked", async ($, on) => {
+  test("an Agent with only agentId closes with unknown-result and no reason", async ($, on) => {
     const s = setup(on, {
-      next: () => ({ result: { agentId: "agent-1" }, ref: 1 }),
+      next: async () => {
+        await s.clock.advance(42);
+        return { result: { agentId: "agent-1" }, ref: 1 };
+      },
     });
     const out = await $.tool.call(sonnet);
-    expect(out.context).toBeUndefined();
+    expect(out.context).toEqual([LINE]);
     expect(sub(s, "bind")).toHaveLength(0);
-    expect(sub(s, "close")).toHaveLength(0);
+    expect(sub(s, "close")).toHaveLength(1);
+    const argv = sub(s, "close")[0]!.argv;
+    expect(argv).not.toContain("--reason");
+    expect(flag(argv, "--duration-basis")).toBe("unknown-result");
+    expect(flag(argv, "--duration-ms")).toBe("42");
   });
 
   test("pending is capped at 50: the 51st drops the oldest", async ($, on) => {
@@ -1057,5 +1073,169 @@ describe("delegation-budget: completion lines on main-loop calls", () => {
     expect(s.state.get("pending")).toBeUndefined();
     const out = await $.tool.call(status);
     expect((out.context ?? []).join("\n")).not.toContain("IGNORE");
+  });
+});
+
+describe("delegation-budget: background Bash notification", () => {
+  const background = {
+    tool: "Bash",
+    command: "codex exec a",
+    run_in_background: true,
+  } as const;
+  const toolId = (s: Setup) =>
+    (JSON.parse(sub(s, "open")[0]!.stdin!) as { tool_use_id: string })
+      .tool_use_id;
+  const notification = (id: string, status = "completed") =>
+    ({
+      text: `<tool-use-id>${id}</tool-use-id><status>${status}</status>`,
+      origin: { kind: "task-notification" },
+    }) as const;
+
+  for (const [status, reason] of [
+    ["completed", "answer"],
+    ["failed", "error"],
+    ["killed", "aborted"],
+    ["other", undefined],
+  ] as const) {
+    test(`closes background Bash on ${status} with notified duration`, async ($, on) => {
+      const s = setup(on);
+      await $.tool.call(background);
+      expect(sub(s, "close")).toHaveLength(0);
+      await s.clock.advance(1234);
+      const out = await $.prompt.submit(
+        notification(toolId(s), status) as never,
+      );
+      expect(sub(s, "close")).toHaveLength(1);
+      const argv = sub(s, "close")[0]!.argv;
+      expect(argv[2]).toBe("d-0123456789ab");
+      if (reason === undefined) expect(argv).not.toContain("--reason");
+      else expect(flag(argv, "--reason")).toBe(reason);
+      expect(flag(argv, "--duration-ms")).toBe("1234");
+      expect(flag(argv, "--duration-basis")).toBe("notified");
+      expect(out.context).toEqual([LINE]);
+      expect(s.state.get("pending")).toBeUndefined();
+    });
+  }
+  test("unmatched and unreadable notifications leave the prompt unchanged", async ($, on) => {
+    const s = setup(on);
+    await $.tool.call(background);
+    for (const text of [
+      "<tool-use-id>toolu_Z</tool-use-id>",
+      "<status>completed</status>",
+      `<tool-use-id>${toolId(s)}</tool-use-id><tool-use-id>${toolId(s)}</tool-use-id>`,
+    ]) {
+      const out = await $.prompt.submit({
+        text,
+        context: ["keep"],
+        origin: { kind: "task-notification" },
+      } as never);
+      expect(out).toEqual({ text, context: ["keep"] });
+      expect(sub(s, "close")).toHaveLength(0);
+    }
+  });
+  test("one notification closes every Bash row and delivers each completion on that prompt", async ($, on) => {
+    const s = setup(on, {
+      open: {
+        stdout:
+          "d-0123456789ab codex-cli gpt-6-luna max\nd-0123456789ac opencode model unknown\n",
+      },
+    });
+    await $.tool.call({
+      ...background,
+      command: "codex exec a; opencode run b",
+    });
+    const out = await $.prompt.submit(notification(toolId(s)) as never);
+    expect(sub(s, "close").map((r) => r.argv[2])).toEqual([
+      "d-0123456789ab",
+      "d-0123456789ac",
+    ]);
+    expect(out.context).toHaveLength(2);
+    expect(out.context![0]).toContain("[delegation] d-0123456789ab ");
+    expect(out.context![1]).toContain("[delegation] d-0123456789ac ");
+    expect(s.state.get("notices")?.value).toEqual([]);
+  });
+  test("duplicate notifications close and deliver completion only once", async ($, on) => {
+    const s = setup(on);
+    await $.tool.call(background);
+    const event = notification(toolId(s));
+    const first = await $.prompt.submit(event as never);
+    const second = await $.prompt.submit(event as never);
+    expect(first.context).toEqual([LINE]);
+    expect(second.context ?? []).toEqual([]);
+    expect(sub(s, "close")).toHaveLength(1);
+  });
+  test("a notification after 25 hours still calls close with the full duration", async ($, on) => {
+    const s = setup(on);
+    await $.tool.call(background);
+    await s.clock.advance(25 * 3600000);
+    await $.prompt.submit(notification(toolId(s)) as never);
+    expect(sub(s, "close")).toHaveLength(1);
+    expect(flag(sub(s, "close")[0]!.argv, "--duration-ms")).toBe(
+      String(25 * 3600000),
+    );
+    expect(flag(sub(s, "close")[0]!.argv, "--duration-basis")).toBe("notified");
+  });
+  test("a failed state read leaves the notification unchanged and closes nothing", async ($, on) => {
+    const s = setup(on);
+    await $.tool.call(background);
+    const event = notification(toolId(s));
+    s.options.stateGet = "throw";
+    const out = await $.prompt.submit(event as never);
+    expect(out.text).toBe(event.text);
+    expect(out.context ?? []).toEqual([]);
+    expect(sub(s, "close")).toHaveLength(0);
+  });
+  test("a compare-and-set conflict retries without losing or duplicating the close", async ($, on) => {
+    const s = setup(on);
+    await $.tool.call(background);
+    s.options.stateConflicts = 1;
+    await $.prompt.submit(notification(toolId(s)) as never);
+    await $.prompt.submit(notification(toolId(s)) as never);
+    expect(sub(s, "close")).toHaveLength(1);
+  });
+  test("exhausted compare-and-set retries leave the entry for a later notification", async ($, on) => {
+    const s = setup(on);
+    await $.tool.call(background);
+    s.options.stateConflicts = 3;
+    const out = await $.prompt.submit(notification(toolId(s)) as never);
+    expect(sub(s, "close")).toHaveLength(0);
+    expect(out.context ?? []).toEqual([]);
+    await $.prompt.submit(notification(toolId(s)) as never);
+    expect(sub(s, "close")).toHaveLength(1);
+  });
+  test("subagent background Bash is not tracked by main-loop notifications", async ($, on) => {
+    const s = setup(on);
+    await $.tool.call({ ...background, agentId: "sub-1" });
+    await $.prompt.submit(notification(toolId(s)) as never);
+    expect(sub(s, "close")).toHaveLength(0);
+    expect(s.state.get("bashPending")).toBeUndefined();
+  });
+});
+
+describe("delegation-budget: unknown Agent results", () => {
+  for (const [title, result, isError] of [
+    ["async_launched without agentId", { status: "async_launched" }, false],
+    ["unknown isError", { agentId: "agent-1" }, true],
+  ] as const) {
+    test(`${title} closes with unknown-result and a completion line`, async ($, on) => {
+      const s = setup(on, { next: () => ({ result, isError, ref: 1 }) });
+      const out = await $.tool.call(sonnet);
+      expect(sub(s, "close")).toHaveLength(1);
+      const argv = sub(s, "close")[0]!.argv;
+      expect(flag(argv, "--duration-basis")).toBe("unknown-result");
+      if (isError) expect(flag(argv, "--reason")).toBe("error");
+      else expect(argv).not.toContain("--reason");
+      expect(out.context).toEqual([LINE]);
+      expect(sub(s, "bind")).toHaveLength(0);
+    });
+  }
+  test("ordinary Agent content remains measured and closes as answer", async ($, on) => {
+    const s = setup(on);
+    const out = await $.tool.call(sonnet);
+    expect(sub(s, "close")).toHaveLength(1);
+    const argv = sub(s, "close")[0]!.argv;
+    expect(flag(argv, "--reason")).toBe("answer");
+    expect(argv).not.toContain("--duration-basis");
+    expect(out.context).toEqual([LINE]);
   });
 });

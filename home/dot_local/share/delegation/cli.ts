@@ -17,6 +17,7 @@ import {
   DEFAULT_SINCE_DAYS,
   EXPOSURES,
   isExposure,
+  KNOWN_MODELS,
   PENDING_LIMIT,
   STDIN_MAX_BYTES,
   type Exposure,
@@ -27,6 +28,7 @@ import {
   countOrNull,
   displayModel,
   durationOrNull,
+  DURATION_BASES,
   EFFORTS,
   END_REASONS,
   FOUND_BYS,
@@ -36,6 +38,7 @@ import {
   isOneOf,
   isToolUseId,
   KINDS,
+  normalizeModel,
   SIZES,
   VERDICTS,
   type DelegationRow,
@@ -97,6 +100,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     "agent-id",
     "reason",
     "duration-ms",
+    "duration-basis",
     "kind",
     "size",
     "verdict",
@@ -120,7 +124,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   ]);
   const BOOLEAN_FLAGS = new Set(["manual", "rework", "unexclude", "write"]);
   /** Value flags that refuse a missing, empty or repeated value. */
-  const STRICT_FLAGS = new Set(["exposure", "brief-file", "dir", "plan"]);
+  const STRICT_FLAGS = new Set([
+    "exposure",
+    "brief-file",
+    "dir",
+    "plan",
+    "duration-basis",
+  ]);
 
   type Args = {
     positionals: string[];
@@ -266,14 +276,37 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return openInputError(e instanceof Error ? e.message : String(e));
     }
     if (input.v !== 1) return openInputError("unsupported input version");
-    const toolUseId = input.tool_use_id;
-    const sessionId = input.sessionId;
-    if (!isToolUseId(toolUseId) || !isToolUseId(sessionId)) {
-      return openInputError("invalid tool_use_id or sessionId");
-    }
-
+    const toolUseId = optionalString(input.tool_use_id) ?? "";
+    const sessionId = optionalString(input.sessionId) ?? "";
+    const runnerInput = input.source !== undefined;
     let captured: Captured[];
-    if (input.tool === "Agent") {
+    if (runnerInput) {
+      if (
+        input.source !== "runner" ||
+        input.runner !== "reviewer-codex-run" ||
+        typeof input.reviewer !== "string" ||
+        input.reviewer.match(/^[a-z0-9][a-z0-9-]{0,63}$/)?.[0] !==
+          input.reviewer ||
+        typeof input.model !== "string" ||
+        !KNOWN_MODELS.includes(input.model) ||
+        normalizeModel("codex-cli", input.model) === "unknown" ||
+        !isOneOf(EFFORTS, input.effort) ||
+        input.effort === "unknown" ||
+        !isToolUseId(sessionId)
+      ) {
+        return openInputError("invalid runner input");
+      }
+      captured = [
+        {
+          harness: "codex-cli",
+          invocation: ["reviewer-codex-run", `reviewer:${input.reviewer}`],
+          model: input.model,
+          effort: input.effort,
+        },
+      ];
+    } else if (!isToolUseId(toolUseId) || !isToolUseId(sessionId)) {
+      return openInputError("invalid tool_use_id or sessionId");
+    } else if (input.tool === "Agent") {
       const subagentType = optionalString(input.subagent_type);
       const model = optionalString(input.model);
       const effort = optionalString(input.effort);
@@ -308,7 +341,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     try {
       store = openStore(io.env);
       const existing = listPending(store)
-        .filter((pending) => pending.toolUseId === toolUseId)
+        .filter((pending) => !runnerInput && pending.toolUseId === toolUseId)
         .sort(
           (a, b) =>
             (a.launchIndex ?? 0) - (b.launchIndex ?? 0) ||
@@ -330,7 +363,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         for (const pending of oldestFirst) {
           if (pendings.length <= targetPendingCount) break;
           try {
-            if (lapsePending(store, pending.id, now)) {
+            if (lapsePending(store, pending.id, now, "capacity")) {
               pendings = pendings.filter((item) => item.id !== pending.id);
             }
           } catch (e) {
@@ -355,7 +388,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             id,
             openedAt: now.toISOString(),
             sessionId,
-            toolUseId,
+            toolUseId: runnerInput ? `runner-${id}` : toolUseId,
             harness: launch.harness,
             invocation: launch.invocation,
             model: launch.model,
@@ -392,7 +425,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
               if (pending === null) {
                 removePendingFile(rollbackStore, id);
               } else if (
-                pending.toolUseId === toolUseId &&
+                pending.toolUseId ===
+                  (runnerInput ? `runner-${id}` : toolUseId) &&
                 pending.closedAt === null &&
                 pending.agentId === null
               ) {
@@ -439,6 +473,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   }
 
   function cmdClose(args: Args, now: Date): number {
+    const durationBasis = flagString(args, "duration-basis");
+    if (
+      durationBasis !== undefined &&
+      !isOneOf(DURATION_BASES, durationBasis)
+    ) {
+      invalidChoice("duration-basis", DURATION_BASES);
+      return 2;
+    }
     const ref = args.positionals[0];
     const agentFlag = flagString(args, "agent-id");
     const store = openStore(io.env);
@@ -461,7 +503,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     updatePending(store, target, (p) =>
       p.closedAt !== null
         ? null
-        : { ...p, closedAt: now.toISOString(), endReason, durationMs },
+        : {
+            ...p,
+            closedAt: now.toISOString(),
+            endReason,
+            durationMs,
+            ...(durationBasis === undefined ? {} : { durationBasis }),
+          },
     );
     return 0;
   }
@@ -531,6 +579,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     if (line !== null) io.stdout.write(`${line}\n`);
   }
 
+  function printReworksNotice(id: string, j: Judgement): void {
+    if (j.reworks === undefined) {
+      io.stderr.write(
+        `reworks 未記入: 手直しを頼んだ回数を delegation amend ${id} --rework で足せる\n`,
+      );
+    }
+  }
+
   function strictHarness(h: string) {
     return isOneOf(HARNESSES, h) ? h : "other";
   }
@@ -552,6 +608,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       sessionId: p.sessionId,
       manual: false,
       durationMs: p.durationMs,
+      ...(p.durationBasis === undefined
+        ? {}
+        : { durationBasis: p.durationBasis }),
       endReason: p.endReason,
       ...j,
     });
@@ -568,6 +627,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       sessionId: l.sessionId,
       manual: false,
       durationMs: l.durationMs,
+      ...(l.durationBasis === undefined
+        ? {}
+        : { durationBasis: l.durationBasis }),
       endReason: strictEndReason(l.endReason),
       ...j,
     });
@@ -605,6 +667,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       }),
     );
     io.stdout.write(`recorded ${id}\n`);
+    printReworksNotice(id, j);
     printReviewPrompt(store, now);
     return 0;
   }
@@ -638,6 +701,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       appendLedger(store, rowFromLapse(lapse, j));
     }
     io.stdout.write(`recorded ${id}\n`);
+    printReworksNotice(id, j);
     printReviewPrompt(store, now);
     return 0;
   }
@@ -787,7 +851,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   function cmdLapse(args: Args, now: Date): number {
     const id = args.positionals[0];
     if (!isDelegationId(id)) return 1;
-    return lapsePending(openStore(io.env), id, now) ? 0 : 1;
+    return lapsePending(openStore(io.env), id, now, "manual") ? 0 : 1;
   }
 
   function cmdDiscard(args: Args): number {
@@ -1040,7 +1104,7 @@ Commands:
   route --kind <k> --size <S|M|L> [--session <id>] [--harness <claude|codex>]   where to delegate
   open                         stdin JSON (v:1) -> "<id> <harness> <model> <effort>"
   bind <id> --agent-id <a>
-  close (<id> | --agent-id <a>) --reason <r> --duration-ms <n>
+  close (<id> | --agent-id <a>) --reason <r> --duration-ms <n> [--duration-basis <notified|unknown-result>]
   discard --tool-use-id <t>
   record <id> --kind --size --verdict [--shape-errors N] [--reworks N]
          [--triage-excluded N] [--note T]
@@ -1088,6 +1152,7 @@ size: S M L   verdict: adopted patched redone discarded
       io.stderr.write(`delegation: --${parsed.flag}: ${detail}\n`);
       // route's --exclude names providers and reports a usage error with 2;
       // amend's --exclude is a ledger action and fails with 1 like its other flags.
+      if (cmd === "close" && parsed.flag === "duration-basis") return 2;
       return parsed.flag === "exclude" && cmd === "route" ? 2 : 1;
     }
     const args = parsed.args;

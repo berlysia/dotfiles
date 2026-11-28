@@ -330,7 +330,7 @@ describe("captureBashAll", () => {
   };
 
   for (const slug of ["scope-justification-reviewer", "logic-validator"]) {
-    it(`captures quoted Codex model and effort from ${slug}`, () => {
+    it(`ignores the runner command from ${slug}`, () => {
       const definition = readFileSync(
         new URL(`../home/dot_claude/agents/${slug}.md`, import.meta.url),
         "utf8",
@@ -346,9 +346,7 @@ describe("captureBashAll", () => {
           .replace("<brief の値>", "/tmp/request/brief.md")
           .replace("<root の値>", "/tmp/root"),
       );
-      assert.equal(entries.length, 1);
-      assert.equal(entries[0].model, "gpt-6-luna");
-      assert.equal(entries[0].effort, "max");
+      assert.deepEqual(entries, []);
     });
   }
 
@@ -448,6 +446,48 @@ describe("reviewer entrance table", () => {
     assert.deepEqual(
       ENTRANCE_HARNESSES,
       Object.fromEntries(EXECUTORS.map((row) => [row.executor, row.harness])),
+    );
+  });
+});
+
+describe("reviewer runner commands are not captured", () => {
+  for (const runner of [
+    "bun ~/.claude/scripts/reviewer-codex-run.ts a b",
+    "bun /home/u/.claude/scripts/reviewer-run.ts codex a b",
+  ]) {
+    for (const command of [
+      runner,
+      `cd /x && ${runner}`,
+      `echo x; ${runner}`,
+      `echo x | ${runner}`,
+      `${runner} && echo done`,
+    ]) {
+      it(`ignores ${command}`, () =>
+        assert.deepEqual(captureBashAll(command), []));
+    }
+    it(`keeps other segments beside ${runner}`, () => {
+      const hits = captureBashAll(
+        `${runner}; codex exec -m gpt-6-luna -c model_reasoning_effort=max -s read-only "x"; delegation offload --model m --brief-file /x/b.md; opencode run b`,
+      );
+      assert.deepEqual(
+        hits.map((hit) => hit.invocation[0]),
+        ["codex exec", "delegation offload", "opencode run"],
+      );
+    });
+  }
+  it("keeps direct codex exec capture", () => {
+    assert.deepEqual(
+      captureBashAll(
+        'codex exec -m gpt-6-luna -c model_reasoning_effort=max -s read-only "x"',
+      ),
+      [
+        {
+          harness: "codex-cli",
+          invocation: ["codex exec", "sandbox:read-only"],
+          model: "gpt-6-luna",
+          effort: "max",
+        },
+      ],
     );
   });
 });

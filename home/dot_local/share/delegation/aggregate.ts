@@ -1,5 +1,5 @@
 import { LAPSE_RATIO_MAX_PERCENT, MIN_RECORDS } from "./constants.ts";
-import { displayModel } from "./schema.ts";
+import { displayModel, type DelegationRow } from "./schema.ts";
 import type { Folded, FoldedDelegation } from "./store.ts";
 
 const DAY_MS = 86_400_000;
@@ -106,6 +106,56 @@ function addTo(stats: GroupStats, d: FoldedDelegation): void {
   else if (d.verdict === "discarded") stats.discarded++;
   if (d.manual) stats.manual++;
   stats.lastAt = Math.max(stats.lastAt, Date.parse(d.at) || 0);
+}
+
+export function roleGroups(rows: readonly FoldedDelegation[]) {
+  const roles = new Map<
+    string,
+    {
+      role: string;
+      stats: GroupStats;
+      rows: FoldedDelegation[];
+    }
+  >();
+  for (const d of rows) {
+    const word = d.invocation.find(
+      (w) => w.startsWith("subagent:") || w.startsWith("reviewer:"),
+    );
+    const role = word?.slice(word.indexOf(":") + 1) || "役割不明";
+    const group = roles.get(role) ?? { role, stats: emptyStats(d), rows: [] };
+    addTo(group.stats, d);
+    group.rows.push(d);
+    roles.set(role, group);
+  }
+  return [...roles.values()].sort((a, b) => a.role.localeCompare(b.role));
+}
+
+export function durationSummary(rows: readonly DelegationRow[]) {
+  const measured = rows.filter((d) => d.durationBasis === undefined);
+  const durations = measured
+    .map((d) => d.durationMs)
+    .filter((v): v is number => v !== null);
+  return {
+    median: median(durations),
+    valid: durations.length,
+    missing: measured.length - durations.length,
+    estimated: rows.length - measured.length,
+  };
+}
+
+export function lapseReasonCounts(folded: Folded, now: Date, days: number) {
+  const counts = { stale: 0, capacity: 0, manual: 0, unknown: 0 };
+  for (const l of folded.lapses) {
+    if (!withinDays(l.openedAt ?? l.at, now, days)) continue;
+    if (
+      l.reason === "stale" ||
+      l.reason === "capacity" ||
+      l.reason === "manual"
+    ) {
+      counts[l.reason]++;
+    } else counts.unknown++;
+  }
+  return counts;
 }
 
 function build(

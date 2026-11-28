@@ -118,6 +118,8 @@ test("record uses injected HOME and output streams", async () => {
         "M",
         "--verdict",
         "adopted",
+        "--reworks",
+        "0",
       ],
       c.io,
     ),
