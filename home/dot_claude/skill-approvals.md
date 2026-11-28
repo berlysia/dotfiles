@@ -74,6 +74,7 @@
 - [x] typescript-new-project
 - [x] figure-routing
 - [x] japanese-check
+- [x] agent-board
 
 ## External
 

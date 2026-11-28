@@ -9,6 +9,12 @@
             "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/codex-learnings-trigger.ts",
             "timeout": 5,
             "statusMessage": "agent-learnings: scene learnings"
+          },
+          {
+            "type": "command",
+            "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/codex-agent-board.ts",
+            "timeout": 5,
+            "statusMessage": "agent-board: findings from other sessions"
           }
         ]
       }

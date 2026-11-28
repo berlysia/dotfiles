@@ -140,6 +140,10 @@
       ]
     },
     {
+      "matcher": "",
+      "hooks": [{ "type": "command", "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/agent-board-inject.ts", "timeout": 5 }]
+    },
+    {
       "matcher": "EnterPlanMode",
       "hooks": [
         {
@@ -535,6 +539,11 @@
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/user-prompt-logger.ts",
           "async": true
+        },
+        {
+          "type": "command",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/agent-board-inject.ts",
+          "timeout": 5
         },
         {
           "type": "command",
