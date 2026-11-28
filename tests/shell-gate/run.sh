@@ -20,8 +20,8 @@ SHELL_DIRS="$(dirname "$(command -v zsh)"):$(dirname "$(command -v bash)")"
 STUB_PATH="$TEST_DIR/stubs"
 EMPTY_PATH="$TMP_BASE/empty"; mkdir -p "$EMPTY_PATH"
 EXTRA_ENV=""
-AI_VALUES="true,true,true,true,cat,cat,cat,0"
-AI_VARS='$EDITOR,$VISUAL,$GIT_EDITOR,$GIT_SEQUENCE_EDITOR,$PAGER,$GIT_PAGER,$MANPAGER,$GIT_TERMINAL_PROMPT'
+AI_VALUES="true,true,true,true,cat,cat,cat,0,~/.local/state/yomiyasu"
+AI_VARS='$EDITOR,$VISUAL,$GIT_EDITOR,$GIT_SEQUENCE_EDITOR,$PAGER,$GIT_PAGER,$MANPAGER,$GIT_TERMINAL_PROMPT,$YOMIYASU_STATE_DIR'
 REAL_RC_MTIME=$(stat -c %Y "$HOME/.zshrc" 2>/dev/null || stat -f %m "$HOME/.zshrc" 2>/dev/null || echo none)
 
 gomi_on_shell_dirs() { local d; for d in ${SHELL_DIRS//:/ } /usr/bin /bin; do [ -x "$d/gomi" ] && return 0; done; return 1; }
@@ -231,7 +231,7 @@ EOF
 }
 test_assert10_clear_list_matches_ai_env() {
   local c a
-  c=$(sed -n 's/.*"\${\([A-Z_]*\):-}" = \([^ ]*\) .*/\1=\2/p' "$REPO_ROOT/home/dot_shell_common/is_human.sh" | sort -u)
+  c=$(sed -n "s/.*\"\\\${\([A-Z_]*\):-}\" = '\{0,1\}\([^ ']*\)'\{0,1\} .*/\1=\2/p" "$REPO_ROOT/home/dot_shell_common/is_human.sh" | sort -u)
   a=$(sed -n "s/^export \([A-Z_][A-Z_]*\)=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}$/\1=\2/p" "$REPO_ROOT/home/dot_shell_common/ai.env.sh" | sort -u)
   assert_eq "$a" "$c" "A10 clear list == ai.env exports (keys and values)"
 }

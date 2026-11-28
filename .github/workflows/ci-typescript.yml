@@ -39,10 +39,6 @@ on:
       # テストが走らないまま通り、規則を移すときに旧の結果と突き合わせる前提が崩れる。
       - "tests/ja-baseline/**"
       - "tests/ja-baseline.test.mjs"
-      # yomiyasu-paths.test.mjs が yomiyasu のスクリプトを起動して置き場を検査する。
-      # スクリプトだけを変えた PR でもテストが走るように。
-      - ".skills/yomiyasu/scripts/**"
-      - "tests/yomiyasu-paths.test.mjs"
       # install-chezmoi.test.mjs runs the action's install script and checks its Renovate wiring.
       - "renovate.json"
       - ".github/actions/install-chezmoi/**"

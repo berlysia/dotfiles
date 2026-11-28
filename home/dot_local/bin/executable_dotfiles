@@ -91,10 +91,6 @@ Skill scripts
     Scripts: chain, fetch, digest, report, watch, dashboard, skin,
     make_guide_shots, make_textures. Requires Python; see the skill for
     topic inputs and dependencies for each operation.
-  python3 <skills>/yomiyasu/scripts/yomiyasu_lint.py <file>
-  python3 <skills>/yomiyasu/scripts/yomiyasu_diff.py [args...]
-  python3 <skills>/yomiyasu/scripts/yomiyasu_check.py [args...]
-    Requires Python and Markdown inputs; see the skill for each command.
 
 From the dotfiles checkout root
   node scripts/adr-judge.mjs [args...]              Node; ADR inputs

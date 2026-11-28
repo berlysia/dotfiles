@@ -96,8 +96,8 @@ commit `c0fc0512`、`11ce75a1`、`0eb08ab7` で、日本語文書を書く前に
 - **hook の通知が執筆役に届いたか記録していない**: 評価記録には、直訳語 hook の通知が執筆役ごとに届いたかが残っていない。通知を受けて修正したと報告したのは japanese-tech-writing の遅らせる群 1 本のみである。解消するには、執筆役の報告項目に通知の有無を含める
 - **`bun run test` が 207 秒かかる**: 本作業の完了時に 1 回実行したところ、実時間は 207.44 秒だった（9,993 件、fail 0）。作業前の時間は未計測のため増分は不明である。解消するには 3 回実行して中央値を取り、遅いファイルを特定する
 - **配置が古いまま動作する**: merge しただけでは `~/.claude` 配下は更新されない。本体 checkout の master を進めて `chezmoi apply` するまで、常時ルール・札・check は旧版のまま動作する
-- **最初に読むスキル本体の短縮可否が未決**: tanteki、yomiyasu、koncise、japanese-tech-writing の SKILL.md 本体の長さは本作業では変更していない。ADR-0089 でも短縮の可否は決定していない。スキルごとの効果を計測した後、別の Document Workflow の spec で決定する
-- **textlint-global と yomiyasu の Python scripts を japanese-check に統合するか未決**: 検査ツールは japanese-check、textlint-global、yomiyasu の Python scripts の 3 つに分散したままである。ADR-0089 でも統合の可否は決定していない。文の形を見るルールが適合率 50% の条件を満たした後に、別の Document Workflow の spec で決定する
+- **最初に読むスキル本体の短縮可否が未決**: tanteki、koncise、japanese-tech-writing の SKILL.md 本体の長さは本作業では変更していない。ADR-0089 でも短縮の可否は決定していない。スキルごとの効果を計測した後、別の Document Workflow の spec で決定する
+- **textlint-global を japanese-check に統合するか未決**: 検査ツールは japanese-check、textlint-global、quipu の 3 つである。yomiyasu の Python scripts を統合するかの問いは閉じた。yomiyasu の検査は quipu の lint と drift に組み直したからである（ADR-0098）。textlint-global の統合の可否は ADR-0089 でも決定していない。文の形を見るルールが適合率 50% の条件を満たした後に、別の Document Workflow の spec で決定する
 
 ## 書いた本人に問いを返す規則を試した作業の残り
 

@@ -10,7 +10,7 @@ mkdir -p "$fixture_home/.claude" "$fixture_data/quipu-active"
 chezmoi execute-template --source "$root/home" <"$root/home/.chezmoiscripts/run_after_zz-verify-provisioning.sh.tmpl" >"$test_root/verify"
 chezmoi execute-template --source "$root/home" <"$root/home/.chezmoiscripts/run_after_10-install-quipu.sh.tmpl" >"$test_root/install"
 for target in .claude/skills .codex/skills .gemini/config/skills; do
-    for entry in tanteki koncise yomiyasu japanese-tech-writing; do
+    for entry in tanteki koncise japanese-tech-writing; do
         mkdir -p "$fixture_home/$target/$entry/references" "$fixture_home/$target/quipu/references"
         printf '# %s\n\n規範: facts, notation\n' "$entry" >"$fixture_home/$target/$entry/SKILL.md"
         printf 'see ../quipu/references/paragraph.md\n' >"$fixture_home/$target/$entry/references/nested.md"

@@ -1,14 +1,14 @@
 # 日本語の文章スキルの入口を、目的ごとの名前に組み直すか決める
 
-文章スキルは役割と入口の 2 層に分かれており、入口の名称と構成は現行のまま（koncise、tanteki、yomiyasu、japanese-tech-writing）維持している（`docs/decisions/0036-japanese-writing-skills-roles-and-entries.md`）。組み直し案は、運用上の不便が生じた時点で別タスクとして扱う。
+文章スキルは役割と入口の 2 層に分かれており、入口の名称と構成は現行のまま（koncise、tanteki、japanese-tech-writing）維持している（`docs/decisions/0036-japanese-writing-skills-roles-and-entries.md`）。組み直し案は、運用上の不便が生じた時点で別タスクとして扱う。
 
 ## 案
 
-役割側へルールを寄せた結果、tanteki と yomiyasu は「誰に向けて何を直すか」の入口というより、上流追跡と検査ツール・一覧データの配置先になっている。
+役割側へルールを寄せた結果、tanteki は「誰に向けて何を直すか」の入口というより、上流追跡と検査ツール・一覧データの配置先になっている。yomiyasu は ADR-0098 で入口から外し、上流をそのまま入れるスキルにした。
 
 - 入口は目的別の名称を付けた薄いスキルにする（koncise と japanese-tech-writing は現行名称のまま）
 - 役割スキルは現行のまま維持する
-- tanteki と yomiyasu はユーザーもモデルも直接呼び出さない配置先とする。`disable-model-invocation: true` に加えて `user-invocable: false` を付与するか決定する
+- tanteki はユーザーもモデルも直接呼び出さない配置先とする。`disable-model-invocation: true` に加えて `user-invocable: false` を付与するか決定する
 - 上流追跡は配置先の `Derived from` 行で継続する。名称を変更しても `check-skill-upstreams.sh` の追跡は壊れない（`Derived from` 行の path は上流側を参照しているため）
 
 ## 直すもの
