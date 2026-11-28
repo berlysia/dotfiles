@@ -131,14 +131,14 @@ quipu drift --doc <最終稿の絶対パス>.md --material <資料>.md[,<資料>
 
 ### quipu に渡す文書の形
 
-`--genre` は、`japanese-check check` に渡した `--genre` から次のように決める。quipu は `tech` を受け付けないので、そのまま渡さない。
+`--genre` は、最後の `japanese-check check` で効いた genre から次のように決める。`--profile` を付けたときは、その profile の行の genre が `--genre` より優先される。profile の行は `~/.local/share/japanese-check/data/profiles.json` にあり、genre を持たない行では `--genre` の値が効く。quipu は `tech` を受け付けないので、そのまま渡さない。
 
-| `japanese-check check` の `--genre` | quipu の `--genre` |
-| ----------------------------------- | ------------------ |
-| `tech`                              | `standard`         |
-| `business`                          | `business`         |
-| `essay`（随筆、小説、体験の語り）   | `essay`            |
-| 付けない                            | 付けない           |
+| 効いた genre                      | quipu の `--genre` |
+| --------------------------------- | ------------------ |
+| `tech`                            | `standard`         |
+| `business`                        | `business`         |
+| `essay`（随筆、小説、体験の語り） | `essay`            |
+| genre が効いていない              | 付けない           |
 
 `--form` は、入口が決めた文書の種類（tanteki の種類は `../tanteki/references/document-types.md` の 7 つのカテゴリ）から次のように決める。
 
@@ -213,8 +213,10 @@ stderr を、本文への指摘と混ぜずに読む。
 ### quipu の結果の読み方
 
 - lint の JSON は候補の配列である。各候補の `code`、`line`、`evidence`、`question` を読み、`question` に沿って直すかを決める。直し方の節は、quipu の参照の中で `code` の名前を探す。
-- drift の JSON の `changes` の各項目は、原文か資料と比べて変わった軸（`axis`）である。名前が `Warnings` で終わる欄（`meaningWarnings`、`groundWarnings` など）は、見直しの候補の群である。
-- ここに挙げていない軸の名前や、`Warnings` で終わる知らない欄があっても、止まらずに続ける。報告に、出た軸の名前と、中身のある `Warnings` の欄の名前をすべて書く。知っている名前だけを判断に使う。
+- drift の JSON の `changes` の各項目は、原文か資料と比べて変わった軸（`axis`）である。
+- 見直しの候補の群は、最上位の `warnings`、`meaningWarnings`、`contentWarnings`、`pairWarnings`、`authorityWarnings`、`groundWarnings`、`styleWarnings` の欄にある。資料から取れた語は `groundInfo` にあり、候補ではない。
+- 最上位のキーのうち、上の欄と、位置と比べた範囲を示す欄（`unitId`、`line`、`endLine`、`fromVer`、`toVer`、`skipped`）のどれでもないものは、知らない群として扱う。
+- 知らない軸の名前や知らない群があっても、止まらずに続ける。報告に、出た軸の名前と、中身のある群の名前を、知らないものも含めてすべて書く。判断に使うのは、ここに挙げた名前だけである。
 
 ### 構成を動かしたあとの「原文にない」
 
@@ -258,7 +260,7 @@ textlint を走らせようとしたときは、動かなかったときも含�
 quipu を走らせたときは、次の行を書く。
 
 - `quipu lint: 候補 N 件`。N は最後の lint の候補の数。
-- `quipu drift: 軸 <名前の並び>、警告 <中身のある Warnings の欄の名前の並び>`。どちらも無ければ `なし` と書く。
+- `quipu drift: 軸 <名前の並び>、警告 <中身のある群の名前の並び>`。どちらも無ければ `なし` と書く。
 - drift を走らせなかったときは `quipu drift: 走らせていない（理由）`。理由は、原文も資料も無い、ファイルへの保存を断られた、など。
 
 quipu の検査を実行できなかったときは、報告に `quipu: not_run reason=<値>` の行を書き、検査済みとして扱わない。この行は quipu が出すものではなく、モデルが書く。
