@@ -633,6 +633,7 @@ describe("Codex writable roots and japanese-check state setup", () => {
       join(home, ".local/share/agent-learnings/.state/codex"),
       join(home, ".local/state/japanese-check"),
       join(home, ".local/state/shared-tmp"),
+      join(home, ".local/state/yomiyasu"),
     ]);
   });
 

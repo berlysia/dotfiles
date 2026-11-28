@@ -29,6 +29,7 @@ writable_roots = [
   '__CHEZMOI_HOME__/.local/share/agent-learnings/.state/codex',
   '__JAPANESE_CHECK_STATE_DIR__',
   '__SHARED_TMP_STORE_DIR__',
+  '__CHEZMOI_HOME__/.local/state/yomiyasu',
 ]
 
 [shell_environment_policy]
