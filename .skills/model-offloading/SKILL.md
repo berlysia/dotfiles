@@ -78,7 +78,7 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
   - 書き込み委譲には `git-worktree-create` で作った worktree を使う。起動前に `git worktree list --porcelain` で登録先を確認し、`-C` に渡すパスの `realpath` が対象 worktree の最上位と一致することを確認する。
   - 配置場所の名前だけで書き込み可否を判断しない。実行環境がその worktree への書き込みを許可していることも確認する。
   - rescue（`codex:codex-rescue` の Agent か `/codex:rescue` スキル）は、route に従う委譲には使わない。rescue 経由の委譲は記録にモデルと effort が残らないため、route の比較に入らない。モデルを付けなければ Codex の設定ファイルの既定モデルで動き、effort に max も渡せない。行き詰まったときに別の視点を求める使い方は残る。
-- **OpenCode Go と OpenCode の Sarashina**: 両 harness とも `delegation offload` から起動する。Claude Code の Bash からの直接起動は hook が拒否する。Codex でも入口の検査を省いて `opencode` を直接起動しない。読み取りだけの `opencode --version`・`opencode models`・`opencode debug config|agents|paths` は使える。手順は次のとおりである。
+- **OpenCode Go と OpenCode の Sarashina**: route に従う委譲は、両 harness とも `delegation offload` から起動する。`opencode` を直接起動する道具（casm など）は入口の exposure の検査を通らないため、送ってよい範囲は呼び出し側が下の「外部へ送ってよいかの判断」の表に従って判断する。`delegation offload` の手順は次のとおりである。
   1. brief を、作業ツリーの外（`mktemp -d` が出力したディレクトリ）にファイルで書く。自身が所有する通常のファイルにする。symlink は拒否される。秘密情報に見える文字列と、添付に見える `@` も拒否される。
      入口は、秘密情報を含みうるファイル（`.env`、鍵、credentials など）がある作業ツリーも拒否する。委譲は `git-worktree-create` で作った worktree から行う。
   2. `delegation offload --exposure <private-ok|external-ok> --model <model> --brief-file <brief の絶対パス>` を shell tool で起動する。`private-ok` は入口が認める OpenCode Go のモデルだけに渡せる。route が勧めた値をそのまま使う。起動の行に `--variant` があれば、その値も省かず渡す。DeepSeek の `--variant high` を省くと、記録の effort は `unknown` になり、DeepSeek の集計に入らない。作業ツリーを指すときは `--dir <絶対パス>`、plan を渡すときは `--plan <絶対パス>` を追加する。Sarashina の model は `sarashina/sarashina3.2-mini-thinking` である。`--dir` を省くと cwd が起動ディレクトリになる。起動ディレクトリは git の作業ツリーの最上位でなければならない。書き込ませるときだけ `--write` を付ける。

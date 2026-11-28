@@ -78,3 +78,4 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .local/bin/claude-rc-sync
 
 .claude/rules/typescript-new-project.md
+.claude/hooks/implementations/opencode-direct-gate.ts
