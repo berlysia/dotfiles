@@ -685,6 +685,82 @@ else
   fail "M13: legacy migration touched something outside the listed bare names"
 fi
 
+# M14: when a lockfile already exists, pre-APM prune removes stale unmanaged
+# directories before `apm install -g` runs (the .skills -> apm.yml migration
+# case) while keeping .skills, locked APM skills, private skills, quipu, and
+# tool-owned entries intact.
+m14="$(m_home m14)"
+mkdir -p \
+  "${m14}/.claude/skills/migrated-orphan" \
+  "${m14}/.claude/skills/tanteki" \
+  "${m14}/.claude/skills/locked-apm-skill" \
+  "${m14}/.claude/skills/my-private-skill" \
+  "${m14}/.claude/skills/quipu" \
+  "${m14}/.claude/skills/ui-skills" \
+  "${m14}/.claude/skills/claude-recall" \
+  "${m14}/.claude/skills/synced" \
+  "${m14}/.claude/skills/.system" \
+  "${m14}/.claude/skills/.trash" \
+  "${m14}/.local/share/private-skills/my-private-skill"
+cat > "${m14}/.apm/apm.lock.yaml" <<'LOCK'
+lockfile_version: '1'
+dependencies:
+- repo_url: example/pkg
+  deployed_files:
+  - .claude/skills/locked-apm-skill
+  - .claude/skills/locked-apm-skill/SKILL.md
+LOCK
+# Custom stub that asserts the orphan is already gone when `apm install` runs.
+m14_stub="${m_dir}/m14-stub"
+mkdir -p "$m14_stub"
+cat > "${m14_stub}/apm" <<'STUB'
+#!/bin/sh
+case "$1" in
+--version)
+  echo "Agent Package Manager (APM) CLI version 9.9.9 (stub)"
+  exit 0
+  ;;
+install)
+  if [ -e "$HOME/.claude/skills/migrated-orphan" ]; then
+    echo "orphan still existed when apm install ran" >&2
+    exit 1
+  fi
+  echo install >> "$HOME/apm-install.log"
+  exit 0
+  ;;
+esac
+exit 0
+STUB
+chmod +x "${m14_stub}/apm"
+env PATH="${m14_stub}:/usr/bin:/bin" HOME="$m14" "$M_BASH" "$m_rendered" >/dev/null 2>&1 && m14_rc=0 || m14_rc=$?
+if [ "$m14_rc" -eq 0 ] &&
+  [ ! -e "${m14}/.claude/.apm-skills-install-failed" ] &&
+  [ "$(m_installs "$m14")" = "1" ] &&
+  [ ! -e "${m14}/.claude/skills/migrated-orphan" ] &&
+  [ -d "${m14}/.claude/skills/tanteki" ] &&
+  [ -d "${m14}/.claude/skills/locked-apm-skill" ] &&
+  [ -d "${m14}/.claude/skills/my-private-skill" ] &&
+  [ -d "${m14}/.claude/skills/quipu" ] &&
+  [ -d "${m14}/.claude/skills/ui-skills" ] &&
+  [ -d "${m14}/.claude/skills/claude-recall" ] &&
+  [ -d "${m14}/.claude/skills/synced" ] &&
+  [ -d "${m14}/.claude/skills/.system" ] &&
+  [ -d "${m14}/.claude/skills/.trash" ]; then
+  pass "M14: pre-APM prune removes stale unmanaged skills before apm install while protecting owned entries"
+else
+  fail "M14: rc=${m14_rc}, marker=$([ -e "${m14}/.claude/.apm-skills-install-failed" ] && echo present || echo absent), orphan=$([ -e "${m14}/.claude/skills/migrated-orphan" ] && echo present || echo absent)"
+fi
+
+# M15: when state matches and apm install is skipped, pre-APM prune does not run
+mkdir -p "${m14}/.claude/skills/untouched-while-in-sync"
+env PATH="${m14_stub}:/usr/bin:/bin" HOME="$m14" "$M_BASH" "$m_rendered" >/dev/null 2>&1 && m15_rc=0 || m15_rc=$?
+if [ "$m15_rc" -eq 0 ] && [ "$(m_installs "$m14")" = "1" ] &&
+  [ -d "${m14}/.claude/skills/untouched-while-in-sync" ]; then
+  pass "M15: in-sync state skips both apm install and pre-APM prune"
+else
+  fail "M15: rc=${m15_rc}, installs=$(m_installs "$m14"), dir=$([ -d "${m14}/.claude/skills/untouched-while-in-sync" ] && echo present || echo absent)"
+fi
+
 # M12: an unwritable marker path makes the host installer fail now
 if [ "$(id -u)" -eq 0 ]; then
   pass "M12: skipped (root bypasses the read-only directory this test needs)"
