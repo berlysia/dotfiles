@@ -10,6 +10,8 @@ CLAUDE_SKILLS="$HOME/.claude/skills"
 CODEX_SKILLS="$HOME/.codex/skills"
 GEMINI_SKILLS="$HOME/.gemini/config/skills"
 
+{{ template "skill-sync-keep.sh" . }}
+
 # Create directories if they don't exist
 mkdir -p "$CLAUDE_SKILLS" "$CODEX_SKILLS" "$GEMINI_SKILLS"
 
@@ -18,11 +20,9 @@ echo "Syncing handcrafted skills from .skills..."
 
 # Build exclude filter for APM-managed skills (read directly from lockfile)
 EXCLUDE_ARGS=()
-if [ -f "$HOME/.apm/apm.lock.yaml" ]; then
-  while IFS= read -r skill_name; do
-    [ -n "$skill_name" ] && EXCLUDE_ARGS+=(--exclude="$skill_name")
-  done < <(grep '^  - \.claude/skills/' "$HOME/.apm/apm.lock.yaml" | sed 's|^  - \.claude/skills/||')
-fi
+while IFS= read -r skill_name; do
+  [ -n "$skill_name" ] && EXCLUDE_ARGS+=(--exclude="/$skill_name")
+done < <(collect_apm_skill_names "$HOME/.apm/apm.lock.yaml")
 
 # A name in both the apm lock and .skills is excluded above, so the handcrafted
 # copy is silently never deployed (e.g. a machine that has not yet run
@@ -50,32 +50,29 @@ fi
 
 # Also exclude private skill names so the --delete pass below doesn't wipe them
 PRIVATE_EXCLUDE_ARGS=()
-if [ -d "$PRIVATE_SKILLS_SOURCE" ]; then
-  for d in "$PRIVATE_SKILLS_SOURCE"/*/; do
-    [ -d "$d" ] || continue
-    name=$(basename "$d")
-    PRIVATE_EXCLUDE_ARGS+=(--exclude="$name")
-  done
-fi
+while IFS= read -r name; do
+  [ -n "$name" ] && PRIVATE_EXCLUDE_ARGS+=(--exclude="/$name")
+done < <(collect_private_skill_names "$PRIVATE_SKILLS_SOURCE")
 
 QUIPU_SKILLS_SOURCE="$HOME/.local/share/quipu-active/skills"
 QUIPU_NAMES=()
 while IFS= read -r name; do
+  [ -n "$name" ] || continue
   QUIPU_NAMES+=("$name")
-  PRIVATE_EXCLUDE_ARGS+=(--exclude="$name")
+  PRIVATE_EXCLUDE_ARGS+=(--exclude="/$name")
   if [ -d "$SKILLS_SOURCE/$name" ]; then
     echo "WARNING: skill '$name' is in both .skills and quipu; the .skills copy is not synced. recover: remove the duplicate from .skills" >&2
   fi
-done < <(bash "{{ .chezmoi.workingTree }}/scripts/skill-inventory.sh" quipu-names)
+done < <(collect_quipu_skill_names "{{ .chezmoi.workingTree }}/scripts/skill-inventory.sh")
 
 # Directories the tools themselves own inside the skills dir. Anchored to the
 # destination root so a skill that happens to contain e.g. `synced/` is still synced.
-# - ui-skills: managed by chezmoi external
-# - claude-recall: Claude Code plugin placed by chezmoi external
-# - .system: Codex built-in skills
-# - synced / .trash: Claude Code's synced (org/Anthropic-provided) skills and its
-#   rotation of previous copies; --delete would otherwise wipe them on every apply
-TOOL_OWNED_EXCLUDE_ARGS=(--exclude="/ui-skills" --exclude="/claude-recall" --exclude="/.system" --exclude="/synced" --exclude="/.trash")
+# The list itself lives in skill-sync-keep.sh so 10-install-apm-skills and
+# sync-skills never disagree on what is protected.
+TOOL_OWNED_EXCLUDE_ARGS=()
+for name in "${SKILL_TOOL_OWNED_NAMES[@]}"; do
+  TOOL_OWNED_EXCLUDE_ARGS+=(--exclude="/$name")
+done
 
 # Sync with --delete, but preserve external/private/tool-owned skills.
 # --no-perms --executability: git records only the executable bit, so that is

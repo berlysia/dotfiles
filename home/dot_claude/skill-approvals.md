@@ -111,4 +111,4 @@
 - [x] socratic-tutor
 - [x] mutator
 - [x] mutation-test-loop
-- [x] yomiyasu
+- [x] yomiyasu — allowed-tools: Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/yomiyasu_lint.py *) Bash(python3 ${CLAU

@@ -53,6 +53,7 @@ RECOVER_COMMAND="mise install apm && apm install -g"
 IN_AGENT_VM={{ if dig "agent_vm" false . }}1{{ else }}0{{ end }}
 
 {{ template "record-provisioning-failure.sh" . }}
+{{ template "skill-sync-keep.sh" . }}
 
 # report_failure REASON
 report_failure() {
@@ -137,6 +138,17 @@ if [ ! -f "$LOCK_FILE" ]; then
         done < "$HOME/.claude/.external-skills-installed"
         rm -f "$HOME/.claude/.external-skills-installed"
     fi
+else
+    # A skill migrated from .skills/ to apm.yml leaves its old handcrafted copy
+    # in ~/.claude/skills/ until run_after_sync-skills runs `--delete` later,
+    # and APM refuses to overwrite unmanaged files. Prune the same orphan set
+    # sync-skills would delete right before `apm install -g`.
+    prune_orphan_claude_skills \
+        "$HOME/.claude/skills" \
+        "{{ .chezmoi.workingTree }}/.skills" \
+        "$HOME/.local/share/private-skills" \
+        "$LOCK_FILE" \
+        "{{ .chezmoi.workingTree }}/scripts/skill-inventory.sh"
 fi
 
 log "Installing APM skills (apm install -g)..."
