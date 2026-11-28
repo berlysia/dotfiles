@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "rotation-overwrite-fixed",
+      "kind": "tla",
+      "model": "CentralLogRotationFixed.tla",
+      "cfg": "CentralLogRotationFixed.cfg",
+      "property": "NoLostLines",
+      "expect": "hold",
+      "role": "contract",
+      "brokenBy": "rotation-overwrite-broken",
+      "note": "backup 名に pid と 8 hex の乱数を付け、使った名前を二度と使わない。ロックは取らないまま、同じ秒の 2 回の rename が同じ backup を置き換えない。",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "4982575440ab3b0cfb0e29a7bb819d7fb8567f82",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/centralized-logging.ts",
+            "sha256": "22066dafa05e8c7d5834602069458a4a38276c00cb1c95d33e890e560f0833f9"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rotation-overwrite-broken",
+      "kind": "tla",
+      "model": "CentralLogRotation.tla",
+      "cfg": "CentralLogRotation.cfg",
+      "property": "NoLostLines",
+      "expect": "violate",
+      "role": "broken-variant",
+      "note": "契約と同じモデル・性質で、固有の backup 名がなかった現行実装が violate になることを再確認する。",
+      "timeoutSec": 120
+    }
+  ]
+}
