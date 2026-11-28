@@ -4,6 +4,8 @@ yomiyasu の上流へのマージによる追従をやめる。文章のルー�
 
 ## Status
 
+superseded by ADR-0098 (2026-11-28)
+
 accepted (2026-11-11)
 
 ## Context

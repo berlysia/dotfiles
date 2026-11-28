@@ -93,5 +93,5 @@ ADR-0036 は、yomiyasu の hook（返答末尾で照合を実行するもの）
 ## References
 
 - 前提の決定: ADR-0036（文章スキルの役割と入口）、ADR-0025（配布される文書の自己完結）
-- 残件: `docs/plans/ja-notation-translationese-followups.md`
+- 残件: `git show d9897c7461f41821f45f676d89d99bd163afe0bc:docs/plans/ja-notation-translationese-followups.md`（2026-11-28 に 2 節とも解消し、ファイルを消した）
 - 名指しでない語を `review` の項目として同じ一覧に持ち、check が照合する決定: ADR-0050
