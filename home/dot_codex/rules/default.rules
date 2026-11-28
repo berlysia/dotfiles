@@ -155,6 +155,7 @@ prefix_rule(
 
 prefix_rule(
     pattern = [[
+        "agent-board",
         "agent-learnings",
         "agent-vm",
         "agent-vm-node-modules",
