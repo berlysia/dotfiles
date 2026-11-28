@@ -2583,7 +2583,7 @@ describe("workflow-cli: reset", () => {
     assert.deepEqual(snapshot(wf), before);
   });
 
-  it("rejects the old token after a document is added", () => {
+  it("contract DW-23: rejects the old token after a document is added", () => {
     const { repo, wf } = resetRepo();
     seedFlow(wf);
     const token = tokenOf(reset(repo, wf, []).stdout);
@@ -2627,7 +2627,7 @@ describe("workflow-cli: reset", () => {
     assert.notEqual(tokenOf(yes.stdout), tokenOf(no.stdout));
   });
 
-  it("a plan.md rewritten after reset is not approved", () => {
+  it("contract DW-23: a plan.md rewritten after reset is not approved", () => {
     const { repo, wf } = resetRepo();
     const content = buildPlanContent(approvedWorkflowRepo());
     writeFileSync(join(wf, "research.md"), "research");
@@ -2640,7 +2640,7 @@ describe("workflow-cli: reset", () => {
     assert.match(after.stdout, /^plan\.md: not approved$/m);
   });
 
-  it("does not carry round budget or reviewer runs into the next flow", () => {
+  it("contract DW-23: does not carry round budget or reviewer runs into the next flow", () => {
     const { repo, wf } = resetRepo();
     const body = (rounds: number) =>
       [
