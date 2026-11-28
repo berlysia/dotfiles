@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   symlinkSync,
@@ -153,6 +154,49 @@ describe("workflow-approval-record (spec K3/K5/K8)", () => {
       assert.equal(
         readLatestApprovals(wf).latest.get("spec.md")?.hash,
         specHash,
+      );
+    });
+
+    it("reports concurrent-edit and keeps the other writer's edit when the document changes before the rename", () => {
+      // A writer b lands its edit in the gap between the read and the
+      // rename, injected at the exact spot through the test hook.
+      const concurrent = `${readFileSync(join(wf, "spec.md"), "utf-8")}<!-- edited by another session -->\n`;
+      const result = recordOne(
+        wf,
+        "spec.md",
+        specHash,
+        "s",
+        "t",
+        "ask",
+        undefined,
+        () => writeFileSync(join(wf, "spec.md"), concurrent),
+      );
+      assert.deepEqual(
+        {
+          doc: result.doc,
+          state: result.state,
+          hash: result.hash,
+          detail: result.detail,
+        },
+        {
+          doc: "spec.md",
+          state: "loggedOnly",
+          hash: specHash,
+          detail: "concurrent-edit",
+        },
+      );
+      // The stale content plus the approved line never lands: the
+      // concurrent edit stays in the document.
+      assert.equal(readFileSync(join(wf, "spec.md"), "utf-8"), concurrent);
+      assert.deepEqual(
+        readdirSync(wf).filter((n) => n.endsWith(".approval-tmp")),
+        [],
+      );
+      // The ledger line was appended before the rewrite, so the gate
+      // compares its hash against the current document and stays closed.
+      assert.deepEqual(
+        logLines().map((l) => [l.doc, l.hash, l.via]),
+        [["spec.md", specHash, "ask"]],
       );
     });
   });
