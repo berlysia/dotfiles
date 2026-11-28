@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "feedback-pending-cap-current",
+      "kind": "tla",
+      "model": "FeedbackPendingCap.tla",
+      "cfg": "FeedbackPendingCap.cfg",
+      "property": "PendingCap",
+      "expect": "violate",
+      "role": "finding",
+      "question": "origin ごとの pending 50 件上限は hard invariant か。hard なら writePending の readdir (spool.ts:771-774) → 上限判定 (spool.ts:775) → rename (spool.ts:778-782) を state/pending.lock で排他し（既存の acquireLock (lock.ts:102-172) を再利用）、あわせて pending へ戻す reclaimStale (spool.ts:900-915)・retryFailed (spool.ts:961-970)・sortPending (spool.ts:869-870) も同じロック下で件数を検査してよいか。",
+      "note": "2 つの send / approve / ingest-vm が同時に 49 件を読むと同じ origin の pending が 51 件以上になる。MAX_PENDING_PER_ORIGIN は constants.ts:54。",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/spool.ts",
+            "sha256": "21f5259d6ded0a64b11ff728bcac06555a391a55d8eb6e39482c532197484770"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/retry.ts",
+            "sha256": "c0bba62de8b8092512337653cbe2678f6bb09cf383bd363bd298954de92fa8a3"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/constants.ts",
+            "sha256": "0d2dc7ca7f88a6cff0172229c8a3cffd5b408c8c9f9e287530cdb035e3238840"
+          }
+        ]
+      }
+    }
+  ]
+}

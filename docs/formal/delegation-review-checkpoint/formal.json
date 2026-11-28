@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "review-checkpoint-hazard",
+      "kind": "tla",
+      "model": "ReviewCheckpoint.tla",
+      "cfg": "ReviewCheckpoint.cfg",
+      "property": "ReviewCheckpointSound",
+      "expect": "violate",
+      "role": "finding",
+      "question": "delegation review が ledger を読んでから review 行を追記するまでの間に、別セッションの delegation record / amend が追記されると、その行は表示に載らないまま review 行より前に入り、次の reviewDue の件数から抜ける（review 行より前は確認済み扱い）。影響は振り返りの件数が実際より少なく数えられることだけで、記録自体は次回の表示には出る。この取りこぼしを許容するか、ledger 全体のロックで read から review 行の追記までを囲むか。",
+      "note": "cmdReview は readLedger(940) → buildReview/print(941-948) → appendLedger(review)(949) の順で、ledger 全体のロックが無い。reviewDue は最後の review 行より後ろの delegation 行だけを数える(store.ts:516-531)。",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "covers": [
+          {
+            "path": "home/dot_local/share/delegation/cli.ts",
+            "sha256": "f4960f0ddd5980bdaaec0ffe88dbe925fcb02a9b20686994197be9f91e39f0e7"
+          },
+          {
+            "path": "home/dot_local/share/delegation/store.ts",
+            "sha256": "1126147c9bfa7971f3e92a13aaa065b70478b5f39f605b88f12eb1c4fb3a4e57"
+          },
+          {
+            "path": "home/dot_local/share/delegation/review.ts",
+            "sha256": "eee926923aace6e9b509d40965ec3babb713681ffabaf23271b748f2f2dc5caa"
+          },
+          {
+            "path": "home/dot_local/share/delegation/aggregate.ts",
+            "sha256": "ec134450f4c95f7a209ad3074f76b85c5ca71b787bc03eb94572ad016aa1c29a"
+          }
+        ]
+      }
+    }
+  ]
+}

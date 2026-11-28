@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "cache-cap-current",
+      "kind": "tla",
+      "model": "SceneCacheCap.tla",
+      "cfg": "SceneCacheCap.cfg",
+      "property": "CacheLinesWithinCap",
+      "expect": "violate",
+      "role": "finding",
+      "question": "セッション cache の 64 行上限は、同じセッションの hook 2 本がどちらも 63 行を読むと 65 行まで超えます（N 本なら最大 N-1 行）。これは目安として許容しますか、それとも appendCache の read→check→append をロックで直列化して厳密な上限にしますか。",
+      "note": "scene-inject.ts:361/366 の確認と scene-state.ts:284/285 の再確認の間にロックが無い。両方が 63 行を観測して両方が追記する。",
+      "timeoutSec": 120,
+      "sync": {
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/agent-learnings/core/scene-state.ts",
+            "sha256": "234821c340da9346a8a890df0fcb92df599a4e2705f7667e8e3ddd31121c2517"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/agent-learnings/core/scene-inject.ts",
+            "sha256": "ca9e3c19a29b53d20860c51e1965cb354e95bd33539f3d95db429ca313b23fee"
+          }
+        ],
+        "commit": "088698abae51af2ce933445dee7828da921a5ada"
+      }
+    }
+  ]
+}

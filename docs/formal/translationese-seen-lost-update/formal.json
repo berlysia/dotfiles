@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "translationese-seen-lost-update",
+      "kind": "tla",
+      "model": "TranslationeseSeen.tla",
+      "cfg": "TranslationeseSeen.cfg",
+      "property": "NoLostRecord",
+      "expect": "violate",
+      "role": "finding",
+      "question": "同一セッションで PostToolUse hook が同時に走ると（1 つのメッセージで複数の Write/Edit を並列に実行した場合など）、recordSeen の read-modify-write が直列化されず、後から rename した側が先の側の記録を丸ごと捨てる。次に同じファイルを編集すると、捨てた語が同じセッションでもう一度報告される。translationese-seen.json の read から rename までをセッション単位の lock で囲む（または lock の内側で読み直して merge する）べきか。それとも、同一セッションの hook は同時に走らない前提か。",
+      "note": "2 hooks of one session: both read {}, both write back a map built from their own snapshot; the second rename loses the first hook's word.",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/translationese-scan/seen.ts",
+            "sha256": "5d0292436cddc434a2fde96f6f43d67c5bb751b668a7a35b05b7dcfdf3e7b33a"
+          },
+          {
+            "path": "home/dot_local/share/japanese-check/state.ts",
+            "sha256": "cfcdc7a68292d24b3142bc41f33275a0a0cc2cdebd1a8ab0f729b57d9777eec1"
+          },
+          {
+            "path": "home/dot_claude/hooks/implementations/translationese-scan.ts",
+            "sha256": "3ff51d14fbfa5ffce0ad6c3933b58fd98f90e3cd5778c0e50b999f8dbe9c69ab"
+          }
+        ]
+      }
+    }
+  ]
+}
