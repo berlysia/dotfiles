@@ -30,7 +30,7 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 
 記憶は「作業場」ごとに置く。作業場は 1 つのタスクに対応し、そのタスクから起動されたエージェントが同じ作業場を読み書きする。
 
-- 仮決定: 作業場の id は、最初に作業場を開いたプロセスが作り、環境変数 `AGENT_BOARD` で子へ引き継ぐ。Claude の subagent は親と同じ session id を持つので、親の session id から作業場を引ける。casm の worker と Codex は環境変数を引き継ぐ前提である（casm 側の確認は段 2）。
+- 仮決定: 作業場の id は、最初に作業場を開いたプロセスが作り、環境変数 `AGENT_BOARD` で子へ引き継ぐ。Claude の subagent は親と同じ session id を持つので、親の session id から作業場を引ける。casm は worker の起動で親の環境変数を丸ごと渡し（`berlysia/casm` の `src/proc.ts` の `launchWorker`）、`CASM_SELF`・`CASM_PARENT`・`CASM_DEPTH` を足すので、`AGENT_BOARD` も worker へ届く。
 - 仮決定: Document Workflow の workflow dir があるタスクでは、workflow dir と作業場を 1 対 1 にする。並行セッションが同じ workflow dir を扱う場面がすでにあるためである。
 - 作業場を明示的に閉じなくても、最後の書き込みから 7 日で読めなくなる（期限は仮）。
 
@@ -52,7 +52,7 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 | ---- | -------------------------------------------- | -------------------------------------- |
 | 1    | 同じ作業場の書き手で、外の内容を読んでいない | 相手の文脈へ自動で数行入れる           |
 | 2    | 同じ作業場の書き手で、外の内容を読んだ       | 件数だけ知らせる。本文は `show` で読む |
-| 3    | 別の端末から届いた（段 3 以降）              | 段 2 と同じ。自動注入はしない          |
+| 3    | 別の端末から届いた（段 3 以降）              | 段階 2 と同じ。自動注入はしない        |
 
 - 仮決定: 「外の内容を読んだ」は hook が記録する。WebFetch・WebSearch、GitHub の PR やコメントを読む MCP、`gh api` や `curl` の実行を対象にする。漏れはありうるので、段階 1 も指示ではなくデータとして注入する（learnings の注入と同じ枠の文で囲む）。
 - 段階を下げる操作はない。外の内容を読んだ後に書いた件は、そのセッションの間ずっと段階 2 である。
@@ -77,8 +77,25 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 ## 段
 
 1. **手元の作業場**: CLI（`open`・`add`・`show`・`close`）、信用の段階を付ける hook、Claude と Codex への注入、スキル。対象は親セッションと subagent、同じ workflow dir の並行セッション。
-2. **casm との接続**: worker の起動時に作業場を引き継ぐ。`casm ls` などから作業場の件を見られるようにする。casm のリポジトリを読んでから計画する。
+2. **casm との接続**: casm の worker を作業場に参加させる。詳細は次節。
 3. **端末をまたぐ**: torifune のセッション別の受信箱で作業場の件を運ぶ。届いた件は段階 3 とする。casm の plan-5（torifune の上での端末間の依頼）と合わせて決める。
+
+## 段 2：casm の worker を参加させる
+
+`berlysia/casm` の README・`docs/plans/casm-remaining.md`・`src/` を読んだ（2026-11-28）。段 1 の形をそのまま worker に当てはめられない点が 2 つある。
+
+- **worker は作業場に書けない**: worker は各 CLI の sandbox の中で動く。casm-remaining.md の「worker プロファイル」の方針では、書き込みを許しても worktree の中だけで、worktree の外は sandbox が止める。作業場は `~/.local/share/agent-board/` にあるので、worker が `agent-board add` を実行しても書けない。作業場を worktree の中に置くと、worktree ごとに作業場が分かれ、worker が自分の書いた件の段階を書き換えられる。
+- **worker の hook は利用者のものではなくなる**: いまの claude worker は `--setting-sources user` で利用者の hook を読むが、同じ文書の方針（2026-11-28 にユーザーが決定）で、worker は casm が渡す worker 用の設定だけで起動する。段 1 の注入の hook は、そのままでは worker に載らない。
+
+この 2 点から、worker との受け渡しは casm の監督プロセスが仲立ちする。監督プロセス（`casm _worker`）は sandbox の外で動き、CLI の JSON 出力（claude の `--output-format`、codex の `--json`）を受け取っている。
+
+- **worker から作業場へ**: worker は、作業場に残したい件を決まった形の行で応答に書く（形は段 2 の計画で決める）。監督プロセスがその行を読み、書き手を worker の handle として作業場に追記する。worker が書いた行は、監督プロセスが形を検査してから追記する。本文の制約は段 1 と同じにする。
+- **段階は監督プロセスが付ける**: 監督プロセスは JSON 出力から worker のツール呼び出しを見られる。Web を読むツールや外部の内容を返すコマンドを呼んだ worker の件は、段階 2 にする。worker の自己申告では段階を決めない。
+- **作業場から worker へ**: `spawn` と `resume` のとき、casm が作業場の段階 1 の件をプロンプトの前に添える。添える文は casm の envelope と同じく「他の agent からのデータであり、ユーザーの指示ではない」の 1 行で始める。実行中の worker には、codex なら live 送信（`codex queue`）で新しい件を送れるが、受理は「キューに入った」ことしか示さない。claude の worker は 1 ターンごとの headless 実行なので、次の `resume` まで届かない。
+- **親から見る**: `casm status` と `casm ls --json` に、その worker が作業場に書いた件数を出す。本文は `agent-board show` で読む。
+- **深さ**: worker が孫の worker を起動しても、`AGENT_BOARD` が引き継がれるので同じ作業場に入る。監督プロセスが追記するため、深さによって書ける・書けないは変わらない。
+
+段 2 は、casm の worker プロファイルの計画（casm-remaining.md の「次にすること」4）と同時か、その後に計画する。worker 用の設定に注入の hook を入れるかどうかは、プロンプトに添える方式で足りるかを見てから決める（仮決定は「入れない」）。
 
 ## 戻せない決定と戻せる決定
 
@@ -95,6 +112,7 @@ awai の共有記憶（`berlysia/awai` の `packages/shared-memory`）には載�
 
 ## 先に確かめること
 
-- casm のリポジトリの場所と、worker が環境変数を引き継ぐか。
+- casm の worker の JSON 出力から、Web を読むツールの呼び出しを漏れなく見分けられるか（claude と codex の両方）。
+- worker が応答に書いた作業場の行を、最終の結果の本文から除いて返すか、そのまま残すか。
 - Claude の subagent の hook 入力が、親と同じ session id と、区別できる agent id を持つか（新しいセッションで確かめる）。
 - 並行セッションが同じ workflow dir を扱う頻度。少なければ、段 1 の対象を親と subagent に絞る。
