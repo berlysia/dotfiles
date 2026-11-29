@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "flush-lock-double-owner-finding",
+      "kind": "tla",
+      "model": "FlushLockOwner.tla",
+      "cfg": "FlushLockOwnerSent.cfg",
+      "property": "NoSentRecordLoss",
+      "expect": "violate",
+      "role": "finding",
+      "question": "stale を奪う再取得は classify が読んだ中身と無関係に rename（lock.ts:153）の時点の path を動かします。動いた先が生きている所有者の新鮮な lock だったとき、link での復元（lock.ts:162-165）が EEXIST で失敗しても finally の unlink（lock.ts:168-170）が aside を消すため、その所有者の lock は消滅します。復元の隙間に create した第三者と合わせて 2 つのプロセスが flush.lock を持ち、truncateSent（spool.ts:747-758）と markSent（spool.ts:916-948）が並行して、claim ファイルを既に削除済みの sent.jsonl の行と retry の記録を失えます。rename を link に替え、path の解放を「確保した中身がまだ classify 時の stale バイトと一致し、liveness 再確認でも stale」のときに限定する（FlushLockOwnerFixed.tla の提案）、または奪取後に所有権を再確認する仕組みに入れるべきではありませんか。",
+      "note": "current implementation: the reclaim is rename-based and the finally unlink destroys a stolen fresh lock; the fixed proposal is registered as flush-lock-reclaim-link-cas / flush-lock-reclaim-link-cas-sent-loss.",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "84352876238615bcb6aad83d9222048e5ac954f0",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/lock.ts",
+            "sha256": "9008a4eab19732d84cf393f09430e070e3bc69f6476df83d767a961434497523"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/flush.ts",
+            "sha256": "6840437f677534e41edca7c14b94a80fcc1a38ec007496ea4baa459779a424da"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/refresh.ts",
+            "sha256": "3f6092523a441dab18d3f0e14b20514abe63e6f71a51fc866f61dd3e140079f4"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/spool.ts",
+            "sha256": "21f5259d6ded0a64b11ff728bcac06555a391a55d8eb6e39482c532197484770"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/retry.ts",
+            "sha256": "c0bba62de8b8092512337653cbe2678f6bb09cf383bd363bd298954de92fa8a3"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/dotfiles-feedback/constants.ts",
+            "sha256": "0d2dc7ca7f88a6cff0172229c8a3cffd5b408c8c9f9e287530cdb035e3238840"
+          }
+        ]
+      }
+    }
+  ]
+}

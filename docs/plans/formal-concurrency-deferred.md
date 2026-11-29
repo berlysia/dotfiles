@@ -57,3 +57,48 @@ id ごとのロック（`home/dot_local/share/delegation/store.ts` の `withPend
 - メインループ: lapse 済みの id を 2 本同時に record すると record の行が 2 行になる。`foldLedger` は最初の行だけを使うので、集計は変わらない。ロックの奪取は、ロックを 10 秒以上持つ場合にだけ起き、中の処理は数 ms で終わる。
 - subagent: 二重書き込みは 1 万回に 1 回未満、ロックの奪取は 10 万回に 1 回未満と見積もり、どちらも集計への害はないとした。
 - 判断: 戻せない・気づけない=いいえ、深刻=いいえ、頻繁=いいえ。
+
+## 共有先の lock の持ち主不在
+
+`acquireDestinationLock`（`home/dot_claude/hooks/lib/agent-collection/outbox.ts`）は、lock のディレクトリを作ってから owner.json を書く。
+
+- メインループ: その間でプロセスが落ちると、持ち主のない lock が残る。以後の共有のコマンドは、手でディレクトリを消すまで exit 2 で失敗する。共有は手で叩くコマンドであり、窓は 1 ms 未満なので、起きるのは稀である。持ち主が分からない lock を奪わないのは意図した設計で、テストもある。
+- subagent: 失敗は exit 2 で見え、ディレクトリを消せば戻ると判断し、100 万回に 1 回以下と見積もった。
+- 判断: 戻せない・気づけない=いいえ、深刻=いいえ、頻繁=いいえ。
+
+## 共有先の lock の回収が生きている lock を消す
+
+`recoverDestinationLock`（同じファイル）は、死んだ持ち主を確かめた後、その時点で lock の場所にあるディレクトリを、持ち主を確かめ直さずに移して消す。
+
+- メインループ: 前の共有が異常終了して lock が残り、さらに 2 つの共有が同時に回収を試みたときだけ、2 つの共有が同時に動く。
+- subagent: 被害は二重の処理程度で、1,000 万回に 1 回以下と見積もった。
+- 判断: 戻せない・気づけない=いいえ、深刻=いいえ、頻繁=いいえ。
+
+## dotfiles-feedback の flush.lock の二重取得
+
+`acquireLock`（`home/dot_claude/hooks/lib/dotfiles-feedback/lock.ts`）の回収は、分類した後に lock を退避し、中身が違えば link で戻す。link が `EEXIST` で失敗すると、退避した生きている lock を消す。
+
+- メインループ: 死んだ持ち主の lock を 3 つのプロセスが同時に回収すると、2 つのプロセスが flush.lock を持つ。そのとき `truncateSent` が `markSent` の追記を上書きし、送信済みの記録が 1 行消える。GitHub の issue そのものは、重複せず欠落もしない。
+- subagent: 失うのは重複防止用の記録 1 行で、1 億回に 1 回以下と見積もった。
+- 判断: 戻せない・気づけない=いいえ、深刻=いいえ、頻繁=いいえ。
+
+## agent-learnings の lock の 10 分での奪取
+
+`home/dot_claude/hooks/lib/agent-learnings/core/lock.ts` は、10 分より古い lock を、持ち主が生きていても奪う。
+TLC は、2 つのプロセスが同時に持つ反例を出した。
+これは `agent-learnings-lock.test.ts` が固定している意図した挙動なので、欠陥として扱わず、モデルも置かない。
+同じ lock の、3 つのプロセスによる回収の競合は、まだ検査していない。
+
+## 判断が割れたもの: crash 後に残った collection journal
+
+この項目は、修正するかどうかの判断が割れたため、見送らずにユーザーへ判断を求めている。
+
+`home/dot_claude/hooks/lib/agent-collection/journal.ts` は、learnings の本文より先に journal を書く。
+その間でプロセスが落ちると、journal だけが store の作業ツリーに残る。
+次の `commitStore` は `git add -A` でその journal を commit する。
+共有の収集（`collect-local.ts`）は、その journal に対応する本文が見つからないので保留にし、同じ宛先と repo の後続をすべて止める。
+保留を知らせる hook はなく、自動の復旧もない。
+
+- メインループ: worker が kill や OOM で落ちたときだけ起き、頻度は低い。ただし 1 回起きると、共有が気づかれないまま止まり続ける。
+- subagent: 10 万回に 1 回程度と見積もり、保留が通知なしに固定される点を「気づけない」として FIX と判定した。
+- 判断: 戻せない・気づけない=はい、深刻=いいえ、頻繁=いいえ。
