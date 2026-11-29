@@ -70,8 +70,28 @@ fs.writeFileSync(args[args.indexOf('-o') + 1], 'Findings\\nverdict: pass');
 `,
   );
   await chmod(fake, 0o700);
+  const delegation = join(dir, "delegation");
+  await writeFile(
+    delegation,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.DELEGATION_LOG, JSON.stringify({args, stdin:fs.readFileSync(0,'utf8')})+'\\n');
+if (args[0] === 'open') console.log('d-0123456789ab codex-cli gpt-6-luna high');
+`,
+  );
+  await chmod(delegation, 0o700);
   env = {
     ...process.env,
+    HOME: dir,
+    XDG_CONFIG_HOME: join(dir, "config"),
+    XDG_DATA_HOME: join(dir, "data"),
+    XDG_STATE_HOME: join(dir, "state"),
+    XDG_CACHE_HOME: join(dir, "cache"),
+    CLAUDE_CODE_SESSION_ID: "entry-session",
+    CODEX_THREAD_ID: undefined,
+    REVIEWER_DELEGATION_BIN: delegation,
+    DELEGATION_LOG: join(dir, "delegation-log"),
     REVIEWER_CODEX_BIN: fake,
     REVIEWER_CODEX_AGENTS_DIR: join(dir, "agents"),
   };
@@ -91,7 +111,19 @@ it("runs codex for a root inside a git work tree, telling the reviewer its answe
   const promptOut = join(dir, "prompt.txt");
   env = { ...env, PROMPT_OUT: promptOut };
   const result = await launch(join(dir, "repo"));
-  match(result.stdout, /verdict: pass/);
+  match(result.stdout, /delegation: d-0123456789ab\nverdict: pass\n$/);
   strictEqual(result.code, 0);
   match(await readFile(promptOut, "utf8"), /do not run japanese-check/);
+});
+
+it("entrypoint opens its reviewer row and closes it before the final verdict", async () => {
+  const calls = (await readFile(join(dir, "delegation-log"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  strictEqual(calls.length, 2);
+  strictEqual(JSON.parse(calls[0].stdin).reviewer, "logic-validator");
+  strictEqual(JSON.parse(calls[0].stdin).sessionId, "entry-session");
+  strictEqual(calls[1].args[1], "d-0123456789ab");
+  strictEqual(calls[1].args[3], "answer");
 });

@@ -220,7 +220,7 @@ export function openFailureNotice(toolUseId: string): string {
 }
 
 export function reminderLine(t: Tracked): string {
-  return `[delegation] ${t.id} (${t.harness}/${t.model}/${t.effort}) 完了。採否を delegation record で記録`;
+  return `[delegation] ${t.id} (${t.harness}/${t.model}/${t.effort}) 完了。delegation record ${t.id} --kind <k> --size <S|M|L> --verdict <v> --reworks <回数> で記録`;
 }
 
 export type AgentLaunch =
@@ -283,4 +283,30 @@ export function checkStateOf(result: unknown): ToolCheckState {
   return decision === "allow" || decision === "ask" || decision === "deny"
     ? decision
     : "unknown";
+}
+
+export function parseTaskNotification(text: string): {
+  toolUseId: string;
+  reason: CloseReason | undefined;
+} | null {
+  const values = (tag: string) =>
+    Array.from(
+      text.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g")),
+      (match) => match[1] ?? "",
+    );
+  const ids = values("tool-use-id");
+  const toolUseId = ids[0] ?? "";
+  if (ids.length !== 1 || toolUseId.match(TOOL_USE_ID_RE)?.[0] !== toolUseId)
+    return null;
+  const statuses = values("status");
+  const status = statuses.length === 1 ? statuses[0] : undefined;
+  const reason =
+    status === "completed"
+      ? "answer"
+      : status === "failed"
+        ? "error"
+        : status === "killed"
+          ? "aborted"
+          : undefined;
+  return { toolUseId, reason };
 }

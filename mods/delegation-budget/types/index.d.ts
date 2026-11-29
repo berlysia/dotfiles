@@ -26,6 +26,16 @@ declare module "claude-code" {
        * at most once; one lost after that stays in `delegation pending`.
        */
       notices: string[];
+      bashPending: Array<{
+        toolUseId: string;
+        rows: Array<{
+          id: string;
+          harness: string;
+          model: string;
+          effort: string;
+          startedAt: number;
+        }>;
+      }>;
     };
   }
 }

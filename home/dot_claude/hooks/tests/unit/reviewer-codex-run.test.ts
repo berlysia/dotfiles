@@ -47,6 +47,7 @@ const fs = require('node:fs');
 const {spawn} = require('node:child_process');
 const args = process.argv.slice(2), out = args[args.indexOf('-o')+1];
 fs.writeFileSync(process.env.RECORD, JSON.stringify(args));
+if (process.env.MODE === 'signal') process.kill(process.pid, 'SIGTERM');
 if (process.env.MODE === 'sleep' || process.env.MODE === 'ignore' || process.env.MODE === 'grandchild') {
  fs.writeFileSync(process.env.PIDS, String(process.pid));
  if (process.env.MODE !== 'ignore') {
@@ -67,8 +68,32 @@ if (process.env.MODE === 'sleep' || process.env.MODE === 'ignore' || process.env
 `,
   );
   await chmod(fake, 0o700);
+  const delegation = join(dir, "delegation");
+  await writeFile(
+    delegation,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const stdin = fs.readFileSync(0, 'utf8');
+fs.appendFileSync(process.env.DELEGATION_LOG, JSON.stringify({args, stdin})+'\\n');
+if (args[0] === 'open') {
+ if (process.env.DELEGATION_MODE === 'hang') setInterval(()=>{},1000);
+ else if (process.env.DELEGATION_MODE === 'fail') process.exit(1);
+ else process.stdout.write(process.env.DELEGATION_MODE === 'invalid' ? 'bad' : (process.env.DELEGATION_ID ?? 'd-0123456789ab')+' codex-cli gpt-6-luna max\\n');
+} else if (process.env.DELEGATION_MODE === 'close-fail') process.exit(1);
+`,
+  );
+  await chmod(delegation, 0o700);
   env = {
     ...process.env,
+    HOME: dir,
+    XDG_CONFIG_HOME: join(dir, "config"),
+    XDG_DATA_HOME: join(dir, "data"),
+    XDG_STATE_HOME: join(dir, "state"),
+    XDG_CACHE_HOME: join(dir, "cache"),
+    CLAUDE_CODE_SESSION_ID: undefined,
+    CODEX_THREAD_ID: undefined,
+    REVIEWER_DELEGATION_BIN: delegation,
     REVIEWER_CODEX_BIN: fake,
     REVIEWER_CODEX_AGENTS_DIR: join(dir, "agents"),
     RECORD: join(dir, "argv"),
@@ -567,4 +592,153 @@ describe("reviewer runner", () => {
   });
   it("validates without side effects", () =>
     strictEqual(validateAnswer("verdict: pass"), null));
+});
+
+describe("reviewer runner delegation", () => {
+  async function recorded(extra: NodeJS.ProcessEnv = {}) {
+    const log = join(dir, `delegation-${launchId}`);
+    const result = await launch({
+      CLAUDE_CODE_SESSION_ID: "sess-1",
+      DELEGATION_LOG: log,
+      ...extra,
+    });
+    let calls: { args: string[]; stdin: string }[] = [];
+    try {
+      calls = (await readFile(log, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return { ...result, calls };
+  }
+  it("opens once with reviewer JSON and closes answer before the final verdict", async () => {
+    const result = await recorded();
+    strictEqual(result.code, 0);
+    deepStrictEqual(result.calls[0]?.args, ["open"]);
+    deepStrictEqual(JSON.parse(result.calls[0]!.stdin), {
+      v: 1,
+      source: "runner",
+      runner: "reviewer-codex-run",
+      reviewer: "logic-validator",
+      model: "gpt-6-luna",
+      effort: "max",
+      sessionId: "sess-1",
+    });
+    deepStrictEqual(result.calls[1]?.args.slice(0, 4), [
+      "close",
+      "d-0123456789ab",
+      "--reason",
+      "answer",
+    ]);
+    ok(Number(result.calls[1]?.args[5]) >= 0);
+    deepStrictEqual(result.stdout.trimEnd().split("\n").slice(-2), [
+      "delegation: d-0123456789ab",
+      "verdict: pass",
+    ]);
+    strictEqual(result.calls.length, 2);
+  });
+  for (const [extra, reason] of [
+    [{ EXIT: "3" }, "error"],
+    [{ EXIT: "130" }, "error"],
+    [{ MODE: "signal" }, "aborted"],
+    [
+      {
+        MODE: "ignore",
+        REVIEWER_CODEX_TIMEOUT_MS: "50",
+        REVIEWER_CODEX_KILL_GRACE_MS: "10",
+      },
+      "aborted",
+    ],
+    [{ MODE: "missing" }, "error"],
+    [{ ANSWER: "invalid" }, "error"],
+    [{ REVIEWER_CODEX_BIN: "/no-such-codex" }, "error"],
+    [{ MODE: "directory" }, "error"],
+  ] as const) {
+    it(`closes ${JSON.stringify(extra)} as ${reason} with id before reason`, async () => {
+      const result = await recorded(extra);
+      strictEqual(result.code, 1);
+      ok(result.stdout.startsWith("reviewed-by: codex failed\n"));
+      ok(result.stdout.includes("\ndelegation: d-0123456789ab\nreason:"));
+      deepStrictEqual(result.calls[1]?.args.slice(0, 4), [
+        "close",
+        "d-0123456789ab",
+        "--reason",
+        reason,
+      ]);
+    });
+  }
+  for (const mode of ["fail", "invalid", "hang"]) {
+    it(`continues review when open ${mode}`, async () => {
+      const result = await recorded({ DELEGATION_MODE: mode });
+      strictEqual(result.code, 0);
+      ok(!result.stdout.includes("delegation:"));
+      ok(result.stderr.includes("delegation: open failed ("));
+      strictEqual(
+        result.stderr
+          .split("\n")
+          .filter((line) => line.startsWith("delegation:")).length,
+        1,
+      );
+      strictEqual(result.calls.length, 1);
+    });
+  }
+  it("continues review when delegation is missing", async () => {
+    const result = await recorded({
+      REVIEWER_DELEGATION_BIN: "/no-such-delegation",
+    });
+    strictEqual(result.code, 0);
+    ok(result.stderr.includes("delegation: open failed ("));
+    ok(!result.stdout.includes("delegation:"));
+  });
+  it("does not open without session ids and warns once", async () => {
+    const result = await recorded({
+      CLAUDE_CODE_SESSION_ID: undefined,
+      CODEX_THREAD_ID: undefined,
+    });
+    strictEqual(result.code, 0);
+    strictEqual(result.stderr, "delegation: no session id\n");
+    strictEqual(result.calls.length, 0);
+    ok(!result.stdout.includes("delegation:"));
+  });
+  it("uses CODEX_THREAD_ID as the session fallback", async () => {
+    const result = await recorded({
+      CLAUDE_CODE_SESSION_ID: undefined,
+      CODEX_THREAD_ID: "thread-1",
+    });
+    strictEqual(JSON.parse(result.calls[0]!.stdin).sessionId, "thread-1");
+  });
+  it("close failure leaves stdout and exit code intact", async () => {
+    const result = await recorded({ DELEGATION_MODE: "close-fail" });
+    strictEqual(result.code, 0);
+    ok(result.stdout.endsWith("delegation: d-0123456789ab\nverdict: pass\n"));
+    ok(result.stderr.includes("delegation: close failed ("));
+  });
+  it("parallel runners in one session each close their own id", async () => {
+    const results = await Promise.all(
+      ["d-0123456789ab", "d-0123456789ac"].map((id) =>
+        recorded({ DELEGATION_ID: id, DELEGATION_LOG: join(dir, id) }),
+      ),
+    );
+    for (let i = 0; i < results.length; i++) {
+      const id = ["d-0123456789ab", "d-0123456789ac"][i];
+      strictEqual(results[i]!.code, 0);
+      const calls = (await readFile(join(dir, id!), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      strictEqual(calls.length, 2);
+      strictEqual(calls[1].args[1], id);
+    }
+  });
+  it("bad arguments never open a delegation", async () => {
+    const log = join(dir, "bad-arguments-delegation");
+    const result = await launch(
+      { CLAUDE_CODE_SESSION_ID: "sess-1", DELEGATION_LOG: log },
+      [],
+    );
+    strictEqual(result.code, 1);
+    await rejects(stat(log), { code: "ENOENT" });
+  });
 });

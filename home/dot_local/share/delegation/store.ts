@@ -27,12 +27,14 @@ import {
   STALE_PENDING_DAYS,
 } from "./constants.ts";
 import {
+  durationBasisFields,
   isDelegationId,
   parseRow,
   type Attribution,
   type Verdict,
   type DelegationRow,
   type LapseRow,
+  type LapseReason,
   type LedgerRow,
   type Pending,
   type ReviewRow,
@@ -158,7 +160,7 @@ function parsePending(text: string): Pending | null {
     const raw = JSON.parse(text) as Partial<Pending> | null;
     if (raw === null || typeof raw !== "object") return null;
     if (raw.v !== 1 || !isDelegationId(raw.id)) return null;
-    return raw as Pending;
+    return { ...raw, ...durationBasisFields(raw.durationBasis) } as Pending;
   } catch {
     return null;
   }
@@ -465,6 +467,7 @@ export function lapseRowFromPending(p: Pending, now: Date): LapseRow {
     effort: p.effort,
     sessionId: p.sessionId,
     durationMs: p.durationMs,
+    ...durationBasisFields(p.durationBasis),
     endReason: p.endReason,
   };
 }
@@ -473,11 +476,16 @@ export function lapseRowFromPending(p: Pending, now: Date): LapseRow {
  * Ledger row first, then delete: a crash in between leaves a pending whose
  * id already has a lapse row, which folding and record both tolerate.
  */
-export function lapsePending(store: Store, id: string, now: Date): boolean {
+export function lapsePending(
+  store: Store,
+  id: string,
+  now: Date,
+  reason: LapseReason,
+): boolean {
   return withPendingLock(store, id, () => {
     const p = readPending(store, id);
     if (p === null) return false;
-    appendLedger(store, lapseRowFromPending(p, now));
+    appendLedger(store, { ...lapseRowFromPending(p, now), reason });
     removePendingFile(store, id);
     return true;
   });
@@ -490,7 +498,7 @@ export function lapseStalePendings(store: Store, now: Date): number {
     const opened = Date.parse(p.openedAt);
     if (!(now.getTime() - opened > STALE_PENDING_DAYS * DAY_MS)) continue;
     try {
-      if (lapsePending(store, p.id, now)) n++;
+      if (lapsePending(store, p.id, now, "stale")) n++;
     } catch (e) {
       if (!(e instanceof StoreError && e.code === "busy")) throw e;
     }

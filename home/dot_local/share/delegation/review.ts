@@ -21,6 +21,7 @@ import {
 } from "./constants.ts";
 import {
   allCells,
+  durationSummary,
   enoughRecords,
   foldedAsOf,
   formatLapse,
@@ -28,13 +29,14 @@ import {
   groupKey,
   groupLabel,
   groupsForCell,
-  median,
+  lapseReasonCounts,
+  roleGroups,
   withinDays,
   type GroupStats,
 } from "./aggregate.ts";
 import { DESTINATIONS } from "./destinations.ts";
 import { recordRuleOne } from "./route.ts";
-import { displayModel, formatNote } from "./schema.ts";
+import { displayModel, formatNote, type DelegationRow } from "./schema.ts";
 import type { Folded, SkipCounts } from "./store.ts";
 
 export const REVIEW_HEADER = "delegation review v1";
@@ -69,6 +71,11 @@ function constantsLine(): string {
   ].join(" / ");
 }
 
+function durationLine(rows: readonly DelegationRow[]): string {
+  const { median, valid, missing, estimated } = durationSummary(rows);
+  return `所要時間 中央値 ${median === null ? "-" : `${median}ms`} (有効 ${valid} / 欠測 ${missing}${estimated === 0 ? "" : ` / 推定 ${estimated} 件`})`;
+}
+
 function groupDetail(
   folded: Folded,
   g: GroupStats,
@@ -93,14 +100,14 @@ function groupDetail(
   const corrected = rows.filter((d) => d.verdictCorrections.length > 0).length;
   const knownReworks = rows.filter((d) => d.reworks !== undefined);
   const reworks = knownReworks.reduce((sum, d) => sum + (d.reworks ?? 0), 0);
-  const durations = rows
-    .map((d) => d.durationMs)
-    .filter((v): v is number => v !== null);
-  const nulls = rows.length - durations.length;
-  const mid = median(durations);
   const out = [
-    `  ${groupLabel(g)}: ${formatRates(g)} ${formatLapse(g)} 訂正 ${corrected} 件 欠陥報告対象 delegate ${defects[0]} / main ${defects[1]} / unknown ${defects[2]} 手直し ${reworks} 回 (既知 ${knownReworks.length} / 欠測 ${rows.length - knownReworks.length}) 所要時間 中央値 ${mid === null ? "-" : `${mid}ms`} (有効 ${durations.length} / 欠測 ${nulls})`,
+    `  ${groupLabel(g)}: ${formatRates(g)} ${formatLapse(g)} 訂正 ${corrected} 件 欠陥報告対象 delegate ${defects[0]} / main ${defects[1]} / unknown ${defects[2]} 手直し ${reworks} 回 (既知 ${knownReworks.length} / 欠測 ${rows.length - knownReworks.length}) ${durationLine(rows)}`,
   ];
+  if (kind === "review") {
+    for (const { role, stats, rows: roleRows } of roleGroups(rows)) {
+      out.push(`    ${role} ${formatRates(stats)} ${durationLine(roleRows)}`);
+    }
+  }
   const newest = [...rows]
     .filter((d) => d.note !== undefined && d.note !== "")
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
@@ -202,6 +209,10 @@ export function buildReview(input: ReviewInput): string[] {
     if (revisit !== null) out.push(revisit);
     out.push(...effortReviewLines(cell.groups));
   }
+  const reasons = lapseReasonCounts(folded, now, sinceDays);
+  out.push(
+    `lapse 理由: stale ${reasons.stale} / capacity ${reasons.capacity} / manual ${reasons.manual} / 理由不明 ${reasons.unknown}`,
+  );
   const { version, type, broken } = input.skipped;
   if (version + type + broken > 0) {
     out.push(

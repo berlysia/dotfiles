@@ -10,6 +10,8 @@ import {
   NON_DELEGATION_SUBCOMMANDS,
   openFailureNotice,
   parseOpenStdoutAll,
+  parseTaskNotification,
+  reminderLine,
   pushBounded,
   truncateUtf8,
 } from "./track";
@@ -203,4 +205,54 @@ describe("track", () => {
       expect(checkStateOf(bad)).toBe("unknown");
     }
   });
+});
+
+describe("background Bash notification", () => {
+  for (const [status, reason] of [
+    ["completed", "answer"],
+    ["failed", "error"],
+    ["killed", "aborted"],
+    ["other", undefined],
+  ]) {
+    test(`parseTaskNotification maps ${status}`, () => {
+      expect(
+        parseTaskNotification(
+          `<tool-use-id>toolu_A</tool-use-id><status>${status}</status>`,
+        ),
+      ).toEqual({ toolUseId: "toolu_A", reason });
+    });
+  }
+  test("parseTaskNotification requires exactly one valid tool-use-id", () => {
+    for (const text of [
+      "",
+      "<status>completed</status>",
+      "<tool-use-id>x</tool-use-id><tool-use-id>x</tool-use-id>",
+      "<tool-use-id>bad id</tool-use-id>",
+      "<tool-use-id>x\n</tool-use-id>",
+    ])
+      expect(parseTaskNotification(text)).toBeNull();
+  });
+  test("parseTaskNotification leaves a missing or ambiguous status unknown", () => {
+    for (const suffix of [
+      "",
+      "<status>completed</status><status>failed</status>",
+    ])
+      expect(
+        parseTaskNotification(`<tool-use-id>toolu_A</tool-use-id>${suffix}`),
+      ).toEqual({ toolUseId: "toolu_A", reason: undefined });
+  });
+});
+
+test("reminderLine includes the record arguments and reworks while keeping its id prefix", () => {
+  const line = reminderLine({
+    id: "d-0123456789ab",
+    harness: "codex-cli",
+    model: "gpt-6-luna",
+    effort: "max",
+  });
+  expect(line.startsWith("[delegation] d-0123456789ab ")).toBe(true);
+  expect(line).toContain("--reworks");
+  expect(line).toBe(
+    "[delegation] d-0123456789ab (codex-cli/gpt-6-luna/max) 完了。delegation record d-0123456789ab --kind <k> --size <S|M|L> --verdict <v> --reworks <回数> で記録",
+  );
 });

@@ -271,28 +271,6 @@ export const ENTRANCE_HARNESSES: Readonly<Record<string, Harness>> = {
   codex: "codex-cli",
 };
 
-/**
- * `bun .../reviewer-run.ts <executor> ...`. The entrance starts the runner and
- * the runner starts `delegation offload`, but those are not Bash calls of their
- * own, so this one command is the only row.
- */
-function captureEntrance(tokens: readonly string[]): Captured | null {
-  const executor = tokens[2];
-  if (executor === undefined) return null;
-  if (hasHelpFlag(tokens.slice(3))) return null;
-  const harness = ENTRANCE_HARNESSES[executor];
-  if (harness === undefined || !Object.hasOwn(ENTRANCE_HARNESSES, executor))
-    return null;
-  const invocation = ["reviewer-run", `executor:${executor}`];
-  const f = readFlags(tokens.slice(3));
-  return {
-    harness,
-    invocation,
-    model: normalizeModel(harness, f.model),
-    effort: effortOf(f.reasoningEffort),
-  };
-}
-
 function captureSegment(tokens: readonly string[]): Captured | null {
   const command = tokens.slice(commandStart(tokens));
   const [first, second] = command;
@@ -329,22 +307,17 @@ function captureSegment(tokens: readonly string[]): Captured | null {
       effort: effortOf(f.variant),
     };
   }
+  // Runners own their rows, including when launched after a shell separator.
   if (
     first === "bun" &&
     second !== undefined &&
-    basename(second) === "reviewer-run.ts"
-  ) {
-    return captureEntrance(command);
-  }
-  const isCodexExec = first === "codex" && second === "exec";
-  const isReviewer =
-    first === "bun" &&
-    second !== undefined &&
-    second.endsWith("reviewer-codex-run.ts");
-  if (isCodexExec || isReviewer) {
+    ["reviewer-run.ts", "reviewer-codex-run.ts"].includes(basename(second))
+  )
+    return null;
+  if (first === "codex" && second === "exec") {
     if (hasHelpFlag(command.slice(2))) return null;
     const f = readFlags(command.slice(2));
-    const invocation = [isCodexExec ? "codex exec" : "reviewer-codex-run"];
+    const invocation = ["codex exec"];
     if (f.sandbox !== undefined && SANDBOXES.includes(f.sandbox)) {
       invocation.push(`sandbox:${f.sandbox}`);
     }
