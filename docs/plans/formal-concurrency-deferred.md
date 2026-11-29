@@ -91,7 +91,9 @@ TLC は、2 つのプロセスが同時に持つ反例を出した。
 
 ## 判断が割れたもの: crash 後に残った collection journal
 
-この項目は、修正するかどうかの判断が割れたため、見送らずにユーザーへ判断を求めている。
+この項目は判断が割れたため、ユーザーに判断を求めた。
+2026-11-30 にユーザーは修正を選んだ。直し方は、commit の前に、本文と対応しない未 commit の journal を片付ける方式である。
+修正は Document Workflow で進め、終わったらこの節を消す。
 
 `home/dot_claude/hooks/lib/agent-collection/journal.ts` は、learnings の本文より先に journal を書く。
 その間でプロセスが落ちると、journal だけが store の作業ツリーに残る。
