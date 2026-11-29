@@ -61,6 +61,10 @@ process.exit(Number(process.env.EXIT ?? 0));
     REVIEWER_CODEX_AGENTS_DIR: join(dir, "agents"),
   };
   delete env.NODE_TEST_CONTEXT;
+  // With a session id the runner opens a delegation in the real ledger, and
+  // each launch gets its own id, so the two outputs below would never match.
+  delete env.CLAUDE_CODE_SESSION_ID;
+  delete env.CODEX_THREAD_ID;
   codexArgs = [
     "-m",
     "gpt-6-luna",
