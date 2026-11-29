@@ -1,6 +1,6 @@
 # 作業中の記憶：実行中のエージェント同士で発見を渡す
 
-状態: 段 1 は実装済み（2026-11-28）。段 2 は dotfiles 側（`agent-board relay`・`digest`）を実装済みで、casm 側は実装中（2026-11-29）。段 3 は設計案で、別のセッションで Document Workflow の計画を書き、承認を経てから実装する。段 1 の使い方と規範は `.skills/agent-board/SKILL.md`、保存と注入の挙動は `home/dot_claude/hooks/lib/agent-board/` が正である。
+状態: 段 1 は実装済み（2026-11-28）。段 2 は実装済み（2026-11-29。dotfiles の `agent-board relay`・`digest` と、berlysia/casm の `spawn --board`）。段 3 は設計案で、別のセッションで Document Workflow の計画を書き、承認を経てから実装する。段 1 の使い方と規範は `.skills/agent-board/SKILL.md`、保存と注入の挙動は `home/dot_claude/hooks/lib/agent-board/` が正である。
 
 ## 目的
 
