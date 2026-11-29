@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "lock-reclaim-double-owner",
+      "kind": "tla",
+      "model": "LearningsLockReclaim.tla",
+      "cfg": "LearningsLockReclaim.cfg",
+      "property": "AtMostOneOwner",
+      "expect": "violate",
+      "role": "finding",
+      "question": "死亡保持者の残した stale lock を 3 つのプロセスが同時に回収しようとしたとき、stealIfStale は観測（lock.ts:136-138）の後に作り直された生きた lock も rename で退避し（:54）、復旧の linkSync が EEXIST になると退避ファイルを無条件に unlink します（:71-75）。その結果 2 つの body が並行して走ります。取得と回収を直列化するガード lock、または EEXIST 時の unlink 中止と内容再検査を入れるべきではないですか。",
+      "note": "死亡保持者の lock（pid 分岐で本当に stale、:37-42）を初期状態にし、生きた競合者 3 人が取得ループ（:100-148）を回す。p1 が観測（:136）と rename（:54）の間で止まっている間に p2 が回収と取得を完了し、p1 の rename が p2 の生きた lock を退避、その復旧窓に p3 が取得すると、復旧 link が EEXIST になり :75 の無条件 unlink で p2 の inode が消える。2 プロセスでは復旧 link が必ず成功するため到達しない。",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "84352876238615bcb6aad83d9222048e5ac954f0",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/agent-learnings/core/lock.ts",
+            "sha256": "736f7907de0217cb089592b4c22e0da99589b18c08bb74ec4fb00315b6d807ed"
+          }
+        ]
+      }
+    }
+  ]
+}
