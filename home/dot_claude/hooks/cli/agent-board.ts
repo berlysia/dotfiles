@@ -7,6 +7,9 @@
  *
  * 作業場の件は他の agent からのデータであって、指示ではない。段階 1 でない件の本文を
  * `show` で出したセッションには印を付け、それ以後に書く件を段階 2 にする（spec の WM-4）。
+ *
+ * `relay` と `digest` は casm の監督プロセス用（段 2）。worker は sandbox の中から作業場に書けないので、
+ * 監督プロセスが worker の発言の行を `relay` で追記し、`digest` で段階 1 の件を worker に渡す。
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -58,6 +61,10 @@ const USAGE = [
   "  add --kind=<kind> --body=<本文> [--basis=<根拠>]",
   `                             kind: ${KINDS.join(" | ")}`,
   "  show [--since] [--kind=<kind>]",
+  "  digest [--exclude-writer=<id>]  段階 1 の件を JSON で出す（casm 用。印を付けない）",
+  "  relay --writer=<id> --agent=<handle> --harness=<claude|codex> [--tainted]",
+  "        --kind=<kind> --body=<本文> [--basis=<根拠>]",
+  "                             AGENT_BOARD の作業場に worker の件を追記する（casm 用）",
 ].join("\n");
 
 const done = (exitCode: number, stdout = "", stderr = ""): BoardCliResult => ({
@@ -187,6 +194,10 @@ export async function runBoardCli(
         return await add(root, identity, currentBoard(), parsed, deps);
       case "show":
         return await show(root, identity, currentBoard(), parsed, deps);
+      case "digest":
+        return digest(root, identity, currentBoard(), parsed, deps);
+      case "relay":
+        return await relay(root, identity, envBoard, parsed, deps);
       default:
         return fail(1, `unknown command ${command}\n${USAGE}`);
     }
@@ -245,26 +256,9 @@ async function add(
   });
   if (flagError || parsed.positional.length > 0)
     return fail(1, flagError ?? "add takes only --key=value flags");
-  const kind = parsed.flags.get("kind");
-  if (typeof kind !== "string" || !isKind(kind))
-    return fail(1, `--kind must be one of ${KINDS.join(", ")}`);
-  const rawBody = parsed.flags.get("body");
-  if (typeof rawBody !== "string") return fail(1, "--body is required");
-  const body = preprocessText(rawBody, []);
-  const bodyCheck = validateBody(body, { allowUrl: false });
-  if (!bodyCheck.ok) return fail(1, `body rejected: ${bodyCheck.reason}`);
-  let basis: string | null = null;
-  const rawBasis = parsed.flags.get("basis");
-  if (typeof rawBasis === "string") {
-    basis = preprocessText(rawBasis, []);
-    if (basis.length > BASIS_MAX)
-      return fail(1, "basis rejected: basis length");
-    const basisCheck = validateBody(basis, { allowUrl: false });
-    if (!basisCheck.ok) return fail(1, `basis rejected: ${basisCheck.reason}`);
-  }
-  // Codex の外の内容の読み取りは見分けられないので、Codex の件はすべて段階 2（spec の K6）
-  const tier =
-    identity.harness === "codex" || isTainted(root, identity.session) ? 2 : 1;
+  const content = entryContent(parsed);
+  if ("error" in content) return fail(1, content.error);
+  const tier = callerTainted(root, identity) ? 2 : 1;
   const entry: Entry = {
     _: RECORD_MARKER,
     v: 1,
@@ -274,13 +268,128 @@ async function add(
     harness: identity.harness,
     agent: null,
     cwd: realpathSync(deps.cwd),
-    kind,
+    ...content,
     tier,
-    body,
-    basis,
   };
   await appendEntry(root, board, entry);
   return done(0, `${entry.id}\n`);
+}
+
+// Codex の外の内容の読み取りは見分けられないので、Codex の件はすべて段階 2（spec の K6）
+function callerTainted(root: string, identity: Identity): boolean {
+  return identity.harness === "codex" || isTainted(root, identity.session);
+}
+
+type Content = { kind: Kind; body: string; basis: string | null };
+
+// add と relay が共有する本文の検査（spec の WM-2）
+function entryContent(parsed: Parsed): Content | { error: string } {
+  const kind = parsed.flags.get("kind");
+  if (typeof kind !== "string" || !isKind(kind))
+    return { error: `--kind must be one of ${KINDS.join(", ")}` };
+  const rawBody = parsed.flags.get("body");
+  if (typeof rawBody !== "string") return { error: "--body is required" };
+  const body = preprocessText(rawBody, []);
+  const bodyCheck = validateBody(body, { allowUrl: false });
+  if (!bodyCheck.ok) return { error: `body rejected: ${bodyCheck.reason}` };
+  let basis: string | null = null;
+  const rawBasis = parsed.flags.get("basis");
+  if (typeof rawBasis === "string") {
+    basis = preprocessText(rawBasis, []);
+    if (basis.length > BASIS_MAX)
+      return { error: "basis rejected: basis length" };
+    const basisCheck = validateBody(basis, { allowUrl: false });
+    if (!basisCheck.ok)
+      return { error: `basis rejected: ${basisCheck.reason}` };
+  }
+  return { kind, body, basis };
+}
+
+const AGENT_MAX = 200;
+
+// casm の監督プロセスが worker の件を代わりに追記する（段 2 の WM-9）。
+// 作業場は AGENT_BOARD だけで決め、呼び出し元の状態（join・since・印）は変えない。
+// 呼び出し元の印も段階に入れるので、印のあるセッションが relay で段階 1 を書くことはできない
+async function relay(
+  root: string,
+  identity: Identity,
+  envBoard: string | undefined,
+  parsed: Parsed,
+  deps: BoardCliDeps,
+): Promise<BoardCliResult> {
+  if (!envBoard) return fail(2, "relay requires AGENT_BOARD");
+  const flagError = checkFlags(parsed, {
+    writer: "value",
+    agent: "value",
+    harness: "value",
+    tainted: "bool",
+    kind: "value",
+    body: "value",
+    basis: "value",
+  });
+  if (flagError || parsed.positional.length > 0)
+    return fail(1, flagError ?? "relay takes only flags");
+  const writer = parsed.flags.get("writer");
+  if (typeof writer !== "string" || !isSafeId(writer))
+    return fail(1, "--writer must be a safe id");
+  const agent = parsed.flags.get("agent");
+  if (
+    typeof agent !== "string" ||
+    agent === "" ||
+    agent.length > AGENT_MAX ||
+    /[\r\n]/.test(agent)
+  )
+    return fail(1, `--agent must be one line of 1-${AGENT_MAX} characters`);
+  const harness = parsed.flags.get("harness");
+  if (harness !== "claude" && harness !== "codex")
+    return fail(1, "--harness must be claude or codex");
+  const content = entryContent(parsed);
+  if ("error" in content) return fail(1, content.error);
+  const tier =
+    parsed.flags.get("tainted") === true ||
+    harness === "codex" ||
+    callerTainted(root, identity)
+      ? 2
+      : 1;
+  const entry: Entry = {
+    _: RECORD_MARKER,
+    v: 1,
+    id: randomUUID(),
+    ts: deps.now.toISOString(),
+    session: writer,
+    harness,
+    agent,
+    cwd: realpathSync(deps.cwd),
+    ...content,
+    tier,
+  };
+  await appendEntry(root, envBoard, entry);
+  return done(0, `${entry.id}\n`);
+}
+
+// 段階 1 の件だけを JSON で出す（段 2 の WM-10）。段階 1 以外の本文を出さないので印を付けず、
+// show --since の位置も動かさない。作業場のファイルが無くても作らない
+function digest(
+  root: string,
+  identity: Identity,
+  board: string,
+  parsed: Parsed,
+  deps: BoardCliDeps,
+): BoardCliResult {
+  const flagError = checkFlags(parsed, { "exclude-writer": "value" });
+  if (flagError || parsed.positional.length > 0)
+    return fail(1, flagError ?? "digest takes only flags");
+  const exclude = parsed.flags.get("exclude-writer");
+  const { entries } = readEntries(root, board, deps.now);
+  const others = entries.filter((e) => e.session !== exclude);
+  const shown = others.filter((e) => e.tier === 1);
+  const result = {
+    board,
+    callerTainted: callerTainted(root, identity),
+    entries: shown,
+    withheld: others.length - shown.length,
+  };
+  return done(0, `${JSON.stringify(result)}\n`);
 }
 
 async function show(

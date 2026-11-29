@@ -265,3 +265,162 @@ describe("agent-board show", () => {
     strictEqual(r.stdout.split("\n").filter(Boolean).length, 3);
   });
 });
+
+describe("agent-board relay", () => {
+  const RELAY = [
+    "relay",
+    "--writer=w1",
+    "--agent=claude:casm-x",
+    "--harness=claude",
+    "--kind=finding",
+    "--body=foo",
+  ];
+
+  it("writes writer and agent fields", async () => {
+    const { cli, lines } = setup();
+    const r = await cli({ ...S1, AGENT_BOARD: "b1" }, ...RELAY);
+    strictEqual(r.exitCode, 0);
+    const [e] = lines("b1");
+    strictEqual(e.session, "w1");
+    strictEqual(e.agent, "claude:casm-x");
+    strictEqual(e.harness, "claude");
+    strictEqual(e.tier, 1);
+    strictEqual(e._, RECORD_MARKER);
+  });
+
+  it("stamps tier 2 when tainted, codex, or the caller is tainted", async () => {
+    const { cli, lines, root } = setup();
+    const env = { ...S1, AGENT_BOARD: "b1" };
+    await cli(env, ...RELAY, "--tainted");
+    await cli(
+      env,
+      ...RELAY.map((a) => (a === "--harness=claude" ? "--harness=codex" : a)),
+    );
+    await cli({ CODEX_THREAD_ID: "c1", AGENT_BOARD: "b1" }, ...RELAY);
+    markTainted(root, "s2");
+    await cli({ ...S2, AGENT_BOARD: "b1" }, ...RELAY);
+    await cli(env, ...RELAY);
+    deepStrictEqual(
+      lines("b1").map((e) => e.tier),
+      [2, 2, 2, 2, 1],
+    );
+  });
+
+  it("requires AGENT_BOARD and a caller session", async () => {
+    const { cli, data } = setup();
+    strictEqual((await cli(S1, ...RELAY)).exitCode, 2);
+    strictEqual((await cli({ AGENT_BOARD: "b1" }, ...RELAY)).exitCode, 2);
+    strictEqual(
+      (
+        await cli(
+          { CLAUDE_CODE_SESSION_ID: "a:b", AGENT_BOARD: "b1" },
+          ...RELAY,
+        )
+      ).exitCode,
+      2,
+    );
+    deepStrictEqual(readdirSync(data), []);
+  });
+
+  it("rejects text that add rejects and bad writer fields", async () => {
+    const { cli, lines } = setup();
+    const env = { ...S1, AGENT_BOARD: "b1" };
+    const swap = (from: string, to: string) =>
+      RELAY.map((a) => (a.startsWith(from) ? to : a));
+    for (const argv of [
+      swap("--body=", "--body=see https://example.com/x"),
+      swap("--writer=", "--writer=a:b"),
+      swap("--harness=", "--harness=unknown"),
+      swap("--agent=", "--agent="),
+      swap("--kind=", "--kind=note"),
+    ])
+      strictEqual((await cli(env, ...argv)).exitCode, 1, argv.join(" "));
+    deepStrictEqual(lines("b1"), []);
+  });
+
+  it("leaves the caller session state unchanged", async () => {
+    const { cli, root } = setup();
+    await cli(S1, "id");
+    await cli(S2, "join", "s1");
+    await cli({ ...S2, AGENT_BOARD: "b1" }, ...RELAY);
+    strictEqual((await cli(S2, "id")).stdout, "s1\n");
+    strictEqual(existsSync(join(root, "sessions", "s2.tainted")), false);
+  });
+});
+
+describe("agent-board digest", () => {
+  const entry = (over: Record<string, unknown>) =>
+    `${JSON.stringify({ _: RECORD_MARKER, v: 1, id: randomId(), ts: NOW.toISOString(), session: "s9", harness: "claude", agent: null, cwd: "/", kind: "finding", tier: 1, body: "b", basis: null, ...over })}\n`;
+  let n = 0;
+  const randomId = () => `e${n++}`;
+
+  it("lists only tier-1 entries and counts the rest", async () => {
+    const { cli, root } = setup();
+    await cli(S1, "id");
+    const path = boardPath(root, "s1");
+    appendFileSync(path, entry({ body: "one" }));
+    appendFileSync(path, entry({ body: "two" }));
+    appendFileSync(path, entry({ tier: 2, body: "secret-tier2" }));
+    appendFileSync(path, entry({ tier: undefined, body: "no-tier" }));
+    appendFileSync(path, entry({ session: "w1", body: "mine" }));
+    appendFileSync(path, entry({ session: "w1", tier: 2, body: "mine2" }));
+    const r = await cli(S1, "digest", "--exclude-writer=w1");
+    strictEqual(r.exitCode, 0);
+    ok(!r.stdout.includes("secret-tier2"));
+    const out = JSON.parse(r.stdout);
+    strictEqual(out.board, "s1");
+    strictEqual(out.callerTainted, false);
+    deepStrictEqual(
+      out.entries.map((e: { body: string }) => e.body),
+      ["one", "two"],
+    );
+    strictEqual(out.withheld, 2);
+  });
+
+  it("does not taint the reader", async () => {
+    const { cli, root, lines } = setup();
+    await cli(S1, "id");
+    appendFileSync(boardPath(root, "s1"), entry({ tier: 2 }));
+    await cli(S1, "digest");
+    await cli(S1, "add", "--kind=finding", "--body=z");
+    strictEqual(lines("s1").at(-1).tier, 1);
+  });
+
+  it("does not move the show --since cursor", async () => {
+    const { cli } = setup();
+    await cli(S2, "add", "--kind=finding", "--body=x");
+    await cli(S1, "join", "s2");
+    await cli(S1, "show", "--since");
+    await cli(S2, "add", "--kind=finding", "--body=y");
+    await cli(S1, "digest");
+    const since = await cli(S1, "show", "--since");
+    ok(since.stdout.includes(" y"));
+    ok(!since.stdout.includes(" x"));
+  });
+
+  it("reports the caller taint", async () => {
+    const { cli, root } = setup();
+    markTainted(root, "s1");
+    strictEqual(
+      JSON.parse((await cli(S1, "digest")).stdout).callerTainted,
+      true,
+    );
+    strictEqual(
+      JSON.parse((await cli({ CODEX_THREAD_ID: "c1" }, "digest")).stdout)
+        .callerTainted,
+      true,
+    );
+    strictEqual(
+      JSON.parse((await cli(S2, "digest")).stdout).callerTainted,
+      false,
+    );
+  });
+
+  it("does not create a missing board and needs a session", async () => {
+    const { cli, root } = setup();
+    const out = JSON.parse((await cli(S1, "digest")).stdout);
+    deepStrictEqual([out.entries, out.withheld], [[], 0]);
+    strictEqual(existsSync(boardPath(root, "s1")), false);
+    strictEqual((await cli({ AGENT_BOARD: "b1" }, "digest")).exitCode, 2);
+  });
+});
