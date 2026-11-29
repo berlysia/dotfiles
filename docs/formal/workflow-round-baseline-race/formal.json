@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "round-baseline-window",
+      "kind": "tla",
+      "model": "RoundBaseline.tla",
+      "cfg": "RoundBaseline.cfg",
+      "property": "RoundWindowCoversRuns",
+      "expect": "hold",
+      "role": "contract",
+      "brokenBy": "round-baseline-window-broken",
+      "note": "The suspected lost-evidence interleaving is unreachable: a duplicate round's baseline time is deps.now from CLI entry (workflow.ts:2177), which precedes its own doc read (868) and therefore every reviewer run launched by the twin round, so readRoundBaselineTime's latest (1009) never passes a genuine run.",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/cli/workflow.ts",
+            "sha256": "da97ebdb28f27d9a0e6f1e22351825294f75e3c56b45d694f69e98224595cac3"
+          },
+          {
+            "path": "home/dot_claude/hooks/implementations/reviewer-run-recorder.ts",
+            "sha256": "2d5ba2e2c7c843a4c910d139f5a16b7a2260df7810d020a3afa2b0d244980e40"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/document-hash.ts",
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "round-baseline-window-broken",
+      "kind": "tla",
+      "model": "RoundBaselineBroken.tla",
+      "cfg": "RoundBaselineBroken.cfg",
+      "property": "RoundWindowCoversRuns",
+      "expect": "violate",
+      "role": "broken-variant",
+      "note": "Same model with the baseline row stamped at append time instead of CLI entry: A and B share the round-2 snapshot, A's run is recorded, B's later row moves the window past it and stamp drops it.",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/cli/workflow.ts",
+            "sha256": "da97ebdb28f27d9a0e6f1e22351825294f75e3c56b45d694f69e98224595cac3"
+          },
+          {
+            "path": "home/dot_claude/hooks/implementations/reviewer-run-recorder.ts",
+            "sha256": "2d5ba2e2c7c843a4c910d139f5a16b7a2260df7810d020a3afa2b0d244980e40"
+          }
+        ]
+      }
+    }
+  ]
+}

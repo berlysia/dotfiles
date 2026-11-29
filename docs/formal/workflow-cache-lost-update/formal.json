@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "workflow-cache-lost-update",
+      "kind": "tla",
+      "model": "WorkflowCache.tla",
+      "cfg": "WorkflowCache.cfg",
+      "property": "SiblingPreserved",
+      "expect": "violate",
+      "role": "finding",
+      "question": "同じ workflow dir の plan-1.md と plan-2.md を別々のセッション（または同じセッションの 2 つの hook 実行）がほぼ同時に編集すると、writeDocCache の read-modify-write が競合し、後から書いた側が相手の項目を消す。影響は、消された文書の canSkip と fullTextEmittedForRound が失われ、次の編集で recommendation が full text で再注入される（トークンと注意の無駄）ことで、承認の安全性は崩れない。writeDocCache の read-modify-write を排他ロックで囲む（Fixed のモデル）か、cache を文書ごとの別ファイルに分けて共有可変 JSON を無くすか、どちらを採るか",
+      "note": "writeDocCache は共有の plan-review.cache.json を読み直して自文書の項目を足し、ファイル全体を writeFileSync で置き換える。ロックが無いので、別文書の項目が失われる。安全側（skip が偽になる方向）にしか壊れない。",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/workflow-review-core.ts",
+            "sha256": "9684a4b9273779b0c49d7e1f894b38d1f13a53fccb7562982c0b5e62df445cd0"
+          },
+          {
+            "path": "home/dot_claude/hooks/implementations/plan-review-automation.ts",
+            "sha256": "1614c3db69da6eb98340bf64cf83d09457f5992a492cc3d97656087cb894c766"
+          },
+          {
+            "path": "home/dot_claude/hooks/implementations/workflow-bash-sync.ts",
+            "sha256": "dba930e6ee7d68beb73aa16744ccb062a7bd8f61a4eb6fa72beaea160e7a6986"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/workflow-paths.ts",
+            "sha256": "7132b9517d11cdcb085890454dc6212037571ef5ac2d0aee4cc903456bb6c96d"
+          }
+        ]
+      }
+    }
+  ]
+}

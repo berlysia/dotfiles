@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "delegation-record-double-row",
+      "kind": "tla",
+      "model": "DelegationPendingLock.tla",
+      "cfg": "DelegationPendingLock.cfg",
+      "property": "NoDoubleRecord",
+      "expect": "violate",
+      "role": "finding",
+      "question": "lapse 済み id への record は cli.ts:635-639 で withPendingLock の外に出て append するため、2 つの record がどちらもロック前の fold で「delegation 行なし」を見ると、同じ id に delegation 行が 2 行できます（foldLedger は最初の 1 行しか使わないので 2 行目は黙って捨てられます）。lapse fallback も lock の中で ledger を読み直し、行が無いときだけ 1 行書くべきではありませんか。",
+      "note": "current model: the lapse fallback append (cli.ts:638) is outside the per-id lock; the pending path is covered.",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "covers": [
+          {
+            "path": "home/dot_local/share/delegation/cli.ts",
+            "sha256": "f4960f0ddd5980bdaaec0ffe88dbe925fcb02a9b20686994197be9f91e39f0e7"
+          },
+          {
+            "path": "home/dot_local/share/delegation/store.ts",
+            "sha256": "1126147c9bfa7971f3e92a13aaa065b70478b5f39f605b88f12eb1c4fb3a4e57"
+          },
+          {
+            "path": "home/dot_local/share/delegation/constants.ts",
+            "sha256": "d3772c51f7c95c9c66de35a125ebe266bc2cbc90512268632083117c01c32228"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delegation-stale-lock-steal",
+      "kind": "tla",
+      "model": "DelegationPendingLock.tla",
+      "cfg": "DelegationPendingLockMutual.cfg",
+      "property": "MutualExclusion",
+      "expect": "violate",
+      "role": "finding",
+      "question": "stale lock を mtime の年齢だけで奪う store.ts:225-228 は、critical section が 10 秒（constants.ts:63）を超えると、生きている保持者からロックを奪い、2 つのプロセスを同時に read-modify-write させます。さらに保持者の finally の rmdir（store.ts:240-244）は奪った側のロックも消せます。年齢だけの奪取をやめ、所有者の生存確認（pid か flock）と token 照合付きの解放に変えるべきではありませんか。",
+      "note": "current model: no heartbeat and no owner check; TimePasses + BreakLock reaches two live holders in fn.",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "covers": [
+          {
+            "path": "home/dot_local/share/delegation/cli.ts",
+            "sha256": "f4960f0ddd5980bdaaec0ffe88dbe925fcb02a9b20686994197be9f91e39f0e7"
+          },
+          {
+            "path": "home/dot_local/share/delegation/store.ts",
+            "sha256": "1126147c9bfa7971f3e92a13aaa065b70478b5f39f605b88f12eb1c4fb3a4e57"
+          },
+          {
+            "path": "home/dot_local/share/delegation/constants.ts",
+            "sha256": "d3772c51f7c95c9c66de35a125ebe266bc2cbc90512268632083117c01c32228"
+          }
+        ]
+      }
+    }
+  ]
+}
