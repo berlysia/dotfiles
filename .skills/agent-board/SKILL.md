@@ -47,6 +47,8 @@ agent-board add --kind=<kind> --body=<本文> [--basis=<根拠>]   # 本文は 4
 agent-board show                     # 作業場の件を出す
 agent-board show --since             # 前回の show --since の後に増えた件だけを出す
 agent-board show --kind=<kind>       # kind で絞る
+agent-board digest                   # 段階 1 の件を JSON で出す（casm 用。印を付けない）
+agent-board relay ...                # casm の監督プロセスが worker の件を追記する口。セッションから直接使わない
 ```
 
 値は `--key=value` の形で渡す。
@@ -68,3 +70,12 @@ subagent には作業場の件は自動で入らない。見せるかどうか�
 - 何も書かない場合: `none`。作業場を読まず、書かない
 
 brief に書かれていない限り、subagent は作業場を読まない。文脈を持たせずに判断させたい呼び出し（レビュー、検証）では何も書かない。`write` か `none` で頼まれた subagent は、さらに頼む subagent の brief に、自分より広い権限を書かない。
+
+## casm の worker
+
+`casm spawn <agent> --board rw|write|none` で、worker に作業場を見せるかを決める。既定は `none`。権限は呼び出し元より広がらない（`CASM_BOARD_ACCESS` と親の worker の記録で狭まる）。
+
+- worker の CLI には `AGENT_BOARD` を渡さない。worker は `agent-board` を実行せず、作業場に残したい件を発言の中に `@agent-board {"kind":"finding","body":"…","basis":"…"}` の 1 行で書く。casm の監督プロセスがその行を `agent-board relay` で追記する。
+- `rw` の worker には、casm が段階 1 の件をプロンプトの前に添える。
+- worker の件の段階は監督プロセスが付ける。Web・MCP・`curl` などの呼び出しや作業場の直接の読み取りがあった worker、印のある呼び出し元から起動・再開した worker、codex の worker の件は段階 2 になる。
+- worker が書いた件数は `casm status` の `board` 欄で見る。本文は `agent-board show` で読む。
