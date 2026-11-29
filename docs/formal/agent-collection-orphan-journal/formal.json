@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "orphan-journal-commit-finding",
+      "kind": "tla",
+      "model": "OrphanJournal.tla",
+      "cfg": "OrphanJournal.cfg",
+      "property": "CommittedJournalMatchesBody",
+      "expect": "violate",
+      "role": "finding",
+      "question": "journal は body より先に durable rename され（journal.ts:707）、body の rename 前にプロセスが SIGKILL / OOM / 停電で死ぬと、work tree に journal だけが残ります。catch されないので discardJournalTransactions（store.ts:592-603）も走りません。次の learnings 変更の commitStore が `git add -A -- .`（store.ts:156）でその journal を巻き込み、collect は payload-missing（collect-local.ts:598-602）または payload-hash-mismatch（603-609）で保留し、barrier（516-527）が同じ destination+machine+repo の以後の event を止めます。cursor は配送したときしか進まない（724）ので、その commit が履歴に残る限り毎回同じ保留になります。ロックで囲まれた次の変更の冒頭で「body に一致する未確定 journal はその body で先に commit し、一致しないものは discard する」回収を入れてよいですか。それとも commit をその transaction が書いた path だけに限定する方向で解きますか。",
+      "note": "2 writers: w1 adds E1, writes its journal durably, is SIGKILLed before the body rename; w2 later adds E2 and commits. `git add -A` stages w1's journal with a body that lacks E1, so the commit violates the journal/body pairing collect relies on.",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "84352876238615bcb6aad83d9222048e5ac954f0",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/agent-collection/journal.ts",
+            "sha256": "cdf8c742295b335444a57ef344d3f927598719148a3a8e4c82c9e1660a4e0b91"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/agent-collection/collect-local.ts",
+            "sha256": "5b80af41f6d9d382684d8977ce2b39c1dd02972b8e9254b67230ec452ba9d2ef"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/agent-learnings/core/store.ts",
+            "sha256": "58f5b9ab3b7260713569463d4b2fb60b83a4e2553a06798a16baae4df162e2ec"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/agent-learnings/core/inbox.ts",
+            "sha256": "ee937254fa43031635841ae94efe0abc4fcdda3dfe3a7d2716763efb969fe472"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/agent-learnings/core/lock.ts",
+            "sha256": "736f7907de0217cb089592b4c22e0da99589b18c08bb74ec4fb00315b6d807ed"
+          },
+          {
+            "path": "home/dot_claude/hooks/cli/learnings.ts",
+            "sha256": "463f2d724f2e749c0ec13000ffc635bd3f54d90d60650e18ebe2437399a1168f"
+          },
+          {
+            "path": "home/dot_claude/scripts/learnings-worker.ts",
+            "sha256": "0ad80e1b4d6776819f6d23840905f05c6820fe350636a7ec7f60d888d3c0817d"
+          }
+        ]
+      }
+    }
+  ]
+}

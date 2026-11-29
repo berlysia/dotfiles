@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "destination-lock-reclaim-steal",
+      "kind": "tla",
+      "model": "DestinationLockReclaim.tla",
+      "cfg": "DestinationLockReclaim.cfg",
+      "property": "MutualExclusion",
+      "expect": "violate",
+      "role": "finding",
+      "question": "recoverDestinationLock は owner.json を読み（outbox.ts:566）、同 host で PID の消滅を確認して（outbox.ts:569-570）stale と判断した後、renameSync(paths.lock, staging)（outbox.ts:573）で「その瞬間に paths.lock にあるディレクトリ」を移動し、中身を一切再検証しないで rmSync します（outbox.ts:577）。この read→rename の間に別プロセスが同じ stale lock を回収して mkdir+owner.json 書き込みで再取得すると（outbox.ts:598-609）、先の rename は生きている保持者のロックを移動し、rmSync がそれを消し、リトライの mkdir が成功して 2 つのプロセスが同時にロックを保持します。writeOutboxEvent（outbox.ts:132-160）は read/lstat の後に durable rename で既存 eventId ファイルを原子的に置き換えるので、2 つの保持者が同じ eventId に異なる内容を書くと一方が黙って勝ち、矛盾する status や重複 push が発生します。dotfiles-feedback/lock.ts:160-167 が既にやっている「rename 後に中身を再読して元の値と照合、違えば返却して諦める」を recoverDestinationLock に入れるべきではありませんか。",
+      "note": "現行実装のモデル: rename 後の再検証なし。dead-owner lock は以前の保持者の crash 残留（到達可能な初期状態）。",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "84352876238615bcb6aad83d9222048e5ac954f0",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/agent-collection/outbox.ts",
+            "sha256": "b269ef4e46e794b0c09921b9b18e6e12cf651f304b02fa192f7037b5a35e9944"
+          },
+          {
+            "path": "home/dot_claude/hooks/cli/learnings-share.ts",
+            "sha256": "436eb393669c97b818a740d1745938f7a0ecb432a868e7fd038507f3f8ea829f"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/agent-collection/journal.ts",
+            "sha256": "cdf8c742295b335444a57ef344d3f927598719148a3a8e4c82c9e1660a4e0b91"
+          }
+        ]
+      }
+    }
+  ]
+}

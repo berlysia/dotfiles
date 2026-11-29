@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "destination-lock-ownerless-orphan",
+      "kind": "tla",
+      "model": "DestinationLockOwnerless.tla",
+      "cfg": "DestinationLockOwnerless.cfg",
+      "property": "NoOrphanLock",
+      "expect": "violate",
+      "role": "finding",
+      "question": "lock ディレクトリの mkdir（outbox.ts:598）の直後、owner.json の rename（journal.ts:218）より前にプロセスが死ぬと、以後 recoverDestinationLock は owner を null と読み（outbox.ts:566-567）、acquireDestinationLock が unknown-owner を返して（outbox.ts:614-616）その宛先の share が恒久的に失敗します（時刻による奪取も修復 CLI もありません）。修正は、owner.json を <lock>.new.<nonce>/ に書いてから rename(2) でディレクトリごと公開する形（クラッシュ時は未使用の staging ディレクトリが残るだけ）でよいですか。あるいは、owner の無い <lock>/ を、中身が空または一時ファイルのみで一定時間古い場合に限り回収してよいですか。",
+      "note": "N = 2。mkdir（outbox.ts:598）と owner.json の rename（journal.ts:218）の間のクラッシュで ownerless な <lock>/ が残り、unknown-owner が恒久化する。agent-collection-outbox.test.ts:265-275 はこの残置を仕様として固定している。",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "84352876238615bcb6aad83d9222048e5ac954f0",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/agent-collection/outbox.ts",
+            "sha256": "b269ef4e46e794b0c09921b9b18e6e12cf651f304b02fa192f7037b5a35e9944"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/agent-collection/journal.ts",
+            "sha256": "cdf8c742295b335444a57ef344d3f927598719148a3a8e4c82c9e1660a4e0b91"
+          },
+          {
+            "path": "home/dot_claude/hooks/cli/learnings-share.ts",
+            "sha256": "436eb393669c97b818a740d1745938f7a0ecb432a868e7fd038507f3f8ea829f"
+          }
+        ]
+      }
+    }
+  ]
+}
