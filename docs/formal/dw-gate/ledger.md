@@ -94,6 +94,7 @@ plan-N.md の行は、承認した時点の spec.md の hash（`spec`）も持�
 <!-- check: history-human -->
 
 - 日付: 2026-11-27
+- 追従（2026-11-29）: #880 で `workflow-approval-record.ts` の `setApprovalLineApproved` が rename の直前に文書を読み直すようになった。この検査は単一のプロセスで系列を列挙するので、読み直しで変化を見つける経路は通らない。モデルは変えずに実行し、hold だった。分類は in sync である。
 - verdict: hold（2,401 系列）
 - 壊したモデル: history-human-broken（エージェントが approvals.log に追記できる）は violate。witness は次のとおり。
 
@@ -124,6 +125,7 @@ plan-N.md の行は、承認した時点の spec.md の hash（`spec`）も持�
 <!-- check: history-relink -->
 
 - 日付: 2026-11-27（決定 3）
+- 追従（2026-11-29）: #880 で `workflow-approval-record.ts` の `setApprovalLineApproved` が rename の直前に文書を読み直すようになった。この検査は単一のプロセスで系列を列挙するので、読み直しで変化を見つける経路は通らない。モデルは変えずに実行し、hold だった。分類は in sync である。
 - verdict: 修正前は violate（finding、witness は `["editSpec","stampSpec","stampPlan","approveSpec"]`）、修正後は hold（2,401 系列）
 - 壊したモデル: history-relink-broken（台帳の plan-1.md の行の `spec` を今の spec に書き換えられる）は violate。witness は次のとおり。
 

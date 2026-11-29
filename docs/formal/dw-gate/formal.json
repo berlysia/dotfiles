@@ -65,7 +65,7 @@
       "brokenBy": "history-human-broken",
       "note": "Core idea: only a human approves. Every sequence of four agent or human actions from an approved two-layer workflow, run through the real stamp and recorder.",
       "sync": {
-        "commit": "db4643119306949e7a81d3ebfffbf8acb8a41f25",
+        "commit": "38343057f8a68a68825674458af2ae2cf1bbd3ba",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
@@ -93,7 +93,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval-record.ts",
-            "sha256": "abb802a9f5df5ea4381b16b85d985a142f3832c990f47a859b29b1cd50d42fbd"
+            "sha256": "5c5281a4d2265c2052f6b860843baffbc72cdd9f5a5f62e1a7ba9615e23e6a7d"
           }
         ]
       },
@@ -220,7 +220,7 @@
       "role": "contract",
       "note": "DW-2: a user's approval of plan-1.md holds only for the spec.md it was approved against (the ledger line's spec). Was the q1 finding (witness editSpec, stampSpec, stampPlan, approveSpec) until decision 3.",
       "sync": {
-        "commit": "db4643119306949e7a81d3ebfffbf8acb8a41f25",
+        "commit": "38343057f8a68a68825674458af2ae2cf1bbd3ba",
         "covers": [
           {
             "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
@@ -248,7 +248,7 @@
           },
           {
             "path": "home/dot_claude/hooks/lib/workflow-approval-record.ts",
-            "sha256": "abb802a9f5df5ea4381b16b85d985a142f3832c990f47a859b29b1cd50d42fbd"
+            "sha256": "5c5281a4d2265c2052f6b860843baffbc72cdd9f5a5f62e1a7ba9615e23e6a7d"
           }
         ]
       },

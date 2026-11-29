@@ -13,15 +13,15 @@
       "note": "current model: the lapse fallback append (cli.ts:638) is outside the per-id lock; the pending path is covered.",
       "timeoutSec": 120,
       "sync": {
-        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "commit": "38343057f8a68a68825674458af2ae2cf1bbd3ba",
         "covers": [
           {
             "path": "home/dot_local/share/delegation/cli.ts",
-            "sha256": "f4960f0ddd5980bdaaec0ffe88dbe925fcb02a9b20686994197be9f91e39f0e7"
+            "sha256": "20247f545baf0294e852e1125513c1052044d62af18734c0339790c90b05dcd7"
           },
           {
             "path": "home/dot_local/share/delegation/store.ts",
-            "sha256": "1126147c9bfa7971f3e92a13aaa065b70478b5f39f605b88f12eb1c4fb3a4e57"
+            "sha256": "40a375b7f775e8442309bcad82900629fc903e9aa14c10ce9abc35da3e91ca3f"
           },
           {
             "path": "home/dot_local/share/delegation/constants.ts",
@@ -42,15 +42,15 @@
       "note": "current model: no heartbeat and no owner check; TimePasses + BreakLock reaches two live holders in fn.",
       "timeoutSec": 120,
       "sync": {
-        "commit": "088698abae51af2ce933445dee7828da921a5ada",
+        "commit": "38343057f8a68a68825674458af2ae2cf1bbd3ba",
         "covers": [
           {
             "path": "home/dot_local/share/delegation/cli.ts",
-            "sha256": "f4960f0ddd5980bdaaec0ffe88dbe925fcb02a9b20686994197be9f91e39f0e7"
+            "sha256": "20247f545baf0294e852e1125513c1052044d62af18734c0339790c90b05dcd7"
           },
           {
             "path": "home/dot_local/share/delegation/store.ts",
-            "sha256": "1126147c9bfa7971f3e92a13aaa065b70478b5f39f605b88f12eb1c4fb3a4e57"
+            "sha256": "40a375b7f775e8442309bcad82900629fc903e9aa14c10ce9abc35da3e91ca3f"
           },
           {
             "path": "home/dot_local/share/delegation/constants.ts",
