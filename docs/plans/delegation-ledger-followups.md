@@ -27,14 +27,15 @@ route の委譲で rescue を再度使用する方針に変わった時点で、
 
 ## Codex の委譲先の順序と Terra の effort を見直す
 
-<!-- due: 2026-11-13 -->
+<!-- due: 2026-12-13 -->
 
 ADR-0056 では、委譲先の順序と Terra を effort `high` で起動する設定を、記録がない時点の推測で決定した。
 ADR-0064 では、Terra の集計対象を effort `high` の記録のみに限定した。
+ADR-0072 で、impl と mechanical の順序は Terra を Luna max より先にした。2026-11-28 時点の route は impl×M に Terra、impl×L に Sol を推奨する。
 
-- Terra と Luna max の記録がそれぞれ 5 件を超えたら、`delegation review` で採用率を確認し、委譲先の順序を変更するか判断する
-- effort の見直しは、`delegation review` に「effort の見直しの条件に当たる」の行が出力されてから開始する。比較手順は `model-offloading.md` の手順 7 に記載されている
-- 2026-11-13 ごろ、`delegation review` で各検証用 effort の記録が 5 件に達したかを確認する。未達であれば、検証用 effort を impl の M にも割り当てるか再検討する
+- 順序の再判断は、#879 の配置（2026-11-29）より後の記録で行う。それより前の codex-cli の行は、所要時間と終了理由がほぼ欠けている（2,641 行中 2,632 行）。
+- review の effort は、`delegation review` の review の cell に出る scope-justification-reviewer の小計で比べる。max 対 high、max 対 xhigh のそれぞれについて、両側が 5 件以上になってから判断する。比較手順は `model-offloading.md` の手順 7 にある。
+- 2026-11-28 に、high と xhigh の試行 25 行を、同じ round の他の reviewer の出力と突き合わせた。見落としとされた指摘は、原文で読むと他の reviewer の担当分だった。max 側の基準も取れなかったため、effort は変えていない。
 
 ### Terra と Luna max の記録を増やす経路
 
@@ -194,7 +195,13 @@ capture の欠落を修正する作業（2026-11-05）のレビューで挙が�
 
 ## #760 を配置した後の実機での確認
 
-<!-- due: 2026-11-13 -->
+<!-- due: 2026-12-13 -->
+
+2026-11-29 に、#879 の配置後の新規セッション（`claude -p`）で次を確かめた。下の 1〜4 は、まだ確かめていない。
+
+- メインループの背景 Bash で起動した `codex exec` の行が、task-notification で閉じた。行 `d-b680676bc805` は answer、5,321ms、`durationBasis: notified` を持つ。
+- haiku 経由の Codex reviewer は、runner が自分で行を開いて閉じた。行 `d-c133f0f7274a` は `reviewer:scope-justification-reviewer`、answer、13,526ms を持つ。haiku の返答に `delegation: d-c133f0f7274a` 行が出た。
+- haiku の Agent 自身の行は作られない。`track.ts` の `isTrackedAgent` が、Codex の手前の haiku を二重に数えないよう外しているためで、意図された実装である。
 
 #760（待機上限 3000ms、完了行をメインループの Agent・Bash 結果に付与、`delegation pending`）は、Mod の実機挙動を未検証のまま merge した。
 Mod は新規セッションで読み込まれるため、merge したセッション内では検証できなかった。
