@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "id": "approval-stale-rewrite",
+      "kind": "tla",
+      "model": "ApprovalStaleRewrite.tla",
+      "cfg": "ApprovalStaleRewrite.cfg",
+      "property": "NoLostUpdate",
+      "expect": "violate",
+      "role": "finding",
+      "question": "承認行の書き換え（workflow-approval-record.ts:63-103）は、rename の直前に文書を読み直し、最初に読んだ内容と違えば書き換えをやめる。それでも、読み直し（:88）から rename（:92）までの間に同じ文書への書き込みが入ると、その書き込みは消える。リポジトリの外の書き手（harness の Edit、人のエディタ）はリポジトリのロックを取れないため、この残りの窓はロックでも閉じきれない。この残りを受け入れるか、それともリポジトリ内の書き手（workflow-cli の stamp・round・triage）どうしだけでもロックで直列にするか。",
+      "note": "現行実装のモデル。rename 直前の読み直しで多くの競合は避けるが、読み直しと rename の間に入った書き込みは消える。",
+      "timeoutSec": 120,
+      "sync": {
+        "commit": "85b479bac7797002d1bd5e7a6c2da8c1884ddcfc",
+        "covers": [
+          {
+            "path": "home/dot_claude/hooks/lib/workflow-approval-record.ts",
+            "sha256": "5c5281a4d2265c2052f6b860843baffbc72cdd9f5a5f62e1a7ba9615e23e6a7d"
+          },
+          {
+            "path": "home/dot_claude/hooks/implementations/approval-recorder.ts",
+            "sha256": "0917a48726df0c1af75bdd35812faf88dde721f270cf4fb7d624c78013d4e46d"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/workflow-approval.ts",
+            "sha256": "f593b025fdb983609b6f43232a13f66b375b29b593ebc73172529aec045a6feb"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/workflow-gate.ts",
+            "sha256": "b6824d14452fccc7ff47a965e5ae9a0d58f78c5019858333f8eb202c9c64e78d"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/workflow-marker.ts",
+            "sha256": "37e30d5fe3a25ff4e744e9ebf0fa4f83ccd7403c724d13d3c4ae6eda305b70dd"
+          },
+          {
+            "path": "home/dot_claude/hooks/lib/document-hash.ts",
+            "sha256": "cc7a7656b4276533710b2bda6259dad2bd05929527c484d2ef679a79d56880d1"
+          },
+          {
+            "path": "home/dot_claude/hooks/cli/workflow.ts",
+            "sha256": "da97ebdb28f27d9a0e6f1e22351825294f75e3c56b45d694f69e98224595cac3"
+          }
+        ]
+      }
+    }
+  ]
+}

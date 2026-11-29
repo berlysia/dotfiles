@@ -50,15 +50,25 @@ import { setApprovalStatusLine } from "./workflow-marker.ts";
  * write a uniquely named temp file opened with O_EXCL (it cannot follow a
  * planted symlink or reuse an existing name), keep the document's mode,
  * then rename over the document. A symlinked document is left alone: the
- * hook must not write outside the workflow dir. Returns whether the line
- * was rewritten (false when it already said approved or is missing).
+ * hook must not write outside the workflow dir. Returns "rewritten" when
+ * the line was rewritten, "unchanged" when it already said approved or is
+ * missing, and "conflict" when the document changed between the read and
+ * the rename: the temp file is removed, nothing is renamed, and the
+ * concurrent edit stays. The re-read narrows the lost-update window to the
+ * re-read → rename gap; it does not close it.
+ * `beforeRename` runs after the temp file is fsynced and closed and before
+ * the re-read; only tests use it, to inject a concurrent edit at the exact
+ * spot a real writer would hit.
  */
-export function setApprovalLineApproved(path: string): boolean {
+export function setApprovalLineApproved(
+  path: string,
+  beforeRename?: () => void,
+): "rewritten" | "unchanged" | "conflict" {
   const stat = lstatSync(path);
-  if (!stat.isFile()) return false;
+  if (!stat.isFile()) return "unchanged";
   const content = readFileSync(path, "utf-8");
   const updated = setApprovalStatusLine(content, "approved");
-  if (updated === null || updated === content) return false;
+  if (updated === null || updated === content) return "unchanged";
   const temp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.approval-tmp`;
   const fd = openSync(temp, "wx", stat.mode & 0o777);
   try {
@@ -67,6 +77,17 @@ export function setApprovalLineApproved(path: string): boolean {
       fsyncSync(fd);
     } finally {
       closeSync(fd);
+    }
+    beforeRename?.();
+    // Another writer may have replaced the document after the read and
+    // before this rename; renaming would silently drop its edit. Re-read
+    // and compare with what was read at the start: on a mismatch, keep the
+    // concurrent edit and give up the rewrite. The ledger already holds the
+    // hash the user approved, so the gate compares against the current
+    // document and stays closed.
+    if (readFileSync(path, "utf-8") !== content) {
+      rmSync(temp, { force: true });
+      return "conflict";
     }
     renameSync(temp, path);
   } catch (error) {
@@ -77,7 +98,7 @@ export function setApprovalLineApproved(path: string): boolean {
     }
     throw error;
   }
-  return true;
+  return "rewritten";
 }
 
 const PLAN_NUMBERED_DOC = /^plan-[0-9]+\.md$/;
@@ -98,7 +119,10 @@ export interface RecordResult {
  * Record one document and say what state it ended in. Never throws: each
  * document is its own step, so a failure on one still reports the others.
  * `loggedOnly` means the ledger line was written but the Approval line is
- * not approved yet, so the gate still waits.
+ * not approved yet, so the gate still waits. That includes a concurrent
+ * edit detected before the rename (`detail: "concurrent-edit"`): the other
+ * writer's edit stays and the line is not written. `beforeRename` is the
+ * test hook for `setApprovalLineApproved`; production callers omit it.
  */
 export function recordOne(
   wfDir: string,
@@ -108,6 +132,7 @@ export function recordOne(
   at: string,
   via: ApprovalVia,
   delegate?: ApprovalDelegate,
+  beforeRename?: () => void,
 ): RecordResult {
   const path = resolve(wfDir, doc);
   let logged = false;
@@ -134,14 +159,21 @@ export function recordOne(
     if (!lstatSync(path).isFile()) {
       return { doc, state: "loggedOnly", hash, detail: "not-regular-file" };
     }
-    const rewritten = setApprovalLineApproved(path);
+    const rewritten = setApprovalLineApproved(path, beforeRename);
+    if (rewritten === "conflict") {
+      // The document changed under us, so the concurrent edit stayed and
+      // the Approval line is not written. The ledger append already
+      // happened and is left in place: the gate compares its hash against
+      // the current document and stays closed (fail closed).
+      return { doc, state: "loggedOnly", hash, detail: "concurrent-edit" };
+    }
     const c = evaluateDocument(path).conditions;
     if (c.approvalRecord.ok && c.approvalStatus.ok) {
       return {
         doc,
         state: "recorded",
         hash,
-        detail: rewritten ? "rewritten" : "already-approved",
+        detail: rewritten === "rewritten" ? "rewritten" : "already-approved",
         ...(delegate === undefined ? {} : { delegated: true as const }),
       };
     }
