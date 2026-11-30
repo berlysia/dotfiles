@@ -21,6 +21,7 @@ import {
 import {
   isTainted,
   markTainted,
+  readTaint,
   readState,
   updateState,
 } from "../lib/agent-board/session.ts";
@@ -280,6 +281,16 @@ function callerTainted(root: string, identity: Identity): boolean {
   return identity.harness === "codex" || isTainted(root, identity.session);
 }
 
+// 自分の件が段階 2 になる理由を show の先頭に出す（どの道具で印が付いたかを利用者が見られるように）
+function taintLine(root: string, identity: Identity): string[] {
+  if (identity.harness === "codex")
+    return ["このセッションの印: codex のセッション（書く件は常に段階 2）"];
+  const taint = readTaint(root, identity.session);
+  if (taint === null) return [];
+  const reason = taint.reason ?? "理由の記録なし";
+  return [`このセッションの印: ${reason}${taint.at ? `（${taint.at}）` : ""}`];
+}
+
 type Content = { kind: Kind; body: string; basis: string | null };
 
 // add と relay が共有する本文の検査（spec の WM-2）
@@ -420,7 +431,17 @@ async function show(
   if (kindFlag) selected = selected.filter((e) => e.kind === kindFlag);
 
   // 段階 1 でない本文を読んだら、書く件の段階を下げるために印を付ける（出力より先に）
-  if (selected.some((e) => e.tier !== 1)) markTainted(root, identity.session);
+  const lower = selected.filter((e) => e.tier !== 1);
+  if (lower.length > 0)
+    markTainted(
+      root,
+      identity.session,
+      `show: 段階 2 の件 ${lower
+        .slice(0, 3)
+        .map((e) => e.id)
+        .join(", ")}${lower.length > 3 ? " ほか" : ""}`,
+      deps.now,
+    );
   if (since && lastSeen)
     await updateState(root, identity.session, (s) => {
       s.since[board] = lastSeen;
@@ -431,6 +452,7 @@ async function show(
     deps.nonce ?? (() => randomBytes(8).toString("hex")),
   );
   const lines = [
+    ...taintLine(root, identity),
     `agent-board ${nonce} begin`,
     DATA_NOTICE,
     ...selected.map(formatEntry),

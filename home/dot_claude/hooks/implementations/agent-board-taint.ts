@@ -2,7 +2,7 @@
 
 import { boardRoot } from "../lib/agent-board/store.ts";
 import { markTainted } from "../lib/agent-board/session.ts";
-import { readsOutsideContent } from "../lib/agent-board/taint.ts";
+import { outsideContentReason } from "../lib/agent-board/taint.ts";
 import { readStdinLimited } from "../lib/read-stdin-limited.ts";
 import { isSafeSessionId } from "../lib/session-id.ts";
 
@@ -33,9 +33,12 @@ export function run(
     if (typeof sessionId !== "string" || !isSafeSessionId(sessionId))
       return false;
     if (typeof toolName !== "string") return false;
-    if (!readsOutsideContent(toolName, asRecord(root?.tool_input ?? null)))
-      return false;
-    markTainted(boardRoot(env), sessionId);
+    const reason = outsideContentReason(
+      toolName,
+      asRecord(root?.tool_input ?? null),
+    );
+    if (reason === null) return false;
+    markTainted(boardRoot(env), sessionId, reason);
     return true;
   } catch {
     return false;

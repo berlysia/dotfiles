@@ -11,6 +11,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,7 @@ import {
 import {
   isTainted,
   markTainted,
+  readTaint,
   readState,
   updateState,
 } from "../../lib/agent-board/session.ts";
@@ -200,6 +202,19 @@ describe("session state and taint", () => {
     markTainted(root, "s1");
     ok(isTainted(root, "s1"));
     ok(existsSync(join(root, "sessions", "s1.tainted")));
+  });
+
+  it("keeps the first taint reason and reads an old empty marker", () => {
+    const root = tempRoot();
+    strictEqual(readTaint(root, "s1"), null);
+    markTainted(root, "s1", "WebFetch", new Date("2026-11-30T00:00:00Z"));
+    markTainted(root, "s1", "Bash: gh pr");
+    deepStrictEqual(readTaint(root, "s1"), {
+      at: "2026-11-30T00:00:00.000Z",
+      reason: "WebFetch",
+    });
+    writeFileSync(join(root, "sessions", "s2.tainted"), "");
+    deepStrictEqual(readTaint(root, "s2"), { at: null, reason: null });
   });
 
   it("keeps the taint while state is written back concurrently", async () => {
