@@ -391,6 +391,11 @@ export async function applyMigration(
     ) => { ok: true } | { ok: false; reason: string };
     /** store lock（CLI が既存の withStoreLock を渡す）。 */
     withLock: (fn: () => MigrationApplyResult) => Promise<MigrationApplyResult>;
+    /**
+     * 落ちたプロセスが残した未確定の journal を、route の計算より先に退避する
+     * （CLI が agent-learnings の sweepOrphanJournals を渡す）。
+     */
+    sweepOrphans?: () => void;
   },
 ): Promise<MigrationApplyResult> {
   if (plan.dryRun) return { ok: false, reason: "dry-run-plan" };
@@ -429,6 +434,8 @@ export async function applyMigration(
           reason: `plan-mismatch:${candidate.localId}`,
         };
     }
+    // 未確定の orphan を scan / route の計算より先に退避する。
+    deps.sweepOrphans?.();
     const journal = scanJournal(deps.store);
     if (!journal.ok) return { ok: false as const, reason: journal.reason };
     if (journal.invalid.length > 0)
