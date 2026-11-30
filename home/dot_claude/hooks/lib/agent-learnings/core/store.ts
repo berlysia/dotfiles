@@ -17,13 +17,18 @@ import {
 import { join } from "node:path";
 import type { RunGit } from "../../run-git.ts";
 import {
+  EMPTY_PAYLOAD_HASH,
   captureJournalChanges,
   discardJournalEntry,
   ensureMachineId,
+  journalFilePath,
+  payloadHashOf,
   readCommittedJournalTransactions,
   resolveRouteForRepoKey,
   resolveWriteRoute,
+  scanJournal,
 } from "../../agent-collection/journal.ts";
+import { PROPOSAL_DIR } from "../../agent-collection/migrate.ts";
 import type {
   Channel,
   RouteDecision,
@@ -60,6 +65,8 @@ export type StorePaths = {
   failed: string;
   processed: string;
   runsLog: string;
+  orphanJournals: string;
+  orphanJournalsLog: string;
   workerLock: string;
   workerCwd: string;
 };
@@ -87,6 +94,8 @@ export function storePaths(store: string): StorePaths {
     failed: join(state, "failed"),
     processed: join(state, "processed.json"),
     runsLog: join(state, "runs.log"),
+    orphanJournals: join(state, "orphan-journals"),
+    orphanJournalsLog: join(state, "orphan-journals.log"),
     workerLock: join(state, "worker.lock"),
     workerCwd: join(state, "worker-cwd"),
   };
@@ -146,13 +155,114 @@ const AUTHOR = [
   "user.email=agent-learnings@localhost",
 ];
 
+export type OrphanJournalReason =
+  | "payload-missing"
+  | "payload-hash-mismatch"
+  | "entry-still-present";
+
+export type OrphanJournalMove = {
+  transactionId: string;
+  reason: OrphanJournalReason;
+};
+
+/** 未確定の journal が提案 snapshot を持つか（work tree と HEAD の両方を見る）。 */
+function hasProposalSnapshot(
+  store: string,
+  transactionId: string,
+  runGit: RunGit,
+): boolean {
+  const relative = `${PROPOSAL_DIR}/${transactionId}.json`;
+  if (existsSync(join(store, relative))) return true;
+  const listed = runGit(
+    storeGitArgs(store, [
+      "ls-tree",
+      "-r",
+      "--name-only",
+      "HEAD",
+      "--",
+      relative,
+    ]),
+    store,
+  );
+  return (
+    listed.ok &&
+    listed.stdout.split("\n").some((line) => line.trim() === relative)
+  );
+}
+
+/**
+ * journal の指す本文が work tree に無い（または hash が違う）理由を返す。
+ * 一致していれば null。collect-local の readPayload と同じ照合を work tree の
+ * ファイルへ適用する（entry が無い・until 付きは payload 無し、hash 不一致は別）。
+ */
+function orphanJournalReason(
+  entry: {
+    localId: string;
+    payloadHash: string;
+  },
+  entries: readonly LearningEntry[],
+): OrphanJournalReason | null {
+  const bodyEntry = entries.find((value) => value.id === entry.localId);
+  if (entry.payloadHash === EMPTY_PAYLOAD_HASH)
+    return bodyEntry === undefined ? null : "entry-still-present";
+  if (bodyEntry === undefined || hasUntil(bodyEntry)) return "payload-missing";
+  return payloadHashOf(sharedPayloadOf(bodyEntry)) === entry.payloadHash
+    ? null
+    : "payload-hash-mismatch";
+}
+
+/**
+ * body の変更が work tree に無い未確定 journal を `.state/orphan-journals/` へ
+ * 移す（削除しない）。確定済み・unrouted・提案 snapshot 付きは動かさない。
+ * journal・HEAD・body を読めない場合は、その journal だけを対象から外して続ける。
+ */
+export function sweepOrphanJournals(
+  store: string,
+  runGit: RunGit,
+): readonly OrphanJournalMove[] {
+  const journal = scanJournal(store);
+  if (!journal.ok) return [];
+  const committed = readCommittedJournalTransactions(store, runGit);
+  if (!committed.ok) return [];
+  const paths = storePaths(store);
+  const moved: OrphanJournalMove[] = [];
+  for (const entry of journal.entries) {
+    if (entry.route.kind !== "routed") continue;
+    if (committed.transactions.has(entry.transactionId)) continue;
+    if (hasProposalSnapshot(store, entry.transactionId, runGit)) continue;
+    const body = readLearnings(store, entry.repoKey);
+    if (!body.ok) continue;
+    const reason = orphanJournalReason(entry, body.value.entries);
+    if (reason === null) continue;
+    const source = journalFilePath(store, entry.transactionId);
+    if (source === null) continue;
+    try {
+      mkdirSync(paths.orphanJournals, { recursive: true, mode: 0o700 });
+      renameSync(
+        source,
+        join(paths.orphanJournals, `${entry.transactionId}.json`),
+      );
+    } catch {
+      continue;
+    }
+    appendLogLines(
+      paths.orphanJournalsLog,
+      JSON.stringify({ transactionId: entry.transactionId, reason }),
+    );
+    moved.push({ transactionId: entry.transactionId, reason });
+  }
+  return moved;
+}
+
 export function commitStore(
   store: string,
   message: string,
   runGit: RunGit,
+  options: { skipOrphanSweep?: boolean } = {},
 ): { ok: true; committed: boolean } | { ok: false; reason: string } {
   if (!existsSync(join(store, ".git")))
     return { ok: false, reason: "no git repository" };
+  if (options.skipOrphanSweep !== true) sweepOrphanJournals(store, runGit);
   if (!runGit(storeGitArgs(store, ["add", "-A", "--", "."]), store).ok)
     return { ok: false, reason: "commit failed" };
   const status = runGit(storeGitArgs(store, ["status", "--porcelain"]), store);
@@ -227,6 +337,7 @@ export function initStore(
         store,
         "chore: initialize agent-learnings store",
         runGit,
+        { skipOrphanSweep: true },
       );
       if (!committed.ok) return committed;
     }
@@ -550,6 +661,7 @@ export function captureRepoLearningsChange(
   const channel: Channel = input.channel ?? "learnings";
   const machine = ensureMachineId(input.store);
   if (!machine.ok) return { ok: false, reason: machine.reason };
+  sweepOrphanJournals(input.store, input.runGit);
   const committed = readCommittedJournalTransactions(input.store, input.runGit);
   if (!committed.ok) return { ok: false, reason: committed.reason };
   const decision = decisionForCapture(input, channel);
@@ -746,6 +858,7 @@ export function rotateLogs(store: string): void {
     paths.injectionsLog,
     paths.feedbackLog,
     paths.codexFeedbackLog,
+    paths.orphanJournalsLog,
   ]) {
     try {
       // FIFO を開いて worker が lock を握ったまま止まらないよう O_NONBLOCK と通常ファイルの確認を付ける

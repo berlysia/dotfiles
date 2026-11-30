@@ -824,3 +824,56 @@ describe("capture: multi-file writer failure", () => {
       );
     }));
 });
+
+// ---- 回帰: orphan journal を sweep してから route を決める -------------------------
+
+describe("capture: orphan journal sweep", () => {
+  it("sweeps an orphan before routes so the next event has no sequence gap", () =>
+    withEnv(async (deps) => {
+      writeCollectorConfig(deps.home);
+      await runLearningsCli(["init"], deps);
+      const storeDir = store(deps);
+      const first = makeEntry(1, "A");
+      const orphan = captureRepoLearningsChange({
+        store: storeDir,
+        home: deps.home,
+        repoKey: REPO_KEY,
+        runGit: deps.runGit,
+        mutations: [{ entry: first, operation: "add" }],
+      });
+      ok(orphan.ok);
+      strictEqual(orphan.transactionIds.length, 1);
+      // body を書かずに残した journal が orphan（sequence 1 を占めたまま）
+      strictEqual(journalEntries(storeDir).length, 1);
+
+      const changed = { ...first, body: "B" };
+      const captured = captureRepoLearningsChange({
+        store: storeDir,
+        home: deps.home,
+        repoKey: REPO_KEY,
+        runGit: deps.runGit,
+        mutations: [{ entry: changed, operation: "update" }],
+      });
+      ok(captured.ok);
+      strictEqual(captured.transactionIds.length, 1);
+      ok(
+        writeLearnings(storeDir, {
+          format: 2,
+          key: REPO_KEY,
+          readOnly: false,
+          entries: [changed],
+        }).ok,
+      );
+      const committed = commitStore(storeDir, "learnings: update", deps.runGit);
+      ok(committed.ok);
+
+      const journals = journalEntries(storeDir);
+      strictEqual(journals.length, 1, "the orphan is moved out of the journal");
+      strictEqual(journals[0]?.localId, first.id);
+
+      const collected = collectLocal(collectDeps(deps));
+      ok(collected.ok);
+      deepStrictEqual(collected.report.held, []);
+      strictEqual(collected.report.written.length, 1);
+    }));
+});

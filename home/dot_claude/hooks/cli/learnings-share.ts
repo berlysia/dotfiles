@@ -117,6 +117,7 @@ import {
   readLearnings,
   storeGitArgs,
   storePaths,
+  sweepOrphanJournals,
 } from "../lib/agent-learnings/core/store.ts";
 import { withStoreLock } from "../lib/agent-learnings/core/lock.ts";
 import {
@@ -1079,6 +1080,9 @@ async function runMigrate(
           store: deps.store,
           machineId: machine.machineId,
           runGit: deps.runGit,
+          sweepOrphans: () => {
+            sweepOrphanJournals(deps.store, deps.runGit);
+          },
           // lock の中で、宛先と source が今の設定でも同じか確かめる。
           verifyPlan: (value) => {
             if (value.destination === null)
@@ -1555,6 +1559,8 @@ function writeProposalLocked(
   deps: ProposalDeps,
   request: ProposalRequest,
 ): ProposalOutcome {
+  // 未確定の orphan を route の計算より先に退避する（提案 snapshot 付きは残す）。
+  sweepOrphanJournals(deps.store, deps.runGit);
   const payloadHash =
     request.payload === null
       ? EMPTY_PAYLOAD_HASH
