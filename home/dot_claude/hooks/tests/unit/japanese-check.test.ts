@@ -831,6 +831,16 @@ describe("Japanese checker CLI", () => {
     await assert.rejects(main(["check", join(dir, "missing.md")]));
   });
 
+  it("rejects a recorded check of a pipe with a message that names the fix", async () => {
+    // A FIFO stands in for `printf … | japanese-check check /dev/stdin`, which a read-only worker used.
+    const fifo = join(dir, "pipe.md");
+    assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+    await assert.rejects(
+      main(["check", fifo], { stateDir: join(dir, "pipe-state") }),
+      /通常のファイルが要ります.*--no-record/,
+    );
+  });
+
   it(
     "supports an unrecorded check and requires explicit review of actual findings",
     needsRuntime,

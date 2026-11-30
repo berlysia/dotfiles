@@ -529,6 +529,12 @@ export async function main(
       process.exitCode = 1;
     return;
   }
+  // A recorded check reads the file again before minting a receipt, and a pipe or /dev/stdin
+  // reads empty the second time, which used to surface as "the body changed during the check".
+  if (command === "check" && !noRecord && !statSync(file).isFile())
+    throw new CliError(
+      "check の記録には通常のファイルが要ります（パイプや /dev/stdin は読み直せない）。本文をファイルに書いて渡すか、記録しないなら --no-record を付けてください。",
+    );
   // Read inputs before loading the dictionary so invalid paths fail promptly.
   const markdown = readFileSync(file, "utf8");
   const original =
