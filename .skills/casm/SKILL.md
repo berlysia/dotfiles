@@ -12,42 +12,43 @@ description: 別のツールの coding agent（Claude Code・Codex・OpenCode Go
 - **頼む相手**: 自分と違う視点が欲しいとき（レビュー、第二の意見）は別のツールを選ぶ。同じツールで足りるなら、そのツールの subagent を使う。
 - **送ってよい内容**: プロンプトは各 provider に送られる。非公開の内容を送ってよいかは `model-offloading` スキルの「外部へ送ってよいかの判断」の表に従う。
 - **OpenCode Go**: `--model opencode-go/<name>` が要る（effort は `#high` のように付ける。モデルは `delegation route` が勧めるものを使う）。送ってよいのは、表の private-ok の範囲（自分の非公開）までである。worker は bash と Web を使え、作業ディレクトリの中の内容を読める。casm は入口（`delegation offload`）の検査を通さないので、範囲は自分で判断する。無料モデルと Sarashina は casm では受けない。`delegation offload` を使う。
-- **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた版（Linux の claude 2.1.332・codex 0.172.0・opencode 2.2.5、macOS の claude 2.1.332・codex 0.167.1）だけである。opencode の書き込みは bwrap の中で行い、資格情報の置き場は見えない。
+- **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた版だけである。対象は Linux（claude 2.1.332・codex 0.172.0・opencode 2.2.5）と macOS（claude 2.1.332・codex 0.167.1）に限る。opencode の書き込みは bwrap の中で行い、資格情報の置き場は見えない。
   - 何も付けない（既定）: worker ごとに git worktree とブランチ `casm/<id>` を作り、そこで書かせる。`--cwd` の repository の `HEAD` から始まるので、自分の未 commit の変更は worker に見えない。渡したい変更は先に commit する。
   - `--read-only`: 書かせない。`--cwd` をそのまま読ませる。調査・レビューはこれにする。何体でも同じ場所を共有できる。
   - `--in-place`: `--cwd`（worktree の最上位）に直接書かせる。書き手が 1 人と分かっているときだけ使う。
 - **commit**: worker は commit・push・PR の操作をしない（worker 用の役割の文でそう伝えてある）。既定の書き込みでは、casm がターンごとに worker のブランチへ commit する。
-- **worker の設定**: worker は利用者の CLAUDE.md・AGENTS.md・hook を載せず、`~/.config/casm/worker-instructions.md` の役割の文だけを持つ。brief に必要な規範（命名、試験の書き方など）は書き添える。
+- **worker の設定**: worker は利用者の CLAUDE.md・AGENTS.md・hook を読み込まない。役割の文としては `~/.config/casm/worker-instructions.md` だけを持つ。brief に必要な規範（命名、試験の書き方など）は書き添える。
 - **作業場（agent-board）**: `--board rw` は自分の作業場の段階 1 の件を worker に渡し、worker の発見を作業場へ書き戻す。`--board write` は書き戻しだけ。先入観なしに判断させたいレビューや検証では何も付けない（既定の `none`）。詳細は `agent-board` スキルを読む。
 
 ## 手順
 
 ```bash
 casm spawn codex --read-only -- "src/ の設計上の弱点を3つ挙げて。根拠のファイルと行を添えて"   # 完了まで待ち、JSON を1行出す
-casm spawn claude --background -- "foo() の空配列の扱いを直し、試験を足して"               # 自分の worktree で書く。起動を確かめて戻る
+casm spawn claude --effort high --background -- "foo() の空配列の扱いを直し、試験を足して"   # 自分の worktree で書く。起動を確かめて戻る
 casm spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "README の誤字を直して"  # OpenCode Go の worker
 casm wait claude:casm-<UUID> --timeout 600                                        # 完了を待つ（期限切れは終了コード 10、worker は動き続ける）
-casm resume codex:<nativeId> -- "その2つ目を詳しく"                                # 同じ worker に1ターン足す（worktree・model・書き込みの扱いは引き継ぐ）
+casm resume codex:<nativeId> -- "その2つ目を詳しく"                                # 同じ worker に1ターン足す（worktree・model・effort・書き込みの扱いは引き継ぐ）
 casm status <handle>                                                               # 状態を JSON で出す
-casm ls                                                                            # handle と状態の一覧
-casm prune                                                                         # 完了から 7 日経った worker の worktree を消す（ブランチは残る）
+casm ls [--json]                                                                   # handle と状態の一覧（--json で JSON 配列）
+casm prune [--days 7]                                                              # 完了から指定日数（既定 7 日）経った worker の worktree を消す（ブランチは残る）
 ```
 
-- 長いプロンプトは `-` を渡して標準入力から読ませる（`casm spawn codex -- - <brief.md`）。プロンプトは `--` の後ろの1引数にまとめる。
+- `--effort <low|medium|high|xhigh|max>` は `claude` と `codex` で指定できる（`opencode` はモデル名の `#variant` を使う）。
+- 長いプロンプトは `-` を渡して標準入力から読ませる（`casm spawn codex --read-only -- - <brief.md`）。プロンプトは `--` の後ろの1引数にまとめる。
 - 並行して頼むときは `--background` で複数起動し、それぞれ `wait` する。
-- 出力の `status` は `running`・`done`・`failed`、結果の本文は `result`、失敗の理由は `reason` にある。
+- 出力 JSON（`schemaVersion: 1`）の `status` は `running`・`done`・`failed`、結果の本文は `result`、失敗の理由は `reason` にある。ほかに `mode`（`worktree`・`read-only`・`in-place`）・`effort`・`turns`（`promptSha256`・`promptFirstLine` など）を返す。
 - 既定の実行期限は 1800 秒。worker から先の起動は深さ 2 までに制限される。
 
 ## 書いた結果を取り込む
 
 - `status` の `worktree` に `path`・`branch`・`base`・`head`・`commits` が出る。`commits` が 0 なら worker は何も変えていない。
-- 中身は `git log -p <base>..<branch>` か `git diff <base> <branch>` で読み、採用するなら自分の worktree で `git merge <branch>` か `git cherry-pick` する。取り込む前に、自分で試験を通す。
+- 中身は `git log -p <base>..<branch>` か `git diff <base> <branch>` で確認する。採用する場合は、自分の worktree で `git merge <branch>` か `git cherry-pick` し、取り込む前に自分で試験を通す。
 - 別のツールにレビューさせるときは、その worker の `worktree.path` を `--cwd` に渡して `--read-only` で起動する。
-- `worktree.error` があれば、casm の commit が失敗している（git の利用者設定が無いなど）。変更は `worktree.path` に未 commit で残っている。
+- `worktree.error` があれば、casm の commit が失敗している（git の利用者設定が無いなど）。変更は `worktree.path` に未 commit で残っている。この場合は未検証扱いとし、`worktree.path` の差分を直接確かめる。
 
 ## brief の書き方
 
-worker は会話の文脈を持たず、人に質問できない。brief だけで完結するように、目的、対象のパス、返してほしい形（箇条書き、根拠の位置）、やらないことを書く。
+worker は会話の文脈を持たず、人に質問できない。brief だけで完結するように、目的、対象のパス、返してほしい形（箇条書き、根拠の位置）、実行してよいテストの範囲、やらないことを書く。
 
 ## 結果の扱い
 
