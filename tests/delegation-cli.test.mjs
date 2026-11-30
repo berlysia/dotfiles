@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 
 import { join } from "node:path";
+import { displayModel } from "../home/dot_local/share/delegation/schema.ts";
 import {
   createPending,
   listPending,
@@ -334,6 +335,116 @@ describe("delegation cli: runner open", () => {
       sb.done();
     }
   });
+
+  it("reviewer-casm-run open supports claude-cli and codex-cli through close and record", async () => {
+    const sb = sandbox();
+    try {
+      for (const [harness, model] of [
+        ["claude-cli", "sonnet"],
+        ["claude-cli", "claude-sonnet-4-6"],
+        ["codex-cli", "gpt-6-luna"],
+      ]) {
+        const r = await sb.open(
+          runner({
+            runner: "reviewer-casm-run",
+            harness,
+            reviewer: "logic-validator",
+            model,
+            effort: "high",
+          }),
+        );
+        assert.equal(r.status, 0, r.stderr);
+        const id = idOf(r);
+        assert.equal(
+          r.stdout,
+          `${id} ${harness} ${displayModel(model)} high\n`,
+        );
+        const pending = listPending(sb.store()).find((p) => p.id === id);
+        assert.ok(pending);
+        assert.equal(pending.harness, harness);
+        assert.equal(pending.model, model);
+        assert.deepEqual(pending.invocation, [
+          "reviewer-casm-run",
+          "reviewer:logic-validator",
+        ]);
+        const close = await sb.run([
+          "close",
+          id,
+          "--reason",
+          "answer",
+          "--duration-ms",
+          "2500",
+        ]);
+        assert.equal(close.status, 0, close.stderr);
+        const record = await sb.run(["record", id, ...REC]);
+        assert.equal(record.status, 0, record.stderr);
+      }
+      const rows = readLedger(sb.store()).rows;
+      assert.equal(rows.length, 3);
+      assert.equal(rows[0].harness, "claude-cli");
+      assert.equal(rows[0].model, "sonnet");
+      assert.equal(rows[1].harness, "claude-cli");
+      assert.equal(rows[1].model, "claude-sonnet-4-6");
+      assert.equal(rows[2].harness, "codex-cli");
+    } finally {
+      sb.done();
+    }
+  });
+
+  for (const payload of [
+    {
+      runner: "reviewer-casm-run",
+      reviewer: "logic-validator",
+      model: "sonnet",
+      effort: "high",
+    },
+    {
+      runner: "reviewer-casm-run",
+      harness: "opencode",
+      reviewer: "logic-validator",
+      model: "opencode/glm-5.3-flash-free",
+      effort: "high",
+    },
+    {
+      runner: "reviewer-casm-run",
+      harness: "claude-cli",
+      reviewer: "logic-validator",
+      model: "gpt-6-luna",
+      effort: "high",
+    },
+    {
+      runner: "reviewer-casm-run",
+      harness: "claude-cli",
+      reviewer: "logic-validator",
+      model: "inherit",
+      effort: "high",
+    },
+    {
+      runner: "reviewer-casm-run",
+      harness: "codex-cli",
+      reviewer: "logic-validator",
+      model: "sonnet",
+      effort: "high",
+    },
+    {
+      runner: "reviewer-casm-run",
+      harness: "claude-cli",
+      reviewer: "logic-validator",
+      model: "sonnet",
+      effort: "unknown",
+    },
+  ]) {
+    it(`reviewer-casm-run rejects invalid payload ${JSON.stringify(payload)}`, async () => {
+      const sb = sandbox();
+      try {
+        const r = await sb.open(runner(payload));
+        assert.equal(r.status, 2, r.stderr);
+        assert.equal(listPending(sb.store()).length, 0);
+      } finally {
+        sb.done();
+      }
+    });
+  }
 
   it("Bash open keeps its existing codex exec row", async () => {
     const sb = sandbox();

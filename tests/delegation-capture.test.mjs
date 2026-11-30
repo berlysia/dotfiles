@@ -453,6 +453,8 @@ describe("reviewer entrance table", () => {
 describe("reviewer runner commands are not captured", () => {
   for (const runner of [
     "bun ~/.claude/scripts/reviewer-codex-run.ts a b",
+    "bun ~/.claude/scripts/reviewer-casm-run.ts --agent codex a b",
+    "~/.claude/scripts/reviewer-casm-run.ts --agent claude a b",
     "bun /home/u/.claude/scripts/reviewer-run.ts codex a b",
   ]) {
     for (const command of [
@@ -489,5 +491,74 @@ describe("reviewer runner commands are not captured", () => {
         },
       ],
     );
+  });
+});
+
+describe("captureBashAll: casm spawn", () => {
+  it("captures claude, codex, and opencode spawns with #variant and real modes", () => {
+    assert.deepEqual(
+      captureBashAll(
+        "casm spawn claude --model sonnet --effort high --read-only -- -",
+      ),
+      [
+        {
+          harness: "claude-cli",
+          invocation: ["casm spawn", "agent:claude", "mode:read-only"],
+          model: "sonnet",
+          effort: "high",
+        },
+      ],
+    );
+    assert.deepEqual(
+      captureBashAll(
+        'casm spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "x"',
+      ),
+      [
+        {
+          harness: "opencode",
+          invocation: ["casm spawn", "agent:opencode", "mode:worktree"],
+          model: "opencode-go/deepseek-v4.1-flash",
+          effort: "high",
+        },
+      ],
+    );
+    assert.deepEqual(
+      captureBashAll(
+        "casm spawn codex --write --model gpt-6-luna --effort max -- --read-only",
+      ),
+      [
+        {
+          harness: "codex-cli",
+          invocation: ["casm spawn", "agent:codex", "mode:in-place"],
+          model: "gpt-6-luna",
+          effort: "max",
+        },
+      ],
+    );
+  });
+
+  it("does not mistake --board write for mode or positional agent", () => {
+    assert.deepEqual(captureBashAll('casm spawn claude --board write -- "x"'), [
+      {
+        harness: "claude-cli",
+        invocation: ["casm spawn", "agent:claude", "mode:worktree"],
+        model: "unknown",
+        effort: "unknown",
+      },
+    ]);
+  });
+
+  it("ignores --background, conflicting modes, --help, non-spawn, and unknown agents", () => {
+    for (const command of [
+      'casm spawn claude --effort high --background -- "x"',
+      'casm spawn codex --read-only --in-place -- "x"',
+      'casm spawn codex --read-only --write -- "x"',
+      "casm spawn claude --help",
+      "casm status claude:1234",
+      "casm wait claude:1234",
+      'casm spawn gemini -- "x"',
+    ]) {
+      assert.deepEqual(captureBashAll(command), [], command);
+    }
   });
 });

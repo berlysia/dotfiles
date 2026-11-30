@@ -296,17 +296,21 @@ function extractCasmId(session: ValidatedSession): string {
   return session.handle;
 }
 
-function extractVerdict(result: string | null): boolean {
-  if (typeof result !== "string") return false;
-  const lines = result.split(/\r?\n/);
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i];
-    if (line === undefined) continue;
-    const trimmed = line.trim();
-    if (trimmed === "") continue;
-    return VERDICT_LINE_REGEX.test(trimmed);
-  }
-  return false;
+/** Single validator for casm/codex review answers (shared between runner and sync). */
+export function validateReviewAnswer(answer: string): string | null {
+  const lines = answer
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((line) => line.trimEnd());
+  if (!lines.some((line) => line.length > 0)) return "empty-answer";
+  const verdicts = new Set(lines.filter((line) => line.startsWith("verdict:")));
+  if (verdicts.size > 1) return "multiple-verdicts";
+  const last = lines.filter(Boolean).at(-1) ?? "";
+  return verdicts.size === 1 &&
+    verdicts.has(last) &&
+    VERDICT_LINE_REGEX.test(last)
+    ? null
+    : "no-verdict";
 }
 
 export function collectCasmReviewRuns(options: {
@@ -381,7 +385,9 @@ export function collectCasmReviewRuns(options: {
     ) {
       continue;
     }
-    if (!extractVerdict(entry.result)) continue;
+    if (entry.result === null || validateReviewAnswer(entry.result) !== null) {
+      continue;
+    }
     const casmId = extractCasmId(entry);
     if (!casmId) continue;
 

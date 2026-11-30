@@ -283,27 +283,56 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     if (runnerInput) {
       if (
         input.source !== "runner" ||
-        input.runner !== "reviewer-codex-run" ||
         typeof input.reviewer !== "string" ||
         input.reviewer.match(/^[a-z0-9][a-z0-9-]{0,63}$/)?.[0] !==
           input.reviewer ||
         typeof input.model !== "string" ||
-        !KNOWN_MODELS.includes(input.model) ||
-        normalizeModel("codex-cli", input.model) === "unknown" ||
         !isOneOf(EFFORTS, input.effort) ||
         input.effort === "unknown" ||
         !isToolUseId(sessionId)
       ) {
         return openInputError("invalid runner input");
       }
-      captured = [
-        {
-          harness: "codex-cli",
-          invocation: ["reviewer-codex-run", `reviewer:${input.reviewer}`],
-          model: input.model,
-          effort: input.effort,
-        },
-      ];
+      if (input.runner === "reviewer-codex-run") {
+        if (
+          !KNOWN_MODELS.includes(input.model) ||
+          normalizeModel("codex-cli", input.model) === "unknown"
+        ) {
+          return openInputError("invalid runner input");
+        }
+        captured = [
+          {
+            harness: "codex-cli",
+            invocation: ["reviewer-codex-run", `reviewer:${input.reviewer}`],
+            model: input.model,
+            effort: input.effort,
+          },
+        ];
+      } else if (input.runner === "reviewer-casm-run") {
+        const harness = input.harness;
+        if (harness !== "codex-cli" && harness !== "claude-cli") {
+          return openInputError("invalid runner input");
+        }
+        // claude-cli allows both short aliases and full claude-* IDs; displayModel
+        // hashes IDs outside KNOWN_MODELS so unknown strings never leak verbatim.
+        if (
+          input.model === "unknown" ||
+          input.model === "inherit" ||
+          normalizeModel(harness, input.model) === "unknown"
+        ) {
+          return openInputError("invalid runner input");
+        }
+        captured = [
+          {
+            harness,
+            invocation: ["reviewer-casm-run", `reviewer:${input.reviewer}`],
+            model: input.model,
+            effort: input.effort,
+          },
+        ];
+      } else {
+        return openInputError("invalid runner input");
+      }
     } else if (!isToolUseId(toolUseId) || !isToolUseId(sessionId)) {
       return openInputError("invalid tool_use_id or sessionId");
     } else if (input.tool === "Agent") {

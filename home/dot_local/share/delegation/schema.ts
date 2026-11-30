@@ -12,6 +12,7 @@ import {
 
 export const HARNESSES = [
   "claude-code-agent",
+  "claude-cli",
   "codex-cli",
   "opencode",
   "cursor",
@@ -346,6 +347,7 @@ export function parseRow(line: string): ParseResult {
 
 const MODEL_SHAPES: Partial<Record<Harness, RegExp>> = {
   "claude-code-agent": /^(sonnet|opus|haiku|fable|inherit)$/,
+  "claude-cli": /^(sonnet|opus|haiku|fable|claude-[0-9a-z.-]{1,32})$/,
   "codex-cli": /^gpt-[0-9a-z.-]{1,32}$/,
   opencode: /^[a-z0-9-]{1,24}\/[a-z0-9.-]{1,32}$/,
   // Manual-only harnesses have no fixed vocabulary; keep the same character

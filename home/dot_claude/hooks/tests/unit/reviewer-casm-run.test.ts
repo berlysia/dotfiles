@@ -1,0 +1,574 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { captureBashAll } from "../../../../dot_local/share/delegation/capture.ts";
+import {
+  PROMPT_MAX_BYTES,
+  runCasmReviewer,
+} from "../../../scripts/reviewer-casm-run.ts";
+
+function setupFixture() {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "rev-casm-")));
+  const root = join(base, "repo");
+  const wfDir = join(root, ".tmp", "sessions", "01234567");
+  const agentsDir = join(base, "agents");
+  mkdirSync(wfDir, { recursive: true });
+  mkdirSync(agentsDir, { recursive: true });
+  writeFileSync(join(wfDir, "plan-3.md"), "# Plan 3\n\nBody\n", "utf8");
+  writeFileSync(
+    join(agentsDir, "logic-validator.md"),
+    [
+      "---",
+      "name: logic-validator",
+      "model: sonnet",
+      "---",
+      "",
+      "`executor: codex` `bun ~/.claude/scripts/reviewer-codex-run.ts args`",
+      "",
+      "Check invariants carefully.",
+    ].join("\n"),
+    "utf8",
+  );
+  return {
+    base,
+    root,
+    wfDir,
+    agentsDir,
+    cleanup: () => rmSync(base, { recursive: true, force: true }),
+  };
+}
+
+function baseArgs(
+  fx: ReturnType<typeof setupFixture>,
+  overrides: Record<string, string> = {},
+): string[] {
+  const map: Record<string, string> = {
+    "--agent": "claude",
+    "--model": "sonnet",
+    "--effort": "high",
+    "--reviewer": "logic-validator",
+    "--doc": "plan-3.md",
+    "--wf-dir": fx.wfDir,
+    "--root": fx.root,
+    ...overrides,
+  };
+  return Object.entries(map).flat();
+}
+
+describe("reviewer-casm-run", () => {
+  it("contract DW-26: reviewer-casm-run executes sealed casm review with size guard, delegation ledger, and capture skips double-counting", async () => {
+    const fx = setupFixture();
+    try {
+      const wfCalls: Array<{ args: string[]; cwd: string }> = [];
+      const delegationCalls: Array<{ args: string[]; stdin?: string }> = [];
+      const casmCalls: Array<{
+        bin: string;
+        args: string[];
+        env: NodeJS.ProcessEnv;
+        prompt: string;
+      }> = [];
+      const nonce = "a".repeat(32);
+      const header = `workflow-review: ${JSON.stringify({
+        doc: join(fx.wfDir, "plan-3.md"),
+        round: 1,
+        reviewer: "logic-validator",
+        nonce,
+      })}`;
+      let sealedSha = "";
+
+      const res = await runCasmReviewer(
+        baseArgs(fx),
+        {
+          CLAUDE_CODE_SESSION_ID: "claude-sess-1",
+          CODEX_THREAD_ID: "codex-sess-1",
+          CLAUDE_PROJECT_DIR: fx.root,
+          REVIEWER_CASM_AGENTS_DIR: fx.agentsDir,
+          CASM_SRC: "/tmp/override-casm",
+          XDG_STATE_HOME: "/tmp/custom-state",
+          DOCUMENT_WORKFLOW_DIR: fx.wfDir,
+        },
+        {
+          isGitWorkTree: async () => true,
+          passwdHome: "/home/passwd-user",
+          runWorkflowCli: async (_bin, args, cwd) => {
+            wfCalls.push({ args, cwd });
+            if (args.includes("--seal-nonce")) {
+              const idx = args.indexOf("--prompt-sha256");
+              sealedSha = args[idx + 1] ?? "";
+              return {
+                code: 0,
+                stderr: "",
+                stdout: JSON.stringify({ via: "casm", sealed: true }),
+              };
+            }
+            return {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({
+                via: "casm",
+                nonce,
+                message_prefix: header,
+              }),
+            };
+          },
+          runDelegation: async (args, _env, _stderr, stdin) => {
+            delegationCalls.push(
+              stdin !== undefined ? { args, stdin } : { args },
+            );
+            return args[0] === "open"
+              ? "d-0123456789ab claude-cli sonnet high\n"
+              : "";
+          },
+          execCasm: async (opts) => {
+            casmCalls.push({
+              bin: opts.bin,
+              args: opts.args,
+              env: opts.env,
+              prompt: opts.prompt,
+            });
+            const sha = createHash("sha256")
+              .update(Buffer.from(opts.prompt, "utf8"))
+              .digest("hex");
+            return {
+              code: 0,
+              signal: null,
+              stderr: "",
+              stdout: JSON.stringify({
+                schemaVersion: 1,
+                handle: "claude:11111111-1111-4111-8111-111111111111",
+                cwd: fx.root,
+                status: "done",
+                mode: "read-only",
+                board: { access: "none" },
+                turns: [
+                  {
+                    status: "done",
+                    startedAt: "2026-11-30T08:00:00.000Z",
+                    promptFirstLine: header,
+                    promptSha256: sha,
+                  },
+                ],
+                result: "All checks look solid.\nverdict: pass",
+              }),
+            };
+          },
+        },
+      );
+
+      assert.equal(res.code, 0, res.stdout);
+      assert.match(res.stdout, /^reviewed-by: casm$/m);
+      assert.match(res.stdout, /^delegation: d-0123456789ab$/m);
+      assert.match(res.stdout, /verdict: pass\n$/);
+
+      assert.equal(wfCalls.length, 2);
+      assert.equal(wfCalls[0]?.cwd, fx.root);
+      assert.equal(wfCalls[1]?.cwd, fx.root);
+      assert.equal(casmCalls.length, 1);
+      const casmCall = casmCalls[0];
+      assert.ok(casmCall);
+      assert.equal(casmCall.bin, "/home/passwd-user/.local/bin/casm");
+      assert.equal(casmCall.env.HOME, "/home/passwd-user");
+      assert.equal(casmCall.env.CASM_SRC, undefined);
+      assert.equal(casmCall.env.XDG_STATE_HOME, undefined);
+      assert.equal(casmCall.env.DOCUMENT_WORKFLOW_DIR, undefined);
+      assert.equal(casmCall.env.CLAUDE_CODE_SESSION_ID, undefined);
+      assert.equal(casmCall.env.CODEX_THREAD_ID, undefined);
+      assert.equal(casmCall.env.REVIEWER_CASM_AGENTS_DIR, undefined);
+      assert.deepEqual(casmCall.args, [
+        "spawn",
+        "claude",
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
+        "--read-only",
+        "--board",
+        "none",
+        "--cwd",
+        fx.root,
+        "--",
+        "-",
+      ]);
+      assert.equal(casmCall.prompt.split("\n")[0], header);
+      assert.ok(casmCall.prompt.includes("# Plan 3"));
+      assert.ok(!casmCall.prompt.includes("executor: codex"));
+      const actualSha = createHash("sha256")
+        .update(Buffer.from(casmCall.prompt, "utf8"))
+        .digest("hex");
+      assert.equal(sealedSha, actualSha);
+
+      assert.equal(delegationCalls.length, 2);
+      const openedPayload = JSON.parse(delegationCalls[0]?.stdin ?? "{}") as {
+        runner: string;
+        harness: string;
+        sessionId: string;
+      };
+      assert.equal(openedPayload.runner, "reviewer-casm-run");
+      assert.equal(openedPayload.harness, "claude-cli");
+      assert.equal(openedPayload.sessionId, "codex-sess-1");
+      assert.equal(delegationCalls[1]?.args[0], "close");
+      assert.ok(delegationCalls[1]?.args.includes("answer"));
+
+      // Size guard stops oversized documents BEFORE review-request or casm.
+      writeFileSync(
+        join(fx.wfDir, "big.md"),
+        "a".repeat(PROMPT_MAX_BYTES + 1),
+        "utf8",
+      );
+      let preRequestCalls = 0;
+      const bigRes = await runCasmReviewer(
+        baseArgs(fx, { "--doc": "big.md" }),
+        { REVIEWER_CASM_AGENTS_DIR: fx.agentsDir },
+        {
+          isGitWorkTree: async () => true,
+          runWorkflowCli: async () => {
+            preRequestCalls += 1;
+            return { code: 0, stdout: "{}", stderr: "" };
+          },
+        },
+      );
+      assert.equal(bigRes.code, 1);
+      assert.match(bigRes.stdout, /reason: bad-arguments: prompt-too-large/);
+      assert.equal(preRequestCalls, 0);
+
+      // Bash capture excludes reviewer-casm-run.ts so runner rows never double-count.
+      assert.deepEqual(
+        captureBashAll(
+          `bun ~/.claude/scripts/reviewer-casm-run.ts --agent claude --model sonnet --effort high --reviewer logic-validator --doc plan-3.md --wf-dir ${fx.wfDir} --root ${fx.root}`,
+        ),
+        [],
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("rejects pre-launch invalid inputs (CASM_SELF, cross-harness model, root mismatch, symlink) without spawning", async () => {
+    const fx = setupFixture();
+    try {
+      const subDir = join(fx.root, "sub");
+      mkdirSync(subDir, { recursive: true });
+      writeFileSync(join(fx.root, "outside.md"), "secret", "utf8");
+      symlinkSync(join(fx.root, "outside.md"), join(fx.wfDir, "link.md"));
+
+      const cases: Array<{
+        label: string;
+        args: string[];
+        env?: Record<string, string>;
+        isGit?: boolean;
+        expectReason: RegExp;
+      }> = [
+        {
+          label: "CASM_SELF",
+          args: baseArgs(fx),
+          env: { CASM_SELF: "1" },
+          expectReason: /bad-arguments: casm-worker/,
+        },
+        {
+          label: "wrong agent",
+          args: baseArgs(fx, { "--agent": "opencode" }),
+          expectReason: /bad-arguments: agent/,
+        },
+        {
+          label: "cross harness model",
+          args: baseArgs(fx, { "--agent": "codex", "--model": "sonnet" }),
+          expectReason: /bad-arguments: model/,
+        },
+        {
+          label: "invalid effort",
+          args: baseArgs(fx, { "--effort": "turbo" }),
+          expectReason: /bad-arguments: effort/,
+        },
+        {
+          label: "symlink doc",
+          args: baseArgs(fx, { "--doc": "link.md" }),
+          expectReason: /bad-arguments: doc/,
+        },
+        {
+          label: "root subdir mismatch",
+          args: baseArgs(fx, { "--root": subDir }),
+          expectReason: /bad-arguments: root/,
+        },
+        {
+          label: "non-git root",
+          args: baseArgs(fx),
+          isGit: false,
+          expectReason: /bad-arguments: root-not-git/,
+        },
+        {
+          label: "CLAUDE_PROJECT_DIR mismatch",
+          args: baseArgs(fx),
+          env: { CLAUDE_PROJECT_DIR: subDir },
+          expectReason: /bad-arguments: root/,
+        },
+      ];
+
+      for (const c of cases) {
+        let called = false;
+        const out = await runCasmReviewer(
+          c.args,
+          { REVIEWER_CASM_AGENTS_DIR: fx.agentsDir, ...c.env },
+          {
+            isGitWorkTree: async () => c.isGit ?? true,
+            runWorkflowCli: async () => {
+              called = true;
+              return { code: 0, stdout: "{}", stderr: "" };
+            },
+            execCasm: async () => {
+              called = true;
+              return { code: 0, signal: null, stdout: "{}", stderr: "" };
+            },
+          },
+        );
+        assert.equal(out.code, 1, c.label);
+        assert.match(out.stdout, c.expectReason, c.label);
+        assert.equal(called, false, `${c.label} must not call external CLIs`);
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("skips delegation in sessionless callers (Antigravity) while completing review", async () => {
+    const fx = setupFixture();
+    try {
+      const nonce = "b".repeat(32);
+      const header = `workflow-review: ${JSON.stringify({
+        doc: join(fx.wfDir, "plan-3.md"),
+        round: 1,
+        reviewer: "logic-validator",
+        nonce,
+      })}`;
+      const stderrLines: string[] = [];
+      let delegationCalled = false;
+
+      const out = await runCasmReviewer(
+        baseArgs(fx),
+        { REVIEWER_CASM_AGENTS_DIR: fx.agentsDir },
+        {
+          isGitWorkTree: async () => true,
+          stderr: (t) => stderrLines.push(t),
+          runWorkflowCli: async (_bin, args) => {
+            if (args.includes("--seal-nonce")) {
+              return { code: 0, stdout: "{}", stderr: "" };
+            }
+            return {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({
+                via: "casm",
+                nonce,
+                message_prefix: header,
+              }),
+            };
+          },
+          runDelegation: async () => {
+            delegationCalled = true;
+            return null;
+          },
+          execCasm: async (opts) => {
+            const sha = createHash("sha256")
+              .update(Buffer.from(opts.prompt, "utf8"))
+              .digest("hex");
+            return {
+              code: 0,
+              signal: null,
+              stderr: "",
+              stdout: JSON.stringify({
+                schemaVersion: 1,
+                handle: "claude:22222222-2222-4222-8222-222222222222",
+                cwd: fx.root,
+                status: "done",
+                mode: "read-only",
+                board: { access: "none" },
+                turns: [
+                  {
+                    status: "done",
+                    startedAt: "2026-11-30T08:00:00.000Z",
+                    promptFirstLine: header,
+                    promptSha256: sha,
+                  },
+                ],
+                result: "verdict: pass",
+              }),
+            };
+          },
+        },
+      );
+
+      assert.equal(out.code, 0, out.stdout);
+      assert.equal(delegationCalled, false);
+      assert.ok(
+        stderrLines.some((l) => l.includes("delegation: no session id")),
+      );
+      assert.doesNotMatch(out.stdout, /^delegation:/m);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("detects outdated casm, mismatched casm output fields, and conflicting verdicts", async () => {
+    const fx = setupFixture();
+    try {
+      const nonce = "c".repeat(32);
+      const header = `workflow-review: ${JSON.stringify({
+        doc: join(fx.wfDir, "plan-3.md"),
+        round: 1,
+        reviewer: "logic-validator",
+        nonce,
+      })}`;
+
+      const variants: Array<{
+        label: string;
+        casmResult: (prompt: string) => {
+          code: number;
+          stdout: string;
+        };
+        expectReason: RegExp;
+      }> = [
+        {
+          label: "outdated exit 2 non-json",
+          casmResult: () => ({ code: 2, stdout: "not json" }),
+          expectReason: /chezmoi apply --refresh-externals/,
+        },
+        {
+          label: "missing schemaVersion",
+          casmResult: () => ({
+            code: 0,
+            stdout: JSON.stringify({ status: "done", result: "verdict: pass" }),
+          }),
+          expectReason: /chezmoi apply --refresh-externals/,
+        },
+        {
+          label: "mismatched cwd",
+          casmResult: (prompt) => ({
+            code: 0,
+            stdout: JSON.stringify({
+              schemaVersion: 1,
+              handle: "claude:1",
+              cwd: "/tmp",
+              status: "done",
+              mode: "read-only",
+              board: { access: "none" },
+              turns: [
+                {
+                  promptFirstLine: header,
+                  promptSha256: createHash("sha256")
+                    .update(Buffer.from(prompt, "utf8"))
+                    .digest("hex"),
+                },
+              ],
+              result: "verdict: pass",
+            }),
+          }),
+          expectReason: /casm-output-mismatch: cwd/,
+        },
+        {
+          label: "mismatched promptSha256",
+          casmResult: () => ({
+            code: 0,
+            stdout: JSON.stringify({
+              schemaVersion: 1,
+              handle: "claude:1",
+              cwd: fx.root,
+              status: "done",
+              mode: "read-only",
+              board: { access: "none" },
+              turns: [
+                {
+                  promptFirstLine: header,
+                  promptSha256: "f".repeat(64),
+                },
+              ],
+              result: "verdict: pass",
+            }),
+          }),
+          expectReason: /casm-output-mismatch: promptSha256/,
+        },
+        {
+          label: "multiple conflicting verdicts",
+          casmResult: (prompt) => ({
+            code: 0,
+            stdout: JSON.stringify({
+              schemaVersion: 1,
+              handle: "claude:1",
+              cwd: fx.root,
+              status: "done",
+              mode: "read-only",
+              board: { access: "none" },
+              turns: [
+                {
+                  promptFirstLine: header,
+                  promptSha256: createHash("sha256")
+                    .update(Buffer.from(prompt, "utf8"))
+                    .digest("hex"),
+                },
+              ],
+              result: "verdict: needs-work\nverdict: pass",
+            }),
+          }),
+          expectReason: /reason: multiple-verdicts/,
+        },
+      ];
+
+      for (const v of variants) {
+        const closedReasons: string[] = [];
+        const out = await runCasmReviewer(
+          baseArgs(fx),
+          {
+            CLAUDE_CODE_SESSION_ID: "sess-v",
+            REVIEWER_CASM_AGENTS_DIR: fx.agentsDir,
+          },
+          {
+            isGitWorkTree: async () => true,
+            runWorkflowCli: async (_bin, args) => {
+              if (args.includes("--seal-nonce")) {
+                return { code: 0, stdout: "{}", stderr: "" };
+              }
+              return {
+                code: 0,
+                stderr: "",
+                stdout: JSON.stringify({
+                  via: "casm",
+                  nonce,
+                  message_prefix: header,
+                }),
+              };
+            },
+            runDelegation: async (args) => {
+              if (args[0] === "open")
+                return "d-aaaaaaaaaaaa claude-cli sonnet high\n";
+              const idx = args.indexOf("--reason");
+              closedReasons.push(args[idx + 1] ?? "");
+              return "";
+            },
+            execCasm: async (opts) => {
+              const r = v.casmResult(opts.prompt);
+              return {
+                code: r.code,
+                signal: null,
+                stdout: r.stdout,
+                stderr: "",
+              };
+            },
+          },
+        );
+        assert.equal(out.code, 1, v.label);
+        assert.match(out.stdout, v.expectReason, v.label);
+        assert.deepEqual(closedReasons, ["error"], v.label);
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+});
