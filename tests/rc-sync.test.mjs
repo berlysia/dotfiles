@@ -31,7 +31,7 @@ function fixture(t) {
     writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   stub(
     "systemctl",
-    `echo "$*" >> "$LOG"\nif [[ "$2" == is-active ]]; then [[ "\${UNIT:-active}" != error ]] || exit 1; echo "\${UNIT:-active}"; fi`,
+    `echo "$*" >> "$LOG"\nif [[ "$2" == is-active ]]; then [[ "\${UNIT:-active}" != error ]] || exit 1; echo "\${UNIT:-active}"; fi\nif [[ "$2" == is-enabled ]]; then echo "\${ENABLED:-enabled}"; fi`,
   );
   stub(
     "codex",
@@ -54,6 +54,13 @@ function fixture(t) {
   const projects = (s = "a /a\nb /b\n") =>
     writeFileSync(join(config, "claude-projects"), s);
   const marker = () => writeFileSync(join(config, "codex"), "");
+  const agyMarker = () => writeFileSync(join(config, "agy"), "");
+  const agyUnit = () => {
+    const dir = join(home, ".config/systemd/user");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "antigravity-cli-daemon.service"), "");
+  };
+  const agy = () => stub("agy", `echo "agy $*" >> "$LOG"`);
   const wants = (name) => {
     const dir = join(home, ".config/systemd/user/default.target.wants");
     mkdirSync(dir, { recursive: true });
@@ -75,6 +82,9 @@ function fixture(t) {
     calls,
     projects,
     marker,
+    agyMarker,
+    agyUnit,
+    agy,
     wants,
     settings,
     stub,
@@ -99,9 +109,21 @@ test("sync reconciles Claude and Codex services", (t) => {
     assert.ok(f.calls().includes(line), line);
 });
 test("fail closed before systemctl", (t) => {
-  for (const scenario of ["old", "both", "reserved", "missing"]) {
+  for (const scenario of [
+    "old",
+    "both",
+    "reserved",
+    "reserved-agy",
+    "missing",
+  ]) {
     const f = fixture(t);
-    f.projects(scenario === "reserved" ? "codex /x\n" : undefined);
+    f.projects(
+      scenario === "reserved"
+        ? "codex /x\n"
+        : scenario === "reserved-agy"
+          ? "agy /x\n"
+          : undefined,
+    );
     if (scenario === "old" || scenario === "both") {
       const dir = join(f.home, ".config/claude-rc");
       mkdirSync(dir, { recursive: true });
@@ -134,6 +156,105 @@ test("restart targets and queues own cgroup last", (t) => {
   f.marker();
   assert.equal(f.run(["restart", "codex"]).status, 0);
   assert.match(f.calls(), /restart codex-rc.service/);
+  const g = fixture(t);
+  g.agyMarker();
+  assert.equal(g.run(["restart", "agy"]).status, 0);
+  assert.match(g.calls(), /restart antigravity-cli-daemon.service/);
+  const h = fixture(t);
+  h.projects();
+  h.agyMarker();
+  const cgroup = join(h.home, "cgroup");
+  writeFileSync(cgroup, "0::/user.slice/antigravity-cli-daemon.service\n");
+  const r = h.run(["restart"], { RC_SYNC_CGROUP_FILE: cgroup });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(h.calls(), /restart claude-rc@a.service claude-rc@b.service\n/);
+  assert.match(
+    h.calls(),
+    /restart --no-block antigravity-cli-daemon.service\n$/,
+  );
+  const n = fixture(t);
+  assert.equal(n.run(["restart", "agy"]).status, 1);
+  assert.equal(n.calls(), "");
+});
+test("agy sync registers once and never restarts", (t) => {
+  const agyCalls = (f) =>
+    f
+      .calls()
+      .split("\n")
+      .filter((l) => l.startsWith("agy "));
+  // Marker without a unit: register through agy exactly once.
+  const fresh = fixture(t);
+  fresh.agy();
+  fresh.agyMarker();
+  assert.equal(fresh.run().status, 0);
+  assert.deepEqual(agyCalls(fresh), ["agy remote-control start"]);
+  // Registered unit: systemctl only, whatever its state, so a live daemon is never restarted.
+  for (const [unit, enabled] of [
+    ["active", "enabled"],
+    ["activating", "enabled"],
+    ["inactive", "enabled"],
+    ["active", "disabled"],
+  ]) {
+    const f = fixture(t);
+    f.agy();
+    f.agyMarker();
+    f.agyUnit();
+    const r = f.run([], { UNIT: unit, ENABLED: enabled });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(agyCalls(f), [], `${unit}/${enabled}`);
+    for (const line of [
+      "enable antigravity-cli-daemon.service",
+      "start antigravity-cli-daemon.service",
+    ])
+      assert.ok(f.calls().includes(line), line);
+    assert.doesNotMatch(f.calls(), /restart/);
+  }
+  // No marker: unregister only when agy left a unit behind.
+  const stale = fixture(t);
+  stale.agy();
+  stale.agyUnit();
+  assert.equal(stale.run().status, 0);
+  assert.deepEqual(agyCalls(stale), ["agy remote-control stop"]);
+  const none = fixture(t);
+  none.agy();
+  assert.equal(none.run().status, 0);
+  assert.deepEqual(agyCalls(none), []);
+  // agy missing: report, keep syncing Claude, and fail at the end.
+  for (const scenario of ["register", "unregister"]) {
+    const f = fixture(t);
+    f.projects();
+    if (scenario === "register") f.agyMarker();
+    else f.agyUnit();
+    const r = f.run();
+    assert.equal(r.status, 1, scenario);
+    assert.match(r.stderr, /rc-sync: agy not found/);
+    assert.ok(f.calls().includes("start claude-rc@a.service"), scenario);
+  }
+});
+test("agy status", (t) => {
+  const unmanaged = fixture(t);
+  const u = unmanaged.run(["status"]);
+  assert.equal(u.status, 0);
+  assert.match(u.stdout, /agy +not managed; create ~\/.config\/rc\/agy/);
+  for (const [unit, enabled, hint] of [
+    ["active", "enabled", false],
+    ["inactive", "enabled", true],
+    ["active", "disabled", true],
+    ["error", "enabled", true],
+  ]) {
+    const f = fixture(t);
+    f.agyMarker();
+    const r = f.run(["status"], { UNIT: unit, ENABLED: enabled });
+    assert.equal(r.status, 0, r.stderr);
+    const line = r.stdout.split("\n").find((l) => l.startsWith("agy "));
+    assert.ok(
+      line.includes(
+        `unit=${unit === "error" ? "unknown" : unit} enabled=${enabled}`,
+      ),
+      line,
+    );
+    assert.equal(line.endsWith("(rc-sync)"), hint, line);
+  }
 });
 test("unmanaged status and disable", (t) => {
   const f = fixture(t);
@@ -195,6 +316,8 @@ test("help is side effect free and explains marker and risks", (t) => {
     assert.equal(r.stderr, "");
     assert.match(r.stdout, /Usage:/);
     assert.match(r.stdout, /~\/.config\/rc\/codex/);
+    assert.match(r.stdout, /~\/.config\/rc\/agy/);
+    assert.match(r.stdout, /drops live agy sessions/);
     assert.match(r.stdout, /remote control settings/);
     assert.match(r.stdout, /Windows/);
     assert.match(r.stdout, /connection state/);
@@ -208,6 +331,12 @@ test("linger warning does not change success", (t) => {
   const r = f.run([], { LINGER: "no" });
   assert.equal(r.status, 0);
   assert.match(r.stderr, /loginctl enable-linger/);
+  const g = fixture(t);
+  g.agy();
+  g.agyMarker();
+  const s = g.run([], { LINGER: "no" });
+  assert.equal(s.status, 0, s.stderr);
+  assert.match(s.stderr, /loginctl enable-linger/);
 });
 test("migration preserves contents, conflicts, and failures", (t) => {
   // The template emits the script only on Linux; render it as Linux so every

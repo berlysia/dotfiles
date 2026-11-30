@@ -19,9 +19,14 @@ To disable remote control itself, run: codex app-server daemon disable-remote-co
 Status does not check connection state.
 Restarting Claude services drops live sessions; they resume on the next message.
 
+Create ~/.config/rc/agy to register agy remote-control for auto-start at boot
+(agy remote-control start), then run rc-sync. Removing the marker and running
+rc-sync unregisters it (agy remote-control stop), which drops live agy sessions.
+Once registered, rc-sync only enables and starts the unit, which never restarts it.
+
 Exit codes:
   0  done
-  1  obsolete configuration or invalid restart target
+  1  obsolete configuration, invalid restart target, or agy not found
 HELP
   exit 0
 fi
@@ -30,6 +35,9 @@ command="${1:-}"
 config="${RC_CONFIG_DIR:-$HOME/.config/rc}"
 list="$config/claude-projects"
 marker="$config/codex"
+agy_marker="$config/agy"
+agy_unit=antigravity-cli-daemon.service
+agy_unit_file="$HOME/.config/systemd/user/$agy_unit"
 old="$HOME/.config/claude-rc/projects"
 wants="$HOME/.config/systemd/user/default.target.wants"
 if [[ -e "$old" ]]; then
@@ -43,8 +51,8 @@ if [[ -f "$list" ]]; then
       echo "skip: invalid name '$n' (use letters, digits, . _ -)" >&2
       continue
     fi
-    if [[ "$n" == codex ]]; then
-      echo "rc-sync: codex is a reserved project name in $list" >&2
+    if [[ "$n" == codex || "$n" == agy ]]; then
+      echo "rc-sync: $n is a reserved project name in $list" >&2
       exit 1
     fi
     listed+=("$n")
@@ -56,16 +64,18 @@ if [[ "$command" == restart ]]; then
   if ((${#targets[@]} == 0)); then
     targets=(${listed[@]+"${listed[@]}"})
     [[ ! -f "$marker" ]] || targets+=(codex)
+    [[ ! -f "$agy_marker" ]] || targets+=(agy)
   fi
   for n in ${targets[@]+"${targets[@]}"}; do
-    if [[ "$n" == codex && -f "$marker" ]] || [[ " ${listed[*]+${listed[*]}} " == *" $n "* ]]; then
+    if [[ "$n" == codex && -f "$marker" ]] || [[ "$n" == agy && -f "$agy_marker" ]] || \
+      [[ " ${listed[*]+${listed[*]}} " == *" $n "* ]]; then
       continue
     fi
-    echo "rc-sync: '$n' is not in $list or enabled by $marker" >&2
+    echo "rc-sync: '$n' is not in $list or enabled by $marker or $agy_marker" >&2
     exit 1
   done
 fi
-if ((${#listed[@]})) || [[ -f "$marker" ]]; then
+if ((${#listed[@]})) || [[ -f "$marker" ]] || [[ -f "$agy_marker" ]]; then
   linger="$(loginctl show-user "${USER:-$(id -un)}" -p Linger --value 2>/dev/null || true)"
   if [[ "$linger" != yes ]]; then
     echo "rc-sync: warning: linger is not enabled; run loginctl enable-linger ${USER:-$(id -un)}" >&2
@@ -96,6 +106,19 @@ if [[ "$command" == status ]]; then
     fi
     printf '\n'
   fi
+  if [[ ! -f "$agy_marker" ]]; then
+    echo 'agy                      not managed; create ~/.config/rc/agy for auto-start'
+  else
+    unit="$(systemctl --user is-active "$agy_unit" 2>/dev/null || true)"
+    unit="${unit:-unknown}"
+    state="$(systemctl --user is-enabled "$agy_unit" 2>/dev/null || true)"
+    state="${state:-unknown}"
+    printf 'agy                      unit=%s enabled=%s' "$unit" "$state"
+    if [[ "$unit" != active || "$state" != enabled ]]; then
+      printf ' (rc-sync)'
+    fi
+    printf '\n'
+  fi
   exit 0
 fi
 if [[ "$command" == restart ]]; then
@@ -103,7 +126,11 @@ if [[ "$command" == restart ]]; then
   units=()
   self=""
   for n in ${targets[@]+"${targets[@]}"}; do
-    if [[ "$n" == codex ]]; then unit=codex-rc.service; else unit="claude-rc@$n.service"; fi
+    case "$n" in
+      codex) unit=codex-rc.service ;;
+      agy) unit="$agy_unit" ;;
+      *) unit="claude-rc@$n.service" ;;
+    esac
     systemctl --user reset-failed "$unit" 2>/dev/null || true
     if grep -qF "/$unit" "${RC_SYNC_CGROUP_FILE:-/proc/self/cgroup}" 2>/dev/null; then
       self="$unit"
@@ -141,3 +168,29 @@ if [[ -f "$marker" ]]; then
 elif [[ -e "$wants/codex-rc.service" ]]; then
   systemctl --user disable --now codex-rc.service
 fi
+# agy writes and owns its unit. `agy remote-control start` restarts a running
+# daemon (dropping live sessions), so it runs only when the unit is missing;
+# a registered unit is enabled and started through systemctl, which never restarts it.
+status=0
+if [[ -f "$agy_marker" ]]; then
+  if [[ -f "$agy_unit_file" ]]; then
+    systemctl --user enable "$agy_unit" >/dev/null 2>&1
+    systemctl --user reset-failed "$agy_unit" 2>/dev/null || true
+    systemctl --user start "$agy_unit"
+  elif command -v agy >/dev/null 2>&1; then
+    echo "register: agy"
+    agy remote-control start
+  else
+    echo "rc-sync: agy not found; cannot register agy remote-control" >&2
+    status=1
+  fi
+elif [[ -f "$agy_unit_file" ]]; then
+  if command -v agy >/dev/null 2>&1; then
+    echo "unregister: agy"
+    agy remote-control stop
+  else
+    echo "rc-sync: agy not found; cannot unregister agy remote-control" >&2
+    status=1
+  fi
+fi
+exit "$status"

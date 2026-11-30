@@ -19,6 +19,15 @@ claude と codex の Remote Control を `rc-sync` で管理する。設定の配
 
 linger が無効なマシンでは `rc-sync` が警告を出力する。ログオンなしで起動させるには `loginctl enable-linger $USER` を実行する。
 
+## ほかのマシンで agy を有効にする
+
+agy の daemon は、agy にログインしている Google アカウントからの操作を、ログアウト後も受け付ける。これを許可するマシンだけで次の手順を行う。
+
+1. `agy` を一度起動してログインする
+2. `touch ~/.config/rc/agy` を実行した後、`rc-sync` を実行する。未登録なら `register: agy` と表示され、`agy remote-control start` が自動起動を登録する
+3. `rc-sync status` の agy 行が `unit=active enabled=enabled` になることを確認する
+4. `agy remote-control status` に表示されるインスタンス名を、https://antigravity.google.com で確認する
+
 ## 最終テスト
 
 Windows を再起動し、ログオンしていない状態で claude の各サービスと codex がオンラインになることを確認する。
