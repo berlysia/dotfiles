@@ -50,6 +50,11 @@ const ROWS = [
   { key: "agent-vm-node-modules", expect: "agent-vm-node-modules" },
   { key: "ai-usage", expect: "ai-usage" },
   { key: "ask-grokbot", expect: "ask-grokbot" },
+  {
+    key: "casm",
+    exclude:
+      "it runs the casm clone that chezmoi fetches from a private repository, which the fake HOME does not have (tests/casm-wrapper.test.mjs covers the wrapper)",
+  },
   { key: "claude-rc-launch", expect: "claude-rc-launch" },
   { key: "rc-sync", expect: "rc-sync" },
   { key: "claude-sessions", expect: "claude-sessions" },

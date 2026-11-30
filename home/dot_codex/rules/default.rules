@@ -187,6 +187,21 @@ prefix_rule(
     justification = "The user authorizes all custom dotfiles CLI commands and arguments",
 )
 
+# casm writes ~/.local/state/casm and starts other CLIs, so it cannot run inside
+# the sandbox. Read-only queries are allowed; spawn/resume/send send the prompt
+# to a provider and cost money, so they ask each time (tentative, 2026-11-30).
+prefix_rule(
+    pattern = ["casm", ["status", "ls", "wait", "whoami", "--help", "-h"]],
+    decision = "allow",
+    justification = "Read-only queries of casm worker records",
+)
+
+prefix_rule(
+    pattern = ["casm", ["spawn", "resume", "send"]],
+    decision = "prompt",
+    justification = "Starts or messages a worker: the prompt goes to a provider and costs money",
+)
+
 prefix_rule(
     pattern = ["npx", "biome"],
     decision = "allow",
