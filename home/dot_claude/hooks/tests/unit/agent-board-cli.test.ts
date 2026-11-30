@@ -195,6 +195,8 @@ describe("agent-board add", () => {
     await cli(S2, "add", "--kind=finding", "--body=外から");
     const shown = await cli(S1, "show");
     ok(shown.stdout.includes("外から"));
+    const first = shown.stdout.split("\n")[0] as string;
+    ok(/^このセッションの印: show: 段階 2 の件 \S+（/.test(first), first);
     await cli(S1, "add", "--kind=finding", "--body=後の件");
     const mine = lines("s1").filter((e) => e.session === "s1");
     strictEqual(mine[0].tier, 2);
@@ -256,6 +258,20 @@ describe("agent-board show", () => {
       out.filter((l) => l.startsWith("agent-board ffffffffffffffff")).length,
       2,
     );
+  });
+
+  it("names why the caller writes tier 2, above the frame", async () => {
+    const { cli, root } = setup();
+    markTainted(root, "s1", "mcp__github__pull_request_read");
+    const out = (await cli(S1, "show")).stdout.split("\n");
+    ok(
+      out[0]?.startsWith(
+        "このセッションの印: mcp__github__pull_request_read（",
+      ),
+    );
+    ok(/^agent-board [0-9a-f]{16} begin$/.test(out[1] as string));
+    const codex = (await cli({ CODEX_THREAD_ID: "c1" }, "show")).stdout;
+    ok(codex.startsWith("このセッションの印: codex のセッション"));
   });
 
   it("prints only the frame for an empty board", async () => {

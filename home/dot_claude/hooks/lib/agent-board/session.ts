@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { join } from "node:path";
 import { withStoreLock } from "../agent-learnings/core/lock.ts";
@@ -108,12 +109,55 @@ export function isTainted(root: string, session: string): boolean {
   return existsSync(taintPath(root, session));
 }
 
-export function markTainted(root: string, session: string): void {
+export type Taint = { at: string | null; reason: string | null };
+const MAX_REASON_CHARS = 120;
+
+// 最初に印を付けた理由だけを残す（作るだけで書き換えないので、後の理由で上書きされない）
+export function markTainted(
+  root: string,
+  session: string,
+  reason: string | null = null,
+  now: Date = new Date(),
+): void {
   assertSafeId(session, "session id");
   ensureLayout(root);
+  let fd: number;
   try {
-    closeSync(openSync(taintPath(root, session), "wx", 0o600));
+    fd = openSync(taintPath(root, session), "wx", 0o600);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return;
   }
+  try {
+    const taint: Taint = {
+      at: now.toISOString(),
+      reason: reason === null ? null : reason.slice(0, MAX_REASON_CHARS),
+    };
+    writeSync(fd, JSON.stringify(taint));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// 印が無ければ null。理由を書く前の版が作った空の印は、理由も時刻も null として返す
+export function readTaint(root: string, session: string): Taint | null {
+  assertSafeId(session, "session id");
+  let raw: string;
+  try {
+    raw = readFileSync(taintPath(root, session), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (isRecord(parsed))
+      return {
+        at: typeof parsed.at === "string" ? parsed.at : null,
+        reason: typeof parsed.reason === "string" ? parsed.reason : null,
+      };
+  } catch {
+    // 空や壊れた中身は、理由の分からない印として扱う
+  }
+  return { at: null, reason: null };
 }

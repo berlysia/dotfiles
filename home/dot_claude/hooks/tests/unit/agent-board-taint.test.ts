@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../../implementations/agent-board-taint.ts";
-import { isTainted } from "../../lib/agent-board/session.ts";
+import { isTainted, readTaint } from "../../lib/agent-board/session.ts";
 
 const HOOK = fileURLToPath(
   new URL("../../implementations/agent-board-taint.ts", import.meta.url),
@@ -57,6 +57,29 @@ describe("agent-board-taint", () => {
       ok(call(input));
       ok(isTainted(root, "s1"));
     });
+  it("records the first reason with the tool and at most two command words", () => {
+    const { call, root } = setup();
+    ok(
+      call({
+        tool_name: "Bash",
+        tool_input: { command: "git fetch && gh pr view 3 --json body" },
+      }),
+    );
+    call({ tool_name: "WebFetch" });
+    strictEqual(readTaint(root, "s1")?.reason, "Bash: gh pr");
+    const other = setup();
+    other.call({
+      tool_name: "Bash",
+      tool_input: { command: "curl -s https://x/?t=1" },
+    });
+    strictEqual(readTaint(other.root, "s1")?.reason, "Bash: curl");
+    const mcp = setup();
+    mcp.call({ tool_name: "mcp__github__pull_request_read" });
+    strictEqual(
+      readTaint(mcp.root, "s1")?.reason,
+      "mcp__github__pull_request_read",
+    );
+  });
   for (const [name, input] of clean)
     it(`does not taint for ${name}`, () => {
       const { call, root } = setup();
