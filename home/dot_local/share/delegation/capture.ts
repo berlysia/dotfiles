@@ -271,10 +271,118 @@ export const ENTRANCE_HARNESSES: Readonly<Record<string, Harness>> = {
   codex: "codex-cli",
 };
 
+const CASM_VALUE_FLAGS = new Set([
+  "--cwd",
+  "--model",
+  "-m",
+  "--effort",
+  "--timeout",
+  "--board",
+]);
+
+const CASM_AGENT_HARNESS: Readonly<Record<string, Harness>> = {
+  claude: "claude-cli",
+  codex: "codex-cli",
+  opencode: "opencode",
+};
+
+function captureCasmSpawn(tokens: readonly string[]): Captured | null {
+  if (hasHelpFlag(tokens)) return null;
+  let model: string | undefined;
+  let effort: string | undefined;
+  let background = false;
+  const modes = new Set<string>();
+  const positionals: string[] = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i] ?? "";
+    if (t === "--") break;
+    if (t === "--background") {
+      background = true;
+      continue;
+    }
+    if (t === "--read-only" || t === "--in-place" || t === "--write") {
+      modes.add(t);
+      continue;
+    }
+    if (CASM_VALUE_FLAGS.has(t)) {
+      const next = tokens[i + 1];
+      if (next !== undefined) {
+        if (t === "--model" || t === "-m") model = next;
+        else if (t === "--effort") effort = next;
+        i++;
+      }
+      continue;
+    }
+    const eq = t.indexOf("=");
+    if (eq > 0 && t.startsWith("--")) {
+      const flag = t.slice(0, eq);
+      const val = t.slice(eq + 1);
+      if (CASM_VALUE_FLAGS.has(flag)) {
+        if (flag === "--model") model = val;
+        else if (flag === "--effort") effort = val;
+        continue;
+      }
+    }
+    if (!t.startsWith("-")) positionals.push(t);
+  }
+
+  // --background returns immediately so duration/result would be corrupt.
+  if (background) return null;
+  // casm exits 2 when conflicting mode flags are combined before `--`.
+  if (modes.size > 1) return null;
+  if (positionals.length !== 1) return null;
+  const agent = positionals[0];
+  if (agent === undefined) return null;
+  const harness = CASM_AGENT_HARNESS[agent];
+  if (harness === undefined) return null;
+
+  const mode = modes.has("--read-only")
+    ? "read-only"
+    : modes.has("--in-place") || modes.has("--write")
+      ? "in-place"
+      : "worktree";
+
+  let normalizedModel = normalizeModel(harness, model);
+  let resolvedEffort = effortOf(effort);
+  if (agent === "opencode" && typeof model === "string") {
+    const hashIdx = model.indexOf("#");
+    if (hashIdx !== -1) {
+      const base = model.slice(0, hashIdx);
+      const variant = model.slice(hashIdx + 1);
+      normalizedModel = normalizeModel("opencode", base);
+      resolvedEffort = variant ? effortOf(variant) : resolvedEffort;
+    }
+  }
+
+  return {
+    harness,
+    invocation: ["casm spawn", `agent:${agent}`, `mode:${mode}`],
+    model: normalizedModel,
+    effort: resolvedEffort,
+  };
+}
+
 function captureSegment(tokens: readonly string[]): Captured | null {
   const command = tokens.slice(commandStart(tokens));
   const [first, second] = command;
   if (first === undefined) return null;
+  // Runners own their rows, including direct invocations or shell-separated launches.
+  if (
+    basename(first) === "reviewer-casm-run.ts" ||
+    (first === "bun" &&
+      second !== undefined &&
+      [
+        "reviewer-run.ts",
+        "reviewer-codex-run.ts",
+        "reviewer-casm-run.ts",
+      ].includes(basename(second)))
+  ) {
+    return null;
+  }
+  if (basename(first) === "casm" && second === "spawn") {
+    return captureCasmSpawn(command.slice(2));
+  }
   // The offload entry is matched by the basename of the command word, so both
   // `delegation offload` and an absolute path to it count. Other subcommands
   // of delegation are not delegations.
@@ -307,13 +415,6 @@ function captureSegment(tokens: readonly string[]): Captured | null {
       effort: effortOf(f.variant),
     };
   }
-  // Runners own their rows, including when launched after a shell separator.
-  if (
-    first === "bun" &&
-    second !== undefined &&
-    ["reviewer-run.ts", "reviewer-codex-run.ts"].includes(basename(second))
-  )
-    return null;
   if (first === "codex" && second === "exec") {
     if (hasHelpFlag(command.slice(2))) return null;
     const f = readFlags(command.slice(2));

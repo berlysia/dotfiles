@@ -281,6 +281,10 @@ describe("workflow-casm pure helpers", () => {
         turns: [{ ...valid.turns[0], promptSha256: "f".repeat(64) }],
       }),
       makeSession({ result: "missing final verdict line", turns: valid.turns }),
+      makeSession({
+        result: "verdict: needs-work\ndetails\nverdict: pass\n",
+        turns: valid.turns,
+      }),
     ];
     for (const bad of badVariants) {
       assert.deepEqual(

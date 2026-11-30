@@ -56,7 +56,9 @@ hash は次のとおりであり、いずれも `workflow-cli` が計算して m
 - 診断には `approval: recorded=<12 桁 | none> current=<12 桁>` が出る（plan-N.md は `; spec=<12 桁 | none> current-spec=<12 桁>` も）。読み飛ばした行があれば `; ignored-lines=<N>`、log が読めなければ `; ledger-unreadable`（gate は閉じたまま）と表示される
 - 名前付きの承認（`承認 spec.md plan-1.md`）は全か無かである。1 つでも承認以外の条件を満たさなければ何も記録しない。名前なしは、承認待ちがちょうど 1 件のときだけ記録する。2 件以上なら記録せず、model に `ask-approval` で聞き直させる
 - 承認後に hash が変化する改訂を行うと再承認が必要である（Reviewer Outputs・marker・チェックボックスは hash に含まれない。承認後の stamp は Review Status 行を書くため再承認が必要である）。取り消しは承認行を pending に戻す
-- model の Write / Edit / MultiEdit で承認行を approved にする操作、または台帳（`approvals.log`、`test-evidence.log`、`delegation-uses.log`、`reviewer-runs.log`、`reviewer-runs.codex.jsonl`）に書く操作は guard が deny する（Bash は対象外。コマンドの文字列に台帳のパスがあるかで判定しても、変数や glob で組み立てたパスと `cd` の後の書き込みは捕まえられないからである。その代わり、Bash で台帳に行を書けば承認や実行なしに記録を作れる差が残る）
+- model の承認行書換（`Write` / `Edit` / `MultiEdit`）と保護台帳への書込は guard が deny する。保護台帳は `approvals.log`・`test-evidence.log`・`delegation-uses.log`・`reviewer-runs.log` である。`reviewer-runs.codex.jsonl`・`reviewer-runs.casm.jsonl`・`reviewer-requests.casm.jsonl` も保護対象に含まれる。Bash 検査は台帳への書込指標を拒否する。未承認時は単独 `--read-only` を `--` より前に持たない `casm spawn` と `casm resume` も deny する。同一 OS ユーザー権限下の外部状態書換は防げないため、「偽造不能」とはみなさない。
+- `casm` worker による自己承認は防がれる。`CASM_SELF` 設定時は Codex 親検証と Claude 承認 hook（`approval-recorder` / `approval-answer-recorder`）が記録しない。Codex 親検証は `exec` / `codex_exec` も拒否する。
+- `review-request --via casm --seal-nonce` は nonce と最終プロンプト SHA-256 の対応だけを固定する。役割定義や対象文書全文の中身自体の妥当性は検査しない。正規経路は `reviewer-casm-run.ts` であり、素の `casm spawn` による手動レビューは監査対象になる。
 - 承認の形のプロンプト（`承認` / `approve` だけなど）を `CronCreate` / `ScheduleWakeup`（`/loop` を含む）で予約することも guard が deny する。予約したプロンプトは UserPromptSubmit でユーザーの入力と区別できないためである
 
 ## K7 連鎖検証（二層）
@@ -189,10 +191,10 @@ hash 正規化を変更すると承認済みの進行中成果物が deny され
 
 - `workflow-cli status [<path>] [--wf-dir <dir>]`: 引数なしは主文書（plan.md / spec.md）の gate 診断と tripwire 状態を表示する。二層モードでは plan-N.md ごとに `plan: plan-N.md ✓`、委任で通っていれば `plan: plan-N.md ✓ (delegated)`、または最初に満たしていない条件を添えた `plan: plan-N.md ✗ <条件>` の行も出力する（`parent-spec-hash` の不一致を含む）。委任の条件から外れた plan は `✗ Approval Status (delegation: <理由>)` になる。`delegation: active` / `delegation: none` の行で、委任が有効かどうかも表示する。`<path>` を渡すと、そのファイルへの Write / Edit に guard が下す判定（近道で対象外、許可している文書名、off-plan、停止する場合は診断）を表示する。`<path>` は CLI を実行した dir 基準である。Bash のように対象が複数あるときの集合の扱いは表示しない。承認の記録がある文書ごとに `approval via: <doc> via=<utterance|ask|unknown>` の行も出力する。
 - `workflow-cli round <doc> [--extend --reason "<text>" [--full]]`: `## Reviewer Outputs (Round N)` 骨格を marker 直前に挿入し、`.round-baseline` に round 番号と時刻を記録する。文書に round が 1 つでもあれば、`--extend --reason` が必要である（「レビューは 1 round」を参照）。
-- `workflow-cli stamp <doc> --verdict pass --reviewers a+b`: 現在の round の triage の記録、reviewer の実行証跡（`reviewer-runs.log`）、`review-hash`、実行層の文書ではテストの証跡を確認し、揃っていれば厳密形の Review Status と marker を書く。marker には `hash`、`design-hash`、`review-hash`、`round=N`、plan-N.md では `parent-spec-hash` が入る。
+- `workflow-cli stamp <doc> --verdict pass --reviewers a+b`: 現 round の triage 記録と起点別 reviewer 証跡を確認する。Claude は `reviewer-runs.log ∪ reviewer-runs.casm.jsonl` を使う。Codex は `reviewer-runs.codex.jsonl ∪ reviewer-runs.casm.jsonl` を使う。Antigravity 等は `reviewer-runs.casm.jsonl` だけを使う。Codex と Antigravity は `reviewer-runs.log` を読まない。`review-hash` と実行層のテスト証跡が揃えば、厳密形の Review Status と marker を書く。marker には `hash`・`design-hash`・`review-hash`・`round=N` が入る（plan-N は `parent-spec-hash` も含む）。
 - `workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I`: round 番号つきの intent-triage marker を書く。stamp の前に実行する。`--plan` には計画で決める指摘と、実行層のテストケースに追加した指摘を、`--impl` には `impl-notes.md` に書いた指摘をカウントする。
-- `workflow-cli review-request <doc> --reviewer <slug> [--target <既存 agent>] [--wf-dir <dir>]`: Codex の起動前登録である。文書・round・session・baseline・nonce を記録し、新規起動用の `task_name` または再レビュー用の `target` と `message_prefix` を返す。登録は実行済みの記録ではなく、後の sync が実際の起動と完了を照合するためのものである。各登録は順次行う。
-- `workflow-cli sync <doc> [--wf-dir <dir>]`: Codex の実 session の rollout を照合し、現文書・現 round の完了レビュー証跡と、提示後のユーザーの明示承認を取り込む。既存証跡の再取り込みは重複記録を増やさない。任意の transcript を指定したり、reviewer 名だけを自己申告して通したりはできない。証跡不足や未知の形式ではその条件を通さず、診断する。
+- `workflow-cli review-request <doc> --reviewer <slug> --via <codex|casm>`: 起動前登録である。既定 `--via codex` は `--target <既存 agent>` に対応し、`task_name` / `target` と `message_prefix` を返す。`--via casm` は `reviewer-requests.casm.jsonl` へ nonce を登録し、`message_prefix` を返す。任意で `--seal-nonce <32hex> --prompt-sha256 <64hex>` を渡すと、確定プロンプト SHA-256 を 1 回限り固定できる。各登録は順次行う。
+- `workflow-cli sync <doc> [--wf-dir <dir>]`: Codex rollout と `casm` 契約 v1 出力を照合する。`casm` は `schemaVersion >= 1`・`cwd === projectRoot`・1 ターン完了を照合する。併せて `mode === "read-only"`・`board.access === "none"`・時刻・nonce・seal SHA・厳密 `verdict` も検証する。一致した完了レビューと提示後の明示承認を冪等に取り込む。Codex セッション不要で `casm` 分を同期できる。`schemaVersion` 欠落の旧版は `chezmoi apply --refresh-externals` を案内して止め、履歴の v0 は読み飛ばす。任意の transcript や自己申告は通さない。
 - `workflow-test-evidence <doc> [--wf-dir <dir>] (-- <command> | --none --reason "<text>")`: `workflow-cli` とは別の実行ファイルである。テストの実行、またはテストなしの理由を `test-evidence.log` に記録する（「テストの証跡」を参照）。
 - `workflow-cli ask-approval [--wf-dir <dir>]`: 承認待ち（Plan complete・Review pass・hash 一致・未承認）の文書を先頭 3 件まで選ぶ。Claude は `{"questions":[...]}` を標準出力に出すため、そのまま AskUserQuestion に渡す。Codex は文書名・hash と明示承認の説明を出し、提示する版を記録する。ユーザーの返答後に `sync <doc>` で取り込む。承認待ちが 0 件なら非 0 を返す。Claude の候補に spec.md があり、委任できる Scope の行があるときは質問が 2 つになる（上記「委任」を参照）。委任で通っている plan-N.md は候補に出ない。
 
@@ -288,3 +290,11 @@ Claude Code では、帳簿に載る reviewer を `executor: codex` の依頼で
   - `bad-arguments` で終わった起動は、引数の検査で止まったものなら行を作らない。行がある場合（`brief-dir-used` など、codex の実行後に止まったもの）は委譲先の結果ではないため、record せず `delegation lapse <id>` で閉じる。
   - どちらでも行が見つからなければ（open の失敗。runner は stderr に `delegation: open failed` か `delegation: no session id` を出す）、`delegation record --manual --harness codex-cli --model <m> --effort <e> --kind review --size <S|M|L> --verdict <…>` で記録する。
   - record も lapse もしなかった行は 7 日で lapse になり、その委譲先の lapse 比を押し上げて、route のルール 1 から黙って外れうるため、閉じ忘れないようにする。
+
+## casm 経由の独立レビュー（3 起点共通）
+
+3 起点のいずれからも `~/.claude/scripts/reviewer-casm-run.ts` で孤立レビューを実行できる。
+
+- **起動前検査と環境隔離**: `CASM_SELF`・symlink 文書・root 不一致・非 git root・100 KiB 超は事前拒否する。`casm` 子環境から `CASM_SRC`・`XDG_STATE_HOME`・親セッション ID・`DOCUMENT_WORKFLOW_DIR` を除く。起動は固定パス `~/.local/bin/casm` を使い、`--read-only --board none --cwd <root> -- -`（stdin）に固定する。
+- **完了照合・旧版対処・タイムアウト**: runner と `sync` は共通の `validateReviewAnswer` で `verdict:` を判定する。`cwd`・`mode`・`board`・1 ターン完了・nonce・SHA-256 の不一致は失敗にする。旧版 `casm` 検知時は `chezmoi apply --refresh-externals` を案内して止め、Claude・Codex では native 経路へ戻せる。`casm wait` が終了コード 10 なら再 spawn せず同じ handle を再 `wait` する。Claude の長時間実行は `run_in_background` を使い、中断時は `casm ls --json` 後に `sync <doc>` で回収する。
+- **delegation 記録と承認移管**: セッション ID がある場合は runner が `delegation open/close` を記録し、`capture.ts` は重複除外する。セッション無し（Antigravity 等）は stderr 注記のみで完走し、`session === ""` の行を残す。移管先の Claude（`DOCUMENT_WORKFLOW_DIR=<wfDir>`）や Codex（`--wf-dir` + `sync`）では `stamp` が `""` 行を取り込み、人間の正式承認へ進める。

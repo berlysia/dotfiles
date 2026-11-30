@@ -5,6 +5,10 @@ import {
   MODEL_PATTERN,
 } from "../home/dot_claude/scripts/reviewer-codex-run.ts";
 import {
+  AGENT_MODEL_PATTERNS as CASM_MODEL_PATTERNS,
+  EFFORT_VALUES as CASM_EFFORT_VALUES,
+} from "../home/dot_claude/scripts/reviewer-casm-run.ts";
+import {
   EFFORTS,
   buildDelegationRow,
   displayModel,
@@ -242,6 +246,21 @@ test("model display: shape-valid unknown names are hashed", () => {
   );
 });
 
+test("normalizeModel accepts claude-cli models and rejects mismatched or inherit", () => {
+  for (const model of [
+    "sonnet",
+    "opus",
+    "haiku",
+    "fable",
+    "claude-sonnet-4-6",
+  ]) {
+    assert.equal(normalizeModel("claude-cli", model), model, model);
+  }
+  for (const model of ["gpt-6-luna", "inherit", "CLAUDE-1", ""]) {
+    assert.equal(normalizeModel("claude-cli", model), "unknown", model);
+  }
+});
+
 test("normalizeModel rejects shapes that do not fit the harness", () => {
   assert.equal(normalizeModel("codex-cli", "claude-x"), "unknown");
   assert.equal(normalizeModel("claude-code-agent", "gpt-6.1-terra"), "unknown");
@@ -308,6 +327,43 @@ test("reviewer-codex-run copies of effort list and model shape match schema.ts",
       MODEL_PATTERN.test(model),
       normalizeModel("codex-cli", model) !== "unknown",
       model,
+    );
+  }
+});
+
+test("reviewer-casm-run copies of effort list and model shapes match schema.ts", () => {
+  assert.deepEqual(
+    [...CASM_EFFORT_VALUES],
+    EFFORTS.filter((e) => e !== "unknown"),
+  );
+  for (const model of [
+    "gpt-6-luna",
+    "gpt-6.1-terra",
+    "GPT-6-luna",
+    "sonnet",
+    `gpt-${"a".repeat(33)}`,
+  ]) {
+    assert.equal(
+      CASM_MODEL_PATTERNS.codex.test(model),
+      normalizeModel("codex-cli", model) !== "unknown",
+      `codex:${model}`,
+    );
+  }
+  for (const model of [
+    "sonnet",
+    "opus",
+    "haiku",
+    "fable",
+    "claude-sonnet-4-6",
+    "inherit",
+    "gpt-6-luna",
+    "CLAUDE-1",
+    `claude-${"a".repeat(33)}`,
+  ]) {
+    assert.equal(
+      CASM_MODEL_PATTERNS.claude.test(model),
+      normalizeModel("claude-cli", model) !== "unknown",
+      `claude:${model}`,
     );
   }
 });

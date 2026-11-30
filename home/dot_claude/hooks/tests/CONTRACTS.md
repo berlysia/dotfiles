@@ -124,5 +124,7 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
 - DW-25: `review-request --via casm` と `--seal-nonce` で依頼とハッシュを登録し、`sync` が `casm` 契約 v1 の出力から条件一致する完了レビューだけを冪等に記録する（旧レコードを除外し、旧版 `casm` には復旧案内を出す）
   - unit/workflow-casm.test.ts > contract DW-25: collects verified casm v1 runs across all 9 checks while skipping legacy v0 and rejecting outdated CLI
   - unit/workflow-cli.test.ts > contract DW-25: review-request --via casm, --seal-nonce, and sync record casm evidence idempotently without Codex session
+- DW-26: `reviewer-casm-run.ts` が事前検証（`CASM_SELF`・root/wfDir 整合・symlink・100 KiB 上限）・`--seal-nonce` 固定・`casm spawn --read-only --board none`・完了出力と共通 `verdict` の照合・`delegation` 記録を行い、`capture.ts` が二重計上しない
+  - unit/reviewer-casm-run.test.ts > contract DW-26: reviewer-casm-run executes sealed casm review with size guard, delegation ledger, and capture skips double-counting
 
 ### Retired
