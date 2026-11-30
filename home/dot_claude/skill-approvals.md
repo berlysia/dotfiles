@@ -75,6 +75,7 @@
 - [x] figure-routing
 - [x] japanese-check
 - [x] agent-board
+- [x] casm
 
 ## External
 

@@ -36,6 +36,8 @@ Commands on PATH after deployment
   Workflow       workflow-cli, workflow-band-preview, delivery-policy,
                  workflow-test-evidence,
                  delegation, due-notice, hook-timing, agent-learnings
+  Agents         casm (spawn Claude/Codex workers; needs the casm clone and Node 24.12+),
+                 agent-board
   Sessions       claude-sessions, claude-task-list-id
   Remote         rc-sync, claude-rc-launch (configured remote-control services;
                  claude-rc-launch is the service entry point)
