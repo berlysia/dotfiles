@@ -36,9 +36,12 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
 - DW-4: AskUserQuestion での承認は、回答と、記録の時点の文書から作り直した質問が一致したときだけ記録する
   - unit/document-workflow-contract-approval.test.ts > contract DW-4: an answer to a question built from an older basis is not recorded
   - unit/approval-answer-recorder.test.ts > contract DW-4: rejects an old question after an identical new basis, then records a fresh answer
-- DW-5: Codex での承認は、提示の後の利用者の `approve <文書名>` を、提示の時点の hash に照らして記録する
+- DW-5: Codex での承認は、提示の後の利用者の `approve <文書名>` を、提示の時点の hash に照らして記録する。非対話 `codex exec` worker と `CASM_SELF` 環境下の自己承認は拒否する
   - unit/document-workflow-contract-codex.test.ts > contract DW-5: a Codex user's approve after the request is recorded at the presented hash, once
   - unit/workflow-cli.test.ts > contract DW-5: imports a user's post-request approval at its presented hash, idempotently
+  - unit/workflow-codex.test.ts > contract DW-5: rejects exec worker rollout and CASM_SELF in Codex parent verification
+  - unit/approval-recorder.test.ts > contract DW-5: does not record approval when CASM_SELF is set
+  - unit/approval-answer-recorder.test.ts > contract DW-5: does not record AskUserQuestion approval when CASM_SELF is set
 - DW-6: 名前を付けた複数文書の承認は、全件が承認できるときだけまとめて記録する
   - unit/document-workflow-contract-approval.test.ts > contract DW-6: a prompt naming several documents records all of them or none
   - unit/approval-recorder.test.ts > contract DW-6: records every named document, or none when one of them is not ready
@@ -49,10 +52,11 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
 - DW-8: `status` は gate と同じ最初の不成立の条件を出す
   - unit/document-workflow-contract.test.ts > contract DW-8: status and the guard report the same first failed condition
   - unit/workflow-cli.test.ts > contract DW-8: status without a target lists each plan-N.md with its first unmet condition in two-layer mode
-- DW-9: `stamp` は、今の round の triage と必須の reviewer の実行の記録がそろったときだけ pass を書く
+- DW-9: `stamp` は、今の round の triage と起点別の必須 reviewer の実行の記録（native 台帳と casm 台帳の和集合）がそろったときだけ pass を書く
   - unit/document-workflow-contract-review.test.ts > contract DW-9: stamp writes pass only once the triage and every required reviewer run are recorded
   - unit/workflow-cli.test.ts > contract DW-9: writes strict Review Status and appends a marker when the ledger is complete
   - unit/workflow-cli.test.ts > contract DW-9: stamp still requires the re-run reviewers
+  - unit/workflow-cli.test.ts > contract DW-9: stamp applies per-caller native ledger union with scoped casm runs and never reads .log in Codex or Antigravity
   - unit/workflow-cli-one-round.test.ts > contract DW-9: refuses stamp without triage, then accepts it after triage
   - unit/workflow-cli-one-round.test.ts > contract DW-9: a stamp of a document without design sections writes a marker the gate reads
 - DW-10: 同じ round の再 stamp は、設計の節の hash が変わっておらず、plan-N では前の marker の `parent-spec-hash` が今の spec と同じときだけ通る
@@ -73,6 +77,7 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-contract.test.ts > contract DW-13: tools cannot alter an approval line
   - unit/document-workflow-guard.test.ts > contract DW-13: denies an Edit or MultiEdit that turns the Approval line to approved
   - unit/document-workflow-guard.test.ts > contract DW-13: denies tool writes to this or another session's approvals.log, in any letter case
+  - unit/document-workflow-guard.test.ts > contract DW-13: denies Write, Bash, and Python writes to reviewer-runs.casm.jsonl and reviewer-requests.casm.jsonl
 - DW-14: spec の承認で委任を選ぶと、Scope に収まる plan-N は自分の承認なしで通る。Scope が 1 行でも不正なら全体が無効で、保護したパスは委任されない
   - unit/document-workflow-contract-approval.test.ts > contract DW-14: delegating at the spec approval lets a plan-N.md in the Scope through, but not a protected path
   - unit/document-workflow-contract-approval.test.ts > contract DW-14: a Scope with one bad entry offers no delegation
@@ -84,9 +89,10 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-guard.test.ts > contract DW-15: denies a prompt that is only an approval, with a reason that points to ask-approval and approve
   - unit/document-workflow-guard.test.ts > contract DW-15: denies an approval question that already carries answers, naming the field
   - unit/document-workflow-guard.test.ts > contract DW-15: denies when answers or annotations is present in any form
-- DW-16: 承認前は Bash の書き込みも拒む
+- DW-16: 承認前は Bash の書き込みと非 `--read-only` の casm 実行も拒む
   - unit/document-workflow-contract.test.ts > contract DW-16: a Bash write is denied before approval and passes after it
   - unit/document-workflow-guard.test.ts > contract DW-16: blocks Bash write-like command while pending
+  - unit/document-workflow-guard.test.ts > contract DW-16: denies non-read-only casm spawn, flag spoofing, env overrides, inline shell, and casm resume while gate is closed
 - DW-17: 二層で承認後、どの plan-N.md にも無いファイルへの書き込みは、拒まずに警告し `off-plan-writes.log` に記録する
   - unit/document-workflow-contract.test.ts > contract DW-17: after approval a write outside every plan-N.md is warned and logged, not denied
   - unit/document-workflow-guard.test.ts > contract DW-17: warns and audit-logs Write when target file is not in any plan-N.md Files section (implementation-phase relaxation)
@@ -115,5 +121,8 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-hash.test.ts > contract DW-24: strips auto-review marker, blanks Approval value, resets checkbox, trimEnd
   - unit/document-hash.test.ts > contract DW-24: a Reviewer Outputs section stops at the next ## heading even if its body contains ### subheads
   - unit/document-hash.test.ts > contract DW-24: appending Reviewer Outputs section + intent-triage marker does NOT change hash
+- DW-25: `review-request --via casm` と `--seal-nonce` で依頼とハッシュを登録し、`sync` が `casm` 契約 v1 の出力から条件一致する完了レビューだけを冪等に記録する（旧レコードを除外し、旧版 `casm` には復旧案内を出す）
+  - unit/workflow-casm.test.ts > contract DW-25: collects verified casm v1 runs across all 9 checks while skipping legacy v0 and rejecting outdated CLI
+  - unit/workflow-cli.test.ts > contract DW-25: review-request --via casm, --seal-nonce, and sync record casm evidence idempotently without Codex session
 
 ### Retired

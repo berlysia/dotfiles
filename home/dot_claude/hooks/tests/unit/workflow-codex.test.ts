@@ -619,4 +619,48 @@ describe("Codex explicit approval evidence", () => {
     ])
       assert.equal(approval(fixture([r])), null);
   });
+
+  it("contract DW-5: rejects exec worker rollout and CASM_SELF in Codex parent verification", () => {
+    const fExec = fixture();
+    fExec.put(fExec.parentPath, [meta(PARENT, "exec")]);
+    assert.throws(
+      () =>
+        resolveCodexSession({
+          threadId: PARENT,
+          codexHome: fExec.home,
+          env: {},
+        }),
+      /codex exec/,
+    );
+
+    const fOrig = fixture();
+    fOrig.put(fOrig.parentPath, [
+      row("session_meta", {
+        id: PARENT,
+        cwd: ROOT,
+        source: "cli",
+        originator: "codex_exec",
+      }),
+    ]);
+    assert.throws(
+      () =>
+        resolveCodexSession({
+          threadId: PARENT,
+          codexHome: fOrig.home,
+          env: {},
+        }),
+      /codex exec/,
+    );
+
+    const fWorker = fixture();
+    assert.throws(
+      () =>
+        resolveCodexSession({
+          threadId: PARENT,
+          codexHome: fWorker.home,
+          env: { CASM_SELF: "codex:casm-1" },
+        }),
+      /CASM_SELF/,
+    );
+  });
 });

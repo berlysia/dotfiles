@@ -1,6 +1,8 @@
 #!/usr/bin/env node --test
 
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
+import { casmReviewHeader } from "../../lib/workflow-casm.ts";
 import {
   existsSync,
   lstatSync,
@@ -3447,5 +3449,617 @@ describe("workflow-cli: help contract (T1)", () => {
     assert.equal(r.exitCode, 0);
     assert.equal(r.stdout, text);
     assert.deepEqual(readdirSync(wf), []);
+  });
+});
+
+describe("workflow-cli: casm review sync and stamp union (DW-9, DW-25)", () => {
+  function casmCliFixture(
+    options: {
+      codex?: boolean;
+      sessionId?: string;
+      omitBaseline?: boolean;
+    } = {},
+  ) {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "workflow-casm-cli-")),
+    );
+    const sessionId =
+      options.sessionId ??
+      (options.codex
+        ? "11111111-1111-4111-8111-111111111111"
+        : "claude-sess-1");
+    const wf = join(root, ".tmp", "sessions", "abcd1234");
+    mkdirSync(wf, { recursive: true });
+    const specContent = buildSpecWithScope(
+      {
+        planStatus: "complete",
+        approvalStatus: "approved",
+        review: { verdict: "pass" },
+      },
+      ["home/a.ts"],
+    );
+    const specHash = computeWorkflowRepoPlanHash(specContent);
+    writeFileSync(join(wf, "spec.md"), specContent);
+    const basePlan = buildPlanNContent(
+      {
+        planStatus: "complete",
+        approvalStatus: "pending",
+        review: { verdict: "none" },
+      },
+      ["home/a.ts"],
+      specHash,
+    );
+    const planWithRound = `${basePlan}\n## Reviewer Outputs (Round 1)\n\n### logic-validator\n- verdict: pass\n\n### scope-justification-reviewer\n- verdict: pass\n`;
+    writeFileSync(join(wf, "plan-1.md"), planWithRound);
+    const hash = computeStampHash(planWithRound, "pass");
+    if (hash) {
+      appendEvidence(wf, "plan-1.md", hash, "none", null, {
+        reason: "casm cli test",
+      });
+    }
+    const baselineAt = new Date(NOW.getTime() - 10_000).toISOString();
+    if (!options.omitBaseline) {
+      writeFileSync(
+        join(wf, ".round-baseline"),
+        `1\t${baselineAt}\tplan-1.md\n`,
+      );
+    }
+
+    let codexSession:
+      | {
+          sessionId: string;
+          root: string;
+          rolloutPath: string;
+          codexHome: string;
+        }
+      | undefined;
+    let rolloutPath = "";
+    let codexMeta: Record<string, unknown> = {};
+    if (options.codex) {
+      const codexHome = join(root, "codex");
+      const folder = join(codexHome, "sessions", "2026", "09", "10");
+      mkdirSync(folder, { recursive: true });
+      rolloutPath = join(folder, `rollout-test-${sessionId}.jsonl`);
+      codexMeta = {
+        type: "session_meta",
+        timestamp: baselineAt,
+        payload: { id: sessionId, source: "cli", cwd: root },
+      };
+      writeFileSync(rolloutPath, `${JSON.stringify(codexMeta)}\n`);
+      codexSession = { sessionId, root, rolloutPath, codexHome };
+    }
+
+    const baseDeps = {
+      cwd: root,
+      wfDir: wf,
+      wfDirSource: "override" as const,
+      sessionId,
+      now: NOW,
+      ...(codexSession ? { codexSession } : {}),
+    };
+
+    const approveCodex = (
+      text = "approve plan-1.md",
+      at = new Date(NOW.getTime() + 1000).toISOString(),
+    ) => {
+      if (!rolloutPath) return;
+      writeFileSync(
+        rolloutPath,
+        `${JSON.stringify(codexMeta)}\n${JSON.stringify({ type: "response_item", timestamp: at, payload: { type: "message", id: "user-approval-casm-1", role: "user", content: [{ type: "input_text", text }] } })}\n`,
+      );
+    };
+
+    return { root, wf, baselineAt, baseDeps, approveCodex };
+  }
+
+  function makeV1Session(options: {
+    cwd: string;
+    header: string;
+    sha?: string;
+    startedAt?: string;
+    status?: string;
+    casmId?: string;
+  }) {
+    const casmId = options.casmId ?? "11111111-2222-4333-8444-555555555555";
+    const startedAt =
+      options.startedAt ?? new Date(NOW.getTime() + 2000).toISOString();
+    const finishedAt = new Date(Date.parse(startedAt) + 3000).toISOString();
+    return {
+      schemaVersion: 1,
+      handle: `codex:native-${casmId}`,
+      aliases: [`codex:casm-${casmId}`, `codex:native-${casmId}`],
+      agent: "codex",
+      nativeId: `native-${casmId}`,
+      status: options.status ?? "done",
+      result: "ok\nverdict: pass",
+      reason: null,
+      cwd: options.cwd,
+      model: null,
+      effort: "high",
+      startedAt,
+      finishedAt,
+      turns: [
+        {
+          status:
+            options.status === "running" ? "done" : (options.status ?? "done"),
+          reason: null,
+          startedAt,
+          finishedAt,
+          promptSha256: options.sha ?? "e".repeat(64),
+          promptFirstLine: options.header,
+        },
+      ],
+      board: {
+        access: "none",
+        id: null,
+        tainted: false,
+        written: 0,
+        rejected: 0,
+        reason: null,
+      },
+      mode: "read-only",
+      worktree: null,
+    };
+  }
+
+  it("contract DW-25: review-request --via casm, --seal-nonce, and sync record casm evidence idempotently without Codex session", () => {
+    const { root, wf, baseDeps } = casmCliFixture({ sessionId: "" });
+    const reqRes = runWorkflowCli(
+      [
+        "review-request",
+        "plan-1.md",
+        "--reviewer",
+        "logic-validator",
+        "--via",
+        "casm",
+      ],
+      baseDeps,
+    );
+    assert.equal(reqRes.exitCode, 0, reqRes.stderr);
+    const reqJson = JSON.parse(reqRes.stdout) as {
+      via: string;
+      nonce: string;
+      message_prefix: string;
+      instruction: string;
+    };
+    assert.equal(reqJson.via, "casm");
+    assert.match(reqJson.nonce, /^[0-9a-f]{32}$/);
+    const expectedHeader = casmReviewHeader({
+      doc: join(wf, "plan-1.md"),
+      round: 1,
+      reviewer: "logic-validator",
+      nonce: reqJson.nonce,
+    });
+    assert.equal(reqJson.message_prefix, expectedHeader);
+
+    // 2048-byte limit on message_prefix rejects overly long doc paths.
+    const longWf = join(root, ".tmp", "sessions", "abcd1234", "a".repeat(2000));
+    const tooLong = runWorkflowCli(
+      [
+        "review-request",
+        "plan-1.md",
+        "--reviewer",
+        "logic-validator",
+        "--via",
+        "casm",
+        "--wf-dir",
+        longWf,
+      ],
+      baseDeps,
+    );
+    assert.equal(tooLong.exitCode, 1);
+
+    const promptBody = `${reqJson.message_prefix}\nReview body`;
+    const sha = createHash("sha256").update(promptBody, "utf8").digest("hex");
+    const sealRes = runWorkflowCli(
+      [
+        "review-request",
+        "plan-1.md",
+        "--reviewer",
+        "logic-validator",
+        "--via",
+        "casm",
+        "--seal-nonce",
+        reqJson.nonce,
+        "--prompt-sha256",
+        sha,
+      ],
+      baseDeps,
+    );
+    assert.equal(sealRes.exitCode, 0, sealRes.stderr);
+    assert.deepEqual(JSON.parse(sealRes.stdout), {
+      via: "casm",
+      nonce: reqJson.nonce,
+      prompt_sha256: sha,
+      sealed: true,
+    });
+
+    // Idempotent repeat seal succeeds; conflicting hash and another session fail.
+    assert.equal(
+      runWorkflowCli(
+        [
+          "review-request",
+          "plan-1.md",
+          "--reviewer",
+          "logic-validator",
+          "--via",
+          "casm",
+          "--seal-nonce",
+          reqJson.nonce,
+          "--prompt-sha256",
+          sha,
+        ],
+        baseDeps,
+      ).exitCode,
+      0,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "review-request",
+          "plan-1.md",
+          "--reviewer",
+          "logic-validator",
+          "--via",
+          "casm",
+          "--seal-nonce",
+          reqJson.nonce,
+          "--prompt-sha256",
+          "f".repeat(64),
+        ],
+        baseDeps,
+      ).exitCode,
+      1,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "review-request",
+          "plan-1.md",
+          "--reviewer",
+          "logic-validator",
+          "--via",
+          "casm",
+          "--seal-nonce",
+          reqJson.nonce,
+          "--prompt-sha256",
+          sha,
+        ],
+        { ...baseDeps, sessionId: "other-session" },
+      ).exitCode,
+      1,
+    );
+
+    // Outdated CLI on empty history exits 1 with recovery hint.
+    const outdated = runWorkflowCli(["sync", "plan-1.md"], {
+      ...baseDeps,
+      readCasmSessions: () => ({ sessions: [], supportsContractV1: false }),
+    });
+    assert.equal(outdated.exitCode, 1);
+    assert.match(outdated.stderr, /chezmoi apply --refresh-externals/);
+
+    const startedAt = new Date(NOW.getTime() + 5000).toISOString();
+    const sessionRow = makeV1Session({
+      cwd: root,
+      header: reqJson.message_prefix,
+      sha,
+      startedAt,
+      casmId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    });
+    const syncDeps = {
+      ...baseDeps,
+      readCasmSessions: () => ({
+        sessions: [sessionRow],
+        supportsContractV1: true,
+      }),
+    };
+    const sync1 = runWorkflowCli(["sync", "plan-1.md"], syncDeps);
+    assert.equal(sync1.exitCode, 0, sync1.stderr);
+    assert.match(sync1.stdout, /verified casm reviewer runs: 1/);
+
+    // Repeat sync and cross-session sync do not duplicate the same (doc, round, casmId).
+    assert.equal(runWorkflowCli(["sync", "plan-1.md"], syncDeps).exitCode, 0);
+    assert.equal(
+      runWorkflowCli(["sync", "plan-1.md"], {
+        ...syncDeps,
+        sessionId: "claude-handoff-sess",
+      }).exitCode,
+      0,
+    );
+    const runLines = readFileSync(join(wf, "reviewer-runs.casm.jsonl"), "utf8")
+      .trim()
+      .split("\n");
+    assert.equal(runLines.length, 1);
+    const firstRunLine = runLines[0];
+    assert.ok(firstRunLine !== undefined);
+    const savedRun = JSON.parse(firstRunLine) as {
+      session: string;
+      at: string;
+      casmId: string;
+    };
+    assert.equal(savedRun.session, "");
+    assert.equal(savedRun.at, startedAt);
+    assert.equal(savedRun.casmId, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+
+    // 0 scoped casm requests skips readCasmSessions cleanly.
+    const emptyFix = casmCliFixture({ sessionId: "claude-zero" });
+    let called = false;
+    const zeroSync = runWorkflowCli(["sync", "plan-1.md"], {
+      ...emptyFix.baseDeps,
+      readCasmSessions: () => {
+        called = true;
+        return { sessions: [], supportsContractV1: true };
+      },
+    });
+    assert.equal(zeroSync.exitCode, 0, zeroSync.stderr);
+    assert.equal(called, false);
+
+    // Running casm request alongside valid Codex approval still approves cleanly with exit 0.
+    const mixed = casmCliFixture({ codex: true });
+    recordApprovalsForTest(mixed.wf);
+    const mixedSpecHash = computeWorkflowRepoPlanHash(
+      readFileSync(join(mixed.wf, "spec.md"), "utf8"),
+    );
+    const mixedPlan = `${buildPlanNContent(
+      {
+        planStatus: "complete",
+        approvalStatus: "pending",
+        review: { verdict: "pass" },
+      },
+      ["home/a.ts"],
+      mixedSpecHash,
+    )}\n## Reviewer Outputs (Round 1)\n\n### logic-validator\n- verdict: pass\n\n### scope-justification-reviewer\n- verdict: pass\n`;
+    writeFileSync(join(mixed.wf, "plan-1.md"), mixedPlan);
+    const hashReady = computeStampHash(mixedPlan, "pass");
+    if (hashReady) {
+      appendEvidence(mixed.wf, "plan-1.md", hashReady, "none", null, {
+        reason: "mixed test",
+      });
+    }
+    const mixedReq = JSON.parse(
+      runWorkflowCli(
+        [
+          "review-request",
+          "plan-1.md",
+          "--reviewer",
+          "logic-validator",
+          "--via",
+          "casm",
+        ],
+        mixed.baseDeps,
+      ).stdout,
+    ) as { message_prefix: string };
+    assert.equal(runWorkflowCli(["ask-approval"], mixed.baseDeps).exitCode, 0);
+    mixed.approveCodex();
+    const mixedSync = runWorkflowCli(["sync", "plan-1.md"], {
+      ...mixed.baseDeps,
+      readCasmSessions: () => ({
+        sessions: [
+          makeV1Session({
+            cwd: mixed.root,
+            header: mixedReq.message_prefix,
+            status: "running",
+          }),
+        ],
+        supportsContractV1: true,
+      }),
+    });
+    assert.equal(mixedSync.exitCode, 0, mixedSync.stderr);
+    assert.match(mixedSync.stdout, /approved: plan-1\.md/);
+    assert.match(mixedSync.stdout, /verified casm reviewer runs: 0/);
+  });
+
+  it("contract DW-9: stamp applies per-caller native ledger union with scoped casm runs and never reads .log in Codex or Antigravity", () => {
+    const validAt = new Date(NOW.getTime() + 1000).toISOString();
+    const staleAt = "2026-09-09T00:00:00.000Z";
+
+    // 1. Claude caller: reviewer-runs.log union reviewer-runs.casm.jsonl (own session or "").
+    const claudeFix = casmCliFixture({ sessionId: "claude-1" });
+    seedTriage(claudeFix.wf, "plan-1.md");
+    writeFileSync(
+      join(claudeFix.wf, "reviewer-runs.log"),
+      `claude-1\tlogic-validator\t${validAt}\tplan-1.md\t1\n`,
+    );
+    // Unrelated session and stale row alone cannot satisfy scope-justification-reviewer.
+    writeFileSync(
+      join(claudeFix.wf, "reviewer-runs.casm.jsonl"),
+      `${[
+        JSON.stringify({
+          session: "other-session",
+          doc: join(claudeFix.wf, "plan-1.md"),
+          round: 1,
+          reviewer: "scope-justification-reviewer",
+          at: validAt,
+          casmId: "id-other",
+        }),
+        JSON.stringify({
+          session: "",
+          doc: join(claudeFix.wf, "plan-1.md"),
+          round: 1,
+          reviewer: "scope-justification-reviewer",
+          at: staleAt,
+          casmId: "id-stale",
+        }),
+      ].join("\n")}\n`,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        claudeFix.baseDeps,
+      ).exitCode,
+      1,
+    );
+    writeFileSync(
+      join(claudeFix.wf, "reviewer-runs.casm.jsonl"),
+      `${JSON.stringify({ session: "", doc: join(claudeFix.wf, "plan-1.md"), round: 1, reviewer: "scope-justification-reviewer", at: validAt, casmId: "id-ok" })}\n`,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        claudeFix.baseDeps,
+      ).exitCode,
+      0,
+    );
+
+    // 1b. sessionWideBaseline() fallback when .round-baseline is absent.
+    const noBase = casmCliFixture({
+      sessionId: "claude-nobase",
+      omitBaseline: true,
+    });
+    seedTriage(noBase.wf, "plan-1.md");
+    writeFileSync(
+      join(noBase.wf, "reviewer-runs.casm.jsonl"),
+      `${[
+        JSON.stringify({
+          session: "claude-nobase",
+          doc: join(noBase.wf, "plan-1.md"),
+          round: 1,
+          reviewer: "logic-validator",
+          at: validAt,
+          casmId: "nb-1",
+        }),
+        JSON.stringify({
+          session: "",
+          doc: join(noBase.wf, "plan-1.md"),
+          round: 1,
+          reviewer: "scope-justification-reviewer",
+          at: validAt,
+          casmId: "nb-2",
+        }),
+      ].join("\n")}\n`,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        noBase.baseDeps,
+      ).exitCode,
+      0,
+    );
+
+    // 2. Codex caller: ignores reviewer-runs.log, reads union of codex.jsonl + casm.jsonl.
+    const codexFix = casmCliFixture({ codex: true });
+    seedTriage(codexFix.wf, "plan-1.md");
+    writeFileSync(
+      join(codexFix.wf, "reviewer-runs.log"),
+      `s\tlogic-validator\t${validAt}\tplan-1.md\t1\ns\tscope-justification-reviewer\t${validAt}\tplan-1.md\t1\n`,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        codexFix.baseDeps,
+      ).exitCode,
+      1,
+    );
+    writeFileSync(
+      join(codexFix.wf, "reviewer-runs.codex.jsonl"),
+      `${JSON.stringify({ session: codexFix.baseDeps.sessionId, doc: join(codexFix.wf, "plan-1.md"), round: 1, reviewer: "logic-validator", at: validAt, callId: "call-1" })}\n`,
+    );
+    writeFileSync(
+      join(codexFix.wf, "reviewer-runs.casm.jsonl"),
+      `${JSON.stringify({ session: codexFix.baseDeps.sessionId, doc: join(codexFix.wf, "plan-1.md"), round: 1, reviewer: "scope-justification-reviewer", at: validAt, casmId: "casm-2" })}\n`,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        codexFix.baseDeps,
+      ).exitCode,
+      0,
+    );
+
+    // 3. Antigravity / sessionless caller (sessionId === ""): ignores .log and non-empty sessions; passes with session: "".
+    const agFix = casmCliFixture({ sessionId: "" });
+    seedTriage(agFix.wf, "plan-1.md");
+    writeFileSync(
+      join(agFix.wf, "reviewer-runs.log"),
+      `s\tlogic-validator\t${validAt}\tplan-1.md\t1\ns\tscope-justification-reviewer\t${validAt}\tplan-1.md\t1\n`,
+    );
+    writeFileSync(
+      join(agFix.wf, "reviewer-runs.casm.jsonl"),
+      `${JSON.stringify({ session: "some-claude-session", doc: join(agFix.wf, "plan-1.md"), round: 1, reviewer: "logic-validator", at: validAt, casmId: "ag-other" })}\n`,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        agFix.baseDeps,
+      ).exitCode,
+      1,
+    );
+    writeFileSync(
+      join(agFix.wf, "reviewer-runs.casm.jsonl"),
+      `${[
+        JSON.stringify({
+          session: "",
+          doc: join(agFix.wf, "plan-1.md"),
+          round: 1,
+          reviewer: "logic-validator",
+          at: validAt,
+          casmId: "ag-1",
+        }),
+        JSON.stringify({
+          session: "",
+          doc: join(agFix.wf, "plan-1.md"),
+          round: 1,
+          reviewer: "scope-justification-reviewer",
+          at: validAt,
+          casmId: "ag-2",
+        }),
+      ].join("\n")}\n`,
+    );
+    assert.equal(
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        agFix.baseDeps,
+      ).exitCode,
+      0,
+    );
   });
 });

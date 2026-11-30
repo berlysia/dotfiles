@@ -21,6 +21,7 @@ import {
   CONTRACT_DELTA_FORMAT,
   parseContractDelta,
 } from "../lib/contract-delta.ts";
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
@@ -34,12 +35,22 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { userInfo } from "node:os";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { computeReviewHash, computeStampHash } from "../lib/document-hash.ts";
 import { expandTilde } from "../lib/path-utils.ts";
 import {
@@ -115,6 +126,19 @@ import {
   readImplNotes,
 } from "../lib/workflow-impl-notes.ts";
 import { recordOne } from "../lib/workflow-approval-record.ts";
+import {
+  CASM_HEADER_MAX_BYTES,
+  CASM_REQUESTS,
+  CASM_RUNS,
+  casmReviewHeader,
+  collectCasmReviewRuns,
+  parseCasmRequests,
+  parseCasmRuns,
+  sealCasmRequest,
+  type CasmLsProbeResult,
+  type CasmReviewRequest,
+  type CasmRunRow,
+} from "../lib/workflow-casm.ts";
 import { findLinkedWorktree, spellWorktreeTmp } from "../lib/shared-tmp.ts";
 
 /** Where a workflow dir came from. `override` is a --wf-dir flag. */
@@ -135,10 +159,54 @@ export interface RunWorkflowCliDeps {
   sessionId: string;
   now: Date;
   codexSession?: CodexSession;
+  /** Reader for casm `ls --json` and v1 capability probe; injected by resolveCliDeps. */
+  readCasmSessions?: () => CasmLsProbeResult;
   /** Test-only override for the ledger path; defaults to `<wfDir>/reviewer-runs.log`. */
   ledgerPath?: string | undefined;
   /** Test-only override for `reset`'s rename, so a mid-way failure can be injected; defaults to `renameSync`. */
   renameEntry?: ((from: string, to: string) => void) | undefined;
+}
+
+function safeRealpath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+export function defaultReadCasmSessions(): CasmLsProbeResult {
+  const passwdHome = userInfo().homedir;
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, HOME: passwdHome };
+  delete childEnv.CASM_SRC;
+  delete childEnv.XDG_STATE_HOME;
+  const bin = join(passwdHome, ".local", "bin", "casm");
+  const res = spawnSync(bin, ["ls", "--json"], {
+    encoding: "utf8",
+    env: childEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (res.error) throw res.error;
+  if (res.status !== 0) {
+    throw new Error(
+      `casm ls --json failed (exit ${String(res.status)}): ${(res.stderr || "").trim()}`,
+    );
+  }
+  const parsed: unknown = JSON.parse(res.stdout || "[]");
+  if (!Array.isArray(parsed)) {
+    throw new Error("casm ls --json did not return an array");
+  }
+  let supportsContractV1 = true;
+  if (parsed.length === 0) {
+    const help = spawnSync(bin, ["--help"], {
+      encoding: "utf8",
+      env: childEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    supportsContractV1 =
+      help.status === 0 && (help.stdout ?? "").includes("--effort");
+  }
+  return { sessions: parsed, supportsContractV1 };
 }
 
 export interface RunWorkflowCliResult {
@@ -198,6 +266,7 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
           wfDir: resolution.dir,
           wfDirSource: resolution.source === "env" ? "env" : "derived",
           codexSession: session,
+          readCasmSessions: defaultReadCasmSessions,
         },
         warning:
           resolution.source === "env-rejected"
@@ -231,6 +300,7 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
           wfDirSource: "none",
           sessionId,
           now,
+          readCasmSessions: defaultReadCasmSessions,
         },
         warning: null,
       };
@@ -251,6 +321,7 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
           wfDirSource: "none",
           sessionId,
           now,
+          readCasmSessions: defaultReadCasmSessions,
         },
         warning: null,
       };
@@ -270,6 +341,7 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
       wfDirSource: resolution.source === "env" ? "env" : "derived",
       sessionId,
       now,
+      readCasmSessions: defaultReadCasmSessions,
     },
     warning:
       resolution.source === "env-rejected"
@@ -375,14 +447,17 @@ commands:
   stamp <doc>                 record the round verdict and hash
   triage <doc>                record the intent alignment triage result
   ask-approval                print the approval question text
-  sync <doc>                  import verified Codex reviews and user approval
-  review-request <doc>        register a Codex reviewer assignment before launch
+  sync <doc>                  import verified Codex/casm reviews and user approval
+  review-request <doc>        register a Codex or casm (--via casm) reviewer assignment; optionally bind prompt SHA-256 (--seal-nonce)
   reset                       archive the workflow dir contents (needs --confirm)
 
 flags:
   --full                      round: a full round (Key Decisions changed)
   --verdict pass   stamp: the round verdict
   --reviewers <a+b>           stamp: the reviewers that ran
+  --via <codex|casm>          review-request: assignment target (default: codex)
+  --seal-nonce <32hex>        review-request --via casm: bind finalized prompt SHA-256 once
+  --prompt-sha256 <64hex>     review-request --via casm: prompt SHA-256 hex digest
   --extend --reason "<why>"   round: extend after the human requests another review
   --adopted <N>               triage: findings adopted
   --excluded <M>              triage: findings excluded
@@ -1239,14 +1314,12 @@ function cmdStamp(
   const usedFallback = baselineFromRound === null;
   const baselineTime = baselineFromRound ?? sessionWideBaseline();
 
-  const ranSlugs = readLedgerSlugsAtOrAfter(
-    ledgerPath,
-    baselineTime,
-    docName,
-    currentRound,
-  );
-  if (deps.codexSession) {
-    ranSlugs.clear();
+  const isCodex = Boolean(deps.codexSession);
+  const isClaude = !isCodex && deps.sessionId !== "";
+  const ranSlugs = isClaude
+    ? readLedgerSlugsAtOrAfter(ledgerPath, baselineTime, docName, currentRound)
+    : new Set<string>();
+  if (isCodex) {
     try {
       for (const row of readCodexRuns(wfDir)) {
         if (
@@ -1261,6 +1334,29 @@ function cmdStamp(
     } catch (error) {
       return err(`cannot read Codex reviewer evidence: ${String(error)}`);
     }
+  }
+  try {
+    const baselineMs = Date.parse(baselineTime);
+    const casmText = readOwnedState(resolve(wfDir, CASM_RUNS));
+    for (const row of parseCasmRuns(casmText)) {
+      const atMs = Date.parse(row.at);
+      const sessionMatches =
+        deps.sessionId === ""
+          ? row.session === ""
+          : row.session === deps.sessionId || row.session === "";
+      if (
+        sessionMatches &&
+        row.doc === docPath &&
+        row.round === currentRound &&
+        Number.isFinite(baselineMs) &&
+        Number.isFinite(atMs) &&
+        atMs >= baselineMs
+      ) {
+        ranSlugs.add(row.reviewer);
+      }
+    }
+  } catch (error) {
+    return err(`cannot read casm reviewer evidence: ${String(error)}`);
   }
   const missing = mandatorySlugs.filter((slug) => !ranSlugs.has(slug));
 
@@ -1367,8 +1463,12 @@ interface CodexApprovalRequest {
   consumed: string[];
 }
 
-/** Metadata only; neither state file contains conversation text. */
-function readCodexState(path: string): string | null {
+const STATE_LOCK_STALE_MS = 30_000;
+const STATE_LOCK_TIMEOUT_MS = 2_000;
+const SLEEP_VIEW = new Int32Array(new SharedArrayBuffer(4));
+
+/** Owned bounded state reader shared by Codex and casm ledgers. */
+function readOwnedState(path: string): string | null {
   let fd: number;
   try {
     fd = openSync(
@@ -1394,7 +1494,7 @@ function readCodexState(path: string): string | null {
   }
 }
 
-function writeCodexState(path: string, text: string): void {
+function writeOwnedState(path: string, text: string): void {
   if (Buffer.byteLength(text) > CODEX_STATE_LIMIT)
     throw new Error("Codex state exceeds its size limit");
   const fd = openSync(
@@ -1418,8 +1518,93 @@ function writeCodexState(path: string, text: string): void {
   }
 }
 
+function writeOwnedStateAtomic(path: string, text: string): void {
+  if (Buffer.byteLength(text) > CODEX_STATE_LIMIT)
+    throw new Error("workflow state exceeds its size limit");
+  if (existsSync(path)) {
+    const existingStat = lstatSync(path);
+    if (
+      !existingStat.isFile() ||
+      (process.getuid && existingStat.uid !== process.getuid())
+    ) {
+      throw new Error("workflow state target must be an owned regular file");
+    }
+  }
+  const tmpPath = `${path}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+  const fd = openSync(
+    tmpPath,
+    fsConstants.O_WRONLY |
+      fsConstants.O_CREAT |
+      fsConstants.O_EXCL |
+      fsConstants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    writeSync(fd, text, 0, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    renameSync(tmpPath, path);
+  } catch (error) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup failure on rename error
+    }
+    throw error;
+  }
+}
+
+function withOwnedStateLock<T>(
+  wfDir: string,
+  lockName: string,
+  fn: () => T,
+): T {
+  const lockPath = resolve(wfDir, lockName);
+  const deadline = Date.now() + STATE_LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      const fd = openSync(
+        lockPath,
+        fsConstants.O_CREAT |
+          fsConstants.O_EXCL |
+          fsConstants.O_WRONLY |
+          fsConstants.O_NOFOLLOW,
+        0o600,
+      );
+      closeSync(fd);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try {
+        const stat = lstatSync(lockPath);
+        if (stat.isFile() && Date.now() - stat.mtimeMs > STATE_LOCK_STALE_MS) {
+          unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`timed out acquiring state lock: ${lockName}`);
+      }
+      Atomics.wait(SLEEP_VIEW, 0, 0, 10);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      // ignore if lock file was removed externally
+    }
+  }
+}
+
 function readCodexRuns(wfDir: string): CodexRunRow[] {
-  const text = readCodexState(resolve(wfDir, CODEX_RUNS));
+  const text = readOwnedState(resolve(wfDir, CODEX_RUNS));
   if (text === null) return [];
   return text
     .split("\n")
@@ -1455,7 +1640,7 @@ function readCodexRuns(wfDir: string): CodexRunRow[] {
 }
 
 function readCodexRequests(wfDir: string): CodexReviewRequest[] {
-  const text = readCodexState(resolve(wfDir, CODEX_REQUESTS));
+  const text = readOwnedState(resolve(wfDir, CODEX_REQUESTS));
   if (text === null) return [];
   return text
     .split("\n")
@@ -1503,9 +1688,11 @@ function cmdReviewRequest(
   args: string[],
   deps: RunWorkflowCliDeps,
 ): RunWorkflowCliResult {
-  if (!deps.codexSession)
-    return err("review-request requires a verified Codex session");
   const { positional, flags } = parseArgs(args);
+  const via = flags.via ?? "codex";
+  if (via !== "codex" && via !== "casm") {
+    return err("review-request --via must be codex or casm");
+  }
   const doc = positional[0];
   const reviewer = flags.reviewer;
   if (!doc || bareDocumentNameError(doc))
@@ -1515,6 +1702,100 @@ function cmdReviewRequest(
   const resolvedDir = resolveTargetWfDir(flags, deps);
   if (resolvedDir.error !== undefined) return err(resolvedDir.error);
   const { wfDir, warning } = resolvedDir;
+
+  if (via === "casm") {
+    try {
+      const docPath = resolve(wfDir, doc);
+      const round = countReviewerOutputsRounds(readFileSync(docPath, "utf8"));
+      const baseline = readRoundBaselineTime(wfDir, round, doc);
+      if (baseline === null)
+        return err("review-request requires a recorded round baseline");
+      const sealNonce = flags["seal-nonce"];
+      const promptSha256 = flags["prompt-sha256"];
+      if (sealNonce !== undefined || promptSha256 !== undefined) {
+        if (!sealNonce || !promptSha256) {
+          return err(
+            "review-request --via casm --seal-nonce requires both --seal-nonce and --prompt-sha256",
+          );
+        }
+        const requestsPath = resolve(wfDir, CASM_REQUESTS);
+        withOwnedStateLock(wfDir, ".casm-state.lock", () => {
+          const requests = parseCasmRequests(readOwnedState(requestsPath));
+          const sealed = sealCasmRequest(requests, {
+            wfDir,
+            session: deps.sessionId,
+            doc: docPath,
+            round,
+            reviewer,
+            nonce: sealNonce,
+            promptSha256,
+          });
+          if (!sealed.alreadySealed) {
+            writeOwnedStateAtomic(
+              requestsPath,
+              `${sealed.requests.map((row) => JSON.stringify(row)).join("\n")}\n`,
+            );
+          }
+        });
+        return ok(
+          `${JSON.stringify({
+            via: "casm",
+            nonce: sealNonce,
+            prompt_sha256: promptSha256,
+            sealed: true,
+          })}\n`,
+          warning,
+        );
+      }
+
+      const nonce = randomBytes(16).toString("hex");
+      const messagePrefix = casmReviewHeader({
+        doc: docPath,
+        round,
+        reviewer,
+        nonce,
+      });
+      if (Buffer.byteLength(messagePrefix, "utf8") > CASM_HEADER_MAX_BYTES) {
+        return err(
+          `casm review message_prefix exceeds ${CASM_HEADER_MAX_BYTES} UTF-8 bytes`,
+        );
+      }
+      const entry: CasmReviewRequest = {
+        wfDir,
+        session: deps.sessionId,
+        doc: docPath,
+        round,
+        reviewer,
+        baseline,
+        nonce,
+        at: deps.now.toISOString(),
+      };
+      const requestsPath = resolve(wfDir, CASM_REQUESTS);
+      withOwnedStateLock(wfDir, ".casm-state.lock", () => {
+        const existing = parseCasmRequests(readOwnedState(requestsPath));
+        existing.push(entry);
+        writeOwnedStateAtomic(
+          requestsPath,
+          `${existing.map((row) => JSON.stringify(row)).join("\n")}\n`,
+        );
+      });
+      return ok(
+        `${JSON.stringify({
+          via: "casm",
+          nonce,
+          message_prefix: messagePrefix,
+          instruction:
+            "Use this exact message_prefix as line 1 of the casm --read-only --board none prompt, optionally seal with --seal-nonce and --prompt-sha256, then run workflow-cli sync <doc>.",
+        })}\n`,
+        warning,
+      );
+    } catch (error) {
+      return err(`casm review request failed: ${String(error)}`);
+    }
+  }
+
+  if (!deps.codexSession)
+    return err("review-request requires a verified Codex session");
   try {
     const docPath = resolve(wfDir, doc);
     const round = countReviewerOutputsRounds(readFileSync(docPath, "utf8"));
@@ -1548,7 +1829,7 @@ function cmdReviewRequest(
       ...(target === undefined ? {} : { target }),
     };
     const requests = [...readCodexRequests(wfDir), request];
-    writeCodexState(
+    writeOwnedState(
       resolve(wfDir, CODEX_REQUESTS),
       `${requests.map((row) => JSON.stringify(row)).join("\n")}\n`,
     );
@@ -1570,7 +1851,7 @@ function cmdReviewRequest(
 }
 
 function readCodexApprovalRequest(wfDir: string): CodexApprovalRequest | null {
-  const text = readCodexState(resolve(wfDir, CODEX_APPROVAL_REQUEST));
+  const text = readOwnedState(resolve(wfDir, CODEX_APPROVAL_REQUEST));
   if (text === null) return null;
   const value: unknown = JSON.parse(text);
   if (typeof value !== "object" || value === null)
@@ -1620,8 +1901,6 @@ function cmdSync(
   args: string[],
   deps: RunWorkflowCliDeps,
 ): RunWorkflowCliResult {
-  if (!deps.codexSession)
-    return err("sync requires a verified Codex session (CODEX_THREAD_ID)");
   const { positional, flags } = parseArgs(args);
   const doc = positional[0];
   if (!doc) return err("sync requires a document name");
@@ -1638,109 +1917,168 @@ function cmdSync(
       return err(
         "sync requires a recorded round baseline; run workflow-cli round first",
       );
-    const runs = collectCodexReviewRuns({
-      session: deps.codexSession,
-      doc: docPath,
-      round,
-      baseline,
-      requests: readCodexRequests(wfDir),
-    });
-    const existing = readCodexRuns(wfDir);
-    const identity = (row: CodexRunRow) =>
-      JSON.stringify([row.session, row.doc, row.round, row.callId]);
-    const seen = new Set(existing.map(identity));
-    for (const run of runs) {
-      if (!seen.has(identity(run))) {
-        // Keep metadata only. Review text stays in the harness transcript.
-        existing.push({
-          session: run.session,
-          doc: run.doc,
-          round: run.round,
-          reviewer: run.reviewer,
-          at: run.at,
-          callId: run.callId,
+    const notes: string[] = [];
+    if (deps.codexSession) {
+      const runs = collectCodexReviewRuns({
+        session: deps.codexSession,
+        doc: docPath,
+        round,
+        baseline,
+        requests: readCodexRequests(wfDir),
+      });
+      const existing = readCodexRuns(wfDir);
+      const identity = (row: CodexRunRow) =>
+        JSON.stringify([row.session, row.doc, row.round, row.callId]);
+      const seen = new Set(existing.map(identity));
+      for (const run of runs) {
+        if (!seen.has(identity(run))) {
+          // Keep metadata only. Review text stays in the harness transcript.
+          existing.push({
+            session: run.session,
+            doc: run.doc,
+            round: run.round,
+            reviewer: run.reviewer,
+            at: run.at,
+            callId: run.callId,
+          });
+          seen.add(identity(run));
+        }
+      }
+      writeOwnedState(
+        resolve(wfDir, CODEX_RUNS),
+        existing.map((row) => JSON.stringify(row)).join("\n") +
+          (existing.length ? "\n" : ""),
+      );
+      notes.push(
+        `verified Codex reviewer runs: ${runs.length} for ${doc} round ${round}`,
+      );
+      const request = readCodexApprovalRequest(wfDir);
+      if (request !== null) {
+        if (request.session !== deps.sessionId)
+          return err(
+            "approval request belongs to another Codex session; ask-approval again",
+          );
+        const approval = findCodexApproval({
+          session: deps.codexSession,
+          after: request.at,
+          docs: request.docs.map((item) => item.name),
         });
-        seen.add(identity(run));
+        if (approval !== null) {
+          const consumptionKey = (name: string) =>
+            JSON.stringify([approval.eventId, name]);
+          const targets = request.docs.filter(
+            (item) =>
+              approval.docs.includes(item.name) &&
+              !request.consumed.includes(consumptionKey(item.name)),
+          );
+          if (targets.length === 0)
+            notes.push(
+              "user approval already consumed; a revocation remains in effect",
+            );
+          const ready = targets.map((item) => ({
+            ...item,
+            readiness: evaluateApprovalReadiness(wfDir, item.name),
+          }));
+          if (
+            ready.some(
+              (item) =>
+                item.readiness.hash !== item.hash ||
+                (!item.readiness.ready && !item.readiness.alreadyApproved),
+            )
+          ) {
+            return err(
+              "approval rejected: document changed or is not ready; review and ask-approval again",
+            );
+          }
+          for (const item of ready) {
+            // Consume first: a crash must require a fresh approval, never replay a revoked one.
+            request.consumed.push(consumptionKey(item.name));
+            writeOwnedState(
+              resolve(wfDir, CODEX_APPROVAL_REQUEST),
+              `${JSON.stringify(request)}\n`,
+            );
+            if (item.readiness.alreadyApproved) {
+              notes.push(`already approved: ${item.name}`);
+              continue;
+            }
+            const result = recordOne(
+              wfDir,
+              item.name,
+              item.hash,
+              deps.sessionId,
+              approval.at,
+              "utterance",
+            );
+            if (result.state !== "recorded")
+              return err(
+                `approval could not be recorded: ${item.name} (${result.detail})`,
+              );
+            notes.push(`approved: ${item.name} hash=${item.hash}`);
+          }
+        } else notes.push("no matching user approval after the request");
       }
     }
-    writeCodexState(
-      resolve(wfDir, CODEX_RUNS),
-      existing.map((row) => JSON.stringify(row)).join("\n") +
-        (existing.length ? "\n" : ""),
+
+    const allCasmRequests = parseCasmRequests(
+      readOwnedState(resolve(wfDir, CASM_REQUESTS)),
     );
-    const notes = [
-      `verified Codex reviewer runs: ${runs.length} for ${doc} round ${round}`,
-    ];
-    const request = readCodexApprovalRequest(wfDir);
-    if (request !== null) {
-      if (request.session !== deps.sessionId)
-        return err(
-          "approval request belongs to another Codex session; ask-approval again",
-        );
-      const approval = findCodexApproval({
-        session: deps.codexSession,
-        after: request.at,
-        docs: request.docs.map((item) => item.name),
+    const scopedCasmRequests = allCasmRequests.filter(
+      (req) =>
+        req.doc === docPath &&
+        req.round === round &&
+        (req.session === deps.sessionId || req.session === ""),
+    );
+    if (scopedCasmRequests.length === 0) {
+      if (!deps.codexSession) {
+        notes.push(`verified casm reviewer runs: 0 for ${doc} round ${round}`);
+      }
+    } else {
+      if (!deps.readCasmSessions) {
+        return err("casm session reader is not configured");
+      }
+      const probe = deps.readCasmSessions();
+      const casmRuns = collectCasmReviewRuns({
+        probe,
+        requests: scopedCasmRequests,
+        doc: docPath,
+        round,
+        sessionId: deps.sessionId,
+        projectRootReal: safeRealpath(deps.cwd),
+        normalizePath: safeRealpath,
       });
-      if (approval !== null) {
-        const consumptionKey = (name: string) =>
-          JSON.stringify([approval.eventId, name]);
-        const targets = request.docs.filter(
-          (item) =>
-            approval.docs.includes(item.name) &&
-            !request.consumed.includes(consumptionKey(item.name)),
-        );
-        if (targets.length === 0)
-          notes.push(
-            "user approval already consumed; a revocation remains in effect",
-          );
-        const ready = targets.map((item) => ({
-          ...item,
-          readiness: evaluateApprovalReadiness(wfDir, item.name),
-        }));
-        if (
-          ready.some(
-            (item) =>
-              item.readiness.hash !== item.hash ||
-              (!item.readiness.ready && !item.readiness.alreadyApproved),
-          )
-        ) {
-          return err(
-            "approval rejected: document changed or is not ready; review and ask-approval again",
-          );
-        }
-        for (const item of ready) {
-          // Consume first: a crash must require a fresh approval, never replay a revoked one.
-          request.consumed.push(consumptionKey(item.name));
-          writeCodexState(
-            resolve(wfDir, CODEX_APPROVAL_REQUEST),
-            `${JSON.stringify(request)}\n`,
-          );
-          if (item.readiness.alreadyApproved) {
-            notes.push(`already approved: ${item.name}`);
-            continue;
+      const casmRunsPath = resolve(wfDir, CASM_RUNS);
+      withOwnedStateLock(wfDir, ".casm-state.lock", () => {
+        const existing = parseCasmRuns(readOwnedState(casmRunsPath));
+        // Omit session from dedup key so one casm execution cannot be credited under multiple sessions.
+        const identity = (row: CasmRunRow) =>
+          JSON.stringify([row.doc, row.round, row.casmId]);
+        const seen = new Set(existing.map(identity));
+        let changed = false;
+        for (const run of casmRuns) {
+          if (!seen.has(identity(run))) {
+            existing.push(run);
+            seen.add(identity(run));
+            changed = true;
           }
-          const result = recordOne(
-            wfDir,
-            item.name,
-            item.hash,
-            deps.sessionId,
-            approval.at,
-            "utterance",
-          );
-          if (result.state !== "recorded")
-            return err(
-              `approval could not be recorded: ${item.name} (${result.detail})`,
-            );
-          notes.push(`approved: ${item.name} hash=${item.hash}`);
         }
-      } else notes.push("no matching user approval after the request");
+        if (changed || !existsSync(casmRunsPath)) {
+          writeOwnedStateAtomic(
+            casmRunsPath,
+            existing.map((row) => JSON.stringify(row)).join("\n") +
+              (existing.length ? "\n" : ""),
+          );
+        }
+      });
+      notes.push(
+        `verified casm reviewer runs: ${casmRuns.length} for ${doc} round ${round}`,
+      );
     }
+
     const implNotes = readImplNotes(wfDir);
     if (implNotes.notice !== null) notes.push(implNotes.notice);
     return ok(`${notes.join("\n")}\n`, warning);
   } catch (error) {
-    return err(`Codex sync failed: ${String(error)}`);
+    return err(`sync failed: ${String(error)}`);
   }
 }
 
@@ -1890,7 +2228,7 @@ function cmdAskApproval(
         docs: asked.map(({ name, hash }) => ({ name, hash })),
         consumed: [],
       };
-      writeCodexState(
+      writeOwnedState(
         resolve(wfDir, CODEX_APPROVAL_REQUEST),
         `${JSON.stringify(request)}\n`,
       );
