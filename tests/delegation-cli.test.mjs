@@ -1132,13 +1132,18 @@ describe("delegation cli: pending", { concurrency: 4 }, () => {
     }
   });
 
-  it("no pendings prints nothing and exits 0; --help lists pending", async () => {
+  it("no pendings prints nothing and exits 0; --help lists pending and launch", async () => {
     const sb = sandbox();
     try {
       const r = await sb.run(["pending"]);
       assert.equal(r.status, 0);
       assert.equal(r.stdout, "");
-      assert.match((await sb.run(["--help"])).stdout, /\n {2}pending /);
+      const help = await sb.run(["--help"]);
+      assert.match(help.stdout, /\n {2}pending /);
+      assert.match(help.stdout, /\n {2}launch /);
+      const launchHelp = await sb.run(["launch", "--help"]);
+      assert.equal(launchHelp.status, 0);
+      assert.match(launchHelp.stdout, /\n {2}launch /);
     } finally {
       sb.done();
     }

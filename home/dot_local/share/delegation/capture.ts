@@ -363,6 +363,26 @@ function captureCasmSpawn(tokens: readonly string[]): Captured | null {
   };
 }
 
+function isDelegationLaunchCommand(command: readonly string[]): boolean {
+  const [first, second] = command;
+  if (first === undefined) return false;
+  if (basename(first) === "delegation" && second === "launch") return true;
+  if (basename(first) !== "bun") return false;
+  let i = 1;
+  while (i < command.length && (command[i] ?? "").startsWith("-")) i++;
+  if (command[i] === "run") {
+    i++;
+    while (i < command.length && (command[i] ?? "").startsWith("-")) i++;
+  }
+  const script = command[i];
+  if (script === undefined) return false;
+  return (
+    (script === "delegation/main.ts" ||
+      script.endsWith("/delegation/main.ts")) &&
+    command[i + 1] === "launch"
+  );
+}
+
 function captureSegment(tokens: readonly string[]): Captured | null {
   const command = tokens.slice(commandStart(tokens));
   const [first, second] = command;
@@ -376,7 +396,8 @@ function captureSegment(tokens: readonly string[]): Captured | null {
         "reviewer-run.ts",
         "reviewer-codex-run.ts",
         "reviewer-casm-run.ts",
-      ].includes(basename(second)))
+      ].includes(basename(second))) ||
+    isDelegationLaunchCommand(command)
   ) {
     return null;
   }

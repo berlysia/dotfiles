@@ -783,6 +783,7 @@ describe("T6: skill declarations and moved rules", () => {
         skill: "model-offloading",
         before: [
           { raw: "Bash(delegation offload)", words: ["delegation", "offload"] },
+          { raw: "Bash(delegation launch)", words: ["delegation", "launch"] },
           { raw: "Bash(codex exec)", words: ["codex", "exec"] },
         ],
       },

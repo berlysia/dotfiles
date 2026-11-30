@@ -75,6 +75,7 @@ Direct invocation after deployment
       Requires Bun and Claude permission logs for analysis.
     bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/reviewer-run.ts" [args...]
     bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/reviewer-codex-run.ts" [args...]
+    bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/reviewer-casm-run.ts" [args...]
       Reviewer launchers require Bun and the configured reviewer backend.
     bun --config=/dev/null --no-env-file --no-install "$HOME/.claude/scripts/learnings-worker.ts" [args...]
       Worker requires Bun and the learnings worker input.

@@ -8,15 +8,15 @@ export const NOTICE_LIMIT = 20;
 
 const OPEN_STDOUT_MAX_BYTES = 3200;
 export const COMMAND_MAX_BYTES = 256 * 1024;
-const BASH_HEADS = new Set(["opencode", "codex", "bun", "delegation"]);
+const BASH_HEADS = new Set(["opencode", "codex", "bun", "delegation", "casm"]);
 /**
- * `delegation <word>` with one of these words is the ledger CLI talking to
- * itself, never a delegation: only `delegation offload` is one (the rule in
- * home/dot_local/share/delegation/capture.ts). An exclusion list and not an
- * `offload`-only inclusion: the CLI makes the final call, so an odd form
- * (flags first, no next word, `env X=1 delegation offload`) stays a candidate
- * and a missed offload cannot go unrecorded silently. A test compares this
- * list with the CLI's help, so a new subcommand fails it until it is placed.
+ * `delegation <word>` with one of these words either talks to the ledger CLI
+ * itself or owns its own pending row (`launch`); only `delegation offload`
+ * captures from Bash here (the rule in home/dot_local/share/delegation/capture.ts).
+ * An exclusion list and not an `offload`-only inclusion: the CLI makes the final
+ * call, so an odd form (flags first, no next word, `env X=1 delegation offload`)
+ * stays a candidate and a missed offload cannot go unrecorded silently. A test
+ * compares this list with the CLI's help, so a new subcommand fails it until it is placed.
  */
 export const NON_DELEGATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "open",
@@ -26,6 +26,7 @@ export const NON_DELEGATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "record",
   "amend",
   "lapse",
+  "launch",
   "review",
   "route",
   "pending",
@@ -36,6 +37,7 @@ export const NON_DELEGATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
 const TOOL_USE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const HARNESSES = new Set([
   "claude-code-agent",
+  "claude-cli",
   "codex-cli",
   "opencode",
   "cursor",
@@ -116,6 +118,7 @@ export function isBashCandidate(command: unknown): boolean {
       const head = word.split("/").pop() ?? "";
       if (!BASH_HEADS.has(head)) return false;
       const next = words[i + 1];
+      if (head === "casm") return next === "spawn";
       return !(
         head === "delegation" &&
         next !== undefined &&

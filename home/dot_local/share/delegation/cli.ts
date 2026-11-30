@@ -76,6 +76,7 @@ import {
   runOffloadWithIo,
   verifyOffload,
 } from "./offload.ts";
+import { runLaunchWithIo } from "./launch.ts";
 import {
   applyLookahead,
   fetchUsage,
@@ -1142,6 +1143,8 @@ Commands:
   lapse <id>
   offload --exposure <private-ok|external-ok> --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write] [--harness <claude|codex>] [--session <id>]
          start opencode for an outside destination after the checks
+  launch --model <m> --effort <e> --brief-file <abs> [--agent <codex|claude>] [--dir <abs>] [--write | --in-place] [--board <none|write|rw>] [--out <abs>] [--timeout <sec>] [--stall-sec <sec>] [--session <id>]
+         run a codex or claude worker via casm with monitor and ledger tracking
   review [--since <days>]
   pending [--session <id prefix>]   list pendings: <id> <openedAt> <open|bound|closed> <invocation> <toolUseId> <session8>
 
@@ -1169,6 +1172,14 @@ size: S M L   verdict: adopted patched redone discarded
     if (wantsHelp(rest)) {
       io.stdout.write(USAGE);
       return 0;
+    }
+    if (cmd === "launch") {
+      return runLaunchWithIo(rest, {
+        env: io.env,
+        cwd: io.cwd,
+        stdout: io.stdout,
+        stderr: io.stderr,
+      });
     }
     const parsed = parseArgs(rest, cmd === "route", cmd === "amend");
     if (!parsed.ok) {
