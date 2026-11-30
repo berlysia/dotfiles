@@ -45,6 +45,7 @@ import {
   isApprovalLikeQuestion,
   isApprovalShapedPrompt,
 } from "../lib/workflow-approval.ts";
+import { CASM_REQUESTS, CASM_RUNS } from "../lib/workflow-casm-names.ts";
 import { resolveWithMissingTail } from "../lib/workflow-fs.ts";
 import { LENIENT_APPROVED_LINE } from "../lib/workflow-marker.ts";
 import { resolveWorkflowPaths } from "../lib/workflow-paths.ts";
@@ -290,6 +291,16 @@ const hook = defineHook({
         );
         if (ledgerReason !== null) {
           return context.json(createDenyResponse(ledgerReason));
+        }
+        const casmDeny = await casmGateDenyReason(command, gateClosed);
+        if (casmDeny !== null) {
+          if (warnOnly) {
+            console.error(
+              `[document-workflow-guard][would-block] Bash: ${casmDeny}`,
+            );
+            return context.success({});
+          }
+          return context.json(createDenyResponse(casmDeny));
         }
         if (!analysis.isWriteLike) {
           return context.success({});
@@ -1313,8 +1324,180 @@ const LEDGER_NAMES = [
   "test-evidence.log",
   "reviewer-runs.log",
   "reviewer-runs.codex.jsonl",
+  CASM_RUNS,
+  CASM_REQUESTS,
   DELEGATION_USES_LOG,
 ];
+
+const CASM_VALUE_FLAGS = new Set([
+  "--board",
+  "--cwd",
+  "--model",
+  "--effort",
+  "--timeout",
+]);
+const INLINE_SHELL_NAMES = new Set(["bash", "sh", "zsh", "dash"]);
+const ENV_VALUE_FLAGS = new Set(["-u", "--unset", "-C", "--chdir", "-S"]);
+
+function parseCommandWithEnv(words: string[]): {
+  cmd: string;
+  args: string[];
+  envKeys: string[];
+} | null {
+  const envKeys: string[] = [];
+  let index = 0;
+  while (index < words.length) {
+    const token = words[index];
+    if (!token) {
+      index += 1;
+      continue;
+    }
+    if (isVariableAssignment(token)) {
+      envKeys.push(token.slice(0, token.indexOf("=")));
+      index += 1;
+      continue;
+    }
+    if (basename(token) === "env") {
+      index += 1;
+      while (index < words.length) {
+        const inner = words[index] ?? "";
+        if (isVariableAssignment(inner)) {
+          envKeys.push(inner.slice(0, inner.indexOf("=")));
+          index += 1;
+          continue;
+        }
+        if (ENV_VALUE_FLAGS.has(inner)) {
+          index += 2;
+          continue;
+        }
+        if (inner.startsWith("-")) {
+          index += 1;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+    return { cmd: token, args: words.slice(index + 1), envKeys };
+  }
+  return null;
+}
+
+function extractInlineShellScript(args: string[]): string | null {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "--") break;
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(arg) && !arg.startsWith("--")) {
+      return args[i + 1] ?? "";
+    }
+  }
+  return null;
+}
+
+function casmInvocationArgs(cmd: string, args: string[]): string[] | null {
+  const name = basename(cmd);
+  if (name === "casm") return args;
+  if (/^node(?:\d+(?:\.\d+)*)?$/.test(name)) {
+    const scriptIdx = args.findIndex((arg) => !arg.startsWith("-"));
+    if (scriptIdx !== -1) {
+      const script = args[scriptIdx] ?? "";
+      if (script === "casm/src/cli.ts" || script.endsWith("/casm/src/cli.ts")) {
+        return args.slice(scriptIdx + 1);
+      }
+    }
+  }
+  return null;
+}
+
+function casmSegmentDenyReason(
+  cmd: string,
+  args: string[],
+  envKeys: string[],
+): string | null {
+  const casmArgs = casmInvocationArgs(cmd, args);
+  if (casmArgs === null) return null;
+  if (envKeys.includes("CASM_SRC") || envKeys.includes("PATH")) {
+    return "Document workflow gate: overriding CASM_SRC or PATH on casm is refused while the gate is closed.";
+  }
+  const sepIdx = casmArgs.indexOf("--");
+  const beforeSep = sepIdx === -1 ? casmArgs : casmArgs.slice(0, sepIdx);
+  const subcommand = beforeSep[0];
+  if (subcommand === "resume") {
+    return "Document workflow gate: casm resume is refused while the gate is closed.";
+  }
+  if (subcommand !== "spawn") return null;
+
+  let hasReadOnly = false;
+  let hasWriteFlag = false;
+  for (let i = 1; i < beforeSep.length; i += 1) {
+    const tok = beforeSep[i];
+    if (tok === undefined) continue;
+    if (CASM_VALUE_FLAGS.has(tok)) {
+      i += 1;
+      continue;
+    }
+    if (
+      tok.startsWith("--board=") ||
+      tok.startsWith("--cwd=") ||
+      tok.startsWith("--model=") ||
+      tok.startsWith("--effort=") ||
+      tok.startsWith("--timeout=")
+    ) {
+      continue;
+    }
+    if (tok === "--read-only") {
+      hasReadOnly = true;
+    } else if (tok === "--in-place" || tok === "--write") {
+      hasWriteFlag = true;
+    }
+  }
+  if (!hasReadOnly || hasWriteFlag) {
+    return "Document workflow gate: casm spawn requires standalone --read-only (without --in-place or --write) before -- while the gate is closed.";
+  }
+  return null;
+}
+
+/**
+ * DW-16: While the design gate is closed, refuse any `casm resume` and any
+ * `casm spawn` that lacks standalone `--read-only` before `--` (or overrides
+ * `CASM_SRC` / `PATH`). Runs before `!analysis.isWriteLike` and `outside-project`
+ * exemptions so redirect-free or `/tmp`-redirected casm calls are caught.
+ */
+async function casmGateDenyReason(
+  command: string,
+  gateClosed: boolean,
+  depth = 0,
+): Promise<string | null> {
+  if (!gateClosed) return null;
+  const { individualCommands } = await prepareDenyInput(command);
+  for (const segment of individualCommands) {
+    const words = splitShellWords(segment);
+    const parsed = parseCommandWithEnv(words);
+    if (!parsed) continue;
+    const directReason = casmSegmentDenyReason(
+      parsed.cmd,
+      parsed.args,
+      parsed.envKeys,
+    );
+    if (directReason !== null) return directReason;
+
+    if (INLINE_SHELL_NAMES.has(basename(parsed.cmd))) {
+      const inlineScript = extractInlineShellScript(parsed.args);
+      if (inlineScript !== null && /\bcasm\b/.test(inlineScript)) {
+        if (depth >= 2) {
+          return "Document workflow gate: nested inline shell invoking casm is refused while the gate is closed.";
+        }
+        const nestedReason = await casmGateDenyReason(
+          inlineScript,
+          gateClosed,
+          depth + 1,
+        );
+        if (nestedReason !== null) return nestedReason;
+      }
+    }
+  }
+  return null;
+}
 
 /**
  * Why a Bash command must be refused for writing a session ledger, or null.
@@ -1394,6 +1577,8 @@ function ledgerWriteReason(
   const reviewerLedger = [
     "reviewer-runs.log",
     "reviewer-runs.codex.jsonl",
+    CASM_RUNS,
+    CASM_REQUESTS,
   ].find((name) => basename(realTarget).toLowerCase() === name);
   if (reviewerLedger && isUnder(realTarget, realSessions)) {
     return `${reviewerLedger} is written only by reviewer-run-recorder and workflow-cli when a reviewer actually runs; tool writes to any session's ledger are refused.`;

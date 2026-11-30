@@ -2472,3 +2472,94 @@ describe("document-workflow-guard.ts delivery-policy protection", () => {
     (await call("Write", input)).assertDeny();
   });
 });
+
+describe("document-workflow-guard.ts casm protection (DW-13, DW-16)", () => {
+  const envHelper = new EnvironmentHelper();
+  const consoleCapture = new ConsoleCapture();
+  const hook = documentWorkflowGuardHook;
+
+  beforeEach(() => {
+    consoleCapture.reset();
+    consoleCapture.start();
+    envHelper.set("DOCUMENT_WORKFLOW_DIR", TEST_WORKFLOW_DIR);
+    envHelper.set("DOCUMENT_WORKFLOW_WARN_ONLY", undefined);
+  });
+
+  afterEach(() => {
+    consoleCapture.stop();
+    envHelper.restore();
+  });
+
+  async function runHook(repo: string, tool: string, input: unknown) {
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const context = createPreToolUseContextFor(hook, tool, input as never);
+    await invokeRun(hook, context);
+    return context;
+  }
+
+  it("contract DW-13: denies Write, Bash, and Python writes to reviewer-runs.casm.jsonl and reviewer-requests.casm.jsonl", async () => {
+    for (const repoState of [pendingWorkflowRepo(), approvedWorkflowRepo()]) {
+      const repo = createWorkflowRepo(repoState);
+      for (const ledger of [
+        "reviewer-runs.casm.jsonl",
+        "reviewer-requests.casm.jsonl",
+      ]) {
+        const target = join(repo, TEST_WORKFLOW_DIR, ledger);
+        (
+          await runHook(repo, "Write", { file_path: target, content: "{}\n" })
+        ).assertDeny();
+        (
+          await runHook(repo, "Bash", { command: `echo '{}' >> ${target}` })
+        ).assertDeny();
+        (
+          await runHook(repo, "Bash", {
+            command: `python3 -c 'open("${target}", "a").write("{}")'`,
+          })
+        ).assertDeny();
+      }
+    }
+  });
+
+  it("contract DW-16: denies non-read-only casm spawn, flag spoofing, env overrides, inline shell, and casm resume while gate is closed", async () => {
+    const pendingRepo = createWorkflowRepo(pendingWorkflowRepo());
+    for (const command of [
+      'casm spawn codex -- "edit"',
+      '~/.local/bin/casm spawn codex -- "edit"',
+      '/home/user/.local/bin/casm spawn codex -- "edit"',
+      'casm spawn codex --read-only --in-place -- "edit"',
+      'casm spawn codex --write --read-only -- "edit"',
+      'casm spawn codex --cwd --read-only -- "edit"',
+      'casm spawn codex -- "a --read-only"',
+      'casm spawn codex -- "x" > /tmp/out',
+      'CASM_SRC=/tmp/evil casm spawn codex --read-only -- "x"',
+      'PATH=/tmp/evil casm spawn codex --read-only -- "x"',
+      "bash -c 'casm spawn codex -- \"edit\"'",
+      'casm resume codex:abc -- "x"',
+    ]) {
+      (await runHook(pendingRepo, "Bash", { command })).assertDeny();
+    }
+
+    (
+      await runHook(pendingRepo, "Bash", {
+        command:
+          'CASM_TEST=1 ~/.local/bin/casm spawn codex --read-only --board none -- "review"',
+      })
+    ).assertSuccess({});
+
+    envHelper.set("DOCUMENT_WORKFLOW_WARN_ONLY", "1");
+    (
+      await runHook(pendingRepo, "Bash", {
+        command: 'casm spawn codex -- "edit"',
+      })
+    ).assertSuccess({});
+    ok(consoleCapture.errors.some((line) => line.includes("[would-block]")));
+
+    envHelper.set("DOCUMENT_WORKFLOW_WARN_ONLY", undefined);
+    const approvedRepo = createWorkflowRepo(approvedWorkflowRepo());
+    (
+      await runHook(approvedRepo, "Bash", {
+        command: 'casm spawn codex -- "edit"',
+      })
+    ).assertSuccess({});
+  });
+});

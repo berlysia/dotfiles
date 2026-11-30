@@ -436,4 +436,15 @@ describe("approval-answer-recorder (spec K2/K3)", () => {
     assert.match(text, /記録できなかった可能性/);
     assert.match(text, /workflow-cli status/);
   });
+
+  it("contract DW-5: does not record AskUserQuestion approval when CASM_SELF is set", async () => {
+    envHelper.set("CASM_SELF", "claude:casm-1");
+    const { text } = await fire({
+      questions: questionsFor(),
+      answers: { [questionKey()]: "plan-1.md" },
+    });
+    assert.match(text, /CASM_SELF/);
+    assert.match(text, /記録していない/);
+    assert.equal(logText(), "");
+  });
 });

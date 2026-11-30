@@ -939,6 +939,7 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/dot_claude/hooks/lib/test-evidence.ts",
   "home/dot_claude/hooks/lib/workflow-approval-record.ts",
   "home/dot_claude/hooks/lib/workflow-approval.ts",
+  "home/dot_claude/hooks/lib/workflow-casm-names.ts",
   "home/dot_claude/hooks/lib/workflow-codex.ts",
   "home/dot_claude/hooks/lib/workflow-audit-log.ts",
   "home/dot_claude/hooks/lib/workflow-files.ts",

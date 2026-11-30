@@ -76,6 +76,13 @@ const hook = defineHook({
         ),
       );
     }
+    if ((process.env.CASM_SELF ?? "").trim() !== "") {
+      return context.json(
+        approvalOutput(
+          "承認形式のプロンプトを受け取ったが、casm worker 内（CASM_SELF 設定あり）のため記録していない。",
+        ),
+      );
+    }
     try {
       const resolution = resolveWorkflowDir({
         cwd: getProjectRoot(),

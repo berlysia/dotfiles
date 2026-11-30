@@ -126,6 +126,7 @@ export function fixture(two = false) {
     ...process.env,
     HOME: root,
     CLAUDE_PROJECT_DIR: root,
+    CLAUDE_CODE_SESSION_ID: session,
   };
   delete env.DOCUMENT_WORKFLOW_DIR;
   delete env.CODEX_THREAD_ID;

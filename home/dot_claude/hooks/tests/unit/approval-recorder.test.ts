@@ -278,4 +278,17 @@ describe("approval-recorder (spec K7)", () => {
       /^- Approval Status: pending$/m,
     );
   });
+
+  it("contract DW-5: does not record approval when CASM_SELF is set", async () => {
+    writeFileSync(join(wf, "plan.md"), buildPlanContent(REVIEWED));
+    envHelper.set("CASM_SELF", "claude:casm-1");
+    const { text } = await say("承認");
+    assert.match(text, /CASM_SELF/);
+    assert.match(text, /記録していない/);
+    assert.equal(existsSync(join(wf, "approvals.log")), false);
+    assert.match(
+      readFileSync(join(wf, "plan.md"), "utf-8"),
+      /^- Approval Status: pending$/m,
+    );
+  });
 });

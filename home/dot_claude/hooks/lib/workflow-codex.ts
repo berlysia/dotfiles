@@ -242,6 +242,10 @@ function verifyParent(meta: Obj, id: string): string {
     throw new Error(
       "Codex workflow requires the parent session, not a subagent",
     );
+  if (meta.source === "exec" || meta.originator === "codex_exec")
+    throw new Error(
+      "Codex workflow requires an interactive parent session, not codex exec",
+    );
   if (typeof meta.source !== "string")
     throw new Error("unsupported Codex parent source metadata");
   const root = text(meta.cwd);
@@ -255,11 +259,17 @@ function verifyParent(meta: Obj, id: string): string {
 export function resolveCodexSession(options: {
   threadId: string;
   codexHome?: string;
+  env?: NodeJS.ProcessEnv;
 }): CodexSession {
+  const env = options.env ?? process.env;
+  if ((env.CASM_SELF ?? "").trim() !== "")
+    throw new Error(
+      "Codex workflow cannot run inside a casm worker (CASM_SELF is set)",
+    );
   if (!isValidSessionId(options.threadId))
     throw new Error("invalid Codex session ID");
   const codexHome =
-    options.codexHome ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
+    options.codexHome ?? env.CODEX_HOME ?? join(homedir(), ".codex");
   const paths = rolloutPaths(codexHome).filter((path) =>
     path.endsWith(`-${options.threadId}.jsonl`),
   );
