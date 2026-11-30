@@ -2562,4 +2562,43 @@ describe("document-workflow-guard.ts casm protection (DW-13, DW-16)", () => {
       })
     ).assertSuccess({});
   });
+
+  it("denies write-capable, spoofing, unknown-flag, or repo-writing delegation launch while gate is closed and allows read-only", async () => {
+    const pendingRepo = createWorkflowRepo(pendingWorkflowRepo());
+    const safeArgs =
+      "--model gpt-6.1-terra --effort high --brief-file /tmp/b.md";
+    for (const command of [
+      `delegation launch ${safeArgs} --write`,
+      `delegation launch ${safeArgs} --in-place`,
+      `~/.local/bin/delegation launch ${safeArgs} --write`,
+      `delegation launch ${safeArgs} -- --write`,
+      `delegation launch ${safeArgs} --write=true`,
+      `delegation launch ${safeArgs} --unknown-flag foo`,
+      `bun --config=/dev/null run --silent ~/.local/share/delegation/main.ts launch ${safeArgs} --write`,
+      `bash -c 'delegation launch ${safeArgs} --write'`,
+      `HOME=/tmp/evil delegation launch ${safeArgs}`,
+      `CASM_SRC=/tmp/evil delegation launch ${safeArgs}`,
+      `NODE_OPTIONS=--require=/tmp/x delegation launch ${safeArgs}`,
+      `BUN_CONFIG=x delegation launch ${safeArgs}`,
+      `delegation launch ${safeArgs} --out ${pendingRepo}/src/a.ts`,
+    ]) {
+      (await runHook(pendingRepo, "Bash", { command })).assertDeny();
+    }
+
+    for (const safeCmd of [
+      `delegation launch ${safeArgs} --out /tmp/out.txt`,
+      `bun --config=/dev/null run --silent ~/.local/share/delegation/main.ts launch ${safeArgs} --out ${pendingRepo}/.tmp/out.txt`,
+    ]) {
+      (await runHook(pendingRepo, "Bash", { command: safeCmd })).assertSuccess(
+        {},
+      );
+    }
+
+    const approvedRepo = createWorkflowRepo(approvedWorkflowRepo());
+    (
+      await runHook(approvedRepo, "Bash", {
+        command: `delegation launch ${safeArgs} --write --out ${approvedRepo}/.tmp/out.txt`,
+      })
+    ).assertSuccess({});
+  });
 });

@@ -456,6 +456,9 @@ describe("reviewer runner commands are not captured", () => {
     "bun ~/.claude/scripts/reviewer-casm-run.ts --agent codex a b",
     "~/.claude/scripts/reviewer-casm-run.ts --agent claude a b",
     "bun /home/u/.claude/scripts/reviewer-run.ts codex a b",
+    "delegation launch --model gpt-6.1-terra --effort high --brief-file /x/b.md",
+    "~/.local/bin/delegation launch --write --model gpt-6.1-terra --effort high --brief-file /x/b.md",
+    "bun --config=/dev/null run --silent ~/.local/share/delegation/main.ts launch --model gpt-6.1-terra --effort high --brief-file /x/b.md",
   ]) {
     for (const command of [
       runner,

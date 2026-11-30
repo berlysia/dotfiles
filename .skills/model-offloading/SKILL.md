@@ -1,7 +1,10 @@
 ---
 name: model-offloading
 description: Claude Code または Codex で、大量の読み取りや定型実装の委譲先を選び、起動と採否を記録するときに使う。設計判断や少量の確認だけの作業には使わない。
-read-before: ["Bash(delegation offload)", "Bash(codex exec)"]
+read-before:
+  - "Bash(delegation offload)"
+  - "Bash(delegation launch)"
+  - "Bash(codex exec)"
 ---
 
 # Model Offloading Rules (plan big, execute small)
@@ -74,7 +77,17 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
 
 外部の委譲先への渡し方は次のとおりである。commit は委譲せず、メインループが行う。
 
-- **Codex CLI の GPT-6.1 Terra、GPT-6.1 Sol、GPT-6 Luna（effort max）**: route の表示では `codex Terra`、`codex Sol`、`codex Luna max` と書かれる。Sol は impl と mechanical にだけ出て、起動の形は Terra と同じである。推奨か試す候補の行の括弧内にある起動コマンド（`codex exec -m … -c model_reasoning_effort=…`）を shell tool で起動する。書き込みを伴わない委譲には `-s read-only`、worktree で書く委譲には `-s workspace-write -C <worktree の絶対パス>` を付ける。stdin を待たせず、brief を最後の引数にし、標準入力を `/dev/null` にする。Workflow reviewer は通常の手打ち CLI ではなく、リファレンススキルの harness 別の経路を使う。
+- **Codex CLI（GPT-6.1 Terra・GPT-6.1 Sol・GPT-6 Luna effort max）**: route では `codex Terra` 等と表示される。Sol は impl と mechanical にだけ出て、起動の形は Terra と同じである。Workflow reviewer は、リファレンススキルの harness 別の経路を使う。一般の委譲は `delegation launch` を標準として使う。
+  - 起動は `delegation launch --model <model> --effort <effort> --brief-file <abs>` を使う。任意で `--dir <worktree>`・`--write | --in-place`・`--out <abs>` を添える。
+  - `--write` を付けると、casm 既定の隔離 worktree ブランチへ書く。`--dir` を直接変えたい場合のみ、`--in-place` を使う。
+  - 無指定は `--read-only` とする。`--board` の既定は `none` である。
+  - 標準入力は自動で閉じる。また、対象が git worktree の最上位であるかも検証する。
+  - Codex への書込み委譲には、全体テストと typecheck の禁止文を末尾に自動で足す。全体テストと typecheck は、呼び出し元が sandbox の外で実行する。
+  - 長い返答には `--out` を使う。C2 の `lastOutputAt` に基づき、停滞警告と `casm cancel` 案内も出る。
+  - 既定の `--timeout` は 1800 秒で、Claude Code の Bash ツール上限 600 秒を超える。長い処理は `run_in_background` で起動する。
+  - 強制停止（`SIGKILL`）時は `finally` が走らない。そのため `launch-` の pending 行が 7 日後の `lapse stale` 回収になり得る。
+  - `casm` が旧版で C2 の機能が欠けている場合は、更新を案内して終了する。その場合は `chezmoi apply --refresh-externals` で更新する。
+  - sandbox の制約（`listen` や `EPERM` など）を受ける環境では、テスト実行が失敗し得る。その場合は編集だけ行わせ、検査はメインループが行う。
   - 書き込み委譲には `git-worktree-create` で作った worktree を使う。起動前に `git worktree list --porcelain` で登録先を確認し、`-C` に渡すパスの `realpath` が対象 worktree の最上位と一致することを確認する。
   - 配置場所の名前だけで書き込み可否を判断しない。実行環境がその worktree への書き込みを許可していることも確認する。
   - rescue（`codex:codex-rescue` の Agent か `/codex:rescue` スキル）は、route に従う委譲には使わない。rescue 経由の委譲は記録にモデルと effort が残らないため、route の比較に入らない。モデルを付けなければ Codex の設定ファイルの既定モデルで動き、effort に max も渡せない。行き詰まったときに別の視点を求める使い方は残る。

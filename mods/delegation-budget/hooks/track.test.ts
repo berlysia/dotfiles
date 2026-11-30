@@ -72,6 +72,22 @@ describe("track", () => {
     expect(isBashCandidate("cd x && delegation offload")).toBe(true);
     expect(isBashCandidate("delegation route --kind impl")).toBe(false);
     expect(isBashCandidate("delegation record d-1")).toBe(false);
+    expect(
+      isBashCandidate(
+        "delegation launch --model gpt-6.1-terra --effort high --brief-file /x/b.md",
+      ),
+    ).toBe(false);
+    expect(
+      isBashCandidate("~/.local/bin/delegation launch --write --model x"),
+    ).toBe(false);
+    expect(isBashCandidate("casm spawn claude --read-only -- x")).toBe(true);
+    expect(isBashCandidate("/home/u/.local/bin/casm spawn codex -- x")).toBe(
+      true,
+    );
+    expect(isBashCandidate("casm wait claude:1234")).toBe(false);
+    expect(isBashCandidate("casm status claude:1234")).toBe(false);
+    expect(isBashCandidate("casm ls --json")).toBe(false);
+    expect(isBashCandidate("casm cancel claude:1234")).toBe(false);
     expect(isBashCandidate("ls delegation")).toBe(true);
     expect(isBashCandidate("mydelegation offload")).toBe(false);
   });
@@ -164,10 +180,11 @@ describe("track", () => {
     const rows = [
       "d-000000000001 opencode model high",
       "d-000000000002 codex-cli gpt-6-luna unknown",
+      "d-000000000003 claude-cli sonnet high",
     ];
     expect(
       parseOpenStdoutAll(`${rows.join("\n")}\n`)?.map((r) => r.id),
-    ).toEqual(["d-000000000001", "d-000000000002"]);
+    ).toEqual(["d-000000000001", "d-000000000002", "d-000000000003"]);
     expect(parseOpenStdoutAll(`${rows[0]}\nmalformed\n`)).toBeNull();
     expect(
       parseOpenStdoutAll(

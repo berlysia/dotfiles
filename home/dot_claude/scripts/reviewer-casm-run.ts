@@ -18,6 +18,8 @@ import {
   CASM_HEADER_MAX_BYTES,
   validateReviewAnswer,
 } from "../hooks/lib/workflow-casm.ts";
+import { isStrictlyUnderProjectSubdir } from "../hooks/lib/workflow-fs.ts";
+import { SESSIONS_ROOT } from "../hooks/lib/workflow-paths.ts";
 
 export const SAFE_PATH_PATTERN = /^\/[A-Za-z0-9._/-]+$/;
 export const REVIEWER_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -137,16 +139,22 @@ async function checkSafePath(
   }
 }
 
+export const CASM_ENV_DROP_KEYS = [
+  "CASM_SRC",
+  "XDG_STATE_HOME",
+  "DOCUMENT_WORKFLOW_DIR",
+  "CLAUDE_CODE_SESSION_ID",
+  "CODEX_THREAD_ID",
+] as const;
+
 function buildSanitizedCasmEnv(
   env: NodeJS.ProcessEnv,
   passwdHome: string,
 ): { casmBin: string; casmEnv: NodeJS.ProcessEnv } {
   const casmEnv: NodeJS.ProcessEnv = { ...env };
-  delete casmEnv.CASM_SRC;
-  delete casmEnv.XDG_STATE_HOME;
-  delete casmEnv.DOCUMENT_WORKFLOW_DIR;
-  delete casmEnv.CLAUDE_CODE_SESSION_ID;
-  delete casmEnv.CODEX_THREAD_ID;
+  for (const key of CASM_ENV_DROP_KEYS) {
+    delete casmEnv[key];
+  }
   for (const key of Object.keys(casmEnv)) {
     if (key.startsWith("REVIEWER_")) {
       delete casmEnv[key];
@@ -433,8 +441,9 @@ async function validateAndParseArgs(
     return { error: "bad-arguments: doc" };
   }
 
-  const sessionsPrefix = `${rootReal === "/" ? "" : rootReal}/.tmp/sessions/`;
-  if (!wfDirReal.startsWith(sessionsPrefix)) {
+  // Delegate .tmp/sessions containment to workflow-fs so ADR-0092 shared-tmp
+  // stores and linked worktrees share the exact single canonical check.
+  if (!isStrictlyUnderProjectSubdir(root, SESSIONS_ROOT, wfDir)) {
     return { error: "bad-arguments: root" };
   }
 

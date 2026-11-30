@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -9,8 +10,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { sharedTmpPaths } from "../../lib/shared-tmp.ts";
 import { captureBashAll } from "../../../../dot_local/share/delegation/capture.ts";
 import {
   PROMPT_MAX_BYTES,
@@ -569,6 +571,178 @@ describe("reviewer-casm-run", () => {
       }
     } finally {
       fx.cleanup();
+    }
+  });
+
+  it("accepts ADR-0092 shared-tmp symlinks while rejecting arbitrary redirects, sessions root itself, and sessions-evil prefix", async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "rev-casm-shared-")));
+    const prevXdgState = process.env.XDG_STATE_HOME;
+    try {
+      const stateHome = join(base, "xdg-state");
+      mkdirSync(stateHome, { recursive: true, mode: 0o700 });
+      process.env.XDG_STATE_HOME = stateHome;
+
+      const repo = join(base, "repo");
+      mkdirSync(join(repo, ".git"), { recursive: true });
+      const paths = sharedTmpPaths(repo);
+      assert.ok(paths);
+      mkdirSync(dirname(paths.store), { recursive: true, mode: 0o700 });
+      chmodSync(dirname(paths.store), 0o700);
+      mkdirSync(paths.store, { recursive: true, mode: 0o700 });
+      chmodSync(paths.store, 0o700);
+      symlinkSync(paths.store, join(repo, ".tmp"));
+
+      const wfDir = join(repo, ".tmp", "sessions", "01234567");
+      mkdirSync(wfDir, { recursive: true });
+      writeFileSync(join(wfDir, "plan-4.md"), "# Plan 4\n", "utf8");
+
+      const agentsDir = join(base, "agents");
+      mkdirSync(agentsDir, { recursive: true });
+      writeFileSync(
+        join(agentsDir, "logic-validator.md"),
+        "---\nname: logic-validator\n---\n\nReview carefully.\n",
+        "utf8",
+      );
+
+      const nonce = "c".repeat(32);
+      const header = `workflow-review: ${JSON.stringify({
+        doc: join(wfDir, "plan-4.md"),
+        round: 1,
+        reviewer: "logic-validator",
+        nonce,
+      })}`;
+      const okRes = await runCasmReviewer(
+        [
+          "--agent",
+          "claude",
+          "--model",
+          "sonnet",
+          "--effort",
+          "high",
+          "--reviewer",
+          "logic-validator",
+          "--doc",
+          "plan-4.md",
+          "--wf-dir",
+          wfDir,
+          "--root",
+          repo,
+        ],
+        { REVIEWER_CASM_AGENTS_DIR: agentsDir },
+        {
+          isGitWorkTree: async () => true,
+          runWorkflowCli: async (_bin, args) => {
+            if (args.includes("--seal-nonce")) {
+              return { code: 0, stdout: "{}", stderr: "" };
+            }
+            return {
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify({
+                via: "casm",
+                nonce,
+                message_prefix: header,
+              }),
+            };
+          },
+          execCasm: async (opts) => {
+            const sha = createHash("sha256")
+              .update(Buffer.from(opts.prompt, "utf8"))
+              .digest("hex");
+            return {
+              code: 0,
+              signal: null,
+              stderr: "",
+              stdout: JSON.stringify({
+                schemaVersion: 1,
+                handle: "claude:33333333-3333-4333-8333-333333333333",
+                cwd: repo,
+                status: "done",
+                mode: "read-only",
+                board: { access: "none" },
+                turns: [
+                  {
+                    status: "done",
+                    startedAt: "2026-11-30T14:00:00.000Z",
+                    promptFirstLine: header,
+                    promptSha256: sha,
+                  },
+                ],
+                result: "verdict: pass",
+              }),
+            };
+          },
+        },
+      );
+      assert.equal(okRes.code, 0, okRes.stdout);
+
+      // 1. Bare .tmp/sessions root itself is refused.
+      // 2. .tmp/sessions-evil prefix dir is refused.
+      // 3. Arbitrary outside .tmp symlink is refused.
+      const evilRepo = join(base, "evil-repo");
+      const evilTarget = join(base, "arbitrary-outside");
+      mkdirSync(join(evilRepo, ".git"), { recursive: true });
+      mkdirSync(join(evilTarget, "sessions", "01234567"), { recursive: true });
+      writeFileSync(
+        join(evilTarget, "sessions", "01234567", "plan-4.md"),
+        "# Plan 4\n",
+        "utf8",
+      );
+      symlinkSync(evilTarget, join(evilRepo, ".tmp"));
+
+      const sessionsEvilWf = join(repo, ".tmp", "sessions-evil", "01234567");
+      mkdirSync(sessionsEvilWf, { recursive: true });
+      writeFileSync(join(sessionsEvilWf, "plan-4.md"), "# Plan 4\n", "utf8");
+      writeFileSync(
+        join(repo, ".tmp", "sessions", "plan-4.md"),
+        "# Plan 4\n",
+        "utf8",
+      );
+
+      for (const [label, targetRoot, targetWf] of [
+        ["sessions root", repo, join(repo, ".tmp", "sessions")],
+        ["sessions-evil", repo, sessionsEvilWf],
+        [
+          "arbitrary tmp symlink",
+          evilRepo,
+          join(evilRepo, ".tmp", "sessions", "01234567"),
+        ],
+      ]) {
+        const denied = await runCasmReviewer(
+          [
+            "--agent",
+            "claude",
+            "--model",
+            "sonnet",
+            "--effort",
+            "high",
+            "--reviewer",
+            "logic-validator",
+            "--doc",
+            "plan-4.md",
+            "--wf-dir",
+            targetWf,
+            "--root",
+            targetRoot,
+          ],
+          { REVIEWER_CASM_AGENTS_DIR: agentsDir },
+          {
+            isGitWorkTree: async () => true,
+            runWorkflowCli: async () => {
+              throw new Error(`must not run workflow-cli for ${label}`);
+            },
+            execCasm: async () => {
+              throw new Error(`must not run casm for ${label}`);
+            },
+          },
+        );
+        assert.equal(denied.code, 1, label);
+        assert.match(denied.stdout, /bad-arguments: root/, label);
+      }
+    } finally {
+      if (prevXdgState === undefined) delete process.env.XDG_STATE_HOME;
+      else process.env.XDG_STATE_HOME = prevXdgState;
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });

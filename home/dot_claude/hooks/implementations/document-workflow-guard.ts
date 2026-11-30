@@ -292,7 +292,12 @@ const hook = defineHook({
         if (ledgerReason !== null) {
           return context.json(createDenyResponse(ledgerReason));
         }
-        const casmDeny = await casmGateDenyReason(command, gateClosed);
+        const casmDeny = await casmGateDenyReason(
+          command,
+          gateClosed,
+          cwd,
+          projectRoot,
+        );
         if (casmDeny !== null) {
           if (warnOnly) {
             console.error(
@@ -1336,6 +1341,18 @@ const CASM_VALUE_FLAGS = new Set([
   "--effort",
   "--timeout",
 ]);
+const DELEGATION_LAUNCH_READONLY_VALUE_FLAGS = new Set([
+  "--agent",
+  "--model",
+  "--effort",
+  "--brief-file",
+  "--dir",
+  "--board",
+  "--out",
+  "--timeout",
+  "--stall-sec",
+  "--session",
+]);
 const INLINE_SHELL_NAMES = new Set(["bash", "sh", "zsh", "dash"]);
 const ENV_VALUE_FLAGS = new Set(["-u", "--unset", "-C", "--chdir", "-S"]);
 
@@ -1457,15 +1474,87 @@ function casmSegmentDenyReason(
   return null;
 }
 
+function delegationLaunchArgs(cmd: string, args: string[]): string[] | null {
+  const name = basename(cmd);
+  if (name === "delegation") {
+    return args[0] === "launch" ? args.slice(1) : null;
+  }
+  if (name !== "bun") return null;
+  let i = 0;
+  while (i < args.length && (args[i] ?? "").startsWith("-")) i += 1;
+  if (args[i] === "run") {
+    i += 1;
+    while (i < args.length && (args[i] ?? "").startsWith("-")) i += 1;
+  }
+  const rawScript = args[i];
+  if (rawScript === undefined) return null;
+  const script = expandTilde(rawScript);
+  if (
+    (script === "delegation/main.ts" ||
+      script.endsWith("/delegation/main.ts")) &&
+    args[i + 1] === "launch"
+  ) {
+    return args.slice(i + 2);
+  }
+  return null;
+}
+
+function delegationLaunchDenyReason(
+  cmd: string,
+  args: string[],
+  envKeys: string[],
+  cwd: string,
+  projectRoot: string,
+): string | null {
+  const launchArgs = delegationLaunchArgs(cmd, args);
+  if (launchArgs === null) return null;
+  if (envKeys.length > 0) {
+    return "Document workflow gate: environment variable overrides on delegation launch are refused while the gate is closed.";
+  }
+  const outValues: string[] = [];
+  for (let i = 0; i < launchArgs.length; i += 1) {
+    const tok = launchArgs[i];
+    if (tok === undefined) continue;
+    if (tok === "-h" || tok === "--help") continue;
+    if (DELEGATION_LAUNCH_READONLY_VALUE_FLAGS.has(tok)) {
+      const value = launchArgs[i + 1];
+      if (value === undefined) {
+        return "Document workflow gate: malformed delegation launch arguments are refused while the gate is closed.";
+      }
+      if (tok === "--out") outValues.push(value);
+      i += 1;
+      continue;
+    }
+    return "Document workflow gate: delegation launch is restricted to read-only flags while the gate is closed.";
+  }
+  const resolvedRoot = resolveWithMissingTail(projectRoot) ?? projectRoot;
+  const resolvedTmp = resolveWithMissingTail(join(projectRoot, ".tmp"));
+  for (const outVal of outValues) {
+    const expandedOut = resolve(cwd, expandTilde(outVal));
+    const resolvedOut = resolveWithMissingTail(expandedOut) ?? expandedOut;
+    if (
+      isUnderRoot(resolvedOut, resolvedRoot) &&
+      (resolvedTmp === null || !isUnderRoot(resolvedOut, resolvedTmp))
+    ) {
+      return "Document workflow gate: delegation launch --out inside project root (outside .tmp/) is refused while the gate is closed.";
+    }
+  }
+  return null;
+}
+
 /**
- * DW-16: While the design gate is closed, refuse any `casm resume` and any
+ * DW-16: While the design gate is closed, refuse any `casm resume`, any
  * `casm spawn` that lacks standalone `--read-only` before `--` (or overrides
- * `CASM_SRC` / `PATH`). Runs before `!analysis.isWriteLike` and `outside-project`
- * exemptions so redirect-free or `/tmp`-redirected casm calls are caught.
+ * `CASM_SRC` / `PATH`), and any `delegation launch` that uses write flags,
+ * unknown tokens, env overrides, or `--out` under projectRoot outside `.tmp/`.
+ * Runs before `!analysis.isWriteLike` and `outside-project` exemptions so
+ * redirect-free or `/tmp`-redirected casm calls are caught.
  */
 async function casmGateDenyReason(
   command: string,
   gateClosed: boolean,
+  cwd: string,
+  projectRoot: string,
   depth = 0,
 ): Promise<string | null> {
   if (!gateClosed) return null;
@@ -1481,15 +1570,31 @@ async function casmGateDenyReason(
     );
     if (directReason !== null) return directReason;
 
+    const launchReason = delegationLaunchDenyReason(
+      parsed.cmd,
+      parsed.args,
+      parsed.envKeys,
+      cwd,
+      projectRoot,
+    );
+    if (launchReason !== null) return launchReason;
+
     if (INLINE_SHELL_NAMES.has(basename(parsed.cmd))) {
       const inlineScript = extractInlineShellScript(parsed.args);
-      if (inlineScript !== null && /\bcasm\b/.test(inlineScript)) {
+      if (
+        inlineScript !== null &&
+        (/\bcasm\b/.test(inlineScript) ||
+          (/\bdelegation\b/.test(inlineScript) &&
+            /\blaunch\b/.test(inlineScript)))
+      ) {
         if (depth >= 2) {
-          return "Document workflow gate: nested inline shell invoking casm is refused while the gate is closed.";
+          return "Document workflow gate: nested inline shell invoking casm or delegation launch is refused while the gate is closed.";
         }
         const nestedReason = await casmGateDenyReason(
           inlineScript,
           gateClosed,
+          cwd,
+          projectRoot,
           depth + 1,
         );
         if (nestedReason !== null) return nestedReason;

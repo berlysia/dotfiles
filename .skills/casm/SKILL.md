@@ -26,7 +26,8 @@ description: 別のツールの coding agent（Claude Code・Codex・OpenCode Go
 casm spawn codex --read-only -- "src/ の設計上の弱点を3つ挙げて。根拠のファイルと行を添えて"   # 完了まで待ち、JSON を1行出す
 casm spawn claude --effort high --background -- "foo() の空配列の扱いを直し、試験を足して"   # 自分の worktree で書く。起動を確かめて戻る
 casm spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "README の誤字を直して"  # OpenCode Go の worker
-casm wait claude:casm-<UUID> --timeout 600                                        # 完了を待つ（期限切れは終了コード 10、worker は動き続ける）
+casm wait <handle>... [--any] [--timeout <s>]                                       # 複数待つ（--any で先着、期限切れは終了コード 10）
+casm cancel <handle>                                                               # 実行中 worker を停止する（SIGTERM 後 SIGKILL、worktree は保持）
 casm resume codex:<nativeId> -- "その2つ目を詳しく"                                # 同じ worker に1ターン足す（worktree・model・effort・書き込みの扱いは引き継ぐ）
 casm status <handle>                                                               # 状態を JSON で出す
 casm ls [--json]                                                                   # handle と状態の一覧（--json で JSON 配列）
@@ -35,8 +36,9 @@ casm prune [--days 7]                                                           
 
 - `--effort <low|medium|high|xhigh|max>` は `claude` と `codex` で指定できる（`opencode` はモデル名の `#variant` を使う）。
 - 長いプロンプトは `-` を渡して標準入力から読ませる（`casm spawn codex --read-only -- - <brief.md`）。プロンプトは `--` の後ろの1引数にまとめる。
-- 並行して頼むときは `--background` で複数起動し、それぞれ `wait` する。
-- 出力 JSON（`schemaVersion: 1`）の `status` は `running`・`done`・`failed`、結果の本文は `result`、失敗の理由は `reason` にある。ほかに `mode`（`worktree`・`read-only`・`in-place`）・`effort`・`turns`（`promptSha256`・`promptFirstLine` など）を返す。
+- 並行して頼むときは `--background` で複数起動し、まとめて `casm wait <h1> <h2> [--any]` で待つ。
+- 出力 JSON（`schemaVersion: 1`）の `status` は `running`・`done`・`failed`、結果の本文は `result`、失敗の理由は `reason` にある。加えて `mode`（`worktree`・`read-only`・`in-place`）・`effort`・`lastOutputAt`・`turns` を返す。`turns` は `promptSha256` や `promptFirstLine` を持つ。
+- `cancel <handle>` は `status` を `failed`、`reason` を `cancelled` に更新する。既定の `worktree` モードに変更があれば snapshot を残す。
 - 既定の実行期限は 1800 秒。worker から先の起動は深さ 2 までに制限される。
 
 ## 書いた結果を取り込む
