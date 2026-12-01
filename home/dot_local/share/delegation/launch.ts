@@ -13,6 +13,7 @@ import {
   ftruncateSync,
   lstatSync,
   openSync,
+  opendirSync,
   readSync,
   realpathSync,
   statSync,
@@ -20,7 +21,18 @@ import {
   type Stats,
 } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, isAbsolute, join, normalize } from "node:path";
+import { dirname, isAbsolute, join, normalize, relative } from "node:path";
+import {
+  checkHomeDirBoundary,
+  sanitizeTerminalLine,
+  within,
+} from "./dir-guard.ts";
+import {
+  isSecretFilePath,
+  loadExposureRules,
+  type ExposureRules,
+  type RulesLoad,
+} from "./exposure-rules.ts";
 import { GIT_REPO_VARS } from "./repo-visibility.ts";
 import {
   displayModel,
@@ -42,6 +54,11 @@ import {
   type Store,
 } from "./store.ts";
 
+export const SESSION_ENV_PRECEDENCE = [
+  "CODEX_THREAD_ID",
+  "CLAUDE_CODE_SESSION_ID",
+  "ANTIGRAVITY_CONVERSATION_ID",
+] as const;
 export const PROMPT_MAX_BYTES = 102_400;
 export const DEFAULT_TIMEOUT_SEC = 1800;
 export const DEFAULT_STALL_SEC = 300;
@@ -117,6 +134,13 @@ export type LaunchDeps = {
     dirReal: string,
     env: Record<string, string | undefined>,
   ) => string | null;
+  loadExposureRules: () => RulesLoad;
+  listGitTrackedFiles: (
+    dirReal: string,
+    env: Record<string, string | undefined>,
+  ) => { ok: true; paths: string[] } | { ok: false; reason: string };
+  scanBudgetMs: number;
+  scanEntryLimit: number;
   now: () => number;
   passwdHome: string;
   onAbortSignal: (handler: (signal: AbortSignalKind) => void) => () => void;
@@ -447,13 +471,9 @@ export function parseLaunchArgs(
     }
     sessionId = flagSession;
   } else {
-    const envSession =
-      (env.CODEX_THREAD_ID && env.CODEX_THREAD_ID.length > 0
-        ? env.CODEX_THREAD_ID
-        : undefined) ??
-      (env.CLAUDE_CODE_SESSION_ID && env.CLAUDE_CODE_SESSION_ID.length > 0
-        ? env.CLAUDE_CODE_SESSION_ID
-        : undefined);
+    const envSession = SESSION_ENV_PRECEDENCE.map((key) =>
+      env[key]?.trim(),
+    ).find((value) => value !== undefined && value.length > 0);
     if (envSession !== undefined) {
       if (!isToolUseId(envSession)) {
         return { ok: false, error: "invalid session id in environment" };
@@ -806,6 +826,172 @@ function formatWorktreeLine(worktree: unknown): string | null {
   return `worktree: ${branch} (${commits} commits) ${path}`;
 }
 
+function checkHomeBoundaryForLaunch(
+  dirReal: string,
+  io: LaunchIo,
+  deps: LaunchDeps,
+): string | null {
+  const homes = new Set<string>();
+  const candidates = [io.env.HOME, deps.passwdHome].filter(
+    (v): v is string => typeof v === "string" && v.trim().length > 0,
+  );
+  try {
+    for (const candidate of new Set(candidates)) {
+      homes.add(realpathSync(candidate));
+    }
+  } catch {
+    return "cannot inspect home directory";
+  }
+  if (homes.size === 0) return "cannot inspect home directory";
+  for (const home of homes) {
+    const boundary = checkHomeDirBoundary(dirReal, home);
+    if (!boundary.ok) {
+      return boundary.kind === "home-or-ancestor"
+        ? "--dir cannot be HOME or an ancestor of HOME"
+        : "--dir cannot target a hidden subdirectory under HOME (except .local/share/chezmoi)";
+    }
+  }
+  return null;
+}
+
+function inspectSymlinkSecret(
+  dirReal: string,
+  rel: string,
+  rules: ExposureRules,
+  matches: Set<string>,
+): void {
+  if (matches.has(rel)) return;
+  try {
+    const target = realpathSync(join(dirReal, rel));
+    if (!within(dirReal, target)) {
+      matches.add(`${rel} (symlink outside --dir)`);
+      return;
+    }
+    if (target !== dirReal) {
+      const targetRel = relative(dirReal, target);
+      if (isSecretFilePath(rules, targetRel, statSync(target).isDirectory())) {
+        matches.add(`${rel} -> ${targetRel}`);
+      }
+    }
+  } catch {
+    // Broken or inaccessible symlinks are ignored without failing launch.
+  }
+}
+
+function scanTrackedGitForSecretWarnings(
+  dirReal: string,
+  io: LaunchIo,
+  deps: LaunchDeps,
+  rules: ExposureRules,
+  matches: Set<string>,
+): void {
+  // ls-files reports index-tracked paths (HEAD + staged), excluding untracked files.
+  const tracked = deps.listGitTrackedFiles(dirReal, io.env);
+  if (!tracked.ok) {
+    io.stderr.write(
+      `delegation launch: warning: skipped tracked secret scan (${sanitizeTerminalLine(tracked.reason)})\n`,
+    );
+    return;
+  }
+  for (const rel of tracked.paths) {
+    if (isSecretFilePath(rules, rel, false)) matches.add(rel);
+    try {
+      if (lstatSync(join(dirReal, rel)).isSymbolicLink()) {
+        inspectSymlinkSecret(dirReal, rel, rules, matches);
+      }
+    } catch {
+      // Virtual test paths or vanished entries are ignored.
+    }
+  }
+}
+
+function scanDirForSecretWarnings(
+  dirReal: string,
+  deps: LaunchDeps,
+  rules: ExposureRules,
+  matches: Set<string>,
+): { truncated: boolean; unreadableDirs: number } {
+  const stack: { rel: string; namesOnly: boolean }[] = [
+    { rel: "", namesOnly: false },
+  ];
+  const deadline = deps.now() + deps.scanBudgetMs;
+  let visitedEntries = 0;
+  let truncated = false;
+  let unreadableDirs = 0;
+  while (stack.length > 0 && !truncated) {
+    const current = stack.pop();
+    if (current === undefined) break;
+    try {
+      const dir = opendirSync(join(dirReal, current.rel));
+      try {
+        while (true) {
+          if (deps.now() >= deadline || visitedEntries >= deps.scanEntryLimit) {
+            truncated = true;
+            break;
+          }
+          const entry = dir.readSync();
+          if (entry === null) break;
+          visitedEntries++;
+          const rel = join(current.rel, entry.name);
+          if (entry.name === ".git" || entry.name === "node_modules") continue;
+          if (entry.name === ".tmp") {
+            if (entry.isDirectory()) stack.push({ rel, namesOnly: true });
+            continue;
+          }
+          if (isSecretFilePath(rules, rel, !entry.isFile())) matches.add(rel);
+          if (!current.namesOnly && entry.isSymbolicLink()) {
+            inspectSymlinkSecret(dirReal, rel, rules, matches);
+          }
+          if (entry.isDirectory())
+            stack.push({ rel, namesOnly: current.namesOnly });
+        }
+      } finally {
+        dir.closeSync();
+      }
+    } catch {
+      unreadableDirs++;
+    }
+  }
+  return { truncated, unreadableDirs };
+}
+
+// Advisory only: this does not isolate OS reads or scrub parent environment
+// secrets; buildCasmEnv forwards the parent environment except its drop lists.
+function emitSecretWarnings(
+  dirReal: string,
+  mode: LaunchMode,
+  rules: ExposureRules,
+  deps: LaunchDeps,
+  io: LaunchIo,
+): void {
+  const matches = new Set<string>();
+  let truncated = false;
+  let unreadableDirs = 0;
+  if (mode === "worktree") {
+    scanTrackedGitForSecretWarnings(dirReal, io, deps, rules, matches);
+  } else {
+    ({ truncated, unreadableDirs } = scanDirForSecretWarnings(
+      dirReal,
+      deps,
+      rules,
+      matches,
+    ));
+  }
+  const candidates = [...matches];
+  if (candidates.length > 0) {
+    const rest =
+      candidates.length > 5 ? ` (+${candidates.length - 5} more)` : "";
+    io.stderr.write(
+      `delegation launch: warning: potential secret files in --dir (${mode}; non-blocking): ${candidates.slice(0, 5).map(sanitizeTerminalLine).join(", ")}${rest}\n`,
+    );
+  }
+  if (truncated || unreadableDirs > 0) {
+    io.stderr.write(
+      `delegation launch: warning: secret scan incomplete (truncated: ${truncated}, unreadable directories: ${unreadableDirs})\n`,
+    );
+  }
+}
+
 export async function runLaunchWithIo(
   argv: readonly string[],
   io: LaunchIo,
@@ -814,6 +1000,22 @@ export async function runLaunchWithIo(
   const deps: LaunchDeps = {
     runCasm: defaultRunCasm,
     resolveGitTopLevel: defaultResolveGitTopLevel,
+    loadExposureRules,
+    listGitTrackedFiles: (dirReal, env) => {
+      try {
+        const output = execFileSync("git", ["-C", dirReal, "ls-files", "-z"], {
+          env: cleanGitEnv(env) as NodeJS.ProcessEnv,
+          encoding: "utf8",
+          timeout: 5000,
+          maxBuffer: 16 * 1024 * 1024,
+        });
+        return { ok: true, paths: output.split("\0").filter(Boolean) };
+      } catch (err) {
+        return { ok: false, reason: errorName(err) };
+      }
+    },
+    scanBudgetMs: 1000,
+    scanEntryLimit: 10_000,
     now: () => Date.now(),
     passwdHome: userInfo().homedir,
     onAbortSignal: defaultOnAbortSignal,
@@ -861,6 +1063,11 @@ export async function runLaunchWithIo(
     );
   }
 
+  const homeErr = checkHomeBoundaryForLaunch(dirReal, io, deps);
+  if (homeErr !== null) {
+    return fail(homeErr, 2);
+  }
+
   const briefRead = readSafeBrief(parsed.briefFile);
   if (!briefRead.ok) {
     return fail(briefRead.error, 2);
@@ -877,6 +1084,18 @@ export async function runLaunchWithIo(
   if (Buffer.byteLength(prompt, "utf8") > PROMPT_MAX_BYTES) {
     return fail(`composed prompt exceeds ${PROMPT_MAX_BYTES} bytes`, 2);
   }
+
+  const rulesRes = deps.loadExposureRules();
+  if (!rulesRes.ok)
+    return fail(`cannot load exposure rules: ${rulesRes.reason}`, 2);
+  for (const shape of rulesRes.rules.secretShapes) {
+    if (shape.pattern.test(briefRead.text))
+      return fail(
+        `--brief-file matches disallowed secret shape (${shape.name})`,
+        2,
+      );
+  }
+  emitSecretWarnings(dirReal, parsed.mode, rulesRes.rules, deps, io);
 
   const { casmBin, casmEnv } = buildCasmEnv(io.env, deps.passwdHome);
   const runSanitizedCasm = (

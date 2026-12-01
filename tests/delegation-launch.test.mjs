@@ -14,7 +14,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { CASM_ENV_DROP_KEYS as REVIEWER_CASM_ENV_DROP_KEYS } from "../home/dot_claude/scripts/reviewer-casm-run.ts";
+import {
+  SESSION_ENV_PRECEDENCE as REVIEWER_SESSION_ENV_PRECEDENCE,
+  SESSION_ID_PATTERN,
+  PROMPT_MAX_BYTES as REVIEWER_PROMPT_MAX_BYTES,
+  CASM_ENV_DROP_KEYS as REVIEWER_CASM_ENV_DROP_KEYS,
+} from "../home/dot_claude/scripts/reviewer-casm-run.ts";
+import { isToolUseId } from "../home/dot_local/share/delegation/schema.ts";
 import { GIT_REPO_VARS } from "../home/dot_local/share/delegation/repo-visibility.ts";
 import {
   CASM_ENV_DROP_KEYS,
@@ -23,6 +29,7 @@ import {
   LAUNCH_READONLY_VALUE_FLAGS,
   LAUNCH_WRITE_FLAGS,
   PROMPT_MAX_BYTES,
+  SESSION_ENV_PRECEDENCE,
   cleanGitEnv,
   composeLaunchPrompt,
   parseLaunchArgs,
@@ -112,6 +119,25 @@ function makeIo(env, cwd) {
 
 describe("delegation launch: arg parsing, drift parity, and pre-launch validation", () => {
   it("keeps flag sets and casm env drop keys synchronized across boundaries", () => {
+    assert.deepEqual(SESSION_ENV_PRECEDENCE, REVIEWER_SESSION_ENV_PRECEDENCE);
+    assert.equal(PROMPT_MAX_BYTES, REVIEWER_PROMPT_MAX_BYTES);
+    for (const key of [
+      "ANTIGRAVITY_AGENT",
+      "ANTIGRAVITY_CONVERSATION_ID",
+      "ANTIGRAVITY_TRAJECTORY_ID",
+    ]) {
+      assert.ok(CASM_ENV_DROP_KEYS.includes(key));
+      assert.ok(REVIEWER_CASM_ENV_DROP_KEYS.includes(key));
+    }
+    for (const sample of [
+      "",
+      " ",
+      "a".repeat(128),
+      "a".repeat(129),
+      "a/b",
+      "_.:-",
+    ])
+      assert.equal(SESSION_ID_PATTERN.test(sample), isToolUseId(sample));
     for (const flag of LAUNCH_READONLY_VALUE_FLAGS) {
       assert.ok(flag.startsWith("--"));
     }
@@ -515,6 +541,7 @@ describe("delegation launch: mode mapping, C2 monitor, signals, timeouts, and le
             clock += 500;
             return clock;
           },
+          listGitTrackedFiles: () => ({ ok: true, paths: [] }),
           resolveGitTopLevel: () => fx.repo,
           runCasm: async (opts) => {
             calls.push(opts);
@@ -727,6 +754,7 @@ describe("delegation launch: mode mapping, C2 monitor, signals, timeouts, and le
         {
           passwdHome: fx.home,
           now: () => nowMs,
+          listGitTrackedFiles: () => ({ ok: true, paths: [] }),
           resolveGitTopLevel: () => fx.repo,
           runCasm: async (opts) => {
             if (opts.args[0] === "--help") {
@@ -826,6 +854,7 @@ describe("delegation launch: mode mapping, C2 monitor, signals, timeouts, and le
         {
           passwdHome: fx.home,
           now: () => t,
+          listGitTrackedFiles: () => ({ ok: true, paths: [] }),
           resolveGitTopLevel: () => fx.repo,
           runCasm: async (opts) => {
             if (opts.args[0] === "--help") {
@@ -908,6 +937,7 @@ describe("delegation launch: mode mapping, C2 monitor, signals, timeouts, and le
         ioCasmTimeout,
         {
           passwdHome: fx.home,
+          listGitTrackedFiles: () => ({ ok: true, paths: [] }),
           resolveGitTopLevel: () => fx.repo,
           runCasm: async (opts) => {
             if (opts.args[0] === "--help") {
@@ -978,6 +1008,7 @@ describe("delegation launch: mode mapping, C2 monitor, signals, timeouts, and le
           ioSig,
           {
             passwdHome: fx.home,
+            listGitTrackedFiles: () => ({ ok: true, paths: [] }),
             resolveGitTopLevel: () => fx.repo,
             onAbortSignal: (fn) => {
               abortHandler = fn;
@@ -1051,6 +1082,7 @@ describe("delegation launch: mode mapping, C2 monitor, signals, timeouts, and le
         ioWaitErr,
         {
           passwdHome: fx.home,
+          listGitTrackedFiles: () => ({ ok: true, paths: [] }),
           resolveGitTopLevel: () => fx.repo,
           runCasm: async (opts) => {
             if (opts.args[0] === "--help") {
@@ -1131,6 +1163,7 @@ describe("delegation launch: mode mapping, C2 monitor, signals, timeouts, and le
         ioOut,
         {
           passwdHome: fx.home,
+          listGitTrackedFiles: () => ({ ok: true, paths: [] }),
           resolveGitTopLevel: () => fx.repo,
           runCasm: async (opts) => {
             if (opts.args[0] === "--help") {
@@ -1187,5 +1220,338 @@ describe("delegation launch: mode mapping, C2 monitor, signals, timeouts, and le
     assert.equal(withFooter.split("テスト実行の制約:").length - 1, 1);
     const plainClaude = composeLaunchPrompt("Do work", "claude", "worktree");
     assert.equal(plainClaude.includes("テスト実行の制約:"), false);
+  });
+});
+
+describe("launch preflight boundary and advisory scans", () => {
+  function args(fx, extra = []) {
+    return [
+      "--agent",
+      "codex",
+      "--model",
+      "gpt-6.1-sol",
+      "--effort",
+      "high",
+      "--brief-file",
+      fx.brief,
+      "--dir",
+      fx.repo,
+      ...extra,
+    ];
+  }
+  async function run(fx, extra = [], overrides = {}, env = fx.env) {
+    const io = makeIo(env, fx.repo);
+    let calls = 0;
+    const code = await runLaunchWithIo(args(fx, extra), io, {
+      passwdHome: fx.home,
+      resolveGitTopLevel: (dir) => dir,
+      listGitTrackedFiles: () => ({ ok: true, paths: [] }),
+      runCasm: async () => {
+        calls++;
+        return { code: 1, signal: null, stdout: "", stderr: "" };
+      },
+      ...overrides,
+    });
+    return { code, calls, stderr: io.getStderr() };
+  }
+  it("fails closed for secret briefs, rules errors and home boundaries", async () => {
+    const fx = setupFixture();
+    try {
+      for (const secret of [
+        "AKIA" + "IOSFODNN7EXAMPLE",
+        "-----BEGIN RSA " + "PRIVATE KEY-----",
+      ]) {
+        writeFileSync(fx.brief, secret);
+        const r = await run(fx);
+        assert.equal(r.code, 2);
+        assert.equal(r.calls, 0);
+        assert.match(r.stderr, /disallowed secret shape/);
+        assert.ok(!r.stderr.includes(secret));
+      }
+      writeFileSync(fx.brief, "safe task");
+      const broken = await run(fx, [], {
+        loadExposureRules: () => ({ ok: false, reason: "broken" }),
+      });
+      assert.equal(broken.code, 2);
+      assert.equal(broken.calls, 0);
+      assert.match(broken.stderr, /cannot load exposure rules: broken/);
+      for (const dir of [
+        fx.home,
+        "/",
+        join(fx.home, ".ssh"),
+        join(fx.home, ".config/sub"),
+        join(fx.home, ".local/share/chezmoi-other"),
+      ]) {
+        mkdirSync(dir, { recursive: true });
+        const io = makeIo(fx.env, fx.repo);
+        let calls = 0;
+        const code = await runLaunchWithIo(
+          args(fx).map((v) => (v === fx.repo ? dir : v)),
+          io,
+          {
+            passwdHome: fx.home,
+            resolveGitTopLevel: () => dir,
+            runCasm: async () => {
+              calls++;
+              throw new Error("unexpected");
+            },
+          },
+        );
+        assert.equal(code, 2, `${dir}: ${io.getStderr()}`);
+        assert.equal(calls, 0);
+      }
+      const missing = await run(
+        fx,
+        [],
+        {},
+        { ...fx.env, HOME: "/nonexistent/home" },
+      );
+      assert.equal(missing.code, 2);
+      assert.match(missing.stderr, /cannot inspect home/);
+      // Ancestor directory containing home fails even when passwdHome differs from HOME.
+      const ancestorCode = await runLaunchWithIo(
+        args(fx).map((v) => (v === fx.repo ? fx.root : v)),
+        makeIo(fx.env, fx.root),
+        {
+          passwdHome: fx.home,
+          resolveGitTopLevel: () => fx.root,
+          runCasm: async () => {
+            throw new Error("unexpected");
+          },
+        },
+      );
+      assert.equal(ancestorCode, 2);
+      const chez = join(fx.home, ".local/share/chezmoi");
+      mkdirSync(chez, { recursive: true });
+      const io = makeIo(fx.env, fx.repo);
+      let calls = 0;
+      const code = await runLaunchWithIo(
+        args(fx).map((v) => (v === fx.repo ? chez : v)),
+        io,
+        {
+          passwdHome: fx.home,
+          resolveGitTopLevel: () => chez,
+          runCasm: async () => {
+            calls++;
+            return { code: 1, signal: null, stdout: "", stderr: "" };
+          },
+        },
+      );
+      assert.equal(code, 1);
+      assert.equal(calls, 1);
+    } finally {
+      fx.cleanup();
+    }
+  });
+  it("warns without blocking for scans, tracked links, and scan failures", async () => {
+    const fx = setupFixture();
+    try {
+      writeFileSync(join(fx.repo, ".env"), "dummy");
+      symlinkSync(".env", join(fx.repo, "inside"));
+      symlinkSync(fx.brief, join(fx.repo, "outside"));
+      symlinkSync("missing", join(fx.repo, "broken"));
+      for (const mode of [[], ["--in-place"]]) {
+        const r = await run(fx, mode);
+        assert.equal(r.calls, 1);
+        assert.match(r.stderr, /inside -> \.env/);
+        assert.match(r.stderr, /outside \(symlink outside --dir\)/);
+        assert.doesNotMatch(r.stderr, /broken/);
+      }
+      const untracked = await run(fx, ["--write"]);
+      assert.doesNotMatch(untracked.stderr, /potential secret files/);
+      const tracked = await run(fx, ["--write"], {
+        listGitTrackedFiles: () => ({
+          ok: true,
+          paths: [".env", "inside", "outside"],
+        }),
+      });
+      assert.match(tracked.stderr, /inside -> \.env/);
+      assert.match(tracked.stderr, /outside \(symlink outside --dir\)/);
+      const failed = await run(fx, ["--write"], {
+        listGitTrackedFiles: () => ({ ok: false, reason: "bad\x1b\u202e" }),
+      });
+      assert.match(failed.stderr, /skipped tracked secret scan \(bad\?\?\)/);
+      assert.equal(failed.calls, 1);
+      for (const overrides of [{ scanBudgetMs: 0 }, { scanEntryLimit: 2 }]) {
+        const r = await run(fx, [], overrides);
+        assert.match(r.stderr, /secret scan incomplete/);
+        assert.equal(r.calls, 1);
+      }
+      // Flat directory with 5 .env.* entries and scanEntryLimit=2 reads at most 2 entries before stopping.
+      const flat = join(fx.root, "flat");
+      mkdirSync(flat, { recursive: true });
+      for (const n of ["1", "2", "3", "4", "5"])
+        writeFileSync(join(flat, `.env.${n}`), "dummy");
+      const flatIo = makeIo(fx.env, flat);
+      let flatCalls = 0;
+      const flatCode = await runLaunchWithIo(
+        args(fx).map((v) => (v === fx.repo ? flat : v)),
+        flatIo,
+        {
+          passwdHome: fx.home,
+          scanEntryLimit: 2,
+          resolveGitTopLevel: () => flat,
+          runCasm: async () => {
+            flatCalls++;
+            return { code: 1, signal: null, stdout: "", stderr: "" };
+          },
+        },
+      );
+      assert.equal(flatCode, 1);
+      assert.equal(flatCalls, 1);
+      assert.match(flatIo.getStderr(), /secret scan incomplete/);
+      assert.ok(
+        (flatIo.getStderr().match(/\.env\.[1-5]/g) ?? []).length <= 2,
+        flatIo.getStderr(),
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+  it("caps and sanitizes warnings and skips the shared tmp symlink", async () => {
+    const fx = setupFixture();
+    try {
+      rmSync(fx.tmpInside, { recursive: true });
+      symlinkSync(fx.home, fx.tmpInside);
+      for (const name of [
+        ".env.a",
+        ".env.b",
+        ".env.c",
+        ".env.d",
+        ".env.e",
+        ".env.f",
+        ".env.g",
+      ])
+        writeFileSync(join(fx.repo, name), "dummy");
+      const r = await run(fx);
+      assert.match(r.stderr, /\(\+2 more\)/);
+      assert.doesNotMatch(r.stderr, /\.tmp/);
+      const tracked = await run(fx, ["--write"], {
+        listGitTrackedFiles: () => ({ ok: true, paths: [".env.\x1b\u202e"] }),
+      });
+      assert.match(tracked.stderr, /\.env.\?\?/);
+    } finally {
+      fx.cleanup();
+    }
+  });
+  it("continues after an unreadable directory when permissions are enforced", async (t) => {
+    if (process.getuid?.() === 0) {
+      t.skip("root bypasses directory permissions");
+      return;
+    }
+    const fx = setupFixture();
+    const blocked = join(fx.repo, "blocked");
+    try {
+      mkdirSync(blocked);
+      chmodSync(blocked, 0o000);
+      const r = await run(fx);
+      assert.equal(r.calls, 1);
+      assert.equal((r.stderr.match(/secret scan incomplete/g) ?? []).length, 1);
+    } finally {
+      chmodSync(blocked, 0o755);
+      fx.cleanup();
+    }
+  });
+  it("records the Antigravity session and removes its keys from casm", async () => {
+    const fx = setupFixture();
+    try {
+      const env = {
+        ...fx.env,
+        CODEX_THREAD_ID: " ",
+        CLAUDE_CODE_SESSION_ID: " ",
+        ANTIGRAVITY_AGENT: "a",
+        ANTIGRAVITY_CONVERSATION_ID: "agy-session",
+        ANTIGRAVITY_TRAJECTORY_ID: "t",
+      };
+      const io = makeIo(env, fx.repo);
+      let observed = false;
+      const code = await runLaunchWithIo(args(fx), io, {
+        passwdHome: fx.home,
+        resolveGitTopLevel: () => fx.repo,
+        runCasm: async (opts) => {
+          for (const key of [
+            "ANTIGRAVITY_AGENT",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "ANTIGRAVITY_TRAJECTORY_ID",
+          ])
+            assert.equal(opts.env[key], undefined);
+          if (opts.args[0] === "--help")
+            return { code: 0, signal: null, stdout: C2_HELP, stderr: "" };
+          if (opts.args[0] === "spawn")
+            return {
+              code: 0,
+              signal: null,
+              stdout: JSON.stringify({
+                schemaVersion: 1,
+                handle: "codex:casm-agy",
+                status: "running",
+              }),
+              stderr: "",
+            };
+          if (opts.args[0] === "wait") {
+            assert.equal(
+              listPending(openStore(env))[0]?.sessionId,
+              "agy-session",
+            );
+            observed = true;
+            return {
+              code: 0,
+              signal: null,
+              stdout: JSON.stringify({
+                schemaVersion: 1,
+                handle: "codex:casm-agy",
+                status: "done",
+                mode: "read-only",
+                reason: null,
+                result: "done",
+              }),
+              stderr: "",
+            };
+          }
+          throw new Error("unexpected casm call");
+        },
+      });
+      assert.equal(code, 0, io.getStderr());
+      assert.equal(observed, true);
+    } finally {
+      fx.cleanup();
+    }
+  });
+  it("resolves session precedence and rejects invalid selected values", () => {
+    const fx = setupFixture();
+    try {
+      for (const [env, want] of [
+        [{ ANTIGRAVITY_CONVERSATION_ID: "agy" }, "agy"],
+        [
+          {
+            CODEX_THREAD_ID: " ",
+            CLAUDE_CODE_SESSION_ID: " claude ",
+            ANTIGRAVITY_CONVERSATION_ID: "agy",
+          },
+          "claude",
+        ],
+        [
+          { CODEX_THREAD_ID: "codex", ANTIGRAVITY_CONVERSATION_ID: "agy" },
+          "codex",
+        ],
+      ]) {
+        const result = parseLaunchArgs(args(fx), fx.repo, env);
+        assert.equal(result.ok, true);
+        assert.equal(result.args.sessionId, want);
+      }
+      for (const env of [
+        { CODEX_THREAD_ID: "bad id", ANTIGRAVITY_CONVERSATION_ID: "agy" },
+        { ANTIGRAVITY_CONVERSATION_ID: "bad/id" },
+      ])
+        assert.equal(parseLaunchArgs(args(fx), fx.repo, env).ok, false);
+      assert.equal(
+        parseLaunchArgs(args(fx, ["--session", "flag"]), fx.repo, {
+          CODEX_THREAD_ID: "codex",
+        }).args.sessionId,
+        "flag",
+      );
+    } finally {
+      fx.cleanup();
+    }
   });
 });

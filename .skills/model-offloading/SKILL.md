@@ -80,6 +80,9 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
 - **Codex CLI（GPT-6.1 Terra・GPT-6.1 Sol・GPT-6 Luna effort max）**: route では `codex Terra` 等と表示される。Sol は impl と mechanical にだけ出て、起動の形は Terra と同じである。Workflow reviewer は、リファレンススキルの harness 別の経路を使う。一般の委譲は `delegation launch` を標準として使う。
   - 起動は `delegation launch --model <model> --effort <effort> --brief-file <abs>` を使う。任意で `--dir <worktree>`・`--write | --in-place`・`--out <abs>` を添える。
   - `--write` を付けると、casm 既定の隔離 worktree ブランチへ書く。`--dir` を直接変えたい場合のみ、`--in-place` を使う。
+  - `--brief-file` が `secretShapes` に一致する場合と、ルールを読み込めない場合は起動を拒否する。`HOME` とその祖先、HOME 内の隠しディレクトリも拒否するが、`.local/share/chezmoi` 以下は除く。
+  - `secretFilePatterns` の検出結果は stderr に警告し、起動は続ける。`--read-only` と `--in-place` は symlink の参照先も調べ、`--write` は `git ls-files` で index と追跡済み symlink を調べる。警告は助言であり、OS の読み取りを隔離せず、環境変数の秘密情報も検査・除去しない。
+  - `delegation` 記録のセッション ID は `CODEX_THREAD_ID`、`CLAUDE_CODE_SESSION_ID`、`ANTIGRAVITY_CONVERSATION_ID` の順に選ぶ。
   - 無指定は `--read-only` とする。`--board` の既定は `none` である。
   - 標準入力は自動で閉じる。また、対象が git worktree の最上位であるかも検証する。
   - Codex への書込み委譲には、全体テストと typecheck の禁止文を末尾に自動で足す。全体テストと typecheck は、呼び出し元が sandbox の外で実行する。

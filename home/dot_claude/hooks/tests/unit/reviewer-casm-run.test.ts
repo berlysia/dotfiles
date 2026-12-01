@@ -68,6 +68,119 @@ function baseArgs(
 }
 
 describe("reviewer-casm-run", () => {
+  it("contract DW-26: resolves ANTIGRAVITY_CONVERSATION_ID as 3rd session fallback and continues on invalid session id", async () => {
+    const fx = setupFixture();
+    try {
+      for (const [env, expected, diagnostic] of [
+        [
+          {
+            ANTIGRAVITY_CONVERSATION_ID: "11554e71-ffaa-481f-802e-cd9b789b47b2",
+            ANTIGRAVITY_AGENT: "a",
+            ANTIGRAVITY_TRAJECTORY_ID: "t",
+          },
+          "11554e71-ffaa-481f-802e-cd9b789b47b2",
+          "",
+        ],
+        [
+          {
+            CODEX_THREAD_ID: "   ",
+            CLAUDE_CODE_SESSION_ID: " claude-s ",
+            ANTIGRAVITY_CONVERSATION_ID: "agy-s",
+          },
+          "claude-s",
+          "",
+        ],
+        [
+          {
+            CODEX_THREAD_ID: "bad id with space",
+            ANTIGRAVITY_CONVERSATION_ID: "agy-s",
+          },
+          "",
+          "invalid session id",
+        ],
+        [
+          { ANTIGRAVITY_CONVERSATION_ID: "bad/slash" },
+          "",
+          "invalid session id",
+        ],
+        [{}, "", "no session id"],
+      ] as Array<[Record<string, string>, string, string]>) {
+        const nonce = "a".repeat(32);
+        const header = `workflow-review: ${JSON.stringify({ doc: join(fx.wfDir, "plan-3.md"), round: 1, reviewer: "logic-validator", nonce })}`;
+        const calls: Array<{ args: string[]; stdin?: string }> = [];
+        let stderr = "";
+        const result = await runCasmReviewer(
+          baseArgs(fx),
+          { ...env, REVIEWER_CASM_AGENTS_DIR: fx.agentsDir },
+          {
+            isGitWorkTree: async () => true,
+            stderr: (text) => {
+              stderr += text;
+            },
+            runWorkflowCli: async (_bin, args) => ({
+              code: 0,
+              stderr: "",
+              stdout: JSON.stringify(
+                args.includes("--seal-nonce")
+                  ? { via: "casm", sealed: true }
+                  : { via: "casm", nonce, message_prefix: header },
+              ),
+            }),
+            runDelegation: async (args, _env, _stderr, stdin) => {
+              calls.push(stdin === undefined ? { args } : { args, stdin });
+              return args[0] === "open"
+                ? "d-0123456789ab claude-cli sonnet high\n"
+                : "";
+            },
+            execCasm: async (opts) => {
+              for (const key of [
+                "ANTIGRAVITY_AGENT",
+                "ANTIGRAVITY_CONVERSATION_ID",
+                "ANTIGRAVITY_TRAJECTORY_ID",
+              ])
+                assert.equal(opts.env[key], undefined);
+              return {
+                code: 0,
+                signal: null,
+                stderr: "",
+                stdout: JSON.stringify({
+                  schemaVersion: 1,
+                  handle: "claude:11111111-1111-4111-8111-111111111111",
+                  cwd: fx.root,
+                  status: "done",
+                  mode: "read-only",
+                  board: { access: "none" },
+                  turns: [
+                    {
+                      status: "done",
+                      startedAt: "2026-11-30T08:00:00.000Z",
+                      promptFirstLine: header,
+                      promptSha256: createHash("sha256")
+                        .update(opts.prompt)
+                        .digest("hex"),
+                    },
+                  ],
+                  result: "verdict: pass",
+                }),
+              };
+            },
+          },
+        );
+        assert.equal(result.code, 0, result.stdout);
+        if (expected) {
+          assert.equal(JSON.parse(calls[0]?.stdin ?? "{}").sessionId, expected);
+          assert.equal(calls[1]?.args[0], "close");
+          assert.match(result.stdout, /delegation: d-/);
+        } else {
+          assert.equal(calls.length, 0);
+          assert.ok(stderr.includes(diagnostic));
+        }
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+
   it("contract DW-26: reviewer-casm-run executes sealed casm review with size guard, delegation ledger, and capture skips double-counting", async () => {
     const fx = setupFixture();
     try {
