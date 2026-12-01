@@ -109,9 +109,9 @@ jobs:
         run: ./scripts/test-codex-config-scripts.sh
 
       - name: Install mise and the pinned shellcheck (a failure here is setup, not lint)
-        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.11.6
+          version: 2026.11.16
           install: true
           install_args: github:koalaman/shellcheck
           cache: false
@@ -155,9 +155,9 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Install mise and the pinned jactionlint (a failure here is setup, not lint)
-        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.11.6
+          version: 2026.11.16
           install: true
           install_args: github:jdx/jactionlint@${{ steps.jactionlint-version.outputs.version }}
           cache: false
@@ -243,9 +243,9 @@ jobs:
           echo "MISE_GLOBAL_CONFIG_FILE=${RUNNER_TEMP}/mise-shiori.toml" >> "$GITHUB_ENV"
 
       - name: Install mise and the pinned shiori (a failure here is setup, not annotations)
-        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.11.6
+          version: 2026.11.16
           install: true
           cache: false
           github_token: ${{ github.token }}
