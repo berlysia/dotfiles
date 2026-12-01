@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+unset BASH_ENV
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"

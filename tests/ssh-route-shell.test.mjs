@@ -170,6 +170,7 @@ test("the shell's own SSH_AUTH_SOCK stays as it was", opts, async (t) => {
 
 for (const [name, change] of [
   ["an AI agent's shell", { extraEnv: { CLAUDECODE: "1" } }],
+  ["an Antigravity agent's shell", { extraEnv: { ANTIGRAVITY_AGENT: "1" } }],
   ["a shell without a terminal", { tty: false }],
   ["a shell without XDG_RUNTIME_DIR", { extraEnv: { XDG_RUNTIME_DIR: "" } }],
 ]) {

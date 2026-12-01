@@ -6,9 +6,20 @@
 # shellcheck disable=SC2154 # SHELL_COMMON is set by init.sh / the rc preamble
 
 _gh_auth_config="$HOME/.config/gh-auth/config.json"
+if ! command -v has_ai_env >/dev/null 2>&1 &&
+  [ -r "${SHELL_COMMON:-$HOME/.shell_common}/is_human.sh" ]; then
+  # shellcheck source=/dev/null
+  . "${SHELL_COMMON:-$HOME/.shell_common}/is_human.sh"
+fi
 if [ -r "$_gh_auth_config" ] &&
   grep -Eq '"promptOnShellStart"[[:space:]]*:[[:space:]]*true' "$_gh_auth_config" &&
-  [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ] &&
+  {
+    if command -v has_ai_env >/dev/null 2>&1; then
+      ! has_ai_env
+    else
+      [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}${ANTIGRAVITY_AGENT:-}" ]
+    fi
+  } &&
   [ -t 0 ] && command -v bun >/dev/null 2>&1; then
   (
     _gh_auth_start_hint() {

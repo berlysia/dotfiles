@@ -120,6 +120,29 @@ test_assert9_path_same() {
 test_env_var_selects_ai_on_tty() {
   assert_eq "true" "$(EXTRA_ENV="CLAUDECODE=1" run_clean tty "$STUB_PATH" zsh -i -c 'echo @@$EDITOR@@' | marked)" "CLAUDECODE=1 on a TTY selects AI"
   assert_eq "true" "$(EXTRA_ENV="AI_AGENT=1" run_clean tty "$STUB_PATH" zsh -i -c 'echo @@$EDITOR@@' | marked)" "AI_AGENT=1 on a TTY selects AI"
+  local v
+  for v in "zsh -i" "bash -l -i" "bash -i"; do
+    # shellcheck disable=SC2086 # fixed two-word shell invocation
+    assert_eq "true:no" "$(EXTRA_ENV="ANTIGRAVITY_AGENT=1" run_clean tty "$STUB_PATH" $v -c 'alias .. >/dev/null 2>&1 && d=yes || d=no; echo @@$EDITOR:$d@@' | marked)" "ANTIGRAVITY_AGENT=1 on a TTY ($v) selects AI"
+  done
+  assert_eq "differs:yes" "$(EXTRA_ENV="ANTIGRAVITY_AGENT=" run_clean tty "$STUB_PATH" bash -i -c 'alias .. >/dev/null 2>&1 && d=yes || d=no; [ "$EDITOR" = true ] && e=true || e=differs; echo @@$e:$d@@' | marked)" "empty ANTIGRAVITY_AGENT on a TTY stays human"
+}
+test_ai_env_list_consistent_across_shell_files() {
+  local expected="AI_AGENT
+ANTIGRAVITY_AGENT
+CLAUDECODE
+CODEX_SANDBOX
+CURSOR_AGENT
+GEMINI_CLI"
+  local f actual
+  for f in \
+    "$REPO_ROOT/home/dot_shell_common/is_human.sh" \
+    "$REPO_ROOT/home/dot_shell_common/gh_auth_unlock.sh" \
+    "$REPO_ROOT/home/dot_shell_common/ssh_route_status.sh" \
+    "$REPO_ROOT/home/dot_shell_common/functions.sh"; do
+    actual=$(grep 'CLAUDECODE:-' "$f" | tr '$' '\n' | sed -n 's/^{\([A-Z0-9_][A-Z0-9_]*\):-}.*/\1/p' | LC_ALL=C sort -u)
+    assert_eq "$expected" "$actual" "AI env set matches has_ai_env in ${f#"$REPO_ROOT"/}"
+  done
 }
 test_init_pid_guard() {
   local v

@@ -1,0 +1,172 @@
+#!/bin/sh
+# shellcheck shell=sh
+# Fail-closed bun shim fastpath for trusted chezmoi-managed .ts entrypoints.
+# Avoids safe-chain startup latency (~50-105ms) for fixed-flag hook/CLI launches
+# without modifying exported PATH (so child processes keep safe-chain shims).
+set -eu
+
+_sc_self_dir=""
+case "$0" in
+  /*)
+    _sc_self_dir="${0%/*}"
+    [ -n "$_sc_self_dir" ] || _sc_self_dir="/"
+    ;;
+  */*)
+    _sc_rel="${0%/*}"
+    _sc_self_dir="$PWD${_sc_rel:+/$_sc_rel}"
+    ;;
+esac
+while :; do
+  case "$_sc_self_dir" in
+    ?*/) _sc_self_dir="${_sc_self_dir%/}" ;;
+    *) break ;;
+  esac
+done
+
+_sc_home="${HOME:-}"
+while :; do
+  case "$_sc_home" in
+    ?*/) _sc_home="${_sc_home%/}" ;;
+    *) break ;;
+  esac
+done
+_sc_home_valid=0
+case "$_sc_home" in
+  /?*) _sc_home_valid=1 ;;
+esac
+
+_sc_fastpath_dir="${_sc_home}/.shell_common/safe-chain-fastpath"
+_sc_shims_dir="${_sc_home}/.safe-chain/shims"
+
+_sc_fastpath_ok=0
+if [ "$_sc_home_valid" -eq 1 ] && [ "$#" -ge 4 ] &&
+  [ "$1" = "--config=/dev/null" ] &&
+  [ "$2" = "--no-env-file" ] &&
+  [ "$3" = "--no-install" ]; then
+  _sc_target=""
+  if [ "$4" = "run" ] && [ "${5:-}" = "--silent" ] && [ "$#" -ge 6 ]; then
+    _sc_target="$6"
+  elif [ "$4" != "run" ]; then
+    _sc_target="$4"
+  fi
+
+  case "$_sc_target" in
+    "$_sc_home/.claude/hooks/"*.ts | \
+    "$_sc_home/.claude/mods/"*.ts | \
+    "$_sc_home/.claude/scripts/"*.ts | \
+    "$_sc_home/.local/share/gh-auth/"*.ts | \
+    "$_sc_home/.local/share/ssh-route/"*.ts | \
+    "$_sc_home/.local/share/delegation/"*.ts | \
+    "$_sc_home/.local/share/ai-usage/"*.ts)
+      _sc_fastpath_ok=1
+      ;;
+  esac
+
+  if [ "$_sc_fastpath_ok" -eq 1 ]; then
+    case "$_sc_target" in
+      *//* | */./* | */../* | */. | */..) _sc_fastpath_ok=0 ;;
+    esac
+  fi
+
+  if [ "$_sc_fastpath_ok" -eq 1 ]; then
+    _sc_probe="$_sc_home"
+    _sc_rest="${_sc_target#"$_sc_home"/}"
+    [ -n "$_sc_rest" ] || _sc_fastpath_ok=0
+    while [ "$_sc_fastpath_ok" -eq 1 ] && [ -n "$_sc_rest" ]; do
+      case "$_sc_rest" in
+        */*)
+          _sc_seg="${_sc_rest%%/*}"
+          _sc_rest="${_sc_rest#*/}"
+          ;;
+        *)
+          _sc_seg="$_sc_rest"
+          _sc_rest=""
+          ;;
+      esac
+      [ -n "$_sc_seg" ] || { _sc_fastpath_ok=0; break; }
+      case "$_sc_seg" in
+        . | ..) _sc_fastpath_ok=0; break ;;
+      esac
+      _sc_probe="$_sc_probe/$_sc_seg"
+      if [ -L "$_sc_probe" ]; then
+        _sc_fastpath_ok=0
+        break
+      fi
+    done
+  fi
+
+  if [ "$_sc_fastpath_ok" -eq 1 ] && [ ! -f "$_sc_target" ]; then
+    _sc_fastpath_ok=0
+  fi
+fi
+
+_sc_rest_path="${PATH:-}"
+_sc_path_no_fastpath=""
+_sc_path_no_shims=""
+_sc_real_bun=""
+_sc_safe_chain_bin=""
+
+while [ -n "$_sc_rest_path" ]; do
+  case "$_sc_rest_path" in
+    *:*)
+      _sc_raw="${_sc_rest_path%%:*}"
+      _sc_rest_path="${_sc_rest_path#*:}"
+      ;;
+    *)
+      _sc_raw="$_sc_rest_path"
+      _sc_rest_path=""
+      ;;
+  esac
+  [ -n "$_sc_raw" ] || continue
+  _sc_norm="$_sc_raw"
+  while :; do
+    case "$_sc_norm" in
+      ?*/) _sc_norm="${_sc_norm%/}" ;;
+      *) break ;;
+    esac
+  done
+
+  if { [ -n "$_sc_self_dir" ] && [ "$_sc_norm" = "$_sc_self_dir" ]; } ||
+    { [ "$_sc_home_valid" -eq 1 ] && [ "$_sc_norm" = "$_sc_fastpath_dir" ]; }; then
+    continue
+  fi
+  _sc_path_no_fastpath="${_sc_path_no_fastpath:+$_sc_path_no_fastpath:}$_sc_raw"
+
+  if [ "$_sc_home_valid" -eq 1 ] && [ "$_sc_norm" = "$_sc_shims_dir" ]; then
+    continue
+  fi
+  _sc_path_no_shims="${_sc_path_no_shims:+$_sc_path_no_shims:}$_sc_raw"
+
+  if [ -z "$_sc_real_bun" ] && [ -f "$_sc_norm/bun" ] && [ -x "$_sc_norm/bun" ]; then
+    _sc_real_bun="$_sc_norm/bun"
+  fi
+  if [ -z "$_sc_safe_chain_bin" ] && [ -f "$_sc_norm/safe-chain" ] && [ -x "$_sc_norm/safe-chain" ]; then
+    _sc_safe_chain_bin="$_sc_norm/safe-chain"
+  fi
+done
+
+_sc_cmd=bun
+
+if [ "$_sc_fastpath_ok" -eq 1 ]; then
+  if [ -n "$_sc_real_bun" ]; then
+    exec "$_sc_real_bun" "$@"
+  fi
+  echo "safe-chain-fastpath: real $_sc_cmd not found on PATH" >&2
+  exit 127
+fi
+
+if [ "$_sc_home_valid" -eq 1 ] && [ -x "$_sc_shims_dir/bun" ]; then
+  PATH="$_sc_path_no_fastpath"
+  export PATH
+  exec "$_sc_shims_dir/bun" "$@"
+fi
+
+if [ -n "$_sc_safe_chain_bin" ]; then
+  PATH="$_sc_path_no_shims"
+  export PATH
+  unset PKG_EXECPATH || true
+  exec "$_sc_safe_chain_bin" "$_sc_cmd" "$@"
+fi
+
+echo "safe-chain-fastpath: neither ~/.safe-chain/shims/bun nor safe-chain is available; refusing unprotected $_sc_cmd execution (run: safe-chain setup-ci or chezmoi apply)" >&2
+exit 127

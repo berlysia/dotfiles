@@ -2,6 +2,7 @@
 # shellcheck disable=SC2317,SC2329 # test_* functions are invoked indirectly by name from the runner at the bottom
 # Tests for git-worktree-cleanup. Every fixture lives in a throwaway directory under $TMP_BASE;
 # the real repository is never touched. Usage: run.sh [test_name...]  (no args = all tests)
+unset BASH_ENV
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"

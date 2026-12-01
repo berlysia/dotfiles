@@ -10,10 +10,21 @@
 
 # shellcheck source=/dev/null
 [ -f "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh" ] && . "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh"
+if ! command -v has_ai_env >/dev/null 2>&1 &&
+  [ -r "${SHELL_COMMON:-$HOME/.shell_common}/is_human.sh" ]; then
+  # shellcheck source=/dev/null
+  . "${SHELL_COMMON:-$HOME/.shell_common}/is_human.sh"
+fi
 _ssh_route_config="$HOME/.config/gh-auth/config.json"
 if [ -r "$_ssh_route_config" ] &&
   grep -Eq '"promptOnShellStart"[[:space:]]*:[[:space:]]*true' "$_ssh_route_config" &&
-  [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ] &&
+  {
+    if command -v has_ai_env >/dev/null 2>&1; then
+      ! has_ai_env
+    else
+      [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}${ANTIGRAVITY_AGENT:-}" ]
+    fi
+  } &&
   [ -t 0 ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && command -v ssh-add >/dev/null 2>&1 &&
   command -v time_limit_available >/dev/null 2>&1 && time_limit_available; then
   # A subshell, not a prefix assignment: time_limit is a shell function, and a

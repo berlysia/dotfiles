@@ -14,9 +14,9 @@
 // shape as DOCUMENT_WORKFLOW_DIR) at module load time, so this must run
 // before that module is first imported by anything in the test file.
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { flushCompileCache } from "node:module";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { enableGitShim } from "./support/git-shim.mjs";
 
 // Fixtures create directories and files without an explicit mode, so their
@@ -69,6 +69,30 @@ delete process.env.ANTIGRAVITY_APP_DATA_DIR;
 delete process.env.ANTIGRAVITY_PROJECT_ID;
 delete process.env.ANTIGRAVITY_SOURCE_METADATA;
 delete process.env.ANTIGRAVITY_TRAJECTORY_ID;
+
+// Non-login bash children launched by unit tests inherit BASH_ENV if the host
+// exports it, which would rewrite minimal/stub PATHs via ~/.shell_common/bash_env.sh.
+delete process.env.BASH_ENV;
+
+// Scoped strictly to offline JS/TS unit/integration tests loaded with this preload:
+// tests that combine `dirname(command -v bun)` with a fake/empty HOME must resolve
+// the real bun binary rather than fail-closed user shims pointing at a missing HOME.
+const strippedShimDirs = new Set(
+  [process.env.HOME, homedir()]
+    .filter((value) => typeof value === "string" && value.length > 0)
+    .flatMap((homeDir) => [
+      join(homeDir, ".shell_common", "safe-chain-fastpath").replace(/\/+$/, ""),
+      join(homeDir, ".safe-chain", "shims").replace(/\/+$/, ""),
+    ]),
+);
+if (typeof process.env.PATH === "string") {
+  process.env.PATH = process.env.PATH.split(delimiter)
+    .filter((entry) => {
+      const normalized = entry === "/" ? "/" : entry.replace(/\/+$/, "");
+      return !strippedShimDirs.has(normalized);
+    })
+    .join(delimiter);
+}
 
 // SessionStart の dotfiles-feedback の通知は、dotfiles の作業ツリーで走ると passwd の home の
 // 実機の spool を読み、detached の refresh を起動する。テストの子プロセスにも引き継がれる。

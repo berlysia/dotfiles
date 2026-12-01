@@ -2,19 +2,19 @@
 
 # Detect current shell
 # shellcheck disable=SC2206
-if [ -n "$ZSH_VERSION" ]; then
+if [ -n "${ZSH_VERSION:-}" ]; then
   CURRENT_SHELL="zsh"
-elif [ -n "$BASH_VERSION" ]; then
+elif [ -n "${BASH_VERSION:-}" ]; then
   CURRENT_SHELL="bash"
 else
   CURRENT_SHELL="sh" # Fallback
 fi
 
-# Not exported: lets .bashrc tell whether init.sh ran in this very process
-_SHELL_COMMON_INIT_PID=$$
+# Not exported: lets .bashrc and bash_env.sh tell whether init.sh ran in this very process
+_SHELL_COMMON_INIT_PID="$$"
 
 # Set common directory path
-if [ -z "$SHELL_COMMON" ]; then
+if [ -z "${SHELL_COMMON:-}" ]; then
   # Default path for deployed files
   SHELL_COMMON="$HOME/.shell_common"
 fi
@@ -37,26 +37,9 @@ fi
 
 # Load common path settings
 if [ -f "$SHELL_COMMON/path.sh" ]; then
+  # shellcheck source=/dev/null
   . "$SHELL_COMMON/path.sh"
-
-  # Apply paths based on shell type
-  # Note: COMMON_PATHS array is bash/zsh specific, but this code only runs in those shells
-  # shellcheck disable=SC3054
-  if [ "$CURRENT_SHELL" = "zsh" ]; then
-    # zsh-specific path handling
-    # shellcheck disable=SC2154
-    for p in "${COMMON_PATHS[@]}"; do
-      # shellcheck disable=SC2128,SC2034,SC3030
-      path=($p $path)
-    done
-  else
-    # bash-specific path handling
-    # shellcheck disable=SC2154
-    for p in "${COMMON_PATHS[@]}"; do
-      add_to_path "$p"
-    done
-    export PATH
-  fi
+  apply_common_paths
 fi
 
 # Load common functions
@@ -100,11 +83,10 @@ esac
 [ -f "$SHELL_COMMON/tools.sh" ] && . "$SHELL_COMMON/tools.sh"
 
 # Aikido Safe Chain: wrap package managers with malware scanning, in every shell (AI included).
-# Loaded before mise activate: its init script runs `cd`, which would otherwise fire mise's
-# chpwd hook and re-run `mise hook-env` (~70ms per shell). It appends to PATH, so the order
-# does not change PATH precedence. The script appends its bin dir unconditionally, so keep
-# the previous PATH when a parent shell already added it (nested shells would duplicate it).
-if [ -f "$HOME/.safe-chain/scripts/init-posix.sh" ]; then
+# When official setup-ci shims exist (~/.safe-chain/shims), skip init-posix.sh to avoid
+# double-wrapping and chpwd hook latency (~70ms). Fall back to init-posix.sh only if shims
+# have not been generated yet.
+if [ ! -d "$HOME/.safe-chain/shims" ] && [ -f "$HOME/.safe-chain/scripts/init-posix.sh" ]; then
   _sc_prev_path=$PATH
   # shellcheck source=/dev/null
   . "$HOME/.safe-chain/scripts/init-posix.sh"
@@ -116,7 +98,7 @@ fi
 
 # Shell-specific tool activations
 # shellcheck disable=SC2154
-if [ "$HAS_MISE" = "1" ] && [ -f "$HOME/.local/bin/mise" ]; then
+if [ "${HAS_MISE:-}" = "1" ] && [ -f "$HOME/.local/bin/mise" ]; then
   if [ "$CURRENT_SHELL" = "zsh" ]; then
     eval "$("$HOME"/.local/bin/mise activate zsh)"
     eval "$("$HOME"/.local/bin/mise hook-env -s zsh)"
@@ -133,6 +115,17 @@ if [ -f "$HOME/.cargo/env" ]; then
 fi
 
 # shellcheck disable=SC2154
-if [ "$HAS_OPAM" = "1" ] && type opam >/dev/null 2>&1; then
+if [ "${HAS_OPAM:-}" = "1" ] && type opam >/dev/null 2>&1; then
   eval "$(opam env)"
+fi
+
+# Guarantee wrapper precedence ahead of mise shims / tool bins regardless of incoming PATH order
+if command -v promote_to_path >/dev/null 2>&1; then
+  [ -d "$HOME/.safe-chain/shims" ] && promote_to_path "$HOME/.safe-chain/shims"
+  if { [ -d "$HOME/.safe-chain/shims" ] || command -v safe-chain >/dev/null 2>&1; } &&
+    [ -d "$SHELL_COMMON/safe-chain-fastpath" ]; then
+    promote_to_path "$SHELL_COMMON/safe-chain-fastpath"
+  fi
+  [ -d "$HOME/.local/share/gh-auth/bin" ] && promote_to_path "$HOME/.local/share/gh-auth/bin"
+  export PATH
 fi

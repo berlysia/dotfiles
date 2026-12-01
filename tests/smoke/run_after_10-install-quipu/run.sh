@@ -1,4 +1,5 @@
 #!/bin/bash
+unset BASH_ENV
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 test_root=$(mktemp -d "${TMPDIR:-/tmp}/quipu-test.XXXXXX")

@@ -2,6 +2,7 @@
 # Test suite for format-codex-config.sh and check-codex-config.sh
 # Usage: ./scripts/test-codex-config-scripts.sh
 
+unset BASH_ENV
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

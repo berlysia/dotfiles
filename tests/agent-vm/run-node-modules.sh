@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Integration tests for agent-vm-node-modules: real bind mounts under sudo, in the throwaway test store root.
 # Linux with passwordless sudo only (the CI runner, or a throwaway agent-vm machine); skipped elsewhere.
+unset BASH_ENV
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"

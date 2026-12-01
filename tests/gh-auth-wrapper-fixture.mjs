@@ -39,6 +39,7 @@ const AI_ENV = [
   "GEMINI_CLI",
   "CURSOR_AGENT",
   "AI_AGENT",
+  "ANTIGRAVITY_AGENT",
   "OPENCODE",
   "OPENCODE_SESSION_ID",
   "OPENCODE_TERMINAL",
@@ -48,6 +49,7 @@ function cleanEnvironment() {
   const env = { ...process.env };
   for (const key of [
     ...AI_ENV,
+    "BASH_ENV",
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "GH_ENTERPRISE_TOKEN",

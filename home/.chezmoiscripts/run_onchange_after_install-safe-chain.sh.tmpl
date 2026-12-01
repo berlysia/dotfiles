@@ -1,13 +1,7 @@
 {{- if ne .chezmoi.os "windows" -}}
 #!/bin/bash
-# Run safe-chain setup to create shell integration scripts
+# Run safe-chain setup-ci to create ~/.safe-chain/shims integration
 # Binary is managed by mise (github:AikidoSec/safe-chain)
-# run_onchange_after_ so the hash below matches the ~/.config/mise/config.toml
-# this same apply deployed, 00-install-mise-tools has already installed the
-# pinned safe-chain, and the rc files backed up below are the deployed ones.
-# The content change from this move re-runs the script once on the next apply;
-# that run backs up and restores the freshly deployed rc files, so nothing is
-# lost. See docs/decisions/0017-provisioning-after-deploy.md.
 # mise config hash: {{ include "dot_config/mise/config.toml" | sha256sum }}
 
 set -euo pipefail
@@ -22,37 +16,6 @@ if ! command -v safe-chain &> /dev/null; then
   exit 0
 fi
 
-# Run setup to copy startup scripts to ~/.safe-chain/scripts/
-# This creates init-posix.sh which is sourced from .zshrc
-# safe-chain setup also appends source lines to shell RC files,
-# but chezmoi manages those files, so we restore them after setup
-echo "Running safe-chain setup..."
-
-# The zsh RC is ~/.zshrc. Keep asking zsh for the authoritative location so this still
-# works in environments that used ZDOTDIR; fall back to the inherited env / $HOME otherwise.
-# When apply runs from a shell that inherited ZDOTDIR, safe-chain itself may create
-# ~/.zsh/.zshrc: it is not backed up or restored, but .chezmoiremove lists it, so the
-# next apply deletes it.
-zsh_rc_dir="${ZDOTDIR:-$HOME}"
-if command -v zsh &> /dev/null; then
-  zsh_rc_dir="$(zsh -c 'printf %s "${ZDOTDIR:-$HOME}"' 2>/dev/null)" || zsh_rc_dir="${ZDOTDIR:-$HOME}"
-fi
-
-rc_files=("$HOME/.zshrc" "$zsh_rc_dir/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile")
-
-# Backup shell RC files before setup modifies them
-for rc in "${rc_files[@]}"; do
-  if [ -f "$rc" ]; then
-    cp "$rc" "${rc}.safe-chain-bak"
-  fi
-done
-
-safe-chain setup || echo "safe-chain setup encountered issues"
-
-# Restore shell RC files to undo safe-chain's modifications
-for rc in "${rc_files[@]}"; do
-  if [ -f "${rc}.safe-chain-bak" ]; then
-    mv "${rc}.safe-chain-bak" "$rc"
-  fi
-done
+echo "Running safe-chain setup-ci..."
+env -u GITHUB_PATH safe-chain setup-ci || echo "safe-chain setup-ci encountered issues"
 {{- end }}

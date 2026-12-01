@@ -1,0 +1,5 @@
+XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-{{ .chezmoi.homeDir }}/.config}
+GOPATH=${GOPATH:-{{ .chezmoi.homeDir }}/go}
+PNPM_HOME={{ .chezmoi.homeDir }}/.local/share/pnpm
+BASH_ENV={{ .chezmoi.homeDir }}/.shell_common/bash_env.sh
+PATH={{ .chezmoi.homeDir }}/.local/share/gh-auth/bin:{{ .chezmoi.homeDir }}/.shell_common/safe-chain-fastpath:{{ .chezmoi.homeDir }}/.safe-chain/shims:{{ .chezmoi.homeDir }}/.local/share/mise/shims:{{ .chezmoi.homeDir }}/.local/bin:{{ .chezmoi.homeDir }}/.local/.bin:{{ .chezmoi.homeDir }}/.deno/bin:{{ .chezmoi.homeDir }}/.moon/bin:{{ .chezmoi.homeDir }}/.opencode/bin:{{ .chezmoi.homeDir }}/.grok/bin:{{ .chezmoi.homeDir }}/google-cloud-sdk/bin:{{ .chezmoi.homeDir }}/workspace/depot_tools:${GOPATH}/bin:{{ .chezmoi.homeDir }}/.local/share/pnpm:{{ .chezmoi.homeDir }}/.cargo/bin:/snap/bin:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}

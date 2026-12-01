@@ -18,6 +18,7 @@
 #      successful script; a non-zero exit fails the scenario. Use it for
 #      effects the exit code cannot show (file modes, contents).
 
+unset BASH_ENV
 set -euo pipefail
 
 RED='\033[0;31m'
