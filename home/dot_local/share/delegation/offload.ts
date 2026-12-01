@@ -8,6 +8,11 @@
  * capture.ts nor the Mod.
  */
 
+import {
+  checkHomeDirBoundary,
+  sanitizeTerminalLine,
+  within,
+} from "./dir-guard.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -895,17 +900,10 @@ const SECRET_LIST_MAX = 5;
 const SKIPPED_ENTRIES = new Set([".git", "node_modules", ".tmp"]);
 const SCAN_BUDGET_MS = 2000;
 const PROJECT_CONFIG_NAMES = ["opencode.json", "opencode.jsonc", ".opencode"];
-const CHEZMOI_REL = join(".local", "share", "chezmoi");
 
 export type DirCheck =
   | { ok: true; realpath: string }
   | { ok: false; reason: string };
-
-function within(parent: string, child: string): boolean {
-  return (
-    child === parent || child.startsWith(parent === "/" ? "/" : `${parent}/`)
-  );
-}
 
 function exists(path: string): boolean {
   try {
@@ -981,15 +979,15 @@ export function checkLaunchDir(opts: {
     return { ok: false, reason: "起動ディレクトリが git の toplevel でない" };
   }
 
-  if (within(dir, home)) {
-    return { ok: false, reason: "起動ディレクトリが home かその祖先" };
-  }
-  if (within(home, dir)) {
-    const rel = relative(home, dir);
-    const hidden = rel.split("/").some((s) => s.startsWith("."));
-    if (hidden && !(rel === CHEZMOI_REL || rel.startsWith(`${CHEZMOI_REL}/`))) {
-      return { ok: false, reason: "home の下の . で始まる dir は送らない" };
-    }
+  const boundary = checkHomeDirBoundary(dir, home);
+  if (!boundary.ok) {
+    return {
+      ok: false,
+      reason:
+        boundary.kind === "home-or-ancestor"
+          ? "起動ディレクトリが home かその祖先"
+          : "home の下の . で始まる dir は送らない",
+    };
   }
 
   for (let cur = dir; ;) {
@@ -1990,12 +1988,7 @@ function appendOffloadLog(env: Env, fields: LogFields): string | null {
   }
 }
 
-function inertLine(text: string): string {
-  return Array.from(text, (ch) => {
-    const c = ch.charCodeAt(0);
-    return c < 0x20 || (c >= 0x7f && c <= 0x9f) ? "?" : ch;
-  }).join("");
-}
+const inertLine = sanitizeTerminalLine;
 
 /** Changed paths after a --write run, with ignored entries summarised. */
 function writeChangeReport(dir: string, env: Env): string[] {
