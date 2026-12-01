@@ -111,7 +111,13 @@ path_without_timeout() {
     real=$(PATH="$BASE_PATH" command -v "$tool") || continue
     ln -sf "$real" "$dir/$tool"
   done
-  if [[ "$1" == gtimeout ]]; then ln -sf "$(command -v timeout || command -v gtimeout)" "$dir/gtimeout"; fi
+  if [[ "$1" == gtimeout ]]; then
+    local real_timeout
+    real_timeout=$(command -v timeout || command -v gtimeout)
+    # Symlinking fails on uutils-coreutils, which rejects argv[0] != executable name.
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_timeout" >"$dir/gtimeout"
+    chmod +x "$dir/gtimeout"
+  fi
   printf '%s' "$dir"
 }
 
