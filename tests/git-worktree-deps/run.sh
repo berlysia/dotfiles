@@ -4,6 +4,7 @@
 # Every fixture lives in a throwaway directory under $TMP_BASE; HOME, PATH and the agent-vm marker are replaced, so
 # nothing of the machine running the tests is touched. The fake package managers and helpers log their arguments.
 # Usage: run.sh [test_name...]  (no args = all tests)
+unset BASH_ENV
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"

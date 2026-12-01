@@ -7,6 +7,8 @@
 # pointed there with a stub bun, and mise is kept off PATH so `mise env` cannot
 # hide the stub. HOME is never changed.
 # Usage: run.sh
+unset BASH_ENV
+unset -f mise 2>/dev/null || true
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"
@@ -116,7 +118,7 @@ run_install() {
 }
 
 test_install_success() {
-  if PATH=/usr/bin:/bin command -v mise >/dev/null 2>&1; then fail "install: mise is reachable on the trimmed PATH"; return; fi
+  if PATH=/usr/bin:/bin type -P mise >/dev/null 2>&1; then fail "install: mise is reachable on the trimmed PATH"; return; fi
   run_install ok
   check "install success: exit 0" "$IRC"
   case "$IOUT" in *"bun install --frozen-lockfile --ignore-scripts"*) pass "install success: frozen install" ;; *) fail "install success: frozen install ($IOUT)" ;; esac

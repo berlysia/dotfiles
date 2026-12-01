@@ -12,6 +12,7 @@
 # (writer) and the textlint-global wrapper (reader), in assertion L, and the one
 # between the formal-check installer and its reader (runtime.mjs), in assertion O.
 
+unset BASH_ENV
 set -euo pipefail
 
 RED='\033[0;31m'

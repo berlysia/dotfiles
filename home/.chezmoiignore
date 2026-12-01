@@ -36,12 +36,14 @@ install-packages-*-windows.ps1
 .shell_common/keyring_health.sh
 {{ end }}
 {{ if ne .chezmoi.os "linux" }}
+.config/environment.d
 .config/systemd/user/ghtkn-agent.service
 .config/systemd/user/ghtkn-agent.service.d
 .config/systemd/user/gh-org-agent.service
 .config/systemd/user/gh-org-agent.service.d
 .config/systemd/user/gh-pat-agent.service
 .config/systemd/user/gh-pat-agent.service.d
+.chezmoiscripts/reload-environment-d.sh
 .chezmoiscripts/reload-gh-auth-units.sh
 .chezmoiscripts/restart-gh-auth-agents.sh
 {{ end }}

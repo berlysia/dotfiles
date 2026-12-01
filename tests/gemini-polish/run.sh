@@ -3,6 +3,7 @@
 # A stub gemini-api on PATH records its arguments and stdin; no network or API key is used.
 # Usage: run.sh   (GEMINI_POLISH_SCRIPT overrides the script under test)
 # The command under test runs on $BASH, so CI's /bin/bash (3.2 on macOS) is the interpreter.
+unset BASH_ENV
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

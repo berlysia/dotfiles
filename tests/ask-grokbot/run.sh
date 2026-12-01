@@ -3,6 +3,7 @@
 # Fixtures live under mktemp. The real home directory and webhook are not used.
 # Usage: run.sh
 # The command under test runs on $BASH, so CI's /bin/bash (3.2 on macOS) is the interpreter.
+unset BASH_ENV
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

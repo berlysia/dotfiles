@@ -8,8 +8,8 @@ if type snap >/dev/null 2>&1; then
 fi
 
 # WSL-specific: notify-send using wsl-notify-send.exe for Windows toast notifications
-if [ -n "$WSL_DISTRO_NAME" ]; then
-  WSL_NOTIFY_SEND_PATH="/mnt/c/Users/$USER/.local/bin/wsl-notify-send.exe"
+if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+  WSL_NOTIFY_SEND_PATH="/mnt/c/Users/${USER:-}/.local/bin/wsl-notify-send.exe"
   if [ -f "$WSL_NOTIFY_SEND_PATH" ]; then
     notify-send() {
       # Use nohup and background to prevent process suspension issues

@@ -4,17 +4,20 @@
 # assignments) so re-sourcing from init.sh, .zshrc and .bashrc never clears the cache.
 # The cache is trusted only when _IS_HUMAN_PID matches this process, so a value inherited
 # from a parent environment is ignored.
+has_ai_env() {
+  [ -n "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}${ANTIGRAVITY_AGENT:-}" ]
+}
+
 is_human() {
   if [ "${_IS_HUMAN_PID:-}" != "$$" ]; then
-    if [ -t 0 ] && [ -t 1 ] &&
-      [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ]; then
+    if [ -t 0 ] && [ -t 1 ] && ! has_ai_env; then
       _IS_HUMAN=1
     else
       _IS_HUMAN=0
     fi
     _IS_HUMAN_PID=$$
   fi
-  [ "$_IS_HUMAN" = 1 ]
+  [ "${_IS_HUMAN:-0}" = 1 ]
 }
 
 # Unset ai-env values a human shell inherited from an AI-judged parent (e.g. VSCode's

@@ -38,3 +38,37 @@ test("preload clears repository-local git variables", () => {
   );
   strictEqual(output.trim(), "- - - -");
 });
+
+test("preload deletes BASH_ENV and strips safe-chain-fastpath and .safe-chain/shims from PATH", () => {
+  const fakeHome = "/tmp/preload-fake-home";
+  const output = execFileSync(
+    process.execPath,
+    [
+      "--import",
+      preload,
+      "-e",
+      "console.log(JSON.stringify({ bashEnv: process.env.BASH_ENV ?? null, path: process.env.PATH }))",
+    ],
+    {
+      encoding: "utf-8",
+      env: {
+        ...process.env,
+        CLAUDE_TEST_FORBID_GIT: "",
+        HOME: fakeHome,
+        BASH_ENV: "/tmp/should-be-deleted.sh",
+        PATH: [
+          `${fakeHome}/.shell_common/safe-chain-fastpath/`,
+          `${fakeHome}/.safe-chain/shims`,
+          "/usr/bin",
+          "/bin",
+        ].join(":"),
+      },
+    },
+  );
+  const parsed = JSON.parse(output.trim()) as {
+    bashEnv: string | null;
+    path: string;
+  };
+  strictEqual(parsed.bashEnv, null);
+  strictEqual(parsed.path, "/usr/bin:/bin");
+});

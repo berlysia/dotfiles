@@ -3,6 +3,7 @@
 # Tests for git-worktree-create's agent-vm integration (docs/decisions/0022-agent-vm-node-modules.md). Every fixture
 # lives in a throwaway directory under $TMP_BASE; the real repository is never touched.
 # Usage: run.sh [test_name...]  (no args = all tests)
+unset BASH_ENV
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"

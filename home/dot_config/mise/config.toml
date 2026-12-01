@@ -21,6 +21,12 @@ auto = true
 # are covered; without any token mise falls back to unauthenticated requests.
 credential_command = "gh auth token"
 
+[env]
+# Keep fastpath ahead of ~/.safe-chain/shims; mise merges config.toml before
+# conf.d/gh-auth.toml (gh-auth/bin), putting all three ahead of tool bins
+# (disjoint commands). Keep plain TOML (no mustache).
+_.path = ["~/.shell_common/safe-chain-fastpath", "~/.safe-chain/shims"]
+
 [tools]
 bun = "1.4.4"
 deno = "2.9.8"

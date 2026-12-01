@@ -3,6 +3,7 @@
 # prepare_machine once it is sourced (dynamic `. "$LAUNCHER"`, which shellcheck cannot follow)
 # shellcheck disable=SC2317,SC2329 # test cases redefine launcher functions (session_exec,
 # notice_orphan_env, run_tool, cmd_*) as stubs that the code under test calls indirectly
+unset BASH_ENV
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Runs the shell-function checks under bash and, when installed, zsh.
+unset BASH_ENV
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"
@@ -11,11 +12,11 @@ export PATH="$TEST_DIR/stubs:$PATH" RESULTS_FILE="$TMP_BASE/results"
 # shellcheck source=tests/agent-vm/lib.sh
 . "$TEST_DIR/lib.sh"
 
-# zsh always sources ~/.zshenv, even for `zsh -c`, unlike bash (which only reads a non-interactive
-# startup file when $BASH_ENV names one, and that is unset here). On this developer's machine
-# ~/.zshenv loads the deployed dotfiles shell init, which can put the real claude/codex ahead of our
-# stub dir on PATH and would otherwise make these checks fire a real `claude` invocation. `-f` skips
-# all zsh startup files so the check only ever sees the PATH this script builds.
+# zsh always sources ~/.zshenv, even for `zsh -c`, unlike bash (which reads $BASH_ENV when set;
+# this runner unsets BASH_ENV above, and package.json uses `env -u BASH_ENV` before starting bash).
+# On this developer's machine ~/.zshenv loads the deployed dotfiles shell init, which can put the
+# real claude/codex ahead of our stub dir on PATH and would otherwise make these checks fire a real
+# `claude` invocation. `-f` skips all zsh startup files so the check only ever sees this script's PATH.
 shell_flags() { # shell -> extra argv to insert before -c
   case "$1" in zsh) printf '%s\n' -f ;; esac
 }

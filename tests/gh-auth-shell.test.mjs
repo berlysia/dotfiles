@@ -229,14 +229,16 @@ test("promptOnShellStart false reports nothing", opts, async () => {
 });
 
 test("an AI shell reports nothing", opts, async () => {
-  const ctx = setup();
-  const r = await source(ctx, {
-    ghtkn: "locked",
-    extraEnv: { CLAUDECODE: "1" },
-  });
-  assert.doesNotMatch(r.out, /gh-auth:/);
-  assert.equal(r.stderr, "");
-  assert.deepEqual(ctx.calls(), []);
+  for (const key of ["CLAUDECODE", "ANTIGRAVITY_AGENT"]) {
+    const ctx = setup();
+    const r = await source(ctx, {
+      ghtkn: "locked",
+      extraEnv: { [key]: "1" },
+    });
+    assert.doesNotMatch(r.out, /gh-auth:/, key);
+    assert.equal(r.stderr, "", key);
+    assert.deepEqual(ctx.calls(), [], key);
+  }
 });
 
 test("all three agents open: no output, quickly", opts, async () => {
