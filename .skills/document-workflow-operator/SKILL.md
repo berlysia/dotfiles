@@ -14,7 +14,7 @@ description: Document Workflow の成果物を調査・計画・レビュー・�
 - **Claude Code**: root/session は `CLAUDE_PROJECT_DIR` / `CLAUDE_CODE_SESSION_ID` を使う。Agent、AskUserQuestion と各 hook を用いる。
 - **Codex**: `CODEX_THREAD_ID` と実 session の rollout を照合し、開始時の root を解決する。Claude の環境変数を代入して偽装しない。最初に `workflow-cli dir` を実行し、明示した文書を再開するときは `workflow-cli sync <doc> --wf-dir <dir>` → `workflow-cli status --wf-dir <dir>` で確認する。`--wf-dir` は検証済みの workflow dir をリテラルで指定する。
 - Codex のレビューは起動前に `workflow-cli review-request <doc> --reviewer <slug>` で登録し、返却された `task_name` を変えずに `collaboration.spawn_agent` へ渡す。差分の `followup_task` 前も `--target <既存 agent>` を付けて登録する。各登録は順次行い、完了後に `workflow-cli sync <doc>` で証跡を取り込む。詳細は reference スキルの「Codex の native reviewer」に従う。台帳や pass marker を手動で補わない。
-- **Antigravity**: hook と自動 session 識別を持たない起点である。`.tmp/sessions/<8桁>` は重複有無を確認してから作る。各コマンドへは `--wf-dir <絶対パス>` を明示する。`document-workflow-guard` も無い。計画外の変更前は `workflow-cli status <path> --wf-dir <dir>` で確認する。独立レビューは `reviewer-casm-run.ts` を使う。対象 `casm` の model と effort は明示指定する。その後は `sync <doc> --wf-dir <dir>`・`triage`・テスト証跡・`stamp` を順に実行する。正式承認は同一 checkout の Claude Code か Codex へ引き継ぐ。Claude Code は `DOCUMENT_WORKFLOW_DIR` で pin し、Codex は `--wf-dir` で `approve` 後に `sync` する。
+- **Antigravity**: `ANTIGRAVITY_CONVERSATION_ID` から `.tmp/sessions/<8桁>` を自動解決し、`PreInvocation`（`agy-approval-recorder.ts`）と `PreToolUse`（`agy-workflow-guard.ts`）の hook を備える起点である（識別子が無い環境や別ディレクトリ指定時は `--wf-dir <絶対パス>` を明示する）。計画外の変更前は `workflow-cli status <path>` で確認する。独立レビューは `reviewer-casm-run.ts` を使い、対象 `casm` の model と effort は明示指定して `sync <doc>`・`triage`・テスト証跡・`stamp` を順に実行する。正式承認は `workflow-cli ask-approval` 提示後にチャット（CLI・アプリ・`remote-control`）で `承認` / `approve <文書名>`（委任時は `委任` / `--delegate`）を返してもらうか、AI 環境・エージェント祖先・sandbox の外にある人間端末から `workflow-approve`（`via=terminal`）を実行して記録する（任意で同一 checkout の Claude Code / Codex へ引き継ぐこともできる）。
 
 ## 共通フロー（8 ステップ）
 
@@ -32,14 +32,14 @@ description: Document Workflow の成果物を調査・計画・レビュー・�
    - **5.3 委譲先**: 各 round の起動前に `delegation route --kind review --size <S|M|L>` を 1 回引く。harness には `--harness <claude|codex>` を渡す。Antigravity 起点は比較基準が無い。`route` 既定は流用せず、対象の `casm` モデルと effort を明示する。`casm` 経路（Claude・Codex 併用と Antigravity 全件）は `~/.claude/scripts/reviewer-casm-run.ts` を呼ぶ。`--root` は `sync` の project root と一致させ、完了後は `workflow-cli sync <doc>` で取り込む。Claude の長時間実行は `run_in_background` を使う。中断時は `casm ls --json` 後に `sync` で完了分を回収する。旧版 `casm` 失敗時は Claude・Codex それぞれの native 経路へ切り戻せる。`executor: codex` の haiku 中継は `plan-4` まで維持する。詳細は `/document-workflow-reference`「casm 経由の独立レビュー（3 起点共通）」を参照する。
 6. **インテント整合性トリアージ（必須）**: `/intent-alignment-triage` で、元のオーダーの本義を歪めてスコープを縮める指摘（divergent）を除外し、残りを「計画で決める」「テストを書く」「実装で拾う」に分けて `workflow-cli triage` で記録する。ユーザーの判断がないと反映できない指摘は、stamp の前に確認する。トリアージ前にレビュー結果をユーザーへ提示しない。
    - triage の後、各レビュアーを `delegation record <id> --kind review --size <S|M|L> --verdict <…> --triage-excluded <N>` で記録する（5.3 のスキル節を参照）。
-7. **承認**: Executive Summary の直後に `workflow-cli ask-approval` の出力を提示する。Claude Code はそのまま AskUserQuestion に渡す。Codex は文書名と hash を含む出力をチャットに示し、ユーザーが `approve <文書名>` と返した後に `workflow-cli sync <doc>` → `status` で記録を確認する。提示後に本文が変わった場合は承認を取り直す。承認発話を代筆しない。
+7. **承認**: Executive Summary の直後に `workflow-cli ask-approval` の出力を提示する。Claude Code はそのまま AskUserQuestion に渡す。Codex は文書名と hash を含む出力をチャットに示し、ユーザーが `approve <文書名>` と返した後に `workflow-cli sync <doc>` → `status` で記録を確認する。Antigravity は `chat_replies`（CLI / アプリ / `remote-control` 共通）または人間端末の `terminal_command`（`workflow-approve`）を示し、ユーザーがチャット返信するか別端末で実行して記録する。提示後に本文が変わった場合は承認を取り直す。承認発話を代筆しない。
 8. **実装**: 三状態 + hash 一致がそろってから着手する。**着手前にオフロード判定を 1 行宣言する**（`model-offloading` スキル）。
 
 ## 二層モード（spec + plan-N）
 
 - `spec.md` = 設計承認単位、`plan-N.md` = 実行承認単位（`parent-spec-hash` で spec.md に連鎖する）。
 - 承認順: spec.md を complete → pass → 承認してから、各 plan-N.md を同じ手順で独立に承認する。
-- 委任: Claude Code で spec.md の承認の質問に 2 問目が出たら、ユーザーが委任を選べる。選ぶと、spec の `## Scope` に収まる plan-N.md は承認を待たずに通る（`workflow-cli status` の `✓ (delegated)`）。Codex の明示承認発話では委任を記録せず、各 plan-N.md を承認する。条件は reference スキル「委任」を参照する。
+- 委任: Claude Code で spec.md の承認の質問に 2 問目が出たら、ユーザーが委任を選べる。Antigravity ではチャット返信の `承認 spec.md 委任` / `approve spec.md --delegate`、または端末コマンド `workflow-approve spec.md --delegate` で同じ委任を記録できる。選ぶと、spec の `## Scope` に収まる plan-N.md は承認を待たずに通る（`workflow-cli status` の `✓ (delegated)`）。Codex の明示承認発話では委任を記録せず、各 plan-N.md を承認する。条件は reference スキル「委任」を参照する。
 - spec.md の hash が変化すると全 plan-N.md の `parent-spec-hash` が不一致になり、実装がブロックされる。その場合は plan-N.md を再レビュー・再承認する。
 - **ワークフロー成果物は専用の編集ツールで書く**。Claude Code は Edit / Write、Codex は apply_patch を使う。インタプリタの heredoc（`python3 - <<…` など）は guard が書き込みと判定しうる。Claude では Edit / Write で `plan-review-automation` も発火する。Codex ではその hook を前提にせず CLI で状態を確認する。
 
@@ -75,7 +75,7 @@ description: Document Workflow の成果物を調査・計画・レビュー・�
 - **Review Status**: verdict / reviewers / hash（auto-review marker から）
 - **Reviewer の verdict**: reviewer ごとの verdict。pass でない reviewer がいれば、指摘を反映した後の版を reviewer が見ていないことも書く
 - **Open Questions**
-- **Next Action**: Claude Code は続く承認の質問で文書を選ぶ。Codex は提示された文書名で `approve <文書名>` と返す。議論や追加修正があるときは承認せず、その内容をチャットで伝える
+- **Next Action**: Claude Code は続く承認の質問で文書を選ぶ。Codex は提示された文書名で `approve <文書名>` と返す。Antigravity は `chat_replies` のいずれか（例: `approve <文書名>`、委任時は `--delegate`）を返信するか、人間端末で `workflow-approve` を実行する。議論や追加修正があるときは承認せず、その内容をチャットで伝える
 
 「確かめ方」の各行が「目指す状態」のいずれを検証するかを自己検証する。自動レビューを通さずに `verdict=pass` と書かない。
 

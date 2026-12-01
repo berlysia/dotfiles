@@ -113,6 +113,7 @@ const ROWS = [
   },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
+  { key: "workflow-approve", expect: "workflow-approve" },
   { key: "workflow-band-preview", expect: "workflow-band-preview" },
   { key: "workflow-cli", expect: "workflow-cli", subs: ["round", "stamp"] },
   { key: "wsl-lag-snapshot", expect: "wsl-lag-snapshot" },

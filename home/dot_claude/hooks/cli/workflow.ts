@@ -92,6 +92,7 @@ import {
 } from "../lib/workflow-marker.ts";
 import {
   getWorkflowDocumentType,
+  isValidSessionId,
   resolveWorkflowPaths,
   type WorkflowDocumentType,
 } from "../lib/workflow-paths.ts";
@@ -144,6 +145,11 @@ import { findLinkedWorktree, spellWorktreeTmp } from "../lib/shared-tmp.ts";
 /** Where a workflow dir came from. `override` is a --wf-dir flag. */
 export type WfDirSource = "derived" | "env" | "override";
 
+export interface AntigravitySession {
+  conversationId: string;
+  root: string;
+}
+
 export interface RunWorkflowCliDeps {
   cwd: string;
   /** Invocation directory, separate from the workflow's fixed project root. */
@@ -159,6 +165,7 @@ export interface RunWorkflowCliDeps {
   sessionId: string;
   now: Date;
   codexSession?: CodexSession;
+  antigravitySession?: AntigravitySession;
   /** Reader for casm `ls --json` and v1 capability probe; injected by resolveCliDeps. */
   readCasmSessions?: () => CasmLsProbeResult;
   /** Test-only override for the ledger path; defaults to `<wfDir>/reviewer-runs.log`. */
@@ -278,6 +285,73 @@ export function resolveCliDeps(argv: string[], now: Date): ResolvedCliDeps {
     }
   }
   const rootEnv = process.env.CLAUDE_TEST_CWD || process.env.CLAUDE_PROJECT_DIR;
+  const agyConvId = (process.env.ANTIGRAVITY_CONVERSATION_ID ?? "").trim();
+  if (!rootEnv && !process.env.CLAUDE_CODE_SESSION_ID && agyConvId !== "") {
+    if ((process.env.CASM_SELF ?? "").trim() !== "") {
+      return {
+        error:
+          "Antigravity workflow cannot run inside a casm worker (CASM_SELF is set)",
+      };
+    }
+    const cwd = process.cwd();
+    if (!isValidSessionId(agyConvId)) {
+      if (hasWfDirFlag) {
+        return {
+          deps: {
+            cwd,
+            actualCwd: cwd,
+            wfDir: "",
+            wfDirSource: "none",
+            sessionId: "",
+            now,
+            antigravitySession: { conversationId: agyConvId, root: cwd },
+            readCasmSessions: defaultReadCasmSessions,
+          },
+          warning: null,
+        };
+      }
+      return {
+        error: `ANTIGRAVITY_CONVERSATION_ID="${sanitizeForDisplay(agyConvId)}" is not a valid session id; pass --wf-dir <dir>.`,
+      };
+    }
+    const resolution = resolveWorkflowDir({ cwd, sessionId: agyConvId });
+    if (resolution.source === "unresolvable") {
+      if (hasWfDirFlag) {
+        return {
+          deps: {
+            cwd,
+            actualCwd: cwd,
+            wfDir: "",
+            wfDirSource: "none",
+            sessionId: agyConvId,
+            now,
+            antigravitySession: { conversationId: agyConvId, root: cwd },
+            readCasmSessions: defaultReadCasmSessions,
+          },
+          warning: null,
+        };
+      }
+      return {
+        error: `could not verify that the derived workflow dir is a strict descendant of ${cwd}/${SESSIONS_SUBDIR}; pass --wf-dir <dir>.`,
+      };
+    }
+    return {
+      deps: {
+        cwd,
+        actualCwd: cwd,
+        wfDir: resolution.dir,
+        wfDirSource: resolution.source === "env" ? "env" : "derived",
+        sessionId: agyConvId,
+        now,
+        antigravitySession: { conversationId: agyConvId, root: cwd },
+        readCasmSessions: defaultReadCasmSessions,
+      },
+      warning:
+        resolution.source === "env-rejected"
+          ? `DOCUMENT_WORKFLOW_DIR="${sanitizeForDisplay(process.env.DOCUMENT_WORKFLOW_DIR ?? "")}" is not a verified descendant of ${cwd}/${SESSIONS_SUBDIR}; using the session-derived dir.`
+          : null,
+    };
+  }
   if (!rootEnv && !hasWfDirFlag) {
     return {
       error: `CLAUDE_PROJECT_DIR is not set. The SessionStart hook exports it; ${RESTART_HINT}`,
@@ -1315,7 +1389,8 @@ function cmdStamp(
   const baselineTime = baselineFromRound ?? sessionWideBaseline();
 
   const isCodex = Boolean(deps.codexSession);
-  const isClaude = !isCodex && deps.sessionId !== "";
+  const isAntigravity = Boolean(deps.antigravitySession);
+  const isClaude = !isCodex && !isAntigravity && deps.sessionId !== "";
   const ranSlugs = isClaude
     ? readLedgerSlugsAtOrAfter(ledgerPath, baselineTime, docName, currentRound)
     : new Set<string>();
@@ -1370,7 +1445,13 @@ function cmdStamp(
 
   if (missing.length > 0) {
     stderrParts.push(
-      `missing reviewer run(s) in the ledger for round ${currentRound}: ${missing.join(", ")}. ${deps.codexSession ? "Complete the Codex reviewers with workflow-review metadata, then run workflow-cli sync <doc>." : "Run them via Agent tool (reviewer-run-recorder logs each run), then retry"} — do not hand-edit reviewer ledgers.`,
+      `missing reviewer run(s) in the ledger for round ${currentRound}: ${missing.join(", ")}. ${
+        deps.codexSession
+          ? "Complete the Codex reviewers with workflow-review metadata, then run workflow-cli sync <doc>."
+          : deps.antigravitySession
+            ? "Run them via reviewer-casm-run.ts (then run workflow-cli sync <doc>), then retry"
+            : "Run them via Agent tool (reviewer-run-recorder logs each run), then retry"
+      } — do not hand-edit reviewer ledgers.`,
     );
     for (const slug of missing) {
       const hints = [...new Set(ledgerHints(ledgerPath, slug))];
@@ -2255,6 +2336,52 @@ function cmdAskApproval(
     } catch (error) {
       return err(`could not save Codex approval request: ${String(error)}`);
     }
+  }
+  if (
+    deps.antigravitySession ||
+    (!deps.sessionId && deps.wfDirSource === "none")
+  ) {
+    const offer = asked.some(({ name }) => name === "spec.md")
+      ? resolveDelegationOffer(wfDir, deps.cwd)
+      : null;
+    const docNames = asked.map(({ name }) => name);
+    const chatReplies = [`approve ${docNames.join(" ")}`];
+    if (offer !== null) {
+      chatReplies.push(`approve ${docNames.join(" ")} --delegate`);
+    }
+    const hashPin =
+      asked.length === 1 && asked[0] !== undefined
+        ? ` --hash ${asked[0].hash.slice(0, 12)}`
+        : "";
+    const terminalCommand = `workflow-approve ${docNames.join(" ")} --wf-dir ${wfDir}${hashPin}`;
+    const rest = ready.length - asked.length;
+    const notes: string[] = [];
+    if (rest > 0) {
+      notes.push(
+        `残り ${rest} 件は記録の後にもう一度呼ぶと出る (the remaining ${rest} document(s) appear when this is called again after recording).`,
+      );
+    }
+    for (const { name, hash } of asked) {
+      const countLine = extensionCountLine(wfDir, name);
+      if (countLine !== null) notes.push(countLine);
+      notes.push(...evidenceDetails(wfDir, name, hash));
+    }
+    if (warning) notes.push(warning);
+    notes.push(...APPROVAL_SUMMARY_RULE_LINES);
+    return {
+      exitCode: 0,
+      stdout: `${JSON.stringify({
+        harness: deps.antigravitySession ? "antigravity" : "terminal",
+        wfDir,
+        documents: asked,
+        delegation: offer === null ? null : { available: true, scope: offer },
+        chat_replies: chatReplies,
+        terminal_command: terminalCommand,
+        instruction:
+          "Show these documents, hashes, and scope (if delegating) to the user. In Antigravity chat (CLI, app, or remote-control), ask the user to reply with one of chat_replies (exact utterance). From a human terminal outside agent/sandbox sessions, the user may run terminal_command (add --delegate for spec.md delegation). Agents must never run workflow-approve or schedule approval prompts.",
+      })}\n`,
+      stderr: `${notes.join("\n")}\n`,
+    };
   }
   const rest = ready.length - asked.length;
   const notes = [

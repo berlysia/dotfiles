@@ -32,6 +32,7 @@ import {
   matchApprovalAnswer,
   matchDelegationAnswer,
   parseApprovalUtterance,
+  parseApprovalUtteranceWithDelegate,
   projectApprovalText,
   readLatestApprovals,
   evaluateEvidence,
@@ -911,5 +912,62 @@ describe("projectApprovalText", () => {
   it("removes the caller's strip characters before composing and collapsing", () => {
     const out = projectApprovalText("a 「 」 b", 60, /[「」]/gu);
     assert.equal(out, "a b");
+  });
+});
+
+describe("parseApprovalUtteranceWithDelegate and terminal via", () => {
+  it("parses plain and delegation approval utterances while rejecting non-approvals", () => {
+    assert.deepEqual(parseApprovalUtteranceWithDelegate("承認"), {
+      docs: [],
+      delegate: false,
+    });
+    assert.deepEqual(parseApprovalUtteranceWithDelegate("承認 委任"), {
+      docs: [],
+      delegate: true,
+    });
+    assert.deepEqual(
+      parseApprovalUtteranceWithDelegate("approve spec.md --delegate"),
+      {
+        docs: ["spec.md"],
+        delegate: true,
+      },
+    );
+    assert.deepEqual(
+      parseApprovalUtteranceWithDelegate("APPROVE spec.md delegate!"),
+      {
+        docs: ["spec.md"],
+        delegate: true,
+      },
+    );
+    assert.equal(parseApprovalUtteranceWithDelegate("委任"), null);
+    assert.equal(
+      parseApprovalUtteranceWithDelegate("approve PLAN.MD --delegate"),
+      null,
+    );
+    assert.equal(
+      parseApprovalUtteranceWithDelegate("approve spec.md --yes"),
+      null,
+    );
+
+    assert.equal(isApprovalShapedPrompt("承認 spec.md 委任"), true);
+    assert.equal(isApprovalShapedPrompt("approve spec.md --delegate"), true);
+    assert.equal(isApprovalShapedPrompt("approve\u200B spec.md 委任"), true);
+  });
+
+  it("preserves via=terminal in readLatestApprovals", () => {
+    const wf = realpathSync(mkdtempSync(join(tmpdir(), "wf-via-term-")));
+    const hash = "a".repeat(64);
+    appendApproval(wf, {
+      doc: "spec.md",
+      hash,
+      session: "terminal:12345678",
+      at: "2026-12-01T00:00:00.000Z",
+      via: "terminal",
+      delegate: "plans-in-scope",
+    });
+    const record = readLatestApprovals(wf).latest.get("spec.md");
+    assert.ok(record);
+    assert.equal(record.via, "terminal");
+    assert.equal(record.delegate, "plans-in-scope");
   });
 });

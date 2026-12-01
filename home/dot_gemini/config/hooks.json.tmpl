@@ -1,0 +1,23 @@
+{
+  "document-workflow": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/agy-approval-recorder.ts",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(write_file|edit_file|run_command|schedule|invoke_subagent|send_message)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/agy-workflow-guard.ts",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
