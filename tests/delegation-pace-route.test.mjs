@@ -1,3 +1,4 @@
+import { parseLaunchArgs } from "../home/dot_local/share/delegation/launch.ts";
 import { buildReview } from "../home/dot_local/share/delegation/review.ts";
 import { Readable } from "node:stream";
 import { runCli } from "../home/dot_local/share/delegation/cli.ts";
@@ -51,8 +52,8 @@ import {
   foldedAsOf,
   groupsForCell,
 } from "../home/dot_local/share/delegation/aggregate.ts";
-import { captureBash } from "../home/dot_local/share/delegation/capture.ts";
 import {
+  effortTrialDisplay,
   FREE_DESTINATIONS,
   exposureAllows,
   privateOkModels,
@@ -2856,12 +2857,7 @@ describe("Terra and Sol routing contract", () => {
     );
     assert.equal(
       sol.display,
-      "codex Sol (codex exec -m gpt-6.1-sol -c model_reasoning_effort=high)",
-    );
-    const captured = captureBash(/\((codex exec [^)]*)\)/.exec(sol.display)[1]);
-    assert.deepEqual(
-      [captured.harness, captured.model, captured.effort],
-      ["codex-cli", "gpt-6.1-sol", "high"],
+      "codex Sol (delegation launch --model gpt-6.1-sol --effort high --brief-file <絶対パス>)",
     );
     assert.deepEqual(sendsOutModels(), [
       "opencode-go/deepseek-v4.1-flash",
@@ -3025,10 +3021,10 @@ describe("Terra and Sol routing contract", () => {
     });
     assert.match(recommendation(out), /codex Sol/);
     assert.match(candidate(out), /codex Luna max/);
-    assert.match(out, /試す effort: codex Sol .*model_reasoning_effort=medium/);
+    assert.match(out, /試す effort: codex Sol .*--effort medium/);
     assert.match(
       run({ size: "S" }),
-      /試す effort: codex Terra .*model_reasoning_effort=medium/,
+      /試す effort: codex Terra .*--effort medium/,
     );
     assert.equal(candidate(run({ kind: "review", size: "S" })), "");
   });
@@ -3086,16 +3082,25 @@ async function routeProcessOut(seeds, { usage, args = ROUTE } = {}) {
 }
 
 describe("delegation route destinations", { concurrency: 4 }, () => {
-  it("table matches what capture records for each launch command", () => {
-    const launch = (d) => /\((codex exec [^)]*)\)/.exec(d.display)?.[1];
-    const terra = captureBash(launch(DESTINATIONS["codex-terra"]));
-    assert.equal(terra.harness, DESTINATIONS["codex-terra"].match.harness);
-    assert.equal(terra.model, DESTINATIONS["codex-terra"].match.model);
-    assert.equal(terra.effort, "high");
-    const luna = captureBash(launch(DESTINATIONS["codex-luna-max"]));
-    assert.equal(luna.harness, DESTINATIONS["codex-luna-max"].match.harness);
-    assert.equal(luna.model, DESTINATIONS["codex-luna-max"].match.model);
-    assert.equal(luna.effort, DESTINATIONS["codex-luna-max"].match.effort);
+  it("table and trial displays parse as launch arguments", () => {
+    for (const name of ["codex-sol", "codex-terra", "codex-luna-max"]) {
+      const d = DESTINATIONS[name];
+      for (const effort of [d.match.effort, ...d.effortTrials]) {
+        const display =
+          effort === d.match.effort ? d.display : effortTrialDisplay(d, effort);
+        const command = /\(delegation launch ([^)]*)\)/.exec(display)[1];
+        const parsed = parseLaunchArgs(
+          command.replace("<絶対パス>", "/tmp/brief.md").split(/\s+/),
+          "/tmp",
+          {},
+        );
+        assert.equal(parsed.ok, true, JSON.stringify(parsed));
+        assert.deepEqual(
+          [parsed.args.harness, parsed.args.model, parsed.args.effort],
+          [d.match.harness, d.match.model, effort],
+        );
+      }
+    }
   });
 
   describe("rule 1", () => {
@@ -3483,6 +3488,7 @@ describe("foldedAsOf / recordRuleOne", () => {
     for (const d of Object.values(DESTINATIONS)) {
       assert.equal(d.label.includes("("), false);
       assert.equal(d.label.includes("codex exec"), false);
+      assert.equal(d.label.includes("delegation launch"), false);
     }
   });
   it("record-only rule 1 ignores paces; route still honours them", async () => {
@@ -4788,7 +4794,9 @@ describe("route rule 0: free models", () => {
           },
           folded,
         });
-        for (const match of out.matchAll(/--model ([^\s]+)/g)) {
+        for (const match of out.matchAll(
+          /delegation offload [^)]*?--model ([^\s]+)/g,
+        )) {
           models.add(match[1]);
         }
       }
@@ -4817,7 +4825,9 @@ describe("route rule 0: free models", () => {
       },
       folded: goFolded,
     });
-    for (const match of goOut.matchAll(/--model ([^\s]+)/g)) {
+    for (const match of goOut.matchAll(
+      /delegation offload [^)]*?--model ([^\s]+)/g,
+    )) {
       models.add(match[1]);
     }
     const excludedModels = [

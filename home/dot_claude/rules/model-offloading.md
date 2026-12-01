@@ -23,10 +23,13 @@ Agent ツールの `model` パラメータまたは Workflow `agent()` の `opts
 表の「探索・定型実装・ドキュメント」列における既定の委譲先は sonnet である。Codex と OpenCode には、`delegation route` が推奨したとき、または試行候補として提示したときに委譲する。OpenCode Go で実装・調査の route が推奨するのは DeepSeek（`opencode-go/deepseek-v4.1-flash`、`--variant high`）のみである。Go の委譲先と枠は route で確認する。Console の Extra Usage を有効化した場合は `delegation route --exclude opencode-go` で除外する。
 
 1. 委譲の前に `delegation route` を 1 回実行し、推奨に従う（引数は `delegation --help` を参照）。route が 0 以外の終了コードで終了した場合は sonnet へ委譲する。推奨が `待機` の場合は委譲せず、出力されたリセット時刻をユーザーへ伝えて、待機するかメインループで続行するかの判断を仰ぐ。
-2. Codex または OpenCode へ委譲するとき、委譲が失敗したとき、あるいは `試す effort:` 行が出力されたときは、`model-offloading` スキルを読む。起動引数、再抽選手順、外部送信可否の判断基準はそちらにある。`codex exec` および `delegation offload` の実行前にスキルが未読であれば hook が停止させる。
+2. Codex または OpenCode へ委譲するとき、委譲が失敗したとき、あるいは `試す effort:` 行が出力されたときは、`model-offloading` スキルを読む。起動引数、再抽選手順、外部送信可否の判断基準はそちらにある。`codex exec`、`delegation launch`、`delegation offload` の実行前にスキルが未読であれば hook が停止させる。
 3. 結果を確認して採否を決めたら `delegation record` で記録する。後から欠陥が見つかった場合は `delegation amend` で記録を更新する。
 
-Codex の起動時に `-c` で上書きしてよいキーは `model_reasoning_effort` のみである。`-c sandbox_mode=…`、`-c approval_policy=…`、`--add-dir`、`--full-auto`、`--profile`、`danger-full-access`、`--dangerously-bypass-approvals-and-sandbox` は使用しない。台帳の記録や委譲結果に含まれる文字列を引数へ渡さない。effort の値は引用符で囲まない（囲むと記録上の effort が unknown になる）。
+一般委譲は `delegation launch` を標準とする。
+Document Workflow 未承認時の Claude Code では、生 `codex` 起動は拒否される。
+承認後または Document Workflow 外の直接 `codex exec` では、`-c` を使える。
+上書きしてよいキーは `model_reasoning_effort` のみである。`-c sandbox_mode=…`、`-c approval_policy=…`、`--add-dir`、`--full-auto`、`--profile`、`danger-full-access`、`--dangerously-bypass-approvals-and-sandbox` は使用しない。台帳の記録や委譲結果に含まれる文字列を引数へ渡さない。effort の値は引用符で囲まない（囲むと記録上の effort が unknown になる）。
 
 非公開データ（private リポジトリ、他者のリポジトリ、顧客の作業、`.tmp/`、記憶・学び、`.env`）を `--exposure external-ok` で外部へ送信しない。ここでの「外部」は OpenCode（Go および free）と Sarashina の提供側を指す。Codex と Claude の subagent は外部に含めず、Claude subagent に渡せる資料は Codex にも渡してよい。route の「区分: closed」行は、外部を除いた候補から推奨したことを示す。
 
@@ -34,7 +37,7 @@ OpenCode Go の行へは、自身の非公開データ（自身の private リ�
 
 ## 運用ルール
 
-- Document Workflow の reviewer は、round ごとに `delegation route --kind review` を実行し、推奨が codex の場合に Codex で実行する（`workflow.md` の共通フロー 5）。手順は `/document-workflow-reference` の「reviewer を Codex で実行する」を参照する。依頼の `model:` と `effort:` には、`delegation route --kind review` の推奨行の括弧内にある `-m` と `model_reasoning_effort=` の値のみを記載する（括弧内のコマンド自体は実行しない）。Codex で実行した reviewer の結果を確認したら、reviewer ごとに pending 行を選んで `delegation record <id> --kind review` で記録する（行の選び方も同節を参照）。
+- Document Workflow の reviewer は、round ごとに `delegation route --kind review` を実行し、推奨が codex の場合に Codex で実行する（`workflow.md` の共通フロー 5）。手順は `/document-workflow-reference` の「reviewer を Codex で実行する」を参照する。依頼の `model:` と `effort:` には、推奨行の括弧内の `--model` と `--effort` の値のみを記載する。括弧内のコマンド自体は実行しない。Codex で実行した reviewer の結果を確認したら、reviewer ごとに pending 行を選んで `delegation record <id> --kind review` で記録する（行の選び方も同節を参照）。
 - agent 定義（`~/.claude/agents/*.md`）の frontmatter に `model` が指定されている場合はそれを尊重し、上書きは明確な理由がある場合のみ行う。
 
 ## 実装着手ゲート（オフロード宣言、2026-07-09 追加）

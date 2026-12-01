@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { parseLaunchArgs } from "../home/dot_local/share/delegation/launch.ts";
 import { describe, it } from "node:test";
 import * as destinationModule from "../home/dot_local/share/delegation/destinations.ts";
 import {
@@ -20,19 +21,35 @@ function effortTrialDisplay(destination, effort) {
 }
 
 describe("destination effort trials", () => {
+  it("parses all Codex displays and trials as launches", () => {
+    for (const name of ["codex-sol", "codex-terra", "codex-luna-max"]) {
+      const d = DESTINATIONS[name];
+      for (const effort of [d.match.effort, ...d.effortTrials]) {
+        const display =
+          effort === d.match.effort ? d.display : effortTrialDisplay(d, effort);
+        const args = /\(delegation launch ([^)]*)\)/
+          .exec(display)[1]
+          .replace("<絶対パス>", "/tmp/brief.md")
+          .split(/\s+/);
+        const parsed = parseLaunchArgs(args, "/tmp", {});
+        assert.equal(parsed.ok, true);
+        assert.deepEqual(
+          [parsed.args.harness, parsed.args.model, parsed.args.effort],
+          [d.match.harness, d.match.model, effort],
+        );
+      }
+    }
+  });
   it("builds the Sol medium trial command", () => {
     const sol = DESTINATIONS["codex-sol"];
     assert.deepEqual(sol.effortTrials, ["medium"]);
     assert.equal(
       effortTrialDisplay(sol, "medium"),
-      "codex Sol (codex exec -m gpt-6.1-sol -c model_reasoning_effort=medium)",
+      "codex Sol (delegation launch --model gpt-6.1-sol --effort medium --brief-file <絶対パス>)",
     );
     assert.equal(
-      (
-        effortTrialDisplay(sol, "medium").match(
-          /model_reasoning_effort=medium/g,
-        ) ?? []
-      ).length,
+      (effortTrialDisplay(sol, "medium").match(/--effort medium/g) ?? [])
+        .length,
       1,
     );
   });
@@ -60,14 +77,11 @@ describe("destination effort trials", () => {
     const destination = DESTINATIONS["codex-luna-max"];
     assert.equal(
       effortTrialDisplay(destination, "high"),
-      "codex Luna max (codex exec -m gpt-6-luna -c model_reasoning_effort=high)",
+      "codex Luna max (delegation launch --model gpt-6-luna --effort high --brief-file <絶対パス>)",
     );
     assert.equal(
       effortTrialDisplay(destination, "high"),
-      destination.display.replace(
-        "model_reasoning_effort=max",
-        "model_reasoning_effort=high",
-      ),
+      destination.display.replace("--effort max", "--effort high"),
     );
   });
 
@@ -75,11 +89,19 @@ describe("destination effort trials", () => {
     const destination = DESTINATIONS["codex-terra"];
     assert.equal(
       effortTrialDisplay(destination, "medium"),
-      destination.display.replace(
-        "model_reasoning_effort=high",
-        "model_reasoning_effort=medium",
-      ),
+      destination.display.replace("--effort high", "--effort medium"),
     );
+  });
+
+  it("rejects malformed effort settings", () => {
+    for (const display of [
+      "delegation launch --model m",
+      "codex exec -c model_reasoning_effort=high",
+      "delegation launch --effort )",
+      "delegation launch --foo-effort high",
+    ]) {
+      assert.throws(() => effortTrialDisplay({ display }, "high"));
+    }
   });
 
   it("throws when the display has no effort setting", () => {
@@ -94,8 +116,7 @@ describe("destination effort trials", () => {
     assert.throws(() =>
       effortTrialDisplay(
         {
-          display:
-            "codex exec -c model_reasoning_effort=high -c model_reasoning_effort=max",
+          display: "delegation launch --effort high --effort max",
           match: {},
         },
         "low",
