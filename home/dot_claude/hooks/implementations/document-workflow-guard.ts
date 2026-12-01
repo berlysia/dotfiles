@@ -1371,50 +1371,322 @@ const DELEGATION_LAUNCH_READONLY_VALUE_FLAGS = new Set([
   "--session",
 ]);
 const INLINE_SHELL_NAMES = new Set(["bash", "sh", "zsh", "dash"]);
-const ENV_VALUE_FLAGS = new Set(["-u", "--unset", "-C", "--chdir", "-S"]);
-
-function parseCommandWithEnv(words: string[]): {
+type GateToken = { kind: "word" | "redirect"; value: string };
+type GateCommandAnalysis = {
   cmd: string;
   args: string[];
   envKeys: string[];
-} | null {
+  hasEnvMod: boolean;
+  hasWriteRedirection: boolean;
+  envSplitScripts: string[];
+};
+type GateContext = Pick<
+  GateCommandAnalysis,
+  "envKeys" | "hasEnvMod" | "hasWriteRedirection"
+>;
+
+function tokenizeShellForGate(command: string): GateToken[] {
+  const tokens: GateToken[] = [];
+  let word = "",
+    active = false,
+    plainDigits = true;
+  const flush = () => {
+    if (active) tokens.push({ kind: "word", value: word });
+    word = "";
+    active = false;
+    plainDigits = true;
+  };
+  const ops = [
+    "&>>",
+    "<<<",
+    "<<-",
+    "&>",
+    ">>",
+    ">|",
+    ">&",
+    "<>",
+    "<<",
+    "<&",
+    ">",
+    "<",
+  ];
+  for (let i = 0; i < command.length;) {
+    const c = command[i];
+    if (c === undefined) break;
+    if (/\s/.test(c)) {
+      flush();
+      i++;
+      continue;
+    }
+    const op = ops.find((value) => command.startsWith(value, i));
+    if (op) {
+      if (active && plainDigits && /^\d+$/.test(word)) {
+        word = "";
+        active = false;
+      } else {
+        flush();
+      }
+      tokens.push({ kind: "redirect", value: op });
+      i += op.length;
+      continue;
+    }
+    if (c === "\\") {
+      active = true;
+      plainDigits = false;
+      word += command[i + 1] ?? "";
+      i += 2;
+      continue;
+    }
+    const ansi = c === "$" && command[i + 1] === "'";
+    const locale = c === "$" && command[i + 1] === '"';
+    if (c === "'" || c === '"' || ansi || locale) {
+      active = true;
+      plainDigits = false;
+      const quote = ansi ? "'" : locale ? '"' : c;
+      i += ansi || locale ? 2 : 1;
+      while (i < command.length && command[i] !== quote) {
+        if (command[i] !== "\\" || (quote === "'" && !ansi)) {
+          word += command[i++];
+          continue;
+        }
+        i++;
+        const e = command[i++] ?? "";
+        if (!ansi) {
+          if (quote === '"' && !["$", "`", '"', "\\", "\n"].includes(e)) {
+            word += "\\";
+          }
+          if (e !== "\n") word += e;
+          continue;
+        }
+        const simple: Record<string, number> = {
+          a: 7,
+          b: 8,
+          e: 27,
+          E: 27,
+          f: 12,
+          n: 10,
+          r: 13,
+          t: 9,
+          v: 11,
+        };
+        const simpleCode = simple[e];
+        if (simpleCode !== undefined) {
+          word += String.fromCodePoint(simpleCode);
+          continue;
+        }
+        if (e === "c" && i < command.length) {
+          word += String.fromCodePoint(command.charCodeAt(i++) & 31);
+          continue;
+        }
+        const limit =
+          e === "x"
+            ? 2
+            : e === "u"
+              ? 4
+              : e === "U"
+                ? 8
+                : /[0-7]/.test(e)
+                  ? 3
+                  : 0;
+        if (limit) {
+          let digits = /[0-7]/.test(e) && !["x", "u", "U"].includes(e) ? e : "";
+          const pattern = digits ? /[0-7]/ : /[0-9a-fA-F]/;
+          while (digits.length < limit) {
+            const nextChar = command[i];
+            if (nextChar === undefined || !pattern.test(nextChar)) break;
+            digits += nextChar;
+            i++;
+          }
+          const value = Number.parseInt(
+            digits,
+            pattern.source === "[0-7]" ? 8 : 16,
+          );
+          if (Number.isFinite(value) && value <= 0x10ffff) {
+            word += String.fromCodePoint(value);
+          } else {
+            word += e + digits;
+          }
+          continue;
+        }
+        word += ["\\", "'", '"'].includes(e) ? e : `\\${e}`;
+      }
+      if (i < command.length) i++;
+      continue;
+    }
+    active = true;
+    if (!/\d/.test(c)) plainDigits = false;
+    word += c;
+    i++;
+  }
+  flush();
+  return tokens;
+}
+
+function stripRedirectionsForGate(tokens: GateToken[]): {
+  words: string[];
+  hasWriteRedirection: boolean;
+} {
+  const words: string[] = [];
+  let hasWriteRedirection = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === undefined) continue;
+    if (token.kind === "word") {
+      words.push(token.value);
+      continue;
+    }
+    const nextToken = tokens[i + 1];
+    const target = nextToken?.kind === "word" ? nextToken.value : undefined;
+    if (nextToken?.kind === "word") i += 1;
+    if (
+      [">", ">>", ">|", "&>", "&>>", "<>"].includes(token.value) ||
+      (token.value === ">&" &&
+        (target === undefined || !/^(?:\d+|-)$/.test(target)))
+    ) {
+      hasWriteRedirection = true;
+    }
+  }
+  return { words, hasWriteRedirection };
+}
+
+function parseCommandWithEnv(
+  words: string[],
+): Omit<GateCommandAnalysis, "hasWriteRedirection"> | null {
   const envKeys: string[] = [];
+  const envSplitScripts: string[] = [];
   let index = 0;
+  let hasEnvMod = false;
+  const assignment = (value: string) => {
+    envKeys.push(value.slice(0, value.indexOf("=")));
+    hasEnvMod = true;
+  };
+  const result = (cmd: string) => ({
+    cmd,
+    args: words.slice(index + 1),
+    envKeys,
+    hasEnvMod,
+    envSplitScripts,
+  });
+  const sudoValues = new Set([
+    "-u",
+    "-g",
+    "-C",
+    "-D",
+    "-h",
+    "-p",
+    "-r",
+    "-t",
+    "-T",
+    "-U",
+    "-R",
+    "--user",
+    "--group",
+    "--close-from",
+    "--chdir",
+    "--host",
+    "--prompt",
+    "--role",
+    "--type",
+    "--command-timeout",
+    "--other-user",
+    "--chroot",
+  ]);
   while (index < words.length) {
     const token = words[index];
-    if (!token) {
-      index += 1;
+    if (token === undefined) {
+      index++;
       continue;
     }
     if (isVariableAssignment(token)) {
-      envKeys.push(token.slice(0, token.indexOf("=")));
-      index += 1;
+      assignment(token);
+      index++;
       continue;
     }
-    if (basename(token) === "env") {
-      index += 1;
-      while (index < words.length) {
-        const inner = words[index] ?? "";
-        if (isVariableAssignment(inner)) {
-          envKeys.push(inner.slice(0, inner.indexOf("=")));
-          index += 1;
-          continue;
-        }
-        if (ENV_VALUE_FLAGS.has(inner)) {
-          index += 2;
-          continue;
-        }
-        if (inner.startsWith("-")) {
-          index += 1;
-          continue;
-        }
+    const name = basename(token);
+    if (
+      ![
+        "env",
+        "command",
+        "exec",
+        "nohup",
+        "builtin",
+        "timeout",
+        "sudo",
+      ].includes(name)
+    ) {
+      return result(token);
+    }
+    if (name === "command") {
+      let j = index + 1;
+      while (j < words.length) {
+        const flag = words[j];
+        if (flag === undefined || !flag.startsWith("-") || flag === "--") break;
+        if (/^-[^-]*[vV]/.test(flag)) return result(token);
+        j++;
+      }
+      index = words[j] === "--" ? j + 1 : j;
+      continue;
+    }
+    index++;
+    if (name === "builtin") {
+      if (words[index] === "--") index++;
+      continue;
+    }
+    if (name === "sudo") hasEnvMod = true;
+    while (index < words.length) {
+      const arg = words[index];
+      if (arg === undefined) break;
+      if (arg === "--") {
+        index++;
         break;
       }
-      continue;
+      if ((name === "env" || name === "sudo") && isVariableAssignment(arg)) {
+        assignment(arg);
+        index++;
+        continue;
+      }
+      if (name === "env" && (arg === "-S" || arg === "--split-string")) {
+        hasEnvMod = true;
+        envSplitScripts.push(words[index + 1] ?? "");
+        index += 2;
+        continue;
+      }
+      if (name === "env" && arg.startsWith("--split-string=")) {
+        hasEnvMod = true;
+        envSplitScripts.push(arg.slice(15));
+        index++;
+        continue;
+      }
+      if (
+        (name === "env" && ["-u", "--unset", "-C", "--chdir"].includes(arg)) ||
+        (name === "sudo" && sudoValues.has(arg)) ||
+        (name === "timeout" &&
+          ["-k", "--kill-after", "-s", "--signal"].includes(arg)) ||
+        (name === "exec" && arg === "-a")
+      ) {
+        if (name === "env" || name === "exec") hasEnvMod = true;
+        index += 2;
+        continue;
+      }
+      if (!arg.startsWith("-") || arg === "-") break;
+      if (name === "env" || (name === "exec" && /^-[^-]*c/.test(arg))) {
+        hasEnvMod = true;
+      }
+      index++;
     }
-    return { cmd: token, args: words.slice(index + 1), envKeys };
+    if (name === "timeout" && index < words.length) index++;
   }
-  return null;
+  return envSplitScripts.length
+    ? { cmd: "", args: [], envKeys, hasEnvMod, envSplitScripts }
+    : null;
+}
+
+function analyzeGateSegment(segment: string): GateCommandAnalysis | null {
+  const { words, hasWriteRedirection } = stripRedirectionsForGate(
+    tokenizeShellForGate(segment),
+  );
+  const parsed = parseCommandWithEnv(words);
+  return parsed === null ? null : { ...parsed, hasWriteRedirection };
 }
 
 function extractInlineShellScript(args: string[]): string | null {
@@ -1444,11 +1716,11 @@ function casmInvocationArgs(cmd: string, args: string[]): string[] | null {
 }
 
 function casmSegmentDenyReason(
-  cmd: string,
-  args: string[],
-  envKeys: string[],
+  analysis: GateCommandAnalysis,
+  context: GateContext,
 ): string | null {
-  const casmArgs = casmInvocationArgs(cmd, args);
+  const casmArgs = casmInvocationArgs(analysis.cmd, analysis.args);
+  const envKeys = context.envKeys;
   if (casmArgs === null) return null;
   if (envKeys.includes("CASM_SRC") || envKeys.includes("PATH")) {
     return "Document workflow gate: overriding CASM_SRC or PATH on casm is refused while the gate is closed.";
@@ -1517,15 +1789,14 @@ function delegationLaunchArgs(cmd: string, args: string[]): string[] | null {
 }
 
 function delegationLaunchDenyReason(
-  cmd: string,
-  args: string[],
-  envKeys: string[],
+  analysis: GateCommandAnalysis,
+  context: GateContext,
   cwd: string,
   projectRoot: string,
 ): string | null {
-  const launchArgs = delegationLaunchArgs(cmd, args);
+  const launchArgs = delegationLaunchArgs(analysis.cmd, analysis.args);
   if (launchArgs === null) return null;
-  if (envKeys.length > 0) {
+  if (context.envKeys.length > 0 || context.hasEnvMod) {
     return "Document workflow gate: environment variable overrides on delegation launch are refused while the gate is closed.";
   }
   const outValues: string[] = [];
@@ -1567,55 +1838,76 @@ function delegationLaunchDenyReason(
  * Runs before `!analysis.isWriteLike` and `outside-project` exemptions so
  * redirect-free or `/tmp`-redirected casm calls are caught.
  */
+const CODEX_INFO_FLAGS = new Set(["--help", "-h", "--version", "-V"]);
+function codexSegmentDenyReason(
+  analysis: GateCommandAnalysis,
+  context: GateContext,
+): string | null {
+  if (basename(analysis.cmd).toLowerCase() !== "codex") return null;
+  const firstArg = analysis.args[0];
+  if (
+    context.envKeys.length === 0 &&
+    !context.hasEnvMod &&
+    !context.hasWriteRedirection &&
+    analysis.args.length === 1 &&
+    firstArg !== undefined &&
+    CODEX_INFO_FLAGS.has(firstArg)
+  ) {
+    return null;
+  }
+  return "Document workflow gate: raw codex is refused. Use delegation launch --model <model> --effort <effort> --brief-file <abs-path> for read-only work, or wait until approval.";
+}
+
 async function casmGateDenyReason(
   command: string,
   gateClosed: boolean,
   cwd: string,
   projectRoot: string,
   depth = 0,
+  inherited: GateContext = {
+    envKeys: [],
+    hasEnvMod: false,
+    hasWriteRedirection: false,
+  },
 ): Promise<string | null> {
   if (!gateClosed) return null;
   const { individualCommands } = await prepareDenyInput(command);
   for (const segment of individualCommands) {
-    const words = splitShellWords(segment);
-    const parsed = parseCommandWithEnv(words);
-    if (!parsed) continue;
-    const directReason = casmSegmentDenyReason(
-      parsed.cmd,
-      parsed.args,
-      parsed.envKeys,
-    );
-    if (directReason !== null) return directReason;
-
-    const launchReason = delegationLaunchDenyReason(
-      parsed.cmd,
-      parsed.args,
-      parsed.envKeys,
-      cwd,
-      projectRoot,
-    );
-    if (launchReason !== null) return launchReason;
-
-    if (INLINE_SHELL_NAMES.has(basename(parsed.cmd))) {
-      const inlineScript = extractInlineShellScript(parsed.args);
-      if (
-        inlineScript !== null &&
-        (/\bcasm\b/.test(inlineScript) ||
-          (/\bdelegation\b/.test(inlineScript) &&
-            /\blaunch\b/.test(inlineScript)))
-      ) {
-        if (depth >= 2) {
-          return "Document workflow gate: nested inline shell invoking casm or delegation launch is refused while the gate is closed.";
-        }
-        const nestedReason = await casmGateDenyReason(
-          inlineScript,
-          gateClosed,
-          cwd,
-          projectRoot,
-          depth + 1,
-        );
-        if (nestedReason !== null) return nestedReason;
-      }
+    const analysis = analyzeGateSegment(segment);
+    if (analysis === null) continue;
+    const context: GateContext = {
+      envKeys: [...inherited.envKeys, ...analysis.envKeys],
+      hasEnvMod: inherited.hasEnvMod || analysis.hasEnvMod,
+      hasWriteRedirection:
+        inherited.hasWriteRedirection || analysis.hasWriteRedirection,
+    };
+    const reason =
+      casmSegmentDenyReason(analysis, context) ??
+      delegationLaunchDenyReason(analysis, context, cwd, projectRoot) ??
+      codexSegmentDenyReason(analysis, context);
+    if (reason !== null) return reason;
+    const scripts = [...analysis.envSplitScripts];
+    const base = basename(analysis.cmd);
+    if (INLINE_SHELL_NAMES.has(base)) {
+      const script = extractInlineShellScript(analysis.args);
+      if (script !== null) scripts.push(script);
+    }
+    if (base === "eval") {
+      const script = analysis.args.join(" ").trim();
+      if (script) scripts.push(script);
+    }
+    for (const script of scripts) {
+      if (depth >= 2)
+        return "Document workflow gate: nested inline shell exceeding depth 2 is refused while the gate is closed.";
+      const nested = await casmGateDenyReason(
+        script,
+        gateClosed,
+        cwd,
+        projectRoot,
+        depth + 1,
+        context,
+      );
+      if (nested !== null) return nested;
     }
   }
   return null;
@@ -1691,7 +1983,7 @@ async function workflowApproveDenyReason(
   for (const segment of segments) {
     const words = splitShellWords(segment);
     const parsed = parseCommandWithEnv(words);
-    if (parsed !== null) {
+    if (parsed !== null && parsed.cmd.length > 0) {
       const base = basename(parsed.cmd);
       if (
         base === "workflow-approve" ||

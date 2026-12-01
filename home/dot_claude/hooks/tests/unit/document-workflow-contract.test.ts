@@ -282,7 +282,13 @@ it("contract DW-16: a Bash write is denied before approval and passes after it",
     const bash = () => f.guard("Bash", { command: "echo hi > src/a.ts" });
     assert.match(bash(), /"deny"/);
     assert.doesNotMatch(f.guard("Bash", { command: "cat src/a.ts" }), /"deny"/);
+    assert.match(f.guard("Bash", { command: 'codex exec "x"' }), /"deny"/);
+    assert.doesNotMatch(f.guard("Bash", { command: "codex --help" }), /"deny"/);
     f.approve("approve");
+    assert.doesNotMatch(
+      f.guard("Bash", { command: 'codex exec "x"' }),
+      /"deny"/,
+    );
     assert.doesNotMatch(bash(), /"deny"/);
   } finally {
     f.cleanup();

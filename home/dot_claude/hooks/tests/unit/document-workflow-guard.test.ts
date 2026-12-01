@@ -2520,6 +2520,129 @@ describe("document-workflow-guard.ts casm protection (DW-13, DW-16)", () => {
     }
   });
 
+  it("contract DW-16: denies raw codex execution while gate is closed and allows standalone help/version, approved, and inactive states", async () => {
+    const pending = createWorkflowRepo(pendingWorkflowRepo());
+    for (const command of [
+      'codex exec "x"',
+      'codex exec -s read-only "x"',
+      'codex e "x"',
+      'codex exec resume abc "x"',
+      "codex resume abc",
+      "codex apply abc",
+      "codex a abc",
+      "codex",
+      'codex "prompt"',
+      'codex -m gpt-6.1-terra exec "x"',
+      '~/.local/bin/codex exec "x"',
+      '/usr/local/bin/codex exec "x"',
+      "c'o'dex exec \"x\"",
+      "$'codex' exec \"x\"",
+      "$'\\x63odex' exec \"x\"",
+      '$"codex" exec "x"',
+      "codex exec --help",
+      "codex --help -V",
+      'codex --help ""',
+      "codex --help > /tmp/out",
+      "codex --help>/tmp/out",
+      "codex --help >> /tmp/out",
+      "codex --help &> /tmp/out",
+      "codex --help >&/tmp/out",
+      "codex --help 2> /tmp/err",
+      "> /tmp/out codex --help",
+      '> /tmp/out codex exec "x"',
+      "< /tmp/brief.md codex exec -",
+      "codex>/tmp/out",
+      "codex</tmp/brief.md",
+      "CODEX_HOME=/tmp/x codex --help",
+      "PATH=/tmp/x codex --version",
+      "env -i codex --help",
+      "env -u CODEX_HOME codex --help",
+      "env -S 'codex exec \"x\"'",
+      "env --split-string='codex exec \"x\"'",
+      "env -i delegation launch --model gpt-6.1-terra --effort high --brief-file /tmp/b.md",
+      "exec -c delegation launch --model gpt-6.1-terra --effort high --brief-file /tmp/b.md",
+      "env -S \"c'o'dex exec 'x'\"",
+      'command codex exec "x"',
+      'command -p codex exec "x"',
+      'builtin command codex exec "x"',
+      'builtin exec codex exec "x"',
+      "builtin eval 'codex exec \"x\"'",
+      'exec codex exec "x"',
+      'exec -a fake codex exec "x"',
+      "exec -c codex --help",
+      "exec -cl codex --help",
+      'nohup codex exec "x"',
+      'timeout 1 codex exec "x"',
+      'timeout -k 5 10s codex exec "x"',
+      'timeout --signal=TERM 5 codex exec "x"',
+      'sudo codex exec "x"',
+      'sudo -u root codex exec "x"',
+      "sudo codex --help",
+      'echo $(codex exec "x")',
+      'echo `codex exec "x"`',
+      "echo hi | codex exec -",
+      'true && codex exec "x"',
+      "bash -c 'codex exec \"x\"'",
+      "bash -c \"c'o'dex exec 'x'\"",
+      "bash -c $'codex exec \"x\"' ",
+      "sh -c 'codex -m gpt-6.1-terra \"x\"'",
+      "zsh -c 'codex'",
+      "dash -c 'codex apply'",
+      "eval 'codex exec \"x\"'",
+      "eval \"c'o'dex exec 'x'\"",
+      "CODEX_HOME=/tmp/x bash -c 'codex --help'",
+      "bash -c 'codex --help' > /tmp/out",
+      'bash -c "bash -c \\"bash -c \'codex --help\'\\""',
+      'python3 -c \'import subprocess; subprocess.run(["codex", "exec", "x"])\' ',
+      'node -e \'require("child_process").execFileSync("codex", ["exec", "x"])\' ',
+    ]) {
+      const result = await runHook(pending, "Bash", { command });
+      result.assertDeny();
+      if (!command.startsWith("python3 ") && !command.startsWith("node ")) {
+        ok(
+          /delegation launch|nested inline shell/.test(
+            result.jsonCalls[0].hookSpecificOutput.permissionDecisionReason,
+          ),
+          command,
+        );
+      }
+    }
+    for (const command of [
+      "codex --help",
+      "codex -h",
+      "codex --version",
+      "codex -V",
+      "codex --help 2>&1",
+      "codex --help | head -n 5",
+      "command -v codex",
+      "command -V codex",
+      "builtin command -v codex",
+      "which codex",
+      "bash -c 'echo hi'",
+      'echo "codex exec x"',
+      'grep -n "codex exec" file.ts',
+      "cat <<'EOF' > /tmp/note.md\ncodex exec \"x\"\nEOF",
+      "delegation launch --model gpt-6.1-terra --effort high --brief-file /tmp/b.md",
+      'casm spawn codex --read-only --board none -- "review"',
+    ])
+      (await runHook(pending, "Bash", { command })).assertSuccess({});
+    envHelper.set("DOCUMENT_WORKFLOW_WARN_ONLY", "1");
+    (
+      await runHook(pending, "Bash", { command: 'codex exec "x"' })
+    ).assertSuccess({});
+    ok(consoleCapture.errors.some((line) => line.includes("[would-block]")));
+    envHelper.set("DOCUMENT_WORKFLOW_WARN_ONLY", undefined);
+    const approved = createWorkflowRepo(approvedWorkflowRepo());
+    const inactive = realpathSync(mkdtempSync(join(tmpdir(), "dw-inactive-")));
+    for (const repo of [approved, inactive])
+      for (const command of [
+        'codex exec "x"',
+        'codex exec -s workspace-write "x"',
+      ]) {
+        (await runHook(repo, "Bash", { command })).assertSuccess({});
+      }
+  });
+
   it("contract DW-16: denies non-read-only casm spawn, flag spoofing, env overrides, inline shell, and casm resume while gate is closed", async () => {
     const pendingRepo = createWorkflowRepo(pendingWorkflowRepo());
     for (const command of [
@@ -2610,7 +2733,13 @@ describe("document-workflow-guard.ts casm protection (DW-13, DW-16)", () => {
     );
 
     for (const repo of [pendingRepo, approvedRepo, inactiveRepo]) {
+      (
+        await runHook(repo, "Bash", { command: "command -v workflow-approve" })
+      ).assertSuccess({});
       for (const command of [
+        `command workflow-approve plan.md`,
+        `builtin command workflow-approve plan.md`,
+        `timeout 5 workflow-approve plan.md`,
         `workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}`,
         `~/.local/bin/workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}`,
         `env -u CLAUDECODE workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}`,

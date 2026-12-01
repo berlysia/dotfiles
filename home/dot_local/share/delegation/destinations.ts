@@ -111,15 +111,26 @@ export function effortTrialDisplay(
   d: Pick<Destination, "display">,
   effort: Effort,
 ): string {
-  const settings = [...d.display.matchAll(/model_reasoning_effort=/g)];
-  if (settings.length !== 1) {
-    throw new Error(
-      `expected exactly one model_reasoning_effort= setting in ${d.display}`,
-    );
+  const matches = [...d.display.matchAll(/(?<=^|[\s(])--effort\s+[^ )\s]+/g)];
+  if (matches.length !== 1) {
+    throw new Error(`expected exactly one --effort setting in ${d.display}`);
   }
-  return d.display.replace(/(model_reasoning_effort=)[^ )]*/, `$1${effort}`);
+  return d.display.replace(/(?<=^|[\s(])(--effort\s+)[^ )\s]+/, `$1${effort}`);
 }
 
+function codexLaunchDisplay(
+  label: string,
+  model: string,
+  effort: Effort,
+): string {
+  return `${label} (delegation launch --model ${model} --effort ${effort} --brief-file <絶対パス>)`;
+}
+
+const TERRA_MODEL = "gpt-6.1-terra",
+  SOL_MODEL = "gpt-6.1-sol",
+  LUNA_MODEL = "gpt-6-luna";
+const HIGH_EFFORT = "high",
+  MAX_EFFORT = "max";
 const SARASHINA_MODEL = "sarashina/sarashina3.2-mini-thinking";
 const GO_KIMI_MODEL = "opencode-go/kimi-k2.7-code";
 const GO_FLASH_MODEL = "opencode-go/glm-5.3-flash";
@@ -132,10 +143,9 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
   "codex-terra": {
     name: "codex-terra",
     provider: "codex",
-    match: { harness: "codex-cli", model: "gpt-6.1-terra", effort: "high" },
+    match: { harness: "codex-cli", model: TERRA_MODEL, effort: HIGH_EFFORT },
     effortTrials: ["medium"],
-    display:
-      "codex Terra (codex exec -m gpt-6.1-terra -c model_reasoning_effort=high)",
+    display: codexLaunchDisplay("codex Terra", TERRA_MODEL, HIGH_EFFORT),
     label: "codex Terra",
     sendsOut: false,
     privateOk: false,
@@ -144,10 +154,9 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
   "codex-sol": {
     name: "codex-sol",
     provider: "codex",
-    match: { harness: "codex-cli", model: "gpt-6.1-sol", effort: "high" },
+    match: { harness: "codex-cli", model: SOL_MODEL, effort: HIGH_EFFORT },
     effortTrials: ["medium"],
-    display:
-      "codex Sol (codex exec -m gpt-6.1-sol -c model_reasoning_effort=high)",
+    display: codexLaunchDisplay("codex Sol", SOL_MODEL, HIGH_EFFORT),
     label: "codex Sol",
     sendsOut: false,
     privateOk: false,
@@ -156,10 +165,9 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
   "codex-luna-max": {
     name: "codex-luna-max",
     provider: "codex",
-    match: { harness: "codex-cli", model: "gpt-6-luna", effort: "max" },
+    match: { harness: "codex-cli", model: LUNA_MODEL, effort: MAX_EFFORT },
     effortTrials: ["xhigh", "high"],
-    display:
-      "codex Luna max (codex exec -m gpt-6-luna -c model_reasoning_effort=max)",
+    display: codexLaunchDisplay("codex Luna max", LUNA_MODEL, MAX_EFFORT),
     label: "codex Luna max",
     sendsOut: false,
     privateOk: false,

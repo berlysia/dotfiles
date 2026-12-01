@@ -56,7 +56,11 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
    - 引き直した `推奨:` に渡す。その推奨に `失敗時:` の行が付いていても（実績のない推奨）、推奨の委譲先を起動する。起動しなければ実績が増えないためである。それが失敗したら、`失敗時:` の委譲先に 1 回だけ渡す。
    - 引き直した `推奨:` か、渡す先の `失敗時:` が `待機` なら、委譲せずに手順 2 に従う。
    - 次点も失敗したら、メインループが自身で行う。
-   - 委譲先が `blocked` か `partial` を報告して終わり、原因が実行環境の制約（sandbox の EPERM、プロセス起動や listen の拒否など、同じ harness のどの委譲先でも同じく起きるもの）なら、失敗にカウントせず次点へも移さない。Codex なら `codex exec resume` で同じ session を再開し、sandbox で動かない検査は書くだけにして実行はメインループが外で行う、と伝える。次点へ移すと同じ箇所で停止し、読み直しの費用も払うためである。
+   - 委譲先が `blocked` か `partial` で終わり、原因が同じ harness に共通する実行環境の制約なら、失敗に数えず次点へも移さない。
+     例には sandbox の EPERM やプロセス起動・listen の拒否がある。
+     承認後または Workflow 外なら `codex exec resume` で同じ session を再開する。
+     sandbox で動かない検査は書くだけにし、メインループが外で実行すると伝える。
+     次点へ移すと同じ箇所で停止し、読み直しの費用も払うためである。
    - 例外: 手順 4 の試す effort で起動して Codex が effort の値を拒んだら、`--exclude` も route の引き直しもしない。拒否されたのは effort の値であり、委譲先ではないためである。同じ委譲先を、`推奨:` の行の起動コマンドで起動し直す。拒否された起動に delegation ID があれば、`delegation lapse <id>` で閉じる。lapse の行は kind と size を持たないため、試す effort の件数に入らない。同じ作業のうちに、`destinations.ts` の `effortTrials` からその値を削除する変更を、作業とは別の小さな PR で出す。PR が merge されて apply されるまでは、別のセッションが同じ値を試して拒否されうるが、その費用は起動 1 回分と lapse 1 行なので受け入れる。
 4. 「試す候補」が示されたら、急がない小さな委譲をその候補に渡してよい。記録の少ない委譲先の評価を増やすための枠である。
    - `試す effort:` の行が示されたら、その委譲に行の起動コマンドを使ってよい。起動コマンドは、推奨の委譲先の effort だけを下げたものである。現行より低い effort の記録を集め、手順 7 でユーザーが effort を下げるかを決めるための枠である。
@@ -78,6 +82,11 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
 外部の委譲先への渡し方は次のとおりである。commit は委譲せず、メインループが行う。
 
 - **Codex CLI（GPT-6.1 Terra・GPT-6.1 Sol・GPT-6 Luna effort max）**: route では `codex Terra` 等と表示される。Sol は impl と mechanical にだけ出て、起動の形は Terra と同じである。Workflow reviewer は、リファレンススキルの harness 別の経路を使う。一般の委譲は `delegation launch` を標準として使う。
+  - Document Workflow 未承認時、Claude Code の DW-16 は生 `codex` を拒否する。
+    `--help`、`-h`、`--version`、`-V` の単体参照は許可する。
+    調査には読み取り専用の `delegation launch` を使う。
+    対象は Claude Code の `PreToolUse` が解析するコマンドに限る。
+    Antigravity の `agy-workflow-guard.ts` と OS の実行制御には適用されない。
   - 起動は `delegation launch --model <model> --effort <effort> --brief-file <abs>` を使う。任意で `--dir <worktree>`・`--write | --in-place`・`--out <abs>` を添える。
   - `--write` を付けると、casm 既定の隔離 worktree ブランチへ書く。`--dir` を直接変えたい場合のみ、`--in-place` を使う。
   - `--brief-file` が `secretShapes` に一致する場合と、ルールを読み込めない場合は起動を拒否する。`HOME` とその祖先、HOME 内の隠しディレクトリも拒否するが、`.local/share/chezmoi` 以下は除く。
@@ -149,7 +158,8 @@ OpenCode の委譲先 agent は、bash と組み込みの grep を使えない�
 
 ## 運用ルール
 
-委譲先は完了できない場合も `done` / `blocked` / `partial` の状態と残作業を報告する。メインループは残作業を引き継ぎ、Codex の続きを渡す場合は `codex exec resume` を使える。
+委譲先は完了できない場合も `done` / `blocked` / `partial` の状態と残作業を報告する。メインループは残作業を引き継ぐ。
+承認後または Workflow 外では `codex exec resume` で Codex の続きを渡せる。
 
 - 大量の結果はファイルへ出力させ、メインループは形式と網羅性を検査した集計を読む。採否や行き先などの判断は下書きとして受け取り、メインループが確認する。
 - 文書の追記を委譲する brief には、目標量と読者が理解できる文の基準に加え、既存文を変更してよい範囲を書く。完了後は変更ファイルの範囲と削除行を別々に確認する。
@@ -178,4 +188,5 @@ Document Workflow の plan 承認後、**最初の実装書き込みの前に**�
 
 ## 届く経路
 
-Claude Code では `delegation offload` と `codex exec` の前に、このスキルが未読なら hook が停止して読むよう求める。`model` を省いた Agent の起動の後にも hook が案内する。Codex では AGENTS.md から参照し、同じ hook の発火を前提にしない。
+Claude Code では委譲の前に、このスキルが未読なら hook が停止して読むよう求める。
+対象は `delegation launch`、`delegation offload`、`codex exec` である。`model` を省いた Agent の起動の後にも hook が案内する。Codex では AGENTS.md から参照し、同じ hook の発火を前提にしない。
