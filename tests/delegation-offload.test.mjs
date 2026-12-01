@@ -2758,6 +2758,7 @@ test("offload.ts source: imports, no hard-coded providers, SQL shape", () => {
         [
           "./constants.ts",
           "./destinations.ts",
+          "./dir-guard.ts",
           "./exposure-rules.ts",
           "./offload-run-core.ts",
           "./owner-check.ts",
@@ -2786,4 +2787,32 @@ test("exposure-rules.ts is a leaf: it imports only node: modules", () => {
   const targets = [...src.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
   assert.ok(targets.length > 0);
   for (const t of targets) assert.ok(t.startsWith("node:"), t);
+});
+
+test("dir-guard boundary, sanitization and leaf imports", async () => {
+  const { checkHomeDirBoundary, sanitizeTerminalLine } =
+    await import("../home/dot_local/share/delegation/dir-guard.ts");
+  for (const dir of [
+    "/home/user",
+    "/home",
+    "/",
+    "/home/user/.ssh",
+    "/home/user/work/.hidden/repo",
+    "/home/user/.local/share/chezmoi-other",
+  ])
+    assert.equal(checkHomeDirBoundary(dir, "/home/user").ok, false, dir);
+  for (const dir of [
+    "/home/user/.local/share/chezmoi",
+    "/home/user/.local/share/chezmoi/sub",
+    "/home/user/workspace/app",
+    "/tmp/repo",
+  ])
+    assert.equal(checkHomeDirBoundary(dir, "/home/user").ok, true, dir);
+  assert.equal(sanitizeTerminalLine("a\x1b\u202eb"), "a??b");
+  const src = readFileSync(
+    new URL("../home/dot_local/share/delegation/dir-guard.ts", import.meta.url),
+    "utf8",
+  );
+  for (const m of src.matchAll(/from "([^"]+)"/g))
+    assert.ok(m[1].startsWith("node:"));
 });

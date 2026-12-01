@@ -31,6 +31,12 @@ export const AGENT_MODEL_PATTERNS = {
   codex: /^gpt-[0-9a-z.-]{1,32}$/,
   claude: /^(sonnet|opus|haiku|fable|claude-[0-9a-z.-]{1,32})$/,
 } as const;
+export const SESSION_ENV_PRECEDENCE = [
+  "CODEX_THREAD_ID",
+  "CLAUDE_CODE_SESSION_ID",
+  "ANTIGRAVITY_CONVERSATION_ID",
+] as const;
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 export const PROMPT_MAX_BYTES = 102_400;
 
 export type CasmAgent = keyof typeof AGENT_MODEL_PATTERNS;
@@ -636,16 +642,13 @@ export async function runCasmReviewer(
       );
     }
 
-    // Match workflow-cli session precedence: CODEX_THREAD_ID before CLAUDE_CODE_SESSION_ID.
-    const sessionId =
-      (env.CODEX_THREAD_ID && env.CODEX_THREAD_ID.length > 0
-        ? env.CODEX_THREAD_ID
-        : undefined) ??
-      (env.CLAUDE_CODE_SESSION_ID && env.CLAUDE_CODE_SESSION_ID.length > 0
-        ? env.CLAUDE_CODE_SESSION_ID
-        : undefined);
+    const sessionId = SESSION_ENV_PRECEDENCE.map((key) =>
+      env[key]?.trim(),
+    ).find((value) => value !== undefined && value.length > 0);
     if (sessionId === undefined) {
       deps.stderr("delegation: no session id\n");
+    } else if (!SESSION_ID_PATTERN.test(sessionId)) {
+      deps.stderr("delegation: invalid session id\n");
     } else {
       const harness = parsed.agent === "codex" ? "codex-cli" : "claude-cli";
       const opened = await deps.runDelegation(

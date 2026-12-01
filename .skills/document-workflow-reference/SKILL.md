@@ -297,7 +297,7 @@ Claude Code では、帳簿に載る reviewer を `executor: codex` の依頼で
 
 - **起動前検査と環境隔離**: `CASM_SELF`・symlink 文書・root 不一致・非 git root・100 KiB 超は事前拒否する。`casm` 子環境から `CASM_SRC`・`XDG_STATE_HOME`・親セッション ID・`DOCUMENT_WORKFLOW_DIR` を除く。起動は固定パス `~/.local/bin/casm` を使い、`--read-only --board none --cwd <root> -- -`（stdin）に固定する。
 - **完了照合・旧版対処・タイムアウト**: runner と `sync` は共通の `validateReviewAnswer` で `verdict:` を判定する。`cwd`・`mode`・`board`・1 ターン完了・nonce・SHA-256 の不一致は失敗にする。旧版 `casm` 検知時は `chezmoi apply --refresh-externals` を案内して止め、Claude・Codex では native 経路へ戻せる。`casm wait` が終了コード 10 なら再 spawn せず同じ handle を再 `wait` する。Claude の長時間実行は `run_in_background` を使い、中断時は `casm ls --json` 後に `sync <doc>` で回収する。
-- **delegation 記録と承認移管**: セッション ID がある場合は runner が `delegation open/close` を記録し、`capture.ts` は重複除外する。セッション無し（Antigravity 等）は stderr 注記のみで完走し、`session === ""` の行を残す。移管先の Claude（`DOCUMENT_WORKFLOW_DIR=<wfDir>`）や Codex（`--wf-dir` + `sync`）では `stamp` が `""` 行を取り込み、人間の正式承認へ進める。
+- **delegation 記録と承認移管**: ID は `CODEX_THREAD_ID`・`CLAUDE_CODE_SESSION_ID`・`ANTIGRAVITY_CONVERSATION_ID` の順で解決する。有効時は `delegation open/close` を記録し、`capture.ts` は重複除外する。未設定は `no session id`、不正形式は `invalid session id` を stderr に出して完走し、`session === ""` の行を残す。移管先の Claude（`DOCUMENT_WORKFLOW_DIR=<wfDir>`）や Codex（`--wf-dir` + `sync`）では `stamp` が `""` 行を取り込む。
 
 ## Antigravity 単独承認経路（PreInvocation / workflow-approve）
 

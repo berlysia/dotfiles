@@ -126,8 +126,9 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
 - DW-25: `review-request --via casm` と `--seal-nonce` で依頼とハッシュを登録し、`sync` が `casm` 契約 v1 の出力から条件一致する完了レビューだけを冪等に記録する（旧レコードを除外し、旧版 `casm` には復旧案内を出す）
   - unit/workflow-casm.test.ts > contract DW-25: collects verified casm v1 runs across all 9 checks while skipping legacy v0 and rejecting outdated CLI
   - unit/workflow-cli.test.ts > contract DW-25: review-request --via casm, --seal-nonce, and sync record casm evidence idempotently without Codex session
-- DW-26: `reviewer-casm-run.ts` が事前検証（`CASM_SELF`・root/wfDir 整合・symlink・100 KiB 上限）・`--seal-nonce` 固定・`casm spawn --read-only --board none`・完了出力と共通 `verdict` の照合・`delegation` 記録を行い、`capture.ts` が二重計上しない
+- DW-26: `reviewer-casm-run.ts` が事前検証（`CASM_SELF`・root/wfDir 整合・symlink・100 KiB 上限）・`--seal-nonce` 固定・`casm spawn --read-only --board none`・完了出力と共通 `verdict` の照合・`delegation` 記録を行い、`capture.ts` が二重計上しない。`ANTIGRAVITY_CONVERSATION_ID` を第 3 フォールバックとし、不正形式時もレビューを継続する
   - unit/reviewer-casm-run.test.ts > contract DW-26: reviewer-casm-run executes sealed casm review with size guard, delegation ledger, and capture skips double-counting
+  - unit/reviewer-casm-run.test.ts > contract DW-26: resolves ANTIGRAVITY_CONVERSATION_ID as 3rd session fallback and continues on invalid session id
 - DW-27: Antigravity 起点の単独承認を `PreInvocation` チャット hook（`USER_EXPLICIT` transcript 照合・`.agy-approval-consumed.json` リプレイ防止・`PreToolUse` 保護）と人間端末専用の `workflow-approve`（`via=terminal`・AI 環境/sandbox/祖先/TTY/TOCTOU 検証・`spec.md` 委任）で担保する
   - unit/workflow-approve.test.ts > contract DW-27: workflow-approve records via=terminal approval with hash confirmation and spec.md delegation
   - unit/workflow-approve.test.ts > contract DW-27: workflow-approve refuses CASM_SELF, AI env vars, sandbox PID 1, agent ancestors, non-TTY, and unsafe flags
