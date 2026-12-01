@@ -1,4 +1,4 @@
-# ADR-0100: Antigravity 起点の単独承認経路（PreInvocation hook と workflow-approve）
+# ADR-0101: Antigravity 起点の単独承認経路（PreInvocation hook と workflow-approve）
 
 Antigravity 起点から Document Workflow の文書を単独で正式承認する経路を設ける。`PreInvocation` hook と端末専用コマンド `workflow-approve` を併用する。
 
