@@ -19,6 +19,7 @@ const AI_VARS = [
   "GEMINI_CLI",
   "CURSOR_AGENT",
   "AI_AGENT",
+  "ANTIGRAVITY_AGENT",
 ];
 
 // Each case starts up to three shells; bound the total instead of running
@@ -357,6 +358,26 @@ describe(
         );
       });
     }
+
+    test("ANTIGRAVITY_AGENT=1 chooses op even when SHELL_COMMON lacks is_human.sh", async () => {
+      const empty = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "ope-no-is-human-")),
+      );
+      try {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { SHELL_COMMON: empty, ANTIGRAVITY_AGENT: "1" },
+          "opr printenv A",
+          ({ s, shell, stdout, stderr }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.equal(s.log(), opOnly(s), shell);
+            assert.ok(!stderr.includes("op.exe"), shell);
+          },
+        );
+      } finally {
+        fs.rmSync(empty, { recursive: true, force: true });
+      }
+    });
 
     test("op.exe --version failing falls back to op: op's exit code, no error", async () => {
       await inEveryShell(

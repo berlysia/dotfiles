@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016
+unset BASH_ENV
 set -euo pipefail
 
 TEST_DIR="$(cd -- "${BASH_SOURCE[0]%/*}" && pwd)"

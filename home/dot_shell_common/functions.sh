@@ -59,8 +59,13 @@ _ope_select_op() {
 		"")
 			_ope_auto=1
 			_ope_bin=op
+			if ! command -v has_ai_env >/dev/null 2>&1 &&
+				[ -r "${SHELL_COMMON:-$HOME/.shell_common}/is_human.sh" ]; then
+				# shellcheck source=/dev/null
+				. "${SHELL_COMMON:-$HOME/.shell_common}/is_human.sh"
+			fi
 			if [ -z "${SSH_CONNECTION:-}" ] \
-				&& [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}" ] \
+				&& { if command -v has_ai_env >/dev/null 2>&1; then ! has_ai_env; else [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}${ANTIGRAVITY_AGENT:-}" ]; fi; } \
 				&& _ope_probe_exe; then
 				_ope_bin=op.exe
 			fi
@@ -258,7 +263,7 @@ _ope_run_exe() (
 
 _ope_update_paths() {
 	path="$1"
-	case ":${OP_COMMAND_PATHS}:" in
+	case ":${OP_COMMAND_PATHS:-}:" in
 		*":${path}:"*) ;;  # Already in path
 		*) export OP_COMMAND_PATHS="${OP_COMMAND_PATHS:+$OP_COMMAND_PATHS:}$path" ;;
 	esac
@@ -424,7 +429,7 @@ EOF
 	fi
 }
 
-export OP_COMMAND_PATHS=$OP_COMMAND_PATHS # Preserve existing values
+export OP_COMMAND_PATHS="${OP_COMMAND_PATHS:-}" # Preserve existing values
 
 # Backward-compatible aliases for ope
 opr()   { ope "$@"; }
@@ -443,7 +448,7 @@ oplg()  { ope -gl; }
 # order, ahead of the MCP config. Without a base URL the key is not passed on, so it is
 # never sent to the default Anthropic API. See docs/llm-gateway-sessions.md.
 claude() {
-	if [ -z "$LLM_GATEWAY_API_KEY" ] || [ -z "$ANTHROPIC_BASE_URL" ]; then
+	if [ -z "${LLM_GATEWAY_API_KEY:-}" ] || [ -z "${ANTHROPIC_BASE_URL:-}" ]; then
 		command claude "$@"
 		return
 	fi
@@ -467,9 +472,9 @@ EOF_PLUGINS
 # mise wrapper — injects GITHUB_TOKEN only for subcommands that need GitHub access
 # Token is passed inline to the command environment and never persists in the shell
 mise() {
-  case "$1" in
+  case "${1:-}" in
     install|upgrade|self-update|use)
-      if [ -z "$GITHUB_TOKEN" ] && type gh >/dev/null 2>&1; then
+      if [ -z "${GITHUB_TOKEN:-}" ] && type gh >/dev/null 2>&1; then
         GITHUB_TOKEN="$(gh auth token 2>/dev/null)" command mise "$@"
       else
         command mise "$@"
@@ -483,7 +488,7 @@ mise() {
 
 # Enhanced dotfiles health check function - now using unified test suite
 dotfiles_doctor() {
-  local script_path="$SHELL_COMMON/test_suite.sh"
+  local script_path="${SHELL_COMMON:-$HOME/.shell_common}/test_suite.sh"
   
   # Check if new unified test suite exists
   if [ -f "$script_path" ]; then

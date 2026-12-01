@@ -3,6 +3,7 @@
 # Every case runs in a throwaway git repo under mktemp -d; the real working tree is never
 # touched, so unrelated uncommitted work in it cannot influence or be altered by the tests.
 # shellcheck disable=SC2317,SC2016 # t_* are invoked dynamically; bash -c bodies are single-quoted on purpose
+unset BASH_ENV
 set -uo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

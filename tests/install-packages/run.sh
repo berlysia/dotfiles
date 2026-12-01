@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Tests for the host package install scripts: the shared run_installer partial and the rendered linux script.
+unset BASH_ENV
 set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$TEST_DIR/../.." && pwd)"

@@ -21,6 +21,30 @@ Use `git ls-files home/dot_shell_common` for the file list.
 
 ## Usage
 
+### Entry Points & Load Order
+
+1. **Linux `systemd --user` (`home/dot_config/environment.d/zz-dotfiles.conf.tmpl`)**: Deployed to `~/.config/environment.d/zz-dotfiles.conf` on non-VM Linux hosts (excluded on macOS, Windows, and `agent_vm`). Uses expanded absolute paths (no `~`, because `environment.d(5)` does not expand tilde) to provide `PATH`, `BASH_ENV`, `XDG_CONFIG_HOME`, `GOPATH`, and `PNPM_HOME`, without any `ai.env.sh` variables. Named `zz-dotfiles.conf` so it sorts after `/usr/lib/environment.d/99-environment.conf` (symlink to `/etc/environment`, which resets `PATH` without `${PATH}`) and `990-snapd.conf`. Assumes the user manager runs with default `~/.config`; custom `XDG_CONFIG_HOME` on the user manager is outside its scope.
+2. **Non-login, non-interactive `bash -c` (`home/dot_shell_common/bash_env.sh`)**: Loaded via trusted absolute `BASH_ENV="${HOME}/.shell_common/bash_env.sh"` exported by `home/dot_shell_common/env.sh.tmpl` and Linux `environment.d`. Loads only `is_human.sh`, `env.sh`, `ai.env.sh` (when AI), `path.sh` + platform paths + `mise/shims`, `promote_to_path` wrapper precedence, and `functions.sh`—skipping `mise activate`, `tools.sh`, `wsl2-ssh-agent`, `human.sh`, and `init-posix.sh` so overhead stays ~1 ms, `set -u` safe, and silent on stdout/stderr. Guarded by non-exported `_SHELL_COMMON_INIT_PID` and `_SHELL_COMMON_BASH_ENV_PID` so already-initialized processes skip re-loading while narrowed-PATH child `bash -c` processes re-initialize.
+3. **Login and interactive shells (`home/dot_shell_common/init.sh`, `home/dot_bashrc`, `home/dot_zshenv`)**: Login `bash -l` enters via `.bash_profile` -> `init.sh` (`_SHELL_COMMON_INIT_PID=$$`) -> `.bashrc`; non-login interactive `bash -i` enters `.bashrc` and sources `init.sh` when `_SHELL_COMMON_INIT_PID != $$`. On the human branch of `.bashrc`, interactive configuration (`human.sh`, prompts, completions) is guarded by `case $- in *i*)` so non-interactive `bash -l -c` never runs `human.sh`. `zsh` enters via `.zshenv` -> `.zsh/.zshenv` -> `init.sh`; both shells share `apply_common_paths` and `promote_to_path` in `path.sh` to prevent nested `PATH` duplication and ordering drift.
+
+### Security Boundaries, `PATH` Precedence, and `safe-chain`
+
+- **Trusted `BASH_ENV` & heuristic `is_human` boundary**: `BASH_ENV` points to a trusted chezmoi-managed absolute path (`~/.shell_common/bash_env.sh`). Both `is_human.sh` (shared via `has_ai_env()` in `gh_auth_unlock.sh`, `ssh_route_status.sh`, and `_ope_select_op`) and `home/dot_local/share/gh-auth/lib/human.ts` (`isHuman()`, including `ANTIGRAVITY_AGENT`) are UX accident guards, **not** authentication or security boundaries. `ai.env.sh` omits `BASH_ENV` to preserve Codex config parity (`tests/shell-gate/run.sh`), so uninitialized GUI-launched tools that bypass both `env.sh` and `environment.d` do not inherit `BASH_ENV`.
+- **`PATH` precedence**: `gh-auth/bin` (`~/.local/share/gh-auth/bin`) -> `safe-chain-fastpath` (`~/.shell_common/safe-chain-fastpath`) -> `safe-chain/shims` (`~/.safe-chain/shims`) -> `mise/shims` (`~/.local/share/mise/shims`) -> `COMMON_PATHS`. In `home/dot_config/mise/config.toml`, `mise` merges `[env] _.path` ahead of `conf.d/gh-auth.toml`, yielding `safe-chain-fastpath:safe-chain/shims:gh-auth/bin` ahead of all `mise` tool bins (`gh-auth/bin` contains only `gh` and is disjoint from package managers).
+- **`safe-chain` shims and fail-closed `bun` fastpath**: `run_onchange_after_install-safe-chain.sh.tmpl` runs `env -u GITHUB_PATH safe-chain setup-ci` to generate 18 shims under `~/.safe-chain/shims/`. When `~/.safe-chain/shims` exists, `init.sh` skips `init-posix.sh` to avoid double-wrapping and `cd` hook latency. `home/dot_shell_common/safe-chain-fastpath/executable_bun` directly `exec`s real `bun` **without** stripping `PATH` (keeping child processes protected by shims) only when argv starts with `--config=/dev/null --no-env-file --no-install` targeting a regular `.ts` file whose entire path under `$HOME` contains no symlinks under permitted chezmoi-managed directories. All other `bun` invocations strip `safe-chain-fastpath` from `PATH` and `exec ~/.safe-chain/shims/bun`, fall back to `safe-chain` binary if shims are absent, or fail closed with exit `127`. Symlink checks are startup snapshots: same-UID TOCTOU races, hard links, and direct invocation of real `bun` by absolute path remain outside this layer's threat model (mitigated via defense in depth with chezmoi management and Document Workflow guards).
+
+### `systemd --user daemon-reload` vs Running Daemons
+
+`home/.chezmoiscripts/run_onchange_after_reload-environment-d.sh.tmpl` executes `systemctl --user daemon-reload` whenever `zz-dotfiles.conf.tmpl` changes. This updates the `systemd --user` manager environment block and applies to any newly started or restarted services (such as subsequent starts of `antigravity-cli-daemon.service`), while intentionally leaving already-running daemons untouched so active sessions do not disconnect; restart running daemons manually when ready to pick up the new environment.
+
+### Rollback
+
+To revert to the legacy shell-hook setup:
+
+1. Remove `~/.safe-chain/shims/` and run `safe-chain setup` (`init.sh` automatically falls back to `~/.safe-chain/scripts/init-posix.sh` once `~/.safe-chain/shims` is absent).
+2. Remove `safe-chain-fastpath` and `~/.safe-chain/shims` from `home/dot_config/mise/config.toml`, `home/dot_shell_common/bash_env.sh`, and `home/dot_shell_common/init.sh` (and drop `export BASH_ENV` from `home/dot_shell_common/env.sh.tmpl` if disabling `bash_env.sh`).
+3. On Linux hosts, delete `~/.config/environment.d/zz-dotfiles.conf` (and stop deploying `home/dot_config/environment.d/zz-dotfiles.conf.tmpl` / `home/.chezmoiscripts/run_onchange_after_reload-environment-d.sh.tmpl`), run `systemctl --user daemon-reload`, and restart user daemons manually if desired.
+
 ### Loading Configuration
 
 The common configuration is loaded from the shell-specific configuration files:
