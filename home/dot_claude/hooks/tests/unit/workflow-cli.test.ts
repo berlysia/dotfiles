@@ -4063,3 +4063,146 @@ describe("workflow-cli: casm review sync and stamp union (DW-9, DW-25)", () => {
     );
   });
 });
+
+describe("workflow-cli: Antigravity resolution, ask-approval, and via=terminal status", () => {
+  const envHelper = new EnvironmentHelper();
+  const prevCwd = process.cwd();
+
+  afterEach(() => {
+    process.chdir(prevCwd);
+    envHelper.restore();
+  });
+
+  it("resolves Antigravity session in resolveCliDeps, yields to Claude/Codex, and refuses CASM_SELF", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agy-cli-")));
+    process.chdir(root);
+    envHelper.set("CODEX_THREAD_ID", undefined);
+    envHelper.set("CLAUDE_TEST_CWD", undefined);
+    envHelper.set("CLAUDE_PROJECT_DIR", undefined);
+    envHelper.set("CLAUDE_CODE_SESSION_ID", undefined);
+    envHelper.set("DOCUMENT_WORKFLOW_DIR", undefined);
+    envHelper.set("CASM_SELF", undefined);
+    envHelper.set(
+      "ANTIGRAVITY_CONVERSATION_ID",
+      "de924419-582a-4833-ab9c-9f81dcf893fe",
+    );
+
+    const agyRes = resolveCliDeps(["status"], NOW);
+    assert.ok("deps" in agyRes, JSON.stringify(agyRes));
+    assert.equal(agyRes.deps.wfDir, join(root, ".tmp", "sessions", "de924419"));
+    assert.equal(
+      agyRes.deps.antigravitySession?.conversationId,
+      "de924419-582a-4833-ab9c-9f81dcf893fe",
+    );
+
+    envHelper.set("CASM_SELF", "worker-1");
+    const blocked = resolveCliDeps(["status"], NOW);
+    assert.ok("error" in blocked);
+    assert.match(blocked.error, /CASM_SELF/);
+
+    envHelper.set("CASM_SELF", undefined);
+    envHelper.set("CLAUDE_PROJECT_DIR", root);
+    envHelper.set("CLAUDE_CODE_SESSION_ID", "12345678-aaaa-bbbb");
+    const claudeWins = resolveCliDeps(["status"], NOW);
+    assert.ok("deps" in claudeWins);
+    assert.equal(claudeWins.deps.antigravitySession, undefined);
+    assert.equal(
+      claudeWins.deps.wfDir,
+      join(root, ".tmp", "sessions", "12345678"),
+    );
+  });
+
+  it("ignores .log during stamp with antigravitySession, emits Antigravity/terminal ask-approval JSON, and prints via=terminal status", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agy-ask-")));
+    const wf = join(root, ".tmp", "sessions", "de924419");
+    mkdirSync(wf, { recursive: true });
+    const specContent = buildSpecWithScope(
+      {
+        planStatus: "complete",
+        approvalStatus: "pending",
+        review: { verdict: "pass" },
+      },
+      ["home/a.ts"],
+    );
+    writeFileSync(join(wf, "spec.md"), specContent);
+    writeFileSync(join(wf, ".round-baseline"), `1\t${NOW.toISOString()}\n`);
+    writeFileSync(
+      join(wf, "reviewer-runs.log"),
+      `${[
+        "s\tlogic-validator\t2026-10-02T00:00:01.000Z\tspec.md\t1",
+        "s\tscope-justification-reviewer\t2026-10-02T00:00:01.000Z\tspec.md\t1",
+        "s\tdecision-quality-reviewer\t2026-10-02T00:00:01.000Z\tspec.md\t1",
+        "s\tgreenfield-perspective-reviewer\t2026-10-02T00:00:01.000Z\tspec.md\t1",
+      ].join("\n")}\n`,
+    );
+
+    const agyDeps = {
+      cwd: root,
+      actualCwd: root,
+      wfDir: wf,
+      wfDirSource: "derived" as const,
+      sessionId: "de924419-582a-4833-ab9c-9f81dcf893fe",
+      now: NOW,
+      antigravitySession: {
+        conversationId: "de924419-582a-4833-ab9c-9f81dcf893fe",
+        root,
+      },
+    };
+
+    const stampBlocked = runWorkflowCli(
+      [
+        "stamp",
+        "spec.md",
+        "--verdict",
+        "pass",
+        "--reviewers",
+        "logic-validator+scope-justification-reviewer+decision-quality-reviewer+greenfield-perspective-reviewer",
+      ],
+      agyDeps,
+    );
+    assert.equal(stampBlocked.exitCode, 1);
+
+    const askRes = runWorkflowCli(["ask-approval"], agyDeps);
+    assert.equal(askRes.exitCode, 0, askRes.stderr);
+    const askPayload = JSON.parse(askRes.stdout) as {
+      harness: string;
+      chat_replies: string[];
+      terminal_command: string;
+      delegation: { available: boolean } | null;
+    };
+    assert.equal(askPayload.harness, "antigravity");
+    assert.ok(askPayload.chat_replies.includes("approve spec.md"));
+    assert.ok(askPayload.chat_replies.includes("approve spec.md --delegate"));
+    assert.match(
+      askPayload.terminal_command,
+      /^workflow-approve spec\.md --wf-dir /,
+    );
+    assert.equal(askPayload.delegation?.available, true);
+
+    const terminalAsk = runWorkflowCli(["ask-approval", "--wf-dir", wf], {
+      cwd: root,
+      actualCwd: root,
+      wfDir: "",
+      wfDirSource: "none",
+      sessionId: "",
+      now: NOW,
+    });
+    assert.equal(terminalAsk.exitCode, 0, terminalAsk.stderr);
+    assert.equal(
+      (JSON.parse(terminalAsk.stdout) as { harness: string }).harness,
+      "terminal",
+    );
+
+    const specHash = computeWorkflowRepoPlanHash(specContent);
+    appendApproval(wf, {
+      doc: "spec.md",
+      hash: specHash,
+      session: "terminal:de924419",
+      at: NOW.toISOString(),
+      via: "terminal",
+    });
+    const statusRes = runWorkflowCli(["status"], agyDeps);
+    assert.equal(statusRes.exitCode, 0, statusRes.stderr);
+    assert.match(statusRes.stdout, /approval via: spec\.md via=terminal/);
+  });
+});

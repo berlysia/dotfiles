@@ -2601,4 +2601,52 @@ describe("document-workflow-guard.ts casm protection (DW-13, DW-16)", () => {
       })
     ).assertSuccess({});
   });
+
+  it("contract DW-13: denies Bash and interpreter execution of workflow-approve in active and inactive workflows", async () => {
+    const pendingRepo = createWorkflowRepo(pendingWorkflowRepo());
+    const approvedRepo = createWorkflowRepo(approvedWorkflowRepo());
+    const inactiveRepo = realpathSync(
+      mkdtempSync(join(tmpdir(), "dw-inactive-")),
+    );
+
+    for (const repo of [pendingRepo, approvedRepo, inactiveRepo]) {
+      for (const command of [
+        `workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}`,
+        `~/.local/bin/workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}`,
+        `env -u CLAUDECODE workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}`,
+        `bun run ~/.claude/hooks/cli/workflow-approve.ts plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}`,
+        `bash -c "workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}"`,
+        `eval "workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}"`,
+        `script -qec "workflow-approve plan.md --wf-dir ${join(repo, TEST_WORKFLOW_DIR)}" /dev/null`,
+        `python3 -c 'import subprocess; subprocess.run(["workflow-approve"])'`,
+      ]) {
+        (await runHook(repo, "Bash", { command })).assertDeny();
+      }
+    }
+  });
+
+  it("contract DW-13: denies Write and Bash writes to .agy-approval-consumed.json", async () => {
+    for (const repoState of [pendingWorkflowRepo(), approvedWorkflowRepo()]) {
+      const repo = createWorkflowRepo(repoState);
+      const target = join(
+        repo,
+        TEST_WORKFLOW_DIR,
+        ".agy-approval-consumed.json",
+      );
+      (
+        await runHook(repo, "Write", {
+          file_path: target,
+          content: '{"v":1,"consumed":[]}\n',
+        })
+      ).assertDeny();
+      (
+        await runHook(repo, "Bash", { command: `echo '{}' > ${target}` })
+      ).assertDeny();
+      (
+        await runHook(repo, "Bash", {
+          command: `python3 -c 'open("${target}", "w").write("{}")'`,
+        })
+      ).assertDeny();
+    }
+  });
 });

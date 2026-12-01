@@ -78,6 +78,8 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-guard.test.ts > contract DW-13: denies an Edit or MultiEdit that turns the Approval line to approved
   - unit/document-workflow-guard.test.ts > contract DW-13: denies tool writes to this or another session's approvals.log, in any letter case
   - unit/document-workflow-guard.test.ts > contract DW-13: denies Write, Bash, and Python writes to reviewer-runs.casm.jsonl and reviewer-requests.casm.jsonl
+  - unit/document-workflow-guard.test.ts > contract DW-13: denies Bash and interpreter execution of workflow-approve in active and inactive workflows
+  - unit/document-workflow-guard.test.ts > contract DW-13: denies Write and Bash writes to .agy-approval-consumed.json
 - DW-14: spec の承認で委任を選ぶと、Scope に収まる plan-N は自分の承認なしで通る。Scope が 1 行でも不正なら全体が無効で、保護したパスは委任されない
   - unit/document-workflow-contract-approval.test.ts > contract DW-14: delegating at the spec approval lets a plan-N.md in the Scope through, but not a protected path
   - unit/document-workflow-contract-approval.test.ts > contract DW-14: a Scope with one bad entry offers no delegation
@@ -126,5 +128,12 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/workflow-cli.test.ts > contract DW-25: review-request --via casm, --seal-nonce, and sync record casm evidence idempotently without Codex session
 - DW-26: `reviewer-casm-run.ts` が事前検証（`CASM_SELF`・root/wfDir 整合・symlink・100 KiB 上限）・`--seal-nonce` 固定・`casm spawn --read-only --board none`・完了出力と共通 `verdict` の照合・`delegation` 記録を行い、`capture.ts` が二重計上しない
   - unit/reviewer-casm-run.test.ts > contract DW-26: reviewer-casm-run executes sealed casm review with size guard, delegation ledger, and capture skips double-counting
+- DW-27: Antigravity 起点の単独承認を `PreInvocation` チャット hook（`USER_EXPLICIT` transcript 照合・`.agy-approval-consumed.json` リプレイ防止・`PreToolUse` 保護）と人間端末専用の `workflow-approve`（`via=terminal`・AI 環境/sandbox/祖先/TTY/TOCTOU 検証・`spec.md` 委任）で担保する
+  - unit/workflow-approve.test.ts > contract DW-27: workflow-approve records via=terminal approval with hash confirmation and spec.md delegation
+  - unit/workflow-approve.test.ts > contract DW-27: workflow-approve refuses CASM_SELF, AI env vars, sandbox PID 1, agent ancestors, non-TTY, and unsafe flags
+  - unit/workflow-approve.test.ts > contract DW-27: workflow-approve aborts TOCTOU modifications and cancellations without recording
+  - unit/agy-approval-hooks.test.ts > contract DW-27: Antigravity PreInvocation records utterance approval and spec.md delegation with USER_EXPLICIT transcript and anti-replay
+  - unit/agy-approval-hooks.test.ts > contract DW-27: Antigravity PreInvocation refuses CASM_SELF, invalid/replayed transcripts, ambiguous bare utterances, and invalid delegation
+  - unit/agy-approval-hooks.test.ts > contract DW-27: Antigravity PreToolUse guard denies workflow-approve, ledger/transcript/hook writes, approval flips, and scheduled approval prompts
 
 ### Retired

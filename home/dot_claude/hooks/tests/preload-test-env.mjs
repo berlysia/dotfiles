@@ -63,6 +63,12 @@ for (const name of [
 // getProjectRoot(), so a leaked value would anchor every fixture on the real
 // repository instead of the process.chdir() / CLAUDE_TEST_CWD the test set up.
 delete process.env.CLAUDE_PROJECT_DIR;
+delete process.env.ANTIGRAVITY_AGENT;
+delete process.env.ANTIGRAVITY_CONVERSATION_ID;
+delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+delete process.env.ANTIGRAVITY_PROJECT_ID;
+delete process.env.ANTIGRAVITY_SOURCE_METADATA;
+delete process.env.ANTIGRAVITY_TRAJECTORY_ID;
 
 // Non-login bash children launched by unit tests inherit BASH_ENV if the host
 // exports it, which would rewrite minimal/stub PATHs via ~/.shell_common/bash_env.sh.

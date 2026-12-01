@@ -41,6 +41,7 @@ import {
   recordDelegationUse,
 } from "../lib/workflow-audit-log.ts";
 import {
+  AGY_APPROVAL_CONSUMED,
   APPROVALS_LOG,
   isApprovalLikeQuestion,
   isApprovalShapedPrompt,
@@ -232,6 +233,21 @@ const hook = defineHook({
       );
       if (approvalWriteReason !== null) {
         return context.json(createDenyResponse(approvalWriteReason));
+      }
+
+      if (tool_name === "Bash") {
+        const rawCmd =
+          typeof tool_input === "object" &&
+          tool_input !== null &&
+          typeof (tool_input as { command?: unknown }).command === "string"
+            ? (tool_input as { command: string }).command
+            : null;
+        if (rawCmd !== null) {
+          const approveReason = await workflowApproveDenyReason(rawCmd);
+          if (approveReason !== null) {
+            return context.json(createDenyResponse(approveReason));
+          }
+        }
       }
 
       const exemptionOf = (path: string) =>
@@ -1326,6 +1342,7 @@ function judgeApprovalWrite(
 /** Ledger file names under `.tmp/sessions/` that only their own writers may touch. */
 const LEDGER_NAMES = [
   APPROVALS_LOG,
+  AGY_APPROVAL_CONSUMED,
   "test-evidence.log",
   "reviewer-runs.log",
   "reviewer-runs.codex.jsonl",
@@ -1660,6 +1677,85 @@ function invokesInterpreter(segment: string): boolean {
 }
 
 /** Why a write to `realTarget` must be refused as a session ledger write, or null. */
+async function workflowApproveDenyReason(
+  command: string,
+  depth = 0,
+): Promise<string | null> {
+  if (depth > 2 || !command.includes("workflow-approve")) {
+    return null;
+  }
+  const prep = await prepareDenyInput(command);
+  const segments =
+    prep.individualCommands.length > 0 ? prep.individualCommands : [command];
+
+  for (const segment of segments) {
+    const words = splitShellWords(segment);
+    const parsed = parseCommandWithEnv(words);
+    if (parsed !== null) {
+      const base = basename(parsed.cmd);
+      if (
+        base === "workflow-approve" ||
+        parsed.cmd.endsWith("/workflow-approve") ||
+        parsed.cmd.endsWith("/workflow-approve.ts") ||
+        ((base === "bun" || base === "bunx") &&
+          parsed.args.some(
+            (arg) =>
+              arg === "workflow-approve.ts" ||
+              arg.endsWith("/workflow-approve.ts") ||
+              arg.endsWith("/workflow-approve"),
+          ))
+      ) {
+        return "workflow-approve is restricted to human interactive terminals; executing it from a Claude or agent tool is refused (DW-27).";
+      }
+      if (base === "eval") {
+        const joined = parsed.args.join(" ").trim();
+        if (joined.length > 0) {
+          const nested = await workflowApproveDenyReason(joined, depth + 1);
+          if (nested !== null) {
+            return nested;
+          }
+        }
+      }
+      if (INLINE_SHELL_NAMES.has(base) || base === "script") {
+        for (let i = 0; i < parsed.args.length; i += 1) {
+          const arg = parsed.args[i];
+          if (arg === undefined) continue;
+          if (arg === "--") break;
+          let inner: string | undefined;
+          if (arg.startsWith("--command=")) {
+            inner = arg.slice("--command=".length);
+          } else if (
+            arg === "--command" ||
+            arg === "-c" ||
+            /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)
+          ) {
+            inner = parsed.args[i + 1];
+          } else {
+            const inlineFlag = /^-[a-zA-Z]*c(.+)$/.exec(arg);
+            if (inlineFlag !== null) {
+              inner = inlineFlag[1];
+            }
+          }
+          if (inner !== undefined) {
+            const nested = await workflowApproveDenyReason(inner, depth + 1);
+            if (nested !== null) {
+              return nested;
+            }
+          }
+        }
+      }
+    }
+    const lowerSeg = segment.toLowerCase();
+    if (
+      /\b(python3?|node|bun|ruby|perl)\b/.test(lowerSeg) &&
+      lowerSeg.includes("workflow-approve")
+    ) {
+      return "workflow-approve is restricted to human interactive terminals; invoking it via an interpreter is refused (DW-27).";
+    }
+  }
+  return null;
+}
+
 function ledgerWriteReason(
   realTarget: string,
   projectRoot: string,
@@ -1671,6 +1767,12 @@ function ledgerWriteReason(
     isUnder(realTarget, realSessions)
   ) {
     return `${APPROVALS_LOG} is written only by approval-recorder (the user says 承認 / approve in the conversation) and approval-answer-recorder (the user answers the AskUserQuestion that \`workflow-cli ask-approval\` generates); tool writes to any session's ledger are refused.`;
+  }
+  if (
+    basename(realTarget).toLowerCase() === AGY_APPROVAL_CONSUMED &&
+    isUnder(realTarget, realSessions)
+  ) {
+    return `${AGY_APPROVAL_CONSUMED} is written only by the Antigravity PreInvocation approval hook; tool writes to any session's anti-replay ledger are refused.`;
   }
   if (
     basename(realTarget).toLowerCase() === "test-evidence.log" &&

@@ -128,12 +128,15 @@ export function withEvidence<T extends ApprovalDoc>(
 }
 
 export const APPROVALS_LOG = "approvals.log";
+export const AGY_APPROVAL_CONSUMED = ".agy-approval-consumed.json";
 
 // The keyword alone is case-insensitive; document names are not, so a
 // case-insensitive filesystem cannot turn `PLAN.MD` into a ledger key the
 // gate never looks up.
 const UTTERANCE =
   /^(?:承認|[Aa][Pp][Pp][Rr][Oo][Vv][Ee])((?:[ \t　]+(?:spec\.md|plan\.md|plan-[0-9]+\.md))*)[ \t　]*[。.!！]?$/;
+const UTTERANCE_WITH_DELEGATE =
+  /^(?:承認|[Aa][Pp][Pp][Rr][Oo][Vv][Ee])((?:[ \t　]+(?:spec\.md|plan\.md|plan-[0-9]+\.md))*)(?:[ \t　]+(委任|--delegate|[Dd][Ee][Ll][Ee][Gg][Aa][Tt][Ee]))?[ \t　]*[。.!！]?$/;
 
 /** The document names in an approval utterance, or null when the prompt is not one. */
 export function parseApprovalUtterance(
@@ -149,6 +152,26 @@ export function parseApprovalUtterance(
 }
 
 /**
+ * Approval utterance parser supporting an optional trailing delegation flag
+ * (`委任` / `--delegate` / `delegate`). Used by the Antigravity PreInvocation
+ * recorder and by `isApprovalShapedPrompt` (DW-15).
+ */
+export function parseApprovalUtteranceWithDelegate(
+  prompt: string,
+): { docs: string[]; delegate: boolean } | null {
+  const match = UTTERANCE_WITH_DELEGATE.exec(prompt.trim());
+  if (!match) return null;
+  const names = (match[1] ?? "")
+    .trim()
+    .split(/[ \t　]+/)
+    .filter(Boolean);
+  return {
+    docs: [...new Set(names)],
+    delegate: match[2] !== undefined,
+  };
+}
+
+/**
  * Whether a prompt someone schedules would read as an approval when it
  * fires. Wider than parseApprovalUtterance on purpose: the prompt is also
  * checked after NFKC and with format characters (ZWSP, BOM...) removed, so a
@@ -158,13 +181,13 @@ export function parseApprovalUtterance(
  */
 export function isApprovalShapedPrompt(prompt: unknown): boolean {
   if (typeof prompt !== "string") return false;
-  if (parseApprovalUtterance(prompt) !== null) return true;
+  if (parseApprovalUtteranceWithDelegate(prompt) !== null) return true;
   const normalized = prompt.normalize("NFKC").replace(/\p{Cf}/gu, "");
-  return parseApprovalUtterance(normalized) !== null;
+  return parseApprovalUtteranceWithDelegate(normalized) !== null;
 }
 
 /** Which route recorded the approval. Audit only; the gate never reads it. */
-export type ApprovalVia = "utterance" | "ask";
+export type ApprovalVia = "utterance" | "ask" | "terminal";
 
 /** What a spec.md approval hands over. Only spec.md lines carry it. */
 export type ApprovalDelegate = "plans-in-scope";
@@ -266,7 +289,8 @@ function parseRecord(line: string): ApprovalRecord | null {
     return null;
   if (typeof hash !== "string" || !HASH_PATTERN.test(hash)) return null;
   const record: ApprovalRecord = { doc, hash, session, at };
-  if (via === "utterance" || via === "ask") record.via = via;
+  if (via === "utterance" || via === "ask" || via === "terminal")
+    record.via = via;
   if (delegate === "plans-in-scope") record.delegate = delegate;
   if (typeof spec === "string" && HASH_PATTERN.test(spec)) record.spec = spec;
   return record;

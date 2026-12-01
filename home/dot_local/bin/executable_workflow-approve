@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.claude/hooks/cli/workflow-approve.ts" "$@"
