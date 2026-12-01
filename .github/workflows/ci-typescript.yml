@@ -145,6 +145,9 @@ jobs:
           scripts/fetch-japanese-check-dictionary.sh "${runtime}/unidic" "${RUNNER_TEMP}/dictionary-cache/lindera-unidic.zip"
           echo "JAPANESE_CHECK_RUNTIME_DIR=${runtime}" >> "$GITHUB_ENV"
 
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+
       - name: Run tests
         run: bun run test
 

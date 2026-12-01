@@ -11,6 +11,7 @@ on:
       - "tests/git-worktree-create/**"
       - "tests/git-worktree-deps/**"
       - ".github/workflows/ci-git-worktree-cleanup.yml"
+      - ".github/actions/setup-node-bun/**"
   workflow_dispatch:
     inputs:
       macos:
@@ -42,6 +43,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # git-worktree-create runs shared-tmp.ts with bun. It only uses node:* built-ins, so no dependencies are installed.
+      - name: Setup Node.js with bun
+        uses: ./.github/actions/setup-node-bun
+        with:
+          install-deps: "false"
       # /bin/bash is 3.2 on macOS: the script must run on the stock shell.
       - name: Run git-worktree-cleanup tests
         run: /bin/bash tests/git-worktree-cleanup/run.sh
