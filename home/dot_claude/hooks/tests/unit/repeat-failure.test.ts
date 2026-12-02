@@ -19,6 +19,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { after, test } from "node:test";
 import { record, keyOf, type Tool } from "../../lib/repeat-failure.ts";
 import { run } from "../../implementations/repeat-failure.ts";
+import { SUB_HOOKS } from "../../lib/pretool-advisory.ts";
 
 const roots: string[] = [];
 after(() => {
@@ -380,7 +381,21 @@ test("registration has one direct hook per event", () => {
     "home/dot_claude/.settings.hooks.json.tmpl",
     "utf8",
   );
-  for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
+  const pre = text.split(`"PreToolUse": [`)[1].split(/\n  \],/)[0];
+  assert.equal(
+    (pre.match(/implementations\/repeat-failure\.ts/g) ?? []).length,
+    0,
+  );
+  assert.match(pre, /implementations\/pretool-advisory\.ts"/);
+  const sub = SUB_HOOKS.find((h) => h.name === "repeat-failure");
+  assert.deepEqual(sub?.tools && [...sub.tools].sort(), [
+    "Bash",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "Write",
+  ]);
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) {
     const part = text.split(`"${event}": [`)[1].split(/\n  \],/)[0];
     assert.equal(
       (part.match(/implementations\/repeat-failure\.ts/g) ?? []).length,

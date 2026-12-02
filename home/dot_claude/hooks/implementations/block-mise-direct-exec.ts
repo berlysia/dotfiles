@@ -97,21 +97,26 @@ export async function run(
   }
 }
 
+/** The hook for one raw stdin payload; also called by pretool-advisory. */
+export async function handle(raw: string): Promise<object | null> {
+  if (raw.trim().length === 0) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (parsed === null) return null;
+  return run(parsed);
+}
+
 if (import.meta.main) {
   try {
     const raw = await readStdinLimited(MAX_STDIN_BYTES, WATCHDOG_MS);
-    if (raw !== null && raw.trim().length > 0) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        parsed = null;
-      }
-      if (parsed !== null) {
-        const output = await run(parsed);
-        if (output !== null) {
-          process.stdout.write(`${JSON.stringify(output)}\n`);
-        }
+    if (raw !== null) {
+      const output = await handle(raw);
+      if (output !== null) {
+        process.stdout.write(`${JSON.stringify(output)}\n`);
       }
     }
   } catch {

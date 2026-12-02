@@ -3,8 +3,8 @@
 {
   "PreToolUse": [
     {
-      "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
-      "hooks": [{ "type": "command", "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/repeat-failure.ts", "timeout": 5 }]
+      "matcher": "",
+      "hooks": [{ "type": "command", "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/pretool-advisory.ts", "timeout": 10 }]
     },
     {
       "matcher": "Bash",
@@ -29,26 +29,6 @@
         {
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/ask-preflight.ts",
-          "timeout": 5
-        }
-      ]
-    },
-    {
-      "matcher": "Bash|Write",
-      "hooks": [
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-requires-gate.ts",
-          "timeout": 5
-        }
-      ]
-    },
-    {
-      "matcher": "Bash",
-      "hooks": [
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/skill-guide-gate.ts",
           "timeout": 5
         }
       ]
@@ -94,25 +74,6 @@
       ]
     },
     {
-      "matcher": "Bash",
-      "hooks": [
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-tsx.ts"
-        }
-      ]
-    },
-    {
-      "matcher": "Bash",
-      "hooks": [
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-mise-direct-exec.ts",
-          "timeout": 5
-        }
-      ]
-    },
-    {
       "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
       "hooks": [
         {
@@ -140,16 +101,6 @@
       ]
     },
     {
-      "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
-      "hooks": [
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/learnings-trigger.ts",
-          "timeout": 5
-        }
-      ]
-    },
-    {
       "matcher": "Edit|Write|MultiEdit|NotebookEdit",
       "hooks": [
         {
@@ -158,10 +109,6 @@
           "timeout": 5
         }
       ]
-    },
-    {
-      "matcher": "",
-      "hooks": [{ "type": "command", "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/agent-board-inject.ts", "timeout": 5 }]
     },
     {
       "matcher": "EnterPlanMode",

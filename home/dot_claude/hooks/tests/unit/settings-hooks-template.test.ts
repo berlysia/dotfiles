@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEADLINE_MS } from "../../lib/claude-worktree-git.ts";
+import { SUB_HOOKS } from "../../lib/pretool-advisory.ts";
 
 const TMPL = fileURLToPath(
   new URL("../../../.settings.hooks.json.tmpl", import.meta.url),
@@ -111,26 +112,31 @@ describe(
           if (guardGroup)
             ok(guardGroup.hooks[0]?.command.endsWith("|| exit 2"));
 
-          // block-mise-direct-exec は auto_approval / only_private に関係なく常に有効
-          const miseGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
-            names([g]).includes("block-mise-direct-exec"),
+          // pretool-advisory（block-mise-direct-exec などをまとめた fail-open の
+          // hook）は auto_approval / only_private に関係なく常に有効
+          const advisoryGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
+            names([g]).includes("pretool-advisory"),
           );
-          strictEqual(miseGroups.length, 1);
-          strictEqual(miseGroups[0]?.matcher, "Bash");
-          strictEqual(miseGroups[0]?.hooks.length, 1);
-          const miseHook = miseGroups[0]?.hooks[0] as
+          strictEqual(advisoryGroups.length, 1);
+          strictEqual(advisoryGroups[0]?.matcher, "");
+          strictEqual(advisoryGroups[0]?.hooks.length, 1);
+          const advisoryHook = advisoryGroups[0]?.hooks[0] as
             | { command: string; timeout?: number }
             | undefined;
-          ok(miseHook);
+          ok(advisoryHook);
           ok(
-            /\/\.claude\/hooks\/implementations\/block-mise-direct-exec\.ts$/.test(
-              miseHook.command,
+            /\/\.claude\/hooks\/implementations\/pretool-advisory\.ts$/.test(
+              advisoryHook.command,
             ),
-            miseHook.command,
+            advisoryHook.command,
           );
-          ok(!miseHook.command.includes("run-guard.sh"));
-          ok(!miseHook.command.includes("|| exit 2"));
-          strictEqual(miseHook.timeout, 5);
+          ok(!advisoryHook.command.includes("run-guard.sh"));
+          ok(!advisoryHook.command.includes("|| exit 2"));
+          strictEqual(advisoryHook.timeout, 10);
+          // まとめた hook は PreToolUse に個別に登録しない（二重に動くため）
+          for (const sub of SUB_HOOKS) {
+            ok(!pre.includes(sub.name), `${sub.name} is registered directly`);
+          }
         });
       }
     }

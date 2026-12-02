@@ -100,16 +100,21 @@ export function run(input: unknown, deps: TriggerDeps): TriggerOutput | null {
   }
 }
 
+/** The hook for one raw stdin payload; also called by pretool-advisory. */
+export function handle(raw: string): TriggerOutput | null {
+  return run(JSON.parse(raw), {
+    home: getHomeDir(),
+    runGit: createRunGit(1000, { isolateGlobalConfig: true }),
+    now: new Date(),
+    env: process.env,
+  });
+}
+
 if (import.meta.main) {
   try {
     const raw = await readStdinLimited(MAX_STDIN_BYTES, WATCHDOG_MS);
     if (raw !== null) {
-      const output = run(JSON.parse(raw), {
-        home: getHomeDir(),
-        runGit: createRunGit(1000, { isolateGlobalConfig: true }),
-        now: new Date(),
-        env: process.env,
-      });
+      const output = handle(raw);
       if (output !== null) process.stdout.write(`${JSON.stringify(output)}\n`);
     }
   } catch {

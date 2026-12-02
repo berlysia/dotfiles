@@ -44,6 +44,7 @@ import {
   type SkillGuideDecisionInput,
 } from "../../lib/skill-guide.ts";
 import { readMarker } from "../../lib/session-marker.ts";
+import { SUB_HOOKS } from "../../lib/pretool-advisory.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "../../../../..");
 const T6_NEW_SKILLS = [
@@ -990,14 +991,17 @@ describe(
         ),
       );
 
-    it("registers skill-guide-gate once under PreToolUse Bash and skill-guide-after on its four events", () => {
+    it("runs skill-guide-gate for Bash through pretool-advisory and skill-guide-after on its four events", () => {
       const hooks = renderHooks();
+      deepStrictEqual(registrations(hooks, "skill-guide-gate.ts"), []);
       deepStrictEqual(
-        registrations(hooks, "skill-guide-gate.ts").map(
-          ({ event, matcher, timeout }) => ({ event, matcher, timeout }),
+        registrations(hooks, "pretool-advisory.ts").map(
+          ({ event, matcher }) => ({ event, matcher }),
         ),
-        [{ event: "PreToolUse", matcher: "Bash", timeout: 5 }],
+        [{ event: "PreToolUse", matcher: "" }],
       );
+      const sub = SUB_HOOKS.find((h) => h.name === "skill-guide-gate");
+      deepStrictEqual(sub?.tools && [...sub.tools], ["Bash"]);
       deepStrictEqual(
         registrations(hooks, "skill-guide-after.ts").map(
           ({ event, matcher, timeout }) => ({ event, matcher, timeout }),
