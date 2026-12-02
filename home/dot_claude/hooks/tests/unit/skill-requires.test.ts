@@ -24,6 +24,7 @@ import {
   scanLoadedSkills,
   type SkillDeclaration,
 } from "../../lib/skill-requires.ts";
+import { SUB_HOOKS } from "../../lib/pretool-advisory.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "../../../../..");
 const FIXTURE = join(
@@ -418,10 +419,15 @@ describe(
       const hits = hooks.PreToolUse.filter((g) =>
         g.hooks.some((h) => h.command.includes("skill-requires-gate.ts")),
       );
-      strictEqual(hits.length, 1);
-      strictEqual(hits[0]?.matcher, "Bash|Write");
-      strictEqual(hits[0]?.hooks[0]?.timeout, 5);
-      ok(!hits[0]?.hooks[0]?.command.includes("run-guard"));
+      strictEqual(hits.length, 0);
+      const advisory = hooks.PreToolUse.filter((g) =>
+        g.hooks.some((h) => h.command.includes("pretool-advisory.ts")),
+      );
+      strictEqual(advisory.length, 1);
+      ok(!advisory[0]?.hooks[0]?.command.includes("run-guard"));
+      const sub = SUB_HOOKS.find((h) => h.name === "skill-requires-gate");
+      deepStrictEqual(sub?.tools && [...sub.tools].sort(), ["Bash", "Write"]);
+      strictEqual(sub?.budgetMs, 2000);
     });
   },
 );

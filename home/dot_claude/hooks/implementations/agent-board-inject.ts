@@ -58,14 +58,16 @@ export async function run(
   }
 }
 
+/** The hook for one raw stdin payload; also called by pretool-advisory. */
+export function handle(raw: string): Promise<BoardInjectOutput | null> {
+  return run(JSON.parse(raw), { env: process.env, now: new Date() });
+}
+
 if (import.meta.main) {
   try {
     const raw = await readStdinLimited(MAX_STDIN_BYTES, WATCHDOG_MS);
     if (raw !== null) {
-      const output = await run(JSON.parse(raw), {
-        env: process.env,
-        now: new Date(),
-      });
+      const output = await handle(raw);
       if (output !== null) process.stdout.write(`${JSON.stringify(output)}\n`);
     }
   } catch {

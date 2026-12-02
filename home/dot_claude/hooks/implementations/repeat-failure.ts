@@ -74,14 +74,19 @@ export function run(
     return null;
   }
 }
+/** The hook for one raw stdin payload; also called by pretool-advisory. */
+export function handle(raw: string): unknown {
+  return run(JSON.parse(raw), {
+    stateDir: join(getHomeDir(), ".claude/state/repeat-failure"),
+    now: Date.now,
+  });
+}
+
 if (import.meta.main) {
   try {
     const raw = await readStdinLimited(1024 * 1024, 2000);
     if (raw !== null) {
-      const output = run(JSON.parse(raw), {
-        stateDir: join(getHomeDir(), ".claude/state/repeat-failure"),
-        now: Date.now,
-      });
+      const output = handle(raw);
       if (output !== null) process.stdout.write(`${JSON.stringify(output)}\n`);
     }
   } catch {

@@ -258,6 +258,11 @@ export async function run(
   }
 }
 
+/** The hook for one raw stdin payload; also called by pretool-advisory. */
+export function handle(raw: string): Promise<object | null> {
+  return run(JSON.parse(raw), defaultDeps());
+}
+
 if (import.meta.main) {
   // Synchronous reads cannot be interrupted by this race; the last net is the
   // `timeout` in settings. The timer is unref'd so a finished run exits at once.
@@ -270,7 +275,7 @@ if (import.meta.main) {
     const work = (async () => {
       const raw = await readStdinLimited(MAX_STDIN_BYTES, WATCHDOG_MS);
       if (raw === null) return null;
-      return run(JSON.parse(raw), defaultDeps());
+      return handle(raw);
     })();
     const output = await Promise.race([work, watchdog]);
     if (output !== null) process.stdout.write(`${JSON.stringify(output)}\n`);

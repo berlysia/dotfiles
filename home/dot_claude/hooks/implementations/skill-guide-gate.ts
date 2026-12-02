@@ -109,6 +109,26 @@ export async function run(
   }
 }
 
+/**
+ * The hook for one raw stdin payload; also called by pretool-advisory. A
+ * result that arrives after the deadline is dropped, as the main block does.
+ */
+export async function handle(
+  raw: string,
+  deadline: SkillGuideDeadline = createSkillGuideDeadline(
+    SKILL_GUIDE_HOOK_DEADLINE_MS,
+  ),
+): Promise<object | null> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const output = await run(parsed, undefined, deadline);
+  return output !== null && !deadline.expired() ? output : null;
+}
+
 if (import.meta.main) {
   const deadline = createSkillGuideDeadline(SKILL_GUIDE_HOOK_DEADLINE_MS);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -129,13 +149,7 @@ if (import.meta.main) {
       }
       const raw = await readStdinLimited(MAX_STDIN_BYTES, stdinBudgetMs);
       if (raw === null) return null;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        return null;
-      }
-      return run(parsed, undefined, deadline);
+      return handle(raw, deadline);
     })();
     const output = await Promise.race([work, watchdog]);
     if (output !== null && !deadline.expired()) {
