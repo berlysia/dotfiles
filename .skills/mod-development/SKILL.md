@@ -33,7 +33,7 @@ description: このリポジトリの Claude Code Mod を開発、配備、診�
 
 - **ソース**: `mods/<name>/`（Mod のそのままの構成。名前は `^[a-z0-9][a-z0-9._-]*$` とし、違反は apply を停止する）。対象 Mod 一覧と配布先は `home/.chezmoitemplates/claude-mod-names` / `claude-mods-dir` の 1 か所のみに書く。
 - **配布**: 引数なしの `chezmoi apply` で `run_after_sync-mods` が `~/.claude/mods/` へ rsync 同期し（テストは配布しない）、settings の `env.CLAUDE_CODE_PLUGIN_DIRS` が自動生成される。
-- **開発と検証**: 開発中は `claude --plugin-dir mods/<name>` で hot reload する。検証は `claude plugin validate|test mods/<name>` で行う（CI は Mod を検証しない）。
+- **開発と検証**: 開発中は `claude --plugin-dir mods/<name>` で hot reload する。検証は必ず `claude plugin validate|test mods/<name>` で行う。`mods/<name>` 配下のテストは `claude-code/testing` を import するため、`bun test` や `node --test` では失敗する。CI は Mod を検証しない。
 - **workflow-band の見た目**: `workflow-band-preview` がセッションなしで帯を描画する（引数なしは状態の一覧、`--live` は現在の workflow dir）。配備前は `bun mods/workflow-band/preview.ts` を実行する。
 
 ## 届く経路

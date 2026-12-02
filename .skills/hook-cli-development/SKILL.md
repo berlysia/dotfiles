@@ -12,6 +12,7 @@ description: dotfiles リポジトリの Claude Code の hook（配置先は ~/.
 3. 真偽値の意味を変える前に全参照先を検索し、不明を表す値が各分岐でどう扱われるかを追跡する。設定を外部ファイルへ移す場合も、CLI と関数の直接呼び出しへ同じデータを渡す。呼び出し箇所を一つ残すだけで、判定や検査範囲が食い違うためである。
 4. 実行主体を見分ける目印には、設定で常に渡される環境変数が使える。Codex の `shell_environment_policy.set` は `AI_AGENT=1` を必ず渡す。もともと別の目的で入れた設定が、フックや CLI の実行主体がエージェントかを見分ける目印に転用できる。
 5. 重複を調べる本文の比較には、文字 bigram の Jaccard 係数が形態素解析なしで使える。同一性の証明にはならないが、無関係な本文を除外する下限としては軽量で十分である。
+6. 習慣矯正や誤用抑止を目的とする `PreToolUse` フックは、環境故障時に作業が完全停止しないよう設計する。`PATH` 破損等の回避手段として、期限付き・1 回消費の同一コマンド再実行経路（案内文付き）または `ask` を設ける。識別子欠落や状態保存失敗・symlink 異常時も `ask` に倒し、再実行通過時に本体の承認ポリシーを緩和しない。再実行を通す際、Claude Code では `permissionDecision` を付けず `additionalContext` だけを返す。Antigravity でも `"auto_approve"` は使わない。なお POSIX では `0o500` 配下の既存 `0o600` ファイル追記が成功する。そのため書込失敗テストは新規作成か `0o000` ディレクトリで検証する。
 
 ## 形式ごとの境界を確認する
 
@@ -68,6 +69,7 @@ description: dotfiles リポジトリの Claude Code の hook（配置先は ~/.
 ## Hooks Development
 
 - 配置の成功と読み込みは分けて検証する。既存 hook の本体は次の呼び出しで動くが、新規登録や agent 定義は新規セッションで確認する。
+- `home/dot_claude/hooks/tests/` 配下のテスト題名にある `contract <ID>: ` 接頭辞は予約形式である。`home/dot_claude/hooks/tests/CONTRACTS.md` の契約台帳と `unit/contract-ledger.test.ts` が一致を検査する。台帳へ登録しないテストには `contract <ID>: ` を付けず、台帳契約を足す場合は `CONTRACTS.md` と同一コミットで更新する。
 
 フック（`~/.claude/hooks/`）は bun で絶対パス実行する（`bun ~/.claude/hooks/implementations/*.ts`）。
 

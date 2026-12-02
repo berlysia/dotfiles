@@ -22,6 +22,7 @@ read-before: ["Bash(git-worktree-create)", "Bash(git worktree add)"]
 2. 土台の調査には `git log <base>` のように参照を明示し、`git log <base>..<branch>` で流入するコミットを確認する。現在の HEAD から新規ブランチを作成する前に起点の SHA を確認しておけば、別セッションのブランチや rebase 中の detached HEAD を誤って土台にしない。
 3. 土台の SHA が変わった場合は、件名だけで同一履歴と判断せず、最新の土台との関係を確認する。方針に沿って土台へ載せ直したら検査し、fast-forward を再試行する。検査中にも土台が動き得るため、`--ff-only` の失敗を強制更新へ切り替えない。マージ後にローカルのブランチ切り替えや同期まで行うコマンドについては、使用中の checkout への影響も確認する。
 4. 削除前には使用中のプロセスも調査する。Linux では `/proc/<pid>/cwd` で対象 worktree 内を指すプロセスを確認する。常駐プロセスが起動時の cwd を保持していることがあるため、未コミット変更がなくても使用中であれば削除を保留する。
+5. 別 worktree で作業・PR 化する場合は最初から worktree 側で編集し、本体 checkout に複製元の未コミット差分を残さない。共有 checkout の `.git` や作業ツリーを変更する前には、並行セッションが同じ checkout で作業や後片付けを実行中でないか確認する。別セッションが操作中であれば即座に手を止め、競合を回避する。
 
 ## worktree 作成後の準備
 
@@ -45,6 +46,7 @@ read-before: ["Bash(git-worktree-create)", "Bash(git worktree add)"]
 2. 更新前に未コミットのファイルと、`git diff --stat HEAD..<incoming>` などで流入する変更を比較する。重ならなければ未コミット変更があっても fast-forward できる場合がある。重なる場合は変更の保持方法を決めてから更新し、自動退避で他の作業を動かさない。
 3. ローカルの `--ff-only` 成功と push の可否を分けて報告する。ローカル同士が fast-forward できてもリモートとは分岐していることがある。取り込み方法はリポジトリの方針を確認する。
 4. リモートの base から切った作業ブランチは、upstream が base のままのことがある。初回 push は `git push -u <remote> <branch>` で作業ブランチ自身を設定し、`git branch -vv` で確認する。引数なしの push が base に向かわないようにする。
+5. 共有 checkout へ未コミット差分や未 push コミットが残った状態で同期・整理する際は、破棄や再採番の前に 2 点を確認する。第一に `gh pr list --state merged`・`origin/<default>`・既存 worktree と対象全ファイルを `diff` 照合する。これにより別 worktree で既にマージ済みの重複残骸に他作業の追記がないか確かめられる。さらに `git branch -a --contains <sha>` を使い、他ブランチへ未反映のコミットは退避ブランチに逃がす。重複した未追跡ファイルは `git checkout .` や `git clean -fd` を使わず、確認済みパスを個別指定して除去する。
 
 ## Git Worktree Convention
 

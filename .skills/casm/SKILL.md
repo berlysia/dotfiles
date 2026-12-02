@@ -12,7 +12,7 @@ description: 別のツールの coding agent（Claude Code・Codex・Antigravity
 - **頼む相手**: 自分と違う視点が欲しいとき（レビュー、第二の意見）は別のツールを選ぶ。同じツールで足りるなら、そのツールの subagent を使う。
 - **送ってよい内容**: プロンプトは各 provider に送られる。秘密情報（`.env` の値、鍵、認証情報）と他者の非公開の内容は入れない。
 - **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた agent と OS の組み合わせだけである。Linux は claude・codex・agy、macOS は claude・codex が対象で、macOS の `agy` は `--read-only` だけが動く。CLI の版は照合しない。境界を確かめたときの版は casm の README にある。
-  - 何も付けない（既定）: worker ごとに git worktree とブランチ `casm/<id>` を作り、そこで書かせる。`--cwd` の repository の `HEAD` から始まるので、自分の未 commit の変更は worker に見えない。渡したい変更は先に commit する。
+  - 何も付けない（既定）: worker ごとに git worktree とブランチ `casm/<id>` を作り、そこで書かせる。`--cwd` の repository の `HEAD` から始まるので、自分の未 commit の変更は worker に見えない。渡したい変更は先に commit する。また本体 checkout が `origin/<default>` から乖離や未 push コミットを含む場合は直接 `--cwd` に渡さない。`git-worktree-create <branch> origin/<default>` で作った清浄な worktree を `--cwd` に渡す。
   - `--read-only`: 書かせない。`--cwd` をそのまま読ませる。調査・レビューはこれにする。何体でも同じ場所を共有できる。
   - `--in-place`: `--cwd`（worktree の最上位）に直接書かせる。書き手が 1 人と分かっているときだけ使う。
 - **commit**: worker は commit・push・PR の操作をしない（worker 用の役割の文でそう伝えてある）。既定の書き込みでは、casm がターンごとに worker のブランチへ commit する。
@@ -54,10 +54,12 @@ casm prune [--days 7]                                                           
 - 中身は `git log -p <base>..<branch>` か `git diff <base> <branch>` で確認する。採用する場合は、自分の worktree で `git merge <branch>` か `git cherry-pick` し、取り込む前に自分で試験を通す。
 - 別のツールにレビューさせるときは、その worker の `worktree.path` を `--cwd` に渡して `--read-only` で起動する。
 - `worktree.error` があれば、casm の commit が失敗している（git の利用者設定が無いなど）。変更は `worktree.path` に未 commit で残っている。この場合は未検証扱いとし、`worktree.path` の差分を直接確かめる。
+- 検証用の使い捨てリポジトリで既定 `worktree` モードを試した後は、削除の順序に注意する。一時 repo を `rm -rf` する前に `git -C <repo> worktree remove --force <worktree.path>` で隔離 worktree を撤去する。リポジトリを先に消すと孤立ディレクトリが残り、`casm prune` の失敗要因になる。
 
 ## brief の書き方
 
 worker は会話の文脈を持たず、人に質問できない。brief だけで完結するように、目的、対象のパス、返してほしい形（箇条書き、根拠の位置）、実行してよいテストの範囲、やらないことを書く。
+`casm` が作成する worktree には `node_modules` が入らない。そのため `oxfmt`・`oxlint`・`tsc` などローカル依存を要する検査は、親 worktree へ取り込んだ後に実行する前提とする。brief には `bun install` させず依存不要の検査だけを実行する範囲を明記する。
 
 ## 結果の扱い
 

@@ -211,6 +211,8 @@ useEffect(() => {
 <Editor key={documentId} initialValue={initialValue} />;
 ```
 
+Why this matters in practice (especially in Preact, where `useEffect` runs asynchronously via `requestAnimationFrame` after paint): an unconditional mount-time `useEffect` resetting form state can fire _after_ immediate user typing or E2E `.fill()`, silently overwriting the input back to the default value. When remounting via `key` is not practical, track `const prevKeyRef = useRef(key)` (or a `dirty` flag) and return early when the key has not changed.
+
 ## Legitimate useEffect Use Cases
 
 Effects are appropriate for:
