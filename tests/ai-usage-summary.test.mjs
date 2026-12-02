@@ -142,6 +142,7 @@ test("antigravity: shared quota buckets map to five-hour and weekly summary", ()
   const summary = summarizeAntigravity({
     groups: [
       {
+        displayName: "Gemini Models",
         buckets: [
           { window: "5h", remainingFraction: 0.25, resetTime: fiveHourReset },
           { window: "weekly", remainingFraction: 0.9, resetTime: weeklyReset },
@@ -158,9 +159,29 @@ test("antigravity: shared quota buckets map to five-hour and weekly summary", ()
 
 test("antigravity: group maxima, exhausted and invalid values follow summary rules", () => {
   const groups = [
-    { buckets: [{ window: "5h", remainingFraction: 0.8 }] },
-    { buckets: [{ window: "5h", remainingFraction: 0.1 }] },
+    {
+      displayName: "Gemini Models",
+      buckets: [{ window: "5h", remainingFraction: 0.8 }],
+    },
+    {
+      displayName: "Gemini Flash",
+      buckets: [{ window: "5h", remainingFraction: 0.1 }],
+    },
   ];
+  // A busier non-Gemini group does not count.
+  const claude = {
+    displayName: "Claude and GPT models",
+    buckets: [{ window: "5h", remainingFraction: 0 }],
+  };
+  assert.deepEqual(summarizeAntigravity({ groups: [claude] }), {
+    fiveHour: null,
+    weekly: null,
+    exhausted: false,
+  });
+  assert.equal(
+    summarizeAntigravity({ groups: [...groups, claude] }).fiveHour.usedPercent,
+    90,
+  );
   assert.equal(summarizeAntigravity({ groups }).fiveHour.usedPercent, 90);
   assert.equal(
     summarizeAntigravity({ groups: [...groups].reverse() }).fiveHour
@@ -169,7 +190,12 @@ test("antigravity: group maxima, exhausted and invalid values follow summary rul
   );
   assert.equal(
     summarizeAntigravity({
-      groups: [{ buckets: [{ window: "5h", remainingFraction: 0 }] }],
+      groups: [
+        {
+          displayName: "Gemini Models",
+          buckets: [{ window: "5h", remainingFraction: 0 }],
+        },
+      ],
     }).exhausted,
     true,
   );
@@ -181,6 +207,7 @@ test("antigravity: group maxima, exhausted and invalid values follow summary rul
   const invalidSummary = summarizeAntigravity({
     groups: [
       {
+        displayName: "Gemini Models",
         buckets: [
           { window: "5h", remainingFraction: "x" },
           { window: "weekly", remainingFraction: 0.9, resetTime: "bad" },
