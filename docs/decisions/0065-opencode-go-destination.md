@@ -4,6 +4,8 @@
 
 accepted (2026-11-03)
 
+superseded by ADR-0103 (2026-12-02)
+
 ## Context
 
 2026-11-02、ユーザーは OpenCode Go を契約した。

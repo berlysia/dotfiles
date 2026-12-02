@@ -136,7 +136,7 @@ test("record uses injected HOME and output streams", async () => {
   assert.deepEqual(readdirSync(decoy), []);
 });
 
-test("offload refusal uses injected stderr", async () => {
+test("offload is an unknown command and reports on injected stderr", async () => {
   const c = capture();
   let leaked = "";
   const original = process.stderr.write;
@@ -150,8 +150,8 @@ test("offload refusal uses injected stderr", async () => {
   } finally {
     process.stderr.write = original;
   }
-  assert.equal(code, 1);
-  assert.match(c.output().stderr, /拒否/);
+  assert.equal(code, 2);
+  assert.match(c.output().stderr, /unknown command: offload/);
   assert.equal(c.output().stdout, "");
   assert.equal(leaked, "");
 });

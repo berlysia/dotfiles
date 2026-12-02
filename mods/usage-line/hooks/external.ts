@@ -15,14 +15,12 @@ export type ExternalFile = {
   v: 1;
   /** When the mod wrote it, not ai-usage's own `fetchedAt`: one clock decides staleness. */
   fetchedAt: number;
-  providers: Partial<
-    Record<"codex" | "opencode-go" | "cursor", ExternalProvider>
-  >;
+  providers: Partial<Record<"codex" | "cursor", ExternalProvider>>;
 };
 
 // A fixed list, not Object.keys: a key in the file never becomes a label.
-const PROVIDERS = ["codex", "opencode-go", "cursor"] as const;
-const LABELS = { codex: "cx", "opencode-go": "go", cursor: "cu" };
+const PROVIDERS = ["codex", "cursor"] as const;
+const LABELS = { codex: "cx", cursor: "cu" };
 const MAX_STDOUT_BYTES = 64 * 1024;
 const FETCH_INTERVAL_MS = 300_000;
 // Five failed fetches in a row: past this the numbers are not shown as current.
@@ -207,7 +205,7 @@ function percent(window: ExternalWindow | null): string {
   return window === null ? "-" : String(Math.floor(Math.min(100, window.used)));
 }
 
-/** The line's tail (`cx ✗/21 go 0/1 cu 15`), or null when there is nothing current to show. */
+/** The line's tail (`cx ✗/21 cu 15`), or null when there is nothing current to show. */
 export function formatExternal(value: unknown, now: number): string | null {
   if (
     !record(value) ||

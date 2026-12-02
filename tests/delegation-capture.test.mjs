@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import {
   mkdirSync,
-  readFileSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -22,9 +21,6 @@ import {
   readAgentModel,
 } from "../home/dot_local/share/delegation/capture.ts";
 import { normalizeModel } from "../home/dot_local/share/delegation/schema.ts";
-import { offloadAgentName } from "../home/dot_local/share/delegation/constants.ts";
-import { DESTINATIONS } from "../home/dot_local/share/delegation/destinations.ts";
-import { buildOpencodeArgv } from "../home/dot_local/share/delegation/offload.ts";
 
 const fm = (...lines) => ["---", ...lines, "---", "body"].join("\n");
 
@@ -222,83 +218,22 @@ describe("captureAgent with a model on the call", () => {
   });
 });
 
-describe("captureBash: delegation offload", () => {
-  const OFFLOAD =
-    "delegation offload --exposure external-ok --model opencode/glm-5.3-flash-free --brief-file /x/b.md";
-  it("--write picks worktree-edit and the model comes from --model", () => {
-    assert.deepEqual(captureBash(`${OFFLOAD} --write`), {
-      harness: "opencode",
-      invocation: ["delegation offload", "opencode:--agent=worktree-edit"],
-      model: "opencode/glm-5.3-flash-free",
-      effort: "unknown",
-    });
-  });
-  it("without --write the agent is worktree-read, whatever the path to the command", () => {
-    const c = captureBash(
-      "~/.local/bin/delegation offload --exposure external-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
-    );
-    assert.deepEqual(c.invocation, [
-      "delegation offload",
-      "opencode:--agent=worktree-read",
-    ]);
-    assert.equal(c.model, "opencode-go/kimi-k2.7-code");
-  });
-  it("--variant is recorded as the effort", () => {
-    assert.equal(captureBash(`${OFFLOAD} --variant xhigh`).effort, "xhigh");
-    assert.equal(captureBash(`${OFFLOAD} --variant turbo`).effort, "unknown");
-    assert.equal(captureBash(OFFLOAD).effort, "unknown");
-    assert.equal(
-      captureBash(`${OFFLOAD} --variant max`).model,
-      captureBash(OFFLOAD).model,
-    );
-    assert.ok(!captureBash(`${OFFLOAD} --variant max`).model.includes("#"));
-  });
-  it("the DeepSeek route launch records effort high", () => {
-    const display = DESTINATIONS["opencode-go-deepseek"].display;
-    const launch = /\((delegation offload [^。]+)/.exec(display)?.[1];
-    assert.ok(launch, display);
-    const captured = captureBash(launch.replace("<絶対パス>", "/x/b.md"));
-    assert.equal(captured.model, "opencode-go/deepseek-v4.1-flash");
-    assert.equal(captured.effort, "high");
-  });
-  it("a private-ok launch is captured like an external-ok one", () => {
-    const c = captureBash(
-      "delegation offload --exposure private-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
-    );
-    assert.deepEqual(c, {
-      harness: "opencode",
-      invocation: ["delegation offload", "opencode:--agent=worktree-read"],
-      model: "opencode-go/kimi-k2.7-code",
-      effort: "unknown",
-    });
+describe("captureBash: removed entrances and other delegation subcommands", () => {
+  it("delegation offload and opencode run are not delegations", () => {
+    for (const command of [
+      "delegation offload --exposure external-ok --model opencode/glm-5.3-flash-free --brief-file /x/b.md --write",
+      "~/.local/bin/delegation offload --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
+      'opencode run -m opencode-go/kimi-k2.7-code "x"',
+      "opencode run --auto -m opencode-go/kimi-k2.7-code x",
+    ]) {
+      assert.equal(captureBash(command), null, command);
+      assert.deepEqual(captureBashAll(command), [], command);
+    }
   });
   it("other delegation subcommands are not delegations", () => {
     assert.equal(captureBash("delegation route --kind impl"), null);
     assert.equal(captureBash("delegation record d-000000000000"), null);
     assert.equal(captureBash("ls delegation"), null);
-  });
-  it("the agent word and the entry's --agent come from the same function", () => {
-    for (const write of [true, false]) {
-      const c = captureBash(`${OFFLOAD}${write ? " --write" : ""}`);
-      assert.equal(
-        c.invocation[1],
-        `opencode:--agent=${offloadAgentName(write)}`,
-      );
-      assert.equal(
-        buildOpencodeArgv({ model: "m", write, brief: "b" })[3],
-        offloadAgentName(write),
-      );
-    }
-  });
-  it("capture.ts and track.ts do not import offload.ts", () => {
-    for (const rel of [
-      "../home/dot_local/share/delegation/capture.ts",
-      "../mods/delegation-budget/hooks/track.ts",
-    ]) {
-      const src = readFileSync(new URL(rel, import.meta.url), "utf8");
-      const targets = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
-      for (const t of targets) assert.equal(t.includes("offload"), false, t);
-    }
   });
 });
 
@@ -320,12 +255,6 @@ describe("captureBashAll", () => {
     ...codexExpected,
     model: normalizeModel("codex-cli", undefined),
   };
-  const offloadExpected = {
-    harness: "opencode",
-    invocation: ["delegation offload", "opencode:--agent=worktree-read"],
-    model: normalizeModel("opencode", "m"),
-    effort: "unknown",
-  };
 
   it("ignores delegation words in quotes, comments, escaped separators and heredoc bodies", () => {
     assert.deepEqual(codex('git commit -m "note; codex exec is slow"'), []);
@@ -344,10 +273,8 @@ describe("captureBashAll", () => {
       { ...codexExpected, model: normalizeModel("codex-cli", undefined) },
     ]);
     assert.deepEqual(
-      captureBashAll(
-        "env -i FOO=1 BAR=2 delegation offload --model m --brief-file /x/b.md",
-      ),
-      [offloadExpected],
+      captureBashAll("env -i FOO=1 BAR=2 codex exec -s read-only p"),
+      [codexDefault],
     );
   });
 
@@ -355,9 +282,7 @@ describe("captureBashAll", () => {
     for (const command of [
       "codex exec -V",
       "codex exec --help",
-      "opencode run -h",
       "codex exec --version",
-      "delegation offload --help",
     ]) {
       assert.deepEqual(captureBashAll(command), [], command);
     }
@@ -367,15 +292,12 @@ describe("captureBashAll", () => {
   });
 
   it("captures every delegation in source order across shell separators", () => {
-    const two = [codexDefault, offloadExpected];
-    const command =
-      "codex exec -s read-only a; delegation offload --model m --brief-file /x/b.md";
+    const two = [codexDefault, codexDefault];
+    const command = "codex exec -s read-only a; codex exec -s read-only b";
     assert.deepEqual(captureBashAll(command), two);
     assert.equal(captureBash(command), null);
     assert.deepEqual(
-      captureBashAll(
-        "codex exec -s read-only a & delegation offload --model m --brief-file /x/b.md",
-      ),
+      captureBashAll("codex exec -s read-only a & codex exec -s read-only b"),
       two,
     );
     for (const source of [
@@ -441,7 +363,7 @@ describe("reviewer runner commands are not captured", () => {
       );
       assert.deepEqual(
         hits.map((hit) => hit.invocation[0]),
-        ["codex exec", "delegation offload", "opencode run"],
+        ["codex exec"],
       );
     });
   }
@@ -463,7 +385,7 @@ describe("reviewer runner commands are not captured", () => {
 });
 
 describe("captureBashAll: casm spawn", () => {
-  it("captures claude, codex, and opencode spawns with #variant and real modes", () => {
+  it("captures claude and codex spawns with real modes, and not opencode", () => {
     assert.deepEqual(
       captureBashAll(
         "casm spawn claude --model sonnet --effort high --read-only -- -",
@@ -481,14 +403,7 @@ describe("captureBashAll: casm spawn", () => {
       captureBashAll(
         'casm spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "x"',
       ),
-      [
-        {
-          harness: "opencode",
-          invocation: ["casm spawn", "agent:opencode", "mode:worktree"],
-          model: "opencode-go/deepseek-v4.1-flash",
-          effort: "high",
-        },
-      ],
+      [],
     );
     assert.deepEqual(
       captureBashAll(

@@ -15,11 +15,8 @@ import {
   NOTE_MAX_BYTES,
   NOTE_MAX_CHARS,
   DEFAULT_SINCE_DAYS,
-  EXPOSURES,
-  isExposure,
   PENDING_LIMIT,
   STDIN_MAX_BYTES,
-  type Exposure,
 } from "./constants.ts";
 import {
   ATTRIBUTIONS,
@@ -70,11 +67,6 @@ import {
   readForecast,
   type ForecastRead,
 } from "./forecast-file.ts";
-import {
-  collectOffloadInputs,
-  runOffloadWithIo,
-  verifyOffload,
-} from "./offload.ts";
 import { runLaunchWithIo } from "./launch.ts";
 import {
   applyLookahead,
@@ -82,9 +74,8 @@ import {
   loadWindowMins,
   paceProvider,
 } from "./pace.ts";
-import { buildRoute, type OffloadVerdict } from "./route.ts";
-import { DESTINATIONS, FREE_DESTINATIONS } from "./destinations.ts";
-import { repoIsPublic } from "./repo-visibility.ts";
+import { buildRoute } from "./route.ts";
+import { DESTINATIONS } from "./destinations.ts";
 import { buildReview } from "./review.ts";
 import { foldedAsOf } from "./aggregate.ts";
 
@@ -116,7 +107,6 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     "exclude",
     "session",
     "since",
-    "exposure",
     "brief-file",
     "dir",
     "plan",
@@ -124,13 +114,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   ]);
   const BOOLEAN_FLAGS = new Set(["manual", "rework", "unexclude", "write"]);
   /** Value flags that refuse a missing, empty or repeated value. */
-  const STRICT_FLAGS = new Set([
-    "exposure",
-    "brief-file",
-    "dir",
-    "plan",
-    "duration-basis",
-  ]);
+  const STRICT_FLAGS = new Set(["brief-file", "dir", "plan", "duration-basis"]);
 
   type Args = {
     positionals: string[];
@@ -146,13 +130,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         value?: string;
       };
 
-  const EXCLUDE_NAMES = new Set([
-    "codex",
-    "sarashina",
-    "opencode-go",
-    ...Object.keys(DESTINATIONS),
-    ...FREE_DESTINATIONS.map((destination) => destination.name),
-  ]);
+  const EXCLUDE_NAMES = new Set(["codex", ...Object.keys(DESTINATIONS)]);
 
   /** Unknown flags are skipped without consuming a value. */
   function parseArgs(
@@ -893,21 +871,6 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     return removed ? 0 : 1;
   }
 
-  /**
-   * The entry's verification as route sees it. A failure to gather or compare
-   * is a refusal, not a crash: route still prints, without sending anything out.
-   */
-  function offloadVerdict(): OffloadVerdict {
-    try {
-      const result = verifyOffload(collectOffloadInputs(io.env), io.env);
-      return result.ok
-        ? { ok: true, models: result.models }
-        : { ok: false, reason: result.reason, recovery: result.recovery };
-    } catch {
-      return { ok: false, reason: "照合の入力を集められない", recovery: [] };
-    }
-  }
-
   async function cmdRoute(args: Args, now: Date): Promise<number> {
     const kind = flagString(args, "kind");
     const size = flagString(args, "size");
@@ -932,17 +895,6 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return 1;
     }
     if (session !== undefined && !isToolUseId(session)) return 1;
-    const exposureFlag = flagString(args, "exposure");
-    if (exposureFlag !== undefined && !isExposure(exposureFlag)) {
-      io.stderr.write(
-        `delegation: --exposure must be one of: ${EXPOSURES.join(", ")}\n`,
-      );
-      return 1;
-    }
-    const exposure: Exposure | undefined =
-      exposureFlag !== undefined && isExposure(exposureFlag)
-        ? exposureFlag
-        : undefined;
     const store = openStore(io.env);
     lapseStalePendings(store, now);
     const ledger = readLedger(store);
@@ -971,8 +923,6 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const paces = {
       claude: applied.pace,
       codex: paceProvider(usage.codex, now, mins),
-      sarashina: paceProvider(usage.sarashina, now, mins),
-      "opencode-go": paceProvider(usage["opencode-go"], now, mins),
     };
     const lines = buildRoute({
       harness,
@@ -993,14 +943,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       ledgerLarge: ledger.large,
       due: reviewDue(ledger.rows, now),
       windowMinsMissing: mins === null,
-      usageMissing:
-        usage.claude === null &&
-        usage.codex === null &&
-        usage.sarashina === null &&
-        usage["opencode-go"] === null,
-      ...(exposure === undefined ? {} : { exposure }),
-      offload: offloadVerdict,
-      isPublicRepo: () => repoIsPublic(io.env, io.cwd),
+      usageMissing: usage.claude === null && usage.codex === null,
     });
     io.stdout.write(`${lines.join("\n")}\n`);
     return 0;
@@ -1125,8 +1068,6 @@ Commands:
   record --manual --harness <h> [--model m] [--effort e] --kind --size --verdict
   amend <id> (--verdict <verdict> --reason <text> | --later-defect <foundBy> [--attribution <delegate|main|unknown>] | --rework | --exclude <reason> | --unexclude)
   lapse <id>
-  offload --exposure <private-ok|external-ok> --model <m> --brief-file <abs> [--dir <abs>] [--plan <abs>] [--write] [--harness <claude|codex>] [--session <id>]
-         start opencode for an outside destination after the checks
   launch --model <m> --effort <e> --brief-file <abs> [--agent <codex|claude>] [--dir <abs>] [--write | --in-place] [--board <none|write|rw>] [--out <abs>] [--timeout <sec>] [--stall-sec <sec>] [--session <id>]
          run a codex or claude worker via casm with monitor and ledger tracking
   review [--since <days>]
@@ -1204,12 +1145,6 @@ size: S M L   verdict: adopted patched redone discarded
           );
         return result;
       }
-      case "offload":
-        return runOffloadWithIo(rest, {
-          env: io.env,
-          cwd: io.cwd,
-          stderr: io.stderr,
-        });
       case "lapse":
         return cmdLapse(args, now);
       case "discard":

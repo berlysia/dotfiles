@@ -4,6 +4,8 @@
 
 accepted (2026-11-03)
 
+superseded by ADR-0103 (2026-12-02)
+
 ## Context
 
 ADR-0065 K5 は、Go の委譲先を既存の外部委譲先と同じ公開範囲とし、`external-ok` の場合のみ候補にすると決定した。送信内容は提供側に学習・保持される前提で判断していた。
@@ -58,5 +60,5 @@ route は作業の所有者を判定できない（`repo-visibility.ts` は公�
 - R1: Document Workflow の外で `private-ok` を渡す前に、人間の承認はない。
 - R1: `可` の宣言、`(private-ok)` の表記、実際の `--exposure` の食い違いは検査しない。事後に確認する手がかりは `offload.log` の `exposure` である。
 - R2: Go の提供側での保持・学習の扱いは確認していない。ユーザーの判断で送信することにした。
-- R3: `private-ok` の起動でも、opencode には保存済みの z.ai、Sarashina、Go の認証が見える。送信先を決めるのは `--model` の値であり、入口がモデルを検査する。`tests/opencode-containment.mjs` は手動実行する実機確認であり、接続先 host がモデルの provider host 以外であれば失敗とする。この確認で保証されるのは確認した実行で別 provider へ接続しなかったことのみである。毎回の起動で別 provider への送信をブロックする仕組みはなく、この限界を受け入れる。
+- R3: `private-ok` の起動でも、opencode には保存済みの z.ai、Sarashina、Go の認証が見える。送信先を決めるのは `--model` の値であり、入口がモデルを検査する。`git show 636454ffa:tests/opencode-containment.mjs` は手動実行する実機確認であり、接続先 host がモデルの provider host 以外であれば失敗とする。この確認で保証されるのは確認した実行で別 provider へ接続しなかったことのみである。毎回の起動で別 provider への送信をブロックする仕組みはなく、この限界を受け入れる。
 - R4: route と offload は同じ PR で導入した。片方のみが新しい状態でも送信は発生しない。

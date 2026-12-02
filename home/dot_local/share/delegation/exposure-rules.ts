@@ -1,7 +1,7 @@
 /**
- * Exposure rules: the loader and matchers for exposure-rules.json, split out
- * of offload.ts so that offload-run-core.ts can use them without depending on
- * the offload entrance. A leaf module: it imports nothing from this directory.
+ * Exposure rules: the loader and matcher for exposure-rules.json, used by
+ * launch.ts to refuse a work tree that holds files which may carry secrets. A
+ * leaf module: it imports nothing from this directory.
  */
 
 import { readFileSync } from "node:fs";
@@ -13,18 +13,14 @@ function errnoCode(e: unknown): string | undefined {
 
 /**
  * The read-deny list, the edit-deny extras, the names that may hold secrets and
- * the secret shapes live in exposure-rules.json next to this file: one source
- * for the offload entrance, opencode.jsonc (kept equal by a test) and, later,
- * the search tool. This module is imported by route and review as well, so the
- * file is read on first use, not at import: a missing or broken file refuses an
- * offload and leaves route working.
+ * the secret shapes live in exposure-rules.json next to this file. The file is
+ * read on first use, not at import: a missing or broken file refuses a launch.
  *
- * readDeny is mirrored in opencode.jsonc. secretFilePatterns is the subset of
- * readDeny that names files which may hold secrets: the entrance refuses a work
- * tree containing one, because opencode's write tool reads a denied file before
- * its permission check refuses the write, so the deny list alone does not keep
- * the content from the agent. A fixed name list, not "every ignored or
- * untracked file", because .tmp/ and node_modules/ would refuse every tree.
+ * secretFilePatterns is the subset of readDeny that names files which may hold
+ * secrets: a launch refuses a work tree containing one. A fixed name list, not
+ * "every ignored or untracked file", because .tmp/ and node_modules/ would
+ * refuse every tree. The names of another agent's configuration and credential
+ * locations stay in the list as a secret check.
  */
 export type ExposureRules = {
   readDeny: readonly string[];
@@ -42,7 +38,7 @@ export type RulesLoad =
   | { ok: true; rules: ExposureRules }
   | { ok: false; reason: string };
 
-export const EXPOSURE_RULES_FILE = "exposure-rules.json";
+const EXPOSURE_RULES_FILE = "exposure-rules.json";
 const SHAPE_FLAGS = /^[imsu]*$/;
 
 function stringList(value: unknown, name: string): string[] | string {
@@ -58,7 +54,7 @@ function stringList(value: unknown, name: string): string[] | string {
 }
 
 /** Validate parsed JSON into rules; every failure is a reason, never an empty rule. */
-export function parseExposureRules(value: unknown): RulesLoad {
+function parseExposureRules(value: unknown): RulesLoad {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { ok: false, reason: "ルールの JSON がオブジェクトでない" };
   }
@@ -152,43 +148,19 @@ export function loadExposureRules(): RulesLoad {
   return rulesMemo;
 }
 
-/** For callers that have already refused a failed load: throws if it failed. */
-export function requireExposureRules(): ExposureRules {
-  const loaded = loadExposureRules();
-  if (!loaded.ok)
-    throw new Error(`exposure rules unavailable: ${loaded.reason}`);
-  return loaded.rules;
-}
-
-export const readDeny = (): readonly string[] =>
-  requireExposureRules().readDeny;
-export const editDenyExtra = (): readonly string[] =>
-  requireExposureRules().editDenyExtra;
-export const editDeny = (): readonly string[] =>
-  requireExposureRules().editDeny;
-export const secretFilePatterns = (): readonly string[] =>
-  requireExposureRules().secretFilePatterns;
-
 /**
- * Compile a permission pattern the way opencode's `Wildcard.match` does:
+ * Compile a permission pattern with `*` and `**` as the same wildcard:
  * `*` and `**` both become `.*` (crossing `/`) and `?` one character.
  * Not a globstar: `**\/.env` needs a `/` before `.env`, so it misses the
- * worktree root, whose files opencode matches as bare relative paths. That
+ * worktree root, whose files match as bare relative paths. That
  * is why READ_DENY carries a root form next to each `**\/` pattern.
  */
-export function globToRegExp(glob: string): RegExp {
+function globToRegExp(glob: string): RegExp {
   const escaped = glob
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*/g, ".*")
     .replace(/\?/g, ".");
   return new RegExp(`^${escaped}$`, "s");
-}
-
-/** True when the path (or something beneath it, if a directory) is denied. */
-export function matchesDeny(relPath: string, kind: "read" | "edit"): boolean {
-  const rules = requireExposureRules();
-  const res = kind === "read" ? rules.readDenyRes : rules.editDenyRes;
-  return res.some((re) => re.test(relPath) || re.test(`${relPath}/x`));
 }
 
 export function isSecretFilePath(

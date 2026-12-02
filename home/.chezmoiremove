@@ -59,6 +59,16 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .claude/hooks/tests/fixtures/sessions/dir-basic/201.0000000000000000000000000000000000000000000000000000000000000000.key
 .local/bin/agy-polish
 .config/opencode/tools/safe_grep.ts
+.config/opencode/plugins/safe_grep.ts
+.config/opencode/plugins/sandbox_run.ts
+.config/opencode/package.json
+.local/share/delegation/offload.ts
+.local/share/delegation/offload-run.ts
+.local/share/delegation/offload-run-core.ts
+.local/share/delegation/owner-check.ts
+.local/share/ai-usage/opencode-credential.ts
+.local/share/ai-usage/providers/opencode-go.ts
+.local/share/ai-usage/providers/sarashina.ts
 .env.1password
 .local/bin/claude-zai
 .local/bin/zai-usage

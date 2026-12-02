@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { HistoryStore } from "../home/dot_local/share/ai-usage/history.ts";
 import { importSources } from "../home/dot_local/share/ai-usage/history-sources.ts";
@@ -120,21 +120,24 @@ test("legacy migration backs up, preserves cursor and is idempotent without decl
       Math.floor(now / 1000) + 1000,
     );
   legacy
+    .prepare("INSERT INTO rate_limit_samples VALUES(?,?,?,?,?)")
+    .run("codex", "seven_day", now - 2000, 11, Math.floor(now / 1000) + 1000);
+  legacy
     .prepare("INSERT INTO codex_import_cursors VALUES(?,?,?,?,?,?,?)")
     .run("/test/session.jsonl", "1:2", 10, 10, now, 0, "anchor");
   const migrated = store.migrateDashboard(legacyPath, now);
   assert.equal(migrated.inserted, 1);
   assert.ok(fs.existsSync(migrated.backup));
-  assert.equal(store.read(0, now)[0].estimated, true);
-  assert.equal(store.cursors("codex").get("/test/session.jsonl").offset, 10);
-  assert.equal(
-    store.response(["opencode-go"], now).providers["opencode-go"].reason,
-    "not_observed",
+  const rows = store.read(0, now);
+  assert.deepEqual(
+    rows.map((row) => [row.provider, row.usedPercent, row.estimated]),
+    [["codex", 11, false]],
   );
+  assert.equal(store.cursors("codex").get("/test/session.jsonl").offset, 10);
   assert.equal(store.migrateDashboard(legacyPath, now).alreadyImported, true);
   assert.equal(
     legacy.prepare("SELECT count(*) AS n FROM rate_limit_samples").get().n,
-    1,
+    2,
   );
   legacy.close();
 });
@@ -215,4 +218,34 @@ test("independent writer processes cannot lose observations", async (t) => {
     });
   await Promise.all([run(1), run(2)]);
   assert.equal(store.read(0, now + 1000).length, 40);
+});
+
+test("stored opencode-go observations are omitted from history output and survive prune", (t) => {
+  const { root, store, file } = fixture(t);
+  store.transaction(() => store.insert([observation(now - 1000)]));
+  store.db
+    .prepare("INSERT INTO observations VALUES(?,?,?,?,?,?,?)")
+    .run("opencode-go", "seven_day", now - 1000, 604_800_000, 30, null, 0);
+  store.transaction(() => store.prune(now - 7 * 86_400_000));
+  assert.equal(
+    store.db
+      .prepare(
+        "SELECT count(*) AS n FROM observations WHERE provider='opencode-go'",
+      )
+      .get().n,
+    1,
+  );
+  const cli = fileURLToPath(
+    new URL("../home/dot_local/share/ai-usage/main.ts", import.meta.url),
+  );
+  const result = spawnSync(process.execPath, [cli, "history", "--db", file], {
+    encoding: "utf8",
+    timeout: 10000,
+    env: { PATH: process.env.PATH, HOME: root, XDG_CONFIG_HOME: root },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const out = JSON.parse(result.stdout);
+  assert.ok(out.observations.length >= 1);
+  assert.ok(out.observations.every((row) => row.provider !== "opencode-go"));
+  assert.equal("opencode-go" in out.providers, false);
 });

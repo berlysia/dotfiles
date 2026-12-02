@@ -4,6 +4,8 @@
 
 accepted (2026-10-29)
 
+「Sarashina を委譲先に加える」の決定は、ADR-0103（2026-12-02）が置き換えた。
+
 ## Context
 
 ADR-0055 で、委譲の結果を台帳に記録し、`delegation route` が枠のペースと記録から委譲先を勧める仕組みを作った。そこでの Codex は 1 つの委譲先で、規約は GPT-6.1 Terra を `codex:codex-rescue`（rescue）で渡すと定めていた。
@@ -117,6 +119,6 @@ ADR-0055 で、委譲の結果を台帳に記録し、`delegation route` が枠�
 - ADR-0019: Codex の設定ファイルの管理
 - `home/dot_local/share/delegation/route.ts`
 - `home/dot_local/share/delegation/repo-visibility.ts`
-- `home/dot_local/share/ai-usage/providers/sarashina.ts`
+- `git show 636454ffa:home/dot_local/share/ai-usage/providers/sarashina.ts`
 - `git show 7a79333d62dc:home/dot_claude/scripts/reviewer-codex-run.ts`
 - `home/dot_claude/rules/model-offloading.md`

@@ -489,12 +489,12 @@ describe("T3: 判定・記録", () => {
 
   it("preserves the first operation in _1 when another operation is denied", () => {
     const env = guideEnv(
-      'read-before: ["Bash(codex exec)", "Bash(delegation offload)"]',
+      'read-before: ["Bash(codex exec)", "Bash(delegation launch)"]',
       "model-offloading",
     );
     for (const command of [
       "codex exec -m m p",
-      "delegation offload --brief-file /tmp/b",
+      "delegation launch --brief-file /tmp/b",
     ]) {
       strictEqual(
         evaluateSkillGuide(
@@ -782,7 +782,6 @@ describe("T6: skill declarations and moved rules", () => {
       {
         skill: "model-offloading",
         before: [
-          { raw: "Bash(delegation offload)", words: ["delegation", "offload"] },
           { raw: "Bash(delegation launch)", words: ["delegation", "launch"] },
           { raw: "Bash(codex exec)", words: ["codex", "exec"] },
         ],

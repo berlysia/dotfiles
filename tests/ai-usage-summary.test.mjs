@@ -5,7 +5,6 @@ import {
   summarizeClaude,
   summarizeCodex,
   summarizeCursor,
-  summarizeSarashina,
   summarizeAntigravity,
 } from "../home/dot_local/share/ai-usage/summary.ts";
 
@@ -222,27 +221,6 @@ test("antigravity: group maxima, exhausted and invalid values follow summary rul
   assert.equal(invalidSummary.exhausted, false);
   for (const payload of [null, {}, { groups: [null, { buckets: {} }] }])
     assert.doesNotThrow(() => summarizeAntigravity(payload));
-});
-
-test("sarashina: each payload maps to its row (no windows ever)", () => {
-  const none = { fiveHour: null, weekly: null };
-  assert.deepEqual(summarizeSarashina({ configured: false }), {
-    ...none,
-    exhausted: false,
-  });
-  assert.deepEqual(
-    summarizeSarashina({ configured: true, status: 200, hasModel: true }),
-    { ...none, exhausted: false, unmetered: true },
-  );
-  assert.deepEqual(
-    summarizeSarashina({ configured: true, status: 200, hasModel: false }),
-    { ...none, exhausted: false },
-  );
-  assert.deepEqual(
-    summarizeSarashina({ configured: true, status: 429, retryAfter: 12 }),
-    { ...none, exhausted: true, unmetered: true },
-  );
-  assert.deepEqual(summarizeSarashina({}), { ...none, exhausted: false });
 });
 
 test("5h absence survives summary, parsing and pace without masking errors", async () => {

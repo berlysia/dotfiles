@@ -2,8 +2,6 @@ export const PROVIDERS = [
   "claude",
   "codex",
   "cursor",
-  "opencode-go",
-  "sarashina",
   "antigravity",
   "muse",
 ] as const;
@@ -33,7 +31,6 @@ export type ProviderState = {
   exhausted: boolean;
   /** Upstream refusal independent of a window's reset. */
   refused?: boolean;
-  unmetered?: true;
 };
 export type UsageResponse = {
   v: 1;
@@ -65,7 +62,7 @@ export const DURATIONS = {
 // Input adapters retain their legacy units only inside the importer.
 export type RateLimitWindow = "five_hour" | "seven_day";
 export type RateLimitSample = {
-  service: "claude_code" | "codex" | "opencode_go" | "cursor";
+  service: "claude_code" | "codex" | "cursor";
   window: RateLimitWindow;
   sampledAt: number;
   usedPercent: number;

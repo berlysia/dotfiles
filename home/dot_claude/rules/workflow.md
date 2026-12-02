@@ -32,6 +32,7 @@ Document Workflow の操作ガイド。機構の詳細は `/document-workflow-re
    - 選択肢には推奨案と理由を 1 行添える。
 4. **完成**: 各成果物の `## Approval` を `Plan Status: complete` にする。
 5. **自動レビュー**: `plan-review-automation` 推奨のレビュアーを Agent ツールで並列実行する。
+   - **依頼文**: 各 reviewer の Agent prompt は `workflow-cli review-brief <doc> <reviewer>` の出力をそのまま渡す（`round` が先）。
    - **5.1 Reviewer Outputs（必須）**: 各 reviewer の verdict + 主指摘（1〜2 文）を `## Reviewer Outputs (Round N)` に記載する（長文の逐語引用は不可）。
    - **帳簿は `workflow-cli` が管理**: `round` → reviewer → step 6 の triage → `stamp`。引数は CLI の `next:` と `--help` に従い、hash は手動転記しない。詰まれば `workflow-cli status` と `--help`。
    - **5.2 レビューは 1 round、stamp は 1 回**: 指摘反映後、実行層文書は `workflow-test-evidence` でテスト証跡を残して `stamp --verdict pass`。stamp 後に設計節を直すと再 stamp は拒否される。再レビューはユーザーに依頼し `round <doc> --extend --reason`。

@@ -1,6 +1,6 @@
 {
   "name": "delegation-budget",
   "version": "0.3.0",
-  "description": "Opens a delegation ledger entry for each sonnet or Codex/OpenCode delegation, closes it with the outcome and duration, and reminds the model to record adoption with delegation record.",
+  "description": "Opens a delegation ledger entry for each sonnet or Codex delegation, closes it with the outcome and duration, and reminds the model to record adoption with delegation record.",
   "types": "./types/index.d.ts"
 }

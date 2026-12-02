@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Unified usage CLI for Claude / Codex / Cursor / OpenCode Go / Sarashina / Antigravity / Muse.
+ * Unified usage CLI for Claude / Codex / Cursor / Antigravity / Muse.
  *
  *   ai-usage                 fetch every provider as readable text (partial failures OK)
- *   ai-usage claude|codex|cursor|opencode-go|sarashina|antigravity|muse
+ *   ai-usage claude|codex|cursor|antigravity|muse
  *   claude-usage|codex-usage|…  thin wrappers that pin the provider
  */
 
@@ -14,11 +14,6 @@ import { fetchAntigravityUsage } from "./providers/antigravity.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
 import { fetchCursorUsage } from "./providers/cursor.ts";
 import { fetchMuseUsage } from "./providers/muse.ts";
-import { fetchOpencodeGoUsage } from "./providers/opencode-go.ts";
-import {
-  fetchSarashinaUsage,
-  SARASHINA_MODELS_URL,
-} from "./providers/sarashina.ts";
 import {
   type ProviderSummary,
   summarizeClaude,
@@ -26,8 +21,6 @@ import {
   summarizeCodex,
   summarizeCursor,
   summarizeMuse,
-  summarizeOpencodeGo,
-  summarizeSarashina,
 } from "./summary.ts";
 import { RETENTION_MS, type Observation } from "./history-types.ts";
 
@@ -35,8 +28,6 @@ export const PROVIDERS = [
   "claude",
   "codex",
   "cursor",
-  "opencode-go",
-  "sarashina",
   "antigravity",
   "muse",
 ] as const;
@@ -56,8 +47,6 @@ const FETCHERS: Record<
   claude: fetchClaudeUsage,
   codex: fetchCodexUsage,
   cursor: fetchCursorUsage,
-  "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
-  sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
   antigravity: (opts) => fetchAntigravityUsage(opts),
   muse: (opts) => fetchMuseUsage(opts),
 };
@@ -69,8 +58,6 @@ const SUMMARIZERS: Record<
   claude: summarizeClaude,
   codex: summarizeCodex,
   cursor: summarizeCursor,
-  "opencode-go": summarizeOpencodeGo,
-  sarashina: summarizeSarashina,
   antigravity: summarizeAntigravity,
   muse: summarizeMuse,
 };
@@ -123,17 +110,13 @@ function lastAntigravityUsage(
 function printHelp(): void {
   process.stdout.write(`Usage: ai-usage [provider...] [options]
 
-Fetch account usage for Claude, Codex, Cursor, OpenCode Go, Sarashina, Antigravity, and Muse.
+Fetch account usage for Claude, Codex, Cursor, Antigravity, and Muse.
 By default, prints one readable line per provider.
 
 Providers (default: all):
   claude     Anthropic OAuth /usage (5h + weekly)
   codex      Codex app-server account/rateLimits/read
   cursor     Cursor DashboardService period usage
-  opencode-go  OpenCode Go usage API (5h, weekly, monthly); falls back to an
-             ESTIMATED local token count when the API is unavailable
-  sarashina  Reachability of api.sarashina.ai (key stored by opencode auth login); no
-             usage API exists, and the chat RPM is not observed
   antigravity  Gemini 5h and weekly quotas, read from "agy -p /usage"; the Claude and
              GPT group is listed only while in use. The agy command is taken from
              AI_USAGE_AGY (default: agy on PATH), so it runs whatever that names
@@ -167,13 +150,7 @@ and each successful entry is
     "fiveHour": { "usedPercent", "resetsAt" } | null,
     "weekly":   { "usedPercent", "resetsAt" } | null,
     "exhausted": true when a window is at 100% or the provider refuses use }
-Cursor reports the weekly window when its plan identifies it. Sarashina has
-neither window; it adds "unmetered": true when /v1/models lists the model (or answers
-429, which also sets exhausted). Without a stored sarashina key it is ok with no
-windows and no "unmetered".
-OpenCode Go uses server percentages and reset times. The month is in the --json payload and
-sets "exhausted" in the summary. Without an active opencode-go credential it fails
-(not configured) rather than reporting 0%.
+Cursor reports the weekly window when its plan identifies it.
 Failures are written on the provider's line in text and on stderr in JSON.
 Exit 0 if every selected provider succeeds; 1 if any fail; 2 on bad args.
 `);

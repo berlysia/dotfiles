@@ -24,9 +24,8 @@ Codex に実装を委譲した際、委譲先が自身でテストまで実行�
 1. `[sandbox_workspace_write]` 内に `network_access = true` を配置し、listen が成功するか検証する。spawn の EPERM は別途調査する
 2. bwrap を用いて Codex の sandbox と同じ範囲（書き込み可能パス、読み取り可能パス、ネットワークの 3 点）を外側に構成し、その中で Codex を sandbox なし（`danger-full-access` 相当）で実行する。テストの子プロセスやソケットは bwrap 内で動作する。ルールの禁止事項（`danger-full-access` を使わない）を変更することになるため、model-offloading のルールもあわせて見直す
 3. VM（agent-vm など）を起動し、その中で Codex を sandbox なしで実行する。隔離は VM が担う。起動コストと、作業ツリーを VM と共有する方法を確認する
-4. OpenCode の `sandbox_run` のように、テストのみを外部機構で実行する手段を Codex にも用意する
 
-まず案 1 を試し、spawn の失敗が解消しなければ案 2〜4 を比較する。
+まず案 1 を試し、spawn の失敗が解消しなければ案 2〜3 を比較する。
 
 ## 終わりの条件
 

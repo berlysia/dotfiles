@@ -276,9 +276,11 @@ Claude の reviewer 定義を使う場合は役割の指示本文を読む。
 ## Claude Code の native reviewer と記録
 
 Claude Code の native reviewer は Agent で起動する。
-依頼の 1 行目に、`workflow-cli round <doc>` が出す `workflow-review:` の行を置く。
-行がない記録は `stamp` にカウントされない。
-不足時は `stamp` が出す行で起動し直し、戻せなければ `workflow-cli reset` で退避する。
+reviewer ごとに `workflow-cli review-brief <doc> <reviewer>` を実行し、出力をそのまま Agent の prompt に渡す。
+補足は出力の後ろに足す（前に置くと 1 行目の `workflow-review:` の行が先頭でなくなる）。
+`round` が先で、round がない文書では `review-brief` は失敗する。
+1 行目に行がない起動は `stamp` にカウントされず、recorder が理由と `review-brief` のコマンドを警告する。
+不足時は `stamp` が reviewer ごとに出す理由と `review-brief` のコマンドで起動し直し、戻せなければ `workflow-cli reset` で退避する。
 
 `Reviewer Outputs` の見出しは reviewer 名だけにする。
 各 reviewer には実行経路に応じ、次のどちらかの行を記す。

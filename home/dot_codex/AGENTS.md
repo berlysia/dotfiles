@@ -29,7 +29,6 @@
 ## 委譲と Document Workflow
 
 - 委譲前に `model-offloading` スキルを読み、`delegation route --harness codex --kind <種類> --size <S|M|L>` で委譲先を選定する。Codex の比較基準は `codex-luna-max` とする。Claude の Sonnet/Haiku/Agent を前提にせず、route 自体が失敗した場合はメインループで続行する。
-- OpenCode Go は `delegation offload` の検査を通して起動し、返された ID で `delegation record` を記録する。保存済み認証による拒否を回避せず、認証を勝手に削除しない。外部送信の条件は `model-offloading` スキルに従う。
 - Document Workflow は `document-workflow-operator` スキルを読み、`workflow-cli dir` で初期化する。実セッションは `CODEX_THREAD_ID` と rollout で照合する。Claude 専用の環境変数を代入して代用しない。
 - native reviewer は起動前に `workflow-cli review-request <doc> --reviewer <slug>` で順次登録し、返却された `task_name` を変更せず起動する。followup 前も `--target <既存 agent>` で登録する。完了後は `sync <doc>` → `triage` → 実行層文書であれば `workflow-test-evidence <doc> -- <command>`（テストを書けない計画は `--none --reason`）→ `stamp --verdict pass` の順で進める（詳細は reference スキルを参照）。承認は `ask-approval` の文書名・hash を提示し、ユーザーの `approve <文書名>` 後に `sync <doc>` → `status` で確認する。台帳・marker・承認行を手動で補完しない。
 

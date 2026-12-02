@@ -3,16 +3,13 @@ import { runCli } from "../../home/dot_local/share/delegation/cli.ts";
 
 import { writeFakeBin } from "../../home/dot_claude/hooks/tests/support/fake-bin.ts";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   accessSync,
-  chmodSync,
   constants as fsConstants,
   existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  readFileSync,
   rmSync,
   symlinkSync,
   statSync,
@@ -21,11 +18,6 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { openStore } from "../../home/dot_local/share/delegation/store.ts";
-import {
-  buildVerifiedRecord,
-  requiredTargetsOf,
-  writeVerifiedRecord,
-} from "../../home/dot_local/share/delegation/offload.ts";
 
 export const main = new URL(
   "../../home/dot_local/share/delegation/main.ts",
@@ -121,68 +113,6 @@ export function addHostExecutable(sb, name) {
   accessSync(source, fsConstants.X_OK);
   symlinkSync(realpathSync(source), join(sb.env.PATH, name));
   return true;
-}
-
-export function seedVerifiedOpencode(sb, models) {
-  const configDir = join(sb.env.HOME, ".config", "opencode");
-  const authDir = join(sb.env.HOME, ".local", "share", "opencode");
-  const config = join(configDir, "opencode.jsonc");
-  const executable = join(sb.env.PATH, "opencode");
-  mkdirSync(configDir, { recursive: true });
-  mkdirSync(authDir, { recursive: true, mode: 0o700 });
-  chmodSync(authDir, 0o700);
-  writeFileSync(config, "{}\n");
-  writeFileSync(executable, "#!/bin/sh\nexit 0\n");
-  chmodSync(executable, 0o755);
-
-  const sha256 = (path) =>
-    createHash("sha256").update(readFileSync(path)).digest("hex");
-  // The entrance accepts a record only when it pins every file it requires
-  // (both plugins, the offload-run modules, the rules and bwrap).
-  const bwrap = join(sb.env.PATH, "bwrap");
-  writeFileSync(bwrap, "#!/bin/sh\nexit 0\n");
-  chmodSync(bwrap, 0o755);
-  for (const t of requiredTargetsOf(sb.env)) {
-    if (t.label === "bwrap") continue;
-    mkdirSync(join(t.path, ".."), { recursive: true });
-    writeFileSync(t.path, `${t.label} fixture\n`);
-  }
-  const targets = requiredTargetsOf(sb.env).map((t) => ({
-    path: t.path,
-    sha256: sha256(t.path),
-  }));
-  const inputs = {
-    realpath: realpathSync(executable),
-    executableSha256: sha256(executable),
-    targetSha256: {},
-    configSha256: sha256(config),
-    foundConfigPaths: [],
-    toolFilePath: join(configDir, "tools", "safe_grep.ts"),
-    toolsDir: { kind: "absent" },
-    record: { kind: "missing" },
-    authFile: { kind: "missing" },
-    authDb: { kind: "missing" },
-    authFiles: [],
-    authDir: { mode: 0o700, ownedBySelf: true, symlink: false },
-  };
-  const record = buildVerifiedRecord({
-    inputs,
-    version: "test",
-    models,
-    targets,
-    now: new Date("2026-10-29T00:00:00.000Z"),
-  });
-  writeVerifiedRecord(sb.env, record);
-  // A row is usable only while its provider has a stored credential.
-  writeFileSync(
-    join(authDir, "auth.json"),
-    JSON.stringify(
-      Object.fromEntries(
-        models.map((m) => [m.split("/")[0], { key: "fixture" }]),
-      ),
-    ),
-    { mode: 0o600 },
-  );
 }
 
 export const agent = (extra = {}) => ({
