@@ -11,6 +11,7 @@
 # and there the ssh stage is skipped instead of failing.
 # Why no redirects or env changes: the bodies check for a human at a terminal
 # themselves, so they must inherit stdin, stdout, stderr and the environment.
+# The one addition is KEYS_OP_SESSION_FILE for unlock (see step 4).
 # Why not set -e: a failed ssh stage must not stop the gh stage; the exit code
 # is collected.
 set -uo pipefail
@@ -95,7 +96,22 @@ case "$sub" in
         ;;
 esac
 
-# 4. Both stages. ssh_rc is "skipped" when ssh-route is not set up.
+# 4. One 1Password signin for the whole unlock. Each stage is its own process
+# and would otherwise run `op signin` again; the first stage that signs in
+# leaves the session in this run's private directory (0700, tmpfs on Linux)
+# and the later ones start from it. The directory goes when keys ends, ^C
+# included. A keys gh run inside reuses it instead of making its own.
+if [ "$sub" = unlock ] && [ -z "${KEYS_OP_SESSION_FILE:-}" ]; then
+    if handoff_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/keys-op.XXXXXX" 2>/dev/null); then
+        trap 'rm -rf "$handoff_dir"' EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        export KEYS_OP_SESSION_FILE="$handoff_dir/session"
+    fi
+fi
+
+# 5. Both stages. ssh_rc is "skipped" when ssh-route is not set up.
 ssh_rc=skipped
 if [ -f "$ssh_body" ]; then
     echo "keys: running ssh $sub" >&2
