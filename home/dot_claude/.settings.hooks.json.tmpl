@@ -103,6 +103,16 @@
       ]
     },
     {
+      "matcher": "Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/block-mise-direct-exec.ts",
+          "timeout": 5
+        }
+      ]
+    },
+    {
       "matcher": "",
       "hooks": [
         {

@@ -25,6 +25,7 @@
 - **Lint**: `pnpm run lint` / `bun run lint`
 - **Format**: プロジェクトの format スクリプトを実行する。未定義の場合は `npx oxfmt --write .` を使用する。
 - **Dev server**: when `PORTLESS_PORT` is set (agent-vm), start it with `portless run <dev command>` and use the URL it prints. Do not pick a port yourself. If `portless` fails, report it instead of starting the server on another port
+- **Mise tools**: `pnpm` / `node` / `bun` / `playwright-cli` 等は `~/.local/share/mise/shims/` や `~/.local/share/mise/installs/` のフルパスを直叩きせず、`PATH` 上の素のコマンド名で実行する（`~/.safe-chain/shims` 経由と `prefix_rule` 一致を保つため、`~/.safe-chain/shims` より前に `mise` パスを置く `PATH=` 上書きも行わない）
 
 ## 委譲と Document Workflow
 

@@ -26,6 +26,7 @@ Design decisions (API/architecture/data model changes) or 3+ step tasks **requir
 - **Worktree**: `git-worktree-create <branch>`, `git-worktree-cleanup`
 - **Dev server**: `PORTLESS_PORT` が設定されている環境（agent-vm）では `portless run <dev コマンド>` で起動し、表示された URL を使用する。ポートを自分で選択しない。`portless` が失敗した場合は、別ポートで起動し直さずそのまま報告する。
 - **Temp files**: `${projectRoot}/.tmp` (gitignored)
+- **Mise tools**: `pnpm` / `node` / `bun` / `playwright-cli` 等は `~/.local/share/mise/shims/` や `~/.local/share/mise/installs/` のフルパスを直叩きせず、`PATH` 上の素のコマンド名で実行する（`~/.safe-chain/shims` 経由とプレフィックス自動承認を保つため、`~/.safe-chain/shims` より前に `mise` パスを置く `PATH=` 上書きも行わない）
 
 ## Rules (`@` lines load at launch)
 
