@@ -1,4 +1,5 @@
 import { isRecord } from "./lib.ts";
+import { isGeminiGroup } from "./summary.ts";
 import {
   DURATIONS,
   type Observation,
@@ -134,12 +135,13 @@ export function normalizeCurrent(
       add(id, row.usedPercent, reset(row.resetsAt), DURATIONS[id], row.limited);
     }
   } else if (provider === "antigravity") {
-    if (typeof data.stale === "string")
-      return unavailable(now, "credential_stale");
     if (!Array.isArray(data.groups)) throw new Error("invalid_data");
+    // Only the Gemini group counts; a response without one is not usable.
+    if (!data.groups.some(isGeminiGroup)) throw new Error("invalid_data");
     for (const group of data.groups) {
       if (!isRecord(group) || !Array.isArray(group.buckets))
         throw new Error("invalid_data");
+      if (!isGeminiGroup(group)) continue;
       for (const bucket of group.buckets) {
         if (!isRecord(bucket)) throw new Error("invalid_data");
         const id =
