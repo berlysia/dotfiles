@@ -45,6 +45,19 @@ function setup() {
 const S1 = { CLAUDE_CODE_SESSION_ID: "s1" };
 const S2 = { CLAUDE_CODE_SESSION_ID: "s2" };
 
+describe("agent-board help", () => {
+  for (const flag of ["--help", "-h", "help"]) {
+    it(`${flag} prints usage on stdout without a session id`, async () => {
+      const { cli, data } = setup();
+      const r = await cli({}, flag);
+      strictEqual(r.exitCode, 0);
+      ok(r.stdout.includes("agent-board"), r.stdout);
+      strictEqual(r.stderr, "");
+      deepStrictEqual(readdirSync(data), []);
+    });
+  }
+});
+
 describe("agent-board id / join", () => {
   it("prints the session id and creates an empty board", async () => {
     const { cli, root } = setup();
