@@ -76,6 +76,7 @@
 - [x] japanese-check
 - [x] agent-board
 - [x] casm
+- [x] agent-knowledge
 
 ## External
 

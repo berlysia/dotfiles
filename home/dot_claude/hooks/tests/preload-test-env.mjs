@@ -103,6 +103,9 @@ process.env.CLAUDE_HOOKS_DISABLE_FEEDBACK_NOTICE = "1";
 // Due-notice tests explicitly clear this override for their isolated roots.
 process.env.CLAUDE_HOOKS_DISABLE_DUE_NOTICE = "1";
 
+// Avoid spawning `agent-knowledge` against the real home cache during unrelated unit tests.
+process.env.CLAUDE_HOOKS_DISABLE_KNOWLEDGE_NOTICE = "1";
+
 // Test fixtures from mkdtemp pile up in /tmp, and systemd-tmpfiles wipes /tmp
 // at boot before sysinit.target, so a week of leftovers held up WSL's dbus and
 // logind for minutes. Cleaning up here rather than in each test file means a

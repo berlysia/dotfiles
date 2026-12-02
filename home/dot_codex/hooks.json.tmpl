@@ -2,6 +2,16 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/codex-knowledge-trigger.ts",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "^(Bash|apply_patch)$",
         "hooks": [
           {

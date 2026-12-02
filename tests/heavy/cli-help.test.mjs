@@ -60,6 +60,7 @@ const ROWS = [
       "for-files",
       "get",
       "stale-report",
+      "hook",
       "mcp",
     ],
   },
@@ -188,6 +189,7 @@ const PROBES = [
     "for-files",
     "get",
     "stale-report",
+    "hook",
     "mcp",
   ].map((sub) => ["agent-knowledge", [sub, "--help"]]),
   ...[

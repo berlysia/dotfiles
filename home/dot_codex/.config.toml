@@ -18,6 +18,10 @@ command = 'npx'
 args = ['@playwright/mcp@latest']
 command = 'npx'
 
+[mcp_servers.agent-knowledge]
+args = ['mcp']
+command = '__CHEZMOI_HOME__/.local/bin/agent-knowledge'
+
 [mcp_servers.readability]
 args = ['@mizchi/readability@latest', '--mcp']
 command = 'npx'

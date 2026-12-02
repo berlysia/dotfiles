@@ -3,7 +3,10 @@ import {
   chmodSync,
   closeSync,
   constants,
+  fstatSync,
+  lstatSync,
   openSync,
+  realpathSync,
   renameSync,
   unlinkSync,
 } from "node:fs";
@@ -379,6 +382,87 @@ export function openIndexReadOnly(cacheDir: string): {
   } catch (error) {
     db.close();
     throw error;
+  }
+}
+
+const O_EXISTING_DIR_NOFOLLOW =
+  constants.O_RDONLY |
+  (constants.O_DIRECTORY ?? 0) |
+  (constants.O_NOFOLLOW ?? 0);
+
+/**
+ * Inspect and open an existing SQLite index in read-only mode WITHOUT creating
+ * `cacheDir` when absent. Same-UID kernel TOCTOU between `assertSafeCacheFile`
+ * and `DatabaseSync(dbPath)` is an accepted local boundary matching
+ * `storage/fs-safe.ts` and ADR-0101.
+ */
+export function openExistingIndexReadOnly(cacheDir: string): {
+  db: DatabaseSync;
+  dbPath: string;
+} | null {
+  if (!cacheDir || cacheDir.trim() === "") return null;
+
+  let dirStat;
+  try {
+    dirStat = lstatSync(cacheDir);
+  } catch {
+    return null;
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return null;
+  }
+
+  let fd: number;
+  try {
+    fd = openSync(cacheDir, O_EXISTING_DIR_NOFOLLOW);
+  } catch {
+    return null;
+  }
+  try {
+    const fdStat = fstatSync(fd);
+    if (!fdStat.isDirectory()) return null;
+    const currentUid = process.getuid?.();
+    if (currentUid !== undefined && fdStat.uid !== currentUid) return null;
+    if ((fdStat.mode & 0o077) !== 0) return null;
+  } finally {
+    closeSync(fd);
+  }
+
+  let cacheDirReal: string;
+  try {
+    cacheDirReal = realpathSync(cacheDir);
+  } catch {
+    return null;
+  }
+
+  const dbPath = join(cacheDirReal, INDEX_DB_FILENAME);
+  try {
+    const { exists } = assertSafeCacheFile(dbPath);
+    if (!exists) return null;
+  } catch {
+    return null;
+  }
+
+  const { DatabaseSync } = loadSqlite();
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+  } catch {
+    return null;
+  }
+  try {
+    db.exec("PRAGMA busy_timeout = 1000;");
+    const uvRow = db.prepare("PRAGMA user_version").get() as
+      | { user_version?: unknown }
+      | undefined;
+    if (Number(uvRow?.user_version ?? -1) !== INDEX_SCHEMA_VERSION) {
+      db.close();
+      return null;
+    }
+    return { db, dbPath };
+  } catch {
+    db.close();
+    return null;
   }
 }
 

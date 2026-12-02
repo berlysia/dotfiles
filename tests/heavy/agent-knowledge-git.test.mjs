@@ -498,6 +498,56 @@ test("Bun and Node 24 direct main.ts launch parity across init, write, check-fre
         `${rt.name} stale-report failed: ${rStale.stderr}`,
       );
 
+      const rHookStart = run([
+        "hook",
+        "session-start",
+        "--reader",
+        "claude",
+        "--cwd",
+        repo,
+      ]);
+      assert.equal(
+        rHookStart.status,
+        0,
+        `${rt.name} hook session-start failed: ${rHookStart.stderr}`,
+      );
+      assert.ok(rHookStart.stdout.includes("[jp-parity-note]"));
+
+      const rHookPre1 = run([
+        "hook",
+        "pre-tool-use",
+        "--reader",
+        "codex",
+        "--session-id",
+        `parity-${rt.name}`,
+        "--cwd",
+        repo,
+        "--path",
+        join(repo, "file.ts"),
+      ]);
+      assert.equal(
+        rHookPre1.status,
+        0,
+        `${rt.name} hook pre-tool-use 1 failed: ${rHookPre1.stderr}`,
+      );
+      assert.ok(rHookPre1.stdout.includes("[jp-parity-note]"));
+
+      // Second invocation in same session/stream deduplicates -> empty stdout, exit 0
+      const rHookPre2 = run([
+        "hook",
+        "pre-tool-use",
+        "--reader",
+        "codex",
+        "--session-id",
+        `parity-${rt.name}`,
+        "--cwd",
+        repo,
+        "--path",
+        join(repo, "file.ts"),
+      ]);
+      assert.equal(rHookPre2.status, 0);
+      assert.equal(rHookPre2.stdout, "");
+
       const mcpInput = [
         JSON.stringify({
           jsonrpc: "2.0",
@@ -571,6 +621,9 @@ test("Bun and Node 24 direct main.ts launch parity across init, write, check-fre
         staleIds: stalePayload.items.map((i) => i.id),
         mcpTools,
         mcpSearchIds: mcpSearchStructured.items.map((i) => i.id),
+        hookSessionMatched: rHookStart.stdout.includes("[jp-parity-note]"),
+        hookPreMatched: rHookPre1.stdout.includes("[jp-parity-note]"),
+        hookPreDedupEmpty: rHookPre2.stdout === "",
       };
     }
 

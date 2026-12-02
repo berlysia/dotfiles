@@ -28,6 +28,7 @@ import { collectCallerFacts } from "../storage/caller-facts.ts";
 import { checkFreshness } from "../storage/freshness.ts";
 import { loadReposConfigFile } from "../storage/fs-safe.ts";
 import { defaultRunGit, resolveRepoKey } from "../storage/git.ts";
+import { runKnowledgeHookPush } from "../storage/hook-push-io.ts";
 import {
   forFilesKnowledge,
   getKnowledgeNote,
@@ -60,6 +61,7 @@ Usage:
   agent-knowledge for-files [--path <p>...] [--repo <repo_key>] [--limit <n>] [--json]
   agent-knowledge get <id> [--json]
   agent-knowledge stale-report [--limit <n>] [--json]
+  agent-knowledge hook <session-start|pre-tool-use> --reader <claude|codex|agy> [--cwd <dir>] [--session-id <id>] [--agent-id <id>] [--path <p>...]
   agent-knowledge mcp [--vault <path>] [--config <path>] [--cache <path>]
 
 Subcommands:
@@ -74,6 +76,7 @@ Subcommands:
   for-files        Find notes referencing repository-relative file paths
   get              Retrieve note metadata, links, redirects, and framed body
   stale-report     List notes with dirty/missing/unknown paths or decayed freshness
+  hook             Emit bounded one-line push index for agent hooks (fail-open)
   mcp              Serve newline-delimited JSON-RPC 2.0 MCP over stdio
 
 Global options:
@@ -127,6 +130,7 @@ const SUBCOMMAND_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
   "for-files": new Set(["path", "repo", "limit"]),
   get: new Set(["id"]),
   "stale-report": new Set(["limit"]),
+  hook: new Set(["reader", "session-id", "agent-id", "cwd", "path"]),
   mcp: new Set(),
 };
 
@@ -504,6 +508,7 @@ export async function runCli(
   try {
     parsed = parseSubcommandArgs(sub, argv.slice(1));
   } catch (error) {
+    if (sub === "hook") return 0;
     const exitCode = error instanceof KnowledgeError ? error.exitCode : 1;
     io.stderr.write(
       `agent-knowledge: ${error instanceof Error ? error.message : String(error)}\n`,
@@ -881,6 +886,47 @@ export async function runCli(
       return 0;
     }
 
+    if (sub === "hook") {
+      const mode = parsed.positionals[0];
+      const reader = lastFlag(parsed.values, "reader") ?? "";
+      const cwd = lastFlag(parsed.values, "cwd") ?? io.cwd;
+      const home = resolveHome(io.env);
+
+      let out: string | null = null;
+      if (mode === "session-start") {
+        out = runKnowledgeHookPush({
+          mode: "session-start",
+          reader,
+          cwd,
+          home,
+          configDir: paths.configDir,
+          cacheDir: paths.cacheDir,
+          runGit,
+        });
+      } else if (mode === "pre-tool-use") {
+        const sessionId = lastFlag(parsed.values, "session-id") ?? "";
+        const agentId = lastFlag(parsed.values, "agent-id");
+        const targetPaths = parsed.values.get("path") ?? [];
+        out = runKnowledgeHookPush({
+          mode: "pre-tool-use",
+          reader,
+          sessionId,
+          ...(agentId !== undefined ? { agentId } : {}),
+          paths: targetPaths,
+          cwd,
+          home,
+          configDir: paths.configDir,
+          cacheDir: paths.cacheDir,
+          runGit,
+        });
+      }
+
+      if (out !== null && out.length > 0) {
+        io.stdout.write(`${out}\n`);
+      }
+      return 0;
+    }
+
     if (sub === "mcp") {
       const indexSync =
         io.indexSync ?? createSqliteIndexSyncPort(paths.cacheDir);
@@ -979,6 +1025,7 @@ export async function runCli(
     io.stderr.write(`agent-knowledge: unknown command: ${sub}\n`);
     return 1;
   } catch (error) {
+    if (sub === "hook") return 0;
     const exitCode = error instanceof KnowledgeError ? error.exitCode : 2;
     const msg = error instanceof Error ? error.message : String(error);
     io.stderr.write(`agent-knowledge: ${msg}\n`);
