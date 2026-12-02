@@ -32,7 +32,7 @@ const FETCHERS: Record<ProviderId, Fetcher> = {
   cursor: fetchCursorUsage,
   "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
-  antigravity: fetchAntigravityUsage,
+  antigravity: (opts) => fetchAntigravityUsage(opts),
   muse: (opts) => fetchMuseUsage(opts),
 };
 export function errorCode(error: unknown): string {
