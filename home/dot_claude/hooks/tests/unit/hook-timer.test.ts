@@ -8,13 +8,14 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { spawn } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import {
   baseEnv,
   buildMinimalBinDir,
   cleanupTempDirs,
+  fakeBinDir,
   makeTempDir,
   pollForLastRecord,
   pollUntilEmpty,
@@ -56,6 +57,60 @@ describe("hook-timer.sh", () => {
     strictEqual(parsed.cwd, "/proj");
     strictEqual(parsed.session_id, "cursor-unknown");
     strictEqual(parsed.transcript_path, "/dev/null");
+  });
+
+  describe("starts the Cursor adapter only when the payload needs it", () => {
+    // A fake bun leaves a marker and echoes stdin, so the test sees whether
+    // the wrapper started the adapter without depending on its output.
+    const runWithFakeBun = (input: string) => {
+      const logDir = makeTempDir();
+      const marker = join(makeTempDir(), "adapter-ran");
+      const binDir = fakeBinDir("bun", `: >"${marker}"; cat`);
+      const result = runWrapperSync("PreToolUse", "0", "cat", {
+        input,
+        env: { ...baseEnv(logDir), PATH: `${binDir}:${process.env.PATH}` },
+      });
+      strictEqual(result.status, 0);
+      strictEqual(result.stdout, input);
+      return existsSync(marker);
+    };
+
+    it("skips it for a Claude payload", () => {
+      const input = JSON.stringify({
+        session_id: "s1",
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: 'echo "tool_name": "Shell"' },
+      });
+      strictEqual(runWithFakeBun(input), false);
+    });
+
+    it("skips it when the event key has spaces around the colon", () => {
+      strictEqual(
+        runWithFakeBun('{ "hook_event_name" : "PostToolUse", "cwd": "/p" }'),
+        false,
+      );
+    });
+
+    it("runs it for a camelCase event even when a string quotes a PascalCase one", () => {
+      const input = JSON.stringify({
+        hook_event_name: "preToolUse",
+        tool_input: { command: '{"hook_event_name":"PreToolUse"}' },
+      });
+      strictEqual(runWithFakeBun(input), true);
+    });
+
+    it("runs it for a Cursor Shell tool name", () => {
+      const input = JSON.stringify({
+        hook_event_name: "PreToolUse",
+        tool_name: "Shell",
+      });
+      strictEqual(runWithFakeBun(input), true);
+    });
+
+    it("runs it when the event name is missing", () => {
+      strictEqual(runWithFakeBun('{"tool_name":"Bash"}'), true);
+    });
   });
 
   it("passes stdout, stderr and exit code through, and records the invocation", () => {
