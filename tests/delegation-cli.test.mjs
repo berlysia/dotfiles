@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
 import {
+  cpSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { roleGroups } from "../home/dot_local/share/delegation/aggregate.ts";
 import { displayModel } from "../home/dot_local/share/delegation/schema.ts";
@@ -1161,6 +1165,158 @@ describe("delegation cli: close duration basis", () => {
       );
       assert.equal(readLedger(sb.store()).rows[0].durationMs, 42);
     } finally {
+      sb.done();
+    }
+  });
+});
+
+describe("delegation cli: agy-cli harness", () => {
+  it("reviewer-casm-run open accepts agy-cli and records it through close and record", async () => {
+    const sb = sandbox();
+    try {
+      for (const model of ["gemini-4-carbon-low", "claude-opus-5-5-low"]) {
+        const r = await sb.open(
+          runner({ harness: "agy-cli", reviewer: "logic-validator", model }),
+        );
+        assert.equal(r.status, 0, r.stderr);
+        const id = idOf(r);
+        assert.equal(r.stdout, `${id} agy-cli ${model} max\n`);
+        const close = await sb.run([
+          "close",
+          id,
+          "--reason",
+          "answer",
+          "--duration-ms",
+          "1000",
+        ]);
+        assert.equal(close.status, 0, close.stderr);
+        const record = await sb.run(["record", id, ...REC]);
+        assert.equal(record.status, 0, record.stderr);
+      }
+      const rows = readLedger(sb.store()).rows;
+      assert.deepEqual(
+        rows.map((r) => [r.harness, r.model]),
+        [
+          ["agy-cli", "gemini-4-carbon-low"],
+          ["agy-cli", "claude-opus-5-5-low"],
+        ],
+      );
+    } finally {
+      sb.done();
+    }
+  });
+
+  for (const extra of [
+    { model: "gpt-6-luna" },
+    { model: "sonnet" },
+    { model: "inherit" },
+    { model: "unknown" },
+    { model: "gemini-4-carbon-low", effort: "unknown" },
+  ]) {
+    it(`reviewer-casm-run rejects agy-cli payload ${JSON.stringify(extra)}`, async () => {
+      const sb = sandbox();
+      try {
+        const r = await sb.open(
+          runner({
+            harness: "agy-cli",
+            reviewer: "logic-validator",
+            effort: "high",
+            ...extra,
+          }),
+        );
+        assert.equal(r.status, 2, r.stderr);
+        assert.equal(listPending(sb.store()).length, 0);
+      } finally {
+        sb.done();
+      }
+    });
+  }
+
+  it("--help and launch --help mention agy and that --effort is optional for it", async () => {
+    const sb = sandbox();
+    try {
+      for (const args of [["--help"], ["launch", "--help"]]) {
+        const r = await sb.run(args);
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /--agent <codex\|claude\|agy>/);
+        assert.match(r.stdout, /\[--effort <e>\]/);
+        assert.match(r.stdout, /optional/);
+      }
+    } finally {
+      sb.done();
+    }
+  });
+
+  it("a pre-change build (HARNESSES without agy-cli) shows agy-cli as ? and records a lapse as other, leaving the input untouched", async () => {
+    const sb = sandbox();
+    const oldDir = realpathSync(mkdtempSync(join(tmpdir(), "delegation-old-")));
+    try {
+      const srcDir = new URL(
+        "../home/dot_local/share/delegation/",
+        import.meta.url,
+      ).pathname;
+      cpSync(srcDir, oldDir, { recursive: true });
+      const schemaPath = join(oldDir, "schema.ts");
+      const schemaSrc = readFileSync(schemaPath, "utf8");
+      assert.ok(schemaSrc.includes('  "agy-cli",\n'));
+      writeFileSync(schemaPath, schemaSrc.replace('  "agy-cli",\n', ""));
+      const oldSchema = await import(`${schemaPath}?old`);
+      assert.equal(oldSchema.HARNESSES.includes("agy-cli"), false);
+
+      const agyRow = {
+        v: 1,
+        type: "delegation",
+        id: "d-0123456789ab",
+        at: "2026-10-29T00:00:00.000Z",
+        harness: "agy-cli",
+        invocation: ["casm spawn"],
+        model: "gemini-4-carbon-low",
+        effort: "unknown",
+        kind: "impl",
+        size: "M",
+        sessionId: "s1",
+        manual: false,
+        durationMs: null,
+        endReason: null,
+        verdict: "adopted",
+      };
+      const before = JSON.stringify(agyRow);
+      const parsed = oldSchema.parseRow(JSON.stringify(agyRow));
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.row.harness, "?");
+      assert.equal(JSON.stringify(agyRow), before);
+
+      const lapseId = "d-aaaaaaaaaaaa";
+      const lapse = {
+        v: 1,
+        type: "lapse",
+        id: lapseId,
+        at: "2026-10-29T00:00:00.000Z",
+        openedAt: "2026-10-29T00:00:00.000Z",
+        harness: "agy-cli",
+        invocation: ["delegation launch"],
+        model: "gemini-4-carbon-low",
+        effort: "unknown",
+        sessionId: "s1",
+        durationMs: null,
+        reason: "stale",
+      };
+      appendLedger(sb.store(), lapse);
+      const res = spawnSync(
+        process.execPath,
+        [join(oldDir, "main.ts"), "record", lapseId, ...REC],
+        {
+          env: { ...sb.env, DELEGATION_NOW: "2026-10-29T00:00:00.000Z" },
+          encoding: "utf8",
+        },
+      );
+      assert.equal(res.status, 0, res.stderr);
+      const rows = readLedger(sb.store()).rows;
+      const recorded = rows.find((r) => r.type === "delegation");
+      assert.equal(recorded.id, lapseId);
+      assert.equal(recorded.harness, "other");
+    } finally {
+      rmSync(oldDir, { recursive: true, force: true });
       sb.done();
     }
   });

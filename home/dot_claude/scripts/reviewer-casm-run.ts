@@ -30,6 +30,8 @@ export const EFFORT_VALUES = ["low", "medium", "high", "xhigh", "max"] as const;
 export const AGENT_MODEL_PATTERNS = {
   codex: /^gpt-[0-9a-z.-]{1,32}$/,
   claude: /^(sonnet|opus|haiku|fable|claude-[0-9a-z.-]{1,32})$/,
+  // Same regex as MODEL_SHAPES["agy-cli"] in delegation/schema.ts (parity test).
+  agy: /^(gemini-[0-9a-z.-]{1,32}|claude-[0-9a-z.-]{1,32})$/,
 } as const;
 export const SESSION_ENV_PRECEDENCE = [
   "CODEX_THREAD_ID",
@@ -148,6 +150,8 @@ export const CASM_ENV_DROP_KEYS = [
   "ANTIGRAVITY_TRAJECTORY_ID",
 ] as const;
 
+export const CASM_ENV_DROP_PREFIXES = ["REVIEWER_", "ANTIGRAVITY_"] as const;
+
 function buildSanitizedCasmEnv(
   env: NodeJS.ProcessEnv,
   passwdHome: string,
@@ -157,7 +161,7 @@ function buildSanitizedCasmEnv(
     delete casmEnv[key];
   }
   for (const key of Object.keys(casmEnv)) {
-    if (key.startsWith("REVIEWER_")) {
+    if (CASM_ENV_DROP_PREFIXES.some((prefix) => key.startsWith(prefix))) {
       delete casmEnv[key];
     }
   }
@@ -376,7 +380,7 @@ async function validateAndParseArgs(
   ) {
     return { error: "bad-arguments: shape" };
   }
-  if (agent !== "claude" && agent !== "codex") {
+  if (agent !== "claude" && agent !== "codex" && agent !== "agy") {
     return { error: "bad-arguments: agent" };
   }
   if (!AGENT_MODEL_PATTERNS[agent].test(model)) {
@@ -642,7 +646,12 @@ export async function runCasmReviewer(
     } else if (!SESSION_ID_PATTERN.test(sessionId)) {
       deps.stderr("delegation: invalid session id\n");
     } else {
-      const harness = parsed.agent === "codex" ? "codex-cli" : "claude-cli";
+      const harness =
+        parsed.agent === "codex"
+          ? "codex-cli"
+          : parsed.agent === "agy"
+            ? "agy-cli"
+            : "claude-cli";
       const opened = await deps.runDelegation(
         ["open"],
         env,

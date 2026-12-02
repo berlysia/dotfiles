@@ -260,11 +260,15 @@ const CASM_VALUE_FLAGS = new Set([
   "--effort",
   "--timeout",
   "--board",
+  "--device",
+  "--reply-timeout",
+  "--request-id",
 ]);
 
 const CASM_AGENT_HARNESS: Readonly<Record<string, Harness>> = {
   claude: "claude-cli",
   codex: "codex-cli",
+  agy: "agy-cli",
 };
 
 function captureCasmSpawn(tokens: readonly string[]): Captured | null {

@@ -19,6 +19,7 @@ import {
   SESSION_ID_PATTERN,
   PROMPT_MAX_BYTES as REVIEWER_PROMPT_MAX_BYTES,
   CASM_ENV_DROP_KEYS as REVIEWER_CASM_ENV_DROP_KEYS,
+  CASM_ENV_DROP_PREFIXES as REVIEWER_CASM_ENV_DROP_PREFIXES,
 } from "../home/dot_claude/scripts/reviewer-casm-run.ts";
 import { isToolUseId } from "../home/dot_local/share/delegation/schema.ts";
 import { GIT_REPO_VARS } from "../home/dot_local/share/delegation/repo-visibility.ts";
@@ -1564,5 +1565,218 @@ describe("launch preflight boundary and advisory scans", () => {
     } finally {
       fx.cleanup();
     }
+  });
+});
+
+const AGY_ENV_NAMES = [
+  "ANTIGRAVITY_AGENT",
+  "ANTIGRAVITY_CONVERSATION_ID",
+  "ANTIGRAVITY_TRAJECTORY_ID",
+  "ANTIGRAVITY_APP_DATA_DIR",
+  "ANTIGRAVITY_PROJECT_ID",
+  "ANTIGRAVITY_SOURCE_METADATA",
+  // Names below are not observed in the repo; they exercise the prefix rule.
+  "ANTIGRAVITY_LS_ADDRESS",
+  "ANTIGRAVITY_LS_CSRF_TOKEN",
+  "ANTIGRAVITY_CLI_VERSION",
+  "ANTIGRAVITY_EDITOR_APP_ROOT",
+  "ANTIGRAVITY_PARENT_PID",
+  "ANTIGRAVITY_SESSION_DIR",
+  "ANTIGRAVITY_WORKSPACE_ID",
+  "ANTIGRAVITY_EXTRA",
+];
+
+describe("delegation launch: agy agent", () => {
+  const agyArgs = (fx, extra = []) => [
+    "--agent",
+    "agy",
+    "--model",
+    "gemini-4-carbon-low",
+    "--brief-file",
+    fx.brief,
+    "--dir",
+    fx.repo,
+    ...extra,
+  ];
+
+  it("makes --effort optional only for agy and keeps it required for codex/claude", () => {
+    const common = ["--model", "x", "--brief-file", "/tmp/b.md"];
+    const omitted = parseLaunchArgs(
+      [
+        "--agent",
+        "agy",
+        "--model",
+        "gemini-4-carbon-low",
+        "--brief-file",
+        "/tmp/b.md",
+      ],
+      "/tmp",
+      {},
+    );
+    assert.equal(omitted.ok, true);
+    assert.equal(omitted.args.harness, "agy-cli");
+    assert.equal(omitted.args.effort, "unknown");
+    const given = parseLaunchArgs(
+      [
+        "--agent",
+        "agy",
+        "--model",
+        "claude-opus-5-5-low",
+        "--effort",
+        "high",
+        "--brief-file",
+        "/tmp/b.md",
+      ],
+      "/tmp",
+      {},
+    );
+    assert.equal(given.ok, true);
+    assert.equal(given.args.effort, "high");
+    for (const bad of ["unknown", "extreme"]) {
+      const r = parseLaunchArgs(
+        [
+          "--agent",
+          "agy",
+          "--model",
+          "gemini-4-carbon-low",
+          "--effort",
+          bad,
+          "--brief-file",
+          "/tmp/b.md",
+        ],
+        "/tmp",
+        {},
+      );
+      assert.equal(r.ok, false);
+      assert.match(r.error, /--effort must be one of/);
+    }
+    const badModel = parseLaunchArgs(
+      ["--agent", "agy", "--model", "gpt-6-luna", "--brief-file", "/tmp/b.md"],
+      "/tmp",
+      {},
+    );
+    assert.equal(badModel.ok, false);
+    for (const agent of ["codex", "claude"]) {
+      const model = agent === "codex" ? "gpt-6-luna" : "sonnet";
+      const r = parseLaunchArgs(
+        ["--agent", agent, "--model", model, "--brief-file", "/tmp/b.md"],
+        "/tmp",
+        {},
+      );
+      assert.equal(r.ok, false, agent);
+      assert.match(r.error, /--effort must be one of/);
+    }
+    const badAgent = parseLaunchArgs(
+      ["--agent", "gemini", ...common],
+      "/tmp",
+      {},
+    );
+    assert.equal(badAgent.ok, false);
+    assert.equal(badAgent.error, "--agent must be codex, claude, or agy");
+  });
+
+  it("passes no --effort to casm spawn agy when omitted, passes it when given, and drops all ANTIGRAVITY_*", async () => {
+    const fx = setupFixture();
+    try {
+      const seenPending = new Set();
+      for (const withEffort of [false, true]) {
+        const env = { ...fx.env };
+        for (const name of AGY_ENV_NAMES) env[name] = "v";
+        env.CODEX_THREAD_ID = "codex-sess-1";
+        const io = makeIo(env, fx.repo);
+        let spawnArgs;
+        const code = await runLaunchWithIo(
+          agyArgs(fx, withEffort ? ["--effort", "medium"] : []),
+          io,
+          {
+            passwdHome: fx.home,
+            resolveGitTopLevel: () => fx.repo,
+            runCasm: async (opts) => {
+              for (const name of AGY_ENV_NAMES)
+                assert.equal(opts.env[name], undefined, name);
+              if (opts.args[0] === "--help")
+                return { code: 0, signal: null, stdout: C2_HELP, stderr: "" };
+              if (opts.args[0] === "spawn") {
+                spawnArgs = opts.args;
+                return {
+                  code: 0,
+                  signal: null,
+                  stdout: JSON.stringify({
+                    schemaVersion: 1,
+                    handle: "agy:casm-1",
+                    status: "running",
+                  }),
+                  stderr: "",
+                };
+              }
+              if (opts.args[0] === "wait")
+                return {
+                  code: 0,
+                  signal: null,
+                  stdout: JSON.stringify({
+                    schemaVersion: 1,
+                    handle: "agy:casm-1",
+                    status: "done",
+                    mode: "read-only",
+                    reason: null,
+                    result: "ok",
+                  }),
+                  stderr: "",
+                };
+              throw new Error("unexpected casm call");
+            },
+          },
+        );
+        assert.equal(code, 0, io.getStderr());
+        assert.equal(spawnArgs[1], "agy");
+        assert.equal(spawnArgs.includes("--effort"), withEffort);
+        if (withEffort)
+          assert.equal(spawnArgs[spawnArgs.indexOf("--effort") + 1], "medium");
+        const fresh = listPending(openStore(env)).filter(
+          (p) => !seenPending.has(p.id),
+        );
+        assert.equal(fresh.length, 1);
+        seenPending.add(fresh[0].id);
+        assert.equal(fresh[0].harness, "agy-cli");
+        assert.equal(fresh[0].effort, withEffort ? "medium" : "unknown");
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("propagates casm failure (old casm without agy, or agy non-zero exit) with exit 1 and no pending", async () => {
+    const fx = setupFixture();
+    try {
+      for (const stderr of [
+        "casm: unknown agent: agy\n",
+        "agy: effort mismatch for model\n",
+      ]) {
+        const io = makeIo(fx.env, fx.repo);
+        const code = await runLaunchWithIo(agyArgs(fx), io, {
+          passwdHome: fx.home,
+          resolveGitTopLevel: () => fx.repo,
+          runCasm: async (opts) => {
+            if (opts.args[0] === "--help")
+              return { code: 0, signal: null, stdout: C2_HELP, stderr: "" };
+            return { code: 2, signal: null, stdout: "", stderr };
+          },
+        });
+        assert.equal(code, 1);
+        assert.match(io.getStderr(), new RegExp(stderr.trim().split(": ")[1]));
+        assert.equal(listPending(openStore(fx.env)).length, 0);
+        assert.equal(readLedger(openStore(fx.env)).rows.length, 0);
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("keeps ANTIGRAVITY_ in both drop-prefix lists", () => {
+    assert.ok(CASM_ENV_DROP_PREFIXES.includes("ANTIGRAVITY_"));
+    assert.deepEqual(
+      [...REVIEWER_CASM_ENV_DROP_PREFIXES].filter((p) => p !== "REVIEWER_"),
+      CASM_ENV_DROP_PREFIXES.filter((p) => p !== "DELEGATION_"),
+    );
   });
 });
