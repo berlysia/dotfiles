@@ -1,4 +1,13 @@
 {
+  "agent-knowledge": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/agy-knowledge-session.ts",
+        "timeout": 5
+      }
+    ]
+  },
   "document-workflow": {
     "PreInvocation": [
       {

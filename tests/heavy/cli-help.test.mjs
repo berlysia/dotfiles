@@ -45,6 +45,25 @@ const DELIVERY_POLICY_CLI = join(
 // pending:  reason string => row kept and skipped until it is enabled.
 const AI_USAGE = { expect: "ai-usage" };
 const ROWS = [
+  {
+    key: "agent-knowledge",
+    expect: "agent-knowledge",
+    subs: [
+      "init",
+      "lint",
+      "write",
+      "verify",
+      "retire",
+      "check-freshness",
+      "reindex",
+      "search",
+      "for-files",
+      "get",
+      "stale-report",
+      "hook",
+      "mcp",
+    ],
+  },
   { key: "agent-learnings", expect: "agent-learnings" },
   { key: "agent-vm", expect: "agent-vm", subs: ["prewarm", "sync"] },
   { key: "agent-vm-node-modules", expect: "agent-vm-node-modules" },
@@ -158,6 +177,21 @@ const WORKFLOW_SUBS = [
 ];
 // Side effects only; the help wording is not judged here.
 const PROBES = [
+  ...[
+    "init",
+    "lint",
+    "write",
+    "verify",
+    "retire",
+    "check-freshness",
+    "reindex",
+    "search",
+    "for-files",
+    "get",
+    "stale-report",
+    "hook",
+    "mcp",
+  ].map((sub) => ["agent-knowledge", [sub, "--help"]]),
   ...[
     "show",
     "path",
@@ -291,6 +325,10 @@ before(() => {
   mkdirSync(markerDir);
   spawnSync("git", ["init", "-q"], { cwd: cwdRepo });
   link(join(REPO, "home/dot_claude/hooks"), join(fakeHome, ".claude/hooks"));
+  link(
+    join(REPO, "home/dot_local/share/agent-knowledge"),
+    join(fakeHome, ".local/share/agent-knowledge"),
+  );
   link(
     join(REPO, "home/dot_local/share/ai-usage"),
     join(fakeHome, ".local/share/ai-usage"),

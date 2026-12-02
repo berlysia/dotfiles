@@ -17,6 +17,7 @@ const scriptTemplate = join(
   "home/.chezmoiscripts/run_onchange_update-claude-json.sh.tmpl",
 );
 const managedServers = [
+  "agent-knowledge",
   "chrome-devtools",
   "context7",
   "excalidraw",
