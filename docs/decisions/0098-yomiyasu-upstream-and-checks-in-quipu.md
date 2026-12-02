@@ -1,6 +1,6 @@
 # ADR-0098: yomiyasu は上流をそのまま入れ、日本語の検査は quipu の lint と drift で行う
 
-dotfiles は手元で書き換えた yomiyasu のコピーを持たず、上流 nanaism/yomiyasu を APM で commit を固定して入れる。japanese-check は yomiyasu の検査を呼ばず、quipu の lint と drift を走らせる。利用者が、道具としての yomiyasu は原典を参照し、検査の判断は quipu に組み込むと決めたためである。上流のバージョンを上げる時期は決めない。
+dotfiles は手元で書き換えた yomiyasu のコピーを持たず、上流 nanaism/yomiyasu を APM で commit を固定して入れ、japanese-check は yomiyasu の検査を呼ばずに quipu の lint と drift を走らせる。利用者が、道具としての yomiyasu は原典を参照し、検査の判断は quipu に組み込むと決めたためである。上流のバージョンを上げる時期は決めない。
 
 ## Status
 
