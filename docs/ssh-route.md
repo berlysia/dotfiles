@@ -42,6 +42,8 @@ WSL では `ssh-add -L` が Windows 側エージェントの鍵一覧を出力�
 - `sshk status`: エージェントの稼働状態とロード済み鍵を表示する（人間操作不要）。
 - `sshk wait [--timeout <分>]`: 固定ソケットにいずれかの鍵がロードされるまで待機する（人間操作不要）。
 
+SSH 鍵と gh の資格情報を一度に開く場合は `keys unlock [--lifetime <分>]` を使う（WSL のみ配布）。`sshk unlock` を実行してから `ghk unlock` を実行し、`--lifetime` は `sshk` にだけ渡す。`sshk` が失敗しても `ghk` は実行する。ただし `sshk` が引数不正（64）または中断（128 以上）で終わった場合は `ghk` を実行しない。終了コードは最初に失敗したものとし、最後の行に `keys: ssh ok; gh exit 4` の形で結果を要約する。
+
 ### `unlock`
 
 - 鍵の有効期限は `~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（現在 450 分）に従う。その回のみ変更する場合は `--lifetime` に 1〜1440 の整数（分）を指定する。

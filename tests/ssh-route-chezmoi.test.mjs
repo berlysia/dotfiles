@@ -206,6 +206,7 @@ const SSH_ROUTE_SOURCES = [
   ".chezmoiignore",
   ".chezmoitemplates/is-wsl",
   "dot_local/bin/executable_sshk",
+  "dot_local/bin/executable_keys",
   "dot_local/bin/executable_git-ssh-route",
   "dot_local/bin/executable_git-sign-route",
   "dot_local/share/ssh-route/sshk.ts",
@@ -266,6 +267,7 @@ function applyFixture(platform) {
 
 const ROUTE_TARGETS = [
   ".local/bin/sshk",
+  ".local/bin/keys",
   ".local/bin/git-ssh-route",
   ".local/bin/git-sign-route",
   ".local/share/ssh-route/sshk.ts",

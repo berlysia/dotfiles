@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# keys: unlock the SSH keys and the gh credentials in one go, by running
+# `sshk unlock` and then `ghk unlock` from PATH. Deployed at ~/.local/bin/keys.
+# Why no redirects or env changes: sshk and ghk check for a human at a terminal
+# themselves, so they must inherit stdin, stdout, stderr and the environment.
+# Why not set -e: a failed sshk must not stop ghk; the exit code is collected.
+set -uo pipefail
+
+usage() {
+    cat <<'USAGE'
+Usage: keys unlock [--lifetime <minutes>]
+  unlock   Run `sshk unlock` (--lifetime is passed through; sshk checks the
+           range, 1-1440), then `ghk unlock`. ghk runs even when sshk fails,
+           except when sshk exits 64 (usage) or 128 and above (interrupted).
+           Exits with the first failure; the last line is the summary.
+USAGE
+}
+
+bad_usage() {
+    printf 'keys: %s\n' "$1" >&2
+    usage >&2
+    exit 64
+}
+
+# 1. --help anywhere wins, before anything runs.
+for arg in "$@"; do
+    case "$arg" in -h | --help) usage; exit 0 ;; esac
+done
+
+# 2. Arguments: only `unlock`, whose arguments are --lifetime and the token
+# right after it. The value is sshk's to validate.
+[ $# -ge 1 ] || bad_usage "a subcommand is required"
+sub="$1"
+shift
+[ "$sub" = unlock ] || bad_usage "unknown subcommand: $sub"
+expect_value=0
+for arg in "$@"; do
+    if [ "$expect_value" -eq 1 ]; then
+        expect_value=0
+    elif [ "$arg" = --lifetime ]; then
+        expect_value=1
+    else
+        bad_usage "unexpected argument: $arg"
+    fi
+done
+
+echo "keys: unlocking ssh" >&2
+sshk unlock "$@"
+ssh_rc=$?
+if [ "$ssh_rc" -eq 64 ] || [ "$ssh_rc" -ge 128 ]; then
+    exit "$ssh_rc"
+fi
+
+echo "keys: unlocking gh" >&2
+ghk unlock
+gh_rc=$?
+
+summary() {
+    if [ "$2" -eq 0 ]; then printf '%s ok' "$1"; else printf '%s exit %s' "$1" "$2"; fi
+}
+printf 'keys: %s; %s\n' "$(summary ssh "$ssh_rc")" "$(summary gh "$gh_rc")" >&2
+
+if [ "$ssh_rc" -ne 0 ]; then exit "$ssh_rc"; fi
+exit "$gh_rc"

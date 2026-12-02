@@ -199,14 +199,20 @@ for (const shell of ["bash", "zsh"]) {
   });
 }
 
-for (const [shell, line] of [
-  ["bash", " ghk unlock mine"],
-  ["zsh", " ghk unlock mine"],
+for (const [shell, line, refreshes] of [
+  ["bash", " ghk unlock mine", true],
+  ["zsh", " ghk unlock mine", true],
   // bash's DEBUG trap fires once per simple command; ghk must not be lost
   // to the command that follows it on the same line.
-  ["bash", " ghk unlock mine && true"],
+  ["bash", " ghk unlock mine && true", true],
+  // keys unlock runs ghk unlock, so it refreshes too; other lines keep the
+  // cached answer for 30 s.
+  ["bash", " keys unlock", true],
+  ["zsh", " keys unlock --lifetime 600", true],
+  ["bash", " keys lock", false],
+  ["zsh", " true", false],
 ]) {
-  test(`${shell}: '${line}' refreshes after execution`, (t) => {
+  test(`${shell}: '${line}' ${refreshes ? "refreshes" : "keeps the cache"} after execution`, (t) => {
     const home = fs.mkdtempSync("/tmp/paf-");
     t.after(() => fs.rmSync(home, { recursive: true, force: true }));
     for (const dir of [
@@ -237,11 +243,12 @@ for (const [shell, line] of [
       '#!/bin/sh\ncat "$HOME/status"\n',
       { mode: 0o755 },
     );
-    fs.writeFileSync(
-      path.join(home, "bin/ghk"),
-      '#!/bin/sh\necho "ghtkn=unlocked org=closed pat=closed" > "$HOME/status"\n',
-      { mode: 0o755 },
-    );
+    for (const name of ["ghk", "keys"])
+      fs.writeFileSync(
+        path.join(home, "bin", name),
+        '#!/bin/sh\necho "ghtkn=unlocked org=closed pat=closed" > "$HOME/status"\n',
+        { mode: 0o755 },
+      );
     const source =
       shell === "bash"
         ? "home/dot_shell_common/prompt/bash.sh"
@@ -265,6 +272,7 @@ for (const [shell, line] of [
       .replace(/\x1b\[[0-9;]*m/g, "")
       .replace(/[\x01\x02]/g, "");
     assert.match(plain, /mine✗/);
-    assert.match(plain, /mine✓/);
+    if (refreshes) assert.match(plain, /mine✓/);
+    else assert.doesNotMatch(plain, /mine✓/);
   });
 }
