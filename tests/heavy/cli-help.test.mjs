@@ -64,6 +64,7 @@ const ROWS = [
       "mcp",
     ],
   },
+  { key: "agent-board", expect: "agent-board" },
   { key: "agent-learnings", expect: "agent-learnings" },
   { key: "agent-vm", expect: "agent-vm", subs: ["prewarm", "sync"] },
   { key: "agent-vm-node-modules", expect: "agent-vm-node-modules" },
@@ -124,12 +125,18 @@ const ROWS = [
     subs: ["check", "verify"],
   },
   { key: "keys", expect: "keys", subs: ["unlock", "lock", "status"] },
+  {
+    key: "quipu.tmpl",
+    exclude:
+      "the source is a chezmoi template and runs the quipu clone that apply builds, which the fake HOME does not have (tests/smoke/run_after_10-install-quipu covers the deployed wrapper)",
+  },
   { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
   { key: "workflow-approve", expect: "workflow-approve" },
   { key: "workflow-band-preview", expect: "workflow-band-preview" },
   { key: "workflow-cli", expect: "workflow-cli", subs: ["round", "stamp"] },
+  { key: "workflow-test-evidence", expect: "workflow-test-evidence" },
   { key: "wsl-lag-snapshot", expect: "wsl-lag-snapshot" },
 ];
 const AGENT_VM_SUBS = [
@@ -219,6 +226,7 @@ const STUB_NAMES = [
   "op",
   "tailscale",
   "ssh",
+  "mise",
 ];
 
 // ---- Table / glob matcher --------------------------------------------------
@@ -303,6 +311,8 @@ function cleanEnv() {
   // bun writes its transpiler cache under $HOME/.bun by default. That is bun's
   // own bookkeeping, not the command's effect, so keep it out of the listing.
   env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = join(tmpRoot, "bun-cache");
+  // Read by the mise stub, which answers `mise -C "$HOME" which node`.
+  env.CLI_HELP_NODE = process.execPath;
   return env;
 }
 function link(target, linkPath) {
@@ -361,6 +371,16 @@ before(() => {
     copyFileSync(join(BIN_SRC, f), dest);
     chmodSync(dest, 0o755);
   }
+  // Where safe-chain shims bun on PATH, its first run writes its CA under
+  // $HOME/.safe-chain. That is the shim's bookkeeping, not the command's
+  // effect, and it would land on whichever bun command the run happens to
+  // start first. Start bun once before any listing is taken.
+  spawnSync("bun", ["--version"], {
+    cwd: cwdRepo,
+    env: cleanEnv(),
+    stdio: "ignore",
+    timeout: LAUNCH_TIMEOUT_MS,
+  });
 });
 after(() => {
   if (tmpRoot) rmSync(tmpRoot, { recursive: true, force: true });
