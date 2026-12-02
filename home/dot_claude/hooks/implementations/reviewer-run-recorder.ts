@@ -16,17 +16,28 @@
 import {
   closeSync,
   constants as fsConstants,
+  lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
+  readFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { defineHook } from "cc-hooks-ts";
 import {
   isRecordedAgentSlug,
   REVIEWER_SLUGS,
 } from "../lib/workflow-review-core.ts";
 import { getProjectRoot } from "../lib/project-root.ts";
+import {
+  buildLedgerLine,
+  isReviewRoundOpen,
+  isWorkflowDocName,
+  parseMetadata,
+  reasonLabel,
+  type ReviewFailureReason,
+} from "../lib/workflow-review-meta.ts";
 import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
 import "../types/tool-schemas.ts";
 
@@ -43,37 +54,49 @@ const LEDGER_FILENAME = "reviewer-runs.log";
  */
 export { REVIEWER_SLUGS };
 
-function metadata(
-  prompt: string,
-  wfDir: string,
-  slug: string,
-): { suffix: string; reason?: string } {
-  const lines = prompt.split("\n");
-  const matches = lines.filter((line) => line.startsWith("workflow-review: "));
-  if (matches.length === 0) return { suffix: "" };
-  if (matches.length > 1 || !lines[0]?.startsWith("workflow-review: "))
-    return { suffix: "", reason: "multiple lines" };
-  let value: { doc?: string; round?: number; reviewer?: string };
+/** Documents larger than this are not read for the open-round judgment. */
+const MAX_DOC_BYTES = 1024 * 1024;
+
+/**
+ * Workflow documents directly in `wfDir` whose newest review round is not
+ * stamped. Unreadable or oversized files count as not open: this only decides
+ * whether a warning is shown, never what the ledger records.
+ */
+function listOpenDocs(wfDir: string): string[] {
+  let names: string[];
   try {
-    value = JSON.parse(lines[0].slice("workflow-review: ".length));
-    if (value === null || typeof value !== "object" || Array.isArray(value))
-      throw new Error();
+    names = readdirSync(wfDir).filter(isWorkflowDocName).sort();
   } catch {
-    return { suffix: "", reason: "invalid json" };
+    return [];
   }
-  if (!Number.isInteger(value.round) || (value.round ?? 0) < 1)
-    return { suffix: "", reason: "invalid round" };
-  if (
-    typeof value.reviewer !== "string" ||
-    value.reviewer.split(":").at(-1) !== slug.split(":").at(-1)
-  )
-    return { suffix: "", reason: "reviewer mismatch" };
-  if (typeof value.doc !== "string" || dirname(value.doc) !== wfDir)
-    return { suffix: "", reason: "doc outside wfDir" };
-  const name = basename(value.doc);
-  if (/[\t\r\n]/.test(name) || name === ".md" || !name.endsWith(".md"))
-    return { suffix: "", reason: "doc outside wfDir" };
-  return { suffix: `\t${name}\t${value.round}` };
+  const open: string[] = [];
+  for (const name of names) {
+    try {
+      const path = resolve(wfDir, name);
+      const stat = lstatSync(path);
+      if (!stat.isFile() || stat.size > MAX_DOC_BYTES) continue;
+      if (isReviewRoundOpen(readFileSync(path, "utf8"))) open.push(name);
+    } catch {
+      // fail-open: skip
+    }
+  }
+  return open;
+}
+
+function buildWarning(
+  reason: ReviewFailureReason,
+  openDocs: string[],
+  reviewer: string,
+): string {
+  const targets = openDocs.length > 0 ? openDocs : ["<doc>"];
+  const commands = targets
+    .map((doc) => `workflow-cli review-brief ${doc} ${reviewer}`)
+    .join(" / ");
+  const docs =
+    openDocs.length > 0
+      ? `未 stamp の round がある文書: ${openDocs.join(", ")}。`
+      : "";
+  return `[reviewer-run-recorder] この起動は文書に結び付かず、stamp に数えられない（${reasonLabel(reason)}）。${docs}review の依頼文は \`${commands}\` の出力を 1 行目から渡して作り直す。この起動が review でなければ無視してよい。`;
 }
 
 const hook = defineHook({
@@ -103,26 +126,38 @@ const hook = defineHook({
       return context.success({});
     }
 
-    const parsed = metadata(
+    const parsed = parseMetadata(
       typeof toolInput?.prompt === "string" ? toolInput.prompt : "",
       resolution.dir,
       subagentType,
     );
-    appendReviewerRun(
-      resolution.dir,
-      `${context.input.session_id}\t${subagentType}\t${new Date().toISOString()}${parsed.suffix}`,
-    );
-    if (parsed.reason)
-      return context.json({
-        event: "PostToolUse",
-        output: {
-          hookSpecificOutput: {
-            hookEventName: "PostToolUse",
-            additionalContext: `workflow-review: ${parsed.reason}; this run was recorded without a document, so stamp will not count it. Relaunch the reviewer with the workflow-review line printed by \`workflow-cli round\` or \`stamp\`, placed on line 1.`,
-          },
+    const line = buildLedgerLine({
+      session: context.input.session_id,
+      subagentType,
+      at: new Date().toISOString(),
+      result: parsed,
+    });
+    // A subagent_type that cannot be written safely is neither recorded nor
+    // reported: the launch is not one `stamp` could ever count.
+    if (line === null) return context.success({});
+    appendReviewerRun(resolution.dir, line);
+    if (parsed.ok) return context.success({});
+    const openDocs = listOpenDocs(resolution.dir);
+    if (parsed.reason === "no-line" && openDocs.length === 0)
+      return context.success({});
+    return context.json({
+      event: "PostToolUse",
+      output: {
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: buildWarning(
+            parsed.reason,
+            openDocs,
+            subagentType.split(":").at(-1) ?? subagentType,
+          ),
         },
-      });
-    return context.success({});
+      },
+    });
   },
 });
 

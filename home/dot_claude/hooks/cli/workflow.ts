@@ -98,6 +98,7 @@ import {
 } from "../lib/workflow-paths.ts";
 import {
   bareSlug,
+  buildReviewBrief,
   computeDesignHash,
   computeDocumentHash,
   countReviewerOutputsRounds,
@@ -114,6 +115,12 @@ import {
   sanitizeExtensionReason,
   SPEC_NORMALIZERS,
 } from "../lib/workflow-review-core.ts";
+import {
+  isWorkflowDocName,
+  LEGACY_ROW_LABEL,
+  parseLedgerLine,
+  reasonLabel,
+} from "../lib/workflow-review-meta.ts";
 import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
 import {
   collectCodexReviewRuns,
@@ -450,6 +457,8 @@ export function runWorkflowCli(
       return withCommandHelp(cmdStamp(rest, deps), "stamp");
     case "sync":
       return cmdSync(rest, deps);
+    case "review-brief":
+      return cmdReviewBrief(rest, deps);
     case "review-request":
       return cmdReviewRequest(rest, deps);
     case "triage":
@@ -460,7 +469,7 @@ export function runWorkflowCli(
       return cmdReset(rest, deps);
     default:
       return err(
-        `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|sync|review-request|triage|ask-approval|reset> [doc] [--flags]`,
+        `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|sync|review-brief|review-request|triage|ask-approval|reset> [doc] [--flags]`,
       );
   }
 }
@@ -502,7 +511,7 @@ const WORKFLOW_HELP = `usage: workflow-cli <command> [doc] [--flags]
 
 flow:
   1. round: workflow-cli round <doc>
-  2. reviewer: run the reviewers and fill every - verdict: line; Codex uses review-request then sync
+  2. reviewer: run each reviewer with the stdout of workflow-cli review-brief <doc> <reviewer> as its prompt, then fill every - verdict: line; Codex uses review-request then sync
   3. impl-notes: write implementation findings to <wfDir>/impl-notes.md under ## <doc> Round R
   4. triage: workflow-cli triage <doc> --adopted N --excluded M --plan P --impl I
   5. stamp: workflow-cli stamp <doc> --verdict pass --reviewers a+b
@@ -522,6 +531,7 @@ commands:
   triage <doc>                record the intent alignment triage result
   ask-approval                print the approval question text
   sync <doc>                  import verified Codex/casm reviews and user approval
+  review-brief <doc> <reviewer>  print the prompt to launch a reviewer with (line 1 ties the run to the round)
   review-request <doc>        register a Codex or casm (--via casm) reviewer assignment; optionally bind prompt SHA-256 (--seal-nonce)
   reset                       archive the workflow dir contents (needs --confirm)
 
@@ -1115,7 +1125,7 @@ function cmdRound(
       ? `re-run: ${roundPlan.rerun.join(", ")}; carried: ${roundPlan.carried.join(", ") || "none"}`
       : `re-run: all always-on reviewers${currentRound > 0 ? " (full round)" : ""}`;
   return ok(
-    `inserted "## Reviewer Outputs (Round ${nextRound})" into ${docName}\n${summary}\n${rerun.map((reviewer) => reviewMetadata(docPath, nextRound, reviewer)).join("\n")}\n${extensionNote}${provenanceLines(wfDir, source, docPath)}${hasAdditional ? "\n追加の reviewer を走らせないときは、その節に - verdict: failed (skipped) と書く" : ""}`,
+    `inserted "## Reviewer Outputs (Round ${nextRound})" into ${docName}\n${summary}\n${rerun.map((reviewer) => `workflow-cli review-brief ${docName} ${reviewer}`).join("\n")}\n${extensionNote}${provenanceLines(wfDir, source, docPath)}${hasAdditional ? "\n追加の reviewer を走らせないときは、その節に - verdict: failed (skipped) と書く" : ""}`,
     [warning, ...warnings].filter(Boolean).join("\n") || null,
   );
 }
@@ -1190,39 +1200,43 @@ function readLedgerSlugsAtOrAfter(
     return slugs;
   }
   for (const line of content.split("\n")) {
-    if (!line) continue;
-    const parts = line.split("\t");
-    const subagentType = parts[1];
-    const at = parts[2];
-    if (!subagentType || !at) continue;
+    const row = parseLedgerLine(line);
+    // Only a 5-column row names a document and round; 3- and 4-column rows
+    // never count, whatever their 4th column holds.
     if (
-      parts.length === 5 &&
-      parts[3] === doc &&
-      parts[4] === String(round) &&
-      at >= baselineIso
+      row?.kind === "doc" &&
+      row.doc === doc &&
+      row.round === round &&
+      row.at >= baselineIso
     ) {
-      slugs.add(bareSlug(subagentType));
+      slugs.add(bareSlug(row.subagentType));
     }
   }
   return slugs;
 }
 
-function reviewMetadata(doc: string, round: number, reviewer: string): string {
-  return `workflow-review: ${JSON.stringify({ doc, round, reviewer })}`;
-}
-
+/**
+ * Why a reviewer's launches did not count: the newest unlinked row's reason
+ * (4 columns, shown as a fixed Japanese label), the legacy 3-column label, and
+ * each document the launches were recorded for.
+ */
 function ledgerHints(path: string, slug: string): string[] {
   try {
-    return readFileSync(path, "utf8")
+    const rows = readFileSync(path, "utf8")
       .split("\n")
-      .flatMap((line) => {
-        const parts = line.split("\t");
-        if (!parts[1] || bareSlug(parts[1]) !== slug) return [];
-        if (parts.length === 3) return ["文書の分からない記録"];
-        if (parts.length === 5 && parts[3] && parts[4])
-          return [`recorded for ${parts[3]} round ${parts[4]}`];
-        return [];
-      });
+      .map(parseLedgerLine)
+      .filter(
+        (row): row is NonNullable<typeof row> =>
+          row !== null && bareSlug(row.subagentType) === slug,
+      );
+    const hints: string[] = [];
+    const unlinked = rows.filter((row) => row.kind !== "doc").at(-1);
+    if (unlinked?.kind === "reason") hints.push(reasonLabel(unlinked.reason));
+    else if (unlinked?.kind === "legacy") hints.push(LEGACY_ROW_LABEL);
+    for (const row of rows)
+      if (row.kind === "doc")
+        hints.push(`recorded for ${row.doc} round ${row.round}`);
+    return hints;
   } catch {
     return [];
   }
@@ -1456,7 +1470,7 @@ function cmdStamp(
     for (const slug of missing) {
       const hints = [...new Set(ledgerHints(ledgerPath, slug))];
       if (hints.length) stderrParts.push(`${slug}: ${hints.join(", ")}`);
-      stderrParts.push(reviewMetadata(docPath, currentRound, slug));
+      stderrParts.push(`workflow-cli review-brief ${docName} ${slug}`);
     }
     return { exitCode: 1, stdout: "", stderr: `${stderrParts.join("\n")}\n` };
   }
@@ -1763,6 +1777,75 @@ function readCodexRequests(wfDir: string): CodexReviewRequest[] {
         ...(typeof row.target === "string" ? { target: row.target } : {}),
       };
     });
+}
+
+/**
+ * `review-brief <doc> <reviewer>`: the prompt a reviewer is launched with.
+ * A document is accepted only as a workflow document directly in the workflow
+ * dir (by name, or by an absolute path that normalizes into it) and only as a
+ * regular file, so a brief never makes a reviewer read outside the dir. On any
+ * failure stdout stays empty, so the output can be passed on as a prompt
+ * without a check.
+ */
+function cmdReviewBrief(
+  args: string[],
+  deps: RunWorkflowCliDeps,
+): RunWorkflowCliResult {
+  const { positional, flags } = parseArgs(args);
+  const [docArg, reviewer] = positional;
+  if (!docArg || !reviewer)
+    return err(
+      "review-brief requires <doc> <reviewer>, e.g. workflow-cli review-brief spec.md logic-validator",
+    );
+  const resolvedDir = resolveTargetWfDir(flags, deps);
+  if (resolvedDir.error !== undefined) return err(resolvedDir.error);
+  const wfDir = resolve(resolvedDir.wfDir);
+  if (/[\u0000-\u001f\u007f]/.test(docArg))
+    return err("review-brief: the document argument has a control character");
+  const docPath = isAbsolute(docArg) ? resolve(docArg) : resolve(wfDir, docArg);
+  const docName = basename(docPath);
+  if (
+    (!isAbsolute(docArg) && docArg !== docName) ||
+    dirname(docPath) !== wfDir ||
+    !isWorkflowDocName(docName)
+  )
+    return err(
+      "review-brief: the document must be spec.md, plan.md or plan-N.md in the workflow dir",
+    );
+  if (!isRecordedAgentSlug(reviewer) || /[\u0000-\u001f\u007f]/.test(reviewer))
+    return err("review-brief: the reviewer is not a known reviewer subagent");
+  let content: string;
+  try {
+    if (!lstatSync(docPath).isFile())
+      return err(`review-brief: ${docName} is not a regular file`);
+    content = readFileSync(docPath, "utf-8");
+  } catch {
+    return err(`review-brief: cannot read ${docName} in the workflow dir`);
+  }
+  const round = countReviewerOutputsRounds(content);
+  if (round === 0)
+    return err(
+      `review-brief: ${docName} has no review round yet; run \`workflow-cli round ${docName}\` first`,
+    );
+  const paths = resolveWorkflowPaths(wfDir);
+  const documentType = getWorkflowDocumentType(docPath) ?? "plan";
+  try {
+    return ok(
+      `${buildReviewBrief({
+        docPath,
+        round,
+        reviewer: bareSlug(reviewer),
+        documentType,
+        researchPath: existsSync(paths.research) ? paths.research : null,
+        specPath: existsSync(paths.spec) ? paths.spec : null,
+      })}\n`,
+      resolvedDir.warning,
+    );
+  } catch (error) {
+    return err(
+      error instanceof Error ? error.message : "review-brief: cannot build",
+    );
+  }
 }
 
 function cmdReviewRequest(

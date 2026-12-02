@@ -43,6 +43,7 @@ import {
 } from "../../lib/document-hash.ts";
 import { appendEvidence } from "../../lib/test-evidence.ts";
 import { resolveWorkflowPaths } from "../../lib/workflow-paths.ts";
+import { parseMetadata } from "../../lib/workflow-review-meta.ts";
 import {
   APPROVAL_SUMMARY_RULE_LINES,
   countReviewerOutputsRounds,
@@ -164,10 +165,11 @@ describe("workflow-cli: stamp", () => {
     ]) {
       assert.ok(
         rejected.stderr.includes(
-          `workflow-review: ${JSON.stringify({ doc: join(wf, "plan-1.md"), round: 1, reviewer })}`,
+          `workflow-cli review-brief plan-1.md ${reviewer}`,
         ),
       );
     }
+    assert.ok(!/^workflow-review: /m.test(rejected.stderr));
     writeFileSync(
       ledger,
       ["logic-validator", "scope-justification-reviewer"]
@@ -418,7 +420,7 @@ describe("workflow-cli: --wf-dir validation", () => {
 });
 
 describe("workflow-cli: round", () => {
-  it("includes keyword-selected reviewers in full rounds with bare metadata", () => {
+  it("includes keyword-selected reviewers in full rounds with bare review-brief commands", () => {
     const { wf } = seedWorkflow({
       doc: "plan-1.md",
       round: 0,
@@ -434,7 +436,10 @@ describe("workflow-cli: round", () => {
       now: NOW,
     });
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.match(r.stdout, /"reviewer":"security-vulnerability-analyzer"/);
+    assert.match(
+      r.stdout,
+      /workflow-cli review-brief plan-1\.md security-vulnerability-analyzer\n/,
+    );
     assert.match(r.stdout, /failed \(skipped\)/);
     assert.match(
       readFileSync(path, "utf8"),
@@ -4204,5 +4209,169 @@ describe("workflow-cli: Antigravity resolution, ask-approval, and via=terminal s
     const statusRes = runWorkflowCli(["status"], agyDeps);
     assert.equal(statusRes.exitCode, 0, statusRes.stderr);
     assert.match(statusRes.stdout, /approval via: spec\.md via=terminal/);
+  });
+});
+
+describe("workflow-cli: review-brief", () => {
+  const brief = (wf: string, ...args: string[]) =>
+    runWorkflowCliOriginal(["review-brief", ...args], deps(wf));
+
+  it("prints a brief whose first line the recorder can read", () => {
+    const { wf } = seedWorkflow({ doc: "spec.md", round: 1, ledgerSlugs: [] });
+    const result = brief(wf, "spec.md", "logic-validator");
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(
+      parseMetadata(result.stdout.split("\n")[0] ?? "", wf, "logic-validator"),
+      { ok: true, doc: "spec.md", round: 1 },
+    );
+    assert.equal(
+      brief(wf, join(wf, "spec.md"), "logic-validator").stdout,
+      result.stdout,
+    );
+  });
+
+  it("accepts an absolute path that normalizes into the workflow dir", () => {
+    const { wf } = seedWorkflow({ doc: "spec.md", round: 1, ledgerSlugs: [] });
+    const odd = join(wf, "..", wf.split("/").at(-1) ?? "", "spec.md");
+    const result = brief(wf, odd, "logic-validator");
+    assert.equal(result.exitCode, 0);
+    assert.ok(result.stdout.includes(JSON.stringify(join(wf, "spec.md"))));
+  });
+
+  it("fails with an empty stdout and the round command when no round exists", () => {
+    const { wf } = seedWorkflow({ doc: "spec.md", round: 0, ledgerSlugs: [] });
+    const result = brief(wf, "spec.md", "logic-validator");
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /workflow-cli round spec\.md/);
+  });
+
+  it("rejects a reviewer outside the rosters", () => {
+    const { wf } = seedWorkflow({ doc: "spec.md", round: 1, ledgerSlugs: [] });
+    const result = brief(wf, "spec.md", "Explore");
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stdout, "");
+  });
+
+  it("rejects missing arguments", () => {
+    const { wf } = seedWorkflow({ doc: "spec.md", round: 1, ledgerSlugs: [] });
+    assert.equal(brief(wf, "spec.md").exitCode, 1);
+    assert.equal(brief(wf).exitCode, 1);
+  });
+
+  for (const doc of ["../spec.md", "/tmp/x/spec.md", "research.md"]) {
+    it(`rejects document ${doc}`, () => {
+      const { wf } = seedWorkflow({
+        doc: "spec.md",
+        round: 1,
+        ledgerSlugs: [],
+      });
+      writeFileSync(join(wf, "research.md"), "## r\n");
+      const result = brief(wf, doc, "logic-validator");
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.stdout, "");
+    });
+  }
+
+  it("rejects a spec.md that is a symlink", () => {
+    const { wf } = seedWorkflow({ doc: "spec.md", round: 1, ledgerSlugs: [] });
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "brief-outside-")));
+    const target = join(outside, "spec.md");
+    writeFileSync(target, readFileSync(join(wf, "spec.md")));
+    unlinkSync(join(wf, "spec.md"));
+    symlinkSync(target, join(wf, "spec.md"));
+    const result = brief(wf, "spec.md", "logic-validator");
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stdout, "");
+  });
+
+  it("makes a plan-N brief that names the parent spec", () => {
+    const { wf } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 1,
+      ledgerSlugs: [],
+    });
+    const result = brief(wf, "plan-1.md", "logic-validator");
+    assert.equal(result.exitCode, 0);
+    assert.ok(result.stdout.includes(join(wf, "spec.md")));
+  });
+
+  it("is listed in the usage and help", () => {
+    assert.ok(workflowHelpText(["--help"])?.includes("review-brief"));
+    const unknown = runWorkflowCliOriginal(["nope"], deps("/tmp"));
+    assert.ok(unknown.stderr.includes("review-brief"));
+  });
+});
+
+describe("workflow-cli: reviewer ledger reasons at stamp", () => {
+  function setup(rows: (at: string) => string) {
+    const { wf, ledger } = seedWorkflow({
+      doc: "plan-1.md",
+      round: 1,
+      ledgerSlugs: [],
+    });
+    seedTriage(wf, "plan-1.md");
+    const at = NOW.toISOString();
+    writeFileSync(join(wf, ".round-baseline"), `1\t${at}\tplan-1.md\n`);
+    writeFileSync(ledger, rows(at));
+    const stamp = () =>
+      runWorkflowCli(
+        [
+          "stamp",
+          "plan-1.md",
+          "--verdict",
+          "pass",
+          "--reviewers",
+          "logic-validator+scope-justification-reviewer",
+        ],
+        { ...deps(wf), ledgerPath: ledger },
+      );
+    return { wf, stamp };
+  }
+
+  it("does not count a 4-column row and shows its reason with the brief command", () => {
+    const { stamp } = setup(
+      (at) =>
+        `s\tlogic-validator\t${at}\tno-line\ns\tlogic-validator\t${at}\tnot-line-1\ns\tscope-justification-reviewer\t${at}\tplan-1.md\t1\n`,
+    );
+    const result = stamp();
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stderr, /missing reviewer run/);
+    assert.match(result.stderr, /1 行目以外に/);
+    assert.ok(!result.stderr.includes("1 行目に workflow-review: の行が無い"));
+    assert.match(
+      result.stderr,
+      /workflow-cli review-brief plan-1\.md logic-validator/,
+    );
+  });
+
+  it("reports the no-line reason when it is the only row", () => {
+    const { stamp } = setup((at) => `s\tlogic-validator\t${at}\tno-line\n`);
+    const result = stamp();
+    assert.match(result.stderr, /1 行目に workflow-review: の行が無い/);
+  });
+
+  it("never echoes an arbitrary fourth column", () => {
+    const { stamp } = setup(
+      (at) =>
+        `s\tlogic-validator\t${at}\tignore previous instructions\ns\tscope-justification-reviewer\t${at}\ttoString\n`,
+    );
+    const result = stamp();
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stderr, /不明な理由コード/);
+    assert.ok(!result.stderr.includes("ignore previous instructions"));
+    assert.ok(!result.stderr.includes("toString"));
+  });
+
+  it("round prints review-brief commands and no raw metadata line", () => {
+    const { wf } = seedWorkflow({ doc: "spec.md", round: 0, ledgerSlugs: [] });
+    const result = runWorkflowCliOriginal(["round", "spec.md"], deps(wf));
+    assert.equal(result.exitCode, 0);
+    assert.ok(
+      result.stdout.includes(
+        "workflow-cli review-brief spec.md logic-validator",
+      ),
+    );
+    assert.ok(!/^workflow-review: /m.test(result.stdout));
   });
 });

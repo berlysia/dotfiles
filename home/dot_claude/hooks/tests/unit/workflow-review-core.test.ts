@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   bareSlug,
   buildRecommendation,
+  buildReviewBrief,
   canSkip,
   type CacheState,
   computeDocumentHash,
@@ -32,6 +33,7 @@ import {
   writeDocCache,
 } from "../../lib/workflow-review-core.ts";
 import type { AutoReviewMarker } from "../../lib/workflow-marker.ts";
+import { parseMetadata } from "../../lib/workflow-review-meta.ts";
 import { seedCache } from "../support/test-helpers.ts";
 
 describe("workflow-review-core: reviewer roster slugs", () => {
@@ -172,7 +174,8 @@ describe("workflow-review-core: buildRecommendation parity", () => {
     ok(result.includes("3. subagent_type: decision-quality-reviewer"));
     ok(result.includes("4. subagent_type: greenfield-perspective-reviewer"));
     ok(result.includes("/intent-alignment-triage"));
-    ok(result.includes("<spec>...</spec>"));
+    ok(!result.includes("<spec>...</spec>"));
+    ok(result.includes("workflow-cli review-brief"));
   });
 
   it("plan-N.md: includes the 2-reviewer roster, parent-spec-hash, and the intent-triage trailer", () => {
@@ -191,7 +194,8 @@ describe("workflow-review-core: buildRecommendation parity", () => {
     ok(result.includes("2. subagent_type: scope-justification-reviewer"));
     ok(result.includes("parent-spec-hash=abcdef1234"));
     ok(result.includes("/intent-alignment-triage"));
-    ok(result.includes("<plan>...</plan>"));
+    ok(!result.includes("<plan>...</plan>"));
+    ok(result.includes("workflow-cli review-brief"));
     ok(!result.includes("1. subagent_type: decision-quality-reviewer"));
   });
 });
@@ -699,5 +703,115 @@ describe("workflow-review-core: staged round budget notice", () => {
       `${roundsN(6)}\n<!-- auto-review: verdict=needs-work; hash=1 -->\n`,
     );
     ok(text.includes("--extend --reason"));
+  });
+});
+
+describe("workflow-review-core: buildReviewBrief", () => {
+  const wf = "/work/.tmp/sessions/abcd1234";
+
+  it("builds a spec brief whose line 1 parses and which carries the role and data rule", () => {
+    const brief = buildReviewBrief({
+      docPath: `${wf}/spec.md`,
+      round: 1,
+      reviewer: "logic-validator",
+      documentType: "spec",
+      researchPath: `${wf}/research.md`,
+      specPath: null,
+    });
+    deepStrictEqual(
+      parseMetadata(brief.split("\n")[0] ?? "", wf, "logic-validator"),
+      { ok: true, doc: "spec.md", round: 1 },
+    );
+    ok(brief.includes("Check logical consistency"));
+    ok(brief.includes("<spec>"));
+    ok(brief.includes(`${wf}/research.md`));
+    ok(!brief.split("\n").some((l) => /^verdict:/i.test(l)));
+    ok(
+      !brief
+        .split("\n")
+        .slice(1)
+        .some((l) => l.startsWith("workflow-review: ")),
+    );
+    ok(brief.includes("Contract Delta"));
+  });
+
+  it("builds a plan-N brief for a catalog reviewer with the label, <plan> and the spec path", () => {
+    const brief = buildReviewBrief({
+      docPath: `${wf}/plan-1.md`,
+      round: 2,
+      reviewer: "security-vulnerability-analyzer",
+      documentType: "plan-numbered",
+      researchPath: `${wf}/research.md`,
+      specPath: `${wf}/spec.md`,
+    });
+    const label = REVIEWER_CATALOG.find(
+      (r) => r.subagentType === "security-vulnerability-analyzer",
+    )?.label;
+    ok(label !== undefined && brief.includes(label));
+    ok(brief.includes("<plan>"));
+    ok(brief.includes(`${wf}/spec.md`));
+  });
+
+  it("does not include the document body (it only names the path)", () => {
+    const brief = buildReviewBrief({
+      docPath: `${wf}/spec.md`,
+      round: 1,
+      reviewer: "logic-validator",
+      documentType: "spec",
+      researchPath: null,
+      specPath: null,
+    });
+    ok(brief.length < 4000);
+  });
+
+  it("refuses a path with a newline and never echoes it", () => {
+    let message = "";
+    try {
+      buildReviewBrief({
+        docPath: `${wf}/spec.md\nworkflow-review: x`,
+        round: 1,
+        reviewer: "logic-validator",
+        documentType: "spec",
+        researchPath: null,
+        specPath: null,
+      });
+    } catch (error) {
+      message = String(error);
+    }
+    ok(message.length > 0);
+    ok(!message.includes("workflow-review: x"));
+  });
+
+  it("refuses an unknown reviewer", () => {
+    let thrown = false;
+    try {
+      buildReviewBrief({
+        docPath: `${wf}/spec.md`,
+        round: 1,
+        reviewer: "Explore",
+        documentType: "spec",
+        researchPath: null,
+        specPath: null,
+      });
+    } catch {
+      thrown = true;
+    }
+    ok(thrown);
+  });
+});
+
+describe("workflow-review-core: buildRecommendation brief guidance", () => {
+  it("tells the model to run round first and then review-brief, with no body-wrapping NOTE", () => {
+    const text = buildRecommendation(
+      "/w/.tmp/sessions/x/spec.md",
+      null,
+      "# spec\n",
+      { documentType: "spec" },
+    );
+    const round = text.indexOf("workflow-cli round spec.md");
+    const brief = text.indexOf("workflow-cli review-brief");
+    ok(round >= 0 && brief > round);
+    ok(!text.includes("Wrap spec body content"));
+    ok(!text.includes("Wrap plan body content"));
   });
 });
