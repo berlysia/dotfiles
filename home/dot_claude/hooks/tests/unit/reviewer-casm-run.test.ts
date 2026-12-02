@@ -18,6 +18,8 @@ import { REVIEWER_SLUGS } from "../../lib/workflow-review-core.ts";
 import { sharedTmpPaths } from "../../lib/shared-tmp.ts";
 import { captureBashAll } from "../../../../dot_local/share/delegation/capture.ts";
 import {
+  AGENT_MODEL_PATTERNS,
+  CASM_ENV_DROP_PREFIXES,
   PROMPT_MAX_BYTES,
   reviewerInstructions,
   runCasmReviewer,
@@ -892,5 +894,212 @@ describe("reviewer-casm-run", () => {
       else process.env.XDG_STATE_HOME = prevXdgState;
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe("reviewer-casm-run: agy agent", () => {
+  const agyEnvNames = [
+    "ANTIGRAVITY_AGENT",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_TRAJECTORY_ID",
+    "ANTIGRAVITY_APP_DATA_DIR",
+    "ANTIGRAVITY_PROJECT_ID",
+    "ANTIGRAVITY_SOURCE_METADATA",
+    "ANTIGRAVITY_LS_ADDRESS",
+    "ANTIGRAVITY_LS_CSRF_TOKEN",
+    "ANTIGRAVITY_CLI_VERSION",
+    "ANTIGRAVITY_EXTRA",
+  ];
+
+  async function runAgy(
+    fx: ReturnType<typeof setupFixture>,
+    overrides: Record<string, string>,
+    casm: { code: number; stdout?: string },
+  ) {
+    const nonce = "a".repeat(32);
+    const header = `workflow-review: ${JSON.stringify({ doc: join(fx.wfDir, "plan-3.md"), round: 1, reviewer: "logic-validator", nonce })}`;
+    const delegation: string[][] = [];
+    const spawned: string[][] = [];
+    const env: Record<string, string> = {
+      CODEX_THREAD_ID: "sess-agy",
+      REVIEWER_CASM_AGENTS_DIR: fx.agentsDir,
+    };
+    for (const name of agyEnvNames) env[name] = "v";
+    delete env.ANTIGRAVITY_CONVERSATION_ID; // keep CODEX_THREAD_ID as the session
+    const result = await runCasmReviewer(
+      baseArgs(fx, {
+        "--agent": "agy",
+        "--model": "gemini-4-carbon-low",
+        ...overrides,
+      }),
+      env,
+      {
+        isGitWorkTree: async () => true,
+        runWorkflowCli: async (_bin, args) => ({
+          code: 0,
+          stderr: "",
+          stdout: JSON.stringify(
+            args.includes("--seal-nonce")
+              ? { via: "casm", sealed: true }
+              : { via: "casm", nonce, message_prefix: header },
+          ),
+        }),
+        runDelegation: async (args) => {
+          delegation.push(args);
+          return args[0] === "open"
+            ? "d-0123456789ab agy-cli gemini-4-carbon-low high\n"
+            : "";
+        },
+        execCasm: async (opts) => {
+          spawned.push(opts.args);
+          for (const name of agyEnvNames)
+            assert.equal(opts.env[name], undefined, name);
+          return {
+            code: casm.code,
+            signal: null,
+            stderr: "agy failed\n",
+            stdout:
+              casm.stdout ??
+              JSON.stringify({
+                schemaVersion: 1,
+                handle: "agy:1",
+                cwd: fx.root,
+                status: "done",
+                mode: "read-only",
+                board: { access: "none" },
+                turns: [
+                  {
+                    status: "done",
+                    startedAt: "2026-11-30T08:00:00.000Z",
+                    promptFirstLine: header,
+                    promptSha256: createHash("sha256")
+                      .update(opts.prompt)
+                      .digest("hex"),
+                  },
+                ],
+                result: "verdict: pass",
+              }),
+          };
+        },
+      },
+    );
+    return { result, delegation, spawned };
+  }
+
+  it("runs casm spawn agy, opens the ledger as agy-cli, and drops every ANTIGRAVITY_* variable", async () => {
+    const fx = setupFixture();
+    try {
+      const { result, delegation, spawned } = await runAgy(fx, {}, { code: 0 });
+      assert.equal(result.code, 0, result.stdout);
+      assert.equal(spawned[0]?.[1], "agy");
+      assert.equal(delegation[0]?.[0], "open");
+      assert.equal(delegation[1]?.[0], "close");
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("opens with harness agy-cli", async () => {
+    const fx = setupFixture();
+    try {
+      const stdins: string[] = [];
+      const nonce = "b".repeat(32);
+      const header = `workflow-review: ${JSON.stringify({ doc: join(fx.wfDir, "plan-3.md"), round: 1, reviewer: "logic-validator", nonce })}`;
+      await runCasmReviewer(
+        baseArgs(fx, { "--agent": "agy", "--model": "claude-opus-5-5-low" }),
+        { CODEX_THREAD_ID: "s", REVIEWER_CASM_AGENTS_DIR: fx.agentsDir },
+        {
+          isGitWorkTree: async () => true,
+          runWorkflowCli: async (_b, args) => ({
+            code: 0,
+            stderr: "",
+            stdout: JSON.stringify(
+              args.includes("--seal-nonce")
+                ? { via: "casm", sealed: true }
+                : { via: "casm", nonce, message_prefix: header },
+            ),
+          }),
+          runDelegation: async (_args, _e, _s, stdin) => {
+            if (stdin !== undefined) stdins.push(stdin);
+            return "d-0123456789ab agy-cli claude-opus-5-5-low high\n";
+          },
+          execCasm: async () => ({
+            code: 1,
+            signal: null,
+            stdout: "",
+            stderr: "",
+          }),
+        },
+      );
+      const opened = JSON.parse(stdins[0] ?? "{}");
+      assert.equal(opened.harness, "agy-cli");
+      assert.equal(opened.model, "claude-opus-5-5-low");
+      assert.equal(opened.effort, "high");
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("rejects models outside the agy shape and still requires --effort", async () => {
+    const fx = setupFixture();
+    try {
+      for (const model of ["gpt-6-luna", "sonnet", "Gemini-4"]) {
+        const { result, spawned } = await runAgy(
+          fx,
+          { "--model": model },
+          { code: 0 },
+        );
+        assert.equal(result.code, 1, model);
+        assert.match(result.stdout, /bad-arguments: model/);
+        assert.equal(spawned.length, 0);
+      }
+      const args = baseArgs(fx, {
+        "--agent": "agy",
+        "--model": "gemini-4-carbon-low",
+      });
+      const i = args.indexOf("--effort");
+      args.splice(i, 2);
+      let spawnedCount = 0;
+      const r = await runCasmReviewer(
+        args,
+        { REVIEWER_CASM_AGENTS_DIR: fx.agentsDir },
+        {
+          isGitWorkTree: async () => true,
+          execCasm: async () => {
+            spawnedCount += 1;
+            return { code: 0, signal: null, stdout: "", stderr: "" };
+          },
+        },
+      );
+      assert.notEqual(r.code, 0);
+      assert.equal(spawnedCount, 0);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("closes the ledger with --reason error when casm exits non-zero", async () => {
+    const fx = setupFixture();
+    try {
+      const { result, delegation } = await runAgy(
+        fx,
+        {},
+        { code: 1, stdout: "" },
+      );
+      assert.equal(result.code, 1, result.stdout);
+      const close = delegation.find((a) => a[0] === "close");
+      assert.ok(close);
+      assert.equal(close[close.indexOf("--reason") + 1], "error");
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("exports the ANTIGRAVITY_ drop prefix and an agy pattern", () => {
+    assert.deepEqual(
+      [...CASM_ENV_DROP_PREFIXES],
+      ["REVIEWER_", "ANTIGRAVITY_"],
+    );
+    assert.ok(AGENT_MODEL_PATTERNS.agy.test("gemini-4-carbon-low"));
   });
 });

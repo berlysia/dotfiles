@@ -99,10 +99,10 @@ export const CASM_ENV_DROP_KEYS = [
   ...EXTRA_GIT_VARS,
 ] as const;
 
-export const CASM_ENV_DROP_PREFIXES = ["DELEGATION_"] as const;
+export const CASM_ENV_DROP_PREFIXES = ["DELEGATION_", "ANTIGRAVITY_"] as const;
 
-export type LaunchAgent = "codex" | "claude";
-export type LaunchHarness = "codex-cli" | "claude-cli";
+export type LaunchAgent = "codex" | "claude" | "agy";
+export type LaunchHarness = "codex-cli" | "claude-cli" | "agy-cli";
 export type LaunchMode = "read-only" | "worktree" | "in-place";
 export type LaunchBoard = "none" | "write" | "rw";
 
@@ -150,7 +150,8 @@ export type ParsedLaunchArgs = {
   agent: LaunchAgent;
   harness: LaunchHarness;
   model: string;
-  effort: Exclude<Effort, "unknown">;
+  // "unknown" only for agy launched without --effort.
+  effort: Effort;
   briefFile: string;
   dir: string;
   mode: LaunchMode;
@@ -381,12 +382,16 @@ export function parseLaunchArgs(
   }
 
   const rawAgent = seen.get("--agent") ?? "codex";
-  if (rawAgent !== "codex" && rawAgent !== "claude") {
-    return { ok: false, error: "--agent must be codex or claude" };
+  if (rawAgent !== "codex" && rawAgent !== "claude" && rawAgent !== "agy") {
+    return { ok: false, error: "--agent must be codex, claude, or agy" };
   }
   const agent: LaunchAgent = rawAgent;
   const harness: LaunchHarness =
-    agent === "claude" ? "claude-cli" : "codex-cli";
+    agent === "claude"
+      ? "claude-cli"
+      : agent === "agy"
+        ? "agy-cli"
+        : "codex-cli";
 
   const model = seen.get("--model");
   if (
@@ -399,13 +404,19 @@ export function parseLaunchArgs(
   }
 
   const rawEffort = seen.get("--effort");
-  if (!isOneOf(VALID_EFFORTS, rawEffort)) {
+  // agy models carry their effort in the model name, so --effort is optional
+  // there; every other agent still requires it.
+  let effort: Effort;
+  if (rawEffort === undefined && agent === "agy") {
+    effort = "unknown";
+  } else if (isOneOf(VALID_EFFORTS, rawEffort)) {
+    effort = rawEffort;
+  } else {
     return {
       ok: false,
       error: `--effort must be one of: ${VALID_EFFORTS.join(", ")}`,
     };
   }
-  const effort = rawEffort;
 
   const briefFile = seen.get("--brief-file");
   if (briefFile === undefined || !isNormalizedAbsFilePath(briefFile)) {
@@ -1168,8 +1179,7 @@ export async function runLaunchWithIo(
         parsed.agent,
         "--model",
         parsed.model,
-        "--effort",
-        parsed.effort,
+        ...(parsed.effort === "unknown" ? [] : ["--effort", parsed.effort]),
         ...modeArgs,
         "--board",
         parsed.board,

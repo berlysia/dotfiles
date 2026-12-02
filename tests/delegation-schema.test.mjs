@@ -6,6 +6,8 @@ import {
 } from "../home/dot_claude/scripts/reviewer-casm-run.ts";
 import {
   EFFORTS,
+  HARNESSES,
+  MODEL_SHAPES,
   buildDelegationRow,
   displayModel,
   formatNote,
@@ -390,4 +392,86 @@ test("destination table: every row has a model and (harness, model) is unique", 
     assert.equal(seen.has(key), false, key);
     seen.add(key);
   }
+});
+
+const AGY_KNOWN_MODELS = [
+  "gemini-4-neon-low",
+  "gemini-4-neon-medium",
+  "gemini-4-neon-high",
+  "gemini-4-neon-xhigh",
+  "gemini-4-carbon-low",
+  "gemini-4-carbon-medium",
+  "gemini-4-carbon-high",
+  "gemini-4-carbon",
+  "gemini-4-hydrogen-low",
+  "gemini-4-hydrogen-medium",
+  "gemini-4-hydrogen-high",
+  "gemini-4-hydrogen-xhigh",
+  "gemini-pro-orchestrator",
+  "gemini-pro-orchestrator-neon",
+  "gemini-pro-orchestrator-argon",
+  "claude-opus-5-5-low",
+  "claude-opus-5-5-medium",
+  "claude-opus-5-5-high",
+  "claude-sonnet-5-5-low",
+  "claude-sonnet-5-5-medium",
+  "claude-sonnet-5-5-high",
+];
+
+test("agy-cli is a harness; its 21 known models normalize and display verbatim", () => {
+  assert.equal(AGY_KNOWN_MODELS.length, 21);
+  assert.ok(HARNESSES.includes("agy-cli"));
+  for (const model of AGY_KNOWN_MODELS) {
+    assert.equal(normalizeModel("agy-cli", model), model);
+    assert.equal(displayModel(model), model);
+    assert.ok(KNOWN_MODELS.includes(model), model);
+  }
+  assert.equal(
+    KNOWN_MODELS.filter((m) => /^(gemini-|claude-)/.test(m)).length,
+    21,
+  );
+});
+
+test("agy-cli accepts unlisted gemini-/claude- shapes but displays them hashed", () => {
+  assert.equal(normalizeModel("agy-cli", "gemini-5-new"), "gemini-5-new");
+  assert.match(displayModel("gemini-5-new"), /^m-[0-9a-f]{6}$/);
+  for (const model of [
+    "gpt-6-luna",
+    "sonnet",
+    "Gemini-4",
+    `gemini-${"a".repeat(33)}`,
+  ]) {
+    assert.equal(normalizeModel("agy-cli", model), "unknown", model);
+  }
+});
+
+test("reviewer-casm-run agy pattern matches MODEL_SHAPES[agy-cli]", () => {
+  assert.equal(CASM_MODEL_PATTERNS.agy.source, MODEL_SHAPES["agy-cli"].source);
+  for (const model of [
+    ...AGY_KNOWN_MODELS,
+    "gemini-5-new",
+    "gpt-6-luna",
+    "sonnet",
+    "CLAUDE-1",
+    `claude-${"a".repeat(33)}`,
+  ]) {
+    assert.equal(
+      CASM_MODEL_PATTERNS.agy.test(model),
+      normalizeModel("agy-cli", model) !== "unknown",
+      `agy:${model}`,
+    );
+  }
+});
+
+test("agy-cli rows round-trip through parseRow", () => {
+  const row = {
+    ...base,
+    harness: "agy-cli",
+    model: "gemini-4-carbon-low",
+    effort: "unknown",
+  };
+  const parsed = parseRow(JSON.stringify(row));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.row.harness, "agy-cli");
+  assert.equal(parsed.row.effort, "unknown");
 });

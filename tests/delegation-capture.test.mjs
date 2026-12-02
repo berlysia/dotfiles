@@ -343,6 +343,7 @@ describe("reviewer runner commands are not captured", () => {
   for (const runner of [
     "bun ~/.claude/scripts/reviewer-casm-run.ts --agent codex a b",
     "~/.claude/scripts/reviewer-casm-run.ts --agent claude a b",
+    "bun ~/.claude/scripts/reviewer-casm-run.ts --agent agy --model gemini-4-carbon-low --effort high a b",
     "delegation launch --model gpt-6.1-terra --effort high --brief-file /x/b.md",
     "~/.local/bin/delegation launch --write --model gpt-6.1-terra --effort high --brief-file /x/b.md",
     "bun --config=/dev/null run --silent ~/.local/share/delegation/main.ts launch --model gpt-6.1-terra --effort high --brief-file /x/b.md",
@@ -443,5 +444,48 @@ describe("captureBashAll: casm spawn", () => {
     ]) {
       assert.deepEqual(captureBashAll(command), [], command);
     }
+  });
+});
+
+describe("captureBashAll: casm spawn agy", () => {
+  it("captures agy with and without --effort, with value-taking flags skipped", () => {
+    assert.deepEqual(
+      captureBashAll(
+        "casm spawn agy --model gemini-4-carbon-low --read-only -- -",
+      ),
+      [
+        {
+          harness: "agy-cli",
+          invocation: ["casm spawn", "agent:agy", "mode:read-only"],
+          model: "gemini-4-carbon-low",
+          effort: "unknown",
+        },
+      ],
+    );
+    assert.deepEqual(
+      captureBashAll(
+        "casm spawn agy --device d1 --reply-timeout 30 --request-id r-1 --model claude-opus-5-5-low --effort high -- -",
+      ),
+      [
+        {
+          harness: "agy-cli",
+          invocation: ["casm spawn", "agent:agy", "mode:worktree"],
+          model: "claude-opus-5-5-low",
+          effort: "high",
+        },
+      ],
+    );
+  });
+
+  it("does not take a flag value of --device/--reply-timeout/--request-id as the agent", () => {
+    assert.deepEqual(
+      captureBashAll("casm spawn --device agy --request-id agy -- x"),
+      [],
+    );
+  });
+
+  it("refuses a model outside the agy shape as unknown", () => {
+    const [hit] = captureBashAll("casm spawn agy --model gpt-6-luna -- x");
+    assert.equal(hit.model, "unknown");
   });
 });

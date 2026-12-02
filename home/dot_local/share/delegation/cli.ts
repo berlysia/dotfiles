@@ -273,7 +273,11 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       }
       if (input.runner === "reviewer-casm-run") {
         const harness = input.harness;
-        if (harness !== "codex-cli" && harness !== "claude-cli") {
+        if (
+          harness !== "codex-cli" &&
+          harness !== "claude-cli" &&
+          harness !== "agy-cli"
+        ) {
           return openInputError("invalid runner input");
         }
         // claude-cli allows both short aliases and full claude-* IDs; displayModel
@@ -1068,8 +1072,8 @@ Commands:
   record --manual --harness <h> [--model m] [--effort e] --kind --size --verdict
   amend <id> (--verdict <verdict> --reason <text> | --later-defect <foundBy> [--attribution <delegate|main|unknown>] | --rework | --exclude <reason> | --unexclude)
   lapse <id>
-  launch --model <m> --effort <e> --brief-file <abs> [--agent <codex|claude>] [--dir <abs>] [--write | --in-place] [--board <none|write|rw>] [--out <abs>] [--timeout <sec>] [--stall-sec <sec>] [--session <id>]
-         run a codex or claude worker via casm with monitor and ledger tracking
+  launch --model <m> [--effort <e>] --brief-file <abs> [--agent <codex|claude|agy>] [--dir <abs>] [--write | --in-place] [--board <none|write|rw>] [--out <abs>] [--timeout <sec>] [--stall-sec <sec>] [--session <id>]
+         run a codex, claude, or agy worker via casm with monitor and ledger tracking (--effort is required except for agy, where it is optional)
   review [--since <days>]
   pending [--session <id prefix>]   list pendings: <id> <openedAt> <open|bound|closed> <invocation> <toolUseId> <session8>
 

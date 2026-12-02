@@ -1,17 +1,17 @@
 ---
 name: casm
-description: 別のツールの coding agent（Claude Code・Codex）を worker として起動し、実装・調査・レビュー・第二の意見・独立した並行作業を頼むとき、または起動済みの worker を再開・待機・確認・取り込みするときに使う。同じツールの subagent で足りる作業や、人との対話が要る作業には使わない。
+description: 別のツールの coding agent（Claude Code・Codex・Antigravity の agy）を worker として起動し、実装・調査・レビュー・第二の意見・独立した並行作業を頼むとき、または起動済みの worker を再開・待機・確認・取り込みするときに使う。同じツールの subagent で足りる作業や、人との対話が要る作業には使わない。
 ---
 
 # casm
 
-`casm` で、Claude Code・Codex の CLI を worker として起動・再開し、結果を受け取る。起点は Claude Code・Codex・Antigravity のどれでもよい。worker として起動できる agent は `claude`・`codex` である（Antigravity は凍結中）。
+`casm` で、Claude Code・Codex・Antigravity の CLI を worker として起動・再開し、結果を受け取る。起点は Claude Code・Codex・Antigravity のどれでもよい。worker として起動できる agent は `claude`・`codex`・`agy` である。`agy` の注意は「agy を worker にするとき」の節にまとめた。
 
 ## 使う前に決めること
 
 - **頼む相手**: 自分と違う視点が欲しいとき（レビュー、第二の意見）は別のツールを選ぶ。同じツールで足りるなら、そのツールの subagent を使う。
 - **送ってよい内容**: プロンプトは各 provider に送られる。秘密情報（`.env` の値、鍵、認証情報）と他者の非公開の内容は入れない。
-- **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた版だけである。対象は Linux（claude 2.1.332・codex 0.172.0）と macOS（claude 2.1.332・codex 0.167.1）に限る。
+- **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた版だけである。対象は Linux（claude 2.1.332・codex 0.172.0・agy 1.5.21）と macOS（claude 2.1.332・codex 0.167.1）に限る。macOS の `agy` は `--read-only` だけが動く。
   - 何も付けない（既定）: worker ごとに git worktree とブランチ `casm/<id>` を作り、そこで書かせる。`--cwd` の repository の `HEAD` から始まるので、自分の未 commit の変更は worker に見えない。渡したい変更は先に commit する。
   - `--read-only`: 書かせない。`--cwd` をそのまま読ませる。調査・レビューはこれにする。何体でも同じ場所を共有できる。
   - `--in-place`: `--cwd`（worktree の最上位）に直接書かせる。書き手が 1 人と分かっているときだけ使う。
@@ -32,12 +32,21 @@ casm ls [--json]                                                                
 casm prune [--days 7]                                                              # 完了から指定日数（既定 7 日）経った worker の worktree を消す（ブランチは残る）
 ```
 
-- `--effort <low|medium|high|xhigh|max>` は `claude` と `codex` で指定できる。
+- `--effort <low|medium|high|xhigh|max>` は `claude`・`codex`・`agy` で指定できる。`agy` はモデル名の接尾辞（`-low` など）でも effort を表すため、接尾辞付きのモデルでは `--effort` を付けない。
 - 長いプロンプトは `-` を渡して標準入力から読ませる（`casm spawn codex --read-only -- - <brief.md`）。プロンプトは `--` の後ろの1引数にまとめる。
 - 並行して頼むときは `--background` で複数起動し、まとめて `casm wait <h1> <h2> [--any]` で待つ。
 - 出力 JSON（`schemaVersion: 1`）の `status` は `running`・`done`・`failed`、結果の本文は `result`、失敗の理由は `reason` にある。加えて `mode`（`worktree`・`read-only`・`in-place`）・`effort`・`lastOutputAt`・`turns` を返す。`turns` は `promptSha256` や `promptFirstLine` を持つ。
 - `cancel <handle>` は `status` を `failed`、`reason` を `cancelled` に更新する。既定の `worktree` モードに変更があれば snapshot を残す。
 - 既定の実行期限は 1800 秒。worker から先の起動は深さ 2 までに制限される。
+
+## agy を worker にするとき
+
+- **信頼済みの入力に限る**: `agy` の worker は OAuth トークンを読め、外部と通信できる。`--read-only` は書込みを止めるだけで、読取と通信の境界ではない。外から取ってきた文書など、信頼できない内容を brief に入れない。
+- **隔離（Linux）**: `bwrap` で `~/.gemini` と `~/.agents` を隠し、worker 専用の状態ディレクトリと OAuth トークン（読取専用）だけを見せる。書き込みが通るのは `agy 1.5.21` だけで、macOS では `--read-only` 以外は終了コード 5 で止まる。
+- **作業場**: `agy` の worker は常に `board.tainted` が `true` になる。結果を作業場に `add` しない。
+- **再開**: `casm resume agy:<nativeId>` で同じ状態ディレクトリを使って続ける。途中で失敗したターンは自動で再試行しないので、worktree を確かめてから再開するかを決める。
+- **送信**: `casm send` で `agy` の worker へ送ることはできない。追加の指示は `resume` で渡す。
+- **自分の handle**: Antigravity から `casm whoami` を呼ぶと、`ANTIGRAVITY_CONVERSATION_ID` から `agy:<id>` を返す。
 
 ## 書いた結果を取り込む
 

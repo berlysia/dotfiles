@@ -22,7 +22,7 @@ Claude Code ではメインループが **Opus 以上**（Opus / Fable / Mythos-
 
 まず harness に合う `delegation route --harness <claude|codex> --kind <種類> --size <S|M|L>` を実行する。`--harness` を省くと `CODEX_THREAD_ID` のある環境は Codex、それ以外は Claude と判定する。比較基準・既定・失敗先は呼び出し元の harness に対応する。候補は route が選ぶ。
 
-**Claude Code**: Agent tool の `model` / Workflow `agent()` の `opts.model` は、route が Claude 内の委譲を選んだときに次のテーブルで指定する。
+**Claude Code**: route が Claude 内の委譲を選んだら、次のテーブルで model を決める。指定先は Agent tool の `model` か Workflow `agent()` の `opts.model` である。
 
 | メインループ | 探索・定型実装・ドキュメント | 軽量スイープ・列挙 | 高難度の委譲（深いデバッグ・レビュー fan-out） |
 | ------------ | ---------------------------- | ------------------ | ---------------------------------------------- |
@@ -48,12 +48,12 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
    - `ai-usage claude codex --summary` で原因を確認する。sandbox の権限制限で取得できない場合は、実行ツールの権限要求を使って同じ取得コマンドを再実行する。
    - 認証や権限の問題を解消できたら、同じ条件で route を引き直す。取得できないことを使用枠の上限到達とみなさない。
    - 推奨が `待機` のままなら、リセット時刻が出ていれば伝える。時刻不明ならその旨を伝える。待つか、メインループで続けるかをユーザーに決めてもらう。
-3. 委譲が失敗したら、route を引き直して次点へ渡す。失敗は次の 3 つである: 起動できない（入口の拒否、起動エラー）、結果を返さずに終わる（異常終了、時間切れ）、結果を採用しない（`delegation record` で redone か discarded にするもの）。
+3. 委譲が失敗したら、route を引き直して次点へ渡す。失敗は次の 3 つである。起動できない（入口の拒否、起動エラー）、結果を返さずに終わる（異常終了、時間切れ）。そして結果を採用しない（`delegation record` で redone か discarded にするもの）。
    - レート制限か provider の拒否で失敗したら、`delegation route --exclude <provider>` で引き直す。たとえば Luna max が Codex に拒否されたら、`--exclude codex` を付ける。
    - それ以外の失敗では、失敗した委譲先名（`codex-luna-max`、`codex-terra` など）を `--exclude` に渡して引き直す。
    - 最初の推奨に付いていた `失敗時:` の行は使わない。引き直す前の枠の状態で選んだ次点だからである。
    - 引き直した `推奨:` に渡す。その推奨に `失敗時:` の行が付いていても（実績のない推奨）、推奨の委譲先を起動する。起動しなければ実績が増えないためである。それが失敗したら、`失敗時:` の委譲先に 1 回だけ渡す。
-   - 引き直した `推奨:` か、渡す先の `失敗時:` が `待機` なら、委譲せずに手順 2 に従う。
+   - 引き直した `推奨:` か、渡す先の `失敗時:` が `待機` なら、委譲しない。手順 2 に従う。
    - 次点も失敗したら、メインループが自身で行う。
    - 委譲先が `blocked` か `partial` で終わり、原因が同じ harness に共通する実行環境の制約なら、失敗に数えず次点へも移さない。
      例には sandbox の EPERM やプロセス起動・listen の拒否がある。
@@ -63,18 +63,18 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
    - 例外: 手順 4 の試す effort で起動して Codex が effort の値を拒んだら、`--exclude` も route の引き直しもしない。拒否されたのは effort の値であり、委譲先ではないためである。同じ委譲先を、`推奨:` の行の起動コマンドで起動し直す。拒否された起動に delegation ID があれば、`delegation lapse <id>` で閉じる。lapse の行は kind と size を持たないため、試す effort の件数に入らない。同じ作業のうちに、`destinations.ts` の `effortTrials` からその値を削除する変更を、作業とは別の小さな PR で出す。PR が merge されて apply されるまでは、別のセッションが同じ値を試して拒否されうるが、その費用は起動 1 回分と lapse 1 行なので受け入れる。
 4. 「試す候補」が示されたら、急がない小さな委譲をその候補に渡してよい。記録の少ない委譲先の評価を増やすための枠である。
    - `試す effort:` の行が示されたら、その委譲に行の起動コマンドを使ってよい。起動コマンドは、推奨の委譲先の effort だけを下げたものである。現行より低い effort の記録を集め、手順 7 でユーザーが effort を下げるかを決めるための枠である。
-   - kind が review のときは、使う条件を次の 2 つとする: Document Workflow の round でその回に起動する reviewer が 2 名以上いること、`scope-justification-reviewer` がその中にいること。使うのはその 1 名にだけである。
+   - kind が review のときは、使う条件を次の 2 つとする。Document Workflow の round でその回に起動する reviewer が 2 名以上いること。そして `scope-justification-reviewer` がその中にいること。使うのはその 1 名にだけである。
    - 前の round で pass して引き継がれた reviewer はカウントしない。reviewer が 1 名だけの review では、見落としを拾う人がいないため使わない。
    - 依頼の `model:` は `推奨:` の行から、`effort:` は `試す effort:` の行から取る。残りの reviewer は `推奨:` の行の effort で起動する。
-5. 結果を検証して採否を決めたら `delegation record` で記録する。Claude Code は `delegation-budget` Mod の通知、Codex の native subagent に pending がなければ、実際に使った model/effort を `record --manual --harness codex-cli` に渡す。Workflow の reviewer 実行台帳と、採否の delegation 台帳は別物であるため、`workflow-cli sync` だけでは採否を記録したことにならない。メインループ自身の判断の誤りは委譲先の欠陥にせず、note に書く。
+5. 結果を検証して採否を決めたら `delegation record` で記録する。pending が無い場合は、実際に使った model/effort を `record --manual --harness codex-cli` に渡す。pending の有無は、Claude Code では `delegation-budget` Mod の通知、Codex では native subagent で確かめる。Workflow の reviewer 実行台帳と、採否の delegation 台帳は別物である。そのため `workflow-cli sync` だけでは採否を記録したことにならない。メインループ自身の判断の誤りは委譲先の欠陥にせず、note に書く。
 6. 後から委譲の結果に欠陥が見つかったら、`delegation amend` で記録する。
    - 発見者は `delegation amend <id> --later-defect <main|user|reviewer|ci|other>` に書く。原因の帰属は `--attribution <delegate|main|unknown>` で別に指定する。メインループが見つけた委譲先の欠陥なら、発見者は main、帰属は delegate である。帰属を判断できなければ unknown とし、省略した値と旧記録も unknown として扱う。
-   - 採否を訂正するときは、別の呼び出しで `delegation amend <id> --verdict <adopted|patched|redone|discarded> --reason <理由>` を実行する。欠陥の報告だけでは採否は変わらない。元の採否は残り、訂正を追記する。同じ実効採否への再指定は追記しない。
+   - 採否は別の呼び出しで訂正する。コマンドは `delegation amend <id> --verdict <adopted|patched|redone|discarded> --reason <理由>` である。欠陥を報告するだけでは採否が変わらない。元の採否は残り、訂正を追記する。同じ実効採否への再指定は追記しない。
    - 作業に使わない比較・試験の委譲は、record か lapse の後に `delegation amend <id> --exclude comparison` で集計から除外する。誤って除外したら `--unexclude` で戻す。
    - exclude は委譲全体を集計から除外する。個別の欠陥報告を訂正・取り消す機能ではない。個別訂正は未対応であるため、誤報を消すために採否や所要時間まで除外しない。
 7. route か record が振り返りを促したら `delegation review` を読み、閾値と既知のモデル ID の一覧を変えるべきかをユーザーに提案する。
    - `effort の見直しの条件に当たる` の行は、現行の effort と試した effort の記録がどちらも 5 件以上そろったことだけを示す。良し悪しは示さない。比較方法は cell の kind で分ける。
-   - kind が review の cell: `delegation review` は組の行の下に役割ごとの小計を出す（invocation の `subagent:<name>` と `reviewer:<name>` を同じ役割として数え、どちらも無い旧行は「役割不明」）。試す effort を使うのは `scope-justification-reviewer` だけなので、その役割の小計で、現行の effort と試した effort を値ごと（max 対 high、max 対 xhigh）に比べる。両側が 5 件以上そろうまでは判断しない。他の reviewer の出力との突き合わせは、各 reviewer の担当の線引きで結果が変わり、現行の effort 側の基準も取れないため、判断の根拠にしない。後から見落としが確かめられたら、手順 6 で欠陥を記録し、`delegation amend <id> --verdict patched --reason <見落としの説明>` で採否も訂正する。
+   - kind が review の cell: `delegation review` は組の行の下に役割ごとの小計を出す。invocation の `subagent:<name>` と `reviewer:<name>` を同じ役割として数え、どちらも無い旧行は「役割不明」とする。試す effort を使うのは `scope-justification-reviewer` だけである。その役割の小計で、現行の effort と試した effort を値ごと（max 対 high、max 対 xhigh）に比べる。両側が 5 件以上そろうまでは判断しない。他の reviewer の出力との突き合わせは判断の根拠にしない。各 reviewer の担当の線引きで結果が変わり、現行の effort 側の基準も取れないためである。後から見落としが確かめられたら、手順 6 で欠陥を記録し、`delegation amend <id> --verdict patched --reason <見落としの説明>` で採否も訂正する。
    - それ以外の kind の cell（impl×S など）: 比較する reviewer がいない。`delegation review` は同じ cell に、現行の effort と試した effort の組の行を出す。その行の数値（adopted 率、委譲先の欠陥、所要時間）を比較する。
    - 比較した結果、effort を下げてよいと判断したら、`destinations.ts` の effort を書き換える変更をユーザーに提案する。route は effort を自動で選ばない。
 
@@ -84,8 +84,9 @@ Codex への渡し方は次のとおりである。commit は委譲せず、メ�
   - Document Workflow 未承認時、Claude Code の DW-16 は生 `codex` を拒否する。
     `--help`、`-h`、`--version`、`-V` の単体参照は許可する。
     調査には読み取り専用の `delegation launch` を使う。
-    対象は Claude Code の `PreToolUse` が解析するコマンドに限る。
-    Antigravity の `agy-workflow-guard.ts` と OS の実行制御には適用されない。
+    Antigravity の `agy-workflow-guard.ts` も同じ判定で、未承認時の非制限 `casm`・許可外の `delegation launch`・生 `codex` を拒否する。
+    判定するのは直接の呼出し、ラッパー経由、コマンド置換、深さ 2 までのインラインシェルである。
+    一般のファイル書込みは止めず、OS の実行制御にも適用されない。
   - 起動は `delegation launch --model <model> --effort <effort> --brief-file <abs>` を使う。任意で `--dir <worktree>`・`--write | --in-place`・`--out <abs>` を添える。
   - `--write` を付けると、casm 既定の隔離 worktree ブランチへ書く。`--dir` を直接変えたい場合のみ、`--in-place` を使う。
   - `--brief-file` が `secretShapes` に一致する場合と、ルールを読み込めない場合は起動を拒否する。`HOME` とその祖先、HOME 内の隠しディレクトリも拒否するが、`.local/share/chezmoi` 以下は除く。
@@ -101,9 +102,14 @@ Codex への渡し方は次のとおりである。commit は委譲せず、メ�
   - sandbox の制約（`listen` や `EPERM` など）を受ける環境では、テスト実行が失敗し得る。その場合は編集だけ行わせ、検査はメインループが行う。
   - 書き込み委譲には `git-worktree-create` で作った worktree を使う。起動前に `git worktree list --porcelain` で登録先を確認し、`-C` に渡すパスの `realpath` が対象 worktree の最上位と一致することを確認する。
   - 配置場所の名前だけで書き込み可否を判断しない。実行環境がその worktree への書き込みを許可していることも確認する。
+  - Antigravity の `agy` へは `delegation launch --agent agy` で委譲する。
+    引数は `--model <m> [--effort <e>] --brief-file <abs>` である。
+    モデル名の接尾辞が effort を表すので、`--effort` は省略してよい（台帳には `unknown` と記録する）。
+    `agy` の worker は `--read-only` でも OAuth を読め、外部と通信できる。信頼済みの brief に限って使う。
+    `delegation route` は `agy` を推奨しない（`DESTINATIONS` に含めていない）。使うのは利用者が求めたときか、比較のために試すときである。
   - rescue（`codex:codex-rescue` の Agent か `/codex:rescue` スキル）は、route に従う委譲には使わない。rescue 経由の委譲は記録にモデルと effort が残らないため、route の比較に入らない。モデルを付けなければ Codex の設定ファイルの既定モデルで動き、effort に max も渡せない。行き詰まったときに別の視点を求める使い方は残る。
 
-複数の委譲を並行実行するときは、Claude Code では Bash の `run_in_background`、Codex では実在する shell tool の session ID と継続取得で個別に管理する。native subagent は collaboration の完了通知を使う。単一シェルの `&` と `wait` にまとめず、進捗は個別ジョブの完了結果でカウントする。`pgrep` は子シェルや起動用プロセスもカウントするため使わない。
+複数の委譲を並行実行するときは、委譲ごとに個別に管理する。Claude Code では Bash の `run_in_background` を、Codex では実在する shell tool の session ID と継続取得を使う。native subagent は collaboration の完了通知を使う。単一シェルの `&` と `wait` にまとめず、進捗は個別ジョブの完了結果でカウントする。`pgrep` は子シェルや起動用プロセスもカウントするため使わない。
 
 ## メインループに残すもの — オフロード禁止
 
@@ -134,7 +140,7 @@ Codex への渡し方は次のとおりである。commit は委譲せず、メ�
   `/document-workflow-reference` の「casm 経由の独立レビュー（3 起点共通）」を参照する。
   Claude native の手順と採否記録は「Claude Code の native reviewer と記録」に従う。
 - 独立レビューは `reviewer-casm-run.ts` が `--read-only --board none` で起動し、`delegation` を記録する。`capture.ts` は二重計上を防ぐため runner 呼び出しを除外する。一般の調査や並列実装で素の `casm spawn` を使う場合は、呼び出し元が `--board <rw|write|none>` を選ぶ。既定 `worktree` モードは `--no-verify` で自動 commit する。呼び出し元が差分精査・テスト・正規 commit をやり直し、worker ブランチを直接 push しない。素の `casm spawn` 捕捉では `--background` とモード衝突を記録しない。
-- **plan にない判断は報告させる**: plan はコードの本体を持たないため、実装を委譲すると worker が小さな判断を自身で下す。委譲する brief には、plan にない判断をしたら結果の報告に列挙するよう書き、メインループが採否を決める。
+- **plan にない判断は報告させる**: plan がコードの本体を持たないため、実装を委譲すると worker が小さな判断を自身で下す。委譲する brief には、plan にない判断をしたら結果の報告に列挙するよう書き、メインループが採否を決める。
 - **問い分解の前提も検証対象**: worker は渡された brief しか検証しない。分解の前提（対象リスト・仮定）が結果を左右するなら、前提確認にもう 1 委譲を使う。
 - Claude Code の agent 定義（`~/.claude/agents/*.md`）の frontmatter に `model` がある場合はそれを尊重し、上書きは明確な理由がある場合のみとする。
 - Workflow 内のモデルはステージ単位で使い分け、機械的なステージは下位モデル、verify/judge ステージは上位モデルのままにする。effort は harness の実在する引数で指定し、route の試す effort 条件を満たす場合だけ下げる。機械的なステージだというだけでは下げない。
