@@ -162,7 +162,12 @@ export async function runBoardCli(
   deps: BoardCliDeps,
 ): Promise<BoardCliResult> {
   const [command, ...rest] = argv;
-  if (!command || command === "--help" || command === "help")
+  if (
+    !command ||
+    command === "--help" ||
+    command === "-h" ||
+    command === "help"
+  )
     return done(
       command ? 0 : 1,
       command ? `${USAGE}\n` : "",

@@ -1,0 +1,13 @@
+#!/bin/sh
+# cli-help test stub for mise. The fake HOME has no mise config or installs,
+# and CI has no mise at all, so wrappers that pick the globally pinned node
+# with `mise -C "$HOME" which node` get the node running the test suite.
+# Any other call records that it was reached, then fails, like the other stubs.
+if [ "$#" -eq 4 ] && [ "$1" = "-C" ] && [ "$2" = "$HOME" ] &&
+  [ "$3" = "which" ] && [ "$4" = "node" ] && [ -n "${CLI_HELP_NODE:-}" ]; then
+  printf '%s\n' "$CLI_HELP_NODE"
+  exit 0
+fi
+dir="${STUB_MARKER_DIR:-/nonexistent-stub-marker-dir}"
+printf '%s\n' "mise $*" > "$dir/mise.$$" 2>/dev/null
+exit 1
