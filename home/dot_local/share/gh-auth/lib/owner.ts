@@ -328,6 +328,41 @@ const SEARCH_VALUE_FLAGS = new Set([
   "--reviewed-by",
 ]);
 
+// gh 2.103 `repo create` value flags. Kept apart from the shared table
+// because `-d`, `-h`, `-p`, `-s` mean other things (or nothing) elsewhere.
+const REPO_CREATE_VALUE_FLAGS = new Set([
+  "-d",
+  "--description",
+  "-g",
+  "--gitignore",
+  "-h",
+  "--homepage",
+  "-l",
+  "--license",
+  "-r",
+  "--remote",
+  "-s",
+  "--source",
+  "-t",
+  "--team",
+  "-p",
+  "--template",
+]);
+
+// The NAME argument of `gh repo create`, or null when none is given.
+function repoCreateName(args: readonly string[]): string | null {
+  for (let i = 2; i < args.length; i++) {
+    const a = args[i] ?? "";
+    if (a === "--") return args[i + 1] ?? null;
+    if (a.startsWith("-")) {
+      if (REPO_CREATE_VALUE_FLAGS.has(a)) i++;
+      continue;
+    }
+    return a;
+  }
+  return null;
+}
+
 function positionals(args: readonly string[]): string[] {
   const values: string[] = [];
   for (let i = 1; i < args.length; i++) {
@@ -471,7 +506,20 @@ export function resolveOwner(input: OwnerInput): OwnerResult {
   } else if (["pr", "issue", "repo", "browse"].includes(top)) {
     const positional = positionals(args);
     const target = positional[top === "browse" ? 0 : 1];
-    if (top === "repo" && positional[0] === "list") {
+    if (top === "repo" && positional[0] === "create") {
+      // gh creates a bare NAME under the token's user, never under the cwd
+      // remote's owner. Without a NAME gh asks for the owner interactively,
+      // so that case stays no-target. The template owner is only read.
+      const name = repoCreateName(args);
+      const self = selfOwners[0];
+      if (name !== null && !name.includes("/")) {
+        if (NAME_RE.test(name) && self !== undefined)
+          explicit.push({ host: GITHUB_HOST, owner: self });
+      } else if (name !== null) {
+        const t = parseUrlArg(name) ?? parseRepoArg(name);
+        if (t) explicit.push(t);
+      }
+    } else if (top === "repo" && positional[0] === "list") {
       if (target && OWNER_RE.test(target))
         explicit.push({ host: GITHUB_HOST, owner: target.toLowerCase() });
     } else if (target) {
