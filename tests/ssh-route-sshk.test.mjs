@@ -964,10 +964,13 @@ describe("sshk unlock --lifetime", concurrency, () => {
     },
   );
 
-  test("the bounds 1 and 480 are accepted", opts, async (t) => {
+  // SSH keys expire only by ssh-add -t; the 8-hour GitHub token cap that
+  // bounds agentLifetimeMinutes does not apply here.
+  test("the bounds 1 and 1440 are accepted, and 481 too", opts, async (t) => {
     for (const [minutes, seconds] of [
       ["1", "60"],
-      ["480", "28800"],
+      ["481", "28860"],
+      ["1440", "86400"],
     ]) {
       const { ctx } = loaded(t, setup(t));
       const r = await run(ctx, "unlock", { extra: ["--lifetime", minutes] });
@@ -980,7 +983,7 @@ describe("sshk unlock --lifetime", concurrency, () => {
     const { ctx } = loaded(t);
     for (const args of [
       ["--lifetime", "0"],
-      ["--lifetime", "481"],
+      ["--lifetime", "1441"],
       ["--lifetime", "abc"],
       ["--lifetime", "1.5"],
       ["--lifetime", ""],
@@ -991,7 +994,7 @@ describe("sshk unlock --lifetime", concurrency, () => {
       const r = await run(ctx, "unlock", { extra: args });
       assert.equal(r.status, 64, `${args.join(" ")}: ${r.err}`);
       assert.match(r.err, /Usage: sshk unlock/);
-      if (args[1] === "481") assert.match(r.err, /1 to 480/);
+      if (args[1] === "1441") assert.match(r.err, /1 to 1440/);
     }
     assert.deepEqual(ctx.calls(), []);
     assert.deepEqual(ctx.agentIds(), []);

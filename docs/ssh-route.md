@@ -44,7 +44,7 @@ WSL では `ssh-add -L` が Windows 側エージェントの鍵一覧を出力�
 
 ### `unlock`
 
-- 鍵の有効期限は `~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（現在 450 分）に従う。その回のみ変更する場合は `--lifetime` に 1〜480 の整数（分）を指定する。
+- 鍵の有効期限は `~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（現在 450 分）に従う。その回のみ変更する場合は `--lifetime` に 1〜1440 の整数（分）を指定する。
 - stdin が TTY の場合のみ実行可能であり、非 TTY では何もせず終了コード 5 で停止する。
 - 1Password を開く前に一覧各行の指紋とコメントを表示する。見覚えのない鍵が紛れていないか確認し、中止する場合は `Ctrl+C` を押す。
 - 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前にどちらの承認を待っているかを 1 行表示する。
@@ -76,7 +76,7 @@ WSL では `ssh-add -L` が Windows 側エージェントの鍵一覧を出力�
 
 - `5`: stdin が端末でない
 - `9`: 別の `sshk` が実行中
-- `64`: 引数不正（`--lifetime` は 1〜480 の整数を 1 回のみ指定可）
+- `64`: 引数不正（`--lifetime` は 1〜1440 の整数を 1 回のみ指定可）
 
 `gpg.ssh.defaultKeyCommand` 設定時に停止するのは、どの鍵で署名されるかを鍵一覧と照合できず、署名鍵をロードしていないことを保証できないためである。
 
