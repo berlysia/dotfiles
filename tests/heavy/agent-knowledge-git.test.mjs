@@ -289,7 +289,7 @@ test("real git: worktree repo_key, malicious .gitconfig isolation, write/freshne
   }
 });
 
-test("Bun and Node 24 direct main.ts launch parity across init, write, check-freshness, verify, lint", () => {
+test("Bun and Node 24 direct main.ts launch parity across init, write, check-freshness, verify, lint, reindex, search, for-files, get, stale-report, and mcp", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ak-parity-")));
   try {
     const repo = join(root, "repo");
@@ -302,10 +302,15 @@ test("Bun and Node 24 direct main.ts launch parity across init, write, check-fre
       "https://github.com/my-org/parity.git",
     ]);
     writeFileSync(join(repo, "file.ts"), "v1\n");
-    rawGit(repo, ["add", "file.ts"]);
+    writeFileSync(join(repo, "dirty.ts"), "d1\n");
+    rawGit(repo, ["add", "file.ts", "dirty.ts"]);
     rawGit(repo, ["commit", "-qm", "c1"]);
     const sha1 = rawGit(repo, ["rev-parse", "HEAD"]);
-    rawGit(repo, ["update-ref", "refs/remotes/origin/main", sha1]);
+    writeFileSync(join(repo, "dirty.ts"), "d1\nd2\n");
+    rawGit(repo, ["add", "dirty.ts"]);
+    rawGit(repo, ["commit", "-qm", "c2"]);
+    const sha2 = rawGit(repo, ["rev-parse", "HEAD"]);
+    rawGit(repo, ["update-ref", "refs/remotes/origin/main", sha2]);
 
     const runtimes = [
       {
@@ -420,16 +425,152 @@ test("Bun and Node 24 direct main.ts launch parity across init, write, check-fre
       const rLint = run(["lint", "--json"]);
       assert.equal(rLint.status, 0, `${rt.name} lint failed: ${rLint.stderr}`);
 
+      // Phase 2 parity: Japanese note -> dirty check-freshness -> reindex -> search -> for-files -> get -> stale-report -> mcp stdio
+      const rWriteJp = run([
+        "write",
+        "--id",
+        "jp-parity-note",
+        "--title",
+        "月途中プラン変更の課金計算",
+        "--scope",
+        "project:github.com/my-org/parity",
+        "--category",
+        "domain",
+        "--related-targets",
+        JSON.stringify([
+          {
+            repo: "github.com/my-org/parity",
+            verified_commit: sha1,
+            paths: ["file.ts", "dirty.ts"],
+          },
+        ]),
+        "--body",
+        "日割り計算の手順。\n",
+        "--json",
+      ]);
+      assert.equal(
+        rWriteJp.status,
+        0,
+        `${rt.name} write jp failed: ${rWriteJp.stderr}`,
+      );
+
+      const rFreshAfterJp = run(["check-freshness", "--json"]);
+      assert.equal(
+        rFreshAfterJp.status,
+        0,
+        `${rt.name} check-freshness after jp failed: ${rFreshAfterJp.stderr}`,
+      );
+
+      const rReindexFull = run(["reindex", "--full", "--json"]);
+      assert.equal(
+        rReindexFull.status,
+        0,
+        `${rt.name} reindex --full failed: ${rReindexFull.stderr}`,
+      );
+      const rReindexNoop = run(["reindex", "--json"]);
+      assert.equal(
+        rReindexNoop.status,
+        0,
+        `${rt.name} reindex noop failed: ${rReindexNoop.stderr}`,
+      );
+
+      const rSearch = run(["search", "月途中プラン変更", "--json"]);
+      assert.equal(
+        rSearch.status,
+        0,
+        `${rt.name} search failed: ${rSearch.stderr}`,
+      );
+
+      const rForFiles = run(["for-files", "--path", "file.ts", "--json"]);
+      assert.equal(
+        rForFiles.status,
+        0,
+        `${rt.name} for-files failed: ${rForFiles.stderr}`,
+      );
+
+      const rGet = run(["get", "jp-parity-note", "--json"]);
+      assert.equal(rGet.status, 0, `${rt.name} get failed: ${rGet.stderr}`);
+
+      const rStale = run(["stale-report", "--json"]);
+      assert.equal(
+        rStale.status,
+        0,
+        `${rt.name} stale-report failed: ${rStale.stderr}`,
+      );
+
+      const mcpInput = [
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-03-26" },
+        }),
+        JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "knowledge_search",
+            arguments: { query: "月途中プラン変更" },
+          },
+        }),
+      ]
+        .join("\n")
+        .concat("\n");
+
+      const rMcp = spawnSync(rt.cmd, [...rt.prefixArgs, "mcp"], {
+        cwd: repo,
+        env,
+        input: mcpInput,
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      assert.equal(rMcp.status, 0, `${rt.name} mcp failed: ${rMcp.stderr}`);
+
+      const mcpLines = rMcp.stdout
+        .split("\n")
+        .filter((l) => l.trim().length > 0)
+        .map((l) => JSON.parse(l));
+      assert.equal(mcpLines.length, 3);
+      const mcpTools = mcpLines[1].result.tools.map((t) => t.name);
+      assert.equal(mcpTools.length, 6);
+      assert.equal(mcpTools.includes("knowledge_retire"), false);
+      const mcpSearchStructured = mcpLines[2].result.structuredContent;
+      assert.match(mcpSearchStructured.nonce, /^[0-9a-f]{16}$/);
+      assert.ok(
+        mcpLines[2].result.content[0].text.includes(
+          `--- BEGIN UNTRUSTED KNOWLEDGE DATA ${mcpSearchStructured.nonce} ---`,
+        ),
+      );
+
       const writePayload = JSON.parse(rWrite.stdout);
       const freshPayload = JSON.parse(rFresh.stdout);
       const verifyPayload = JSON.parse(rVerify.stdout);
       const lintPayload = JSON.parse(rLint.stdout);
+      const reindexFullPayload = JSON.parse(rReindexFull.stdout);
+      const reindexNoopPayload = JSON.parse(rReindexNoop.stdout);
+      const searchPayload = JSON.parse(rSearch.stdout);
+      const forFilesPayload = JSON.parse(rForFiles.stdout);
+      const getPayload = JSON.parse(rGet.stdout);
+      const stalePayload = JSON.parse(rStale.stdout);
+
       results[rt.name] = {
         writeRelPath: writePayload.relPath,
         freshStatus: freshPayload.records[0]?.pathStatus,
         verifyRelPath: verifyPayload.relPath,
         lintOk: lintPayload.ok,
         lintChecked: lintPayload.checked,
+        reindexUserVersion: reindexFullPayload.userVersion,
+        reindexTotalDocs: reindexFullPayload.totalDocs,
+        reindexNoopMode: reindexNoopPayload.mode,
+        searchIds: searchPayload.items.map((i) => i.id),
+        forFilesIds: forFilesPayload.items.map((i) => i.id),
+        getId: getPayload.id,
+        staleIds: stalePayload.items.map((i) => i.id),
+        mcpTools,
+        mcpSearchIds: mcpSearchStructured.items.map((i) => i.id),
       };
     }
 
@@ -437,6 +578,14 @@ test("Bun and Node 24 direct main.ts launch parity across init, write, check-fre
     assert.equal(results.node.freshStatus, "clean");
     assert.equal(results.node.lintOk, true);
     assert.equal(results.node.lintChecked, 1);
+    assert.equal(results.node.reindexUserVersion, 1);
+    assert.equal(results.node.reindexTotalDocs, 2);
+    assert.equal(results.node.reindexNoopMode, "noop");
+    assert.deepEqual(results.node.searchIds, ["jp-parity-note"]);
+    assert.ok(results.node.forFilesIds.includes("jp-parity-note"));
+    assert.equal(results.node.getId, "jp-parity-note");
+    assert.ok(results.node.staleIds.includes("jp-parity-note"));
+    assert.deepEqual(results.node.mcpSearchIds, ["jp-parity-note"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

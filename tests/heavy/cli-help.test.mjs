@@ -48,7 +48,20 @@ const ROWS = [
   {
     key: "agent-knowledge",
     expect: "agent-knowledge",
-    subs: ["init", "lint", "write", "verify", "retire", "check-freshness"],
+    subs: [
+      "init",
+      "lint",
+      "write",
+      "verify",
+      "retire",
+      "check-freshness",
+      "reindex",
+      "search",
+      "for-files",
+      "get",
+      "stale-report",
+      "mcp",
+    ],
   },
   { key: "agent-learnings", expect: "agent-learnings" },
   { key: "agent-vm", expect: "agent-vm", subs: ["prewarm", "sync"] },
@@ -163,9 +176,20 @@ const WORKFLOW_SUBS = [
 ];
 // Side effects only; the help wording is not judged here.
 const PROBES = [
-  ...["init", "lint", "write", "verify", "retire", "check-freshness"].map(
-    (sub) => ["agent-knowledge", [sub, "--help"]],
-  ),
+  ...[
+    "init",
+    "lint",
+    "write",
+    "verify",
+    "retire",
+    "check-freshness",
+    "reindex",
+    "search",
+    "for-files",
+    "get",
+    "stale-report",
+    "mcp",
+  ].map((sub) => ["agent-knowledge", [sub, "--help"]]),
   ...[
     "show",
     "path",

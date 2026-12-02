@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { Readable } from "node:stream";
 import type { CallerChannel, CallerFacts } from "../core/caller.ts";
 import { lintVaultNotes } from "../core/lint.ts";
 import {
@@ -22,10 +23,22 @@ import {
   type RelatedTarget,
   type RunGit,
 } from "../core/types.ts";
+import { runStdioMcpServer, type McpServerDeps } from "../mcp/server.ts";
 import { collectCallerFacts } from "../storage/caller-facts.ts";
 import { checkFreshness } from "../storage/freshness.ts";
 import { loadReposConfigFile } from "../storage/fs-safe.ts";
-import { defaultRunGit } from "../storage/git.ts";
+import { defaultRunGit, resolveRepoKey } from "../storage/git.ts";
+import {
+  forFilesKnowledge,
+  getKnowledgeNote,
+  getStaleReport,
+  searchKnowledge,
+} from "../storage/search.ts";
+import {
+  createSqliteFreshnessStorePort,
+  createSqliteIndexSyncPort,
+  reindexVault,
+} from "../storage/sqlite-index.ts";
 import {
   retireNote,
   verifyNote,
@@ -41,7 +54,13 @@ Usage:
   agent-knowledge write --id <id> --title <title> --scope <scope> --category <cat> [options]
   agent-knowledge verify --id <id> --reason <text> [--commit <repo>=<sha>...] [options]
   agent-knowledge retire <id> --reason <text> [--vault <path>] [--json]
-  agent-knowledge check-freshness [--vault <path>] [--config <path>] [--json]
+  agent-knowledge check-freshness [--vault <path>] [--config <path>] [--cache <path>] [--json]
+  agent-knowledge reindex [--full] [--vault <path>] [--cache <path>] [--json]
+  agent-knowledge search <query> [--path <p>...] [--scope <scope>] [--category <cat>] [--include-other-projects] [--include-superseded] [--limit <n>] [--json]
+  agent-knowledge for-files [--path <p>...] [--repo <repo_key>] [--limit <n>] [--json]
+  agent-knowledge get <id> [--json]
+  agent-knowledge stale-report [--limit <n>] [--json]
+  agent-knowledge mcp [--vault <path>] [--config <path>] [--cache <path>]
 
 Subcommands:
   init             Initialize an empty pure-Markdown Git vault
@@ -50,6 +69,12 @@ Subcommands:
   verify           Refresh verified_commit and verified_at with a reason
   retire           Human-only archival without replacement (99_archive/)
   check-freshness  Classify note targets offline via local Git refs
+  reindex          Build or incrementally sync the SQLite FTS5 index
+  search           Query indexed notes with Japanese segmentation and composite scoring
+  for-files        Find notes referencing repository-relative file paths
+  get              Retrieve note metadata, links, redirects, and framed body
+  stale-report     List notes with dirty/missing/unknown paths or decayed freshness
+  mcp              Serve newline-delimited JSON-RPC 2.0 MCP over stdio
 
 Global options:
   --vault <path>   Override vault path (default: $AGENT_KNOWLEDGE_VAULT or ~/knowledge)
@@ -62,6 +87,7 @@ Global options:
 export type CliIo = {
   env: Record<string, string | undefined>;
   cwd: string;
+  stdinStream?: Readable;
   stdout: { write(chunk: string): unknown };
   stderr: { write(chunk: string): unknown };
   stdinText?: string;
@@ -96,12 +122,24 @@ const SUBCOMMAND_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
   verify: new Set(["id", "reason", "commit"]),
   retire: new Set(["id", "reason"]),
   "check-freshness": new Set(),
+  reindex: new Set(),
+  search: new Set(["path", "scope", "category", "limit"]),
+  "for-files": new Set(["path", "repo", "limit"]),
+  get: new Set(["id"]),
+  "stale-report": new Set(["limit"]),
+  mcp: new Set(),
+};
+
+const SUBCOMMAND_BOOLEAN_FLAGS: Record<string, ReadonlySet<string>> = {
+  reindex: new Set(["full"]),
+  search: new Set(["include-other-projects", "include-superseded"]),
 };
 
 type ParsedArgs = {
   help: boolean;
   json: boolean;
   values: Map<string, string[]>;
+  booleans: Set<string>;
   positionals: string[];
 };
 
@@ -117,8 +155,10 @@ function parseSubcommandArgs(
       `Unknown command: ${subcommand}`,
     );
   }
+  const allowedBooleanFlags = SUBCOMMAND_BOOLEAN_FLAGS[subcommand];
 
   const values = new Map<string, string[]>();
+  const booleans = new Set<string>();
   const positionals: string[] = [];
   let help = false;
   let json = false;
@@ -152,6 +192,23 @@ function parseSubcommandArgs(
     if (token.startsWith("--")) {
       const eq = token.indexOf("=");
       const flag = eq === -1 ? token.slice(2) : token.slice(2, eq);
+      if (allowedBooleanFlags?.has(flag)) {
+        if (eq !== -1) {
+          const rawBool = token.slice(eq + 1);
+          if (rawBool === "true") booleans.add(flag);
+          else if (rawBool === "false") booleans.delete(flag);
+          else {
+            throw new KnowledgeError(
+              1,
+              "invalid-boolean-flag",
+              `Invalid boolean value '${rawBool}' for --${flag}`,
+            );
+          }
+        } else {
+          booleans.add(flag);
+        }
+        continue;
+      }
       const isValueFlag =
         GLOBAL_VALUE_FLAGS.has(flag) || allowedValueFlags.has(flag);
       if (!isValueFlag) {
@@ -184,7 +241,7 @@ function parseSubcommandArgs(
     positionals.push(token);
   }
 
-  return { help, json, values, positionals };
+  return { help, json, values, booleans, positionals };
 }
 
 function lastFlag(
@@ -396,11 +453,35 @@ function callerForCli(io: CliIo, channel: CallerChannel = "cli"): CallerFacts {
   });
 }
 
+function tryResolveCurrentRepoKey(runGit: RunGit, cwd: string): string | null {
+  try {
+    return resolveRepoKey(cwd, runGit);
+  } catch {
+    return null;
+  }
+}
+
+function parseStrictLimitFlag(
+  values: Map<string, string[]>,
+): number | undefined {
+  const raw = lastFlag(values, "limit");
+  if (raw === undefined) return undefined;
+  if (!/^-?\d+$/.test(raw)) {
+    throw new KnowledgeError(
+      1,
+      "invalid-limit",
+      `Invalid integer for --limit: ${raw}`,
+    );
+  }
+  return Number.parseInt(raw, 10);
+}
+
 export async function runCli(
   argv: readonly string[],
   io: CliIo = {
     env: process.env,
     cwd: process.cwd(),
+    stdinStream: process.stdin,
     stdout: process.stdout,
     stderr: process.stderr,
   },
@@ -569,6 +650,8 @@ export async function runCli(
       const expectedHash = lastFlag(parsed.values, "expected-hash");
       const supersedesId = lastFlag(parsed.values, "supersedes");
       const reason = lastFlag(parsed.values, "reason");
+      const indexSync =
+        io.indexSync ?? createSqliteIndexSyncPort(paths.cacheDir);
 
       const res = await writeNote({
         vaultDir: paths.vaultDir,
@@ -589,7 +672,7 @@ export async function runCli(
         ...(reason !== undefined ? { reason } : {}),
         caller: callerForCli(io),
         runGit,
-        ...(io.indexSync !== undefined ? { indexSync: io.indexSync } : {}),
+        indexSync,
       });
       warnIfIndexStale(io, res);
       emitResult(
@@ -615,6 +698,8 @@ export async function runCli(
       const repoCommits =
         commitArgs.length > 0 ? parseCommitOverrides(commitArgs) : undefined;
       const reposConfig = loadReposConfigFile(paths.configDir);
+      const indexSync =
+        io.indexSync ?? createSqliteIndexSyncPort(paths.cacheDir);
 
       const res = await verifyNote({
         vaultDir: paths.vaultDir,
@@ -624,7 +709,7 @@ export async function runCli(
         reposConfig,
         caller: callerForCli(io),
         runGit,
-        ...(io.indexSync !== undefined ? { indexSync: io.indexSync } : {}),
+        indexSync,
       });
       warnIfIndexStale(io, res);
       emitResult(
@@ -646,13 +731,16 @@ export async function runCli(
           "retire requires <id> (or --id) and --reason",
         );
       }
+      const indexSync =
+        io.indexSync ?? createSqliteIndexSyncPort(paths.cacheDir);
+
       const res = await retireNote({
         vaultDir: paths.vaultDir,
         id,
         reason,
         caller: callerForCli(io),
         runGit,
-        ...(io.indexSync !== undefined ? { indexSync: io.indexSync } : {}),
+        indexSync,
       });
       warnIfIndexStale(io, res);
       emitResult(
@@ -666,13 +754,14 @@ export async function runCli(
 
     if (sub === "check-freshness") {
       const reposConfig = loadReposConfigFile(paths.configDir);
+      const freshnessStore =
+        io.freshnessStore ??
+        createSqliteFreshnessStorePort(paths.vaultDir, paths.cacheDir);
       const res = await checkFreshness({
         vaultDir: paths.vaultDir,
         reposConfig,
         runGit,
-        ...(io.freshnessStore !== undefined
-          ? { freshnessStore: io.freshnessStore }
-          : {}),
+        freshnessStore,
       });
       if (res.storeError !== undefined) {
         io.stderr.write(
@@ -689,6 +778,201 @@ export async function runCli(
         res,
         `check-freshness: ${res.records.length} path(s) checked`,
       );
+      return 0;
+    }
+
+    if (sub === "reindex") {
+      const res = await reindexVault({
+        vaultDir: paths.vaultDir,
+        cacheDir: paths.cacheDir,
+        full: parsed.booleans.has("full"),
+      });
+      emitResult(
+        io,
+        parsed.json,
+        res,
+        `reindex (${res.mode}): total=${res.totalDocs} added=${res.added} updated=${res.updated} removed=${res.removed}`,
+      );
+      return 0;
+    }
+
+    if (sub === "search") {
+      if (parsed.positionals.length === 0) {
+        throw new KnowledgeError(
+          1,
+          "missing-required-arg",
+          "search requires a query argument",
+        );
+      }
+      const query = parsed.positionals.join(" ");
+      const reposConfig = loadReposConfigFile(paths.configDir);
+      const currentRepoKey = tryResolveCurrentRepoKey(runGit, io.cwd);
+      const targetPaths = parsed.values.get("path");
+      const scope = lastFlag(parsed.values, "scope");
+      const category = lastFlag(parsed.values, "category");
+      const limit = parseStrictLimitFlag(parsed.values);
+
+      const res = await searchKnowledge({
+        vaultDir: paths.vaultDir,
+        cacheDir: paths.cacheDir,
+        reposConfig,
+        currentRepoKey,
+        query,
+        ...(targetPaths !== undefined ? { paths: targetPaths } : {}),
+        ...(scope !== undefined ? { scope } : {}),
+        ...(category !== undefined ? { category } : {}),
+        includeOtherProjects: parsed.booleans.has("include-other-projects"),
+        includeSuperseded: parsed.booleans.has("include-superseded"),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      emitResult(io, parsed.json, res, res.framedText);
+      return 0;
+    }
+
+    if (sub === "for-files") {
+      const targetPaths = [
+        ...(parsed.values.get("path") ?? []),
+        ...parsed.positionals,
+      ];
+      const reposConfig = loadReposConfigFile(paths.configDir);
+      const currentRepoKey = tryResolveCurrentRepoKey(runGit, io.cwd);
+      const repoKey = lastFlag(parsed.values, "repo");
+      const limit = parseStrictLimitFlag(parsed.values);
+
+      const res = await forFilesKnowledge({
+        vaultDir: paths.vaultDir,
+        cacheDir: paths.cacheDir,
+        reposConfig,
+        currentRepoKey,
+        paths: targetPaths,
+        ...(repoKey !== undefined ? { repoKey } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      emitResult(io, parsed.json, res, res.framedText);
+      return 0;
+    }
+
+    if (sub === "get") {
+      const id = lastFlag(parsed.values, "id") ?? parsed.positionals[0];
+      if (!id) {
+        throw new KnowledgeError(
+          1,
+          "missing-required-flag",
+          "get requires <id> (or --id)",
+        );
+      }
+      const res = await getKnowledgeNote({
+        vaultDir: paths.vaultDir,
+        cacheDir: paths.cacheDir,
+        id,
+      });
+      emitResult(io, parsed.json, res, res.framedText);
+      return 0;
+    }
+
+    if (sub === "stale-report") {
+      const limit = parseStrictLimitFlag(parsed.values);
+      const res = await getStaleReport({
+        vaultDir: paths.vaultDir,
+        cacheDir: paths.cacheDir,
+        ...(limit !== undefined ? { limit } : {}),
+      });
+      emitResult(io, parsed.json, res, res.framedText);
+      return 0;
+    }
+
+    if (sub === "mcp") {
+      const indexSync =
+        io.indexSync ?? createSqliteIndexSyncPort(paths.cacheDir);
+      const currentRepoKey = tryResolveCurrentRepoKey(runGit, io.cwd);
+      const mcpDeps: McpServerDeps = {
+        search: (args) =>
+          searchKnowledge({
+            vaultDir: paths.vaultDir,
+            cacheDir: paths.cacheDir,
+            reposConfig: loadReposConfigFile(paths.configDir),
+            currentRepoKey,
+            query: args.query,
+            ...(args.paths !== undefined ? { paths: args.paths } : {}),
+            ...(args.scope !== undefined ? { scope: args.scope } : {}),
+            ...(args.category !== undefined ? { category: args.category } : {}),
+            ...(args.includeOtherProjects !== undefined
+              ? { includeOtherProjects: args.includeOtherProjects }
+              : {}),
+            ...(args.includeSuperseded !== undefined
+              ? { includeSuperseded: args.includeSuperseded }
+              : {}),
+            ...(args.limit !== undefined ? { limit: args.limit } : {}),
+          }),
+        forFiles: (args) =>
+          forFilesKnowledge({
+            vaultDir: paths.vaultDir,
+            cacheDir: paths.cacheDir,
+            reposConfig: loadReposConfigFile(paths.configDir),
+            currentRepoKey,
+            paths: args.paths,
+            ...(args.repoKey !== undefined ? { repoKey: args.repoKey } : {}),
+            ...(args.limit !== undefined ? { limit: args.limit } : {}),
+          }),
+        get: (args) =>
+          getKnowledgeNote({
+            vaultDir: paths.vaultDir,
+            cacheDir: paths.cacheDir,
+            id: args.id,
+          }),
+        write: (args, caller) =>
+          writeNote({
+            vaultDir: paths.vaultDir,
+            mode: args.mode,
+            id: args.id,
+            title: args.title,
+            scope: args.scope,
+            category: args.category,
+            body: args.body,
+            ...(args.decayProfile !== undefined
+              ? { decayProfile: args.decayProfile }
+              : {}),
+            ...(args.tags !== undefined ? { tags: args.tags } : {}),
+            ...(args.relatedTargets !== undefined
+              ? { relatedTargets: args.relatedTargets }
+              : {}),
+            ...(args.expectedHash !== undefined
+              ? { expectedHash: args.expectedHash }
+              : {}),
+            ...(args.supersedesId !== undefined
+              ? { supersedesId: args.supersedesId }
+              : {}),
+            ...(args.reason !== undefined ? { reason: args.reason } : {}),
+            caller,
+            runGit,
+            indexSync,
+          }),
+        verify: (args, caller) =>
+          verifyNote({
+            vaultDir: paths.vaultDir,
+            id: args.id,
+            reason: args.reason,
+            ...(args.repoCommits !== undefined
+              ? { repoCommits: args.repoCommits }
+              : {}),
+            reposConfig: loadReposConfigFile(paths.configDir),
+            caller,
+            runGit,
+            indexSync,
+          }),
+        staleReport: (args) =>
+          getStaleReport({
+            vaultDir: paths.vaultDir,
+            cacheDir: paths.cacheDir,
+            ...(args.limit !== undefined ? { limit: args.limit } : {}),
+          }),
+      };
+
+      await runStdioMcpServer(mcpDeps, {
+        stdin: io.stdinStream ?? process.stdin,
+        stdout: io.stdout,
+        stderr: io.stderr,
+      });
       return 0;
     }
 
