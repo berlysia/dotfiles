@@ -2,6 +2,10 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  parserGiveUpMark,
+  parserGiveUpReasonSince,
+} from "../lib/bash-parser.ts";
 import { passwdHome } from "../lib/delivery-policy.ts";
 import { prepareDenyInput } from "../lib/deny-input.ts";
 import { isUnderRoot } from "../lib/path-containment.ts";
@@ -14,9 +18,23 @@ import {
   isApprovalShapedPrompt,
 } from "../lib/workflow-approval.ts";
 import { DELEGATION_USES_LOG } from "../lib/workflow-audit-log.ts";
+import {
+  analyzeGateSegment,
+  casmGateDenyReason,
+  extractInlineShellScript,
+  INLINE_SHELL_NAMES,
+  type GateCommandAnalysis,
+} from "../lib/workflow-casm-gate.ts";
 import { CASM_REQUESTS, CASM_RUNS } from "../lib/workflow-casm-names.ts";
 import { resolveWithMissingTail } from "../lib/workflow-fs.ts";
+import {
+  implementationPhaseBasis,
+  isWorkflowActive,
+  readWorkflowState,
+} from "../lib/workflow-gate.ts";
 import { LENIENT_APPROVED_LINE } from "../lib/workflow-marker.ts";
+import { resolveWorkflowPaths } from "../lib/workflow-paths.ts";
+import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
 
 const MAX_STDIN_BYTES = 1024 * 1024;
 const STDIN_WATCHDOG_MS = 5000;
@@ -37,14 +55,6 @@ const PROTECTED_TRANSCRIPT_BASENAMES = new Set<string>([
   "transcript_full.jsonl",
 ]);
 
-const INLINE_SHELL_NAMES = new Set<string>(["bash", "sh", "zsh", "dash"]);
-const ENV_VALUE_FLAGS = new Set<string>([
-  "-u",
-  "--unset",
-  "-C",
-  "--chdir",
-  "-S",
-]);
 const INTERPRETER_NAMES = new Set<string>([
   "python",
   "python3",
@@ -97,6 +107,7 @@ export interface AgyWorkflowGuardDeps {
   passwdHomeDir?: string | null;
   readFile?: (path: string) => string | null;
   exists?: (path: string) => boolean;
+  warn?: (message: string) => void;
 }
 
 function allow(): AgyPreToolUseOutput {
@@ -375,147 +386,28 @@ function checkMarkdownApprovalFlip(
   return null;
 }
 
-function splitShellWords(cmd: string): string[] {
-  const words: string[] = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-  let escapeNext = false;
-
-  for (let i = 0; i < cmd.length; i += 1) {
-    const ch = cmd[i];
-    if (ch === undefined) break;
-
-    if (escapeNext) {
-      current += ch;
-      escapeNext = false;
-      continue;
-    }
-    if (ch === "\\" && quote !== "'") {
-      escapeNext = true;
-      continue;
-    }
-    if (quote !== null) {
-      if (ch === quote) {
-        quote = null;
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (current.length > 0) {
-        words.push(current);
-        current = "";
-      }
-      continue;
-    }
-    current += ch;
-  }
-  if (current.length > 0) {
-    words.push(current);
-  }
-  return words;
-}
-
-function isEnvAssignment(word: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
-}
-
-function unwrapCommandWords(words: string[]): {
-  cmdName: string;
-  cmdPath: string;
-  args: string[];
-} | null {
-  let idx = 0;
-  while (idx < words.length) {
-    const word = words[idx];
-    if (word === undefined) break;
-    if (isEnvAssignment(word)) {
-      idx += 1;
-      continue;
-    }
-    const base = basename(word);
-    if (base === "env") {
-      idx += 1;
-      while (idx < words.length) {
-        const w = words[idx];
-        if (w === undefined) break;
-        if (w === "--") {
-          idx += 1;
-          break;
-        }
-        if (ENV_VALUE_FLAGS.has(w)) {
-          idx += 2;
-          continue;
-        }
-        if (w.startsWith("-")) {
-          idx += 1;
-          continue;
-        }
-        if (isEnvAssignment(w)) {
-          idx += 1;
-          continue;
-        }
-        break;
-      }
-      continue;
-    }
-    if (
-      base === "command" ||
-      base === "exec" ||
-      base === "nohup" ||
-      base === "timeout"
-    ) {
-      idx += 1;
-      if (base === "timeout") {
-        while (idx < words.length && words[idx]?.startsWith("-")) {
-          idx += 1;
-        }
-        if (idx < words.length) {
-          idx += 1;
-        }
-      }
-      while (idx < words.length && words[idx]?.startsWith("-")) {
-        idx += 1;
-      }
-      continue;
-    }
-    return {
-      cmdName: base,
-      cmdPath: word,
-      args: words.slice(idx + 1),
-    };
-  }
-  return null;
-}
-
-function extractInlineScript(words: string[]): string | null {
-  const parsed = unwrapCommandWords(words);
-  if (parsed === null) {
-    return null;
-  }
-  if (parsed.cmdName === "eval") {
-    const joined = parsed.args.join(" ").trim();
+function extractInlineScriptFromAnalysis(
+  analysis: GateCommandAnalysis,
+): string | null {
+  const cmdName = basename(analysis.cmd);
+  if (cmdName === "eval") {
+    const joined = analysis.args.join(" ").trim();
     return joined.length > 0 ? joined : null;
   }
-  if (INLINE_SHELL_NAMES.has(parsed.cmdName) || parsed.cmdName === "script") {
-    for (let i = 0; i < parsed.args.length; i += 1) {
-      const arg = parsed.args[i];
+  if (INLINE_SHELL_NAMES.has(cmdName) || cmdName === "script") {
+    const shortFlag = extractInlineShellScript(analysis.args);
+    if (shortFlag !== null) {
+      return shortFlag;
+    }
+    for (let i = 0; i < analysis.args.length; i += 1) {
+      const arg = analysis.args[i];
       if (arg === undefined) continue;
       if (arg === "--") break;
       if (arg.startsWith("--command=")) {
         return arg.slice("--command=".length);
       }
-      if (
-        arg === "--command" ||
-        arg === "-c" ||
-        /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)
-      ) {
-        return parsed.args[i + 1] ?? null;
+      if (arg === "--command") {
+        return analysis.args[i + 1] ?? null;
       }
       const inlineFlagMatch = /^-[a-zA-Z]*c(.+)$/.exec(arg);
       if (inlineFlagMatch !== null && inlineFlagMatch[1] !== undefined) {
@@ -526,14 +418,16 @@ function extractInlineScript(words: string[]): string | null {
   return null;
 }
 
-function isWorkflowApproveInvocation(words: string[]): boolean {
-  const parsed = unwrapCommandWords(words);
-  if (parsed === null) return false;
-  if (parsed.cmdName === "workflow-approve") {
+function isWorkflowApproveInvocation(
+  analysis: GateCommandAnalysis | null,
+): boolean {
+  if (analysis === null || analysis.cmd.length === 0) return false;
+  const cmdName = basename(analysis.cmd);
+  if (cmdName === "workflow-approve") {
     return true;
   }
-  if (parsed.cmdName === "bun" || parsed.cmdName === "bunx") {
-    return parsed.args.some(
+  if (cmdName === "bun" || cmdName === "bunx") {
+    return analysis.args.some(
       (arg) =>
         arg === "workflow-approve.ts" ||
         arg.endsWith("/workflow-approve.ts") ||
@@ -541,12 +435,99 @@ function isWorkflowApproveInvocation(words: string[]): boolean {
     );
   }
   if (
-    parsed.cmdPath.endsWith("/workflow-approve") ||
-    parsed.cmdPath.endsWith("/workflow-approve.ts")
+    analysis.cmd.endsWith("/workflow-approve") ||
+    analysis.cmd.endsWith("/workflow-approve.ts")
   ) {
     return true;
   }
   return false;
+}
+
+/**
+ * Resolve each candidate root into one of 4 states:
+ * - `inactive`: no sessionId configured, or valid workflow directory is inactive
+ * - `approved`: active and approved in implementation phase
+ * - `unapproved`: active and not approved (included in gateClosedRoots)
+ * - `unknown`: malformed/non-string sessionId, containment failure, corrupt/unreadable state, or inspection error (warn + fail-closed in gateClosedRoots)
+ */
+function resolveAgyGateClosedRoots(
+  input: AgyPreToolUseInput,
+  projectRoots: readonly string[],
+  deps: Required<AgyWorkflowGuardDeps>,
+): string[] {
+  if (
+    input.conversationId !== undefined &&
+    typeof input.conversationId !== "string"
+  ) {
+    for (const root of projectRoots) {
+      deps.warn(
+        `[agy-workflow-guard] root=${root} state=unknown reason=invalid-session-id`,
+      );
+    }
+    return [...projectRoots];
+  }
+
+  const rawSid =
+    typeof input.conversationId === "string" && input.conversationId.length > 0
+      ? input.conversationId
+      : (deps.env.ANTIGRAVITY_CONVERSATION_ID ?? "");
+  if (rawSid.length === 0) {
+    return [];
+  }
+
+  const gateClosedRoots: string[] = [];
+  for (const root of projectRoots) {
+    try {
+      const resolution = resolveWorkflowDir({
+        cwd: root,
+        sessionId: rawSid,
+        env: deps.env,
+      });
+      if (resolution.source === "unresolvable") {
+        deps.warn(
+          `[agy-workflow-guard] root=${root} state=unknown reason=${resolution.reason}`,
+        );
+        gateClosedRoots.push(root);
+        continue;
+      }
+      const wfPaths = resolveWorkflowPaths(resolution.dir);
+      const stateExists = deps.exists(wfPaths.state);
+      let state: ReturnType<typeof readWorkflowState>;
+      if (deps.readFile === defaultReadFile) {
+        state = readWorkflowState(wfPaths.state);
+      } else {
+        const rawState = deps.readFile(wfPaths.state);
+        state =
+          rawState !== null
+            ? (JSON.parse(rawState) as ReturnType<typeof readWorkflowState>)
+            : null;
+      }
+      if (stateExists && state === null) {
+        deps.warn(
+          `[agy-workflow-guard] root=${root} state=unknown reason=unreadable-workflow-state`,
+        );
+        gateClosedRoots.push(root);
+        continue;
+      }
+      if (!isWorkflowActive(wfPaths, state)) {
+        continue;
+      }
+      const twoLayer = deps.exists(wfPaths.spec);
+      if (
+        implementationPhaseBasis(resolution.dir, wfPaths, twoLayer, root) !==
+        "approved"
+      ) {
+        gateClosedRoots.push(root);
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      deps.warn(
+        `[agy-workflow-guard] root=${root} state=unknown reason=${detail}`,
+      );
+      gateClosedRoots.push(root);
+    }
+  }
+  return gateClosedRoots;
 }
 
 function extractRedirectionTargets(command: string): string[] {
@@ -598,14 +579,17 @@ function hasProtectedPathToken(
 
 function checkInterpreterSnippet(
   command: string,
-  words: string[],
+  analysis: GateCommandAnalysis | null,
   cwd: string,
   projectRoots: readonly string[],
   input: AgyPreToolUseInput,
   deps: Required<AgyWorkflowGuardDeps>,
 ): string | null {
-  const parsed = unwrapCommandWords(words);
-  if (parsed === null || !INTERPRETER_NAMES.has(parsed.cmdName)) {
+  if (
+    analysis === null ||
+    analysis.cmd.length === 0 ||
+    !INTERPRETER_NAMES.has(basename(analysis.cmd))
+  ) {
     return null;
   }
   const lowerCmd = command.toLowerCase();
@@ -633,7 +617,7 @@ function checkInterpreterSnippet(
     }
   }
 
-  for (const arg of parsed.args) {
+  for (const arg of analysis.args) {
     if (
       (arg.includes("/") || arg.includes("~")) &&
       !arg.startsWith("-") &&
@@ -678,29 +662,35 @@ async function inspectShellCommand(
     const trimmed = segment.trim();
     if (trimmed.length === 0) continue;
 
-    const words = splitShellWords(trimmed);
-    if (isWorkflowApproveInvocation(words)) {
+    const analysis = analyzeGateSegment(trimmed);
+    if (isWorkflowApproveInvocation(analysis)) {
       return "workflow-approve is restricted to interactive human terminals; agent execution is refused (DW-27).";
     }
 
-    const inlineScript = extractInlineScript(words);
-    if (inlineScript !== null) {
-      const nestedReason = await inspectShellCommand(
-        inlineScript,
-        cwd,
-        projectRoots,
-        input,
-        deps,
-        depth + 1,
-      );
-      if (nestedReason !== null) {
-        return nestedReason;
+    if (analysis !== null) {
+      const nestedScripts = [...analysis.envSplitScripts];
+      const inlineScript = extractInlineScriptFromAnalysis(analysis);
+      if (inlineScript !== null) {
+        nestedScripts.push(inlineScript);
+      }
+      for (const nested of nestedScripts) {
+        const nestedReason = await inspectShellCommand(
+          nested,
+          cwd,
+          projectRoots,
+          input,
+          deps,
+          depth + 1,
+        );
+        if (nestedReason !== null) {
+          return nestedReason;
+        }
       }
     }
 
     const interpreterReason = checkInterpreterSnippet(
       trimmed,
-      words,
+      analysis,
       cwd,
       projectRoots,
       input,
@@ -729,9 +719,12 @@ async function inspectShellCommand(
       }
     }
 
-    const parsed = unwrapCommandWords(words);
-    if (parsed !== null && MUTATING_FILE_CMDS.has(parsed.cmdName)) {
-      for (const arg of parsed.args) {
+    const cmdName =
+      analysis !== null && analysis.cmd.length > 0
+        ? basename(analysis.cmd)
+        : null;
+    if (cmdName !== null && MUTATING_FILE_CMDS.has(cmdName)) {
+      for (const arg of analysis!.args) {
         if (arg.startsWith("-")) continue;
         const protectedReason = hasProtectedPathToken(
           arg,
@@ -741,11 +734,13 @@ async function inspectShellCommand(
           deps,
         );
         if (protectedReason !== null) {
-          return `Mutating command (${parsed.cmdName}) targeting protected file is refused: ${protectedReason}`;
+          return `Mutating command (${cmdName}) targeting protected file is refused: ${protectedReason}`;
         }
         if (
-          parsed.cmdName === "sed" &&
-          parsed.args.some((flag) => flag === "-i" || flag.startsWith("-i")) &&
+          cmdName === "sed" &&
+          analysis!.args.some(
+            (flag) => flag === "-i" || flag.startsWith("-i"),
+          ) &&
           WORKFLOW_DOC_BASENAME.test(basename(arg)) &&
           trimmed.toLowerCase().includes("approved")
         ) {
@@ -782,6 +777,11 @@ export async function handleAgyPreToolUse(
       deps.passwdHomeDir !== undefined ? deps.passwdHomeDir : passwdHome(),
     readFile: deps.readFile ?? defaultReadFile,
     exists: deps.exists ?? existsSync,
+    warn:
+      deps.warn ??
+      ((message: string) => {
+        console.error(message);
+      }),
   };
 
   const toolName =
@@ -846,6 +846,7 @@ export async function handleAgyPreToolUse(
     if (commandLine.trim().length === 0) {
       return allow();
     }
+    const giveUpMark = parserGiveUpMark();
     const shellReason = await inspectShellCommand(
       commandLine,
       cwd,
@@ -856,6 +857,30 @@ export async function handleAgyPreToolUse(
     );
     if (shellReason !== null) {
       return deny(shellReason);
+    }
+    const gateClosedRoots = resolveAgyGateClosedRoots(
+      input,
+      projectRoots,
+      resolvedDeps,
+    );
+    if (gateClosedRoots.length > 0) {
+      const casmDeny = await casmGateDenyReason(
+        commandLine,
+        true,
+        cwd,
+        gateClosedRoots,
+      );
+      const giveUp = parserGiveUpReasonSince(giveUpMark);
+      const dw16Deny = casmDeny ?? giveUp;
+      if (dw16Deny !== null) {
+        if (resolvedDeps.env.DOCUMENT_WORKFLOW_WARN_ONLY === "1") {
+          resolvedDeps.warn(
+            `[agy-workflow-guard][would-block] run_command: ${dw16Deny}`,
+          );
+          return allow();
+        }
+        return deny(dw16Deny);
+      }
     }
     return allow();
   }

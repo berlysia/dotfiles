@@ -186,20 +186,20 @@ describe("delegation launch: arg parsing, drift parity, and pre-launch validatio
     }
     assert.ok(CASM_ENV_DROP_PREFIXES.includes("DELEGATION_"));
 
-    const guardSrc = readFileSync(
+    const gateSrc = readFileSync(
       new URL(
-        "../home/dot_claude/hooks/implementations/document-workflow-guard.ts",
+        "../home/dot_claude/hooks/lib/workflow-casm-gate.ts",
         import.meta.url,
       ),
       "utf8",
     );
     const match =
-      /const DELEGATION_LAUNCH_READONLY_VALUE_FLAGS = new Set\(\[([\s\S]*?)\]\);/.exec(
-        guardSrc,
+      /export const DELEGATION_LAUNCH_READONLY_VALUE_FLAGS = new Set\(\[([\s\S]*?)\]\);/.exec(
+        gateSrc,
       );
     assert.ok(
       match,
-      "document-workflow-guard.ts must define DELEGATION_LAUNCH_READONLY_VALUE_FLAGS",
+      "workflow-casm-gate.ts must export DELEGATION_LAUNCH_READONLY_VALUE_FLAGS",
     );
     const guardFlags = [...match[1].matchAll(/"([^"]+)"/g)].map(
       (entry) => entry[1],
@@ -208,6 +208,17 @@ describe("delegation launch: arg parsing, drift parity, and pre-launch validatio
       [...LAUNCH_READONLY_VALUE_FLAGS].sort(),
       guardFlags.sort(),
     );
+    for (const guardRel of [
+      "../home/dot_claude/hooks/implementations/document-workflow-guard.ts",
+      "../home/dot_claude/hooks/implementations/agy-workflow-guard.ts",
+    ]) {
+      const src = readFileSync(new URL(guardRel, import.meta.url), "utf8");
+      assert.match(src, /from "\.\.\/lib\/workflow-casm-gate\.ts"/);
+      assert.ok(
+        src.includes("casmGateDenyReason"),
+        `${guardRel} must use casmGateDenyReason`,
+      );
+    }
     assert.deepEqual([...LAUNCH_WRITE_FLAGS].sort(), ["--in-place", "--write"]);
   });
 
