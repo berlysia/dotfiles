@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# agent-knowledge: cross-repo Markdown knowledge base CLI and MCP entrypoint.
+# Deployed by chezmoi at ~/.local/bin/agent-knowledge; logic lives at
+# ~/.local/share/agent-knowledge/main.ts.
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.local/share/agent-knowledge/main.ts" "$@"
