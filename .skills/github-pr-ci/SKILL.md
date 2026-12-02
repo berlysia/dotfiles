@@ -24,6 +24,7 @@ description: GitHub の PR を更新・マージするとき、required check �
 - `gh pr edit` が Projects classic などの GraphQL エラーで更新前に失敗した場合は、REST API に切り替える。同じ更新を `PATCH /repos/{owner}/{repo}/pulls/{number}` で行い、本文などの対象項目を再取得して確認する。コマンド終了のみでは更新を確認できない。
 - Actions の検査が手元と食い違う場合は、検査器のバージョン、実行する検査一覧、checkout 元、ローカル action の参照元を比較する。`./` の action は checkout された内容を読むため、workflow のコミットから解決する参照との違いを確認する。`run` 内に外部由来の式を直接展開せず、値は `env` 経由で渡す。
 - SARIF の送信とジョブの失敗を別々に確認する。指摘で非ゼロ終了すると upload が実行されない構成では、検査 step のみ失敗を許容して送信し、合否判定処理を分離する。Security タブへの登録だけでは必須チェックが失敗するとは限らない。
+- `gh` コマンドが資格情報ロック（`exit 111` や `gh-auth: the ghtkn agent is locked`）で止まった場合は、自前でポーリングしない。`delivery-policy` スキルの `keys ssh wait` / `keys gh wait` 手順に従ってバックグラウンド待機する。
 
 ## 親子 PR
 
@@ -51,6 +52,7 @@ description: GitHub の PR を更新・マージするとき、required check �
    - `delivery-policy` の終了コード `33` では、その手順に従って既定ブランチの CI ログで分類し、手元で同一の失敗を確認するのは既存の失敗を修正するブランチのみとする。
    - `33` 以外では同一の検査を base でも実行する。
    - ブランチ追従後は、フォーマッタ更新の影響もあるため lint を再実行する。
+4. self リポジトリでの `gh run rerun` は `ghtkn` に Actions write 権限がなく権限エラーで拒否される。書込み呼び出しは `GH_AUTH_SOURCE` に対応しないためラッパーを迂回せず、Web UI での再実行を依頼するか通常 push で新 SHA を発行する。また `delivery-policy wait` は同一 `(repo, PR, headSha)` あたり初回待機から 20 分の予算を持つ。20 分超過後の同一 SHA 再実行では、pending 中に呼ぶと exit `12` で終了する。
 
 ## 取り込み制約を実証する
 

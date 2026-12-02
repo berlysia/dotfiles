@@ -10,6 +10,8 @@ description: chezmoi で apply や status を実行するとき、配置対象�
 1. 適用元を確認する。apply は commit ではなく、設定された source（`chezmoi source-path` で確認可能）の現在の作業ツリー全体を配置先へ反映する。未マージの変更を含む別ブランチがないかも確認する。未マージのブランチから配置した内容は、master からの次回 apply で巻き戻る。worktree の内容を試す場合は `--source <worktree>` を付け、対象ファイルを引数で絞る。この指定では run script が実行されないため、mise の導入や settings の統合は別途行う。
 2. `chezmoi diff` で適用される変更を事前に確認する。diff はディレクトリを引数に取っても配下を再帰しないが、apply は再帰する。同じ引数を渡しても事前確認と適用で範囲が異なる場合がある。
 3. `chezmoi status` の 2 列は意味が異なる。1 列目は「前回の apply 後に配置先が外部から変更されたか」を示し、この列に印があると非対話の apply は確認を求めて停止する。2 列目は「apply が何を変更するか」を示す。R の行は apply のたびに実行される run script の一覧であり、未適用の差分ではない。MM は二重差分で、ツールが自身の設定ファイルを書き換えるタイプで発生し、放置すると apply のたびに巻き戻しと再実行を繰り返す。
+4. 通常のマージ後配備は `umask 002 && chezmoi apply --exclude externals` を使う。事前の状態確認でも `status --exclude externals` を付ける。`--exclude externals` は external 取得だけを省き、`.skills` や `mods` の rsync 等を含む run script は通常どおり実行される。`--refresh-externals` は external の更新を取り込む必要があるときだけ使う。
+5. Antigravity の標準サンドボックス（`BypassSandbox: false`）内では `~/.claude` や `~/.config/chezmoi` 等がマウントされない。そのため `chezmoi status` / `diff` が既存ファイルまで偽の `A` 差分として出す。正確な差分確認と `apply` はサンドボックス外で `umask 002` を付けて行う。
 
 ## 権限のずれの防止と修復
 
@@ -32,11 +34,13 @@ description: chezmoi で apply や status を実行するとき、配置対象�
 ## 対象を絞った apply と、run script が作るファイル
 
 1. `chezmoi apply <target>` は対象ファイルだけを配置し、run script は実行しない。引数に管理対象外のパスを 1 つでも混ぜると、他の引数も含めて何も配置せずに終了する。配置先に親ディレクトリがまだない新規ファイルを単体で指定すると、`stat ... no such file or directory` で失敗する。そのファイルのディレクトリごと指定して apply し直すと配置される。
+   - external（例: `~/.local/share/casm`）だけを最新化したい場合は、引数なしの `chezmoi apply --refresh-externals` を避ける。特に本体 checkout に別ブランチの未マージ変更がある場合は厳禁である。先に `umask 002 && chezmoi status --refresh-externals <target>` と `chezmoi source-path` で対象が単体であることを確認する。確認後に `umask 002 && chezmoi apply --refresh-externals <target>` で単体反映する。
 2. settings.json のように、run script が複数部品から組み立てて生成するファイルは target 指定では更新されない。該当 script だけをレンダリングして単体実行すると、他の script の副作用を避けられる。複数のソース断片から「配置済みファイルを参照する」生成物は、部分適用後に参照先の実在を確認する。
 3. `run_onchange_` は描画後の内容のハッシュが変わると再実行される。script を修正すると、修正箇所と無関係な処理まで一度は再実行される。apply の序盤で sudo を要する script が失敗すると、後続の反映がすべて停止する。
 4. `create_` は初回のみ作成する属性である。後からテンプレートを変更しても、作成済みの配置先ファイルには反映されない。
 5. `modify_` script は配置先のファイルを入力として受け取り、加工した結果を出力する。実行時にツールが追記した項目は apply をまたいで残るため、一時的な項目は配置先から直接削除する。
 6. 配置後に別ツールが書き換えるファイルを通常ファイルで管理すると、chezmoi は「外部から変更された」とみなして確認を求め、非対話の apply 全体が exit 1 で停止し、run_after script も実行されない。吸収する方法は 3 つある（毎回 repo の内容で上書きする `modify_`、1 つにまとめる symlink、script でのコピー）が、それぞれトレードオフが異なる。もう 1 つの吸収方法は、配置先にだけ増えた行をソースへ取り込んで commit することである。Codex が `~/.codex/rules/default.rules` に許可行を追記して apply が停止した際は、同じ行を `home/dot_codex/rules/default.rules` に追加して commit してから apply し直すことで通過した。ただし Codex が追記するたびに再発するため、根本策は別文書に残す。
+   - Claude Code が `~/.config/git/ignore` 末尾へ `**/.claude/.cc-writes/` を追記し、`MM` 差分で非対話 `apply` が止まることがある。その場合は `umask 002 && chezmoi status` と `chezmoi diff ~/.config/git/ignore` で差分を確認する。ユーザー了承後に `chezmoi apply --force --no-tty ~/.config/git/ignore` で単体適用してから全体 `apply` へ進む。全体への `--force` は使わない。
 7. `has changed since chezmoi last wrote it` で停止するのは、persistent state が記憶している前回の内容と現在のファイルが異なる場合である。2 つのファイルの更新時刻が一致するかは、ユーザーが修正したのかツールが書き換えたのかを切り分ける最初の手がかりになる。
 8. 配置済みファイルと `chezmoi cat` を比較するときは、整形込みの差分をそのまま読まず、`jq -S` などで正規化してから比較する。複数のテンプレートが同じ部品を引数違いで呼ぶ場合、1 行の変更が複数の出力に影響する。
 9. 復旧手順を文書に書くときは、その手順が仕組み上実際に動作するかを検証する。復旧手順は執筆時点で実行されないことが多く、誤りに気づきにくい（`run_onchange` の仕組み上「apply で作り直す」が機能しない案内の例がある）。
@@ -47,7 +51,8 @@ description: chezmoi で apply や status を実行するとき、配置対象�
 - headless の検証では、settings.json の `env` が起動時に指定した `CLAUDE_CODE_PLUGIN_DIRS` を上書きしていないか確認する。読み込まれた実装は、その実装だけが書き出す記録の形式と時刻でも照合する。
 
 1. 同じ apply でも反映タイミングは 3 通りある。rule は次のターンから読まれ、Mod と agent 定義はセッション起動時に読み込まれる。hook と CLI は呼び出しのたびに別プロセスで実行される。「apply したのに効かない」ときは、まずどの読み込み方式かを確認すると原因を絞れる。
-2. 動作確認は 3 段階で行う。まず、サンプル入力を手動で渡して script を単体実行する（処理そのものの確認）。次に登録状態を確認する（`/hooks` の一覧に出るか）。最後に、新規セッションで動作を確認する。settings.json への登録はセッション起動時に読み込まれるため、現在のセッションが配備前に起動していれば、そこで確認しても未登録と出るのは当然である。
+2. 動作確認は 3 段階で行う。まず、サンプル入力を手動で渡して script を単体実行する（処理そのものの確認）。次に登録状態を確認する（`/hooks` の一覧に出るか）。最後に、新規セッションで動作を確認する。`settings.json`・`~/.gemini/config/hooks.json` への新規登録と新規 `~/.gemini/config/GEMINI.md` はセッション起動時に読まれる。そのため現在のセッションが配備前に起動していれば、そこで未登録や未反映と見えるのは当然である。
+   - `environment.d` と、その新 `PATH` に依存する `~/.gemini/config/hooks.json` の `PreToolUse` hook を同時に `apply` すると自己ロックし得る。稼働中の `antigravity-cli-daemon.service` が旧 `PATH` のまま新規 hook だけ即時発火し、同一セッション内の後続ツール呼び出しが失敗するためである。この種の配備では `apply` 後に外部端末で `rc-sync restart agy` を依頼してから後続検証へ進む。
 3. hook を配置する前に、作業ツリー側で同じ入力を guard に流しておく。読み込めない hook を配置してすべての Bash が拒否される事故を配置前に検出できる。
 4. 画面通知とモデルへの入力は別の経路である。systemMessage は画面にのみ表示され、モデルの入力には入らない。効果がないとき、「条件を満たさなかった」のか「読み込まれていない」のかは、プロセスの起動時刻と起動時の環境変数で切り分ける。settings.json の env は起動後に読み直されて子プロセスに渡るが、プラグインディレクトリは起動時にしか読まれないため、Bash で見える環境変数だけでは読み込み有無を判定できない。
 5. hook がまったく動作しないときは、settings.json の `disableAllHooks` が true になっていないかを先に確認する。run_onchange script は描画後の内容が変わらないと再実行せず、settings の統合もテンプレートにないキーを残すため、`chezmoi apply --force` でも元に戻らない。`/hooks` の確認か jq の `del(.disableAllHooks)` で直接削除すると復旧する。

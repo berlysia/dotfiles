@@ -40,6 +40,7 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 
 - **プラグイン管理**: `home/.chezmoidata/claude_plugins.yaml` で宣言的に管理し、`chezmoi apply` で自動インストール／削除する。
 - **グローバル textlint**: `home/dot_config/textlint/`（`package.json` + `.textlintrc.json`）→ `~/.config/textlint/`。`run_after_10-install-textlint-deps.sh.tmpl` が `apply` 末尾で `bun install --frozen-lockfile --ignore-scripts` を実行する（`bun.lock` を追跡）。ここで実行するのはサードパーティの `preset-japanese` のみであり、`tanteki` の独自ルール 2 本は `japanese-check` の `check --profile` に含まれる。`~/.local/bin/textlint-global` ラッパーにより、どこからでも同一設定で実行できる（`--text "..."` または `-` で標準入力）。ルールを追加する場合は `package.json` と `.textlintrc.json` を編集し、`chezmoi apply` を実行する。
+- **`japanese-check` の実行制約**: `japanese-check check --profile caller <file>` は 1 回の実行につき 1 ファイルのみ受け付ける。複数ファイルを並べるとエラーになるため、既存文書の改稿時は `--source <変更前ファイル>` を添えて 1 ファイルずつ実行する。
 - **formal-check のランタイム**: `home/dot_config/formal-check/`（`package.json` + `bun.lock` の `z3-solver`）→ `~/.config/formal-check/`。`run_after_10-install-formal-check-deps.sh.tmpl` が `bun install --frozen-lockfile --ignore-scripts` を実行し、成功時に `.install-state` を出力する。`tla2tools.jar` は `home/.chezmoiexternal.toml.tmpl` の external として管理する。状態の読み込みは `.skills/formal-check/scripts/lib/runtime.mjs` が行う。
 - **`ja-check-keep` の注記**: 理由の末尾に `shiori: JA-<番号>` を付与し、同じ番号を `.config/shiori/registry.json` に `kind: intentional` として登録する（番号は台帳の最大値の次）。CI の「Lint」ワークフローにある shiori ステップは、台帳に存在しない番号や文書から消えた番号をエラーにする。記述例には実在する番号を書かない（ADR-0048）。
 
@@ -47,6 +48,7 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 
 - **手作りスキル**: `${projectRoot}/.skills/` で一元管理し、`chezmoi apply` で `~/.claude/skills/`、`~/.codex/skills/`、`~/.gemini/config/skills/` へ `rsync` 同期する。
   - `rsync` は run script が実行するため、`chezmoi apply <path>` では反映されない。スキル変更後は引数なしの `chezmoi apply` を実行する。
+  - 自作 CLI / MCP ツールの手順を `.skills/<name>/SKILL.md` へ書くときは、実装コードと入出力仕様を照合する。サブコマンド名・enum 値・入出力フィールド名・境界文字列の一致を確認し、コミット前に `textlint-global` と `bun run format:check` を通す。
   - スキルを新規追加する PR では、`home/dot_claude/skill-approvals.md` の `## Self-made` 末尾にも `- [x] <name>` を追加する。追加し忘れると、マージ後の `apply` が本体の作業ツリーへこの行を追記してしまい、それだけのための別 PR が必要になる。
 - **外部スキル**: `home/dot_apm/apm.yml` で宣言的に管理し、APM（`apm install -g`）経由でインストールする。
   - `apm.lock.yaml` で追跡し、手作りスキルとの共存は `rsync` の除外設定で維持する。
@@ -61,7 +63,7 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 
 - **ソース**: `mods/<name>/`（Mod のそのままの構成。名前は `^[a-z0-9][a-z0-9._-]*$` とし、違反すると `apply` が停止する）。対象 Mod 一覧と配布先は `home/.chezmoitemplates/claude-mod-names` / `claude-mods-dir` の 1 か所のみで管理する。
 - **配布**: 引数なしの `chezmoi apply` で `run_after_sync-mods` が `~/.claude/mods/` へ `rsync` 同期し（テストは配布しない）、`settings` の `env.CLAUDE_CODE_PLUGIN_DIRS` を自動生成する。
-- **開発と検証**: 開発中は `claude --plugin-dir mods/<name>` でホットリロードする。検証は `claude plugin validate|test mods/<name>` で行う（CI は Mod を検証しない）。
+- **開発と検証**: 開発中は `claude --plugin-dir mods/<name>` でホットリロードする。検証は必ず `claude plugin validate|test mods/<name>` で行う。`mods/<name>` 配下のテストは `claude-code/testing` を import するため、`bun test` や `node --test` では失敗する。CI は Mod を検証しない。
 - **`workflow-band` の見た目**: `workflow-band-preview` でセッションなしに帯を描画できる（引数なしは状態一覧、`--live` は現在の workflow dir）。配備前は `bun mods/workflow-band/preview.ts` を実行する。
 
 ### Hooks Development
@@ -77,3 +79,11 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 - **デプロイ後**: `chezmoi apply` → `~/.claude/` で `bun install`
 
 **依存パッケージ追加**: `home/dot_claude/package.json` に追加 → `bun install` → `chezmoi apply`
+
+### テストとコミットの実行（Antigravity / PTY 環境）
+
+- Antigravity 等の仮想 PTY を持つ実行環境では `tests/prompt-auth-status.test.mjs` の `zsh -i` が制御端末待ちでハングする。全単体テストは `setsid -w bun run test < /dev/null` で実行し、コミットも `setsid -w git commit ... < /dev/null` を使う。
+- 単体テストを個別に再実行する場合は素の `node --test` を避け、`scripts/run-unit-tests.mjs` を経由させる。`CLAUDE_TEST_FORBID_GIT=1 setsid -w node scripts/run-unit-tests.mjs <file> < /dev/null` で実行する。これで `home/dot_claude/hooks/tests/preload-test-env.mjs` と `safe-chain-fastpath` の経路が揃う。
+- `japanese-check` 等の重い処理と全単体テストを並列実行すると PTY 系テストが競合失敗するため、全単体テストは単独で実行する。
+- `npm run test:agent-vm` は `umask 002` 下だと作成ファイルが `0664` になり期待値 `0644` と不一致になる。実行時は `(umask 022 && setsid -w npm run test:agent-vm < /dev/null)` を使う。
+- `antigravity-cli-daemon.service` の cgroup 配下で実行すると `tests/rc-sync.test.mjs` が `--no-block` 分岐に入り失敗することがある。CI 上の回帰と混同しない。`pre-commit` 等を別スコープで通す場合は `systemd-run --user --scope --quiet setsid -w <コマンド> < /dev/null` を使う。
