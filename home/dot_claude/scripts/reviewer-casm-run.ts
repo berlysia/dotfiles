@@ -54,20 +54,12 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Extracts role body from agent markdown, stripping YAML frontmatter and legacy codex launcher paragraph. */
+/** Extracts role body from agent markdown, normalizing BOM/CRLF and stripping YAML frontmatter. */
 export function reviewerInstructions(definition: string): string {
-  const body = definition
+  return definition
     .replace(/\r\n/g, "\n")
     .replace(/^\uFEFF?---[ \t]*\n(?:[^\n]*\n)*?---[ \t]*(?:\n|$)/, "")
     .trim();
-  const separator = /\n[ \t]*\n/.exec(body);
-  const firstParagraph = body.slice(0, separator?.index ?? body.length);
-  const launcher =
-    firstParagraph.includes("`executor: codex`") &&
-    /`bun ~\/\.claude\/scripts\/(?:reviewer-codex-run\.ts|reviewer-run\.ts codex) /.test(
-      firstParagraph,
-    );
-  return launcher ? body.slice(firstParagraph.length).trimStart() : body;
 }
 
 interface ParsedCliArgs {

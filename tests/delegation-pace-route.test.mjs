@@ -3272,15 +3272,53 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
     });
   });
 
-  it("reviewer-codex-run records (kind=review) count toward Luna max", async () => {
-    const out = await routeProcessOut(
-      [
-        { ...LUNA, kind: "review", adopted: 6 },
-        { kind: "review", adopted: 5, discarded: 1 },
-      ],
-      { args: ["route", "--kind", "review", "--size", "M"] },
-    );
-    assert.match(recommendation(out), /codex Luna max.*ルール 1/);
+  it("historical reviewer-codex-run rows survive readLedger and aggregate and recommend Luna max via rule 1", async () => {
+    const sb = sandbox();
+    try {
+      const historical = {
+        v: 1,
+        type: "delegation",
+        id: "d-000000000002",
+        at: "2026-10-29T00:00:00.000Z",
+        harness: "codex-cli",
+        invocation: ["reviewer-codex-run", "reviewer:logic-validator"],
+        model: "gpt-6-luna",
+        effort: "max",
+        kind: "review",
+        size: "M",
+        sessionId: "s1",
+        manual: false,
+        durationMs: 120000,
+        endReason: "answer",
+        verdict: "adopted",
+        triageExcluded: 0,
+      };
+      for (let i = 0; i < 6; i++) {
+        appendLedger(sb.store, {
+          ...historical,
+          id: `d-${(++seq).toString(16).padStart(12, "0")}`,
+        });
+      }
+      seed(sb.store, { kind: "review", adopted: 5, discarded: 1 });
+      const ledger = readLedger(sb.store);
+      assert.equal(ledger.rows.length, 12);
+      assert.deepEqual(ledger.rows[0].invocation, historical.invocation);
+      const groups = groupsForCell(
+        foldLedger(ledger.rows),
+        "review",
+        "M",
+        NOWD,
+        60,
+      );
+      const luna = groups.find((group) => group.model === "gpt-6-luna");
+      assert.ok(luna);
+      assert.equal(luna.n, 6);
+      const result = await sb.run(["route", "--kind", "review", "--size", "M"]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(recommendation(result.stdout), /codex Luna max.*ルール 1/);
+    } finally {
+      sb.done();
+    }
   });
 
   it("display never carries a stored model name", async () => {

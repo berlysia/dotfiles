@@ -1,11 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   groupsForCell,
   lapseGroups,
 } from "../home/dot_local/share/delegation/aggregate.ts";
-import { captureBash } from "../home/dot_local/share/delegation/capture.ts";
 import {
   foldLedger,
   listPending,
@@ -249,7 +247,7 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
     }
   });
 
-  it("open: codex exec is captured and reviewer-codex-run is ignored", async () => {
+  it("open: codex exec is captured and reviewer-casm-run is ignored", async () => {
     const sb = sandbox();
     try {
       const a = await sb.open({
@@ -264,7 +262,7 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         tool: "Bash",
         tool_use_id: "tu4",
         sessionId: "s1",
-        command: "bun ~/.claude/hooks/reviewer-codex-run.ts plan.md",
+        command: "bun ~/.claude/scripts/reviewer-casm-run.ts --agent codex",
       });
       assert.equal(b.status, 1);
       assert.equal(b.stdout, "");
@@ -275,71 +273,18 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
     }
   });
 
-  it("capture ignores the runner launch lines written in the real agent definition", () => {
-    const text = readFileSync(
-      new URL("../home/dot_claude/agents/logic-validator.md", import.meta.url),
-      "utf8",
-    );
-    const templates = [
-      ...text.matchAll(/`(bun ~\/\.claude\/scripts\/reviewer-run\.ts [^`]+)`/g),
-    ].map((m) => m[1]);
-    assert.equal(templates.length, 1, "codex template");
-    const codexTemplate = templates[0];
-    const codex = captureBash(
-      codexTemplate
-        .replace("<model の値>", "gpt-6.1-terra")
-        .replace("<effort の値>", "high")
-        .replace("<brief の値>", "/a")
-        .replace("<root の値>", "/b"),
-    );
-    assert.equal(codex, null);
-  });
-
-  it("open: reviewer entrance is ignored for every executor", async () => {
+  it("open: delegation launch is ignored without creating pending rows", async () => {
     const sb = sandbox();
     try {
-      const codex = await sb.open({
+      const result = await sb.open({
         tool: "Bash",
-        tool_use_id: "tu-rc",
+        tool_use_id: "tu-launch",
         sessionId: "s1",
         command:
-          "bun ~/.claude/scripts/reviewer-run.ts codex -m gpt-6-luna -c model_reasoning_effort=high logic-validator /a /b",
+          "delegation launch --model gpt-6-luna --effort max --brief-file /x/brief.md",
       });
-      assert.equal(codex.stdout, "");
-      assert.equal(codex.status, 1);
-
-      const open = (executor, toolUseId) =>
-        sb.open({
-          tool: "Bash",
-          tool_use_id: toolUseId,
-          sessionId: "s1",
-          command: `bun ~/.claude/scripts/reviewer-run.ts ${executor} logic-validator /x/req /x`,
-        });
-      const opencode = await open("opencode", "tu-ro");
-      const unknown = await open("gemini", "tu-rg");
-      assert.equal(opencode.status, 1);
-      assert.deepEqual(
-        [opencode.status, opencode.stdout, opencode.stderr],
-        [unknown.status, unknown.stdout, unknown.stderr],
-      );
-      assert.equal(listPending(sb.store()).length, 0);
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("open: the direct reviewer-codex runner is ignored", async () => {
-    const sb = sandbox();
-    try {
-      const direct = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu-rd",
-        sessionId: "s1",
-        command:
-          "bun ~/.claude/scripts/reviewer-codex-run.ts -m gpt-6-luna -c model_reasoning_effort=high logic-validator /a /b",
-      });
-      assert.equal(direct.stdout, "");
-      assert.equal(direct.status, 1);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
       assert.equal(listPending(sb.store()).length, 0);
     } finally {
       sb.done();

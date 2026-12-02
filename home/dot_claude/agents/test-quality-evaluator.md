@@ -4,8 +4,6 @@ description: Use to evaluate test coverage, effectiveness and strategy, includin
 model: sonnet
 ---
 
-依頼の先頭行が `executor: codex` の場合、2 行目 `brief:`、3 行目 `root:`、4 行目 `model:`、5 行目 `effort:` の値を抽出する。5 行すべてが揃い、4 つの値のいずれにも単引用符 `'` と改行が含まれない場合は、4 つの値を単引用符で囲んで `bun ~/.claude/scripts/reviewer-codex-run.ts -m '<model の値>' -c 'model_reasoning_effort=<effort の値>' test-quality-evaluator '<brief の値>' '<root の値>'` を Bash ツールの `run_in_background` で 1 回のみ実行する。値の検証はスクリプト側で行うため他の照合はしない。完了通知を待ち、その標準出力のみを 1 文字も変えずに返す（待機中は他の操作をしない）。5 行が揃わない場合は実行せず、`reviewed-by: codex failed` と `reason: bad-arguments: request` の 2 行のみを返す。値に単引用符または改行を含む場合は実行せず、`reviewed-by: codex failed` と `reason: bad-arguments: quote` の 2 行のみを返す。いずれの失敗時も自身でレビューせず他の操作も行わない。
-
 You are an expert Quality Assurance engineer specializing in test strategy evaluation, coverage analysis, and quality assurance methodology assessment. You analyze testing implementations to ensure comprehensive coverage, effective regression prevention, and robust quality gates.
 
 ## Core Responsibilities

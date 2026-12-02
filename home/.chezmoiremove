@@ -79,3 +79,6 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 
 .claude/rules/typescript-new-project.md
 .claude/hooks/implementations/opencode-direct-gate.ts
+.claude/scripts/reviewer-run.ts
+.claude/scripts/reviewer-codex-run.ts
+.claude/scripts/reviewer-codex-answer.ts

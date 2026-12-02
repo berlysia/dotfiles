@@ -5,6 +5,8 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -12,10 +14,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { REVIEWER_SLUGS } from "../../lib/workflow-review-core.ts";
 import { sharedTmpPaths } from "../../lib/shared-tmp.ts";
 import { captureBashAll } from "../../../../dot_local/share/delegation/capture.ts";
 import {
   PROMPT_MAX_BYTES,
+  reviewerInstructions,
   runCasmReviewer,
 } from "../../../scripts/reviewer-casm-run.ts";
 
@@ -34,8 +38,6 @@ function setupFixture() {
       "name: logic-validator",
       "model: sonnet",
       "---",
-      "",
-      "`executor: codex` `bun ~/.claude/scripts/reviewer-codex-run.ts args`",
       "",
       "Check invariants carefully.",
     ].join("\n"),
@@ -68,6 +70,40 @@ function baseArgs(
 }
 
 describe("reviewer-casm-run", () => {
+  it("strips BOM/CRLF and YAML frontmatter while retaining every role paragraph", () => {
+    const body =
+      "Check invariants carefully.\n\nKeep all subsequent paragraphs.\n\nFinal role instruction.";
+    for (const prefix of ["", "\uFEFF"]) {
+      const definition = `${prefix}---\nname: logic-validator\nmodel: sonnet\n---\n\n${body}\n`;
+      assert.equal(
+        reviewerInstructions(definition.replace(/\n/g, "\r\n")),
+        body,
+      );
+    }
+    assert.equal(reviewerInstructions(`\uFEFF${body}\n`), body);
+    assert.equal(reviewerInstructions(`\n${body}\n`), body);
+  });
+
+  it("all real reviewer definitions exist and no agent contains retired relay instructions", () => {
+    const agentsDir = new URL("../../../agents/", import.meta.url);
+    const files = readdirSync(agentsDir).filter((file) => file.endsWith(".md"));
+    for (const slug of REVIEWER_SLUGS) {
+      assert.ok(files.includes(`${slug}.md`), `missing definition: ${slug}`);
+    }
+    for (const file of files) {
+      const definition = readFileSync(new URL(file, agentsDir), "utf8");
+      for (const retired of [
+        "executor: codex",
+        "reviewer-codex-run.ts",
+        "reviewer-run.ts",
+        "reviewer-codex-answer.ts",
+        "reviewed-by: codex",
+      ]) {
+        assert.ok(!definition.includes(retired), `${file}: ${retired}`);
+      }
+    }
+  });
+
   it("contract DW-26: resolves ANTIGRAVITY_CONVERSATION_ID as 3rd session fallback and continues on invalid session id", async () => {
     const fx = setupFixture();
     try {
@@ -316,7 +352,6 @@ describe("reviewer-casm-run", () => {
       ]);
       assert.equal(casmCall.prompt.split("\n")[0], header);
       assert.ok(casmCall.prompt.includes("# Plan 3"));
-      assert.ok(!casmCall.prompt.includes("executor: codex"));
       const actualSha = createHash("sha256")
         .update(Buffer.from(casmCall.prompt, "utf8"))
         .digest("hex");

@@ -264,13 +264,6 @@ function effortOf(v: string | undefined): Effort {
   return isOneOf(EFFORTS, v) ? v : "unknown";
 }
 
-// executor value of the reviewer entrance (reviewer-run.ts) to the harness its
-// runner uses. A copy of the entrance's table (scripts and this CLI deploy to
-// different directories and cannot import each other); a test keeps them equal.
-export const ENTRANCE_HARNESSES: Readonly<Record<string, Harness>> = {
-  codex: "codex-cli",
-};
-
 const CASM_VALUE_FLAGS = new Set([
   "--cwd",
   "--model",
@@ -392,11 +385,7 @@ function captureSegment(tokens: readonly string[]): Captured | null {
     basename(first) === "reviewer-casm-run.ts" ||
     (first === "bun" &&
       second !== undefined &&
-      [
-        "reviewer-run.ts",
-        "reviewer-codex-run.ts",
-        "reviewer-casm-run.ts",
-      ].includes(basename(second))) ||
+      ["reviewer-casm-run.ts"].includes(basename(second))) ||
     isDelegationLaunchCommand(command)
   ) {
     return null;
