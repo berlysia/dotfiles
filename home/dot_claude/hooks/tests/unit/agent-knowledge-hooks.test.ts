@@ -68,7 +68,7 @@ afterEach(() => {
 });
 
 describe("agent-knowledge hook runner & adapters", () => {
-  it("contract AK-10: SessionStart and PreToolUse adapters push bounded sanitized index lines and fail open", async () => {
+  it("AK-10: SessionStart and PreToolUse adapters push bounded sanitized index lines and fail open", async () => {
     const framed = [
       "<!-- BEGIN UNTRUSTED KNOWLEDGE DATA nonce=0123456789abcdef -->",
       "arch-note [active|arch|scope=repo:proj] Title summary",
