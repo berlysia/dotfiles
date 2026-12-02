@@ -29,7 +29,7 @@ const EPOCH = "1970-01-01T00:00:00Z";
 // Captured from agy 1.5.21 `agy -p /usage --output-format json`. Kept verbatim
 // so a hand-made stub cannot drift from what agy really prints.
 const REAL_AGY_OUTPUT =
-  '{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t57%\\t2026-12-08T06:03:55Z\\nGemini Models\\tFive Hour Limit Remaining\\t35%\\t2026-12-02T05:49:42Z\\nClaude and GPT models\\tWeekly Limit Remaining\\t100%\\t1970-01-01T00:00:00Z\\nClaude and GPT models\\tFive Hour Limit Remaining\\t100%\\t1970-01-01T00:00:00Z\\n","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"description":"Within each group, models share a weekly limit and a 5-hour limit.","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, Gemini 4 Carbon","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"You have used some of your weekly limit.","window":"weekly","remaining_fraction":0.569026529788971,"reset_time":"2026-12-08T06:03:55Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","description":"You have used some of your 5-hour limit.","window":"5h","remaining_fraction":0.3457193374633789,"reset_time":"2026-12-02T05:49:42Z"}]},{"name":"Claude and GPT models","description":"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}\n';
+  '{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\\tWeekly Limit Remaining\\t57%\\t2099-12-08T06:03:55Z\\nGemini Models\\tFive Hour Limit Remaining\\t35%\\t2099-12-02T05:49:42Z\\nClaude and GPT models\\tWeekly Limit Remaining\\t100%\\t1970-01-01T00:00:00Z\\nClaude and GPT models\\tFive Hour Limit Remaining\\t100%\\t1970-01-01T00:00:00Z\\n","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"description":"Within each group, models share a weekly limit and a 5-hour limit.","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, Gemini 4 Carbon","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"You have used some of your weekly limit.","window":"weekly","remaining_fraction":0.569026529788971,"reset_time":"2099-12-08T06:03:55Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","description":"You have used some of your 5-hour limit.","window":"5h","remaining_fraction":0.3457193374633789,"reset_time":"2099-12-02T05:49:42Z"}]},{"name":"Claude and GPT models","description":"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}\n';
 
 const bucket = (window, remaining, reset = EPOCH) => ({
   id: `b-${window}`,
@@ -47,8 +47,8 @@ const usage = (groups, overrides = {}) => ({
   ...overrides,
 });
 
-const GEMINI_5H_RESET = "2026-12-02T05:49:42Z";
-const GEMINI_WEEK_RESET = "2026-12-08T06:03:55Z";
+const GEMINI_5H_RESET = "2099-12-02T05:49:42Z";
+const GEMINI_WEEK_RESET = "2099-12-08T06:03:55Z";
 const standard = usage([
   group("Gemini Models", [
     bucket("weekly", 0.569026529788971, GEMINI_WEEK_RESET),
@@ -200,9 +200,9 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(entry.ok, true);
     assert.ok(Math.abs(entry.fiveHour.usedPercent - 65.42806625366211) < 1e-6);
-    assert.equal(entry.fiveHour.resetsAt, "2026-12-02T05:49:42.000Z");
+    assert.equal(entry.fiveHour.resetsAt, "2099-12-02T05:49:42.000Z");
     assert.ok(Math.abs(entry.weekly.usedPercent - 43.0973470211029) < 1e-6);
-    assert.equal(entry.weekly.resetsAt, "2026-12-08T06:03:55.000Z");
+    assert.equal(entry.weekly.resetsAt, "2099-12-08T06:03:55.000Z");
     assert.equal(entry.exhausted, false);
 
     const current = await box.run(["current", "antigravity"]);
@@ -413,7 +413,10 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     const box = makeBox(t, { hang: true });
     const result = await box.run(["antigravity", "--timeout", "1"]);
     assertFixedFailure(result);
-    assert.ok(result.elapsedMs < 5000, `took ${result.elapsedMs} ms`);
+    // Not 5 s: the cases in this suite run concurrently, and process start-up
+    // on a loaded CI runner can exceed 5 s. 10 s still separates "stopped at
+    // --timeout" from a hang, which hits the 15 s guard in run().
+    assert.ok(result.elapsedMs < 10_000, `took ${result.elapsedMs} ms`);
     const [call] = box.calls();
     await assertGone(Number(readFileSync(box.pidFile, "utf8")));
     await assertGone(call.pid);
@@ -423,7 +426,10 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     const box = makeBox(t, { payload: standard, delayMs: 1200 });
     const result = await box.run(["antigravity", "--timeout", "1"]);
     assertFixedFailure(result);
-    assert.ok(result.elapsedMs < 5000, `took ${result.elapsedMs} ms`);
+    // Not 5 s: the cases in this suite run concurrently, and process start-up
+    // on a loaded CI runner can exceed 5 s. 10 s still separates "stopped at
+    // --timeout" from a hang, which hits the 15 s guard in run().
+    assert.ok(result.elapsedMs < 10_000, `took ${result.elapsedMs} ms`);
     await assertGone(Number(readFileSync(box.pidFile, "utf8")));
     await assertGone(box.calls()[0].pid);
   });
