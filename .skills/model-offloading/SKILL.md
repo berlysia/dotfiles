@@ -167,7 +167,9 @@ OpenCode の委譲先 agent は、bash と組み込みの grep を使えない�
 - 前の工程の成果を検証してから次の工程を渡す。途中の検査失敗に競合編集を加えず、完了後は結果を検証する。
 - 3+ ファイルの読み込みが必要な調査は原則 subagent 化する（コンテキスト温存とコスト削減の両取り）。
 - 独立サブタスクは単一メッセージで並列 subagent 起動する。
-- Document Workflow の reviewer は round ごとに harness 指定で `delegation route --kind review` を引く。Claude の `executor: codex`、Codex の native、共通 `casm` 経路（`reviewer-casm-run.ts`）は reference スキルの各節に従う。
+- Document Workflow の reviewer は round ごとに harness 指定で `delegation route --kind review` を引く。独立レビューは `reviewer-casm-run.ts` または各 harness の native 経路を使う。
+  `/document-workflow-reference` の「casm 経由の独立レビュー（3 起点共通）」を参照する。
+  Claude native の手順と採否記録は「Claude Code の native reviewer と記録」に従う。
 - 独立レビューは `reviewer-casm-run.ts` が `--read-only --board none` で起動し、`delegation` を記録する。`capture.ts` は二重計上を防ぐため runner 呼び出しを除外する。一般の調査や並列実装で素の `casm spawn` を使う場合は、呼び出し元が `--board <rw|write|none>` を選ぶ。既定 `worktree` モードは `--no-verify` で自動 commit する。呼び出し元が差分精査・テスト・正規 commit をやり直し、worker ブランチを直接 push しない。素の `casm spawn` 捕捉では `--background` とモード衝突を記録しない。
 - **plan にない判断は報告させる**: plan はコードの本体を持たないため、実装を委譲すると worker が小さな判断を自身で下す。委譲する brief には、plan にない判断をしたら結果の報告に列挙するよう書き、メインループが採否を決める。
 - **問い分解の前提も検証対象**: worker は渡された brief しか検証しない。分解の前提（対象リスト・仮定）が結果を左右するなら、前提確認にもう 1 委譲を使う。

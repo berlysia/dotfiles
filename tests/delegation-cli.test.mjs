@@ -11,9 +11,11 @@ import {
 } from "node:fs";
 
 import { join } from "node:path";
+import { roleGroups } from "../home/dot_local/share/delegation/aggregate.ts";
 import { displayModel } from "../home/dot_local/share/delegation/schema.ts";
 import {
   createPending,
+  foldLedger,
   listPending,
   readLedger,
 } from "../home/dot_local/share/delegation/store.ts";
@@ -108,21 +110,67 @@ describe("delegation cli: review details", () => {
   it("review combines subagent and reviewer roles and shows an unknown-role subtotal", async () => {
     const sb = sandbox();
     try {
+      const legacy = {
+        v: 1,
+        type: "delegation",
+        id: "d-000000000002",
+        at: "2026-10-29T00:00:00.000Z",
+        harness: "codex-cli",
+        invocation: ["reviewer-codex-run", "reviewer:logic-validator"],
+        model: "gpt-6-luna",
+        effort: "max",
+        kind: "review",
+        size: "M",
+        sessionId: "s1",
+        manual: false,
+        durationMs: 120000,
+        endReason: "answer",
+        verdict: "adopted",
+        triageExcluded: 0,
+      };
       seed(sb, [
-        row(1, { invocation: ["subagent:logic-validator"], durationMs: 60000 }),
-        row(2, {
-          invocation: ["reviewer-codex-run", "reviewer:logic-validator"],
-          durationMs: 120000,
-        }),
-        row(3, { invocation: ["reviewer-codex-run"], durationMs: 30000 }),
+        legacy,
+        {
+          ...legacy,
+          id: "d-000000000001",
+          invocation: ["subagent:logic-validator"],
+          durationMs: 60000,
+        },
+        {
+          ...legacy,
+          id: "d-000000000003",
+          invocation: ["reviewer-codex-run"],
+          durationMs: 30000,
+        },
+        {
+          ...legacy,
+          id: "d-000000000004",
+          invocation: ["reviewer-casm-run", "reviewer:logic-validator"],
+          durationMs: 180000,
+        },
       ]);
+      const ledger = readLedger(sb.store());
+      assert.equal(ledger.rows.length, 4);
+      assert.deepEqual(ledger.rows[0], legacy);
+      const groups = roleGroups(foldLedger(ledger.rows).delegations);
+      assert.deepEqual(
+        groups.map(({ role, stats }) => [role, stats.n]),
+        [
+          ["logic-validator", 3],
+          ["役割不明", 1],
+        ],
+      );
       const r = await sb.run(["review"]);
       assert.equal(r.status, 0, r.stderr);
-      assert.match(
-        r.stdout,
-        /logic-validator n=2 .*無修正採用率.*所要時間 中央値 90000ms/,
+      assert.deepEqual(
+        r.stdout
+          .split("\n")
+          .filter((line) => /^    (logic-validator|役割不明) n=/.test(line)),
+        [
+          "    logic-validator n=3 (手 0) 利用率 n<5 無修正採用率 n<5 所要時間 中央値 120000ms (有効 3 / 欠測 0)",
+          "    役割不明 n=1 (手 0) 利用率 n<5 無修正採用率 n<5 所要時間 中央値 30000ms (有効 1 / 欠測 0)",
+        ],
       );
-      assert.match(r.stdout, /役割不明 n=1 .*所要時間 中央値 30000ms/);
     } finally {
       sb.done();
     }
@@ -216,7 +264,7 @@ describe("delegation cli: runner open", () => {
       assert.equal(p.harness, "codex-cli");
       assert.equal(p.toolUseId, `runner-${id}`);
       assert.deepEqual(p.invocation, [
-        "reviewer-codex-run",
+        "reviewer-casm-run",
         "reviewer:scope-justification-reviewer",
       ]);
       const close = await sb.run([
@@ -245,6 +293,8 @@ describe("delegation cli: runner open", () => {
       const results = await Promise.all([sb.open(runner()), sb.open(runner())]);
       for (const r of results) assert.equal(r.status, 0, r.stderr);
       const [a, b] = results.map(idOf);
+      assert.match(a, /^d-[0-9a-f]{12}$/);
+      assert.match(b, /^d-[0-9a-f]{12}$/);
       assert.notEqual(a, b);
       assert.equal(listPending(sb.store()).length, 2);
       assert.equal(
@@ -263,6 +313,15 @@ describe("delegation cli: runner open", () => {
       const pending = listPending(sb.store());
       assert.notEqual(pending.find((p) => p.id === a).closedAt, null);
       assert.equal(pending.find((p) => p.id === b).closedAt, null);
+      const retry = await sb.open(runner());
+      assert.equal(retry.status, 0, retry.stderr);
+      const retryId = idOf(retry);
+      assert.match(retryId, /^d-[0-9a-f]{12}$/);
+      assert.ok(retryId !== a && retryId !== b);
+      assert.equal(
+        listPending(sb.store()).find((p) => p.id === retryId).toolUseId,
+        `runner-${retryId}`,
+      );
     } finally {
       sb.done();
     }
@@ -276,6 +335,7 @@ describe("delegation cli: runner open", () => {
     ["runner", "other"],
     ["source", "x"],
     ["model", "sonnet"],
+    ["runner", "reviewer-codex-run"],
     ["effort", "unknown"],
     ["sessionId", ""],
   ]) {
@@ -314,6 +374,7 @@ describe("delegation cli: runner open", () => {
       ]);
       for (const payload of [
         { runner: "other" },
+        { runner: "reviewer-codex-run" },
         { source: "x" },
         { model: "sonnet" },
         { effort: "unknown" },
@@ -322,6 +383,7 @@ describe("delegation cli: runner open", () => {
       ]) {
         const r = await sb.open(runner(payload));
         assert.equal(r.status, 2, r.stderr);
+        assert.match(r.stderr, /invalid runner input/);
         assert.deepEqual(readFileSync(store.ledgerPath), before);
         assert.deepEqual(
           readdirSync(store.pendingDir).map((name) => [
@@ -394,6 +456,7 @@ describe("delegation cli: runner open", () => {
   for (const payload of [
     {
       runner: "reviewer-casm-run",
+      harness: undefined,
       reviewer: "logic-validator",
       model: "sonnet",
       effort: "high",

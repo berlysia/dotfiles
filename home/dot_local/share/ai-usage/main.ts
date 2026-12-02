@@ -58,7 +58,7 @@ const FETCHERS: Record<
   cursor: fetchCursorUsage,
   "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
   sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
-  antigravity: fetchAntigravityUsage,
+  antigravity: (opts) => fetchAntigravityUsage(opts),
   muse: (opts) => fetchMuseUsage(opts),
 };
 
@@ -134,7 +134,9 @@ Providers (default: all):
              ESTIMATED local token count when the API is unavailable
   sarashina  Reachability of api.sarashina.ai (key stored by opencode auth login); no
              usage API exists, and the chat RPM is not observed
-  antigravity  Shared 5h and weekly quotas; Gemini models appear only in text and --json
+  antigravity  Gemini 5h and weekly quotas, read from "agy -p /usage"; the Claude and
+             GPT group is listed only while in use. The agy command is taken from
+             AI_USAGE_AGY (default: agy on PATH), so it runs whatever that names
   muse       Weekly usage of the Muse agent, asked over torifune (muse-usage/v1). The
              reply arrives up to ~30 minutes later, so a run shows the latest reply
              received; "awaiting reply" before the first one. Needs the torifune
@@ -325,9 +327,7 @@ async function main(): Promise<void> {
         !opts.summary &&
         !opts.json &&
         results.some(
-          (result) =>
-            result.provider === "antigravity" &&
-            (!result.ok || typeof result.data.stale === "string"),
+          (result) => result.provider === "antigravity" && !result.ok,
         )
       ) {
         const now = Date.now();

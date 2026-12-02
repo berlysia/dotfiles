@@ -906,7 +906,7 @@ describe("delegation-budget: Bash", () => {
     const s = setup(on, { open: "hang" });
     const pending = $.tool.call({
       tool: "Bash",
-      command: "bun /x/reviewer-run.ts codex --x",
+      command: "bun /x/reviewer-casm-run.ts --agent codex",
     });
     await s.clock.settle();
     expect(s.nexts).toHaveLength(1);

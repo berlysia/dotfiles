@@ -38,7 +38,7 @@ describe("reviewer-run-recorder.ts", () => {
     envHelper.restore();
   });
 
-  it("rejects invalid metadata and accepts the sixth line for Codex", async () => {
+  it("rejects invalid metadata including the former sixth-line Codex format", async () => {
     envHelper.set("DOCUMENT_WORKFLOW_DIR", TEST_WORKFLOW_DIR);
     const repo = createWorkflowRepo(pendingWorkflowRepo());
     envHelper.set("CLAUDE_TEST_CWD", repo);
@@ -60,6 +60,10 @@ describe("reviewer-run-recorder.ts", () => {
       [`${valid}\n${valid}`, "multiple lines"],
       ["workflow-review: {", "invalid json"],
       [`body\n${valid}`, "multiple lines"],
+      [
+        `executor: codex\nbrief: x\nroot: x\nmodel: x\neffort: x\n${valid}`,
+        "multiple lines",
+      ],
     ];
     for (const [prompt, reason] of cases) {
       const ctx = createPostToolUseContextFor(hook, "Agent", {
@@ -70,23 +74,18 @@ describe("reviewer-run-recorder.ts", () => {
       ctx.assertJSON({
         hookSpecificOutput: {
           hookEventName: "PostToolUse",
-          additionalContext: `workflow-review: ${reason}; this run was recorded without a document, so stamp will not count it. Relaunch the reviewer with the workflow-review line printed by \`workflow-cli round\` or \`stamp\`, placed on line 1 (line 6 after an executor: codex request).`,
+          additionalContext: `workflow-review: ${reason}; this run was recorded without a document, so stamp will not count it. Relaunch the reviewer with the workflow-review line printed by \`workflow-cli round\` or \`stamp\`, placed on line 1.`,
         },
       });
     }
-    const codex = createPostToolUseContextFor(hook, "Agent", {
-      subagent_type: "logic-validator",
-      prompt: `executor: codex\nbrief: x\nroot: x\nmodel: x\neffort: x\n${valid}`,
-    });
-    await invokeRun(hook, codex);
     const rows = readFileSync(
       join(repo, TEST_WORKFLOW_DIR, "reviewer-runs.log"),
       "utf8",
     )
       .trim()
       .split("\n");
-    assert.ok(rows.slice(0, -1).every((row) => row.split("\t").length === 3));
-    assert.match(rows.at(-1) ?? "", /\tplan\.md\t1$/);
+    assert.equal(rows.length, cases.length);
+    assert.ok(rows.every((row) => row.split("\t").length === 3));
     envHelper.restore();
   });
 

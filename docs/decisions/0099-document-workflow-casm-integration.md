@@ -13,7 +13,7 @@ accepted (2026-11-30)
 - Document Workflow は Claude Code・Codex・Antigravity の 3 起点で運用され、起点ごとに備える境界機構が異なる。Antigravity 起点には `PreToolUse` や `AskUserQuestion` などの hook が無く、単独で正式承認を記録しない。
 - `claude --restricted` を独立レビューの worker に使うと、`--cwd` の外側の読取を拒む（`.tmp/sessions/` も含む）。また子 CLI へのプロンプト渡しは Linux のコマンド引数上限 `MAX_ARG_STRLEN`（128 KiB）の制約を受ける。
 - `casm` は `home/.chezmoiexternal.toml.tmpl` で `main` に追従し、168 時間間隔で取得される。C1 と C2 は段階導入されたため、利用者環境に旧版が残り得る。C1 は `--effort` と加算的状態契約 `schemaVersion: 1`、C2 は複数 `wait --any`・`lastOutputAt`・`cancel` を備える。
-- 手打ち `codex exec` を一般委譲に使った旧計画 `docs/plans/codex-delegation-launch.md`（2026-10-30）では、次の 2 件が報告された。
+- 手打ち `codex exec` を一般委譲に使った旧計画 `git show 8a59d0feaf45:docs/plans/codex-delegation-launch.md`（2026-10-30）では、次の 2 件が報告された。
   - `codex exec` を背景起動したところ、`Reading additional input from stdin...` で 32 分間停止し、`/dev/null` を渡すと即座に進行した。
   - テストファイルを 1 つだけ指定した実装委譲で、Codex が全体テストを sandbox 内で起動した。
 - 同文書には未確認事項として 2 点（「stdin で止まる回としない回の違い」「sandbox 内の全体テストがどの程度失敗するか」）が残っており、現在も未特定のままである。
@@ -51,7 +51,7 @@ accepted (2026-11-30)
 ### 決定しないこと
 
 - **Antigravity 単独の端末承認コマンド（`via=terminal`）と `agy` worker adapter**: 前者は Phase 2 で人間専用 TTY 設計を別途検証して決める。後者は `casm` 側の凍結解除まで対象外とする。
-- **旧 `executor: codex` haiku 中継の撤去時期**: T2 配備後に `reviewer-casm-run.ts` で clean 3 round 以上を積むまで維持する。計画は `docs/plans/reviewer-haiku-relay-retirement.md` へ分離する。
+- **旧 `executor: codex` haiku 中継の撤去時期**: T2 配備後に `reviewer-casm-run.ts` で clean 3 round 以上を積むまで維持する。計画は `git show 7a79333d62dc:docs/plans/reviewer-haiku-relay-retirement.md` へ分離する。
 - **生の `codex exec` を Document Workflow guard で拒否するかどうか**: 従来の `codex exec` 経由の運用を残したまま、別の計画で改めて決める。
 - **`delegation launch` における `--dir` 配下の秘密ファイル事前走査**: 導入の可否は今回決めない。`delegation offload` の `isSecretFilePath` や `checkRepoOwner` と同じ検査を入れるかは別途判断する。
 
@@ -75,7 +75,7 @@ accepted (2026-11-30)
 
 ### その他の影響
 
-- 完了した `docs/plans/codex-delegation-launch.md` を削除した。
+- 完了した `git show 8a59d0feaf45:docs/plans/codex-delegation-launch.md` を削除した。
 - 旧 `executor: codex` haiku 中継は撤去完了まで互換維持されるため、利用者は移行過渡期も既存経路へ切り戻せる。
 
 ## References
@@ -87,4 +87,4 @@ accepted (2026-11-30)
 - ADR-0090: レビューの round 上限と失敗テスト証拠の必須化
 - ADR-0092: shared-tmp ストアの checkout 外退避
 - ADR-0093: 文書単位のレビュー完了証跡
-- `docs/plans/reviewer-haiku-relay-retirement.md`
+- `git show 7a79333d62dc:docs/plans/reviewer-haiku-relay-retirement.md`

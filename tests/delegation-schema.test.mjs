@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  EFFORT_VALUES,
-  MODEL_PATTERN,
-} from "../home/dot_claude/scripts/reviewer-codex-run.ts";
-import {
   AGENT_MODEL_PATTERNS as CASM_MODEL_PATTERNS,
   EFFORT_VALUES as CASM_EFFORT_VALUES,
 } from "../home/dot_claude/scripts/reviewer-casm-run.ts";
@@ -309,26 +305,28 @@ test("id patterns", () => {
   assert.equal(isToolUseId("toolu_01:a.b"), true);
 });
 
-test("reviewer-codex-run copies of effort list and model shape match schema.ts", () => {
-  assert.deepEqual(
-    [...EFFORT_VALUES],
-    EFFORTS.filter((e) => e !== "unknown"),
-  );
-  for (const model of [
-    "gpt-6-luna",
-    "gpt-6.1-terra",
-    "GPT-6-luna",
-    "gpt-6-luna;rm",
-    "gpt-",
-    `gpt-${"a".repeat(32)}`,
-    `gpt-${"a".repeat(33)}`,
-  ]) {
-    assert.equal(
-      MODEL_PATTERN.test(model),
-      normalizeModel("codex-cli", model) !== "unknown",
-      model,
-    );
-  }
+test("parseRow preserves every field of a historical reviewer-codex-run row", () => {
+  const row = {
+    v: 1,
+    type: "delegation",
+    id: "d-000000000002",
+    at: "2026-10-29T00:00:00.000Z",
+    harness: "codex-cli",
+    invocation: ["reviewer-codex-run", "reviewer:logic-validator"],
+    model: "gpt-6-luna",
+    effort: "max",
+    kind: "review",
+    size: "M",
+    sessionId: "s1",
+    manual: false,
+    durationMs: 120000,
+    endReason: "answer",
+    verdict: "adopted",
+    triageExcluded: 0,
+  };
+  const parsed = parseRow(JSON.stringify(row));
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.row, row);
 });
 
 test("reviewer-casm-run copies of effort list and model shapes match schema.ts", () => {

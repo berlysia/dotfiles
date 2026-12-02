@@ -37,7 +37,11 @@ OpenCode Go の行へは、自身の非公開データ（自身の private リ�
 
 ## 運用ルール
 
-- Document Workflow の reviewer は、round ごとに `delegation route --kind review` を実行し、推奨が codex の場合に Codex で実行する（`workflow.md` の共通フロー 5）。手順は `/document-workflow-reference` の「reviewer を Codex で実行する」を参照する。依頼の `model:` と `effort:` には、推奨行の括弧内の `--model` と `--effort` の値のみを記載する。括弧内のコマンド自体は実行しない。Codex で実行した reviewer の結果を確認したら、reviewer ごとに pending 行を選んで `delegation record <id> --kind review` で記録する（行の選び方も同節を参照）。
+- Document Workflow の reviewer は round ごとに `delegation route --kind review` を実行する。
+  独立レビューは `reviewer-casm-run.ts` または各 harness の native 経路を使う。
+  `/document-workflow-reference`「casm 経由の独立レビュー（3 起点共通）」を参照する。
+  Claude native の手順と採否記録は「Claude Code の native reviewer と記録」に従う。
+  `--model` と `--effort` には route の推奨値を渡す。
 - agent 定義（`~/.claude/agents/*.md`）の frontmatter に `model` が指定されている場合はそれを尊重し、上書きは明確な理由がある場合のみ行う。
 
 ## 実装着手ゲート（オフロード宣言、2026-07-09 追加）

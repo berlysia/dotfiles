@@ -58,29 +58,3 @@ export function readCursorDesktop(file: string): string | undefined {
 export function usesMacOSLoginHome(): boolean {
   return process.platform === "darwin" && homedir() === userInfo().homedir;
 }
-
-export function readAntigravityKeychain(
-  read: () => KeychainResult = () =>
-    spawnSync(
-      "/usr/bin/security",
-      ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"],
-      { encoding: "utf8", timeout: 5000, maxBuffer: 1024 * 1024 },
-    ),
-): unknown {
-  const result = read();
-  if (result.status === 44) return undefined;
-  if (result.status !== 0)
-    throw new Error("Antigravity Keychain credential unavailable");
-  const prefix = "go-keyring-base64:";
-  if (!result.stdout.trim().startsWith(prefix))
-    throw new Error("Invalid Antigravity Keychain credential");
-  try {
-    return JSON.parse(
-      Buffer.from(result.stdout.trim().slice(prefix.length), "base64").toString(
-        "utf8",
-      ),
-    ) as unknown;
-  } catch {
-    throw new Error("Invalid Antigravity Keychain credential");
-  }
-}

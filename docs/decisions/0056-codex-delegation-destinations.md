@@ -118,5 +118,5 @@ ADR-0055 で、委譲の結果を台帳に記録し、`delegation route` が枠�
 - `home/dot_local/share/delegation/route.ts`
 - `home/dot_local/share/delegation/repo-visibility.ts`
 - `home/dot_local/share/ai-usage/providers/sarashina.ts`
-- `home/dot_claude/scripts/reviewer-codex-run.ts`
+- `git show 7a79333d62dc:home/dot_claude/scripts/reviewer-codex-run.ts`
 - `home/dot_claude/rules/model-offloading.md`

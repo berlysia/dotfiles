@@ -457,6 +457,7 @@ test("Antigravity normalizes 5-hour and weekly buckets, keeping each maximum", (
     {
       groups: [
         {
+          displayName: "Gemini Models",
           buckets: [
             { window: "5h", remainingFraction: 0.25, resetTime: fiveHourReset },
             {
@@ -485,14 +486,24 @@ test("Antigravity normalizes 5-hour and weekly buckets, keeping each maximum", (
 
   const groups = [
     {
+      displayName: "Gemini Models",
       buckets: [
         { window: "5h", remainingFraction: 0.8, resetTime: fiveHourReset },
         { window: "weekly", remainingFraction: 0.9, resetTime: weeklyReset },
       ],
     },
     {
+      displayName: "Gemini Flash",
       buckets: [
         { window: "5h", remainingFraction: 0.1, resetTime: fiveHourReset },
+      ],
+    },
+    // Not Gemini: its heavier use must not reach the maxima.
+    {
+      displayName: "Claude and GPT models",
+      buckets: [
+        { window: "5h", remainingFraction: 0, resetTime: fiveHourReset },
+        { window: "weekly", remainingFraction: 0, resetTime: weeklyReset },
       ],
     },
   ];
@@ -513,25 +524,58 @@ test("Antigravity exhausted, empty, unknown-window and malformed buckets stay di
   assert.equal(
     normalizeCurrent(
       "antigravity",
-      { groups: [{ buckets: [{ window: "5h", remainingFraction: 0 }] }] },
+      {
+        groups: [
+          {
+            displayName: "Gemini Models",
+            buckets: [{ window: "5h", remainingFraction: 0 }],
+          },
+        ],
+      },
       now,
     ).exhausted,
     true,
   );
-  assert.deepEqual(normalizeCurrent("antigravity", { groups: [] }, now), {
-    checkedAt: now,
-    status: "supported",
-    reason: "no_windows",
-    activeWindows: [],
-    windows: [],
-    exhausted: false,
-    refused: false,
-  });
+  // A response without a Gemini group is unusable, not "no windows".
+  for (const groups of [
+    [],
+    [
+      {
+        displayName: "Claude and GPT models",
+        buckets: [{ window: "5h", remainingFraction: 0.5 }],
+      },
+    ],
+  ])
+    assert.throws(
+      () => normalizeCurrent("antigravity", { groups }, now),
+      /invalid_data/,
+    );
+  assert.deepEqual(
+    normalizeCurrent(
+      "antigravity",
+      { groups: [{ displayName: "Gemini Models", buckets: [] }] },
+      now,
+    ),
+    {
+      checkedAt: now,
+      status: "supported",
+      reason: "no_windows",
+      activeWindows: [],
+      windows: [],
+      exhausted: false,
+      refused: false,
+    },
+  );
   assert.equal(
     normalizeCurrent(
       "antigravity",
       {
-        groups: [{ buckets: [{ window: "daily", remainingFraction: "x" }] }],
+        groups: [
+          {
+            displayName: "Gemini Models",
+            buckets: [{ window: "daily", remainingFraction: "x" }],
+          },
+        ],
       },
       now,
     ).reason,
@@ -544,6 +588,7 @@ test("Antigravity exhausted, empty, unknown-window and malformed buckets stay di
         {
           groups: [
             {
+              displayName: "Gemini Models",
               buckets: [
                 { window: "5h", remainingFraction: "x" },
                 { window: "weekly", remainingFraction: 0.9 },
@@ -562,6 +607,7 @@ test("Antigravity exhausted, empty, unknown-window and malformed buckets stay di
         {
           groups: [
             {
+              displayName: "Gemini Models",
               buckets: [
                 { window: "5h", remainingFraction: 0.25, resetTime: "bad" },
               ],
