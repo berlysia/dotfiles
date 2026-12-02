@@ -110,6 +110,27 @@ describe(
           strictEqual(guardGroup?.matcher, on ? undefined : "Bash");
           if (guardGroup)
             ok(guardGroup.hooks[0]?.command.endsWith("|| exit 2"));
+
+          // block-mise-direct-exec は auto_approval / only_private に関係なく常に有効
+          const miseGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
+            names([g]).includes("block-mise-direct-exec"),
+          );
+          strictEqual(miseGroups.length, 1);
+          strictEqual(miseGroups[0]?.matcher, "Bash");
+          strictEqual(miseGroups[0]?.hooks.length, 1);
+          const miseHook = miseGroups[0]?.hooks[0] as
+            | { command: string; timeout?: number }
+            | undefined;
+          ok(miseHook);
+          ok(
+            /\/\.claude\/hooks\/implementations\/block-mise-direct-exec\.ts$/.test(
+              miseHook.command,
+            ),
+            miseHook.command,
+          );
+          ok(!miseHook.command.includes("run-guard.sh"));
+          ok(!miseHook.command.includes("|| exit 2"));
+          strictEqual(miseHook.timeout, 5);
         });
       }
     }

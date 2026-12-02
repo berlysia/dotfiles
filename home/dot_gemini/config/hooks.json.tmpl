@@ -28,5 +28,19 @@
         ]
       }
     ]
+  },
+  "mise-direct-exec-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/agy-mise-guard.ts",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }

@@ -80,11 +80,18 @@ describe("Antigravity user request extraction and hooks.json template", () => {
     );
   });
 
-  it("registers agy-approval-recorder on PreInvocation and agy-workflow-guard on PreToolUse", () => {
+  it("registers agy-approval-recorder on PreInvocation and agy-workflow-guard + agy-mise-guard on PreToolUse", () => {
     const raw = readFileSync(AGY_HOOKS_TMPL, "utf8");
     const parsed = JSON.parse(
       raw.replaceAll("{{ .chezmoi.homeDir }}", "/home/example"),
     ) as {
+      "agent-knowledge": {
+        SessionStart: Array<{
+          type: string;
+          command: string;
+          timeout?: number;
+        }>;
+      };
       "document-workflow": {
         PreInvocation: Array<{ type: string; command: string }>;
         PreToolUse: Array<{
@@ -92,7 +99,14 @@ describe("Antigravity user request extraction and hooks.json template", () => {
           hooks: Array<{ type: string; command: string }>;
         }>;
       };
+      "mise-direct-exec-guard": {
+        PreToolUse: Array<{
+          matcher: string;
+          hooks: Array<{ type: string; command: string; timeout?: number }>;
+        }>;
+      };
     };
+    assert.ok(parsed["agent-knowledge"]);
     const dw = parsed["document-workflow"];
     assert.ok(dw);
     assert.match(
@@ -113,6 +127,19 @@ describe("Antigravity user request extraction and hooks.json template", () => {
     assert.match(
       dw.PreToolUse[0]?.hooks[0]?.command ?? "",
       /agy-workflow-guard\.ts/,
+    );
+
+    const miseGuard = parsed["mise-direct-exec-guard"];
+    assert.ok(miseGuard);
+    assert.equal(miseGuard.PreToolUse.length, 1);
+    assert.equal(miseGuard.PreToolUse[0]?.matcher, "^run_command$");
+    assert.equal(miseGuard.PreToolUse[0]?.hooks.length, 1);
+    const miseHook = miseGuard.PreToolUse[0]?.hooks[0];
+    assert.equal(miseHook?.type, "command");
+    assert.equal(miseHook?.timeout, 5);
+    assert.match(
+      miseHook?.command ?? "",
+      /\/\.claude\/hooks\/implementations\/agy-mise-guard\.ts$/,
     );
   });
 });

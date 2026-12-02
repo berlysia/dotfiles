@@ -7,10 +7,10 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-// Docs under home/dot_claude/ and .skills/ are deployed to ~/.claude/ and read
-// from every project. A reference to a file that exists only in this dotfiles
-// repository (an ADR, a source path) cannot be followed there, so the needed
-// content must live in a deployed doc instead.
+// Docs under home/dot_claude/, home/dot_gemini/, home/dot_codex/, and .skills/
+// are deployed to user home directories and read from every project. A reference
+// to a file that exists only in this dotfiles repository (an ADR, a source path)
+// cannot be followed there, so the needed content must live in a deployed doc instead.
 //
 // Limit: a bare `lib/foo.ts` is not detected, because hooks/README.md uses it
 // as a valid path relative to its own deployed directory. Such references are
@@ -40,6 +40,16 @@ const ALLOWED_FILES: ReadonlySet<string> = new Set([
   // Promotes insights into dotfiles source files (.skills/, home/dot_claude/rules/).
 ]);
 
+function findRepoRefViolations(path: string, content: string): string[] {
+  const hits: string[] = [];
+  content.split("\n").forEach((line, index) => {
+    if (REPO_ONLY_PATTERNS.some((pattern) => pattern.test(line))) {
+      hits.push(`${path}:${index + 1}: ${line.trim()}`);
+    }
+  });
+  return hits;
+}
+
 function listDeployedDocs(): string[] {
   const output = execFileSync(
     "git",
@@ -51,6 +61,8 @@ function listDeployedDocs(): string[] {
       "--exclude-standard",
       "--",
       "home/dot_claude",
+      "home/dot_gemini",
+      "home/dot_codex",
       ".skills",
     ],
     { cwd: repoRoot, encoding: "utf-8" },
@@ -71,16 +83,36 @@ function listDeployedDocs(): string[] {
 test("deployed docs do not reference files that exist only in the dotfiles repo", () => {
   const docs = listDeployedDocs();
   ok(docs.length > 0, "expected to find deployed docs");
+  ok(
+    docs.includes("home/dot_gemini/config/GEMINI.md"),
+    "expected listDeployedDocs() to include home/dot_gemini/config/GEMINI.md",
+  );
+  ok(
+    docs.includes("home/dot_codex/AGENTS.md"),
+    "expected listDeployedDocs() to include home/dot_codex/AGENTS.md",
+  );
+
+  const sampleViolations = [
+    ["See ADR", "-0001"].join(""),
+    ["See docs/decisions/", "0105-x.md"].join(""),
+    ["See home/dot_claude/", "CLAUDE.md"].join(""),
+    ["See home/.chezmoi", "ignore"].join(""),
+    ["See .skills/", "foo/SKILL.md"].join(""),
+  ].join("\n");
+  ok(
+    findRepoRefViolations("sample.md", sampleViolations).length === 5,
+    "expected findRepoRefViolations() to flag every repo-only reference pattern",
+  );
 
   const hits: string[] = [];
   for (const path of docs) {
     if (ALLOWED_FILES.has(path)) continue;
-    const lines = readFileSync(join(repoRoot, path), "utf-8").split("\n");
-    lines.forEach((line, index) => {
-      if (REPO_ONLY_PATTERNS.some((pattern) => pattern.test(line))) {
-        hits.push(`${path}:${index + 1}: ${line.trim()}`);
-      }
-    });
+    hits.push(
+      ...findRepoRefViolations(
+        path,
+        readFileSync(join(repoRoot, path), "utf-8"),
+      ),
+    );
   }
 
   ok(
