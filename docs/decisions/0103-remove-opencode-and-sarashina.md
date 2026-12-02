@@ -28,7 +28,7 @@ ADR-0061、ADR-0065、ADR-0067、ADR-0071、ADR-0074 の決定と、ADR-0056 の
 
 ### 決定しないこと
 
-- 計画テンプレートの外部送信の欄と、その欄を読む workflow-gate の判定。消費者がいなくなったため、`docs/plans/external-send-field-retirement.md` に残件として記録した。
+- 計画テンプレートの外部送信の欄と、その欄を読む workflow-gate の判定。消費者がいなくなったため、`git show 6627a369c:docs/plans/external-send-field-retirement.md` に残件として記録した。
 - casm の opencode 起動。casm は opencode を起動できるが、閉じ込めがないため文書では案内しない。
 
 ## 却下した代替案

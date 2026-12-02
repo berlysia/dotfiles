@@ -16,7 +16,7 @@
 \*   workflow-cli round --wf-dir <dir>   home/dot_claude/hooks/cli/workflow.ts:943
 \*   workflow-cli triage --wf-dir <dir>  home/dot_claude/hooks/cli/workflow.ts:1817
 \* Both routes can write the document: every *.md under the wfDir is exempt
-\* from the gate (home/dot_claude/hooks/lib/workflow-gate.ts:791), and
+\* from the gate (classifyExemption in home/dot_claude/hooks/lib/workflow-gate.ts), and
 \* --wf-dir / DOCUMENT_WORKFLOW_DIR let a session target another session's
 \* workflow dir (home/dot_claude/hooks/lib/workflow-resolve.ts:118-142,
 \* home/dot_claude/hooks/cli/workflow.ts:392).
@@ -53,7 +53,7 @@ Init ==
   /\ pc = [a |-> "start", b |-> "start"]
 
 \* a: approval-recorder.ts:127-130, the hash read at approval time
-\*    -> workflow-gate.ts:958-959 readFileSync + computeDocumentHash.
+\*    -> evaluateApprovalReadiness in workflow-gate.ts: readFileSync + computeDocumentHash.
 AReadHash ==
   /\ pc["a"] = "start"
   /\ aHash' = docBody

@@ -65,7 +65,13 @@ const repoRoot = join(here, "..", "..", "..", "..", "..");
 // does not exist, fails the test so the sets only shrink. Names are file names
 // under docs/decisions/.
 const ADR_HEADING_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
-const ADR_SESSION_PATH_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
+// 0099 names `.tmp/sessions/` in its Context as an observed tool behavior
+// (`claude --restricted` refuses reads outside `--cwd`, this directory included),
+// not as a pointer into a session. Rewording it would rewrite the ADR's
+// background, which ADR-F3 forbids, so it stays listed.
+const ADR_SESSION_PATH_EXCEPTIONS: ReadonlySet<string> = new Set<string>([
+  "0099-document-workflow-casm-integration.md",
+]);
 const ADR_MISSING_PATH_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
 const ADR_SOURCE_LINE_REF_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
 
