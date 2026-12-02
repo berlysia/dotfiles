@@ -33,6 +33,16 @@ import {
   saveForeign,
   type Attribution,
 } from "../lib/completion-gate-attribution.ts";
+import {
+  type CacheDeps,
+  checkKey,
+  claimRun,
+  defaultCacheDeps,
+  hasFreshPass,
+  recordPass,
+  releaseRun,
+  waitForOtherRun,
+} from "../lib/check-pass-cache.ts";
 import "../types/tool-schemas.ts";
 
 /**
@@ -475,6 +485,53 @@ export function runCheck(
   });
 }
 
+function getPassCacheDir(): string {
+  return join(getHomeDir(), ".claude", "state", "completion-gate-passes");
+}
+
+/**
+ * Runs a check unless another session already passed it on a byte-identical
+ * tree in the same directory (lib/check-pass-cache.ts). While another live
+ * session is running the same check on the same tree, waits for it instead of
+ * running a second copy. With no fingerprint the check always runs.
+ */
+export async function runSharedCheck(
+  command: string,
+  label: string,
+  fingerprint: string | null,
+  deps: CacheDeps,
+  run: (command: string, label: string) => Promise<CheckFailure | null> = (
+    c,
+    l,
+  ) => runCheck(c, l),
+  maxWaitMs: number = DEFAULT_CHECK_TIMEOUT_MS,
+): Promise<CheckFailure | null> {
+  if (fingerprint === null) return run(command, label);
+  const key = checkKey(process.cwd(), fingerprint, command);
+  if (hasFreshPass(deps, key)) {
+    console.error(
+      `[completion-gate] ${label} already passed on this tree. Skipping.`,
+    );
+    return null;
+  }
+  if (!claimRun(deps, key, maxWaitMs)) {
+    if (await waitForOtherRun(deps, key, maxWaitMs)) {
+      console.error(
+        `[completion-gate] ${label} passed in another session on this tree. Skipping.`,
+      );
+      return null;
+    }
+    claimRun(deps, key, maxWaitMs);
+  }
+  try {
+    const result = await run(command, label);
+    if (result === null) recordPass(deps, key);
+    return result;
+  } finally {
+    releaseRun(deps, key);
+  }
+}
+
 export function safeAttribution(
   failures: CheckFailure[],
   classify: () => Attribution,
@@ -581,20 +638,20 @@ const hook = defineHook({
 
       const failures: CheckFailure[] = [];
       const pm = detectPackageManager();
+      const fingerprint = computeTreeFingerprint(process.cwd());
+      const cacheDeps = defaultCacheDeps(getPassCacheDir());
 
-      if (hasScript("typecheck")) {
-        const result = await runCheck(`${pm} run typecheck`, "typecheck");
+      for (const label of ["typecheck", "lint"] as const) {
+        if (!hasScript(label)) continue;
+        const result = await runSharedCheck(
+          `${pm} run ${label}`,
+          label,
+          fingerprint,
+          cacheDeps,
+        );
         if (result) {
           failures.push(result);
-          logQuality("completion-gate", "typecheck", result.text, session_id);
-        }
-      }
-
-      if (hasScript("lint")) {
-        const result = await runCheck(`${pm} run lint`, "lint");
-        if (result) {
-          failures.push(result);
-          logQuality("completion-gate", "lint", result.text, session_id);
+          logQuality("completion-gate", label, result.text, session_id);
         }
       }
 
