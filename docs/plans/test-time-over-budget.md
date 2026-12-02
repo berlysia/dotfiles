@@ -22,7 +22,7 @@ master の `06a6d373` で各テストを 1 回ずつ計測した。
 
 - `tests/formal-check.test.mjs` は単独で 25.1 秒かかった。プロセスを起動するテストが 1 件あたり 1.3〜2.5 秒、タイムアウトを検証するテストが 1 件あたり 1.5 秒かかる
 - `home/dot_claude/hooks/tests/unit/japanese-check.test.ts` は単独で 12.2 秒かかった。ボトルネック箇所は未調査である
-- `home/dot_claude/hooks/tests/unit/reviewer-codex-run.test.ts` は 2026-10-29 に master の `9ed8bb01` で単独 3 回計測し、3.81〜3.88 秒かかった。テストごとに `bun` でスクリプトを起動するためである。引数検証テストは関数呼び出しへ置き換えたが、タイムアウトやプロセスグループのテストはプロセス起動を要する
+- `git show 7a79333d62dc:home/dot_claude/hooks/tests/unit/reviewer-codex-run.test.ts` は 2026-10-29 に master の `9ed8bb01` で単独 3 回計測し、3.81〜3.88 秒かかった。テストごとに `bun` でスクリプトを起動するためである。引数検証テストは関数呼び出しへ置き換えたが、タイムアウトやプロセスグループのテストはプロセス起動を要する
 
 heavy では `home/dot_claude/hooks/tests/heavy/completion-gate.test.ts:154` が 1 回失敗した。
 pid が 1000 ms 以内にファイルへ書き込まれず、当時の load average は 3.64 だった。

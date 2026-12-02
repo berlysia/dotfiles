@@ -11,14 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { EXECUTORS } from "../home/dot_claude/scripts/reviewer-run.ts";
 import {
   AGENT_DEF_MODELS,
   agentsDirFrom,
   captureAgent,
   captureBash,
   captureAgentFromDefinition,
-  ENTRANCE_HARNESSES,
   captureBashAll,
   parseAgentModel,
   readAgentModel,
@@ -329,27 +327,6 @@ describe("captureBashAll", () => {
     effort: "unknown",
   };
 
-  for (const slug of ["scope-justification-reviewer", "logic-validator"]) {
-    it(`ignores the runner command from ${slug}`, () => {
-      const definition = readFileSync(
-        new URL(`../home/dot_claude/agents/${slug}.md`, import.meta.url),
-        "utf8",
-      );
-      const command = definition.match(
-        /`(bun ~\/\.claude\/scripts\/[^`]+)`/,
-      )?.[1];
-      assert.ok(command);
-      const entries = captureBashAll(
-        command
-          .replace("<model の値>", "gpt-6-luna")
-          .replace("<effort の値>", "max")
-          .replace("<brief の値>", "/tmp/request/brief.md")
-          .replace("<root の値>", "/tmp/root"),
-      );
-      assert.deepEqual(entries, []);
-    });
-  }
-
   it("ignores delegation words in quotes, comments, escaped separators and heredoc bodies", () => {
     assert.deepEqual(codex('git commit -m "note; codex exec is slow"'), []);
     assert.deepEqual(codex("echo 'a && opencode run x'"), []);
@@ -381,7 +358,6 @@ describe("captureBashAll", () => {
       "opencode run -h",
       "codex exec --version",
       "delegation offload --help",
-      "bun /x/reviewer-codex-run.ts --help",
     ]) {
       assert.deepEqual(captureBashAll(command), [], command);
     }
@@ -441,21 +417,10 @@ describe("captureBashAll", () => {
   });
 });
 
-describe("reviewer entrance table", () => {
-  it("capture's executor-to-harness mapping equals the entrance's table", () => {
-    assert.deepEqual(
-      ENTRANCE_HARNESSES,
-      Object.fromEntries(EXECUTORS.map((row) => [row.executor, row.harness])),
-    );
-  });
-});
-
 describe("reviewer runner commands are not captured", () => {
   for (const runner of [
-    "bun ~/.claude/scripts/reviewer-codex-run.ts a b",
     "bun ~/.claude/scripts/reviewer-casm-run.ts --agent codex a b",
     "~/.claude/scripts/reviewer-casm-run.ts --agent claude a b",
-    "bun /home/u/.claude/scripts/reviewer-run.ts codex a b",
     "delegation launch --model gpt-6.1-terra --effort high --brief-file /x/b.md",
     "~/.local/bin/delegation launch --write --model gpt-6.1-terra --effort high --brief-file /x/b.md",
     "bun --config=/dev/null run --silent ~/.local/share/delegation/main.ts launch --model gpt-6.1-terra --effort high --brief-file /x/b.md",

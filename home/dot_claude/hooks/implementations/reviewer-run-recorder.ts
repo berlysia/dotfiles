@@ -51,12 +51,11 @@ function metadata(
   const lines = prompt.split("\n");
   const matches = lines.filter((line) => line.startsWith("workflow-review: "));
   if (matches.length === 0) return { suffix: "" };
-  const index = lines[0] === "executor: codex" ? 5 : 0;
-  if (matches.length > 1 || !lines[index]?.startsWith("workflow-review: "))
+  if (matches.length > 1 || !lines[0]?.startsWith("workflow-review: "))
     return { suffix: "", reason: "multiple lines" };
   let value: { doc?: string; round?: number; reviewer?: string };
   try {
-    value = JSON.parse(lines[index].slice("workflow-review: ".length));
+    value = JSON.parse(lines[0].slice("workflow-review: ".length));
     if (value === null || typeof value !== "object" || Array.isArray(value))
       throw new Error();
   } catch {
@@ -119,7 +118,7 @@ const hook = defineHook({
         output: {
           hookSpecificOutput: {
             hookEventName: "PostToolUse",
-            additionalContext: `workflow-review: ${parsed.reason}; this run was recorded without a document, so stamp will not count it. Relaunch the reviewer with the workflow-review line printed by \`workflow-cli round\` or \`stamp\`, placed on line 1 (line 6 after an executor: codex request).`,
+            additionalContext: `workflow-review: ${parsed.reason}; this run was recorded without a document, so stamp will not count it. Relaunch the reviewer with the workflow-review line printed by \`workflow-cli round\` or \`stamp\`, placed on line 1.`,
           },
         },
       });

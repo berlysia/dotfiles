@@ -12,4 +12,3 @@
 
 - `home/dot_claude/hooks/cli/dotfiles-feedback.ts` の `getPidStartTime` が独自に OS を判定している。`readProcessStart` へ置き換えると、`tests/unit/dotfiles-feedback-boundaries.test.ts` が強制する依存許可リストに違反する。許可リストに `lib/platform.ts` を追加するかを決定してから移行する。移行するとロックに書き込む開始時刻が UTC になる。
 - heavy テストの 2 本（`tests/heavy/completion-gate.test.ts`、`tests/heavy/claude-sessions-real.test.ts`）が `/proc` を直接参照している。macOS の `npm run test:heavy` では動作しないとみられるが未検証である。
-- `home/dot_claude/hooks/tests/unit/reviewer-codex-run.test.ts` が `/proc/<pid>/stat` を参照している。macOS の unit テスト実行では失敗していないため、該当経路は通っていないとみられる。

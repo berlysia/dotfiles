@@ -17,7 +17,6 @@ import {
   DEFAULT_SINCE_DAYS,
   EXPOSURES,
   isExposure,
-  KNOWN_MODELS,
   PENDING_LIMIT,
   STDIN_MAX_BYTES,
   type Exposure,
@@ -294,22 +293,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       ) {
         return openInputError("invalid runner input");
       }
-      if (input.runner === "reviewer-codex-run") {
-        if (
-          !KNOWN_MODELS.includes(input.model) ||
-          normalizeModel("codex-cli", input.model) === "unknown"
-        ) {
-          return openInputError("invalid runner input");
-        }
-        captured = [
-          {
-            harness: "codex-cli",
-            invocation: ["reviewer-codex-run", `reviewer:${input.reviewer}`],
-            model: input.model,
-            effort: input.effort,
-          },
-        ];
-      } else if (input.runner === "reviewer-casm-run") {
+      if (input.runner === "reviewer-casm-run") {
         const harness = input.harness;
         if (harness !== "codex-cli" && harness !== "claude-cli") {
           return openInputError("invalid runner input");

@@ -35,7 +35,9 @@ Document Workflow の操作ガイド。機構の詳細は `/document-workflow-re
    - **5.1 Reviewer Outputs（必須）**: 各 reviewer の verdict + 主指摘（1〜2 文）を `## Reviewer Outputs (Round N)` に記載する（長文の逐語引用は不可）。
    - **帳簿は `workflow-cli` が管理**: `round` → reviewer → step 6 の triage → `stamp`。引数は CLI の `next:` と `--help` に従い、hash は手動転記しない。詰まれば `workflow-cli status` と `--help`。
    - **5.2 レビューは 1 round、stamp は 1 回**: 指摘反映後、実行層文書は `workflow-test-evidence` でテスト証跡を残して `stamp --verdict pass`。stamp 後に設計節を直すと再 stamp は拒否される。再レビューはユーザーに依頼し `round <doc> --extend --reason`。
-   - **5.3 委譲先**: 起動前に round ごとに `delegation route --kind review --size <S|M|L>` を 1 回実行し、推奨が codex なら `executor: codex`（Agent は `model: "haiku"`）で起動する。詳細は `/document-workflow-reference`「reviewer の委譲先を route で決める」。
+   - **5.3 委譲先**: round ごとに `delegation route --kind review --size <S|M|L>` を 1 回実行する。
+     独立レビューは `reviewer-casm-run.ts` で起動する。
+     詳細は `/document-workflow-reference`「casm 経由の独立レビュー（3 起点共通）」を参照する。
 6. **インテント整合性トリアージ（必須）**: `/intent-alignment-triage` で divergent を除外し、残りを「計画で決める」「テストを書く」「実装で拾う」に分類して `workflow-cli triage` で記録する。ユーザー判断が必要な指摘は stamp 前に確認する。トリアージ前にレビュー結果を提示しない。
    - triage 後、各レビュアーを `delegation record <id> --kind review --size <S|M|L> --verdict <…> --triage-excluded <N>` で記録する（5.3 のスキル節）。
 7. **承認**: Executive Summary 直後に `workflow-cli ask-approval` 出力をそのまま AskUserQuestion に渡し、人間が文書を選ぶ。キャンセル時は議論し、合意後に人間が `approve` と入力する（下記 CRITICAL）。

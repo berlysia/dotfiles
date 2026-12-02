@@ -195,7 +195,8 @@ export const agent = (extra = {}) => ({
 });
 export const runner = (extra = {}) => ({
   source: "runner",
-  runner: "reviewer-codex-run",
+  runner: "reviewer-casm-run",
+  harness: "codex-cli",
   reviewer: "scope-justification-reviewer",
   model: "gpt-6-luna",
   effort: "max",
