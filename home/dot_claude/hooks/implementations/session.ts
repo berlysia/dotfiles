@@ -46,6 +46,10 @@ import {
 } from "../lib/dotfiles-feedback/home.ts";
 import { buildFeedbackNotice } from "../lib/dotfiles-feedback/notice.ts";
 import { refreshArgv, spawnDetached } from "../lib/dotfiles-feedback/spawn.ts";
+import {
+  buildSessionKnowledgeContext,
+  type KnowledgeHookDeps,
+} from "../lib/agent-knowledge-hook.ts";
 import { resolveRepoKey } from "../lib/repo-key.ts";
 import { runGit } from "../lib/run-git.ts";
 import {
@@ -388,6 +392,15 @@ export function setFeedbackSectionDepsForTesting(
   feedbackSectionOverride = deps;
 }
 
+export const KNOWLEDGE_NOTICE_DISABLE_ENV =
+  "CLAUDE_HOOKS_DISABLE_KNOWLEDGE_NOTICE";
+let knowledgeSectionOverride: KnowledgeHookDeps | null = null;
+export function setKnowledgeSectionDepsForTesting(
+  deps: KnowledgeHookDeps | null,
+): void {
+  knowledgeSectionOverride = deps;
+}
+
 export function mergeAdditionalContext(
   learnings: string | null,
   feedbackLine: string | null,
@@ -408,6 +421,27 @@ async function feedbackNoticeLine(cwd: string): Promise<string | null> {
       createFeedbackSectionDeps({ cwd, env: process.env }),
     )
   ).line;
+}
+
+function knowledgeNoticeContext(cwd: string): string | null {
+  if (knowledgeSectionOverride !== null) {
+    return buildSessionKnowledgeContext({
+      cwd,
+      reader: "claude",
+      deps: knowledgeSectionOverride,
+    });
+  }
+  if (
+    process.env[KNOWLEDGE_NOTICE_DISABLE_ENV] === "1" ||
+    isWorkerSession(process.env)
+  ) {
+    return null;
+  }
+  return buildSessionKnowledgeContext({
+    cwd,
+    reader: "claude",
+    env: process.env,
+  });
 }
 
 /**
@@ -639,10 +673,16 @@ const hook = defineHook({
           console.error("due notice failed:", error);
         }
       }
+      let knowledgeContext: string | null = null;
+      try {
+        knowledgeContext = knowledgeNoticeContext(cwd);
+      } catch (error) {
+        console.error("knowledge notice failed:", error);
+      }
       const additionalContext = mergeAdditionalContext(
         learningsContext,
         feedbackLine,
-        [dependencyNotice, dueLine],
+        [knowledgeContext, dependencyNotice, dueLine],
       );
       return context.json({
         event: "SessionStart",

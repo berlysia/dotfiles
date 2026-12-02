@@ -53,6 +53,12 @@ TEMPLATE_CONTENT=$(cat << EOF
       "command": "bunx",
       "args": ["chrome-devtools-mcp@${CHROME_DEVTOOLS_VER}"]
     },
+    "agent-knowledge": {
+      "type": "stdio",
+      "command": "${HOME}/.local/bin/agent-knowledge",
+      "args": ["mcp"],
+      "env": {}
+    },
     "playwright": {
       "type": "stdio",
       "command": "bunx",
