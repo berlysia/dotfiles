@@ -79,18 +79,13 @@ export function validObservation(row: Observation): boolean {
 }
 export function fromLegacy(row: RateLimitSample): Observation {
   return {
-    provider:
-      row.service === "claude_code"
-        ? "claude"
-        : row.service === "opencode_go"
-          ? "opencode-go"
-          : row.service,
+    provider: row.service === "claude_code" ? "claude" : row.service,
     id: row.window,
     sampledAt: row.sampledAt,
     usedPercent: row.usedPercent,
     durationMs: DURATIONS[row.window],
     resetsAt: row.resetsAt * 1000,
-    estimated: row.service === "opencode_go",
+    estimated: false,
   };
 }
 export class HistoryStore {
@@ -222,15 +217,7 @@ export class HistoryStore {
   ): { token?: string; cached?: ProviderState } {
     return this.transaction(() => {
       const state = this.state(provider, "api");
-      if (
-        state &&
-        state.checkedAt <= now &&
-        now - state.checkedAt < ttlMs &&
-        !(
-          provider === "opencode-go" &&
-          state.windows.some((row) => row.estimated)
-        )
-      )
+      if (state && state.checkedAt <= now && now - state.checkedAt < ttlMs)
         return { cached: state };
       const lease = this.db
         .prepare("SELECT expires_at,started_at FROM leases WHERE provider=?")
@@ -373,8 +360,12 @@ export class HistoryStore {
       const rows = snapshot
         .prepare(`SELECT service,"window" AS window,sampled_at AS sampledAt,
         used_percent AS usedPercent,resets_at AS resetsAt FROM rate_limit_samples`)
-        .all() as RateLimitSample[];
-      const normalized = rows.map(fromLegacy);
+        .all() as Array<Omit<RateLimitSample, "service"> & { service: string }>;
+      // Rows of a retired provider (opencode_go) are dropped before validation
+      // so the remaining rows still migrate.
+      const normalized = rows
+        .filter((row) => row.service !== "opencode_go")
+        .map((row) => fromLegacy(row as RateLimitSample));
       if (normalized.some((row) => !validObservation(row)))
         throw new Error("migration_invalid_observation");
       return this.transaction(() => {

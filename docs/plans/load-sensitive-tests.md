@@ -27,9 +27,8 @@
 - `tests/gh-auth-agent.test.ts`「idle clients (nothing sent, or a line that never ends) are dropped after about a second」
   - 2026-11-06、pre-commit の全体テストで `dropped after 3327 ms` を出力して失敗した。上限は 2500ms で、load average は 12〜14 だった
   - 同じ umask 002 のまま単独実行すると通過した
-- delegation-offload の、1000ms 以内に完了することを検証するテスト
 - gh-auth-pty-unlock の、2 回目のプロンプトを検証するテスト
-  - この 2 件は reviewer を並列実行している最中に失敗した。load average は 34〜288 だった
+  - この 1 件は reviewer を並列実行している最中に失敗した。load average は 34〜288 だった
 - `tests/gh-auth-agent-client.test.ts`「no-answer: a shorter timeout is honoured」
 - `tests/gh-auth-pty-unlock.test.ts`「no prompt times out and leaves no child or grandchild」
   - 2026-11-07、`bun run test` を 3 回実行したうち 1 回目と 2 回目で 1 件ずつ失敗した。load average は 14.5 だった

@@ -1,5 +1,5 @@
 /** Shared pre-launch path-boundary checks and terminal-safe diagnostics for
- * offload.ts and launch.ts. Inputs to within and checkHomeDirBoundary must
+ * launch.ts. Inputs to within and checkHomeDirBoundary must
  * already be canonicalized with realpathSync. */
 import { join, relative } from "node:path";
 

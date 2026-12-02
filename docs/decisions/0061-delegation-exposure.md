@@ -4,6 +4,8 @@
 
 accepted (2026-10-30)
 
+superseded by ADR-0103 (2026-12-02)
+
 ## Context
 
 ADR-0056 は、Codex と OpenCode の委譲先を区別し、`delegation route` が送り先を勧める方法を定めた。

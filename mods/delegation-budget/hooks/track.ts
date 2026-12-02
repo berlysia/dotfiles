@@ -8,14 +8,14 @@ export const NOTICE_LIMIT = 20;
 
 const OPEN_STDOUT_MAX_BYTES = 3200;
 export const COMMAND_MAX_BYTES = 256 * 1024;
-const BASH_HEADS = new Set(["opencode", "codex", "bun", "delegation", "casm"]);
+const BASH_HEADS = new Set(["codex", "bun", "delegation", "casm"]);
 /**
  * `delegation <word>` with one of these words either talks to the ledger CLI
- * itself or owns its own pending row (`launch`); only `delegation offload`
- * captures from Bash here (the rule in home/dot_local/share/delegation/capture.ts).
- * An exclusion list and not an `offload`-only inclusion: the CLI makes the final
- * call, so an odd form (flags first, no next word, `env X=1 delegation offload`)
- * stays a candidate and a missed offload cannot go unrecorded silently. A test
+ * itself or owns its own pending row (`launch`); any other form stays a
+ * candidate (the rule is in home/dot_local/share/delegation/capture.ts).
+ * An exclusion list and not an inclusion: the CLI makes the final call, so an
+ * odd form (flags first, no next word, `env X=1 delegation <word>`) stays a
+ * candidate and a missed delegation cannot go unrecorded silently. A test
  * compares this list with the CLI's help, so a new subcommand fails it until it is placed.
  */
 export const NON_DELEGATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
@@ -39,7 +39,6 @@ const HARNESSES = new Set([
   "claude-code-agent",
   "claude-cli",
   "codex-cli",
-  "opencode",
   "cursor",
   "other",
 ]);

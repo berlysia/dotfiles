@@ -280,16 +280,22 @@ describe("delegation-budget: open output is untrusted", () => {
     }
   });
 
-  test("opencode with m-zzzzzz -> model '?'", async ($, on) => {
+  test("codex-cli with m-zzzzzz -> model '?'", async ($, on) => {
     const run = make($, on);
-    const { out } = await run("d-0123456789ab opencode m-zzzzzz high");
-    expect(out.context?.at(-1)).toContain("(opencode/?/high)");
+    const { out } = await run("d-0123456789ab codex-cli m-zzzzzz high");
+    expect(out.context?.at(-1)).toContain("(codex-cli/?/high)");
+  });
+
+  test("a ledger row of the retired opencode harness shows harness '?'", async ($, on) => {
+    const run = make($, on);
+    const { out } = await run("d-0123456789ab opencode m-0a1b2c high");
+    expect(out.context?.at(-1)).toContain("(?/m-0a1b2c/high)");
   });
 
   test("a masked model m-0a1b2c is kept", async ($, on) => {
     const run = make($, on);
-    const { out } = await run("d-0123456789ab opencode m-0a1b2c high");
-    expect(out.context?.at(-1)).toContain("(opencode/m-0a1b2c/high)");
+    const { out } = await run("d-0123456789ab codex-cli m-0a1b2c high");
+    expect(out.context?.at(-1)).toContain("(codex-cli/m-0a1b2c/high)");
   });
 
   test("unknown harness and effort -> '?'", async ($, on) => {
@@ -580,33 +586,31 @@ describe("delegation-budget: background Agent", () => {
 });
 
 describe("delegation-budget: Bash", () => {
-  const opencode = {
+  const bashCall = {
     tool: "Bash",
-    command: 'cd x && opencode run -m opencode-go/kimi-k2.7-code "…"',
+    command: 'cd x && codex exec -m gpt-6-luna "…"',
   } as const;
 
   test("foreground, ok result -> open and close --reason answer", async ($, on) => {
     const s = setup(on, {
       open: {
-        stdout: "d-0123456789ab opencode opencode-go/kimi-k2.7-code unknown\n",
+        stdout: "d-0123456789ab codex-cli gpt-6-luna unknown\n",
       },
     });
-    const out = await $.tool.call(opencode);
+    const out = await $.tool.call(bashCall);
     expect(flag(sub(s, "close")[0]!.argv, "--reason")).toBe("answer");
-    expect(out.context?.at(-1)).toContain(
-      "(opencode/opencode-go/kimi-k2.7-code/unknown)",
-    );
+    expect(out.context?.at(-1)).toContain("(codex-cli/gpt-6-luna/unknown)");
   });
 
   test("foreground, isError result -> close --reason error", async ($, on) => {
     const s = setup(on, { next: () => ({ result: "exit 2", isError: true }) });
-    await $.tool.call(opencode);
+    await $.tool.call(bashCall);
     expect(flag(sub(s, "close")[0]!.argv, "--reason")).toBe("error");
   });
 
   test("run_in_background -> open only", async ($, on) => {
     const s = setup(on);
-    const out = await $.tool.call({ ...opencode, run_in_background: true });
+    const out = await $.tool.call({ ...bashCall, run_in_background: true });
     expect(sub(s, "open")).toHaveLength(1);
     expect(sub(s, "close")).toHaveLength(0);
     expect(sub(s, "bind")).toHaveLength(0);
@@ -617,10 +621,10 @@ describe("delegation-budget: Bash", () => {
     const s = setup(on);
     await $.tool.call({
       tool: "Bash",
-      command: `opencode run ${"x".repeat(20_000)}`,
+      command: `codex exec ${"x".repeat(20_000)}`,
     });
     const body = JSON.parse(sub(s, "open")[0]!.stdin as string);
-    expect(body.command).toBe(`opencode run ${"x".repeat(20_000)}`);
+    expect(body.command).toBe(`codex exec ${"x".repeat(20_000)}`);
   });
 
   test("a command that is not a candidate -> nothing runs", async ($, on) => {
@@ -787,13 +791,12 @@ describe("delegation-budget: Bash", () => {
     const s = setup(on, {
       open: {
         stdout:
-          "d-0123456789ab codex-cli sonnet high\nd-0123456789ac opencode model unknown\n",
+          "d-0123456789ab codex-cli sonnet high\nd-0123456789ac codex-cli model unknown\n",
       },
     });
     const out = await $.tool.call({
       tool: "Bash",
-      command:
-        "codex exec a; delegation offload --model m --brief-file /x/b.md",
+      command: "codex exec a; codex exec b",
     });
     expect(sub(s, "close").map((r) => r.argv[2])).toEqual([
       "d-0123456789ab",
@@ -806,7 +809,7 @@ describe("delegation-budget: Bash", () => {
     const s = setup(on, {
       open: {
         stdout:
-          "d-0123456789ab codex-cli sonnet high\nd-0123456789ac opencode model unknown\n",
+          "d-0123456789ab codex-cli sonnet high\nd-0123456789ac codex-cli model unknown\n",
       },
       check: { decision: "deny" },
     });
@@ -1137,12 +1140,12 @@ describe("delegation-budget: background Bash notification", () => {
     const s = setup(on, {
       open: {
         stdout:
-          "d-0123456789ab codex-cli gpt-6-luna max\nd-0123456789ac opencode model unknown\n",
+          "d-0123456789ab codex-cli gpt-6-luna max\nd-0123456789ac codex-cli model unknown\n",
       },
     });
     await $.tool.call({
       ...background,
-      command: "codex exec a; opencode run b",
+      command: "codex exec a; codex exec b",
     });
     const out = await $.prompt.submit(notification(toolId(s)) as never);
     expect(sub(s, "close").map((r) => r.argv[2])).toEqual([

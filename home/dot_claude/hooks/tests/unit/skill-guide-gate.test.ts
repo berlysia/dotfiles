@@ -40,7 +40,7 @@ after(() => {
 const DECLARATIONS = {
   "commit-standards": ["Bash(git commit)"],
   "git-safety": ["Bash(git-worktree-create)", "Bash(git worktree add)"],
-  "model-offloading": ["Bash(delegation offload)", "Bash(codex exec)"],
+  "model-offloading": ["Bash(delegation launch)", "Bash(codex exec)"],
 } as const;
 
 function putSkill(
@@ -188,9 +188,9 @@ describe("skill-guide-gate.ts", () => {
       ["git-worktree-create foo", "git-safety", "git-worktree-create"],
       ["git worktree add ../x", "git-safety", "git worktree add"],
       [
-        "delegation offload --brief-file /tmp/b",
+        "delegation launch --brief-file /tmp/b",
         "model-offloading",
-        "delegation offload",
+        "delegation launch",
       ],
       ["codex exec -m m p", "model-offloading", "codex exec"],
     ] as const;

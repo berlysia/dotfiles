@@ -18,12 +18,6 @@ export type ProviderSummary = {
   weekly: UsageWindow | null;
   /** True when a window is at 100% or the provider refuses ordinary use. */
   exhausted: boolean;
-  /**
-   * The provider has no window to report, only reachability. This states that
-   * fact and nothing else; reading it as under quota is the caller's rule
-   * (delegation's pace.ts).
-   */
-  unmetered?: true;
 };
 
 export const FIVE_HOUR_MINS = 300;
@@ -184,23 +178,6 @@ export function summarizeCursor(
 }
 
 /**
- * Sarashina has no usage API. 429 on /v1/models is the only refusal signal and
- * says nothing about chat RPM. A missing key or a listing without the model
- * leaves unmetered off, which route reads as unknown.
- */
-export function summarizeSarashina(
-  data: Record<string, unknown>,
-): ProviderSummary {
-  if (data.configured !== true) return finish(null, null);
-  if (data.status === 429)
-    return { ...finish(null, null, true), unmetered: true };
-  if (data.status === 200 && data.hasModel === true) {
-    return { ...finish(null, null), unmetered: true };
-  }
-  return finish(null, null);
-}
-
-/**
  * Muse: the weekly window of the latest reply received. There is no 5-hour
  * window. Staleness is judged by the caller from the window's observation time.
  */
@@ -214,37 +191,4 @@ export function summarizeMuse(data: Record<string, unknown>): ProviderSummary {
       ? null
       : { usedPercent, resetsAt: isoFromString(weekly.resetsAt) },
   );
-}
-
-/**
- * OpenCode Go uses server percentages.
- * The month has no window in this shape; it only feeds `exhausted`, so a spent
- * month stops route from recommending Go.
- */
-export function summarizeOpencodeGo(
-  data: Record<string, unknown>,
-): ProviderSummary {
-  const pick = (raw: unknown): (UsageWindow & { full: boolean }) | null => {
-    if (!isRecord(raw)) return null;
-    const usedPercent = finitePercent(raw.usedPercent);
-    if (usedPercent === null) return null;
-    return {
-      usedPercent,
-      resetsAt: typeof raw.resetsAt === "string" ? raw.resetsAt : null,
-      full: raw.limited === true || usedPercent >= 100,
-    };
-  };
-  const fiveHour = pick(data.fiveHour);
-  const weekly = pick(data.weekly);
-  const monthly = pick(data.monthly);
-  const strip = (w: (UsageWindow & { full: boolean }) | null) =>
-    w === null ? null : { usedPercent: w.usedPercent, resetsAt: w.resetsAt };
-  const result = finish(
-    strip(fiveHour),
-    strip(weekly),
-    [fiveHour, weekly, monthly].some((w) => w?.full === true),
-  );
-  return fiveHour === null && data.fiveHour != null
-    ? { ...result, fiveHourStatus: "unknown" }
-    : result;
 }

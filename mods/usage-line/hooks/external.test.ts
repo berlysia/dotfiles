@@ -27,12 +27,11 @@ test("common current values preserve weekly-only and clear unsupported or failed
         exhausted: false,
       },
       cursor: { status: "unsupported" },
-      "opencode-go": { status: "error" },
     },
   };
   const file = buildExternalFile(JSON.stringify(common), NOW);
   expect(file?.providers.codex?.fiveHour).toBe(null);
-  expect(formatExternal(file, NOW)).toBe("cx -/21 go ?");
+  expect(formatExternal(file, NOW)).toBe("cx -/21");
   expect(formatExternal(buildExternalFile("", NOW), NOW)).toBe(null);
   expect(buildExternalFile("", NOW, true)).toBe(null);
 });
@@ -164,39 +163,25 @@ test("attempt timestamp throttles only finite recent past attempts", async () =>
   expect(externalFetchDue({ attemptAt: NOW - 299000 }, NOW)).toBe(false);
   expect(externalFetchDue({ attemptAt: NOW - 300000 }, NOW)).toBe(true);
 });
-test("opencode-go passes from summary to the line between codex and cursor", async () => {
-  const window = (usedPercent: number) => ({ usedPercent, resetsAt: RESET });
-  const go = (over: object) => {
-    const data = summary();
-    return buildExternalFile(
-      JSON.stringify({
-        ...data,
-        providers: {
-          ...data.providers,
-          "opencode-go": {
-            ok: true,
-            fiveHour: { usedPercent: 0, resetsAt: null },
-            weekly: window(1.39),
-            exhausted: false,
-            ...over,
-          },
+test("a retired opencode-go entry in the summary never reaches the line", () => {
+  const data = summary();
+  const built = buildExternalFile(
+    JSON.stringify({
+      ...data,
+      providers: {
+        ...data.providers,
+        "opencode-go": {
+          ok: true,
+          fiveHour: { usedPercent: 0, resetsAt: null },
+          weekly: { usedPercent: 1.39, resetsAt: RESET },
+          exhausted: true,
         },
-      }),
-      NOW,
-    );
-  };
-  expect(formatExternal(go({}), NOW)).toBe("cx 4/21 go 0/1 cu 15");
-  // Only the month ($60) is spent: the summary says exhausted with no full window.
-  expect(formatExternal(go({ exhausted: true }), NOW)).toBe(
-    "cx 4/21 go ✗ cu 15",
+      },
+    }),
+    NOW,
   );
-  // No active credential: ai-usage fails rather than reporting 0%.
-  expect(
-    formatExternal(
-      go({ ok: false, error: "x", fiveHour: undefined, weekly: undefined }),
-      NOW,
-    ),
-  ).toBe("cx 4/21 go ? cu 15");
+  expect(built?.providers).not.toHaveProperty("opencode-go");
+  expect(formatExternal(built, NOW)).toBe("cx 4/21 cu 15");
 });
 test("fixed order, failure priority, refusal and reset expiration", async () => {
   expect(formatExternal(file(), NOW)).toBe("cx 4/21 cu 15");

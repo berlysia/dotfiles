@@ -7,22 +7,6 @@
 3 条件は、1 が「戻せない・気づけない」、2 が「深刻度が高い」、3 が「通常の使い方で頻繁に発生する」である。
 自身の見立てと、見立てを伝えずに依頼した sonnet の判定を並記する。
 
-## A. OpenCode の glob と list が .tmp を拒まない
-
-`home/dot_config/opencode/opencode.jsonc` では、`read` と `edit` が `.tmp/**` を拒否する。
-一方、`glob` と `list` には `.tmp` の拒否設定がない。
-共有 `.tmp` を列挙すると、全 worktree の session ファイル名が委譲先に露出する（中身は読めない）。
-
-- 最悪の場合: 委譲先のプロバイダに session ID と文書のファイル名が渡る。
-- 発生条件: worktree で `delegation offload` を起動し、agent が `.tmp` を列挙する。
-- 確率の見積もり: 列挙は委譲 20 回に 1 回以下。名前に機密が含まれるのは 1000 回に 1 回以下（名前は session ID と文書種別名で構成されるため）。
-- 設定を変更すると `verified.json` のハッシュが変わり、containment の確認をやり直すまで全委譲が停止する。
-
-| 判断   | 1      | 2      | 3      |
-| ------ | ------ | ------ | ------ |
-| 自身   | 不成立 | 不成立 | 不成立 |
-| sonnet | 不成立 | 不成立 | 不成立 |
-
 ## C. workflow-cli reset に共有の置き場の実パスを渡すと断られる
 
 `home/dot_claude/hooks/cli/workflow.ts` の `reset` は、`--wf-dir` の値を既定の worktree 表記と文字列比較する。

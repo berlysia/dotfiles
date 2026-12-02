@@ -9,13 +9,8 @@ import {
 import type { ForecastRead } from "./forecast-file.ts";
 
 export type PaceState = "under" | "ahead" | "exhausted" | "unknown";
-export type ProviderName = "claude" | "codex" | "sarashina" | "opencode-go";
-export const PROVIDERS: readonly ProviderName[] = [
-  "claude",
-  "codex",
-  "sarashina",
-  "opencode-go",
-];
+export type ProviderName = "claude" | "codex";
+export const PROVIDERS: readonly ProviderName[] = ["claude", "codex"];
 
 export type Window = { usedPercent: number; resetsAt: string | null };
 export type ProviderUsage = {
@@ -23,14 +18,11 @@ export type ProviderUsage = {
   fiveHourStatus?: "absent" | "unknown";
   weekly: Window | null;
   exhausted: boolean;
-  /** ai-usage reports reachability only: no window exists to be ahead of. */
-  unmetered?: boolean;
 };
 export type ProviderPace = {
   fiveHour: PaceState | "absent";
   weekly: PaceState;
   weeklyLag: number | null;
-  unmetered: boolean;
   fiveHourResetsAt: string | null;
   weeklyResetsAt: string | null;
 };
@@ -85,8 +77,7 @@ export function paceFiveHour(
   if (exhausted) return "exhausted";
   if (w === null) return "unknown";
   if (w.usedPercent >= 100) return "exhausted";
-  // An unused window has not started, so it has no reset yet (OpenCode Go reports
-  // this); nothing spent cannot be ahead. Any use without a reset stays unknown.
+  // An unused window has not started, so it has no reset yet; nothing spent cannot be ahead. Any use without a reset stays unknown.
   if (w.usedPercent === 0 && w.resetsAt === null) return "under";
   if (resetsInFuture(w, now) === null) return "unknown";
   return w.usedPercent >= FIVE_HOUR_AHEAD_PERCENT ? "ahead" : "under";
@@ -97,11 +88,10 @@ export function paceProvider(
   now: Date,
   mins: WindowMins | null,
 ): ProviderPace {
-  const unmetered = usage?.unmetered === true;
   const fiveHourResetsAt = usage?.fiveHour?.resetsAt ?? null;
   const weeklyResetsAt = usage?.weekly?.resetsAt ?? null;
   const weeklyLag =
-    usage === null || unmetered || mins === null || usage.weekly === null
+    usage === null || mins === null || usage.weekly === null
       ? null
       : (() => {
           const resetsAt = resetsInFuture(usage.weekly, now);
@@ -113,7 +103,6 @@ export function paceProvider(
         })();
   const metadata = {
     weeklyLag,
-    unmetered,
     fiveHourResetsAt,
     weeklyResetsAt,
   };
@@ -143,9 +132,6 @@ export function paceProvider(
           : paceWeekly(usage.weekly, false, now, mins.weekMins),
       ...metadata,
     };
-  }
-  if (unmetered) {
-    return { fiveHour: "under", weekly: "under", ...metadata };
   }
   if (mins === null) {
     return { fiveHour: "unknown", weekly: "unknown", ...metadata };
@@ -297,8 +283,6 @@ export function parseUsageSummary(
   const out: Record<ProviderName, ProviderUsage | null> = {
     claude: null,
     codex: null,
-    sarashina: null,
-    "opencode-go": null,
   };
   if (json === null || typeof json !== "object") return out;
   const providers = (json as Record<string, unknown>).providers;
@@ -329,7 +313,6 @@ export function parseUsageSummary(
       ...(fiveHourStatus === undefined ? {} : { fiveHourStatus }),
       weekly,
       exhausted: e.exhausted === true,
-      unmetered: e.unmetered === true,
     };
   }
   return out;

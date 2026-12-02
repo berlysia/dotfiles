@@ -139,7 +139,7 @@ function revisitLine(folded: Folded, kind: string, size: string, now: Date) {
       new Date(t),
       DEFAULT_SINCE_DAYS,
     );
-    const pick = recordRuleOne(groups, kind, size);
+    const pick = recordRuleOne(groups, kind);
     if (pick === null) return null;
     if (k === 0) first = pick;
     else if (first === null || pick.dest.name !== first.dest.name) return null;

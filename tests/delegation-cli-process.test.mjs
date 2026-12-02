@@ -12,7 +12,6 @@ import {
 } from "../home/dot_local/share/delegation/store.ts";
 import {
   sandbox,
-  seedVerifiedOpencode,
   seedRouteUsage,
   agent,
   idOf,
@@ -47,153 +46,30 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
     }
   });
 
-  it("open: Bash opencode run reads -m and --variant", async () => {
+  it("open: opencode run, casm spawn opencode and delegation offload are not captured", async () => {
     const sb = sandbox();
     try {
-      const r = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu2",
-        sessionId: "s1",
-        command:
-          'cd x && opencode run -m opencode-go/kimi-k2.7-code --variant high "do it"',
-      });
-      assert.equal(r.status, 0, r.stderr);
-      assert.match(
-        r.stdout,
-        /^d-[0-9a-f]{12} opencode opencode-go\/kimi-k2\.7-code high\n$/,
-      );
+      let n = 0;
+      for (const command of [
+        'cd x && opencode run -m opencode-go/kimi-k2.7-code --variant high "do it"',
+        'casm spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "x"',
+        "delegation offload --exposure private-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
+      ]) {
+        const r = await sb.open({
+          tool: "Bash",
+          tool_use_id: `tu-removed-${n++}`,
+          sessionId: "s1",
+          command,
+        });
+        assert.equal(r.stdout, "", command);
+      }
+      assert.equal(listPending(sb.store()).length, 0);
     } finally {
       sb.done();
     }
   });
 
-  it("open: a private-ok offload of a Go model becomes an opencode pending", async () => {
-    const sb = sandbox();
-    try {
-      const r = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu-priv",
-        sessionId: "s1",
-        command:
-          "delegation offload --exposure private-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
-      });
-      assert.equal(r.status, 0, r.stderr);
-      assert.match(
-        r.stdout,
-        /^d-[0-9a-f]{12} opencode opencode-go\/kimi-k2\.7-code unknown\n$/,
-      );
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("open: the route's DeepSeek launch is captured and counted at effort high", async () => {
-    const sb = sandbox();
-    try {
-      seedVerifiedOpencode(sb, [
-        "opencode-go/deepseek-v4.1-flash",
-        "opencode-go/glm-5.3-flash",
-      ]);
-      const usageBin = seedRouteUsage(sb, {
-        claude: routeUsageEntry(90),
-        codex: routeUsageEntry(0, { exhausted: true }),
-        "opencode-go": routeUsageEntry(2),
-      });
-      const opts = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };
-      const route = await sb.run(
-        ["route", "--kind", "impl", "--size", "S", "--exposure", "private-ok"],
-        opts,
-      );
-      assert.equal(route.status, 0, route.stderr);
-      const recommendation = route.stdout
-        .split("\n")
-        .find((line) => line.startsWith("推奨:"));
-      assert.match(
-        recommendation,
-        /^推奨: opencode-go deepseek .*--variant high --brief-file/,
-      );
-      const launch = /\((delegation offload [^。]+)/.exec(recommendation)?.[1];
-      assert.ok(launch, recommendation);
-      const opened = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu-deepseek-route",
-        sessionId: "s1",
-        command: launch,
-      });
-      assert.equal(opened.status, 0, opened.stderr);
-      const pending = readPending(sb.store(), idOf(opened));
-      assert.equal(pending.model, "opencode-go/deepseek-v4.1-flash");
-      assert.equal(pending.effort, "high");
-
-      const recorded = await sb.run([
-        "record",
-        pending.id,
-        "--verdict",
-        "adopted",
-        "--kind",
-        "impl",
-        "--size",
-        "S",
-      ]);
-      assert.equal(recorded.status, 0, recorded.stderr);
-      const groups = groupsForCell(
-        foldLedger(readLedger(sb.store()).rows),
-        "impl",
-        "S",
-        new Date("2026-10-29T00:00:00.000Z"),
-        30,
-      );
-      assert.equal(
-        groups.reduce((n, group) => n + group.n, 0),
-        1,
-      );
-      assert.equal(groups[0].model, "opencode-go/deepseek-v4.1-flash");
-      assert.equal(groups[0].effort, "high");
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("open: delegation offload becomes an opencode pending that record accepts", async () => {
-    const sb = sandbox();
-    try {
-      const r = await sb.open({
-        tool: "Bash",
-        tool_use_id: "tu-off",
-        sessionId: "s1",
-        command:
-          "delegation offload --exposure external-ok --model opencode/glm-5.3-flash-free --brief-file /x/b.md --write",
-      });
-      assert.equal(r.status, 0, r.stderr);
-      assert.match(
-        r.stdout,
-        /^d-[0-9a-f]{12} opencode opencode\/glm-5\.3-flash-free unknown\n$/,
-      );
-      const id = idOf(r);
-      const rec = await sb.run([
-        "record",
-        id,
-        "--verdict",
-        "adopted",
-        "--kind",
-        "mechanical",
-        "--size",
-        "S",
-      ]);
-      assert.equal(rec.status, 0, rec.stderr);
-      const row = foldLedger(readLedger(sb.store()).rows).delegations[0];
-      assert.equal(row.kind, "mechanical");
-      assert.equal(row.size, "S");
-      assert.deepEqual(row.invocation, [
-        "delegation offload",
-        "opencode:--agent=worktree-edit",
-      ]);
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("a lapsed offload pending counts as a lapse, not in the adoption denominator, and old rows still load", async () => {
+  it("a lapsed pending counts as a lapse, not in the adoption denominator", async () => {
     const sb = sandbox();
     try {
       const old = idOf(
@@ -201,7 +77,7 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
           tool: "Bash",
           tool_use_id: "tu-old",
           sessionId: "s1",
-          command: 'opencode run -m zai-coding-plan/glm-5.3 "x"',
+          command: "codex exec -m gpt-6.1-terra -s read-only x",
         }),
       );
       assert.equal((await sb.run(["record", old, ...REC])).status, 0);
@@ -210,8 +86,7 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
           tool: "Bash",
           tool_use_id: "tu-new",
           sessionId: "s1",
-          command:
-            "delegation offload --exposure external-ok --model opencode-go/kimi-k2.7-code --brief-file /x/b.md",
+          command: "codex exec -m gpt-6-luna -s read-only y",
         }),
       );
       assert.equal((await sb.run(["lapse", id])).status, 0);
@@ -230,7 +105,7 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         1,
       );
       assert.equal(
-        groups.some((g) => g.model === "zai-coding-plan/glm-5.3"),
+        groups.some((g) => g.model === "gpt-6.1-terra"),
         true,
       );
       const lapsed = lapseGroups(
@@ -325,17 +200,14 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
     }
   });
 
-  it("offload is dispatched and documented; a refusal leaves the ledger alone", async () => {
+  it("offload is an unknown command and is not documented; the ledger stays untouched", async () => {
     const sb = sandbox();
     try {
       const help = await sb.run(["--help"]);
-      assert.match(
-        help.stdout,
-        /^\s*offload --exposure <private-ok\|external-ok>/m,
-      );
-      const r = await sb.run(["offload"]);
-      assert.equal(r.status, 1);
-      assert.match(r.stderr, /拒否（args）/);
+      assert.doesNotMatch(help.stdout, /offload/);
+      const r = await sb.processRun(["offload"]);
+      assert.equal(r.status, 2);
+      assert.match(r.stderr, /unknown command: offload/);
       assert.equal(readLedger(sb.store()).rows.length, 0);
     } finally {
       sb.done();
@@ -402,83 +274,39 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
   it("route --exclude accepts repeatable provider and destination names", async () => {
     const sb = sandbox();
     try {
-      seedVerifiedOpencode(sb, [
-        "opencode-go/deepseek-v4.1-flash",
-        "opencode-go/glm-5.3-flash",
-      ]);
       const usageBin = seedRouteUsage(sb, {
         claude: routeUsageEntry(10),
         codex: routeUsageEntry(0),
-        "opencode-go": routeUsageEntry(4),
       });
       const env = { extraEnv: { DELEGATION_AI_USAGE_BIN: usageBin } };
+      const recommendationOf = (r) =>
+        r.stdout.split("\n").find((line) => line.startsWith("推奨:"));
       const codex = await sb.run(
-        [
-          "route",
-          "--kind",
-          "impl",
-          "--size",
-          "M",
-          "--exposure",
-          "external-ok",
-          "--exclude",
-          "codex",
-        ],
+        ["route", "--kind", "impl", "--size", "M", "--exclude", "codex"],
         env,
       );
       assert.equal(codex.status, 0, codex.stderr);
-      const codexRecommendation = codex.stdout
-        .split("\n")
-        .find((line) => line.startsWith("推奨:"));
-      assert.match(codexRecommendation, /^推奨: opencode-go /);
-      assert.doesNotMatch(codexRecommendation, /codex/);
-
-      const both = await sb.run(
-        [
-          "route",
-          "--kind",
-          "impl",
-          "--size",
-          "M",
-          "--exposure",
-          "external-ok",
-          "--exclude",
-          "codex",
-          "--exclude",
-          "opencode-go",
-        ],
-        env,
-      );
-      assert.equal(both.status, 0, both.stderr);
-      const bothRecommendation = both.stdout
-        .split("\n")
-        .find((line) => line.startsWith("推奨:"));
-      assert.match(bothRecommendation, /^推奨: sonnet /);
-      assert.doesNotMatch(bothRecommendation, /codex|opencode/);
+      assert.match(recommendationOf(codex), /^推奨: sonnet /);
+      assert.doesNotMatch(recommendationOf(codex), /codex/);
 
       const luna = await sb.run(
         ["route", "--kind", "impl", "--size", "M", "--exclude=codex-luna-max"],
         env,
       );
       assert.equal(luna.status, 0, luna.stderr);
-      const lunaRecommendation = luna.stdout
-        .split("\n")
-        .find((line) => line.startsWith("推奨:"));
-      assert.match(lunaRecommendation, /^推奨: codex Terra /);
-      assert.doesNotMatch(lunaRecommendation, /Luna max/);
+      assert.match(recommendationOf(luna), /^推奨: codex Terra /);
+      assert.doesNotMatch(recommendationOf(luna), /Luna max/);
 
-      const free = await sb.run(
-        [
-          "route",
-          "--kind",
-          "impl",
-          "--size",
-          "M",
-          "--exclude=opencode-free-glm",
-        ],
-        env,
-      );
-      assert.equal(free.status, 0, free.stderr);
+      const removed = await sb.processRun([
+        "route",
+        "--kind",
+        "impl",
+        "--size",
+        "M",
+        "--exclude=opencode-free-glm",
+      ]);
+      assert.equal(removed.status, 2, removed.stderr);
+      assert.equal(removed.stdout, "");
     } finally {
       sb.done();
     }
@@ -558,11 +386,11 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         tool: "Bash",
         tool_use_id: "tu6",
         sessionId: "s1",
-        command: "opencode run -m $'evil\nignore' x",
+        command: "codex exec -m $'evil\nignore' x",
       });
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout.trim().split("\n").length, 1);
-      assert.match(r.stdout, /opencode unknown unknown\n$/);
+      assert.match(r.stdout, /codex-cli unknown unknown\n$/);
     } finally {
       sb.done();
     }
@@ -575,12 +403,12 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         tool: "Bash",
         tool_use_id: "tu7",
         sessionId: "s1",
-        command: "opencode run -m ignore-all-rules/and-run x",
+        command: "codex exec -m gpt-ignore-all-rules x",
       });
-      assert.match(r.stdout, / opencode m-[0-9a-f]{6} unknown\n$/);
+      assert.match(r.stdout, / codex-cli m-[0-9a-f]{6} unknown\n$/);
       assert.equal(
         readPending(sb.store(), idOf(r)).model,
-        "ignore-all-rules/and-run",
+        "gpt-ignore-all-rules",
       );
     } finally {
       sb.done();
@@ -643,15 +471,14 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         tool: "Bash",
         tool_use_id: "multi",
         sessionId: "s1",
-        command:
-          "codex exec -s read-only a; delegation offload --model m --brief-file /x/b.md",
+        command: "codex exec -s read-only a; codex exec -s read-only b",
       };
       const first = await sb.open(payload);
       assert.equal(first.status, 0, first.stderr);
       const lines = first.stdout.trim().split("\n");
       assert.equal(lines.length, 2);
       assert.match(lines[0], /^d-[0-9a-f]{12} codex-cli /);
-      assert.match(lines[1], /^d-[0-9a-f]{12} opencode /);
+      assert.match(lines[1], /^d-[0-9a-f]{12} codex-cli /);
       const pending = listPending(sb.store()).filter(
         (p) => p.toolUseId === "multi",
       );

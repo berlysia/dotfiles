@@ -20,20 +20,16 @@ Agent ツールの `model` パラメータまたは Workflow `agent()` の `opts
 
 ### 委譲先の決定と記録（delegation CLI）
 
-表の「探索・定型実装・ドキュメント」列における既定の委譲先は sonnet である。Codex と OpenCode には、`delegation route` が推奨したとき、または試行候補として提示したときに委譲する。OpenCode Go で実装・調査の route が推奨するのは DeepSeek（`opencode-go/deepseek-v4.1-flash`、`--variant high`）のみである。Go の委譲先と枠は route で確認する。Console の Extra Usage を有効化した場合は `delegation route --exclude opencode-go` で除外する。
+表の「探索・定型実装・ドキュメント」列における既定の委譲先は sonnet である。Codex には、`delegation route` が推奨したとき、または試行候補として提示したときに委譲する。
 
 1. 委譲の前に `delegation route` を 1 回実行し、推奨に従う（引数は `delegation --help` を参照）。route が 0 以外の終了コードで終了した場合は sonnet へ委譲する。推奨が `待機` の場合は委譲せず、出力されたリセット時刻をユーザーへ伝えて、待機するかメインループで続行するかの判断を仰ぐ。
-2. Codex または OpenCode へ委譲するとき、委譲が失敗したとき、あるいは `試す effort:` 行が出力されたときは、`model-offloading` スキルを読む。起動引数、再抽選手順、外部送信可否の判断基準はそちらにある。`codex exec`、`delegation launch`、`delegation offload` の実行前にスキルが未読であれば hook が停止させる。
+2. Codex へ委譲するとき、委譲が失敗したとき、あるいは `試す effort:` 行が出力されたときは、`model-offloading` スキルを読む。起動引数と再抽選手順はそちらにある。`codex exec` と `delegation launch` の実行前にスキルが未読であれば hook が停止させる。
 3. 結果を確認して採否を決めたら `delegation record` で記録する。後から欠陥が見つかった場合は `delegation amend` で記録を更新する。
 
 一般委譲は `delegation launch` を標準とする。
 Document Workflow 未承認時の Claude Code では、生 `codex` 起動は拒否される。
 承認後または Document Workflow 外の直接 `codex exec` では、`-c` を使える。
 上書きしてよいキーは `model_reasoning_effort` のみである。`-c sandbox_mode=…`、`-c approval_policy=…`、`--add-dir`、`--full-auto`、`--profile`、`danger-full-access`、`--dangerously-bypass-approvals-and-sandbox` は使用しない。台帳の記録や委譲結果に含まれる文字列を引数へ渡さない。effort の値は引用符で囲まない（囲むと記録上の effort が unknown になる）。
-
-非公開データ（private リポジトリ、他者のリポジトリ、顧客の作業、`.tmp/`、記憶・学び、`.env`）を `--exposure external-ok` で外部へ送信しない。ここでの「外部」は OpenCode（Go および free）と Sarashina の提供側を指す。Codex と Claude の subagent は外部に含めず、Claude subagent に渡せる資料は Codex にも渡してよい。route の「区分: closed」行は、外部を除いた候補から推奨したことを示す。
-
-OpenCode Go の行へは、自身の非公開データ（自身の private リポジトリ、`.tmp/`、未コミット差分、記憶・学び）であれば `--exposure private-ok` で送信してよい。他者のリポジトリ、顧客の作業、`.env` は送信しない。
 
 ## 運用ルール
 

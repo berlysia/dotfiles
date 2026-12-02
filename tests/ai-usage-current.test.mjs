@@ -18,86 +18,6 @@ import {
 const now = 1_793_700_000_000;
 const opts = { timeoutMs: 1000, details: false, verbose: false };
 
-test("Go API observations preserve server resets, including zero use, without an estimate flag", () => {
-  const data = {
-    estimated: false,
-    fiveHour: {
-      usedPercent: 0,
-      limited: false,
-      resetsAt: new Date(now + 1000).toISOString(),
-    },
-    weekly: {
-      usedPercent: 12,
-      limited: false,
-      resetsAt: new Date(now + 5000).toISOString(),
-    },
-    monthly: {
-      usedPercent: 6,
-      limited: false,
-      resetsAt: new Date(now + 10000).toISOString(),
-    },
-  };
-  const state = normalizeCurrent("opencode-go", data, now);
-  assert.deepEqual(
-    state.windows.map((w) => [w.usedPercent, w.resetsAt, w.estimated]),
-    [
-      [0, now + 1000, false],
-      [12, now + 5000, false],
-      [6, now + 10000, false],
-    ],
-  );
-  assert.equal(state.exhausted, false);
-  data.monthly.limited = true;
-  assert.equal(normalizeCurrent("opencode-go", data, now).exhausted, true);
-  // A period refusal is cleared when that window resets, not persisted as an
-  // unconditional provider refusal in the history cache.
-  assert.equal(normalizeCurrent("opencode-go", data, now).refused, false);
-});
-
-test("cached Go server refusals expire with their window without changing its percentage", (t) => {
-  const store = fixture(t);
-  const state = normalizeCurrent(
-    "opencode-go",
-    {
-      estimated: false,
-      fiveHour: {
-        usedPercent: 20,
-        limited: true,
-        resetsAt: new Date(now + 1000).toISOString(),
-      },
-      weekly: {
-        usedPercent: 12,
-        limited: false,
-        resetsAt: new Date(now + 5000).toISOString(),
-      },
-      monthly: {
-        usedPercent: 6,
-        limited: false,
-        resetsAt: new Date(now + 10000).toISOString(),
-      },
-    },
-    now,
-  );
-  store.transaction(() => {
-    store.insert(state.windows);
-    store.putState("opencode-go", state, "api");
-  });
-  assert.equal(
-    store.response(["opencode-go"], now).providers["opencode-go"].exhausted,
-    true,
-  );
-  assert.equal(
-    store.response(["opencode-go"], now).providers["opencode-go"].windows[0]
-      .usedPercent,
-    20,
-  );
-  assert.equal(
-    store.response(["opencode-go"], now + 1001).providers["opencode-go"]
-      .exhausted,
-    false,
-  );
-});
-
 test("resetting a full window clears aggregate exhaustion while preserving explicit refusal", (t) => {
   const store = fixture(t);
   const state = normalizeCurrent(
@@ -370,19 +290,27 @@ test("separate CLI processes with different deadlines share one provider request
 test("history-backed summary CLI returns API usage without provenance annotations", (t) => {
   const store = fixture(t);
   const at = Date.now();
-  const window = {
-    usedPercent: 10,
-    limited: false,
-    resetsAt: new Date(at + 86400000).toISOString(),
-  };
   const state = normalizeCurrent(
-    "opencode-go",
-    { fiveHour: window, weekly: window, monthly: window },
+    "codex",
+    {
+      rateLimits: {
+        primary: {
+          usedPercent: 10,
+          resetsAt: (at + 86400000) / 1000,
+          windowDurationMins: 300,
+        },
+        secondary: {
+          usedPercent: 10,
+          resetsAt: (at + 86400000) / 1000,
+          windowDurationMins: 10080,
+        },
+      },
+    },
     at,
   );
   store.transaction(() => {
     store.insert(state.windows);
-    store.putState("opencode-go", state, "api");
+    store.putState("codex", state, "api");
   });
   const cli = new URL(
     "../home/dot_local/share/ai-usage/main.ts",
@@ -390,62 +318,67 @@ test("history-backed summary CLI returns API usage without provenance annotation
   ).pathname;
   const result = spawnSync(
     process.execPath,
-    [cli, "current", "opencode-go", "--summary", "--db", store.file],
+    [cli, "current", "codex", "--summary", "--db", store.file],
     { encoding: "utf8", timeout: 10000 },
   );
   assert.equal(result.status, 0, result.stderr);
-  const summary = JSON.parse(result.stdout).providers["opencode-go"];
+  const summary = JSON.parse(result.stdout).providers.codex;
   assert.equal("estimated" in summary, false);
   assert.equal(summary.fiveHour.usedPercent, 10);
   assert.equal("estimated" in toSummary(unavailable(now, "missing")), false);
 });
 
-test("legacy Go estimates are rejected and their cached state is refreshed", async (t) => {
-  const oldWindow = { usedUsd: 1, limitUsd: 10, resetsAt: null };
-  assert.throws(
-    () =>
-      normalizeCurrent(
-        "opencode-go",
-        {
-          estimated: true,
-          fiveHour: oldWindow,
-          weekly: oldWindow,
-          monthly: oldWindow,
-        },
-        now,
-      ),
-    /invalid_data/,
-  );
-  for (const succeeds of [false, true]) {
-    const store = fixture(t);
-    const window = {
-      usedPercent: 12,
-      limited: false,
-      resetsAt: new Date(now + 86400000).toISOString(),
-    };
-    const data = { fiveHour: window, weekly: window, monthly: window };
-    const old = normalizeCurrent("opencode-go", data, now);
-    old.windows = old.windows.map((row) => ({ ...row, estimated: true }));
-    store.transaction(() => {
-      store.insert(old.windows);
-      store.putState("opencode-go", old, "api");
-    });
-    let calls = 0;
-    const result = await cachedCurrent(store, ["opencode-go"], opts, {
-      clock: () => now,
-      fetchers: {
-        "opencode-go": async () => {
-          calls++;
-          if (!succeeds) throw new Error("offline");
-          return data;
-        },
+test("cached codex state with estimated windows is still served from the cache", async (t) => {
+  const store = fixture(t);
+  const data = {
+    rateLimits: {
+      primary: {
+        usedPercent: 12,
+        resetsAt: (now + 86400000) / 1000,
+        windowDurationMins: 300,
       },
-    });
-    assert.equal(calls, 1);
-    const actual = result.providers["opencode-go"];
-    assert.equal(actual.status, succeeds ? "supported" : "error");
-    assert.ok(actual.windows.every((row) => row.estimated === false));
-    if (!succeeds) assert.deepEqual(actual.windows, []);
+    },
+  };
+  const cached = normalizeCurrent("codex", data, now);
+  cached.windows = cached.windows.map((row) => ({ ...row, estimated: true }));
+  store.transaction(() => {
+    store.insert(cached.windows);
+    store.putState("codex", cached, "api");
+  });
+  let calls = 0;
+  const result = await cachedCurrent(store, ["codex"], opts, {
+    clock: () => now,
+    fetchers: {
+      codex: async () => {
+        calls++;
+        return data;
+      },
+    },
+  });
+  assert.equal(calls, 0);
+  assert.equal(result.providers.codex.status, "supported");
+});
+
+test("opencode-go and sarashina are unknown providers", () => {
+  const cli = new URL(
+    "../home/dot_local/share/ai-usage/main.ts",
+    import.meta.url,
+  ).pathname;
+  for (const provider of ["opencode-go", "sarashina", "zai"]) {
+    for (const args of [
+      [provider],
+      ["current", provider],
+      ["history", provider],
+    ]) {
+      const result = spawnSync(process.execPath, [cli, ...args], {
+        encoding: "utf8",
+        timeout: 10000,
+        env: { PATH: process.env.PATH, HOME: os.tmpdir() },
+      });
+      assert.notEqual(result.status, 0, args.join(" "));
+      assert.equal(result.stdout, "", args.join(" "));
+      assert.match(result.stderr, /unknown/, args.join(" "));
+    }
   }
 });
 

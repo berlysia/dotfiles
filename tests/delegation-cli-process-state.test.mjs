@@ -275,11 +275,11 @@ describe("delegation cli (process)", { concurrency: 8 }, () => {
         tool: "Bash",
         tool_use_id: "tu8",
         sessionId: "s1",
-        command: "opencode run -m opencode-go/kimi-k2.7-code CMD-SENTINEL",
+        command: "codex exec -m gpt-6.1-terra CMD-SENTINEL",
       });
       const t2 = readFileSync(join(dir, `${idOf(b)}.json`), "utf8");
       assert.equal(t2.includes("CMD-SENTINEL"), false);
-      assert.equal(t2.includes("opencode run -m"), false);
+      assert.equal(t2.includes("codex exec -m"), false);
     } finally {
       sb.done();
     }

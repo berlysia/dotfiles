@@ -63,10 +63,6 @@ Direct invocation after deployment
     Use ghk for unlock, lock and status. The other scripts in gh-auth
     are called by the wrapper, ghk and the auth services.
 
-  Delegated sandbox
-    bun --config=/dev/null --no-env-file --no-install "$HOME/.local/share/delegation/offload-run.ts" <subcommand> [args...]
-    Linux with bubblewrap and the delegation runtime.
-
   Claude maintenance (requires the deployed Claude configuration)
     bash "$HOME/.claude/scripts/show-missing-plugins.sh"
     bash "$HOME/.claude/scripts/sync-enabled-plugins.sh"
@@ -100,8 +96,6 @@ From the dotfiles checkout root
   bash scripts/setup-claude-skills.sh [args...]     Bash; Claude skill setup
   bash scripts/sync-claude-config.sh [args...]      Bash; Claude config setup
   bun --config=/dev/null --no-env-file --no-install mods/workflow-band/preview.ts                Bun; Mod preview
-  bun --config=/dev/null --no-env-file --no-install run build:safe-grep                         Bun; build OpenCode search tool
-  bun --config=/dev/null --no-env-file --no-install run build:sandbox-tool                      Bun; build OpenCode sandbox tool
   bun --config=/dev/null --no-env-file --no-install run ci:local                                Bun and repo CI dependencies
   bun --config=/dev/null --no-env-file --no-install run lint:shell                              mise and pinned ShellCheck
   bun --config=/dev/null --no-env-file --no-install run lint:actions                            repo CI dependencies

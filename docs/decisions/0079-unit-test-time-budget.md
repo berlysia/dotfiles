@@ -102,5 +102,5 @@ delegation の CLI は `cli.ts` の `runCli(args, io)` に移した。env、cwd�
 - `scripts/run-unit-tests.mjs`、`scripts/select-related-tests.mjs`、`scripts/hooks/pre-commit`
 - `home/dot_claude/hooks/tests/support/fake-bin.ts`
 - `home/dot_local/share/delegation/cli.ts`
-- `tests/delegation-offload.test.mjs`（ReDoS のテスト）
+- `git show 636454ffa:tests/delegation-offload.test.mjs`（ReDoS のテスト）
 - `home/dot_claude/hooks/tests/unit/test-layout.test.ts`（テストの配置の検査）

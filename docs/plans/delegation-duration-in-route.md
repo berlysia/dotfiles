@@ -12,7 +12,7 @@ ADR-0072（実装の委譲では Terra を先に推奨し、Sol を委譲先に�
 
 - impl×M または impl×L のいずれかの cell で、Terra と Sol の `durationMs` 付き記録が各 5 件以上に達したとき。
 - `delegation review` は `kind×size` の cell ごとに 5 件から採用率を算出するため、cell 単位でカウントする。
-- `durationMs` は、foreground の Bash 起動の `codex exec` に実測で付く。自前で閉じる `delegation launch`・`delegation offload`・`reviewer-casm-run.ts` の行にも実測で付く。背景の Bash で起動した `codex exec` は通知を受けた時刻で測り、`durationBasis: notified` を付けて中央値から外す。数えるのは `durationBasis` の無い `durationMs` 付きの記録だけである。`record --manual` の記録には付かないためカウント対象外とする。
+- `durationMs` は、foreground の Bash 起動の `codex exec` に実測で付く。自前で閉じる `delegation launch`・`reviewer-casm-run.ts` の行にも実測で付く。背景の Bash で起動した `codex exec` は通知を受けた時刻で測り、`durationBasis: notified` を付けて中央値から外す。数えるのは `durationBasis` の無い `durationMs` 付きの記録だけである。`record --manual` の記録には付かないためカウント対象外とする。
 - 比較時は、カウントした期間に `delegation review --since` を合わせる。
 - Luna max は改訂で M・L の試行候補から除外したため記録が増えにくい。見直し時点で存在する記録で比較する。
 - M・L の effort 比較は対象外とする。Sol の effort は impl×S の「試す effort」の記録がそろってから S について見直す。

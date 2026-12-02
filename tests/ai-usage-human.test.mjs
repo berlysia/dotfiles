@@ -38,23 +38,7 @@ test("uses a readable name and floors the percent", () => {
   assert.equal(out, `Codex  5h 99% (${localReset})  week 2%\n`);
 });
 
-test("server Go usage is not labelled estimated and includes the month", () => {
-  assert.equal(
-    formatHuman([
-      {
-        provider: "opencode-go",
-        ok: true,
-        data: {
-          monthly: { usedPercent: 6, resetsAt: RESET },
-        },
-        summary: summary(window(0), window(12)),
-      },
-    ]),
-    `OpenCode Go  5h 0%  week 12%  month 6% (${localReset})\n`,
-  );
-});
-
-test("exhausted, windowless, unmetered and failed rows say so", () => {
+test("exhausted, windowless and failed rows say so", () => {
   const out = formatHuman([
     {
       provider: "codex",
@@ -68,19 +52,12 @@ test("exhausted, windowless, unmetered and failed rows say so", () => {
       data: {},
       summary: summary(null, null),
     },
-    {
-      provider: "sarashina",
-      ok: true,
-      data: {},
-      summary: summary(null, null, { unmetered: true }),
-    },
     { provider: "claude", ok: false, error: "boom" },
   ]);
   assert.deepEqual(out.trimEnd().split("\n"), [
-    "Codex      5h 100%  week 40%  exhausted",
-    "Cursor     no usage data",
-    "Sarashina  reachable, no usage API",
-    "Claude     failed: boom",
+    "Codex   5h 100%  week 40%  exhausted",
+    "Cursor  no usage data",
+    "Claude  failed: boom",
   ]);
 });
 
@@ -219,17 +196,17 @@ function runCli(args) {
 }
 
 test("the default output is text and keeps the failure exit code", () => {
-  const run = runCli(["opencode-go"]);
-  assert.equal(run.status, 1);
-  assert.match(run.stdout, /^OpenCode Go {2}failed: /);
+  const run = runCli(["muse"]);
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /^Muse {2}/);
   assert.equal(run.stderr, "");
 });
 
 test("--json keeps the failure on stderr with exit code 1", () => {
-  const run = runCli(["opencode-go", "--json"]);
+  const run = runCli(["cursor", "--json"]);
   assert.equal(run.status, 1);
   assert.equal(run.stdout, "");
-  assert.match(run.stderr, /^ai-usage: opencode-go: /);
+  assert.match(run.stderr, /^ai-usage: cursor: /);
 });
 
 test("the removed provider name is rejected", () => {
@@ -240,11 +217,11 @@ test("the removed provider name is rejected", () => {
 });
 
 test("--json with several providers prints the envelope", () => {
-  const run = runCli(["opencode-go", "sarashina", "--json"]);
+  const run = runCli(["cursor", "claude", "--json"]);
   assert.equal(run.status, 1);
   assert.deepEqual(Object.keys(JSON.parse(run.stdout).providers), [
-    "opencode-go",
-    "sarashina",
+    "cursor",
+    "claude",
   ]);
 });
 
@@ -255,7 +232,12 @@ test("help does not list the removed provider", () => {
 });
 
 test("the removed names exit with 2", () => {
-  for (const args of [["opencode"], ["--human"]]) {
+  for (const args of [
+    ["opencode"],
+    ["--human"],
+    ["opencode-go"],
+    ["sarashina"],
+  ]) {
     const run = runCli(args);
     assert.equal(run.status, 2, args.join(" "));
     assert.match(run.stderr, /unknown argument/);

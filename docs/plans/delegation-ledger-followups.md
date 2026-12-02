@@ -64,12 +64,6 @@ rule は常時読み込まれるため、試行 effort の行を使えずに作�
 一方、スキルは `codex exec` の前に hook が読み込ませるため、スキルのみを参照した場合に試行 effort の扱いが分からない。
 スキルを rule に合わせるか、スキルから rule の手順を参照させるかを決定する。
 
-## OpenCode でレビュアーを動かす
-
-Document Workflow のレビュアーを OpenCode で実行する仕組みがない。route が review で opencode を推奨しても、規約上は sonnet で起動させている。
-実装するには、Codex 用レビュアーと同様の runner と、各 agent 定義の分岐が必要である。外部レビューの品質記録がまだないため、ADR-0057 では実装しなかった。
-Codex 経路のレビュアー記録が蓄積し、route が review で opencode を推奨する場面が出た段階で検討する。
-
 ## 週枠が何をどの比で数えるかを定期的に測る
 
 <!-- due: 2026-11-01 -->

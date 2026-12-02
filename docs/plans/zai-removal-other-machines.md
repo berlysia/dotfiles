@@ -15,8 +15,3 @@ ADR-0068 の削除は、作業を実施した端末でのみ確認済みであ�
    - その端末で PR #571 を配備する前に起動したもの
    - `ANTHROPIC_BASE_URL` が z.ai を指しているもの
    - 環境変数に `ZAI_API_KEY` または `ZAI_CODING_API_KEY` を持つもの
-
-## 次に opencode の検証をやり直すとき
-
-`home/dot_config/opencode/opencode.jsonc` のコメントにある `-m zai-coding-plan/...` の例を、現行の委譲先モデル名に修正する。
-修正すると hash が変わるため、検証の再実施と同じ変更で行う（ADR-0068 K9）。

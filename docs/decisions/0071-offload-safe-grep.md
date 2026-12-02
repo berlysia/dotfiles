@@ -6,6 +6,8 @@ OpenCode の委譲先 agent には組み込みの grep を使用させず、読�
 
 accepted (2026-11-05)
 
+superseded by ADR-0103 (2026-12-02)
+
 ## Context
 
 新規にした理由: この決定は、Go Luna を reviewer にする設計（session 3236bb51 の spec の K3）の一部として導入された。reviewer の仕組みは ADR-0070 で除外したが、検索ツールは kimi や DeepSeek への委譲でも使用し続けるため、この決定のみを独立して残す。
@@ -23,7 +25,7 @@ OpenCode の組み込み grep は、opencode の読み取り禁止（read の de
 - **K2: 読み取り禁止一覧と秘密情報のパターンはツールに埋め込む。**
   - 一覧の元データは `home/dot_local/share/delegation/exposure-rules.json` である。
   - `bun run build:safe-grep` がその一覧からツールファイルを生成する。ツールファイルは手動で編集しない。
-  - 閉じ込め検証（`tests/opencode-containment.mjs`）がツールの中身を含めて検証する。
+  - 閉じ込め検証（`git show 636454ffa:tests/opencode-containment.mjs`）がツールの中身を含めて検証する。
 
 ### 決定しないこと
 

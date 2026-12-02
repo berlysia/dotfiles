@@ -19,19 +19,8 @@ import {
 import {
   KNOWN_MODELS,
   PENDING_LIMIT,
-  EXPOSURES,
-  isExposure,
-  offloadAgentName,
 } from "../home/dot_local/share/delegation/constants.ts";
-import {
-  DESTINATIONS,
-  FREE_DESTINATIONS,
-  allowedAuthProviders,
-  effectiveExposure,
-  exposureAllows,
-  privateOkModels,
-  sendsOutModels,
-} from "../home/dot_local/share/delegation/destinations.ts";
+import { DESTINATIONS } from "../home/dot_local/share/delegation/destinations.ts";
 
 const base = {
   v: 1,
@@ -232,7 +221,7 @@ test("legacy amend fields do not become malformed", () => {
 });
 
 test("model display: shape-valid unknown names are hashed", () => {
-  const stored = normalizeModel("opencode", "ignore-all-rules/and-run");
+  const stored = normalizeModel("other", "ignore-all-rules/and-run");
   assert.equal(stored, "ignore-all-rules/and-run");
   assert.match(displayModel(stored), /^m-[0-9a-f]{6}$/);
   assert.equal(displayModel("unknown"), "unknown");
@@ -366,214 +355,36 @@ test("reviewer-casm-run copies of effort list and model shapes match schema.ts",
   }
 });
 
-test("sarashina model is kept as is, known, and not mixed with GLM", () => {
-  const model = "sarashina/sarashina3.2-mini-thinking";
-  assert.equal(normalizeModel("opencode", model), model);
-  assert.equal(displayModel(model), model);
-  assert.ok(KNOWN_MODELS.includes(model));
-});
-
-test("opencode-go models are kept as is, known, and shown verbatim", () => {
-  for (const model of [
-    "opencode-go/kimi-k2.7-code",
-    "opencode-go/glm-5.3-flash",
-    "opencode-go/deepseek-v4.1-flash",
-  ]) {
-    assert.equal(normalizeModel("opencode", model), model);
-    assert.equal(displayModel(model), model);
-    assert.ok(KNOWN_MODELS.includes(model));
-    assert.doesNotMatch(displayModel(model), /^m-/);
-  }
-  assert.equal(DESTINATIONS["opencode-go-kimi"].provider, "opencode-go");
-  assert.equal(DESTINATIONS["opencode-go-flash"].provider, "opencode-go");
-  const deepseek = DESTINATIONS["opencode-go-deepseek"];
-  assert.equal(deepseek.provider, "opencode-go");
-  assert.equal(deepseek.match.model, "opencode-go/deepseek-v4.1-flash");
-  assert.equal(deepseek.match.effort, "high");
-  assert.equal(deepseek.variant, "high");
-  assert.equal(deepseek.label, "opencode-go deepseek");
-  assert.equal(deepseek.sendsOut, true);
-  assert.equal(deepseek.reviewOk, false);
-  assert.match(
-    deepseek.display,
-    /--model opencode-go\/deepseek-v4\.1-flash --variant high --brief-file/,
+test("a ledger row from a removed harness still reads, with the harness unknown and the model masked", () => {
+  const r = parseRow(
+    line({
+      ...base,
+      harness: "opencode",
+      model: "opencode-go/x",
+      effort: "high",
+    }),
   );
-  assert.doesNotMatch(DESTINATIONS["opencode-go-flash"].display, /--variant/);
+  assert.equal(r.ok, true);
+  assert.equal(r.row.harness, "?");
+  assert.equal(r.row.model, "opencode-go/x");
+  assert.match(displayModel(r.row.model), /^m-[0-9a-f]{6}$/);
 });
 
-test("offloadAgentName: write picks the edit agent", () => {
-  assert.equal(offloadAgentName(false), "worktree-read");
-  assert.equal(offloadAgentName(true), "worktree-edit");
-});
-
-test("isExposure accepts exactly the three lowercase values", () => {
-  assert.deepEqual([...EXPOSURES], ["closed", "private-ok", "external-ok"]);
-  assert.equal(isExposure("closed"), true);
-  assert.equal(isExposure("private-ok"), true);
-  assert.equal(isExposure("external-ok"), true);
-  for (const v of ["Closed", "Private-ok", "", "public"]) {
-    assert.equal(isExposure(v), false);
-  }
-});
-
-const SENDING_ROWS = [
-  ...Object.values(DESTINATIONS).filter((d) => d.sendsOut),
-  ...FREE_DESTINATIONS,
-];
-
-test("privateOk is a boolean on every row and true only for the Go rows", () => {
-  const all = [...Object.values(DESTINATIONS), ...FREE_DESTINATIONS];
-  for (const d of all) assert.equal(typeof d.privateOk, "boolean", d.name);
-  assert.deepEqual(
-    all
-      .filter((d) => d.privateOk)
-      .map((d) => d.name)
-      .sort(),
-    [
-      "opencode-go-deepseek",
-      "opencode-go-flash",
-      "opencode-go-kimi",
-      "opencode-go-luna",
-    ],
-  );
-});
-
-test("reviewOk is a boolean and false on every row", () => {
-  const all = [...Object.values(DESTINATIONS), ...FREE_DESTINATIONS];
-  for (const d of all) assert.equal(typeof d.reviewOk, "boolean", d.name);
-  assert.deepEqual(
-    all.filter((d) => d.reviewOk).map((d) => d.name),
-    [],
-  );
-});
-
-test("effectiveExposure: review is private-ok only when asked, anything else closed; other kinds keep theirs", () => {
-  assert.equal(effectiveExposure("review", "private-ok"), "private-ok");
-  for (const v of ["external-ok", "closed", undefined, null, "public", ""]) {
-    assert.equal(effectiveExposure("review", v), "closed", String(v));
-  }
-  for (const kind of ["impl", "research", "mechanical"]) {
-    assert.equal(effectiveExposure(kind, "private-ok"), "private-ok");
-    assert.equal(effectiveExposure(kind, "external-ok"), "external-ok");
-    assert.equal(effectiveExposure(kind, "closed"), "closed");
-    assert.equal(effectiveExposure(kind, undefined), "closed");
-    assert.equal(effectiveExposure(kind, "public"), "closed");
-  }
-});
-
-test("privateOkModels: exactly the Go models", () => {
-  assert.deepEqual(privateOkModels().sort(), [
-    "opencode-go/deepseek-v4.1-flash",
-    "opencode-go/glm-5.3-flash",
-    "opencode-go/gpt-6-luna",
-    "opencode-go/kimi-k2.7-code",
+test("removed destinations and models are gone", () => {
+  assert.deepEqual(Object.keys(DESTINATIONS).sort(), [
+    "codex-luna-max",
+    "codex-sol",
+    "codex-terra",
   ]);
-});
-
-test("exposureAllows: every sending row x 3 exposures", () => {
-  const allowedAt = (exposure) =>
-    SENDING_ROWS.filter((d) => exposureAllows(exposure, d))
-      .map((d) => d.name)
-      .sort();
-  assert.deepEqual(allowedAt("closed"), []);
-  assert.deepEqual(allowedAt("private-ok"), [
-    "opencode-go-deepseek",
-    "opencode-go-flash",
-    "opencode-go-kimi",
-    "opencode-go-luna",
-  ]);
-  assert.deepEqual(allowedAt("external-ok"), [
-    "opencode-free-deepseek",
-    "opencode-free-glm",
-    "opencode-go-deepseek",
-    "opencode-go-flash",
-    "opencode-go-kimi",
-    "opencode-go-luna",
-    "sarashina-mini",
-  ]);
-});
-
-test("exposureAllows: an unknown exposure is refused", () => {
-  const row = DESTINATIONS["opencode-go-kimi"];
-  for (const v of ["public", undefined, null, "Private-ok", ""]) {
-    assert.equal(exposureAllows(v, row), false);
+  for (const model of KNOWN_MODELS) {
+    assert.doesNotMatch(model, /^(opencode|sarashina)/, model);
   }
+  assert.equal(normalizeModel("opencode", "opencode-go/x"), "unknown");
 });
 
-test("privateOkModels throws on a table with privateOk but not sendsOut, or without a model", () => {
-  const good = {
-    name: "a",
-    sendsOut: true,
-    privateOk: true,
-    match: { model: "p/a" },
-  };
-  assert.deepEqual(privateOkModels([good]), ["p/a"]);
-  assert.throws(() =>
-    privateOkModels([
-      good,
-      { name: "b", sendsOut: false, privateOk: true, match: { model: "p/b" } },
-    ]),
-  );
-  assert.throws(() =>
-    privateOkModels([
-      good,
-      { name: "c", sendsOut: true, privateOk: true, match: {} },
-    ]),
-  );
-});
-
-test("free opencode models are shown verbatim and survive normalizeModel", () => {
-  for (const m of [
-    "opencode/deepseek-v4.1-flash-free",
-    "opencode/glm-5.3-flash-free",
-  ]) {
-    assert.equal(displayModel(m), m);
-    assert.equal(normalizeModel("opencode", m), m);
-  }
-  assert.equal(normalizeModel("opencode", "OpenCode/x"), "unknown");
-});
-
-test("FREE_DESTINATIONS: sends out, opencode harness, model passes normalizeModel", () => {
-  for (const d of FREE_DESTINATIONS) {
-    assert.equal(d.sendsOut, true);
-    assert.equal(d.match.harness, "opencode");
-    assert.equal(normalizeModel(d.match.harness, d.match.model), d.match.model);
-  }
-});
-
-test("sendsOutModels: the sendsOut rows of both tables, sorted, no codex", () => {
-  assert.deepEqual(sendsOutModels(), [
-    "opencode-go/deepseek-v4.1-flash",
-    "opencode-go/glm-5.3-flash",
-    "opencode-go/gpt-6-luna",
-    "opencode-go/kimi-k2.7-code",
-    "opencode/deepseek-v4.1-flash-free",
-    "opencode/glm-5.3-flash-free",
-    "sarashina/sarashina3.2-mini-thinking",
-  ]);
-});
-
-test("allowedAuthProviders: the part before the first slash, sorted, unique", () => {
-  assert.deepEqual(allowedAuthProviders(), [
-    "opencode",
-    "opencode-go",
-    "sarashina",
-  ]);
-});
-
-test("sarashina model passes normalizeModel and is displayed verbatim", () => {
-  const m = DESTINATIONS["sarashina-mini"].match.model;
-  assert.equal(normalizeModel("opencode", m), m);
-  assert.doesNotMatch(displayModel(m), /^m-/);
-});
-
-test("destination tables: every row has a model and (harness, model) is unique", () => {
-  const rows = [
-    ...Object.values(DESTINATIONS).map((d) => d.match),
-    ...FREE_DESTINATIONS.map((d) => d.match),
-  ];
+test("destination table: every row has a model and (harness, model) is unique", () => {
   const seen = new Set();
-  for (const match of rows) {
+  for (const { match } of Object.values(DESTINATIONS)) {
     assert.equal(typeof match.model, "string");
     const key = `${match.harness}\0${match.model}`;
     assert.equal(seen.has(key), false, key);

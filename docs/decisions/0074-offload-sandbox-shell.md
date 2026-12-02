@@ -6,6 +6,8 @@ OpenCode の委譲先には bash を許さず、検査と読み取りを `sandbo
 
 accepted (2026-11-08)
 
+superseded by ADR-0103 (2026-12-02)
+
 ## Context
 
 OpenCode の `worktree-read` と `worktree-edit` は bash を拒否する。このため、委譲先は検査や shell による読み取りを実行できず、メインループが後から検査を実行していた。一方、bash を許可するとテストから read deny と通信先の制限を越えられる。そこで、OpenCode の bash は拒否したまま、検査と読み取りを隔離環境で実行する経路を設ける。
