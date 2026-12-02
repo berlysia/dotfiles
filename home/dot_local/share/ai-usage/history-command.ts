@@ -25,7 +25,7 @@ const FETCHERS: Record<ProviderId, Fetcher> = {
   claude: fetchClaudeUsage,
   codex: fetchCodexUsage,
   cursor: fetchCursorUsage,
-  antigravity: fetchAntigravityUsage,
+  antigravity: (opts) => fetchAntigravityUsage(opts),
   muse: (opts) => fetchMuseUsage(opts),
 };
 export function errorCode(error: unknown): string {

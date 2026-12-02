@@ -64,6 +64,15 @@ export function antigravityWindow(raw: unknown): UsageWindow | null {
   };
 }
 
+/** Gemini is what agy users track; the Claude and GPT group is a side note. */
+export function isGeminiGroup(group: unknown): boolean {
+  return (
+    isRecord(group) &&
+    typeof group.displayName === "string" &&
+    /^gemini/i.test(group.displayName)
+  );
+}
+
 export function summarizeAntigravity(
   data: Record<string, unknown>,
 ): ProviderSummary {
@@ -71,7 +80,7 @@ export function summarizeAntigravity(
   let fiveHour: UsageWindow | null = null;
   let weekly: UsageWindow | null = null;
   for (const group of Array.isArray(data.groups) ? data.groups : []) {
-    if (!isRecord(group) || !Array.isArray(group.buckets)) continue;
+    if (!isGeminiGroup(group) || !Array.isArray(group.buckets)) continue;
     for (const bucket of group.buckets) {
       if (!isRecord(bucket)) continue;
       const window = antigravityWindow(bucket);

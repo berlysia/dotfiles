@@ -2,7 +2,7 @@
 
 import { isRecord } from "./lib.ts";
 import {
-  antigravityWindow,
+  isGeminiGroup,
   summarizeAntigravity,
   type ProviderSummary,
   type UsageWindow,
@@ -81,41 +81,38 @@ function describeRow(row: HumanRow): string {
     return describeMuse(isRecord(row.data) ? row.data : {}, summary);
   if (row.provider === "antigravity") {
     const data = isRecord(row.data) ? row.data : {};
-    if (typeof data.stale === "string")
-      return `stale: ${data.stale}${row.note ?? ""}`;
     const formatQuota = (label: string, window: UsageWindow) =>
       formatWindow(label, {
         ...window,
         usedPercent: window.usedPercent + 1e-9,
       });
     const parts: string[] = [];
+    const gemini = [
+      summary.fiveHour && formatQuota("5h", summary.fiveHour),
+      summary.weekly && formatQuota("week", summary.weekly),
+    ].filter(Boolean);
+    if (gemini.length) parts.push(`Gemini ${gemini.join("  ")}`);
+    // The other groups (Claude and GPT) are shown only while in use.
     for (const group of Array.isArray(data.groups) ? data.groups : []) {
-      if (!isRecord(group)) continue;
-      const groupSummary = summarizeAntigravity({ groups: [group] });
-      const windows = [
-        groupSummary.fiveHour && formatQuota("5h", groupSummary.fiveHour),
-        groupSummary.weekly && formatQuota("week", groupSummary.weekly),
-      ].filter(Boolean);
+      if (!isRecord(group) || isGeminiGroup(group)) continue;
+      const used = [
+        ["5h", "fiveHour"],
+        ["week", "weekly"],
+      ] as const;
+      const groupSummary = summarizeAntigravity({
+        groups: [{ ...group, displayName: "Gemini" }],
+      });
+      const windows = used.flatMap(([label, key]) => {
+        const window = groupSummary[key];
+        return window && window.usedPercent > 0
+          ? [formatQuota(label, window)]
+          : [];
+      });
       if (windows.length)
         parts.push(
-          `${typeof group.displayName === "string" ? group.displayName.replace(/ models$/, "") : ""} ${windows.join("  ")}`.trim(),
+          `${typeof group.displayName === "string" ? group.displayName.replace(/ models$/i, "") : ""} ${windows.join("  ")}`.trim(),
         );
     }
-    let gemini: UsageWindow | null = null;
-    for (const model of Array.isArray(data.models) ? data.models : []) {
-      if (
-        !isRecord(model) ||
-        model.modelProvider !== "MODEL_PROVIDER_GOOGLE" ||
-        typeof model.displayName !== "string"
-      )
-        continue;
-      const window = antigravityWindow(model);
-      if (window && (!gemini || window.usedPercent > gemini.usedPercent))
-        gemini = window;
-    }
-    if (gemini) parts.push(formatQuota("Gemini", gemini));
-    else if (data.models === null && typeof data.modelsError === "string")
-      parts.push("Gemini unavailable");
     if (summary.exhausted) parts.push("exhausted");
     return parts.length ? parts.join("  ") : "no usage data";
   }

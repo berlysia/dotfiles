@@ -70,9 +70,11 @@ function antigravity(data) {
   };
 }
 
-test("Antigravity labels shared group quotas and the most-used Gemini model", () => {
+test("Antigravity leads with Gemini and lists Claude and GPT only while in use", () => {
   const fiveHourReset = "2026-11-09T13:04:00.000Z";
   const weeklyReset = "2026-11-16T13:04:00.000Z";
+  const at = (iso) =>
+    new Date(iso).toLocaleString("sv-SE").slice(5, 16).replace("-", "/");
   const out = formatHuman([
     antigravity({
       groups: [
@@ -87,76 +89,73 @@ test("Antigravity labels shared group quotas and the most-used Gemini model", ()
             },
           ],
         },
-      ],
-      models: [
         {
-          displayName: "Gemini less used",
-          modelProvider: "MODEL_PROVIDER_GOOGLE",
-          remainingFraction: 0.6,
-          resetTime: fiveHourReset,
-        },
-        {
-          displayName: "Gemini most used",
-          modelProvider: "MODEL_PROVIDER_GOOGLE",
-          remainingFraction: 0.3,
-        },
-        {
-          displayName: "Anthropic model",
-          modelProvider: "MODEL_PROVIDER_ANTHROPIC",
-          remainingFraction: 0,
+          displayName: "Gemini Models",
+          buckets: [
+            { window: "5h", remainingFraction: 0.6, resetTime: fiveHourReset },
+            {
+              window: "weekly",
+              remainingFraction: 0.3,
+              resetTime: weeklyReset,
+            },
+          ],
         },
       ],
     }),
   ]);
   assert.equal(
     out,
-    `Antigravity  Claude and GPT 5h 75% (${new Date(fiveHourReset).toLocaleString("sv-SE").slice(5, 16).replace("-", "/")})  week 10% (${new Date(weeklyReset).toLocaleString("sv-SE").slice(5, 16).replace("-", "/")})  Gemini 70%\n`,
+    `Antigravity  Gemini 5h 40% (${at(fiveHourReset)})  week 70% (${at(weeklyReset)})  Claude and GPT 5h 75% (${at(fiveHourReset)})  week 10% (${at(weeklyReset)})\n`,
   );
-  const oneGemini = formatHuman([
+  const idle = formatHuman([
     antigravity({
       groups: [
         {
+          displayName: "Gemini Models",
+          buckets: [{ window: "5h", remainingFraction: 0.6 }],
+        },
+        {
           displayName: "Claude and GPT models",
           buckets: [
-            { window: "5h", remainingFraction: 0.25 },
-            { window: "weekly", remainingFraction: 0.9 },
+            { window: "5h", remainingFraction: 1 },
+            { window: "weekly", remainingFraction: 1 },
           ],
-        },
-      ],
-      models: [
-        {
-          displayName: "Gemini Flash",
-          modelProvider: "MODEL_PROVIDER_GOOGLE",
-          remainingFraction: 0.6,
         },
       ],
     }),
   ]);
-  assert.match(oneGemini, /Claude and GPT 5h 75%  week 10%  Gemini 40%/);
+  assert.equal(idle, "Antigravity  Gemini 5h 40%\n");
 });
 
-test("Antigravity shows each group's shared usage and exhausted status", () => {
+test("Antigravity shows the Gemini maximum, other groups in use, and exhausted status", () => {
   const out = formatHuman([
     antigravity({
       groups: [
         {
-          displayName: "Claude and GPT models",
+          displayName: "Gemini Models",
           buckets: [{ window: "5h", remainingFraction: 0.8 }],
         },
         {
-          displayName: "Other models",
+          displayName: "Gemini Flash",
           buckets: [{ window: "5h", remainingFraction: 0.1 }],
         },
+        {
+          displayName: "Claude and GPT models",
+          buckets: [{ window: "5h", remainingFraction: 0.5 }],
+        },
       ],
-      models: [],
     }),
     antigravity({
-      groups: [{ buckets: [{ window: "5h", remainingFraction: 0 }] }],
-      models: [],
+      groups: [
+        {
+          displayName: "Gemini Models",
+          buckets: [{ window: "5h", remainingFraction: 0 }],
+        },
+      ],
     }),
   ]);
-  assert.match(out, /Claude and GPT 5h 20%  Other 5h 90%/);
-  assert.match(out, /Antigravity {2}5h 100%  exhausted/);
+  assert.match(out, /Gemini 5h 90%  Claude and GPT 5h 50%/);
+  assert.match(out, /Antigravity {2}Gemini 5h 100%  exhausted/);
 });
 
 test("Antigravity skips invalid values and reset times without throwing", () => {
@@ -164,64 +163,23 @@ test("Antigravity skips invalid values and reset times without throwing", () => 
     antigravity({
       groups: [
         {
-          displayName: "Claude and GPT models",
+          displayName: "Gemini Models",
           buckets: [
             { window: "5h", remainingFraction: "x" },
             { window: "weekly", remainingFraction: 0.9, resetTime: "bad" },
           ],
         },
       ],
-      models: [
-        {
-          displayName: "Gemini valid",
-          modelProvider: "MODEL_PROVIDER_GOOGLE",
-          remainingFraction: 0.3,
-          resetTime: "bad",
-        },
-        {
-          displayName: "Gemini invalid",
-          modelProvider: "MODEL_PROVIDER_GOOGLE",
-          remainingFraction: "x",
-        },
-        {
-          displayName: "Anthropic",
-          modelProvider: "MODEL_PROVIDER_ANTHROPIC",
-          remainingFraction: 0,
-        },
-      ],
     }),
   ]);
-  assert.match(out, /Claude and GPT week 10%  Gemini 70%\n/);
-  assert.doesNotMatch(out, /5h|bad|Anthropic/);
+  assert.match(out, /Gemini week 10%\n/);
+  assert.doesNotMatch(out, /5h|bad/);
   assert.equal(
-    formatHuman([
-      antigravity({
-        groups: [
-          {
-            displayName: "Claude and GPT models",
-            buckets: [{ window: "5h", remainingFraction: 0.25 }],
-          },
-        ],
-        models: null,
-        modelsError: "Antigravity models failed (HTTP 401)",
-      }),
-    ]),
-    "Antigravity  Claude and GPT 5h 75%  Gemini unavailable\n",
-  );
-  assert.equal(
-    formatHuman([antigravity({ groups: [], models: [] })]),
+    formatHuman([antigravity({ groups: [] })]),
     "Antigravity  no usage data\n",
   );
   assert.doesNotThrow(() =>
-    formatHuman([
-      antigravity({
-        groups: [null, { buckets: {} }],
-        models: [
-          null,
-          { modelProvider: "MODEL_PROVIDER_GOOGLE", remainingFraction: "x" },
-        ],
-      }),
-    ]),
+    formatHuman([antigravity({ groups: [null, { buckets: {} }] })]),
   );
 });
 
