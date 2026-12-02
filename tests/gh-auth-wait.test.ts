@@ -15,7 +15,7 @@ import {
 
 const repo = path.join(import.meta.dirname, "..");
 const waitPath = path.join(repo, "home/dot_local/share/gh-auth/wait.ts");
-const ghk = path.join(repo, "home/dot_local/bin/executable_ghk");
+const keysGh = path.join(repo, "home/dot_local/share/gh-auth/keys-gh.sh");
 const bun = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
@@ -237,14 +237,18 @@ async function runProcess(
   return { status, out };
 }
 
-test("ghk wait mine is wired and allowed inside Claude Code", async (t) => {
+test("keys gh wait mine is wired and allowed inside Claude Code", async (t) => {
   const ctx = processFixture(t);
-  const result = await runProcess("/bin/bash", [ghk, "wait", "mine"], ctx.env);
+  const result = await runProcess(
+    "/bin/bash",
+    [keysGh, "wait", "mine"],
+    ctx.env,
+  );
   assert.equal(result.status, 0, result.out);
   assert.equal(result.out.trim().split("\n").length, 2);
 });
 
-test("ghk wait rejects invalid arguments with 64 and explains all in help", async (t) => {
+test("keys gh wait rejects invalid arguments with 64 and explains all in help", async (t) => {
   const ctx = processFixture(t);
   for (const args of [
     ["--timeout", "0"],
@@ -254,13 +258,13 @@ test("ghk wait rejects invalid arguments with 64 and explains all in help", asyn
   ]) {
     const result = await runProcess(
       "/bin/bash",
-      [ghk, "wait", ...args],
+      [keysGh, "wait", ...args],
       ctx.env,
     );
     assert.equal(result.status, 64, result.out);
-    assert.match(result.out, /Usage: ghk/);
+    assert.match(result.out, /Usage: keys gh/);
   }
-  const help = await runProcess("/bin/bash", [ghk, "--help"], ctx.env);
+  const help = await runProcess("/bin/bash", [keysGh, "--help"], ctx.env);
   assert.equal(help.status, 0);
   assert.match(help.out, /wait \[mine\|pat\|org\|all\]/);
   assert.match(help.out, /all.*mine.*org.*PAT/);

@@ -145,7 +145,7 @@ describe("portable pty safety", () => {
         };
         try {
           assert.deepEqual(await ptyUnlock(options), { kind: "timeout" });
-          assert.match(output, /ghk lock mine/);
+          assert.match(output, /keys gh lock mine/);
           assert.ok(output.includes(reason));
           assert.ok(!output.includes("agent closed"));
         } finally {

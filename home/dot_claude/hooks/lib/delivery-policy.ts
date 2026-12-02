@@ -902,7 +902,7 @@ export const PROTECTED_PATHS: readonly string[] = [
   "mods/",
   // gh credentials: what picks, holds and unlocks the tokens, and the cap on
   // how long an agent stays unlocked. Every human-facing command, including
-  // the future revoke-old, is a subcommand of ghk, so ghk covers them all.
+  // the future revoke-old, is a subcommand of `keys gh`, so keys covers them all.
   "home/dot_local/share/gh-auth/",
   "home/dot_config/ghtkn/",
   "home/dot_config/gh-auth/",
@@ -912,7 +912,9 @@ export const PROTECTED_PATHS: readonly string[] = [
   "home/dot_config/systemd/user/gh-org-agent.service.d/",
   "home/dot_config/systemd/user/gh-pat-agent.service.tmpl",
   "home/dot_config/systemd/user/gh-pat-agent.service.d/",
-  "home/dot_local/bin/executable_ghk",
+  "home/dot_local/bin/executable_keys",
+  // ssh credentials: keys ssh and the code that loads the keys into the agent.
+  "home/dot_local/share/ssh-route/",
   "home/dot_shell_common/gh_auth_unlock.sh",
   "home/dot_config/mise/conf.d/gh-auth.toml",
   // Issues the one-time approval value the gh wrapper accepts.
@@ -1003,7 +1005,12 @@ export const GUARDED_HOME_PATHS: readonly string[] = [
   ".config/systemd/user/gh-org-agent.service.d/",
   ".config/systemd/user/gh-pat-agent.service",
   ".config/systemd/user/gh-pat-agent.service.d/",
+  ".local/bin/keys",
+  ".local/share/ssh-route/",
+  // Retired names: a person may still type them by habit, so nothing may be
+  // planted there (chezmoi removes the old files through .chezmoiremove).
   ".local/bin/ghk",
+  ".local/bin/sshk",
   ".shell_common/gh_auth_unlock.sh",
 ];
 

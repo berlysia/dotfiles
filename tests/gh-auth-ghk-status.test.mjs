@@ -24,7 +24,7 @@ function setup(t) {
 async function runGhk(ctx, args, { extraEnv = {} } = {}) {
   const child = spawn(
     "/bin/bash",
-    [path.join(repo, "home/dot_local/bin/executable_ghk"), ...args],
+    [path.join(repo, "home/dot_local/share/gh-auth/keys-gh.sh"), ...args],
     {
       env: { ...ctx.env, ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
@@ -39,7 +39,7 @@ async function runGhk(ctx, args, { extraEnv = {} } = {}) {
   };
 }
 describe(
-  "ghk status",
+  "keys gh status",
   { concurrency: process.platform === "darwin" ? 1 : true },
   () => {
     const ORG_SECRET = "ORG-TOKEN-SECRET-VALUE";
@@ -192,7 +192,7 @@ describe(
         assert.equal(lines[1], "org: closed");
         assert.match(
           lines[3],
-          /^refresh-pending: .*refresh failed.*run: ghk login-org$/,
+          /^refresh-pending: .*refresh failed.*run: keys gh login-org$/,
         );
       },
     );
@@ -248,7 +248,7 @@ describe(
 );
 
 describe(
-  "ghk arguments",
+  "keys gh arguments",
   { concurrency: process.platform === "darwin" ? 1 : true },
   () => {
     for (const args of [
@@ -263,14 +263,14 @@ describe(
       ["login-org", "extra"],
     ]) {
       test(
-        `ghk ${args.join(" ")} is a usage error (64) and starts nothing`,
+        `keys gh ${args.join(" ")} is a usage error (64) and starts nothing`,
         opts,
         async (t) => {
           const ctx = setup(t);
           ctx.set("info", LOCKED_INFO);
           const r = await runGhk(ctx, args, { tty: false });
           assert.equal(r.status, 64, r.out);
-          assert.match(r.out, /Usage: ghk/);
+          assert.match(r.out, /Usage: keys gh/);
           assert.deepEqual(ctx.log(), []);
         },
       );
@@ -285,13 +285,13 @@ describe(
       ["lock", "mine", "--help"],
     ]) {
       test(
-        `ghk ${args.join(" ")} prints the usage, exits 0 and starts nothing`,
+        `keys gh ${args.join(" ")} prints the usage, exits 0 and starts nothing`,
         opts,
         async (t) => {
           const ctx = setup(t);
           const r = await runGhk(ctx, args, { tty: false });
           assert.equal(r.status, 0, r.out);
-          assert.match(r.out, /Usage: ghk <subcommand>/);
+          assert.match(r.out, /Usage: keys gh <subcommand>/);
           assert.match(r.out, /unlock \[mine\|org\] \[--manual\]/);
           assert.deepEqual(ctx.log(), []);
         },
@@ -299,7 +299,7 @@ describe(
     }
 
     test(
-      "ghk revoke-old says it is not available yet and exits 64",
+      "keys gh revoke-old says it is not available yet and exits 64",
       opts,
       async (t) => {
         const ctx = setup(t);

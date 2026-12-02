@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/suzuki-shunsuke/ghtkn/v0.4.3/json-schema/ghtkn.json
 # Tokens for the user's own repos, held encrypted by the ghtkn agent and
-# readable only after `ghk unlock mine`. The client_id is public.
+# readable only after `keys gh unlock mine`. The client_id is public.
 backend:
   type: agent
 open_browser:

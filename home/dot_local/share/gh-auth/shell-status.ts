@@ -4,7 +4,7 @@ import { formatIsoLocal } from "./lib/local-time.ts";
 import { markerLine, readMarker } from "./lib/pending-marker.ts";
 
 // One line for gh_auth_unlock.sh: "ghtkn=<state> org=<state> pat=<state>";
-// with --human, the four lines of `ghk status`. All three agents
+// with --human, the four lines of `keys gh status`. All three agents
 // are asked at once and each answer is capped at 0.5 s, so a shell start
 // never waits on a stuck agent.
 //   ghtkn: unlocked | locked | stopped | unknown
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
   ]);
 
   if (process.argv.includes("--human")) {
-    // `ghk status`: four lines, never a token value. Always exits 0; the state
+    // `keys gh status`: four lines, never a token value. Always exits 0; the state
     // is in the text.
     const agentLabel = (reply: PeekReply) =>
       reply.kind === "open"

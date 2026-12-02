@@ -309,7 +309,7 @@ describe("delivery-policy CLI", () => {
     record("merge");
     world.mergeStatus = 111;
     world.mergeStderr =
-      "gh-auth: the ghtkn agent is locked; run ghk unlock mine";
+      "gh-auth: the ghtkn agent is locked; run keys gh unlock mine";
     assert.equal(await run("merge", "5"), 13);
     assert.equal(
       lastLine(),
@@ -384,11 +384,11 @@ describe("delivery-policy CLI", () => {
 
   it("classifies wrapper messages and leaves untagged failures at 40", async () => {
     for (const message of [
-      "the org agent is locked; run ghk unlock org",
+      "the org agent is locked; run keys gh unlock org",
       "the ghtkn agent is not running; run systemctl --user start ghtkn-agent",
       "the org agent did not answer; run systemctl --user restart gh-org-agent",
       "the org agent is not running; run systemctl --user start gh-org-agent",
-      "ghtkn holds no GitHub App token yet; run ghk unlock mine",
+      "ghtkn holds no GitHub App token yet; run keys gh unlock mine",
     ]) {
       const custom = deps();
       custom.gh = async () => ({

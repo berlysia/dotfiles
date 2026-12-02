@@ -23,7 +23,7 @@ export function chooseOpCommand(
 
 // GH_AUTH_OP picks the tool explicitly ("op" or "op.exe"), ahead of the
 // automatic choice. A tool that was asked for but cannot run is an error: we
-// never fall back to the other one silently. Another command (sshk) reuses
+// never fall back to the other one silently. Another command (keys ssh) reuses
 // this with its own variable name, so the choice and the wording stay one
 // implementation; the default keeps every existing caller unchanged.
 export function resolveOpCommand(

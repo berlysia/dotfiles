@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# ghk: the one command a human types for gh credentials. Subcommands unlock,
+# keys gh: the one command a human types for gh credentials. Subcommands unlock,
 # lock and inspect three agents (ghtkn for your own repos, pat for public
 # writes, org for company orgs) and sign in for the org token. Deployed at
-# ~/.local/bin/ghk; the logic lives under ~/.local/share/gh-auth/.
+# ~/.local/share/gh-auth/keys-gh.sh, started as `bash <file>` by `keys gh`; the
+# rest of the logic lives under ~/.local/share/gh-auth/.
 # Order (plan-5): --help first, then argument checks, then core dumps off once
 # for every subcommand and child, then the work under per-agent locks.
 set -uo pipefail
 
 usage() {
     cat <<'USAGE'
-Usage: ghk <subcommand> [args]
+Usage: keys gh <subcommand> [args]
   unlock [mine|org] [--manual]  Unlock your repos (mine), company orgs (org), or both.
                                 mine unlocks ghtkn and loads the PAT from 1Password.
                                 The ghtkn passphrase comes from 1Password; --manual
@@ -25,7 +26,7 @@ Usage: ghk <subcommand> [args]
   revoke-old                    Not available yet (plan-3).
 GH_AUTH_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
 Exit codes: 0 ok, 2 config, 3 lifetime cap, 4 agent, 5 not a human, 6-8 see the
-unlock message, 9 another ghk holds the lock, 10 cannot check the App token,
+unlock message, 9 another keys gh holds the lock, 10 cannot check the App token,
 11 device flow failed, 64 usage; wait: 10 timeout, 130 SIGINT, 143 SIGTERM.
 unlock without a target tries both and exits
 with the first failure; its last line says which stage failed.
@@ -33,7 +34,7 @@ USAGE
 }
 
 bad_usage() {
-    printf 'ghk: %s\n' "$1" >&2
+    printf 'keys gh: %s\n' "$1" >&2
     usage >&2
     exit 64
 }
@@ -76,14 +77,14 @@ status | login-org | revoke-old)
 esac
 
 if [ "$sub" = revoke-old ]; then
-    echo "ghk: revoke-old is not available yet (plan-3)" >&2
+    echo "keys gh: revoke-old is not available yet (plan-3)" >&2
     exit 64
 fi
 
 share="${HOME:?HOME is not set}/.local/share/gh-auth"
 
 # 3. Core dumps off for this process and every child (secrets are in memory).
-ulimit -c 0 || { echo "ghk: could not disable core dumps" >&2; exit 8; }
+ulimit -c 0 || { echo "keys gh: could not disable core dumps" >&2; exit 8; }
 
 if [ "$sub" = wait ]; then
     exec bun --config=/dev/null --no-env-file --no-install run --silent "$share/wait.ts" "$@"
@@ -93,7 +94,7 @@ gh_auth_os=$(uname -s)
 case "$gh_auth_os" in
 Linux) lock_dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/gh-auth" ;;
 Darwin) lock_dir="$HOME/.cache/gh-auth/run" ;;
-*) echo "ghk: unsupported OS: $gh_auth_os" >&2; exit 4 ;;
+*) echo "keys gh: unsupported OS: $gh_auth_os" >&2; exit 4 ;;
 esac
 mkdir -p "$lock_dir" && chmod 700 "$lock_dir" || exit 4
 flock_helper="$share/lib/flock.pl"
@@ -128,7 +129,7 @@ unlock_mine() {
     [ "$rc" -eq 0 ] || return "$rc"
     # The App token check and the device flow, once at a time across terminals.
     (
-        perl "$flock_helper" -n 9 || { echo "ghk unlock mine: another ghk is checking the App token; try again" >&2; exit 9; }
+        perl "$flock_helper" -n 9 || { echo "keys gh unlock mine: another keys gh is checking the App token; try again" >&2; exit 9; }
         # exec, not get, so the token never reaches stdout; ghtkn tells the
         # causes apart only in its message (research §5.11).
         if err=$(ghtkn exec -e GH_TOKEN -- true 2>&1 >/dev/null); then
@@ -138,18 +139,18 @@ unlock_mine() {
         *"no valid GitHub App User access token"*)
             answer=""
             if { exec 3<>/dev/tty; } 2>/dev/null; then
-                printf 'ghk: no GitHub App token yet. Start the device flow now? [y/N] ' >&3
+                printf 'keys gh: no GitHub App token yet. Start the device flow now? [y/N] ' >&3
                 read -r answer <&3 || answer=""
                 exec 3>&-
             fi
             case "$answer" in
             [yY]*) ghtkn auth </dev/tty >/dev/tty 2>&1 || exit 11 ;;
-            *) echo "ghk unlock mine: run ghk unlock mine again when ready" >&2; exit 100 ;;
+            *) echo "keys gh unlock mine: run keys gh unlock mine again when ready" >&2; exit 100 ;;
             esac
             ;;
         *)
             reason=$(printf '%s' "$err" | sed -n 's/.*error="\([^"]*\)".*/\1/p' | head -n 1)
-            echo "ghk unlock mine: cannot check the GitHub App token: ${reason:-ghtkn failed}" >&2
+            echo "keys gh unlock mine: cannot check the GitHub App token: ${reason:-ghtkn failed}" >&2
             exit 10
             ;;
         esac
@@ -166,34 +167,34 @@ ghtkn_running() {
 
 lock_ghtkn() {
     if ! ghtkn_running 9>&-; then
-        echo "ghk lock mine: ghtkn already closed"
+        echo "keys gh lock mine: ghtkn already closed"
         return 0
     fi
-    # ghtkn's own log line tells the user to run `ghtkn agent unlock`; ghk is
+    # ghtkn's own log line tells the user to run `ghtkn agent unlock`; keys gh is
     # the command to type, so its output is kept back unless the lock failed.
     local out rc
     out=$(ghtkn agent lock 9>&- 2>&1 >/dev/null)
     rc=$?
     if [ "$rc" -ne 0 ]; then
         reason=$(printf '%s' "$out" | sed -n 's/.*error="\([^"]*\)".*/\1/p' | head -n 1)
-        echo "ghk lock mine: ghtkn could not lock the agent: ${reason:-exit $rc}" >&2
+        echo "keys gh lock mine: ghtkn could not lock the agent: ${reason:-exit $rc}" >&2
     else
-        echo "ghk lock mine: ghtkn closed"
+        echo "keys gh lock mine: ghtkn closed"
     fi
     return "$rc"
 }
 
 lock_pat() {
     if ! agent_service active pat 9>&-; then
-        echo "ghk lock mine: pat already closed"
+        echo "keys gh lock mine: pat already closed"
         return 0
     fi
     agent_service restart pat 9>&-
     local rc=$?
     if [ "$rc" -ne 0 ]; then
-        echo "ghk lock mine: pat could not close the agent: exit $rc" >&2
+        echo "keys gh lock mine: pat could not close the agent: exit $rc" >&2
     else
-        echo "ghk lock mine: pat closed"
+        echo "keys gh lock mine: pat closed"
     fi
     return "$rc"
 }
@@ -202,7 +203,7 @@ lock_mine() (
     local rc mine_rc pat_rc
     perl "$flock_helper" -w "${GH_AUTH_LOCK_WAIT_SECONDS:-5}" -E "$BUSY" 9
     rc=$?
-    [ "$rc" -eq "$BUSY" ] && { echo "ghk lock mine: an unlock is in progress" >&2; return 9; }
+    [ "$rc" -eq "$BUSY" ] && { echo "keys gh lock mine: an unlock is in progress" >&2; return 9; }
     [ "$rc" -eq 0 ] || return "$rc"
     lock_ghtkn
     mine_rc=$?
@@ -214,12 +215,12 @@ lock_mine() (
 
 lock_org() {
     if ! agent_service active org; then
-        echo "ghk lock org: already closed"
+        echo "keys gh lock org: already closed"
         return 0
     fi
     agent_service restart org perl "$flock_helper" -w "${GH_AUTH_LOCK_WAIT_SECONDS:-5}" -E "$BUSY" "$lock_dir/org.lock"
     local rc=$?
-    [ "$rc" -eq "$BUSY" ] && { echo "ghk lock org: an unlock is in progress" >&2; return 9; }
+    [ "$rc" -eq "$BUSY" ] && { echo "keys gh lock org: an unlock is in progress" >&2; return 9; }
     return "$rc"
 }
 
@@ -246,11 +247,11 @@ unlock)
         unlock_org
         exit $?
     fi
-    echo "ghk: unlocking mine" >&2
+    echo "keys gh: unlocking mine" >&2
     stage mine unlock_mine
-    echo "ghk: unlocking org" >&2
+    echo "keys gh: unlocking org" >&2
     stage org unlock_org
-    echo "ghk: $summary" >&2
+    echo "keys gh: $summary" >&2
     exit "$first_failure"
     ;;
 lock)
@@ -260,7 +261,7 @@ lock)
     esac
     stage mine lock_mine
     stage org lock_org
-    echo "ghk: $summary" >&2
+    echo "keys gh: $summary" >&2
     exit "$first_failure"
     ;;
 status)

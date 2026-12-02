@@ -80,8 +80,8 @@ if [ -r "$_gh_auth_config" ] &&
     esac
     if [ -n "$_notice" ]; then
       _unlock=
-      if [ -n "$_mine_unlock" ]; then _unlock='ghk unlock mine'; fi
-      if [ -n "$_org_unlock" ]; then _unlock="${_unlock}${_unlock:+; }ghk unlock org"; fi
+      if [ -n "$_mine_unlock" ]; then _unlock='keys gh unlock mine'; fi
+      if [ -n "$_org_unlock" ]; then _unlock="${_unlock}${_unlock:+; }keys gh unlock org"; fi
       printf 'gh-auth: %s (unlock: %s)\n' "$_notice" "$_unlock" >&2
     fi
   )

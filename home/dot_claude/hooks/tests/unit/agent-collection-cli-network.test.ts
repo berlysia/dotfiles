@@ -340,7 +340,7 @@ it("process は資格情報が locked なら一覧を呼ばず next 行を出す
   f.setAuthorizeResult({ ok: false, reason: "credentials-locked" });
   const result = await runShareCli(["process"], f.deps);
   strictEqual(result.exitCode, 2, result.stderr);
-  ok(result.stderr.includes("next: ghk unlock mine"), result.stderr);
+  ok(result.stderr.includes("next: keys gh unlock mine"), result.stderr);
   strictEqual(f.listCalls(), 0);
   strictEqual(f.publishes.length, 0);
 });
@@ -581,7 +581,7 @@ it("資格情報で止まった share の通信は未完了（2）で理由コ�
   });
   strictEqual(result.exitCode, 2, result.stderr);
   ok(result.stderr.includes("credentials-locked"), result.stderr);
-  ok(result.stderr.includes("next: ghk unlock mine"), result.stderr);
+  ok(result.stderr.includes("next: keys gh unlock mine"), result.stderr);
   // token らしき値は出さない。
   strictEqual(/gh[up]_[A-Za-z0-9]/.test(result.stdout + result.stderr), false);
 });

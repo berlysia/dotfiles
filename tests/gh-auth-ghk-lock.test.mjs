@@ -14,7 +14,7 @@ import {
   lastLine,
 } from "./gh-auth-ghk-fixture.mjs";
 describe(
-  "ghk lock",
+  "keys gh lock",
   { concurrency: process.platform === "darwin" ? 1 : true },
   () => {
     const running = (ctx) => {
@@ -39,7 +39,7 @@ describe(
           "ghtkn agent lock",
           "systemctl restart gh-org-agent.service",
         ]);
-        assert.equal(lastLine(r.out), "ghk: mine exit 1; org ok");
+        assert.equal(lastLine(r.out), "keys gh: mine exit 1; org ok");
       },
     );
 
@@ -54,8 +54,8 @@ describe(
           extraEnv: { CLAUDECODE: "1" },
         });
         assert.equal(r.status, 0, r.out);
-        assert.equal(lastLine(r.out), "ghk: mine ok; org ok");
-        // ghk is the command to type; ghtkn's own hint stays hidden.
+        assert.equal(lastLine(r.out), "keys gh: mine ok; org ok");
+        // keys gh is the command to type; ghtkn's own hint stays hidden.
         assert.ok(!r.out.includes("ghtkn agent unlock"), r.out);
       },
     );
@@ -68,11 +68,11 @@ describe(
         ctx.set("info", STOPPED_INFO);
         const mine = await runGhk(ctx, ["lock", "mine"]);
         assert.equal(mine.status, 0, mine.out);
-        assert.match(mine.out, /ghk lock mine: ghtkn already closed/);
-        assert.match(mine.out, /ghk lock mine: pat already closed/);
+        assert.match(mine.out, /keys gh lock mine: ghtkn already closed/);
+        assert.match(mine.out, /keys gh lock mine: pat already closed/);
         const org = await runGhk(ctx, ["lock", "org"]);
         assert.equal(org.status, 0, org.out);
-        assert.match(org.out, /ghk lock org: already closed/);
+        assert.match(org.out, /keys gh lock org: already closed/);
         assert.deepEqual(ctx.log(), []);
       },
     );
@@ -82,7 +82,7 @@ describe(
       ["mine", "ghtkn-unlock.lock", "ghtkn agent lock"],
     ]) {
       test(
-        `ghk lock ${target} while an unlock holds ${lockFile} exits 9 and does not close`,
+        `keys gh lock ${target} while an unlock holds ${lockFile} exits 9 and does not close`,
         opts,
         async (t) => {
           const ctx = setup(t);

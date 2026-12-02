@@ -95,7 +95,7 @@ esac
 }
 
 describe(
-  "ghk unlock org",
+  "keys gh unlock org",
   {
     concurrency: 1,
     skip: !hasTools && "needs script and perl",
@@ -229,7 +229,7 @@ describe(
         assert.equal(r.status, 0, r.out);
         assert.match(r.out, /the org token in 1Password may be stale/);
         // The marker was written under the old command name; it is shown renamed.
-        assert.match(r.out, /run: ghk login-org$/m);
+        assert.match(r.out, /run: keys gh login-org$/m);
         assert.equal(ctx.gh.hits(), 0);
         assert.deepEqual(opCalls(ctx), []);
         assert.deepEqual(events(ctx), []);
@@ -240,7 +240,7 @@ describe(
         it(`with the agent ${agent} exits 6 and never refreshes`, async (t) => {
           const ctx = await setup(t, { accessMs: 459 * MIN });
           if (agent === "empty") await startAgentDirectly(ctx);
-          writeMarker(MARKER_EVENT, "ghk login-org", ctx.marker);
+          writeMarker(MARKER_EVENT, "keys gh login-org", ctx.marker);
           const r = await unlock(ctx);
           assert.equal(r.status, 6, r.out);
           assert.match(r.out, /may be stale/);
@@ -315,7 +315,7 @@ describe(
           assert.equal(ctx.gh.hits(), 1);
           assert.match(r.out, /may have happened at GitHub/);
           const marker = JSON.parse(fs.readFileSync(ctx.marker, "utf8"));
-          assert.equal(marker.retryCommand, "ghk login-org");
+          assert.equal(marker.retryCommand, "keys gh login-org");
           assert.deepEqual(events(ctx), []);
           // The next run stops at the marker without spending the token again.
           const again = await unlock(ctx);
@@ -325,11 +325,11 @@ describe(
       }
 
       for (const gh of ["invalid_grant", "bad_refresh_token"] as const) {
-        it(`${gh} exits 4 and points at ghk login-org`, async (t) => {
+        it(`${gh} exits 4 and points at keys gh login-org`, async (t) => {
           const ctx = await setup(t, { accessMs: 459 * MIN, gh });
           const r = await unlock(ctx);
           assert.equal(r.status, 4, r.out);
-          assert.match(r.out, /ghk login-org/);
+          assert.match(r.out, /keys gh login-org/);
           assert.match(r.out, /rejected/);
           assert.ok(!fs.existsSync(ctx.marker));
           assert.deepEqual(events(ctx), []);
@@ -357,7 +357,7 @@ describe(
         const r = await unlock(ctx, { FAKE_OP_FAIL: "edit" });
         assert.equal(r.status, 11, r.out);
         assert.equal(ctx.gh.hits(), 1);
-        assert.match(r.out, /ghk login-org/);
+        assert.match(r.out, /keys gh login-org/);
         assert.ok(fs.existsSync(ctx.marker));
         assert.equal(storedOAuth(ctx).refresh_token, REFRESH_OLD);
         assert.equal((await handedOver(ctx)).org.kind, "stopped");
@@ -372,7 +372,7 @@ describe(
         assert.equal(r.status, 10, r.out);
         assert.match(r.out, /op item get failed/);
         assert.match(r.out, /op signin/);
-        assert.doesNotMatch(r.out, /rejected|ghk login-org/);
+        assert.doesNotMatch(r.out, /rejected|keys gh login-org/);
         assert.equal(ctx.gh.hits(), 0);
         assert.ok(!fs.existsSync(ctx.marker));
       });

@@ -8,9 +8,9 @@ const MINUTE_MS = 60 * 1000;
 // list を勧めても直らない）。文は固定で、記録の値は列挙の code だけを差し込む。
 const CREDENTIALS_NEXT: Record<string, string> = {
   "credentials-locked":
-    "ghk unlock mine（AI は待つなら ghk wait mine を background で）",
-  "credentials-agent-down": "ghtkn agent を起動してから ghk unlock mine",
-  "credentials-unavailable": "対話端末で ghk unlock mine",
+    "keys gh unlock mine（AI は待つなら keys gh wait mine を background で）",
+  "credentials-agent-down": "ghtkn agent を起動してから keys gh unlock mine",
+  "credentials-unavailable": "対話端末で keys gh unlock mine",
 };
 
 /** 記録に残った資格情報の失敗（送信・受信のどちらでも）を 1 つ選ぶ。 */

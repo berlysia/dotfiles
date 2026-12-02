@@ -13,7 +13,7 @@ type Dependencies = {
   write: (line: string) => void;
 };
 
-const USAGE = "Usage: ghk wait [mine|pat|org|all] [--timeout <minutes>]";
+const USAGE = "Usage: keys gh wait [mine|pat|org|all] [--timeout <minutes>]";
 
 export function parseWaitArgs(args: string[]): WaitOptions {
   let target: WaitTarget | undefined;
@@ -62,7 +62,7 @@ const defaults: Dependencies = {
       await delay(ms, undefined, { signal });
     } catch (error) {
       if (!signal.aborted) {
-        process.stderr.write("ghk wait: sleep failed\n");
+        process.stderr.write("keys gh wait: sleep failed\n");
         throw error;
       }
     }
@@ -87,12 +87,12 @@ export async function waitForAgents(
   };
   const finish = (code: number, result: string) => {
     deps.write(
-      `ghk wait: ${result}; ${agents.map((agent) => `${agent}=${last[agent]}`).join(" ")}`,
+      `keys gh wait: ${result}; ${agents.map((agent) => `${agent}=${last[agent]}`).join(" ")}`,
     );
     return code;
   };
   deps.write(
-    `ghk wait: waiting for ${agents.join(" and ")} (timeout ${options.timeoutMinutes} minutes)`,
+    `keys gh wait: waiting for ${agents.join(" and ")} (timeout ${options.timeoutMinutes} minutes)`,
   );
   for (;;) {
     if (signal.aborted)
@@ -125,7 +125,9 @@ export async function waitMain(
   try {
     options = parseWaitArgs(args);
   } catch (error) {
-    process.stderr.write(`ghk wait: ${(error as Error).message}\n${USAGE}\n`);
+    process.stderr.write(
+      `keys gh wait: ${(error as Error).message}\n${USAGE}\n`,
+    );
     return 64;
   }
   const controller = new AbortController();

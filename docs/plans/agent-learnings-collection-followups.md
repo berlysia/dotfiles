@@ -9,7 +9,7 @@
 - 送信・受信・中央処理はいずれも自動実行されない（hook や cron からは呼び出さない）。
   - 各端末: `agent-learnings share send` で自身の inbox branch へ送信し、`share receive` で catalog を取得する。エージェントからも実行できる。
   - 中央処理: CITRINE で、人間が端末から `share process` を実行する。宛先 repo の inbox branch をすべて処理する。いずれかの端末で send した後に実行する。
-- ghtkn agent がロックされている間は、send・receive・process が認証エラーで停止する。復旧手順は `ghk unlock mine` である。
+- ghtkn agent がロックされている間は、send・receive・process が認証エラーで停止する。復旧手順は `keys gh unlock mine` である。
 
 ### 2 台目を足す手順
 
@@ -99,5 +99,5 @@ ghtkn agent がロックされていても、token 取得時に `ghtkn get` が�
 ### 2026-11-13 cpk の追加移行
 
 - 初回運用で見落としていた BIXBITE の `~/workspace/CPK` について、cpk の 2 件を移行して送信した。送信は 9.16 s、process は 2 件採用で 12.5 s だった。
-- 送信前、BIXBITE の ghtkn agent がロックされていた。send は `credentials-locked` と `next: ghk unlock mine` を出力して停止し、ロック解除後に送信できた。
+- 送信前、BIXBITE の ghtkn agent がロックされていた。send は `credentials-locked` と `next: keys gh unlock mine` を出力して停止し、ロック解除後に送信できた。
 - 共有の entry は 174 件となり、両端末の `show --destination=personal` に cpk の 2 件が表示された。

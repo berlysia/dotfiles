@@ -35,7 +35,7 @@ The configuration includes a feature-rich prompt with:
 - Error status indication
 - SSH connection awareness
 - Command timestamp
-- ghk and sshk states (`gh:mine✓ org✗ pat✓ ssh✗`; see `../dot_shell_common/README.md`)
+- keys gh and keys ssh states (`gh:mine✓ org✗ pat✓ ssh✗`; see `../dot_shell_common/README.md`)
 
 ## Migration Notes
 

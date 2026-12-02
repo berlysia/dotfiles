@@ -49,9 +49,9 @@ _ope_probe_exe() {
 # in an AI session (the variables that is_human.sh checks, so no Windows approval is
 # raised for an agent), else op.exe when `op.exe --version` succeeds within the
 # limit, else op, silently. This is the rule of resolveOpCommand in
-# home/dot_local/share/gh-auth/lib/onepassword.ts (sshk and ghk), kept in shell
+# home/dot_local/share/gh-auth/lib/onepassword.ts (keys ssh and keys gh), kept in shell
 # so no bun starts here. Differences: the AI-session condition exists only here
-# (sshk and ghk unlock need a terminal and a person), and an explicit OPE_OP=op
+# (keys ssh unlock and keys gh unlock need a terminal and a person), and an explicit OPE_OP=op
 # is not probed, as ope always behaved.
 _ope_select_op() {
 	_ope_auto=0

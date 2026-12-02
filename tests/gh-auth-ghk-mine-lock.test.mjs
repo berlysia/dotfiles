@@ -39,8 +39,8 @@ describe(
           ...(running ? ["ghtkn agent lock"] : []),
           "systemctl restart gh-pat-agent.service",
         ]);
-        assert.match(result.out, /ghk lock mine: ghtkn/);
-        assert.match(result.out, /ghk lock mine: pat/);
+        assert.match(result.out, /keys gh lock mine: ghtkn/);
+        assert.match(result.out, /keys gh lock mine: pat/);
         if (!running) assert.match(result.out, /ghtkn already closed/);
         if (mineExit) assert.match(result.out, /ghtkn could not lock/);
         if (patExit) assert.match(result.out, /pat could not close/);

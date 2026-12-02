@@ -4,7 +4,7 @@
 # Silent while it holds a key. Same switch and same human-shell conditions as
 # gh_auth_unlock.sh: "promptOnShellStart": true in ~/.config/gh-auth/config.json,
 # no AI agent, a terminal on stdin.
-# Asks the agent with ssh-add directly, not through `sshk status`: starting bun
+# Asks the agent with ssh-add directly, not through `keys ssh status`: starting bun
 # would cost every shell start more than the one local socket query does.
 # Read from human.sh; defines no functions of its own.
 
@@ -56,7 +56,7 @@ if [ -r "$_ssh_route_config" ] &&
     _ssh_route_notice=
   fi
   if [ -n "$_ssh_route_notice" ]; then
-    printf 'ssh-route: %s (unlock: sshk unlock)\n' "$_ssh_route_notice" >&2
+    printf 'ssh-route: %s (unlock: keys ssh unlock)\n' "$_ssh_route_notice" >&2
   fi
   unset _ssh_route_notice _ssh_route_lib
 fi

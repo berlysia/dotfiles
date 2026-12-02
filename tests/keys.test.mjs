@@ -1,7 +1,7 @@
 // Runs ~/.local/bin/keys (`bash <source>`; the source has no exec bit) as a
-// process, against fake sshk and ghk scripts first on PATH. Each fake logs its
-// name, arguments and whether stdin is a terminal, and exits with a code taken
-// from FAKE_SSHK_EXIT / FAKE_GHK_EXIT. HOME is isolated.
+// process, against fake keys-gh.sh / keys-ssh.sh under a fake HOME. Each fake
+// logs its name, arguments and whether stdin is a terminal, and exits with a
+// code taken from FAKE_GH_EXIT / FAKE_SSH_EXIT. HOME is isolated.
 import { terminal } from "./terminal-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -17,16 +17,17 @@ const scriptBin = spawnSync("sh", ["-c", "command -v script"], {
 }).stdout.trim();
 const concurrency = { concurrency: true };
 
-const FAKE = `#!/bin/bash
-name=\${0##*/}
-upper=\${name^^}
+const fake = (name) => `#!/bin/bash
 if [ -t 0 ]; then tty=tty; else tty=notty; fi
-printf '%s %s [%s]\\n' "$name" "$*" "$tty" >> "$FAKE_STATE/calls"
-var=FAKE_\${upper}_EXIT
-exit "\${!var:-0}"
+printf '%s %s [%s]\\n' ${name} "$*" "$tty" >> "$FAKE_STATE/calls"
+exit "\${FAKE_${name.toUpperCase()}_EXIT:-0}"
 `;
+const GH_REL = ".local/share/gh-auth/keys-gh.sh";
+const SSH_REL = ".local/share/ssh-route/keys-ssh.sh";
+const NO_SSH_NOTE = "ssh-route is not set up on this host";
+const SKIPPED = "ssh skipped (not set up on this host)";
 
-function fixture(t) {
+function fixture(t, { gh = true, ssh = true } = {}) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "keys-test-")),
   );
@@ -35,8 +36,22 @@ function fixture(t) {
   const state = path.join(root, "state");
   const home = path.join(root, "home");
   for (const dir of [bin, state, home]) fs.mkdirSync(dir);
-  for (const name of ["sshk", "ghk"]) {
-    fs.writeFileSync(path.join(bin, name), FAKE, { mode: 0o755 });
+  for (const [on, rel, name] of [
+    [gh, GH_REL, "gh"],
+    [ssh, SSH_REL, "ssh"],
+  ]) {
+    if (!on) continue;
+    const file = path.join(home, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, fake(name)); // no exec bit, like the deployed file
+  }
+  // Decoys: the retired entries and a same-named script on PATH must never run.
+  for (const name of ["ghk", "sshk", "keys-gh.sh", "keys-ssh.sh"]) {
+    fs.writeFileSync(
+      path.join(bin, name),
+      `#!/bin/bash\necho decoy-${name} >> "$FAKE_STATE/calls"\n`,
+      { mode: 0o755 },
+    );
   }
   const env = {
     PATH: `${bin}:/usr/bin:/bin`,
@@ -50,6 +65,7 @@ function fixture(t) {
       return "";
     }
   };
+  const callList = () => calls().trimEnd().split("\n").filter(Boolean);
   const run = (args, extra = {}) => {
     const r = spawnSync("bash", [entry, ...args], {
       encoding: "utf8",
@@ -58,40 +74,125 @@ function fixture(t) {
     });
     return { ...r, lines: r.stderr.trimEnd().split("\n") };
   };
-  return { env, calls, run, state };
+  return { env, calls, callList, run, home, state };
 }
 
 const lastLine = (r) => r.lines[r.lines.length - 1];
 
-describe("keys unlock runs sshk then ghk", concurrency, () => {
+describe("keys gh / keys ssh dispatch", concurrency, () => {
+  test("keys gh passes its arguments through", (t) => {
+    const f = fixture(t);
+    const r = f.run(["gh", "unlock", "mine", "--manual"], {
+      FAKE_GH_EXIT: "7",
+    });
+    assert.equal(r.status, 7);
+    assert.deepEqual(f.callList(), ["gh unlock mine --manual [notty]"]);
+  });
+
+  test("keys gh --help reaches the body, not the keys usage", (t) => {
+    const f = fixture(t);
+    const r = f.run(["gh", "--help"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(f.callList(), ["gh --help [notty]"]);
+    assert.equal(r.stdout, "");
+  });
+
+  test("keys ssh passes its arguments through", (t) => {
+    const f = fixture(t);
+    f.run(["ssh", "wait", "--timeout", "5"]);
+    assert.deepEqual(f.callList(), ["ssh wait --timeout 5 [notty]"]);
+  });
+
+  for (const args of [["unlock"], ["--help"]]) {
+    test(`keys ssh ${args[0]} without keys-ssh.sh exits 2 and runs nothing`, (t) => {
+      const f = fixture(t, { ssh: false });
+      const r = f.run(["ssh", ...args]);
+      assert.equal(r.status, 2);
+      assert.match(r.stderr, new RegExp(NO_SSH_NOTE));
+      assert.equal(f.calls(), "");
+    });
+  }
+
+  test("a directory at the keys-ssh.sh path counts as missing (-f)", (t) => {
+    const f = fixture(t, { ssh: false });
+    fs.mkdirSync(path.join(f.home, SSH_REL), { recursive: true });
+    const r = f.run(["ssh", "unlock"]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, new RegExp(NO_SSH_NOTE));
+    const u = f.run(["unlock"]);
+    assert.equal(lastLine(u), `keys: ${SKIPPED}; gh ok`);
+  });
+
+  test("keys gh without keys-gh.sh exits 2", (t) => {
+    const f = fixture(t, { gh: false });
+    const r = f.run(["gh", "unlock", "mine"]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /keys gh: gh-auth is not set up on this host/);
+    assert.equal(f.calls(), "");
+  });
+
+  test("PATH decoys are never run", (t) => {
+    const f = fixture(t);
+    const r = f.run(["gh", "status"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(f.callList(), ["gh status [notty]"]);
+    f.run(["unlock"]);
+    f.run(["lock"]);
+    f.run(["status"]);
+    assert.ok(!f.calls().includes("decoy"), f.calls());
+  });
+
+  test("HOME unset fails and runs nothing", (t) => {
+    const f = fixture(t);
+    const env = { ...f.env };
+    delete env.HOME;
+    const r = spawnSync("bash", [entry, "gh", "status"], {
+      encoding: "utf8",
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /HOME is not set/);
+    assert.equal(f.calls(), "");
+  });
+});
+
+describe("keys unlock runs ssh then gh", concurrency, () => {
   test("both succeed", (t) => {
     const f = fixture(t);
     const r = f.run(["unlock"]);
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(f.calls().trimEnd().split("\n"), [
-      "sshk unlock [notty]",
-      "ghk unlock [notty]",
-    ]);
+    assert.deepEqual(f.callList(), ["ssh unlock [notty]", "gh unlock [notty]"]);
     assert.equal(lastLine(r), "keys: ssh ok; gh ok");
   });
 
-  test("--lifetime goes to sshk only", (t) => {
+  test("--lifetime goes to ssh only", (t) => {
     const f = fixture(t);
     const r = f.run(["unlock", "--lifetime", "600"]);
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(f.calls().trimEnd().split("\n"), [
-      "sshk unlock --lifetime 600 [notty]",
-      "ghk unlock [notty]",
+    assert.deepEqual(f.callList(), [
+      "ssh unlock --lifetime 600 [notty]",
+      "gh unlock [notty]",
     ]);
   });
 
-  test("repeated and bare trailing --lifetime pass through verbatim", (t) => {
+  test("repeated --lifetime passes through verbatim", (t) => {
     const f = fixture(t);
-    f.run(["unlock", "--lifetime", "5", "--lifetime", "7", "--lifetime"]);
-    assert.match(
-      f.calls().split("\n")[0],
-      /^sshk unlock --lifetime 5 --lifetime 7 --lifetime \[/,
+    f.run(["unlock", "--lifetime", "5", "--lifetime", "7"]);
+    assert.equal(
+      f.callList()[0],
+      "ssh unlock --lifetime 5 --lifetime 7 [notty]",
     );
+  });
+
+  test("a bare trailing --lifetime is a usage error, nothing runs", (t) => {
+    for (const opts of [{}, { ssh: false }]) {
+      const f = fixture(t, opts);
+      const r = f.run(["unlock", "--lifetime"]);
+      assert.equal(r.status, 64);
+      assert.match(r.stderr, /Usage: keys/);
+      assert.equal(f.calls(), "");
+    }
   });
 });
 
@@ -103,38 +204,109 @@ describe("keys unlock exit codes", concurrency, () => {
     [5, 5, 5, "keys: ssh exit 5; gh exit 5"],
   ];
   for (const [ssh, gh, code, summary] of cases) {
-    test(`sshk ${ssh}, ghk ${gh} -> ${code}`, (t) => {
+    test(`ssh ${ssh}, gh ${gh} -> ${code}`, (t) => {
       const f = fixture(t);
       const r = f.run(["unlock"], {
-        FAKE_SSHK_EXIT: String(ssh),
-        FAKE_GHK_EXIT: String(gh),
+        FAKE_SSH_EXIT: String(ssh),
+        FAKE_GH_EXIT: String(gh),
       });
       assert.equal(r.status, code);
       assert.equal(lastLine(r), summary);
-      assert.equal(f.calls().trimEnd().split("\n").length, 2);
+      assert.equal(f.callList().length, 2);
     });
   }
 
   for (const rc of [64, 130, 143]) {
-    test(`sshk ${rc} stops before ghk, without a summary`, (t) => {
+    test(`ssh ${rc} stops before gh, without a summary`, (t) => {
       const f = fixture(t);
-      const r = f.run(["unlock"], { FAKE_SSHK_EXIT: String(rc) });
+      const r = f.run(["unlock"], { FAKE_SSH_EXIT: String(rc) });
       assert.equal(r.status, rc);
-      assert.deepEqual(f.calls().trimEnd().split("\n"), [
-        "sshk unlock [notty]",
-      ]);
+      assert.deepEqual(f.callList(), ["ssh unlock [notty]"]);
       assert.ok(
         !r.lines.some((line) => line.startsWith("keys: ssh")),
         r.stderr,
       );
     });
   }
+
+  test("without keys-ssh.sh the ssh stage is skipped", (t) => {
+    const f = fixture(t, { ssh: false });
+    const ok = f.run(["unlock"]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(lastLine(ok), `keys: ${SKIPPED}; gh ok`);
+    const f2 = fixture(t, { ssh: false });
+    const bad = f2.run(["unlock"], { FAKE_GH_EXIT: "4" });
+    assert.equal(bad.status, 4);
+    assert.equal(lastLine(bad), `keys: ${SKIPPED}; gh exit 4`);
+    assert.deepEqual(f2.callList(), ["gh unlock [notty]"]);
+  });
+
+  test("without keys-ssh.sh --lifetime is ignored with a note", (t) => {
+    const f = fixture(t, { ssh: false });
+    const r = f.run(["unlock", "--lifetime", "0"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(
+      r.stderr,
+      /keys: --lifetime applies to ssh only; ignored on this host/,
+    );
+    assert.deepEqual(f.callList(), ["gh unlock [notty]"]);
+  });
+
+  test("without keys-gh.sh the gh stage fails with 2", (t) => {
+    const f = fixture(t, { gh: false });
+    const r = f.run(["unlock"]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /gh-auth is not set up on this host/);
+    assert.equal(lastLine(r), "keys: ssh ok; gh exit 2");
+    assert.deepEqual(f.callList(), ["ssh unlock [notty]"]);
+  });
+});
+
+describe("keys lock and keys status", concurrency, () => {
+  test("lock runs both and exits with the first failure", (t) => {
+    const f = fixture(t);
+    const r = f.run(["lock"], { FAKE_SSH_EXIT: "4" });
+    assert.equal(r.status, 4);
+    assert.deepEqual(f.callList(), ["ssh lock [notty]", "gh lock [notty]"]);
+    assert.equal(lastLine(r), "keys: ssh exit 4; gh ok");
+  });
+
+  test("lock still runs gh after ssh 130", (t) => {
+    const f = fixture(t);
+    const r = f.run(["lock"], { FAKE_SSH_EXIT: "130" });
+    assert.equal(r.status, 130);
+    assert.equal(f.callList().length, 2);
+  });
+
+  test("lock without keys-ssh.sh skips ssh", (t) => {
+    const f = fixture(t, { ssh: false });
+    const r = f.run(["lock"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(f.callList(), ["gh lock [notty]"]);
+    assert.equal(lastLine(r), `keys: ${SKIPPED}; gh ok`);
+  });
+
+  test("status runs both and always exits 0", (t) => {
+    const f = fixture(t);
+    const r = f.run(["status"], { FAKE_SSH_EXIT: "3", FAKE_GH_EXIT: "5" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(f.callList(), ["ssh status [notty]", "gh status [notty]"]);
+  });
+
+  test("status without keys-ssh.sh calls gh only", (t) => {
+    const f = fixture(t, { ssh: false });
+    const r = f.run(["status"], { FAKE_GH_EXIT: "5" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(f.callList(), ["gh status [notty]"]);
+  });
 });
 
 describe("keys argument handling", concurrency, () => {
   for (const args of [
     [],
-    ["lock"],
+    ["foo"],
+    ["lock", "extra"],
+    ["status", "extra"],
     ["unlock", "extra"],
     ["unlock", "--lifetime", "5", "extra"],
   ]) {
@@ -142,29 +314,34 @@ describe("keys argument handling", concurrency, () => {
       const f = fixture(t);
       const r = f.run(args);
       assert.equal(r.status, 64);
-      assert.match(r.stderr, /Usage: keys unlock/);
       assert.match(r.stderr, /^keys: /);
+      assert.match(r.stderr, /Usage: keys/);
       assert.equal(f.calls(), "");
     });
   }
 
   for (const args of [
     ["--help"],
+    ["-h"],
     ["unlock", "--help"],
+    ["lock", "--help"],
+    ["status", "--help"],
     ["unlock", "--lifetime", "5", "--help"],
   ]) {
     test(`keys ${args.join(" ")} prints usage`, (t) => {
       const f = fixture(t);
       const r = f.run(args);
       assert.equal(r.status, 0, r.stderr);
-      assert.match(r.stdout, /^Usage: keys unlock \[--lifetime <minutes>\]/);
+      for (const word of ["gh", "ssh", "unlock", "lock", "status"]) {
+        assert.match(r.stdout, new RegExp(`\\b${word}\\b`));
+      }
       assert.equal(f.calls(), "");
     });
   }
 });
 
 test(
-  "keys leaves the terminal to sshk and ghk",
+  "keys leaves the terminal to the bodies",
   { skip: !scriptBin && "needs script" },
   (t) => {
     const f = fixture(t);
@@ -180,9 +357,6 @@ test(
       input: "",
     });
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(f.calls().trimEnd().split("\n"), [
-      "sshk unlock [tty]",
-      "ghk unlock [tty]",
-    ]);
+    assert.deepEqual(f.callList(), ["ssh unlock [tty]", "gh unlock [tty]"]);
   },
 );

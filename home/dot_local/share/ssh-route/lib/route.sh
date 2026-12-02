@@ -111,7 +111,7 @@ route_agent_holds_key() {
 # and '#' lines are skipped, a line is "type body [comment]", identity is type
 # and body. Malformed lines are skipped, not errors: this runs on the
 # authentication path, and a missing or unreadable list must mean "use the
-# fixed socket", never "stop". Strict validation is left to `sshk unlock`.
+# fixed socket", never "stop". Strict validation is left to `keys ssh unlock`.
 # The list is data: its lines are only compared, never evaluated.
 route_agent_holds_listed_key() {
     local list=${SSH_ROUTE_KEYS:-${HOME:-}/.config/ssh-route/keys}

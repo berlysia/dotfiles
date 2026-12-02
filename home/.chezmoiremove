@@ -80,6 +80,8 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .local/bin/ghtkn-unlock
 .local/bin/gh-unlock-org
 .local/bin/gh-auth-login-org
+.local/bin/ghk
+.local/bin/sshk
 
 .shell_common/updates/chezmoi.sh
 .shell_common/updates/mise.sh

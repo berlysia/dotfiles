@@ -335,7 +335,7 @@ describe("gh-auth wrapper process", () => {
     assert.equal(locked.status, 111);
     assert.match(
       locked.stderr,
-      /^gh-auth: the ghtkn agent is locked; run ghk unlock mine in a terminal outside Claude Code \(a \x60!\x60 command is refused\); .*ghk wait mine.*background$/m,
+      /^gh-auth: the ghtkn agent is locked; run keys gh unlock mine in a terminal outside Claude Code \(a \x60!\x60 command is refused\); .*keys gh wait mine.*background$/m,
     );
     assert.ok(Date.now() - started < 1_000);
     assert.equal(locked.ghCalls.length, 0);
@@ -346,7 +346,7 @@ describe("gh-auth wrapper process", () => {
     });
     assert.equal(stoppedGhtkn.status, 111);
     assert.match(stoppedGhtkn.stderr, /ghtkn-agent/);
-    assert.match(stoppedGhtkn.stderr, /ghk wait mine.*background/);
+    assert.match(stoppedGhtkn.stderr, /keys gh wait mine.*background/);
     assert.ok(stoppedGhtkn.ms < 1_000, `took ${stoppedGhtkn.ms} ms`);
     assert.equal(stoppedGhtkn.ghCalls.length, 0);
 
@@ -358,7 +358,7 @@ describe("gh-auth wrapper process", () => {
     assert.equal(closed.status, 111);
     assert.match(
       closed.stderr,
-      /^gh-auth: the org agent is locked; run ghk unlock org in a terminal outside Claude Code \(a \x60!\x60 command is refused\); .*ghk wait org.*background$/m,
+      /^gh-auth: the org agent is locked; run keys gh unlock org in a terminal outside Claude Code \(a \x60!\x60 command is refused\); .*keys gh wait org.*background$/m,
     );
     assert.ok(closed.ms < 1_000, `took ${closed.ms} ms`);
     assert.equal(closed.ghCalls.length, 0);
@@ -371,7 +371,7 @@ describe("gh-auth wrapper process", () => {
     });
     assert.equal(stopped.status, 111);
     assert.ok(stopped.stderr.includes(agentServiceHint("org", "start")));
-    assert.match(stopped.stderr, /ghk wait org.*background/);
+    assert.match(stopped.stderr, /keys gh wait org.*background/);
     assert.ok(stopped.ms < 1_000, `took ${stopped.ms} ms`);
     assert.equal(stopped.ghCalls.length, 0);
 
@@ -403,11 +403,11 @@ describe("gh-auth wrapper process", () => {
       assert.equal(closed.status, 111);
       assert.match(
         closed.stderr,
-        /^gh-auth: the pat agent is locked; run ghk unlock mine /m,
+        /^gh-auth: the pat agent is locked; run keys gh unlock mine /m,
       );
       assert.equal(closed.ghCalls.length, 0);
-      assert.match(closed.stderr, /ghk wait pat.*background/);
-      assert.doesNotMatch(closed.stderr, /ghk wait mine/);
+      assert.match(closed.stderr, /keys gh wait pat.*background/);
+      assert.doesNotMatch(closed.stderr, /keys gh wait mine/);
       assert.deepEqual(closed.agentRequests, [{ op: "get", kind: "pat" }]);
       ctx.patAgent.mode = "token";
       assertGhRan(await invoke(args), "pat");
@@ -417,22 +417,22 @@ describe("gh-auth wrapper process", () => {
       assert.equal(stopped.status, 111);
       assert.ok(
         stopped.stderr.includes(
-          `${agentServiceHint("pat", "start")}, then ghk unlock mine`,
+          `${agentServiceHint("pat", "start")}, then keys gh unlock mine`,
         ),
       );
       assert.equal(stopped.ghCalls.length, 0);
-      assert.match(stopped.stderr, /ghk wait pat.*background/);
+      assert.match(stopped.stderr, /keys gh wait pat.*background/);
       await ctx.patAgent.restart();
       ctx.patAgent.mode = "silent";
       const silent = await invoke(args);
       assert.equal(silent.status, 111);
       assert.ok(
         silent.stderr.includes(
-          `${agentServiceHint("pat", "restart")}, then ghk unlock mine`,
+          `${agentServiceHint("pat", "restart")}, then keys gh unlock mine`,
         ),
       );
       assert.equal(silent.ghCalls.length, 0);
-      assert.match(silent.stderr, /ghk wait pat.*background/);
+      assert.match(silent.stderr, /keys gh wait pat.*background/);
     } finally {
       ctx.patAgent.mode = "token";
       await ctx.patAgent.restart();
@@ -444,7 +444,7 @@ describe("gh-auth wrapper process", () => {
       env: { FAKE_GHTKN_MODE: "locked" },
     });
     assert.equal(locked.status, 111);
-    assert.match(locked.stderr, /ghk unlock mine/);
+    assert.match(locked.stderr, /keys gh unlock mine/);
     assert.equal(locked.ghCalls.length, 0);
     assert.equal(locked.agentRequests.length, 0);
 
@@ -460,7 +460,7 @@ describe("gh-auth wrapper process", () => {
         cwd: ctx.usedOrgRepo,
       });
       assert.equal(usedOrg.status, 111);
-      assert.match(usedOrg.stderr, /ghk unlock org/);
+      assert.match(usedOrg.stderr, /keys gh unlock org/);
       assert.equal(usedOrg.ghCalls.length, 0);
       assert.equal(usedOrg.ghtknCalls.length, 0);
     } finally {
@@ -475,7 +475,7 @@ describe("gh-auth wrapper process", () => {
     });
     assert.equal(result.status, 111);
     assert.match(result.stderr, /ghtkn holds no GitHub App token yet/);
-    assert.doesNotMatch(result.stderr, /ghk wait/);
+    assert.doesNotMatch(result.stderr, /keys gh wait/);
     assert.equal(result.ghCalls.length, 0);
   });
 

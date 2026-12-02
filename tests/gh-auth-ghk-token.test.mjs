@@ -48,7 +48,7 @@ describe(
       const ctx = noToken(t);
       const r = await runGhk(ctx, ["unlock", "mine"], { answer: "n\n" });
       assert.equal(r.status, 0, r.out);
-      assert.match(r.out, /run ghk unlock mine again when ready/);
+      assert.match(r.out, /run keys gh unlock mine again when ready/);
       assert.ok(!ctx.log().includes("ghtkn auth"));
     });
 
@@ -59,7 +59,10 @@ describe(
         const ctx = noToken(t);
         const r = await runGhk(ctx, ["unlock"], { answer: "\n" });
         assert.equal(r.status, 0, r.out);
-        assert.equal(lastLine(r.out), "ghk: mine skipped (no token); org ok");
+        assert.equal(
+          lastLine(r.out),
+          "keys gh: mine skipped (no token); org ok",
+        );
         assert.ok(!ctx.log().includes("ghtkn auth"));
       },
     );
@@ -72,7 +75,7 @@ describe(
         const r = await runGhk(ctx, ["unlock", "mine"], { tty: false });
         assert.equal(r.status, 0, r.out);
         assert.doesNotMatch(r.out, /\[y\/N\]/);
-        assert.match(r.out, /run ghk unlock mine again when ready/);
+        assert.match(r.out, /run keys gh unlock mine again when ready/);
         assert.ok(!ctx.log().includes("ghtkn auth"));
       },
     );
@@ -97,7 +100,7 @@ describe(
         assert.equal(r.status, 10, r.out);
         assert.match(
           r.out,
-          /ghk unlock mine: cannot check the GitHub App token: the ghtkn agent is not running/,
+          /keys gh unlock mine: cannot check the GitHub App token: the ghtkn agent is not running/,
         );
         assert.doesNotMatch(r.out, /\[y\/N\]/);
         assert.ok(!ctx.log().includes("ghtkn auth"));
@@ -117,7 +120,7 @@ describe(
     );
 
     test(
-      "two ghk unlock mine at once start ghtkn auth only once",
+      "two keys gh unlock mine at once start ghtkn auth only once",
       opts,
       async (t) => {
         const ctx = noToken(t);
@@ -136,7 +139,7 @@ describe(
         const a = await first.done;
         assert.equal(a.status, 0, a.out);
         assert.equal(b.status, 9, b.out);
-        assert.match(b.out, /another ghk is checking the App token/);
+        assert.match(b.out, /another keys gh is checking the App token/);
         assert.equal(ctx.log().filter((l) => l === "ghtkn auth").length, 1);
       },
     );

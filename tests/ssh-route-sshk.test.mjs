@@ -1,4 +1,4 @@
-// Runs ~/.local/bin/sshk (`bash <source>`; the source has no exec bit) as a
+// Runs ~/.local/share/ssh-route/keys-ssh.sh (`bash <source>`; the source has no exec bit) as a
 // process, against a fake op and op.exe (shell scripts that log what they were
 // called with), a logging ssh-add wrapper around the real one, and a real
 // ssh-agent on a short socket path. HOME, XDG and PATH are isolated. `script`
@@ -16,7 +16,7 @@ import {
 } from "../home/dot_local/share/ssh-route/sshk.ts";
 
 const repo = path.join(import.meta.dirname, "..");
-const entry = path.join(repo, "home/dot_local/bin/executable_sshk");
+const entry = path.join(repo, "home/dot_local/share/ssh-route/keys-ssh.sh");
 const gitSshRoute = path.join(
   repo,
   "home/dot_local/bin/executable_git-ssh-route",
@@ -297,7 +297,7 @@ function setup(t) {
   return ctx;
 }
 
-// Runs `sshk <sub>` and resolves { status, out, err } (stdout and stderr kept
+// Runs `keys ssh <sub>` and resolves { status, out, err } (stdout and stderr kept
 // apart). With a terminal the output goes to files, since the pty merges both.
 function start(
   ctx,
@@ -370,7 +370,7 @@ async function until(check) {
   assert.fail("condition not met");
 }
 
-describe("sshk unlock refusals", concurrency, () => {
+describe("keys ssh unlock refusals", concurrency, () => {
   test(
     "without a terminal: exit 5 and 1Password is not opened",
     opts,
@@ -563,7 +563,7 @@ describe("the signing key is never loaded", concurrency, () => {
   );
 });
 
-describe("sshk unlock loads the listed keys", concurrency, () => {
+describe("keys ssh unlock loads the listed keys", concurrency, () => {
   test(
     "one key over SSH: loaded, shown before and after, the native op, no op.exe",
     opts,
@@ -577,8 +577,8 @@ describe("sshk unlock loads the listed keys", concurrency, () => {
       assert.match(
         r.err,
         process.platform === "linux"
-          ? /sshk: using the Linux op/
-          : /sshk: using op/,
+          ? /keys ssh: using the Linux op/
+          : /keys ssh: using op/,
       );
       assert.equal(ctx.calls().filter((c) => c.startsWith("op.exe")).length, 0);
     },
@@ -844,7 +844,7 @@ describe("sshk unlock loads the listed keys", concurrency, () => {
   );
 });
 
-describe("sshk locking and status", concurrency, () => {
+describe("keys ssh locking and status", concurrency, () => {
   test(
     "a second unlock while the first waits for 1Password: exit 9",
     opts,
@@ -854,7 +854,7 @@ describe("sshk locking and status", concurrency, () => {
       await untilExists(path.join(ctx.state, "held"));
       const second = await run(ctx, "unlock", { tty: false });
       assert.equal(second.status, 9, second.err);
-      assert.match(second.err, /another sshk/);
+      assert.match(second.err, /another keys ssh/);
       fs.writeFileSync(path.join(ctx.state, "release"), "");
       const done = await first.done;
       assert.equal(done.status, 0, done.err);
@@ -933,7 +933,7 @@ describe("sshk locking and status", concurrency, () => {
   });
 });
 
-describe("sshk unlock --lifetime", concurrency, () => {
+describe("keys ssh unlock --lifetime", concurrency, () => {
   const lastTime = (ctx) => {
     const m = [...ctx.read("ssh-add.log").matchAll(/-q -t (\d+) -/g)];
     return m.at(-1)?.[1];
@@ -993,7 +993,7 @@ describe("sshk unlock --lifetime", concurrency, () => {
     ]) {
       const r = await run(ctx, "unlock", { extra: args });
       assert.equal(r.status, 64, `${args.join(" ")}: ${r.err}`);
-      assert.match(r.err, /Usage: sshk unlock/);
+      assert.match(r.err, /Usage: keys ssh unlock/);
       if (args[1] === "1441") assert.match(r.err, /1 to 1440/);
     }
     assert.deepEqual(ctx.calls(), []);
@@ -1007,95 +1007,99 @@ describe("sshk unlock --lifetime", concurrency, () => {
   });
 });
 
-describe("sshk status shows the names from the key list", concurrency, () => {
-  // Like a key out of 1Password: no comment in the private key, so ssh-add
-  // shows "(stdin)".
-  const stdinLoad = (ctx, key) => {
-    const c = spawnSync(
-      "/usr/bin/ssh-keygen",
-      ["-q", "-c", "-C", "", "-f", key.file],
-      { encoding: "utf8" },
-    );
-    assert.equal(c.status, 0, c.stderr);
-    const r = spawnSync("/usr/bin/ssh-add", ["-q", "-"], {
-      env: { SSH_AUTH_SOCK: ctx.fixedSock },
-      input: fs.readFileSync(key.file),
-      encoding: "utf8",
-    });
-    assert.equal(r.status, 0, r.stderr);
-  };
-  const short = (key) => key.pub.split(" ").slice(0, 2).join(" ");
-
-  test(
-    "a listed key with a comment: the comment, not (stdin)",
-    opts,
-    async (t) => {
-      const ctx = setup(t);
-      ctx.startAgent(ctx.fixedSock);
-      const key = ctx.genKey("k1");
-      stdinLoad(ctx, key);
-      ctx.writeList(`${short(key)} GitHub SSH Key`);
-      const r = await run(ctx, "status", { tty: false });
-      assert.equal(r.status, 0, r.err);
-      assert.match(r.out, /GitHub SSH Key \(ED25519\)/);
-      assert.ok(r.out.includes(key.fp));
-      assert.doesNotMatch(r.out, /\(stdin\)/);
-    },
-  );
-
-  test(
-    "no list, no comment, or a key not in the list: the agent's line",
-    opts,
-    async (t) => {
-      const ctx = setup(t);
-      ctx.startAgent(ctx.fixedSock);
-      const key = ctx.genKey("k1");
-      const other = ctx.genKey("k2");
-      stdinLoad(ctx, key);
-      const missing = await run(ctx, "status", { tty: false });
-      assert.equal(missing.status, 0, missing.err);
-      assert.match(missing.out, /\(stdin\) \(ED25519\)/);
-      ctx.writeList(short(key));
-      const bare = await run(ctx, "status", { tty: false });
-      assert.match(bare.out, /\(stdin\) \(ED25519\)/);
-      ctx.writeList(`${short(other)} Not Loaded`);
-      const unlisted = await run(ctx, "status", { tty: false });
-      assert.equal(unlisted.status, 0, unlisted.err);
-      assert.match(unlisted.out, /\(stdin\) \(ED25519\)/);
-      assert.doesNotMatch(unlisted.out, /Not Loaded/);
-      fs.writeFileSync(
-        path.join(ctx.home, ".config/ssh-route/keys"),
-        "garbage\n",
+describe(
+  "keys ssh status shows the names from the key list",
+  concurrency,
+  () => {
+    // Like a key out of 1Password: no comment in the private key, so ssh-add
+    // shows "(stdin)".
+    const stdinLoad = (ctx, key) => {
+      const c = spawnSync(
+        "/usr/bin/ssh-keygen",
+        ["-q", "-c", "-C", "", "-f", key.file],
+        { encoding: "utf8" },
       );
-      const broken = await run(ctx, "status", { tty: false });
-      assert.equal(broken.status, 0, broken.err);
-      assert.match(broken.out, /\(stdin\) \(ED25519\)/);
-    },
-  );
+      assert.equal(c.status, 0, c.stderr);
+      const r = spawnSync("/usr/bin/ssh-add", ["-q", "-"], {
+        env: { SSH_AUTH_SOCK: ctx.fixedSock },
+        input: fs.readFileSync(key.file),
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    const short = (key) => key.pub.split(" ").slice(0, 2).join(" ");
 
-  test(
-    "a control character in the comment is not emitted raw",
-    opts,
-    async (t) => {
-      const ctx = setup(t);
-      ctx.startAgent(ctx.fixedSock);
-      const key = ctx.genKey("k1");
-      stdinLoad(ctx, key);
-      ctx.writeList(`${short(key)} evil\u001b[2Jname`);
-      const r = await run(ctx, "status", { tty: false });
-      assert.equal(r.status, 0, r.err);
-      assert.doesNotMatch(r.out, /\u001b/);
-      assert.match(r.out, /evil\?\[2Jname/);
-    },
-  );
-});
+    test(
+      "a listed key with a comment: the comment, not (stdin)",
+      opts,
+      async (t) => {
+        const ctx = setup(t);
+        ctx.startAgent(ctx.fixedSock);
+        const key = ctx.genKey("k1");
+        stdinLoad(ctx, key);
+        ctx.writeList(`${short(key)} GitHub SSH Key`);
+        const r = await run(ctx, "status", { tty: false });
+        assert.equal(r.status, 0, r.err);
+        assert.match(r.out, /GitHub SSH Key \(ED25519\)/);
+        assert.ok(r.out.includes(key.fp));
+        assert.doesNotMatch(r.out, /\(stdin\)/);
+      },
+    );
+
+    test(
+      "no list, no comment, or a key not in the list: the agent's line",
+      opts,
+      async (t) => {
+        const ctx = setup(t);
+        ctx.startAgent(ctx.fixedSock);
+        const key = ctx.genKey("k1");
+        const other = ctx.genKey("k2");
+        stdinLoad(ctx, key);
+        const missing = await run(ctx, "status", { tty: false });
+        assert.equal(missing.status, 0, missing.err);
+        assert.match(missing.out, /\(stdin\) \(ED25519\)/);
+        ctx.writeList(short(key));
+        const bare = await run(ctx, "status", { tty: false });
+        assert.match(bare.out, /\(stdin\) \(ED25519\)/);
+        ctx.writeList(`${short(other)} Not Loaded`);
+        const unlisted = await run(ctx, "status", { tty: false });
+        assert.equal(unlisted.status, 0, unlisted.err);
+        assert.match(unlisted.out, /\(stdin\) \(ED25519\)/);
+        assert.doesNotMatch(unlisted.out, /Not Loaded/);
+        fs.writeFileSync(
+          path.join(ctx.home, ".config/ssh-route/keys"),
+          "garbage\n",
+        );
+        const broken = await run(ctx, "status", { tty: false });
+        assert.equal(broken.status, 0, broken.err);
+        assert.match(broken.out, /\(stdin\) \(ED25519\)/);
+      },
+    );
+
+    test(
+      "a control character in the comment is not emitted raw",
+      opts,
+      async (t) => {
+        const ctx = setup(t);
+        ctx.startAgent(ctx.fixedSock);
+        const key = ctx.genKey("k1");
+        stdinLoad(ctx, key);
+        ctx.writeList(`${short(key)} evil\u001b[2Jname`);
+        const r = await run(ctx, "status", { tty: false });
+        assert.equal(r.status, 0, r.err);
+        assert.doesNotMatch(r.out, /\u001b/);
+        assert.match(r.out, /evil\?\[2Jname/);
+      },
+    );
+  },
+);
 
 describe("the entry point", concurrency, () => {
   test("--help prints usage and exits 0", opts, async (t) => {
     const ctx = setup(t);
     const r = await run(ctx, "--help", { tty: false });
     assert.equal(r.status, 0, r.err);
-    assert.match(r.out, /Usage: sshk <subcommand>/);
+    assert.match(r.out, /Usage: keys ssh <subcommand>/);
   });
 
   test("an unknown subcommand: exit 64", opts, async (t) => {
@@ -1149,18 +1153,18 @@ describe("with git-ssh-route", concurrency, () => {
       let r = ssh(ctx, 255);
       assert.equal(r.status, 255);
       assert.equal(ctx.read("ssh.sock"), ctx.fixedSock);
-      assert.doesNotMatch(r.stderr, /sshk unlock/);
+      assert.doesNotMatch(r.stderr, /keys ssh unlock/);
       const locked = await run(ctx, "lock", { tty: false });
       assert.equal(locked.status, 0, locked.err);
       r = ssh(ctx, 255);
       assert.equal(r.status, 255);
-      assert.match(r.stderr, /run: sshk unlock/);
-      assert.match(r.stderr, /sshk wait/);
+      assert.match(r.stderr, /run: keys ssh unlock/);
+      assert.match(r.stderr, /keys ssh wait/);
     },
   );
 });
 
-describe("sshk wait (functions)", concurrency, () => {
+describe("keys ssh wait (functions)", concurrency, () => {
   const simulation = (probes) => {
     let now = 0;
     let n = 0;
@@ -1206,8 +1210,8 @@ describe("sshk wait (functions)", concurrency, () => {
     assert.equal(await waitForKey(60, sim.deps), 0);
     assert.deepEqual(sim.sleeps, []);
     assert.deepEqual(sim.lines, [
-      "sshk wait: waiting for a key in the agent (up to 60 min); run: sshk unlock",
-      "sshk wait: the agent holds a key",
+      "keys ssh wait: waiting for a key in the agent (up to 60 min); run: keys ssh unlock",
+      "keys ssh wait: the agent holds a key",
     ]);
   });
 
@@ -1220,7 +1224,7 @@ describe("sshk wait (functions)", concurrency, () => {
   test("the limit: 10, after 60 simulated minutes, with the last line saying so", async () => {
     const sim = simulation(["empty"]);
     assert.equal(await waitForKey(60, sim.deps), 10);
-    assert.equal(sim.lines.at(-1), "sshk wait: timed out");
+    assert.equal(sim.lines.at(-1), "keys ssh wait: timed out");
     assert.equal(
       sim.sleeps.reduce((a, b) => a + b, 0),
       60 * 60_000,
@@ -1259,7 +1263,7 @@ describe("sshk wait (functions)", concurrency, () => {
         return "empty";
       };
       assert.equal(await waitForKey(60, sim.deps, c.signal), code);
-      assert.equal(sim.lines.at(-1), "sshk wait: interrupted");
+      assert.equal(sim.lines.at(-1), "keys ssh wait: interrupted");
     }
   });
 
@@ -1282,7 +1286,7 @@ describe("sshk wait (functions)", concurrency, () => {
   });
 });
 
-describe("sshk wait (process)", concurrency, () => {
+describe("keys ssh wait (process)", concurrency, () => {
   const fast = { SSHK_WAIT_INTERVAL_MS: "50" };
   const wait = (ctx, args = [], env = {}) => {
     const merged = { ...ctx.env, ...fast, ...env };
@@ -1339,7 +1343,7 @@ describe("sshk wait (process)", concurrency, () => {
     assert.equal(r.status, 0, r.err);
     assert.match(
       r.out,
-      /waiting for a key in the agent \(up to 1440 min\); run: sshk unlock/,
+      /waiting for a key in the agent \(up to 1440 min\); run: keys ssh unlock/,
     );
     assert.match(r.out, /holds a key/);
     assert.deepEqual(ctx.calls(), []);
@@ -1385,7 +1389,7 @@ describe("sshk wait (process)", concurrency, () => {
         w.child.kill(sig);
         const r = await w.done;
         assert.equal(r.status, code, `${sig}: ${r.err}`);
-        assert.match(r.out, /sshk wait: interrupted\n$/);
+        assert.match(r.out, /keys ssh wait: interrupted\n$/);
       }
     },
   );
@@ -1401,7 +1405,7 @@ describe("sshk wait (process)", concurrency, () => {
     ]) {
       const r = await wait(ctx, args).done;
       assert.equal(r.status, 64, args.join(" "));
-      assert.match(r.err, /Usage: sshk wait/);
+      assert.match(r.err, /Usage: keys ssh wait/);
       if (args[1] === "1441") assert.match(r.err, /1 to 1440/);
     }
   });

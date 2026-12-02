@@ -33,11 +33,11 @@ const EXIT_AGENT = 111;
 const EXIT_APPROVAL = 112;
 const EXIT_MISSING = 127;
 const AGENT_TIMEOUT_MS = 500;
-// ghk refuses to unlock from Claude Code, its `!` prefix included (it reads as
+// keys gh refuses to unlock from Claude Code, its `!` prefix included (it reads as
 // an AI there), so the guidance says where to run it.
 const OUTSIDE = "in a terminal outside Claude Code (a `!` command is refused)";
 const waitHint = (target: "mine" | "pat" | "org") =>
-  `; to wait, run ghk wait ${target} in the background`;
+  `; to wait, run keys gh wait ${target} in the background`;
 const GHTKN_TIMEOUT_MS = 800;
 
 const steps: string[] = [];

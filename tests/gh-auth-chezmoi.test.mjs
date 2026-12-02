@@ -27,7 +27,7 @@ const TARGETS = [
   ".local/share/gh-auth/lib/config.ts",
   ".local/share/gh-auth/bin/gh",
   ".local/share/gh-auth/route.ts",
-  ".local/bin/ghk",
+  ".local/bin/keys",
   ".shell_common/gh_auth_unlock.sh",
   ".shell_common/keyring_health.sh",
   ...["ghtkn", "org", "pat"].map(
