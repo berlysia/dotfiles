@@ -1,4 +1,4 @@
-# SSH keys that `sshk unlock` loads into the git ssh-agent (the Linux agent
+# SSH keys that `keys ssh unlock` loads into the git ssh-agent (the Linux agent
 # behind git-ssh-route). Created once by chezmoi and never overwritten.
 #
 # One public key per line, in the form printed by `ssh-add -L`:
@@ -14,4 +14,4 @@
 # Copy the lines of the keys git should authenticate with into this file.
 #
 # After editing this file, run:
-#   sshk unlock
+#   keys ssh unlock

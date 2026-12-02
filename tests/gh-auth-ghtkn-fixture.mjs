@@ -2,7 +2,7 @@ import { terminal } from "./terminal-fixture.mjs";
 import { callMain, launchdJob, runFakeBun } from "./gh-auth-direct.mjs";
 import { main as unlockMain } from "../home/dot_local/share/gh-auth/ghtkn-unlock.ts";
 import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
-// Launches `ghk unlock mine` (~/.local/bin/ghk) as a process against fake ghtkn and
+// Launches `keys gh unlock mine` (~/.local/share/gh-auth/keys-gh.sh) as a process against fake ghtkn and
 // systemctl commands. `script` gives the child a terminal; `setsid` takes it
 // away.
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ import path from "node:path";
 import { afterEach } from "node:test";
 
 const repo = path.join(import.meta.dirname, "..");
-const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
+const wrapper = path.join(repo, "home/dot_local/share/gh-auth/keys-gh.sh");
 const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
 const bunDir = path.dirname(
   spawnSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).stdout.trim(),
@@ -41,7 +41,7 @@ case "$1 $2" in
     elif [ "$st" = unlocked ]; then echo '{"agent":{"running":true,"locked":false}}'
     else echo '{"agent":{"running":true,"locked":true}}'; fi ;;
   "exec -e")
-    # ghk's App-token check after a successful unlock; exit 0 = token present.
+    # keys gh's App-token check after a successful unlock; exit 0 = token present.
     exit "\${FAKE_EXEC_EXIT:-0}" ;;
   "agent unlock")
     echo "$$" > "$s/unlock.pid"

@@ -104,7 +104,6 @@ const ROWS = [
   { key: "due-notice", expect: "due-notice" },
   { key: "formal-check", expect: "formal-check", subs: ["--inspect"] },
   { key: "gemini-polish", expect: "gemini-polish" },
-  { key: "ghk", expect: "ghk" },
   {
     key: "git-sign-route",
     exclude:
@@ -124,13 +123,8 @@ const ROWS = [
     expect: "japanese-check",
     subs: ["check", "verify"],
   },
-  { key: "keys", expect: "keys", subs: ["unlock"] },
+  { key: "keys", expect: "keys", subs: ["unlock", "lock", "status"] },
   { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
-  {
-    key: "sshk",
-    expect: "sshk",
-    subs: ["unlock", "lock", "status", "wait"],
-  },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
   { key: "workflow-approve", expect: "workflow-approve" },

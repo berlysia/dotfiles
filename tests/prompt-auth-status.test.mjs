@@ -63,7 +63,7 @@ for (const shell of ["bash", "zsh"]) {
       XDG_RUNTIME_DIR: runtime,
       SSH_AUTH_SOCK: "/x",
     };
-    const script = `. "${common}/time_limit.sh"; . "${common}/prompt/auth_status.sh"; __prompt_auth_status; printf '%s %s %s %s %s\\n' "$PROMPT_AUTH_GH_MINE" "$PROMPT_AUTH_GH_ORG" "$PROMPT_AUTH_GH_PAT" "$PROMPT_AUTH_SSH" "$SSH_AUTH_SOCK"; __prompt_auth_status; __prompt_auth_status ' ghk unlock mine'; wc -l < "$HOME/calls"`;
+    const script = `. "${common}/time_limit.sh"; . "${common}/prompt/auth_status.sh"; __prompt_auth_status; printf '%s %s %s %s %s\\n' "$PROMPT_AUTH_GH_MINE" "$PROMPT_AUTH_GH_ORG" "$PROMPT_AUTH_GH_PAT" "$PROMPT_AUTH_SSH" "$SSH_AUTH_SOCK"; __prompt_auth_status; __prompt_auth_status ' keys gh unlock mine'; wc -l < "$HOME/calls"`;
     const run = spawnSync(shell, ["-c", script], { env, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /ok off ok off \/x\n\s*2/);
@@ -200,16 +200,18 @@ for (const shell of ["bash", "zsh"]) {
 }
 
 for (const [shell, line, refreshes] of [
-  ["bash", " ghk unlock mine", true],
-  ["zsh", " ghk unlock mine", true],
-  // bash's DEBUG trap fires once per simple command; ghk must not be lost
+  ["bash", " keys gh unlock mine", true],
+  ["zsh", " keys gh unlock mine", true],
+  // bash's DEBUG trap fires once per simple command; keys must not be lost
   // to the command that follows it on the same line.
-  ["bash", " ghk unlock mine && true", true],
-  // keys unlock runs ghk unlock, so it refreshes too; other lines keep the
-  // cached answer for 30 s.
+  ["bash", " keys gh unlock mine && true", true],
+  // keys unlock and keys lock act on gh too; other lines, the retired ghk
+  // name included, keep the cached answer for 30 s.
   ["bash", " keys unlock", true],
   ["zsh", " keys unlock --lifetime 600", true],
-  ["bash", " keys lock", false],
+  ["bash", " keys lock", true],
+  ["bash", " keys ssh unlock", false],
+  ["bash", " ghk unlock mine", false],
   ["zsh", " true", false],
 ]) {
   test(`${shell}: '${line}' ${refreshes ? "refreshes" : "keeps the cache"} after execution`, (t) => {

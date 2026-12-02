@@ -1,12 +1,12 @@
-# gh-auth: keyring に残った古い OAuth トークンを `ghk revoke-old` で失効させる
+# gh-auth: keyring に残った古い OAuth トークンを `keys gh revoke-old` で失効させる
 
-gh-auth を導入する前に `gh auth login` で作成した OAuth トークンが、各環境の keyring に残存している。このトークンは `gho_` で始まり有効期限がなく、scope は repo・read:org・gist・admin:public_key である。wrapper が常に `GH_TOKEN` を渡すため現在は使用されていないが、漏洩すると無期限で悪用されうる。`ghk` の usage には `revoke-old` が「plan-3 で予定」として記載されており、現状は exit 64 を返すのみである。
+gh-auth を導入する前に `gh auth login` で作成した OAuth トークンが、各環境の keyring に残存している。このトークンは `gho_` で始まり有効期限がなく、scope は repo・read:org・gist・admin:public_key である。wrapper が常に `GH_TOKEN` を渡すため現在は使用されていないが、漏洩すると無期限で悪用されうる。`keys gh` の usage には `revoke-old` が「plan-3 で予定」として記載されており、現状は exit 64 を返すのみである。
 
 2026-11-09 に、BIXBITE 環境では手動で失効させてログアウトした。他の環境には残っている。
 
 ## 作るもの
 
-`ghk revoke-old` が、次の手順を 1 つのコマンドで実行する。
+`keys gh revoke-old` が、次の手順を 1 つのコマンドで実行する。
 
 1. 本物の gh（`mise which gh`）で `auth token -h github.com` を読み取り、keyring にトークンが存在しなければ「already gone」と表示して終了する。
 2. 該当トークン 1 件のみを `DELETE /applications/{client_id}/token` で失効させる。client id と secret は gh の公開値であり、`lib/oauth.ts` の定数を使用する。トークンは stdin と HTTP 本文のみを通し、画面には表示しない。
@@ -17,7 +17,7 @@ gh-auth を導入する前に `gh auth login` で作成した OAuth トークン
 
 ## 気をつけること
 
-- GitHub の設定画面（Authorized OAuth Apps → GitHub CLI）で Revoke してはならない。`ghk login-org` の org トークンも同一の GitHub CLI OAuth App で発行しているため、まとめて失効してしまう。
+- GitHub の設定画面（Authorized OAuth Apps → GitHub CLI）で Revoke してはならない。`keys gh login-org` の org トークンも同一の GitHub CLI OAuth App で発行しているため、まとめて失効してしまう。
 - `gh auth logout` のみでは、GitHub 側のトークンが有効なまま残る。
 - `gh auth logout` は `hosts.yml` の github.com 設定をまとめて削除する。BIXBITE ではこれにより `git_protocol` が ssh から https に変化した。
 - 失効 API は成功時に 204、すでに存在しないトークンに対して 404 を返す。いずれの場合も次の手順へ進んでよい。

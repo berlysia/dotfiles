@@ -26,7 +26,7 @@ import { hostPlatform, restartAgent } from "./lib/platform.ts";
 // Exit codes:
 //   0 the org agent holds the tokens (or already did)
 //   2 config unreadable          3 lifetime cap check failed (nothing handed over)
-//   4 refresh token rejected (sign in again with ghk login-org)
+//   4 refresh token rejected (sign in again with keys gh login-org)
 //   5 not a human                6 a refresh is pending (see the printed line)
 //   7 the access token would expire before the agent stops
 //   8 core dumps not disabled    10 1Password could not be opened or read

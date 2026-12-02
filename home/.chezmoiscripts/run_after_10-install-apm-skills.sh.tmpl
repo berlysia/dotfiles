@@ -160,7 +160,7 @@ log "Installing APM skills (apm install -g)..."
 # "Permission denied (publickey)". While the fixed agent of ssh-route holds a
 # key, point this one command at it: the agent git authenticates with anyway.
 # Without a key the environment stays as it is (a forwarded agent may still
-# work), and a failure names `sshk unlock`.
+# work), and a failure names `keys ssh unlock`.
 route_sock="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/ssh-route/agent.sock}"
 route_holds_key=0
 if [ -n "$route_sock" ] && command -v ssh-add &> /dev/null && command -v timeout &> /dev/null &&
@@ -174,7 +174,7 @@ else
     apm install -g 2>&1
     install_rc=$?
     if [ "$install_rc" -ne 0 ]; then
-        log "ssh-route: no key in the agent; if a clone failed with 'Permission denied (publickey)', run: sshk unlock, then: chezmoi apply" "WARNING"
+        log "ssh-route: no key in the agent; if a clone failed with 'Permission denied (publickey)', run: keys ssh unlock, then: chezmoi apply" "WARNING"
     fi
 fi
 {{ else -}}

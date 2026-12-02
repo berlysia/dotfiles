@@ -28,7 +28,7 @@ const KERNEL = {
   linux: "6.1.0-generic",
 };
 const BRIDGE = "/bridge.sock";
-const HINT = "run: sshk unlock, then: chezmoi apply";
+const HINT = "run: keys ssh unlock, then: chezmoi apply";
 // Records the agent it would authenticate with, then behaves like an install.
 const FAKE_APM = `#!/bin/sh
 case "$1" in
@@ -172,7 +172,7 @@ for (const [name, prepare] of [
     assert.ok(!r.out.includes(HINT), r.out);
   });
 
-  test(`WSL: a failure with ${name} names sshk unlock`, opts, (t) => {
+  test(`WSL: a failure with ${name} names keys ssh unlock`, opts, (t) => {
     const ctx = setup(t, "wsl");
     prepare(ctx);
     const r = ctx.run({ FAKE_APM_FAIL: "1" });
@@ -188,5 +188,5 @@ test("outside WSL the fixed socket is never used", opts, (t) => {
   ctx.loadKey();
   const r = ctx.run({ FAKE_APM_FAIL: "1" });
   assert.equal(r.apmSock, BRIDGE);
-  assert.ok(!r.out.includes("sshk"), r.out);
+  assert.ok(!r.out.includes("keys ssh"), r.out);
 });

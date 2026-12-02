@@ -2,7 +2,7 @@ import { terminal } from "./terminal-fixture.mjs";
 import net from "node:net";
 import { callMain, runFakeBun, launchdJob } from "./gh-auth-direct.mjs";
 import { main as unlockMain } from "../home/dot_local/share/gh-auth/unlock-org.ts";
-// `ghk unlock org` (~/.local/bin/ghk) run as a process under `script` (a terminal)
+// `keys gh unlock org` (~/.local/share/gh-auth/keys-gh.sh) run as a process under `script` (a terminal)
 // against a fake `op`, a fake `systemctl` that starts the real agent.ts, and
 // a local fake GitHub. The access token's remaining life is set per test so
 // the 460-minute refresh line (agentLifetimeMinutes 450 + 10) is exercised.
@@ -23,7 +23,10 @@ import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts
 
 export const repo = path.join(import.meta.dirname, "..");
 export const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
-export const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
+export const wrapper = path.join(
+  repo,
+  "home/dot_local/share/gh-auth/keys-gh.sh",
+);
 export const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
@@ -521,7 +524,7 @@ export async function waitForAgent(ctx: Ctx): Promise<void> {
 export const FUTURE = "2099-01-01T00:00:00.000Z";
 export const held = (token: string) => ({ token, expiresAt: FUTURE });
 
-export const MARKER_EVENT = "ghk unlock org refreshed the org token";
+export const MARKER_EVENT = "keys gh unlock org refreshed the org token";
 // getToken's 500 ms default keeps a shell start from waiting on a stuck
 // agent. Here eight tests start agents at once, and on a busy CI runner the
 // answer can take longer, which read as "no-answer" instead of the state

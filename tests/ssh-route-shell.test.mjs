@@ -23,7 +23,7 @@ const usable =
   );
 const opts = { skip: !usable && "needs Linux, script, timeout and OpenSSH" };
 
-const NO_KEY = "ssh-route: agent=no-key (unlock: sshk unlock)\n";
+const NO_KEY = "ssh-route: agent=no-key (unlock: keys ssh unlock)\n";
 
 // A short root under /tmp: unix socket paths are limited to about 100 bytes.
 function setup(t, { prompt = true } = {}) {
@@ -139,7 +139,7 @@ test("no agent reports stopped and how to start it", opts, async (t) => {
   const ctx = setup(t);
   assert.equal(
     (await source(ctx)).stderr,
-    "ssh-route: agent=stopped (systemctl --user start ssh-route-agent) (unlock: sshk unlock)\n",
+    "ssh-route: agent=stopped (systemctl --user start ssh-route-agent) (unlock: keys ssh unlock)\n",
   );
 });
 
@@ -155,7 +155,10 @@ test("an agent that never answers is cut off", opts, async (t) => {
   const r = await source(ctx, {
     extraEnv: { SSH_ROUTE_STATUS_TIMEOUT: "0.2" },
   });
-  assert.equal(r.stderr, "ssh-route: agent=no-answer (unlock: sshk unlock)\n");
+  assert.equal(
+    r.stderr,
+    "ssh-route: agent=no-answer (unlock: keys ssh unlock)\n",
+  );
   assert.ok(r.ms < 2000, `took ${r.ms} ms`);
 });
 

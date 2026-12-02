@@ -1,9 +1,9 @@
 # The SSH key agent git authenticates with (git-ssh-route). It starts empty;
-# `sshk unlock` loads the keys listed in ~/.config/ssh-route/keys with
+# `keys ssh unlock` loads the keys listed in ~/.config/ssh-route/keys with
 # `ssh-add -t`, so key lifetime is kept by the agent, not by this unit
 # (no RuntimeMaxSec: restarting would drop keys the user did not expect to lose).
 [Unit]
-Description=ssh-agent for git (fixed socket, keys loaded by sshk)
+Description=ssh-agent for git (fixed socket, keys loaded by keys ssh)
 
 [Service]
 Type=simple

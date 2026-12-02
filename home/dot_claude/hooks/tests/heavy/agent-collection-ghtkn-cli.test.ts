@@ -269,7 +269,7 @@ describe("ghtkn profile の共有", () => {
     const result = runCli(world, ["send", "--destination", "personal"]);
     strictEqual(result.status, 2, result.stderr);
     ok(result.stderr.includes("credentials-locked"), result.stderr);
-    ok(result.stderr.includes("next: ghk unlock mine"), result.stderr);
+    ok(result.stderr.includes("next: keys gh unlock mine"), result.stderr);
     // token らしき値を出力へ出さない。
     strictEqual(
       /gh[up]_[A-Za-z0-9]/.test(`${result.stdout}${result.stderr}`),

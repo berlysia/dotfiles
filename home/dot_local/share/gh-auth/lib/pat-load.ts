@@ -36,7 +36,7 @@ export type PatLoadRunner = {
 const UNIT = "gh-pat-agent.service";
 const REPLACE_PAT =
   "create a new public_repo PAT on GitHub and update its 1Password item";
-const RETRY = "run ghk unlock mine again in a terminal";
+const RETRY = "run keys gh unlock mine again in a terminal";
 const runner: PatLoadRunner = {
   platform: hostPlatform,
   env: process.env,
@@ -66,7 +66,7 @@ export async function loadPat(
     if (vault === "" || defaultPatItem === "") {
       return skipped(
         `onePassword.${vault === "" ? "vault" : "defaultPatItem"} is not configured`,
-        "set onePassword.vault and defaultPatItem in ~/.config/gh-auth/config.json, then run ghk unlock mine",
+        "set onePassword.vault and defaultPatItem in ~/.config/gh-auth/config.json, then run keys gh unlock mine",
       );
     }
     stage = "the PAT could not be read";
@@ -81,7 +81,7 @@ export async function loadPat(
       }
       return skipped(
         "the PAT could not be read from 1Password",
-        "check the PAT item and its credential and expires_at fields, then run ghk unlock mine",
+        "check the PAT item and its credential and expires_at fields, then run keys gh unlock mine",
       );
     }
     if (Date.parse(pat.value.expiresAt) <= run.now()) {

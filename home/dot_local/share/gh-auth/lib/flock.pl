@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# Exclusive locks for the four forms ghk uses:
+# Exclusive locks for the four forms keys gh uses:
 #   flock.pl [-n] [-w SECS] [-E CODE] FD            (lock an inherited fd)
 #   flock.pl [-n] [-w SECS] [-E CODE] FILE CMD...   (lock a file, run CMD)
 use strict;

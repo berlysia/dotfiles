@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# sshk: the command a human types to put SSH keys for git into the fixed agent
+# keys ssh: the command a human types to put SSH keys for git into the fixed agent
 # (git-ssh-route authenticates with it). Subcommands unlock, lock, status and wait.
-# Deployed at ~/.local/bin/sshk; the logic lives under ~/.local/share/ssh-route/.
+# Deployed at ~/.local/share/ssh-route/keys-ssh.sh and started by `keys ssh`
+# (bash <file>); the rest of the logic lives under ~/.local/share/ssh-route/.
 # Order: --help first, then argument checks, then core dumps off once for every
 # subcommand and child, then the work under one lock.
 set -uo pipefail
 
 usage() {
     cat <<'USAGE'
-Usage: sshk <subcommand>
+Usage: keys ssh <subcommand>
   unlock [--lifetime <minutes>]
            Load the SSH keys listed in ~/.config/ssh-route/keys from 1Password
            into the agent, for agentLifetimeMinutes of ~/.config/gh-auth/config.json,
@@ -21,13 +22,13 @@ Usage: sshk <subcommand>
            Takes no lock and does not call 1Password. Does not need a human.
 SSHK_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
 Exit codes: 0 ok, 2 config (key list, gh-auth config, XDG_RUNTIME_DIR, op choice,
-signing key), 4 agent or 1Password, 5 not a human, 9 another sshk is running,
+signing key), 4 agent or 1Password, 5 not a human, 9 another keys ssh is running,
 64 usage. status always exits 0; wait: 10 timeout, 130 SIGINT, 143 SIGTERM.
 USAGE
 }
 
 bad_usage() {
-    printf 'sshk: %s\n' "$1" >&2
+    printf 'keys ssh: %s\n' "$1" >&2
     usage >&2
     exit 64
 }
@@ -54,7 +55,7 @@ run_ts() {
 
 # 3. Core dumps off for this process and every child (a 1Password session and
 # the keys in transit must not reach a core file).
-ulimit -c 0 || { echo "sshk: could not disable core dumps" >&2; exit 2; }
+ulimit -c 0 || { echo "keys ssh: could not disable core dumps" >&2; exit 2; }
 
 # wait reads only and may run for hours: no lock, so it answers while an unlock
 # runs; exec so that a signal reaches the TypeScript process directly.
@@ -76,7 +77,7 @@ fi
 
 lock_dir="$XDG_RUNTIME_DIR/sshk"
 if ! mkdir -p "$lock_dir" || ! chmod 700 "$lock_dir"; then
-    echo "sshk: cannot create $lock_dir" >&2
+    echo "keys ssh: cannot create $lock_dir" >&2
     exit 2
 fi
 flock_helper="$HOME/.local/share/gh-auth/lib/flock.pl"
@@ -93,5 +94,5 @@ fi
 perl "$flock_helper" "${wait_args[@]}" "$lock_dir/sshk.lock" \
     bun --config=/dev/null --no-env-file --no-install run --silent "$share/sshk.ts" "$sub" "$@"
 rc=$?
-[ "$rc" -eq "$BUSY" ] && echo "sshk: another sshk is running; try again" >&2
+[ "$rc" -eq "$BUSY" ] && echo "keys ssh: another keys ssh is running; try again" >&2
 exit "$rc"

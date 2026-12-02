@@ -118,10 +118,13 @@ it("missing and invalid have their own lines", () => {
 const UNLOCK: ReadonlyArray<readonly [FeedbackError, string]> = [
   [
     "credentials-locked",
-    "→ ghk unlock mine（AI は待つなら ghk wait mine を background で）",
+    "→ keys gh unlock mine（AI は待つなら keys gh wait mine を background で）",
   ],
-  ["credentials-agent-down", "→ ghtkn agent を起動してから ghk unlock mine"],
-  ["credentials-unavailable", "→ 対話端末で ghk unlock mine"],
+  [
+    "credentials-agent-down",
+    "→ ghtkn agent を起動してから keys gh unlock mine",
+  ],
+  ["credentials-unavailable", "→ 対話端末で keys gh unlock mine"],
 ];
 
 it("credentials の失敗だけ、末尾を固定の unlock の案内にする", () => {
@@ -154,10 +157,10 @@ it("credentials 以外の失敗は従来どおり refresh・list を指す", () 
   for (const code of others) {
     const listed = build(ok({ pendingLocal: 1 }), flushed(code));
     ok(listed?.endsWith("→ dotfiles-feedback list"), listed ?? "");
-    ok(!listed?.includes("ghk unlock"), listed ?? "");
+    ok(!listed?.includes("keys gh unlock"), listed ?? "");
     const refreshed = build(stale({ pendingLocal: 1 }), flushed(code));
     ok(refreshed?.endsWith("→ dotfiles-feedback refresh"), refreshed ?? "");
-    ok(!refreshed?.includes("ghk unlock"), refreshed ?? "");
+    ok(!refreshed?.includes("keys gh unlock"), refreshed ?? "");
   }
 });
 

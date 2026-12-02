@@ -30,7 +30,7 @@ Dotfiles tool index
 Commands on PATH after deployment
   Git            dotfiles worktree create|deps|cleanup (Git and a local checkout)
                  git-worktree-create, git-worktree-deps, git-worktree-cleanup
-                 ghk (Linux; configured GitHub auth)
+                 keys (gh and ssh credentials; gh needs Linux with configured GitHub auth)
   AI usage       ai-usage, claude-usage, codex-usage, cursor-usage
                  Provider credentials are needed for live account queries.
   Workflow       workflow-cli, workflow-band-preview, delivery-policy,
@@ -60,8 +60,8 @@ Direct invocation after deployment
   GitHub authentication
     "$HOME/.local/share/gh-auth/bin/gh" <gh arguments>
     Linux with the GitHub auth configuration, Bun and gh.
-    Use ghk for unlock, lock and status. The other scripts in gh-auth
-    are called by the wrapper, ghk and the auth services.
+    Use `keys gh` for unlock, lock and status. The other scripts in gh-auth
+    are called by the wrapper, `keys gh` and the auth services.
 
   Claude maintenance (requires the deployed Claude configuration)
     bash "$HOME/.claude/scripts/show-missing-plugins.sh"

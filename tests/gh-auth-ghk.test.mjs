@@ -49,7 +49,7 @@ fi
             if (state === "running") {
               calls.push(`launchctl kickstart -k ${label}`);
             } else {
-              assert.match(result.out, /ghk lock org: already closed/);
+              assert.match(result.out, /keys gh lock org: already closed/);
             }
             assert.deepEqual(ctx.log(), calls);
             assert.equal(
@@ -77,7 +77,7 @@ fi
   }
 }
 describe(
-  "ghk unlock",
+  "keys gh unlock",
   { concurrency: process.platform === "darwin" ? 1 : true },
   () => {
     test(
@@ -91,7 +91,7 @@ describe(
           "entry mine  op= core=0",
           "entry org  op= core=0",
         ]);
-        assert.equal(lastLine(r.out), "ghk: mine ok; org ok");
+        assert.equal(lastLine(r.out), "keys gh: mine ok; org ok");
       },
     );
 
@@ -105,7 +105,7 @@ describe(
         });
         assert.equal(r.status, 3, r.out);
         assert.equal(entries(ctx).length, 2);
-        assert.equal(lastLine(r.out), "ghk: mine exit 3; org ok");
+        assert.equal(lastLine(r.out), "keys gh: mine exit 3; org ok");
         // A failed unlock goes no further: the App token is not checked.
         assert.ok(!ctx.log().includes("ghtkn exec"));
       },
@@ -120,7 +120,7 @@ describe(
           extraEnv: { STUB_MINE_EXIT: "6", STUB_ORG_EXIT: "6" },
         });
         assert.equal(r.status, 6, r.out);
-        assert.equal(lastLine(r.out), "ghk: mine exit 6; org exit 6");
+        assert.equal(lastLine(r.out), "keys gh: mine exit 6; org exit 6");
       },
     );
 
@@ -133,7 +133,7 @@ describe(
           extraEnv: { STUB_ORG_EXIT: "7" },
         });
         assert.equal(r.status, 7, r.out);
-        assert.equal(lastLine(r.out), "ghk: mine ok; org exit 7");
+        assert.equal(lastLine(r.out), "keys gh: mine ok; org exit 7");
       },
     );
 
@@ -148,8 +148,22 @@ describe(
           extraEnv: { FAKE_BUN_STUB: "0", CLAUDECODE: "1" },
         });
         assert.equal(r.status, 5, r.out);
-        assert.equal(lastLine(r.out), "ghk: mine exit 5; org exit 5");
+        assert.equal(lastLine(r.out), "keys gh: mine exit 5; org exit 5");
         assert.deepEqual(ctx.log(), []);
+      },
+    );
+
+    test(
+      "unlock mine without a terminal is refused with 5 and says only a human unlocks",
+      opts,
+      async (t) => {
+        const ctx = setup(t, { token: false });
+        const r = await runGhk(ctx, ["unlock", "mine"], {
+          tty: false,
+          extraEnv: { FAKE_BUN_STUB: "0" },
+        });
+        assert.equal(r.status, 5, r.out);
+        assert.match(r.out, /only a human at a terminal unlocks the agent/);
       },
     );
 
@@ -194,7 +208,7 @@ describe(
 );
 
 test(
-  "ghk login-org reaches only the login entry, with core dumps off",
+  "keys gh login-org reaches only the login entry, with core dumps off",
   opts,
   async (t) => {
     const ctx = setup(t);

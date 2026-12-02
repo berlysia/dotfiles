@@ -167,8 +167,8 @@ export function ptyUnlock(options: PtyUnlockOptions): Promise<PtyUnlockResult> {
         }
         process.stderr.write(
           reset.ok
-            ? "ghk unlock mine: agent closed after stopping the unlock\n"
-            : `ghk unlock mine: ${reset.reason}; run 'ghk lock mine'\n`,
+            ? "keys gh unlock mine: agent closed after stopping the unlock\n"
+            : `keys gh unlock mine: ${reset.reason}; run 'keys gh lock mine'\n`,
         );
       }
       return !alive;

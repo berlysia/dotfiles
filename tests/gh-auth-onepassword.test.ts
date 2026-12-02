@@ -1,4 +1,4 @@
-// 1Password access, the refresh-pending marker, and `ghk login-org` run as a
+// 1Password access, the refresh-pending marker, and `keys gh login-org` run as a
 // process against a fake `op` and a local fake GitHub.
 import { terminal } from "./terminal-fixture.mjs";
 import { afterEach, test } from "node:test";
@@ -33,7 +33,7 @@ import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts
 
 const repo = path.join(import.meta.dirname, "..");
 const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
-const wrapper = path.join(repo, "home/dot_local/bin/executable_ghk");
+const wrapper = path.join(repo, "home/dot_local/share/gh-auth/keys-gh.sh");
 const bunPath = spawnSync("sh", ["-c", "command -v bun"], {
   encoding: "utf8",
 }).stdout.trim();
@@ -83,7 +83,7 @@ test("the marker holds three fields, mode 600 under a 700 directory", () => {
   );
   writeMarker(
     "refresh failed",
-    "ghk unlock org",
+    "keys gh unlock org",
     file,
     new Date("2026-11-05T00:00:00Z"),
   );
@@ -96,7 +96,7 @@ test("the marker holds three fields, mode 600 under a 700 directory", () => {
   ]);
   const marker = readMarker(file);
   assert.ok(marker);
-  assert.match(markerLine(marker), /run: ghk unlock org$/);
+  assert.match(markerLine(marker), /run: keys gh unlock org$/);
   clearMarker(file);
   assert.equal(readMarker(file), null);
 });
@@ -107,9 +107,9 @@ test("a marker written under an old command name is read under the new one", () 
     "state/gh-auth/refresh-pending",
   );
   for (const [old, current] of [
-    ["gh-auth-login-org", "ghk login-org"],
-    ["gh-unlock-org", "ghk unlock org"],
-    ["ghtkn-unlock", "ghk unlock mine"],
+    ["gh-auth-login-org", "keys gh login-org"],
+    ["gh-unlock-org", "keys gh unlock org"],
+    ["ghtkn-unlock", "keys gh unlock mine"],
   ]) {
     writeMarker("refresh failed", old, file);
     const marker = readMarker(file);
@@ -514,7 +514,7 @@ for (const [command, exit] of [
 }
 
 test(
-  "ghk unlock mine keeps the account guidance for manual unlock and the PAT",
+  "keys gh unlock mine keeps the account guidance for manual unlock and the PAT",
   opts,
   () => {
     const ctx = setup();
@@ -621,7 +621,7 @@ test(
       });
       assert.equal(r.status, 7, r.out);
       const marker = JSON.parse(fs.readFileSync(ctx.marker, "utf8"));
-      assert.equal(marker.retryCommand, "ghk login-org");
+      assert.equal(marker.retryCommand, "keys gh login-org");
       assertNoSecrets(ctx, r.out);
     } finally {
       gh.close();
@@ -1195,10 +1195,10 @@ test("resolveOpCommand and opNotice take another variable name and prefix", () =
     reason: "SSHK_OP=op.exe but op.exe cannot run here",
   });
   const notice = opNotice("op.exe", "linux", {
-    prefix: "sshk",
+    prefix: "keys ssh",
     variable: "SSHK_OP",
   });
-  assert.ok(notice.startsWith("sshk:"));
+  assert.ok(notice.startsWith("keys ssh:"));
   assert.ok(notice.includes("set SSHK_OP=op"));
   assert.ok(opNotice("op", "linux").startsWith("gh-auth: using the Linux op"));
 });

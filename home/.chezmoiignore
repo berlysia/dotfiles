@@ -31,7 +31,7 @@ install-packages-*-windows.ps1
 .config/ghtkn
 .config/mise/conf.d/gh-auth.toml
 .local/share/gh-auth
-.local/bin/ghk
+.local/bin/keys
 .shell_common/gh_auth_unlock.sh
 .shell_common/keyring_health.sh
 {{ end }}
@@ -55,8 +55,6 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 
 # ssh-route (git authenticates through a Linux ssh-agent): WSL only.
 {{ if ne (includeTemplate "is-wsl" .) "true" }}
-.local/bin/sshk
-.local/bin/keys
 .local/bin/git-ssh-route
 .local/bin/git-sign-route
 .local/share/ssh-route

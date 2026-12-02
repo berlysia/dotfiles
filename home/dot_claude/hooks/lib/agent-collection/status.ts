@@ -285,9 +285,10 @@ export async function buildCollectionStatus(input: {
  */
 const CREDENTIALS_NEXT: Readonly<Record<string, string>> = {
   "credentials-locked":
-    "next: ghk unlock mine（AI は待つなら ghk wait mine を background で）",
-  "credentials-agent-down": "next: ghtkn agent を起動してから ghk unlock mine",
-  "credentials-unavailable": "next: 対話端末で ghk unlock mine",
+    "next: keys gh unlock mine（AI は待つなら keys gh wait mine を background で）",
+  "credentials-agent-down":
+    "next: ghtkn agent を起動してから keys gh unlock mine",
+  "credentials-unavailable": "next: 対話端末で keys gh unlock mine",
 };
 
 /** 資格情報の失敗に添える固定の 1 行。それ以外の理由には null。 */

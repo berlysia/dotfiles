@@ -1,18 +1,38 @@
 #!/usr/bin/env bash
-# keys: unlock the SSH keys and the gh credentials in one go, by running
-# `sshk unlock` and then `ghk unlock` from PATH. Deployed at ~/.local/bin/keys.
-# Why no redirects or env changes: sshk and ghk check for a human at a terminal
+# keys: the one entry for SSH keys and gh credentials. Deployed at
+# ~/.local/bin/keys.
+#   keys gh <args>   run the gh-auth body (~/.local/share/gh-auth/keys-gh.sh)
+#   keys ssh <args>  run the ssh-route body (~/.local/share/ssh-route/keys-ssh.sh)
+#   keys unlock | lock | status   run the ssh stage, then the gh stage
+# Why the bodies are started by full path with `bash`: they are deployed
+# without an exec bit, and a PATH lookup would let a same-named script placed
+# earlier on PATH run in their place (the retired ghk/sshk names included).
+# Why ssh is detected by file: hosts without ssh-route do not deploy keys-ssh.sh,
+# and there the ssh stage is skipped instead of failing.
+# Why no redirects or env changes: the bodies check for a human at a terminal
 # themselves, so they must inherit stdin, stdout, stderr and the environment.
-# Why not set -e: a failed sshk must not stop ghk; the exit code is collected.
+# Why not set -e: a failed ssh stage must not stop the gh stage; the exit code
+# is collected.
 set -uo pipefail
 
 usage() {
     cat <<'USAGE'
-Usage: keys unlock [--lifetime <minutes>]
-  unlock   Run `sshk unlock` (--lifetime is passed through; sshk checks the
-           range, 1-1440), then `ghk unlock`. ghk runs even when sshk fails,
-           except when sshk exits 64 (usage) or 128 and above (interrupted).
-           Exits with the first failure; the last line is the summary.
+Usage: keys gh <args>
+       keys ssh <args>
+       keys unlock [--lifetime <minutes>]
+       keys lock
+       keys status
+  gh       Run the gh-auth body with <args> as is (try `keys gh --help`).
+  ssh      Run the ssh-route body with <args> as is (try `keys ssh --help`).
+           Exits 2 when ssh-route is not set up on this host.
+  unlock   Run the ssh stage, then the gh stage. --lifetime goes to the ssh
+           stage only (range 1-1440, checked there). The gh stage runs even
+           when the ssh stage fails, except when it exits 64 (usage) or 128
+           and above (interrupted). Exits with the first failure; the last
+           line is the summary.
+  lock     Lock ssh, then gh. Both always run; exits with the first failure.
+  status   Show ssh, then gh. Always exits 0.
+The ssh stage is skipped on hosts where ssh-route is not set up.
 USAGE
 }
 
@@ -22,43 +42,91 @@ bad_usage() {
     exit 64
 }
 
-# 1. --help anywhere wins, before anything runs.
-for arg in "$@"; do
-    case "$arg" in -h | --help) usage; exit 0 ;; esac
-done
-
-# 2. Arguments: only `unlock`, whose arguments are --lifetime and the token
-# right after it. The value is sshk's to validate.
+# 1. `gh` / `ssh` first: everything after it, --help included, is the body's.
+# Otherwise --help anywhere wins, before anything runs.
+if [ $# -ge 1 ] && [ "$1" != gh ] && [ "$1" != ssh ]; then
+    for arg in "$@"; do
+        case "$arg" in -h | --help) usage; exit 0 ;; esac
+    done
+fi
 [ $# -ge 1 ] || bad_usage "a subcommand is required"
+
 sub="$1"
 shift
-[ "$sub" = unlock ] || bad_usage "unknown subcommand: $sub"
-expect_value=0
-for arg in "$@"; do
-    if [ "$expect_value" -eq 1 ]; then
-        expect_value=0
-    elif [ "$arg" = --lifetime ]; then
-        expect_value=1
-    else
-        bad_usage "unexpected argument: $arg"
-    fi
-done
+case "$sub" in
+    -h | --help) usage; exit 0 ;;
+    gh | ssh | unlock | lock | status) ;;
+    *) bad_usage "unknown subcommand: $sub" ;;
+esac
 
-echo "keys: unlocking ssh" >&2
-sshk unlock "$@"
-ssh_rc=$?
-if [ "$ssh_rc" -eq 64 ] || [ "$ssh_rc" -ge 128 ]; then
-    exit "$ssh_rc"
+# 2. Argument shape. Only unlock takes arguments: --lifetime and the token
+# right after it. The value is the ssh body's to validate.
+if [ "$sub" = unlock ]; then
+    expect_value=0
+    for arg in "$@"; do
+        if [ "$expect_value" -eq 1 ]; then
+            expect_value=0
+        elif [ "$arg" = --lifetime ]; then
+            expect_value=1
+        else
+            bad_usage "unexpected argument: $arg"
+        fi
+    done
+    [ "$expect_value" -eq 0 ] || bad_usage "--lifetime needs a value"
+elif [ "$sub" != gh ] && [ "$sub" != ssh ] && [ $# -gt 0 ]; then
+    bad_usage "unexpected argument: $1"
 fi
 
-echo "keys: unlocking gh" >&2
-ghk unlock
-gh_rc=$?
+home_dir=${HOME:?HOME is not set}
+gh_body="$home_dir/.local/share/gh-auth/keys-gh.sh"
+ssh_body="$home_dir/.local/share/ssh-route/keys-ssh.sh"
+gh_missing="keys gh: gh-auth is not set up on this host"
+ssh_missing="keys ssh: ssh-route is not set up on this host"
+
+# 3. Direct dispatch.
+case "$sub" in
+    gh)
+        [ -f "$gh_body" ] || { echo "$gh_missing" >&2; exit 2; }
+        exec bash "$gh_body" "$@"
+        ;;
+    ssh)
+        [ -f "$ssh_body" ] || { echo "$ssh_missing" >&2; exit 2; }
+        exec bash "$ssh_body" "$@"
+        ;;
+esac
+
+# 4. Both stages. ssh_rc is "skipped" when ssh-route is not set up.
+ssh_rc=skipped
+if [ -f "$ssh_body" ]; then
+    echo "keys: running ssh $sub" >&2
+    bash "$ssh_body" "$sub" "$@"
+    ssh_rc=$?
+    if [ "$sub" = unlock ] && { [ "$ssh_rc" -eq 64 ] || [ "$ssh_rc" -ge 128 ]; }; then
+        exit "$ssh_rc"
+    fi
+elif [ "$sub" = unlock ] && [ $# -gt 0 ]; then
+    echo "keys: --lifetime applies to ssh only; ignored on this host" >&2
+fi
+
+if [ -f "$gh_body" ]; then
+    echo "keys: running gh $sub" >&2
+    bash "$gh_body" "$sub"
+    gh_rc=$?
+else
+    echo "$gh_missing" >&2
+    gh_rc=2
+fi
+
+[ "$sub" != status ] || exit 0
 
 summary() {
-    if [ "$2" -eq 0 ]; then printf '%s ok' "$1"; else printf '%s exit %s' "$1" "$2"; fi
+    case "$2" in
+        skipped) printf '%s skipped (not set up on this host)' "$1" ;;
+        0) printf '%s ok' "$1" ;;
+        *) printf '%s exit %s' "$1" "$2" ;;
+    esac
 }
 printf 'keys: %s; %s\n' "$(summary ssh "$ssh_rc")" "$(summary gh "$gh_rc")" >&2
 
-if [ "$ssh_rc" -ne 0 ]; then exit "$ssh_rc"; fi
+case "$ssh_rc" in skipped | 0) ;; *) exit "$ssh_rc" ;; esac
 exit "$gh_rc"

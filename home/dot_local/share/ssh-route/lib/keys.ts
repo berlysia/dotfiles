@@ -121,7 +121,7 @@ export type SigningKeys = {
   defaultKeyCommand: boolean;
 };
 
-// user.signingkey is read where sshk runs (includeIf and local config apply)
+// user.signingkey is read where keys ssh runs (includeIf and local config apply)
 // and from the global config, which a local value may hide. Unset is fine;
 // set but unreadable is an error, never "no signing key": an unreadable value
 // must not grant permission to load keys.

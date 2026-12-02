@@ -205,8 +205,7 @@ describe("gitconfig switches to the dispatchers", opts, () => {
 const SSH_ROUTE_SOURCES = [
   ".chezmoiignore",
   ".chezmoitemplates/is-wsl",
-  "dot_local/bin/executable_sshk",
-  "dot_local/bin/executable_keys",
+  "dot_local/share/ssh-route/keys-ssh.sh",
   "dot_local/bin/executable_git-ssh-route",
   "dot_local/bin/executable_git-sign-route",
   "dot_local/share/ssh-route/sshk.ts",
@@ -266,8 +265,7 @@ function applyFixture(platform) {
 }
 
 const ROUTE_TARGETS = [
-  ".local/bin/sshk",
-  ".local/bin/keys",
+  ".local/share/ssh-route/keys-ssh.sh",
   ".local/bin/git-ssh-route",
   ".local/bin/git-sign-route",
   ".local/share/ssh-route/sshk.ts",
@@ -292,7 +290,7 @@ describe("deploying ssh-route", opts, () => {
     });
   }
 
-  test("a WSL host gets all of it, including what sshk imports", (t) => {
+  test("a WSL host gets all of it, including what keys ssh imports", (t) => {
     const f = applyFixture("wsl");
     t.after(f.cleanup);
     const result = f.apply();
@@ -388,7 +386,7 @@ describe("the unit", () => {
     assert.match(pre, /rm -f /);
   });
 
-  test("listens where route.sh and sshk look for the fixed socket", () => {
+  test("listens where route.sh and keys ssh look for the fixed socket", () => {
     const start = lines.find((line) => line.startsWith("ExecStart="));
     const unitSocket = start.split(" ").at(-1);
     // %t is the runtime directory: $XDG_RUNTIME_DIR for a user instance.

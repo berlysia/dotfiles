@@ -26,9 +26,9 @@ case "$FAKE_GHTKN" in
   *) echo '{"agent":{"running":false}}' ;;
 esac
 `;
-// A fake ghk that logs any unexpected invocation.
-const FAKE_GHK = `#!/bin/sh
-echo "ghk $*" >> "$FAKE_LOG"
+// A fake keys that logs any unexpected invocation.
+const FAKE_KEYS = `#!/bin/sh
+echo "keys $*" >> "$FAKE_LOG"
 exit 0
 `;
 
@@ -62,7 +62,7 @@ function setup({ prompt = true, pat = "token" } = {}) {
   });
   fs.mkdirSync(run, { mode: 0o700 });
   writeFakeBin(path.join(bin, "ghtkn"), FAKE_GHTKN);
-  fs.writeFileSync(path.join(bin, "ghk"), FAKE_GHK, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "keys"), FAKE_KEYS, { mode: 0o755 });
   const config = JSON.parse(
     fs.readFileSync(
       path.join(repo, "home/dot_config/gh-auth/config.json"),
@@ -263,7 +263,7 @@ test(
     assert.equal(r.out, "");
     assert.equal(
       r.stderr,
-      "gh-auth: mine=locked org=closed (unlock: ghk unlock mine; ghk unlock org)\n",
+      "gh-auth: mine=locked org=closed (unlock: keys gh unlock mine; keys gh unlock org)\n",
     );
     assert.deepEqual(ctx.calls(), []);
   },
@@ -275,7 +275,7 @@ test("a stopped org agent gets a one-line start hint", opts, async () => {
   assert.equal(r.out, "");
   assert.equal(
     r.stderr,
-    "gh-auth: org=stopped (systemctl --user start gh-org-agent.service) (unlock: ghk unlock org)\n",
+    "gh-auth: org=stopped (systemctl --user start gh-org-agent.service) (unlock: keys gh unlock org)\n",
   );
   assert.deepEqual(ctx.calls(), []);
 });
@@ -286,7 +286,7 @@ test("both stopped agents get start hints on one line", opts, async () => {
   assert.equal(r.out, "");
   assert.equal(
     r.stderr,
-    "gh-auth: mine=stopped (systemctl --user start ghtkn-agent.service) org=stopped (systemctl --user start gh-org-agent.service) (unlock: ghk unlock mine; ghk unlock org)\n",
+    "gh-auth: mine=stopped (systemctl --user start ghtkn-agent.service) org=stopped (systemctl --user start gh-org-agent.service) (unlock: keys gh unlock mine; keys gh unlock org)\n",
   );
   assert.deepEqual(ctx.calls(), []);
 });
@@ -297,7 +297,10 @@ test("a silent org agent gets guidance after 0.5 s", opts, async () => {
   const r = await source(ctx);
   assert.equal(r.status, 0);
   assert.doesNotMatch(r.out, /gh-auth:/);
-  assert.equal(r.stderr, "gh-auth: org=no-answer (unlock: ghk unlock org)\n");
+  assert.equal(
+    r.stderr,
+    "gh-auth: org=no-answer (unlock: keys gh unlock org)\n",
+  );
   assert.ok(r.ms < 1000, `took ${r.ms} ms`);
 });
 
@@ -309,17 +312,17 @@ test("locked mine is reported when org does not answer", opts, async () => {
   assert.equal(r.out, "");
   assert.equal(
     r.stderr,
-    "gh-auth: mine=locked org=no-answer (unlock: ghk unlock mine; ghk unlock org)\n",
+    "gh-auth: mine=locked org=no-answer (unlock: keys gh unlock mine; keys gh unlock org)\n",
   );
   assert.deepEqual(ctx.calls(), []);
 });
 
 for (const [pat, orgOpen, unlock] of [
-  ["closed", false, "ghk unlock mine; ghk unlock org"],
-  ["closed", true, "ghk unlock mine"],
-  ["token", false, "ghk unlock org"],
-  ["stopped", true, "ghk unlock mine"],
-  ["no-answer", true, "ghk unlock mine"],
+  ["closed", false, "keys gh unlock mine; keys gh unlock org"],
+  ["closed", true, "keys gh unlock mine"],
+  ["token", false, "keys gh unlock org"],
+  ["stopped", true, "keys gh unlock mine"],
+  ["no-answer", true, "keys gh unlock mine"],
 ]) {
   test(
     `per-agent guidance: pat=${pat}, org=${orgOpen ? "token" : "closed"}`,

@@ -71,7 +71,7 @@
 
 `token-env` プロファイルは `host`、`expectedLogin`、資格情報の環境変数名 `tokenEnv` を持つ。認証には指定変数から取得した 1 つの値のみを `GH_TOKEN`（GitHub Enterprise では `GH_ENTERPRISE_TOKEN`）として子プロセスへ渡し、他のトークン変数は継承しない。資格情報がない場合は停止し、レガシー経路・キーチェーン・別プロファイルへフォールバックしない。`expectedLogin` は組織の owner と異なってよい。書き込み前には宛先が private であること、本人性、host、owner、権限（WRITE/MAINTAIN/ADMIN）を検証する。
 
-自身のリポジトリを宛先にする場合は `ghtkn` プロファイルも使用できる（ADR-0085）。値を環境変数へ置かず、`ghk unlock mine` で開いた ghtkn agent から App トークンを取得する。agent が開いている間は確認なしで送信できる。`learningsRepo` は `feedbackRepo` と同一リポジトリでもよく、feedback は Issue、学びは Git ブランチを使用するため衝突しない。
+自身のリポジトリを宛先にする場合は `ghtkn` プロファイルも使用できる（ADR-0085）。値を環境変数へ置かず、`keys gh unlock mine` で開いた ghtkn agent から App トークンを取得する。agent が開いている間は確認なしで送信できる。`learningsRepo` は `feedbackRepo` と同一リポジトリでもよく、feedback は Issue、学びは Git ブランチを使用するため衝突しない。
 
 ```json
 {
@@ -92,7 +92,7 @@
 }
 ```
 
-`ghtkn` プロファイルは宛先検証と通信の直前にトークンを 1 回のみ取得し、検証と送信で同一値を使用する（`status`・`route`・`migrate`・`collect` では取得しない）。agent が閉じている場合は送信せず終了コード 2 で停止し、`next:` 行で `ghk unlock mine` を案内する。待機のみ行う場合は `ghk wait mine` を使用する。別プロファイルや `gh-auth` 経路へは切り替えない。
+`ghtkn` プロファイルは宛先検証と通信の直前にトークンを 1 回のみ取得し、検証と送信で同一値を使用する（`status`・`route`・`migrate`・`collect` では取得しない）。agent が閉じている場合は送信せず終了コード 2 で停止し、`next:` 行で `keys gh unlock mine` を案内する。待機のみ行う場合は `keys gh wait mine` を使用する。別プロファイルや `gh-auth` 経路へは切り替えない。
 
 `no-sync.json` はローカル限定の方針であり、リモートからは制御しない。正規化済みリポジトリ名のみを記述する。
 

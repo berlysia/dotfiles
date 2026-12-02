@@ -70,8 +70,8 @@ if [ "$status" -eq 255 ] && [ "$use_forwarded" -eq 0 ]; then
     fi
     case $agent_status in
         0) ;;
-        1) echo "ssh-route: no key in the agent; run: sshk unlock (an agent can wait for it: sshk wait)" >&2 ;;
-        *) echo "ssh-route: the agent is not running; run: systemctl --user start ssh-route-agent, then: sshk unlock" >&2 ;;
+        1) echo "ssh-route: no key in the agent; run: keys ssh unlock (an agent can wait for it: keys ssh wait)" >&2 ;;
+        *) echo "ssh-route: the agent is not running; run: systemctl --user start ssh-route-agent, then: keys ssh unlock" >&2 ;;
     esac
 fi
 exit "$status"

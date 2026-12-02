@@ -903,7 +903,10 @@ describe("protected paths", () => {
       "home/dot_config/systemd/user/ghtkn-agent.service.d/override.conf",
       "home/dot_config/systemd/user/gh-org-agent.service.tmpl",
       "home/dot_config/systemd/user/gh-org-agent.service.d/override.conf",
-      "home/dot_local/bin/executable_ghk",
+      "home/dot_local/bin/executable_keys",
+      "home/dot_local/share/gh-auth/keys-gh.sh",
+      "home/dot_local/share/ssh-route/keys-ssh.sh",
+      "home/dot_local/share/ssh-route/sshk.ts",
       "home/dot_shell_common/gh_auth_unlock.sh",
       "home/dot_config/mise/conf.d/gh-auth.toml",
       "home/dot_claude/hooks/implementations/gh-approval-mark.ts",
@@ -943,6 +946,21 @@ describe("guarded home paths", () => {
         ".config/systemd/user/gh-pat-agent.service.d/",
       ),
     );
+  });
+
+  // keys is the one human entry for gh and ssh credentials. The retired
+  // ghk and sshk names stay guarded so no stand-in can be planted where a
+  // person still types them by habit.
+  it("guards keys, the ssh-route share and the retired ghk and sshk names", () => {
+    for (const path of [
+      ".local/bin/keys",
+      ".local/share/ssh-route/",
+      ".local/bin/ghk",
+      ".local/bin/sshk",
+    ]) {
+      assert.ok(GUARDED_HOME_PATHS.includes(path), path);
+    }
+    assert.equal(isProtectedPath("home/dot_local/bin/executable_ghk"), false);
   });
 
   it("explicitly denies editing the deployed pat agent unit and drop-ins", () => {

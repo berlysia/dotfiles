@@ -1,9 +1,9 @@
-// Launches ~/.local/bin/ghk as a process (`bash <source>`; the source has no
+// Launches ~/.local/share/gh-auth/keys-gh.sh as a process (`bash <source>`; the source has no
 // exec bit) against a fake ghtkn, a fake systemctl and a fake bun.
 //
 // The fake bun answers ghtkn-unlock.ts, unlock-org.ts and login-org.ts with a
 // logged stub (FAKE_BUN_STUB=1) and hands every other script to the real bun
-// (FAKE_BUN_STUB=0, used for the AI-environment refusal and `ghk status`, which
+// (FAKE_BUN_STUB=0, used for the AI-environment refusal and `keys gh status`, which
 // run the real TypeScript). `script` gives the child a terminal; `setsid`
 // takes it away.
 import { terminal } from "./terminal-fixture.mjs";
@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 
 const repo = path.join(import.meta.dirname, "..");
-const ghk = path.join(repo, "home/dot_local/bin/executable_ghk");
+const keysGh = path.join(repo, "home/dot_local/share/gh-auth/keys-gh.sh");
 const shareSrc = path.join(repo, "home/dot_local/share/gh-auth");
 const which = (cmd) =>
   spawnSync("sh", ["-c", `command -v ${cmd}`], {
@@ -224,8 +224,8 @@ function start(
   { answer, tty = answer !== undefined, extraEnv = {} } = {},
 ) {
   const [cmd, cmdArgs] = tty
-    ? terminal(`exec bash ${ghk} ${args.join(" ")}`)
-    : noTerminal(["bash", ghk, ...args]);
+    ? terminal(`exec bash ${keysGh} ${args.join(" ")}`)
+    : noTerminal(["bash", keysGh, ...args]);
   const child = spawn(cmd, cmdArgs, {
     env: { ...ctx.env, ...extraEnv },
     stdio: ["pipe", "pipe", "pipe"],

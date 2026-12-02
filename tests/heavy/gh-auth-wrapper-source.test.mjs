@@ -218,7 +218,7 @@ describe("explicit read sources", () => {
           const result = await invoke(graphql, { env });
           assert.equal(result.status, 111, result.stderr);
           assert.equal(result.ghCalls.length, 0);
-          assert.match(result.stderr, /ghk unlock/);
+          assert.match(result.stderr, /keys gh unlock/);
           assert.deepEqual(
             result.agentRequests,
             source === "mine" ? [] : [{ op: "get", kind: source }],
