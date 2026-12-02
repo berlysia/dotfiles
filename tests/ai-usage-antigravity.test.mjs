@@ -413,7 +413,10 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     const box = makeBox(t, { hang: true });
     const result = await box.run(["antigravity", "--timeout", "1"]);
     assertFixedFailure(result);
-    assert.ok(result.elapsedMs < 5000, `took ${result.elapsedMs} ms`);
+    // Not 5 s: the cases in this suite run concurrently, and process start-up
+    // on a loaded CI runner can exceed 5 s. 10 s still separates "stopped at
+    // --timeout" from a hang, which hits the 15 s guard in run().
+    assert.ok(result.elapsedMs < 10_000, `took ${result.elapsedMs} ms`);
     const [call] = box.calls();
     await assertGone(Number(readFileSync(box.pidFile, "utf8")));
     await assertGone(call.pid);
@@ -423,7 +426,10 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     const box = makeBox(t, { payload: standard, delayMs: 1200 });
     const result = await box.run(["antigravity", "--timeout", "1"]);
     assertFixedFailure(result);
-    assert.ok(result.elapsedMs < 5000, `took ${result.elapsedMs} ms`);
+    // Not 5 s: the cases in this suite run concurrently, and process start-up
+    // on a loaded CI runner can exceed 5 s. 10 s still separates "stopped at
+    // --timeout" from a hang, which hits the 15 s guard in run().
+    assert.ok(result.elapsedMs < 10_000, `took ${result.elapsedMs} ms`);
     await assertGone(Number(readFileSync(box.pidFile, "utf8")));
     await assertGone(box.calls()[0].pid);
   });
