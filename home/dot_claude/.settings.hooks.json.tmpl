@@ -19,7 +19,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "sh {{ .chezmoi.homeDir }}/.claude/hooks/run-guard.sh {{ .chezmoi.homeDir }}/.claude/hooks/implementations/document-workflow-guard.ts || exit 2"
+          "command": "sh {{ .chezmoi.homeDir }}/.claude/hooks/run-guard.sh {{ .chezmoi.homeDir }}/.claude/hooks/implementations/pretool-guards.ts {{ .chezmoi.homeDir }}/.claude/hooks/implementations/document-workflow-guard.ts {{ .chezmoi.homeDir }}/.claude/hooks/implementations/deny-node-modules.ts {{ if not $aa }}{{ .chezmoi.homeDir }}/.claude/hooks/implementations/home-destruction-guard.ts {{ end }}|| exit 2"
         }
       ]
     },
@@ -54,31 +54,13 @@
           "command": "sh {{ .chezmoi.homeDir }}/.claude/hooks/run-guard.sh {{ .chezmoi.homeDir }}/.claude/hooks/implementations/auto-approve.ts || exit 2"
         }{{ end }}
       ]
-    },{{ if not $aa }}
-    {
-      "matcher": "Bash",
-      "hooks": [
-        {
-          "type": "command",
-          "command": "sh {{ .chezmoi.homeDir }}/.claude/hooks/run-guard.sh {{ .chezmoi.homeDir }}/.claude/hooks/implementations/home-destruction-guard.ts || exit 2"
-        }
-      ]
-    },{{ end }}
+    },
     {
       "matcher": "Read|Write|Edit|NotebookEdit",
       "hooks": [
         {
           "type": "command",
           "command": "sh {{ .chezmoi.homeDir }}/.claude/hooks/run-guard.sh {{ .chezmoi.homeDir }}/.claude/hooks/implementations/file-access-guard.ts || exit 2"
-        }
-      ]
-    },
-    {
-      "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
-      "hooks": [
-        {
-          "type": "command",
-          "command": "sh {{ .chezmoi.homeDir }}/.claude/hooks/run-guard.sh {{ .chezmoi.homeDir }}/.claude/hooks/implementations/deny-node-modules.ts || exit 2"
         }
       ]
     },

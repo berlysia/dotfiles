@@ -60,6 +60,10 @@
 
 Document Workflow の gate を実装系の書き込み（Write / Edit / MultiEdit / NotebookEdit / Bash）で強制する PreToolUse hook。matcher は `lib/guarded-tools.ts` の `GUARDED_TOOLS` と同期している。承認形式のプロンプト（`承認` / `approve` のみ等）を `CronCreate` / `ScheduleWakeup` で予約する操作も deny する（`lib/workflow-approval.ts` の `isApprovalShapedPrompt`）。
 
+### pretool-guards.ts
+
+fail-closed の PreToolUse guard（`document-workflow-guard`・`deny-node-modules`、`auto_approval` 無効時は `home-destruction-guard` も）を、`run-guard.sh` 経由の 1 つの bun プロセスで順に実行する。guard ごとに bun を起動し、同じ Bash コマンドのために web-tree-sitter の wasm を毎回初期化していたためである。settings の command は `run-guard.sh pretool-guards.ts <guard の .ts>...` の形で、実行する guard をファイル名で列挙する（`session.ts` は `document-workflow-guard.ts` を含む登録の matcher を監査する）。matcher は `GUARDED_TOOLS` とし、各 guard は `lib/pretool-guards.ts` の `GUARDS` が持つ元の matcher のツールでだけ実行する。guard の例外・スキーマ不一致・未知の引数・不正な入力はすべてブロック（exit 2）とし、単独の run-guard で異常終了したときと同じ扱いを保つ。出力は pretool-advisory と同じ規則でまとめる。
+
 ### delivery-policy-recorder.ts
 
 `~/.local/bin/delivery-policy ask` が出力する 2 問への回答を、リポジトリごとの台帳 `~/.claude/state/delivery-policy/ledger.jsonl` に記録する PostToolUse(`AskUserQuestion`) hook。1 問目は到達点（`commit` / `push` / `pr` / `merge`）、2 問目はマージ方法（`via-pr` / `no-pr`）である。`tool_response` のみを読み込み、hook 自身が cwd のリポジトリから再生成した 2 問と一致し、回答キーが 2 つかつ両方が選択肢に含まれる場合のみ 1 つの範囲へ統合して追記する。`merge` + `no-pr` の組み合わせのみ `direct` となり、その他は 1 問目の値を採用する。範囲は `commit` / `push` / `pr` / `merge` / `direct` の 5 種で、記録後の応答にその値を出力する。`direct` は `delivery-policy land <sha>` が判定する。`land` 自体は push せず、通過すると終了コード 32 でエージェントがフォアグラウンド実行する `git push` コマンドを出力する（終了コード 20 は範囲が `direct` 以外、30 は条件未達、40 は読み取り失敗）。subagent 呼び出し、AFK タイムアウト、自由記述、notes 付き、`gh` 失敗時は記録せず、理由を `[delivery-policy-recorder]` の 1 行で出力する。台帳への直接書き込みは `document-workflow-guard.ts` が拒否する（Write/Edit 系は実体パス、Bash はパスを含むコマンドで検知）。判定と台帳 I/O は `lib/delivery-policy.ts` に実装している。
@@ -68,7 +72,7 @@ Document Workflow の gate を実装系の書き込み（Write / Edit / MultiEdi
 
 fail-open の PreToolUse hook 7 本（`repeat-failure`・`skill-requires-gate`・`skill-guide-gate`・`block-tsx`・`block-mise-direct-exec`・`learnings-trigger`・`agent-board-inject`）を 1 つの bun プロセスで順に実行し、出力を Claude Code が並列 hook を合成するのと同じ規則（permissionDecision は deny > ask > allow、additionalContext と systemMessage は連結）でまとめて出力する。1 回の Bash で 7 本の bun を起動していたことが、並列セッション時の CPU とメモリの競合の主因だったためである。各 hook の matcher は `lib/pretool-advisory.ts` の `SUB_HOOKS` が持ち、settings では全ツール対象（matcher 空、timeout 10 秒）で 1 回だけ登録する。各 hook のファイルは単独でも従来どおり動き、`handle(raw)` を公開して dispatcher から呼ばれる。
 
-sub-hook が例外・予算超過（既定 4 秒、`skill-requires-gate` は 2 秒）・出力なしで終わった場合は、その hook の分だけを捨てる（単独で失敗したときと同じ fail-open）。sub-hook の blocking error だけは exit 2 で呼び出しを止める。run-guard 経由の guard（fail-closed）はここに入れない。`hook-timing` にはこの hook が 1 本として記録されるため、sub-hook ごとの所要時間は `$CLAUDE_LOGS_DIR/pretool-advisory.jsonl` に追記する。
+sub-hook が例外・予算超過（既定 4 秒、`skill-requires-gate` は 2 秒）・出力なしで終わった場合は、その hook の分だけを捨てる（単独で失敗したときと同じ fail-open）。sub-hook の blocking error だけは exit 2 で呼び出しを止める。run-guard 経由の guard（fail-closed）はここに入れず、`pretool-guards.ts` にまとめる。`hook-timing` にはこの hook が 1 本として記録されるため、sub-hook ごとの所要時間は `$CLAUDE_LOGS_DIR/pretool-advisory.jsonl` に追記する。
 
 ### repeat-failure.ts
 

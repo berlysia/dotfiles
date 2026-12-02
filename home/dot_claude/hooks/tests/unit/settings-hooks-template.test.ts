@@ -105,12 +105,44 @@ describe(
             ["SessionEnd", "PreCompact"],
           );
 
-          const guardGroup = hooks["PreToolUse"]?.find((g) =>
-            names([g]).includes("home-destruction-guard"),
+          // The fail-closed guards share one run-guard process
+          // (pretool-guards); home-destruction-guard joins only while
+          // auto-approve is off.
+          const guardGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
+            names([g]).includes("pretool-guards"),
           );
-          strictEqual(guardGroup?.matcher, on ? undefined : "Bash");
-          if (guardGroup)
-            ok(guardGroup.hooks[0]?.command.endsWith("|| exit 2"));
+          strictEqual(guardGroups.length, 1);
+          const guardHook = guardGroups[0]?.hooks[0];
+          ok(guardHook);
+          strictEqual(guardGroups[0]?.hooks.length, 1);
+          ok(guardHook.command.includes("/run-guard.sh "), guardHook.command);
+          ok(guardHook.command.endsWith("|| exit 2"));
+          deepStrictEqual(
+            names(guardGroups),
+            on
+              ? [
+                  "pretool-guards",
+                  "document-workflow-guard",
+                  "deny-node-modules",
+                ]
+              : [
+                  "pretool-guards",
+                  "document-workflow-guard",
+                  "deny-node-modules",
+                  "home-destruction-guard",
+                ],
+          );
+          for (const guard of [
+            "document-workflow-guard",
+            "deny-node-modules",
+            "home-destruction-guard",
+          ]) {
+            strictEqual(
+              pre.filter((n) => n === guard).length,
+              guard === "home-destruction-guard" && on ? 0 : 1,
+              `${guard} is registered once`,
+            );
+          }
 
           // pretool-advisory（block-mise-direct-exec などをまとめた fail-open の
           // hook）は auto_approval / only_private に関係なく常に有効
@@ -305,11 +337,6 @@ describe("matchers narrowed to the tools a hook handles", () => {
   const cases: [string, string, string[]][] = [
     ["PreToolUse", "web-fetch-guardian", ["WebFetch"]],
     ["PreToolUse", "block-package-json-tsx", ["Write", "Edit", "MultiEdit"]],
-    [
-      "PreToolUse",
-      "deny-node-modules",
-      ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"],
-    ],
     ["PostToolUse", "command-logger", ["Bash", "Edit", "MultiEdit", "Write"]],
   ];
   for (const [event, hook, tools] of cases) {
