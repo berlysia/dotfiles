@@ -196,6 +196,7 @@ function externalFile(over = {}) {
         weekly: window(2),
         refused: false,
       },
+      // A file written before opencode-go was dropped: the line no longer shows it.
       "opencode-go": {
         ok: true,
         fiveHour: window(0),
@@ -220,12 +221,9 @@ test("fresh external usage appends to forecast and placeholder regardless of ses
     const result = run(stdin, { XDG_RUNTIME_DIR: runtime });
     assert.equal(result.status, 0);
     assert.equal(result.stderr, "");
-    assert.match(result.stdout, / │ cx 4\/21 go 0\/1 cu 15\n$/u);
+    assert.match(result.stdout, / │ cx 4\/21 cu 15\n$/u);
     if (stdin === "{}")
-      assert.equal(
-        result.stdout,
-        "ctx -- │ 5h -- │ 週 -- │ cx 4/21 go 0/1 cu 15\n",
-      );
+      assert.equal(result.stdout, "ctx -- │ 5h -- │ 週 -- │ cx 4/21 cu 15\n");
     if (stdin === input) assert.match(result.stdout, /予想 20\.5%/);
   }
 });

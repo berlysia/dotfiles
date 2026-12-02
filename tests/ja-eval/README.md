@@ -24,7 +24,7 @@
 
 ## 手順
 
-課題と文書は、評価を回すセッションと同じ Claude Code の subagent だけに渡す。Codex、OpenCode など、ほかの事業者のモデルには渡さない。
+課題と文書は、評価を回すセッションと同じ Claude Code の subagent だけに渡す。Codex など、ほかの事業者のモデルには渡さない。
 
 今後 quipu-card を変えるときは、変更前の札を `git -C <quipu> show <commit>:skills/quipu-card/SKILL.md` で scratchpad に写す。その写しを読む群と、変更後の quipu-card を読む群で同じ課題を比べる。消したスキルを指す current、card、jacore の群は回せない。
 

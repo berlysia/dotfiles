@@ -7,7 +7,6 @@ import {
   readSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
-import { offloadAgentName } from "./constants.ts";
 import {
   CLAUDE_MODELS,
   EFFORTS,
@@ -221,15 +220,12 @@ function hasHelpFlag(tokens: readonly string[]): boolean {
 
 type Flags = {
   model?: string;
-  variant?: string;
   reasoningEffort?: string;
   sandbox?: string;
-  auto: boolean;
-  write: boolean;
 };
 
 function readFlags(tokens: readonly string[]): Flags {
-  const flags: Flags = { auto: false, write: false };
+  const flags: Flags = {};
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i] ?? "";
     if (t === "--") break;
@@ -239,9 +235,6 @@ function readFlags(tokens: readonly string[]): Flags {
       i++;
     } else if (t.startsWith("--model=")) {
       flags.model = t.slice("--model=".length);
-    } else if (t === "--variant" && next !== undefined) {
-      flags.variant = next;
-      i++;
     } else if (t === "-s" || t === "--sandbox") {
       if (next !== undefined) {
         flags.sandbox = next;
@@ -251,10 +244,6 @@ function readFlags(tokens: readonly string[]): Flags {
       const m = /^model_reasoning_effort=(.*)$/.exec(next);
       if (m !== null) flags.reasoningEffort = m[1] ?? "";
       i++;
-    } else if (t === "--auto") {
-      flags.auto = true;
-    } else if (t === "--write") {
-      flags.write = true;
     }
   }
   return flags;
@@ -276,7 +265,6 @@ const CASM_VALUE_FLAGS = new Set([
 const CASM_AGENT_HARNESS: Readonly<Record<string, Harness>> = {
   claude: "claude-cli",
   codex: "codex-cli",
-  opencode: "opencode",
 };
 
 function captureCasmSpawn(tokens: readonly string[]): Captured | null {
@@ -336,17 +324,8 @@ function captureCasmSpawn(tokens: readonly string[]): Captured | null {
       ? "in-place"
       : "worktree";
 
-  let normalizedModel = normalizeModel(harness, model);
-  let resolvedEffort = effortOf(effort);
-  if (agent === "opencode" && typeof model === "string") {
-    const hashIdx = model.indexOf("#");
-    if (hashIdx !== -1) {
-      const base = model.slice(0, hashIdx);
-      const variant = model.slice(hashIdx + 1);
-      normalizedModel = normalizeModel("opencode", base);
-      resolvedEffort = variant ? effortOf(variant) : resolvedEffort;
-    }
-  }
+  const normalizedModel = normalizeModel(harness, model);
+  const resolvedEffort = effortOf(effort);
 
   return {
     harness,
@@ -392,38 +371,6 @@ function captureSegment(tokens: readonly string[]): Captured | null {
   }
   if (basename(first) === "casm" && second === "spawn") {
     return captureCasmSpawn(command.slice(2));
-  }
-  // The offload entry is matched by the basename of the command word, so both
-  // `delegation offload` and an absolute path to it count. Other subcommands
-  // of delegation are not delegations.
-  if (
-    first !== undefined &&
-    basename(first) === "delegation" &&
-    second === "offload"
-  ) {
-    if (hasHelpFlag(command.slice(2))) return null;
-    const f = readFlags(command.slice(2));
-    return {
-      harness: "opencode",
-      invocation: [
-        "delegation offload",
-        `opencode:--agent=${offloadAgentName(f.write)}`,
-      ],
-      model: normalizeModel("opencode", f.model),
-      effort: effortOf(f.variant),
-    };
-  }
-  if (first === "opencode" && second === "run") {
-    if (hasHelpFlag(command.slice(2))) return null;
-    const f = readFlags(command.slice(2));
-    return {
-      harness: "opencode",
-      invocation: f.auto
-        ? ["opencode run", "opencode:--auto"]
-        : ["opencode run"],
-      model: normalizeModel("opencode", f.model),
-      effort: effortOf(f.variant),
-    };
   }
   if (first === "codex" && second === "exec") {
     if (hasHelpFlag(command.slice(2))) return null;

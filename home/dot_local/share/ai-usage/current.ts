@@ -72,7 +72,6 @@ export function normalizeCurrent(
     });
   };
   let refused = false;
-  let unmetered: true | undefined;
   if (provider === "claude") {
     if (!("five_hour" in data) && !("seven_day" in data))
       throw new Error("invalid_data");
@@ -121,18 +120,6 @@ export function normalizeCurrent(
       resetsAt,
       DURATIONS.seven_day,
     );
-  } else if (provider === "opencode-go") {
-    if (data.estimated === true) throw new Error("invalid_data");
-    for (const [key, id] of [
-      ["fiveHour", "five_hour"],
-      ["weekly", "seven_day"],
-      ["monthly", "monthly"],
-    ] as const) {
-      const row = data[key];
-      if (!isRecord(row) || typeof row.limited !== "boolean")
-        throw new Error("invalid_data");
-      add(id, row.usedPercent, reset(row.resetsAt), DURATIONS[id], row.limited);
-    }
   } else if (provider === "antigravity") {
     if (typeof data.stale === "string")
       return unavailable(now, "credential_stale");
@@ -197,10 +184,7 @@ export function normalizeCurrent(
       }
     }
   } else {
-    if (data.configured !== true) return unavailable(now, "not_configured");
-    refused = data.status === 429;
-    if (refused || (data.status === 200 && data.hasModel === true))
-      unmetered = true;
+    throw new Error("invalid_data");
   }
   return {
     checkedAt: now,
@@ -211,7 +195,6 @@ export function normalizeCurrent(
     exhausted:
       refused || windows.some((w) => w.limited || w.usedPercent >= 100),
     refused,
-    ...(unmetered ? { unmetered } : {}),
   };
 }
 
@@ -230,6 +213,5 @@ export function toSummary(state: ProviderState) {
     fiveHour: pick("five_hour"),
     weekly: pick("seven_day"),
     exhausted: state.exhausted,
-    ...(state.unmetered ? { unmetered: true } : {}),
   };
 }

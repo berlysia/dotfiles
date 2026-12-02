@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 export type FetchOpts = {
   timeoutMs: number;
   verbose: boolean;
-  /** Codex: also account/usage/read. OpenCode: also 24h model/tool usage. */
+  /** Codex: also account/usage/read. */
   details: boolean;
   authFile?: string;
 };

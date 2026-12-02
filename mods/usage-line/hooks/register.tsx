@@ -148,15 +148,7 @@ async function fetchExternal(
     let exitCode: number;
     try {
       const result = await $.process.run(
-        [
-          "ai-usage",
-          "current",
-          "codex",
-          "opencode-go",
-          "cursor",
-          "--timeout",
-          "8",
-        ],
+        ["ai-usage", "current", "codex", "cursor", "--timeout", "8"],
         { timeoutMs: 60_000 },
       );
       stdout = result.stdout;

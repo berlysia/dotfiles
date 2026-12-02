@@ -2,7 +2,6 @@
 name: model-offloading
 description: Claude Code または Codex で、大量の読み取りや定型実装の委譲先を選び、起動と採否を記録するときに使う。設計判断や少量の確認だけの作業には使わない。
 read-before:
-  - "Bash(delegation offload)"
   - "Bash(delegation launch)"
   - "Bash(codex exec)"
 ---
@@ -21,7 +20,7 @@ Claude Code ではメインループが **Opus 以上**（Opus / Fable / Mythos-
 
 ## オフロード先の選択
 
-まず harness に合う `delegation route --harness <claude|codex> --kind <種類> --size <S|M|L>` を実行する。`--harness` を省くと `CODEX_THREAD_ID` のある環境は Codex、それ以外は Claude と判定する。比較基準・既定・失敗先は呼び出し元の harness に対応する。外部の委譲先も含め、候補は route が選ぶ。
+まず harness に合う `delegation route --harness <claude|codex> --kind <種類> --size <S|M|L>` を実行する。`--harness` を省くと `CODEX_THREAD_ID` のある環境は Codex、それ以外は Claude と判定する。比較基準・既定・失敗先は呼び出し元の harness に対応する。候補は route が選ぶ。
 
 **Claude Code**: Agent tool の `model` / Workflow `agent()` の `opts.model` は、route が Claude 内の委譲を選んだときに次のテーブルで指定する。
 
@@ -33,24 +32,24 @@ Claude Code ではメインループが **Opus 以上**（Opus / Fable / Mythos-
 
 Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力不足だった場合のみ 1 tier 上げ直す。
 
-**Codex**: route の基準は `codex-luna-max` である。Sonnet の記録を比較基準に混ぜず、Sonnet を既定や失敗先にしない。Codex の推奨は、利用できる `collaboration.spawn_agent` の `model` と `reasoning_effort` に指定して渡す。モデルを変えるときは `fork_turns: "none"` とし、必要な情報を依頼へ書く。利用中のツールで指定できないモデルや effort は推測で置き換えず、CLI 経路を使うかメインループで継続する。CLI 経路と Go の起動方法は下記に示す。Claude の Agent、haiku、`run_in_background` は Codex の前提にしない。
+**Codex**: route の基準は `codex-luna-max` である。Sonnet の記録を比較基準に混ぜず、Sonnet を既定や失敗先にしない。Codex の推奨は、利用できる `collaboration.spawn_agent` の `model` と `reasoning_effort` に指定して渡す。モデルを変えるときは `fork_turns: "none"` とし、必要な情報を依頼へ書く。利用中のツールで指定できないモデルや effort は推測で置き換えず、CLI 経路を使うかメインループで継続する。CLI 経路の起動方法は下記に示す。Claude の Agent、haiku、`run_in_background` は Codex の前提にしない。
 
 ### 委譲先の決め方と記録（delegation CLI）
 
-テーブルは Claude 内の選択にだけ使う。Claude の外の Codex と OpenCode、Codex 内の委譲は、`delegation route` の推奨か試す候補に従う。
+テーブルは Claude 内の選択にだけ使う。Claude の外の Codex、Codex 内の委譲は、`delegation route` の推奨か試す候補に従う。
 
 1. 委譲の前に `delegation route` を 1 回実行し、仕事の種類と規模を渡す（引数は `delegation --help`）。route は、その種類と規模での組ごとの利用率・無修正採用率と件数を示し、推奨の委譲先を理由つきで返す。推奨に従う。route 自体が 0 以外で終わったら、Claude Code は sonnet、Codex はメインループで継続する。
-   - 無料モデル（ルール 0）と、比較条件を満たす記録で利用率が高い委譲先（ルール 1）で推奨が決まらないとき、route はルール 2 で選ぶ。ルール 2 は、比較条件を満たす記録で利用率が低い委譲先と、5 時間枠が under・absent のどちらでもない provider を除外する。週枠が exhausted・unknown・unmetered の provider も除外する。残りから、週枠の遅れが最も大きい委譲先を勧める。
+   - 比較条件を満たす記録で利用率が高い委譲先（ルール 1）で推奨が決まらないとき、route はルール 2 で選ぶ。ルール 2 は、比較条件を満たす記録で利用率が低い委譲先と、5 時間枠が under・absent のどちらでもない provider を除外する。週枠が exhausted・unknown・unmetered の provider も除外する。残りから、週枠の遅れが最も大きい委譲先を勧める。
    - 利用率は adopted と patched の合計の割合であり、品質の点数ではない。無修正採用率、欠陥の帰属、手直し、時間の欠測を分けて読む。実績比較には、候補と比較基準の両方で 5 件以上・記録漏れ 30% 以下・採否が既知という条件がある。条件を満たさない場合は表示された理由を読み、能力不足と決めつけない。記録漏れの割合は種類と規模をまたいだ組全体の値である。
    - 5 時間枠の absent は、取得できた情報からその枠がないと判断した状態である。取得失敗を示す unknown と区別し、absent のリセットは待たない。週枠の上限や provider の拒否は別に判定する。
    - 遅れは、週の経過割合から使用割合を引いた値（pt）である。遅れの差が 5pt 以内の順位も route の出力に従う。
    - 実績のない委譲先を勧めるときは、`失敗時:` の行に実績のある次点を示す。
 2. 推奨が `待機` なら委譲しない。使用枠が `unknown` または取得失敗の注意が出ているときは、先に取得の問題を調べる。
-   - `ai-usage claude codex sarashina opencode-go --summary` で原因を確認する。sandbox の権限制限で取得できない場合は、実行ツールの権限要求を使って同じ取得コマンドを再実行する。
+   - `ai-usage claude codex --summary` で原因を確認する。sandbox の権限制限で取得できない場合は、実行ツールの権限要求を使って同じ取得コマンドを再実行する。
    - 認証や権限の問題を解消できたら、同じ条件で route を引き直す。取得できないことを使用枠の上限到達とみなさない。
    - 推奨が `待機` のままなら、リセット時刻が出ていれば伝える。時刻不明ならその旨を伝える。待つか、メインループで続けるかをユーザーに決めてもらう。
 3. 委譲が失敗したら、route を引き直して次点へ渡す。失敗は次の 3 つである: 起動できない（入口の拒否、起動エラー）、結果を返さずに終わる（異常終了、時間切れ）、結果を採用しない（`delegation record` で redone か discarded にするもの）。
-   - レート制限か provider の拒否で失敗したら、`delegation route --exclude <provider>` で引き直す。たとえば Luna max が Codex に拒否されたら、`--exclude codex` を付ける。無料モデルの拒否では、委譲先名（`opencode-free-glm` など）で除外する。
+   - レート制限か provider の拒否で失敗したら、`delegation route --exclude <provider>` で引き直す。たとえば Luna max が Codex に拒否されたら、`--exclude codex` を付ける。
    - それ以外の失敗では、失敗した委譲先名（`codex-luna-max`、`codex-terra` など）を `--exclude` に渡して引き直す。
    - 最初の推奨に付いていた `失敗時:` の行は使わない。引き直す前の枠の状態で選んだ次点だからである。
    - 引き直した `推奨:` に渡す。その推奨に `失敗時:` の行が付いていても（実績のない推奨）、推奨の委譲先を起動する。起動しなければ実績が増えないためである。それが失敗したら、`失敗時:` の委譲先に 1 回だけ渡す。
@@ -67,7 +66,7 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
    - kind が review のときは、使う条件を次の 2 つとする: Document Workflow の round でその回に起動する reviewer が 2 名以上いること、`scope-justification-reviewer` がその中にいること。使うのはその 1 名にだけである。
    - 前の round で pass して引き継がれた reviewer はカウントしない。reviewer が 1 名だけの review では、見落としを拾う人がいないため使わない。
    - 依頼の `model:` は `推奨:` の行から、`effort:` は `試す effort:` の行から取る。残りの reviewer は `推奨:` の行の effort で起動する。
-5. 結果を検証して採否を決めたら `delegation record` で記録する。Claude Code は `delegation-budget` Mod の通知、Codex の Go 委譲は `delegation offload` が返す ID を使う。Codex の native subagent に pending がなければ、実際に使った model/effort を `record --manual --harness codex-cli` に渡す。Workflow の reviewer 実行台帳と、採否の delegation 台帳は別物であるため、`workflow-cli sync` だけでは採否を記録したことにならない。メインループ自身の判断の誤りは委譲先の欠陥にせず、note に書く。
+5. 結果を検証して採否を決めたら `delegation record` で記録する。Claude Code は `delegation-budget` Mod の通知、Codex の native subagent に pending がなければ、実際に使った model/effort を `record --manual --harness codex-cli` に渡す。Workflow の reviewer 実行台帳と、採否の delegation 台帳は別物であるため、`workflow-cli sync` だけでは採否を記録したことにならない。メインループ自身の判断の誤りは委譲先の欠陥にせず、note に書く。
 6. 後から委譲の結果に欠陥が見つかったら、`delegation amend` で記録する。
    - 発見者は `delegation amend <id> --later-defect <main|user|reviewer|ci|other>` に書く。原因の帰属は `--attribution <delegate|main|unknown>` で別に指定する。メインループが見つけた委譲先の欠陥なら、発見者は main、帰属は delegate である。帰属を判断できなければ unknown とし、省略した値と旧記録も unknown として扱う。
    - 採否を訂正するときは、別の呼び出しで `delegation amend <id> --verdict <adopted|patched|redone|discarded> --reason <理由>` を実行する。欠陥の報告だけでは採否は変わらない。元の採否は残り、訂正を追記する。同じ実効採否への再指定は追記しない。
@@ -79,7 +78,7 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
    - それ以外の kind の cell（impl×S など）: 比較する reviewer がいない。`delegation review` は同じ cell に、現行の effort と試した effort の組の行を出す。その行の数値（adopted 率、委譲先の欠陥、所要時間）を比較する。
    - 比較した結果、effort を下げてよいと判断したら、`destinations.ts` の effort を書き換える変更をユーザーに提案する。route は effort を自動で選ばない。
 
-外部の委譲先への渡し方は次のとおりである。commit は委譲せず、メインループが行う。
+Codex への渡し方は次のとおりである。commit は委譲せず、メインループが行う。
 
 - **Codex CLI（GPT-6.1 Terra・GPT-6.1 Sol・GPT-6 Luna effort max）**: route では `codex Terra` 等と表示される。Sol は impl と mechanical にだけ出て、起動の形は Terra と同じである。Workflow reviewer は、リファレンススキルの harness 別の経路を使う。一般の委譲は `delegation launch` を標準として使う。
   - Document Workflow 未承認時、Claude Code の DW-16 は生 `codex` を拒否する。
@@ -103,42 +102,6 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
   - 書き込み委譲には `git-worktree-create` で作った worktree を使う。起動前に `git worktree list --porcelain` で登録先を確認し、`-C` に渡すパスの `realpath` が対象 worktree の最上位と一致することを確認する。
   - 配置場所の名前だけで書き込み可否を判断しない。実行環境がその worktree への書き込みを許可していることも確認する。
   - rescue（`codex:codex-rescue` の Agent か `/codex:rescue` スキル）は、route に従う委譲には使わない。rescue 経由の委譲は記録にモデルと effort が残らないため、route の比較に入らない。モデルを付けなければ Codex の設定ファイルの既定モデルで動き、effort に max も渡せない。行き詰まったときに別の視点を求める使い方は残る。
-- **OpenCode Go と OpenCode の Sarashina**: route に従う委譲は、両 harness とも `delegation offload` から起動する。casm の OpenCode の worker（`casm spawn opencode`）は入口を通らず、OpenCode Go のモデルだけを受け、bash と Web を使える。送ってよい範囲は、呼び出し側が下の「外部へ送ってよいかの判断」の表の private-ok までで判断する。無料モデルと Sarashina は入口からだけ使う。`delegation offload` の手順は次のとおりである。
-  1. brief を、作業ツリーの外（`mktemp -d` が出力したディレクトリ）にファイルで書く。自身が所有する通常のファイルにする。symlink は拒否される。秘密情報に見える文字列と、添付に見える `@` も拒否される。
-     入口は、秘密情報を含みうるファイル（`.env`、鍵、credentials など）がある作業ツリーも拒否する。委譲は `git-worktree-create` で作った worktree から行う。
-  2. `delegation offload --exposure <private-ok|external-ok> --model <model> --brief-file <brief の絶対パス>` を shell tool で起動する。`private-ok` は入口が認める OpenCode Go のモデルだけに渡せる。route が勧めた値をそのまま使う。起動の行に `--variant` があれば、その値も省かず渡す。DeepSeek の `--variant high` を省くと、記録の effort は `unknown` になり、DeepSeek の集計に入らない。作業ツリーを指すときは `--dir <絶対パス>`、plan を渡すときは `--plan <絶対パス>` を追加する。Sarashina の model は `sarashina/sarashina3.2-mini-thinking` である。`--dir` を省くと cwd が起動ディレクトリになる。起動ディレクトリは git の作業ツリーの最上位でなければならない。書き込ませるときだけ `--write` を付ける。
-  3. 入口が起動を拒否すると、終了コード 1 で理由が stderr に出る。opencode の設定と保存済み認証を確認した記録（`verified.json`）がまだないうちは、どの委譲も拒否される。許可外 provider の保存済み認証で停止した場合も検査を緩めず、認証を勝手に削除せず、理由と復旧に必要な判断をユーザーへ返す。
-  4. `--write` を付けた委譲が終わると、変更されたファイルのパスが stderr に出る。メインループが差分を全部読んでから、テストや hook を起動する。
-  - OpenCode Go は、route の推奨か試す候補として出たら使う。自身のリポジトリで、顧客の作業でないことを確認したら、route に `--exposure private-ok` を渡して実行する。確認する例は、origin の所有者が自身であることと、brief に顧客名や契約の情報がないことである。実装・調査で route が勧めるモデルは `opencode-go/deepseek-v4.1-flash` であり、起動の行には `--variant high` が付く。private-ok で送れるのは Go の委譲先である。Go の使用量は公式 API から取得する。
-  - Sarashina は、route の推奨か試す候補に出たときだけ使う。出るのは規模 S の委譲で、route を起動した場所のリポジトリが github.com の公開リポジトリのときに限る。鍵は `opencode auth login` で保存しておく（opencode.db に入る）。環境変数の `SARASHINA_API_KEY` は読まれない。brief に入れてよいのは、push 済みの tracked ファイルと公開の情報だけである。`.tmp/`、`.env`、未 commit の差分、他のリポジトリと会話の非公開の内容は入れない。入力は学習に使われうる。route が判定するのは起動した場所のリポジトリだけなので、brief の中身はメインループが絞る。
-
-#### 外部へ送ってよいかの判断
-
-OpenCode への委譲では、brief と agent が読んだ内容が提供側へ送られる。外部送信の可否は、agent が起動ディレクトリで読める範囲全体を対象に判断する。未 push の差分と未追跡のファイルも含む。送った内容は提供側に学習され、保持されるものとして判断する。
-
-Document Workflow の外で `--exposure external-ok` を渡してよいのは、送られる範囲の全体と brief が、公開済みか公開してよいものだけのときである。`--exposure private-ok` を渡してよいのは、それに加えて自身の非公開までのときである。範囲は次の区分で判断する。
-
-| 区分         | 例                                           | external-ok | private-ok |
-| ------------ | -------------------------------------------- | ----------- | ---------- |
-| 公開済み     | push 済みの公開リポジトリの tracked ファイル | よい        | よい       |
-| 公開予定     | 公開リポジトリでこれから push する差分       | よい        | よい       |
-| 自分の非公開 | 自分の private リポジトリ、未 commit の差分  | よくない    | よい       |
-| 自分の非公開 | `.tmp/`、記憶と学び                          | よくない    | よい       |
-| 他人の非公開 | 他人のリポジトリ、顧客の作業                 | よくない    | よくない   |
-| 秘密情報     | `.env`                                       | よくない    | よくない   |
-
-`.tmp/` と記憶と学びは agent の読み取り禁止に入っているため、agent は読めない。private-ok で渡せるのは、メインループが brief に書いた分だけである。
-
-external-ok の brief は、承認された Task の本文と作業ツリーの中の内容だけで組む。research.md、ほかの workflow dir の文書、記憶と学び、`.env` の値は貼らない。private-ok の brief には、自身の作業の research.md、workflow dir の文書、記憶と学びも貼ってよい。`.env` の値はどちらでも貼らない。これは規約であり、仕組みでは防げない。
-
-Document Workflow では、承認済み plan-N の Task の `**外部送信**:` 行を確認する。
-その値が `可` のときだけ、`--exposure external-ok` か `--exposure private-ok` を渡せる。
-`可` は公開範囲を区別しないため、private-ok で送る Task は `**外部送信**: 可 (private-ok)` と書き、承認する人がどちらで送るかを読めるようにする。
-値はその行だけから読み、「ただし Task 2 は可」のような別の行や文は許可として扱わない。
-`可` の Task を含む plan-N は委任で通らず、人間の承認が必要である。
-送る範囲を公開済み・公開予定・非公開のどの区分とするかは、Document Workflow の外と同じテーブルで判断する。
-
-OpenCode の委譲先 agent は、bash と組み込みの grep を使えない。検索には `safe_grep` を使える。テスト・型検査・lint・整形（以下、検査）は `sandbox_run` で実行できる。`sandbox_run` は sandbox の中で offload-run を起動し、作業ツリーのコピーの上で実行する。検査が書いたファイルはコピーに残るだけで、作業ツリーに書き戻すのは `fmt` の整形だけである。sandbox の中では落ちるテストもあるため、委譲先の検査結果は完了の証拠にしない。戻ってきた出力と差分は信頼できない入力として扱う。メインループが差分を全部読んでから、sandbox の外で検査を流し直す。
 
 複数の委譲を並行実行するときは、Claude Code では Bash の `run_in_background`、Codex では実在する shell tool の session ID と継続取得で個別に管理する。native subagent は collaboration の完了通知を使う。単一シェルの `&` と `wait` にまとめず、進捗は個別ジョブの完了結果でカウントする。`pgrep` は子シェルや起動用プロセスもカウントするため使わない。
 
@@ -191,4 +154,4 @@ Document Workflow の plan 承認後、**最初の実装書き込みの前に**�
 ## 届く経路
 
 Claude Code では委譲の前に、このスキルが未読なら hook が停止して読むよう求める。
-対象は `delegation launch`、`delegation offload`、`codex exec` である。`model` を省いた Agent の起動の後にも hook が案内する。Codex では AGENTS.md から参照し、同じ hook の発火を前提にしない。
+対象は `delegation launch` と `codex exec` である。`model` を省いた Agent の起動の後にも hook が案内する。Codex では AGENTS.md から参照し、同じ hook の発火を前提にしない。

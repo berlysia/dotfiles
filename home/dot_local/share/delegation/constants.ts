@@ -27,12 +27,6 @@ export const LAG_TIE_POINTS = 5;
 export const SURPLUS_MIN_POINTS = 25;
 /** Rule 1: external adoption rate must beat Claude's by this many points. */
 export const RECORD_GAP_POINTS = 15;
-/**
- * Rule 0: with too few sonnet records to compare against, a free model whose
- * adoption rate is under this percent is dropped. Provisional; `delegation
- * review` is where it gets revisited.
- */
-export const FREE_ADOPTION_FLOOR = 70;
 /** Below this many records a group shows n<5 instead of a rate. */
 export const MIN_RECORDS = 5;
 export const LAPSE_RATIO_MAX_PERCENT = 30;
@@ -79,35 +73,4 @@ export const KNOWN_MODELS: readonly string[] = [
   "gpt-6-luna",
   "gpt-6.1-sol",
   "zai-coding-plan/glm-5.3",
-  "sarashina/sarashina3.2-mini-thinking",
-  "opencode-go/kimi-k2.7-code",
-  "opencode-go/glm-5.3-flash",
-  "opencode-go/gpt-6-luna",
-  "opencode-go/deepseek-v4.1-flash",
-  "opencode/deepseek-v4.1-flash-free",
-  "opencode/glm-5.3-flash-free",
 ];
-
-/**
- * Whether a delegation's content may leave the machine. Ordered by width:
- * private-ok lets the owner's own non-public content go to the paid OpenCode
- * Go models only; external-ok lets it go to every sending-out destination.
- */
-export type Exposure = "closed" | "private-ok" | "external-ok";
-export const EXPOSURES: readonly Exposure[] = [
-  "closed",
-  "private-ok",
-  "external-ok",
-];
-export function isExposure(v: string): v is Exposure {
-  return (EXPOSURES as readonly string[]).includes(v);
-}
-
-export const OFFLOAD_AGENT_READ = "worktree-read";
-export const OFFLOAD_AGENT_EDIT = "worktree-edit";
-export function offloadAgentName(write: boolean): string {
-  return write ? OFFLOAD_AGENT_EDIT : OFFLOAD_AGENT_READ;
-}
-
-/** Directory name under the ledger dir for verified.json and offload.log. */
-export const OFFLOAD_DIR_NAME = "offload";

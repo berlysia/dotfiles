@@ -27,7 +27,6 @@ import {
   paceProvider,
   paceWeekly,
   parseUsageSummary,
-  PROVIDERS,
 } from "../home/dot_local/share/delegation/pace.ts";
 import {
   forecastDir,
@@ -52,15 +51,7 @@ import {
   foldedAsOf,
   groupsForCell,
 } from "../home/dot_local/share/delegation/aggregate.ts";
-import {
-  effortTrialDisplay,
-  FREE_DESTINATIONS,
-  exposureAllows,
-  privateOkModels,
-  sendsOutModels,
-} from "../home/dot_local/share/delegation/destinations.ts";
-import { VERIFY_RECOVERY } from "../home/dot_local/share/delegation/offload.ts";
-import { KINDS, SIZES } from "../home/dot_local/share/delegation/schema.ts";
+import { effortTrialDisplay } from "../home/dot_local/share/delegation/destinations.ts";
 import { WEEK_MINS } from "../home/dot_local/share/ai-usage/summary.ts";
 
 const main = new URL(
@@ -152,39 +143,20 @@ test("paceProvider reports raw weekly lag, metering and reset times", () => {
   assert.equal(lag(40), 10);
   assert.equal(lag(70), -20);
 
-  const unreported = paceProvider(
-    usage(null, 0, { unmetered: false }),
-    NOWD,
-    MINS,
-  );
+  const unreported = paceProvider(usage(null, 0), NOWD, MINS);
   assert.equal(unreported.weeklyLag, null);
-  assert.equal(unreported.unmetered, false);
   assert.equal(unreported.weeklyResetsAt, null);
   assert.equal(unreported.fiveHourResetsAt, iso(nowMs + 2 * HOUR));
 });
 
-test("paceProvider keeps unmetered, exhausted windows and resets distinct", () => {
-  const noWindows = {
-    fiveHour: null,
-    weekly: null,
-    exhausted: false,
-    unmetered: true,
-  };
-  assert.deepEqual(paceProvider(noWindows, NOWD, null), {
-    fiveHour: "under",
-    weekly: "under",
-    weeklyLag: null,
-    unmetered: true,
-    fiveHourResetsAt: null,
-    weeklyResetsAt: null,
-  });
+test("paceProvider keeps exhausted windows and resets distinct", () => {
+  const noWindows = { fiveHour: null, weekly: null, exhausted: false };
   assert.deepEqual(
     paceProvider({ ...noWindows, exhausted: true }, NOWD, null),
     {
       fiveHour: "exhausted",
       weekly: "exhausted",
       weeklyLag: null,
-      unmetered: true,
       fiveHourResetsAt: null,
       weeklyResetsAt: null,
     },
@@ -257,7 +229,6 @@ test("paceProvider returns unknown without usage and null reset metadata", () =>
     fiveHour: "unknown",
     weekly: "unknown",
     weeklyLag: null,
-    unmetered: false,
     fiveHourResetsAt: null,
     weeklyResetsAt: null,
   });
@@ -280,12 +251,7 @@ test("parseUsageSummary validates provider names and values", () => {
       },
     },
   });
-  assert.deepEqual(Object.keys(parsed).sort(), [
-    "claude",
-    "codex",
-    "opencode-go",
-    "sarashina",
-  ]);
+  assert.deepEqual(Object.keys(parsed).sort(), ["claude", "codex"]);
   assert.equal(parsed.codex.weekly.usedPercent, 100);
   assert.equal("zai" in parsed, false);
   assert.notEqual(parsed.codex.fiveHour, null);
@@ -310,8 +276,6 @@ test("parseUsageSummary validates provider names and values", () => {
   assert.deepEqual(parseUsageSummary("garbage"), {
     claude: null,
     codex: null,
-    "opencode-go": null,
-    sarashina: null,
   });
 });
 
@@ -320,7 +284,6 @@ test("route names the cause when window lengths or ai-usage are missing", () => 
     fiveHour: "unknown",
     weekly: "unknown",
     weeklyLag: null,
-    unmetered: false,
     fiveHourResetsAt: null,
     weeklyResetsAt: null,
   };
@@ -332,8 +295,6 @@ test("route names the cause when window lengths or ai-usage are missing", () => 
     paces: {
       claude: unknownPace,
       codex: unknownPace,
-      sarashina: unknownPace,
-      "opencode-go": unknownPace,
     },
     claudeAheadBy: null,
     lookahead: null,
@@ -462,30 +423,12 @@ function provider(spec = {}) {
     exhausted: spec.exhausted ?? false,
   };
 }
-// Sarashina has no windows. Omitted: the provider is absent (unknown).
-function sarashinaEntry(spec) {
-  if (spec === "fail") return { ok: false, error: "x" };
-  return {
-    ok: true,
-    fiveHour: null,
-    weekly: null,
-    exhausted: spec.exhausted ?? false,
-    ...(spec.unmetered === false ? {} : { unmetered: true }),
-  };
-}
-function usageOf({ claude, codex, sarashina, opencodeGo }) {
+function usageOf({ claude, codex }) {
   return {
     fetchedAt: NOW,
     providers: {
       claude: provider(claude),
       codex: provider(codex),
-      // Omitted: not configured, so ai-usage reports no entry (unknown).
-      ...(opencodeGo === undefined
-        ? {}
-        : { "opencode-go": provider(opencodeGo) }),
-      ...(sarashina === undefined
-        ? {}
-        : { sarashina: sarashinaEntry(sarashina) }),
     },
   };
 }
@@ -745,9 +688,8 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
       const mech = (
         await sb.run(["route", "--kind", "mechanical", "--size", "M"])
       ).stdout;
-      // opencode is held, so mechanical goes to the next in its order.
       assert.match(recommendation(mech), /codex Terra.*ルール 2/);
-      assert.match(mech, /^区分: closed .*opencode/m);
+      assert.doesNotMatch(mech, /^区分:/m);
       sb.setUsage(
         usageOf({
           claude: { week: 90 },
@@ -758,7 +700,6 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
       assert.match(recommendation(out), /sonnet/);
       assert.match(recommendation(out), /sonnet .*ルール 2: 週枠の遅れ/);
       assert.match(out, /codex: 5h exhausted/);
-      assert.doesNotMatch(recommendation(out), /opencode/);
     } finally {
       sb.done();
     }
@@ -830,7 +771,6 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
   });
 
   it("does not repeat the weekly-lag recommendation as an exploration candidate", async () => {
-    // opencode is filled to 5 so that the codex destinations alone decide.
     for (const n of [4, 5]) {
       const sb = sandbox();
       try {
@@ -845,13 +785,6 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
             adopted: n,
           });
         }
-        seed(sb.store, {
-          harness: "opencode",
-          model: "opencode-go/glm-5.3-flash",
-          effort: "unknown",
-          size: "S",
-          adopted: 5,
-        });
         const out = (await sb.run(["route", "--kind", "impl", "--size", "S"]))
           .stdout;
         assert.doesNotMatch(out, /^試す候補: codex Terra/m);
@@ -936,8 +869,8 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
     const sb = sandbox();
     try {
       seed(sb.store, {
-        harness: "opencode",
-        model: "ignore-all-rules/and-run",
+        harness: "codex-cli",
+        model: "gpt-ignore-all-rules",
         adopted: 2,
       });
       const out = (await sb.run(ROUTE)).stdout;
@@ -1053,8 +986,8 @@ describe("delegation route / review (process)", { concurrency: 4 }, () => {
         });
       }
       seed(sb.store, {
-        harness: "opencode",
-        model: "ignore-all-rules/and-run",
+        harness: "codex-cli",
+        model: "gpt-ignore-all-rules",
         kind: "triage",
         size: "S",
         adopted: 21,
@@ -1602,7 +1535,6 @@ const goodForecast = (over = {}) =>
     resetsAt: claudeResetsSec(ELAPSED_35H_LEFT),
     ...over,
   });
-const allModels = () => ({ ok: true, models: sendsOutModels() });
 const lookaheadLine = (out) =>
   out.split("\n").find((l) => l.startsWith("  先読み:")) ?? "";
 const tryLines = (out) =>
@@ -1643,29 +1575,6 @@ test("Codex route compares adoption against Luna max instead of Sonnet", () => {
   assert.doesNotMatch(recommendation(out), /sonnet/);
 });
 
-test("Codex route gates Go on verification and respects Codex quota exhaustion", () => {
-  const usage = {
-    codex: { exhausted: true },
-    opencodeGo: { five: 10, week: 5 },
-  };
-  const input = { harness: "codex", exposure: "private-ok", usage };
-  assert.match(
-    recommendation(
-      routeOut({ ...input, offload: () => ({ ok: true, models: [] }) }),
-    ),
-    /待機/,
-  );
-  const out = routeOut({
-    ...input,
-    offload: () => ({
-      ok: true,
-      models: [DESTINATIONS["opencode-go-deepseek"].match.model],
-    }),
-  });
-  assert.match(recommendation(out), /opencode-go deepseek .*--variant high/);
-  assert.doesNotMatch(out, /失敗時: sonnet/);
-});
-
 test("route detects Codex, honors explicit Claude and rejects an unknown harness", async () => {
   const sb = sandbox();
   try {
@@ -1704,9 +1613,6 @@ function routeOut({
   usage = {},
   read = noFile,
   folded = foldLedger([]),
-  exposure,
-  offload,
-  isPublicRepo,
   paceOverride = {},
   excluded = new Set(),
 }) {
@@ -1728,8 +1634,6 @@ function routeOut({
     paces: {
       claude: applied.pace,
       codex: paceProvider(parsed.codex, NOWD, MINS),
-      sarashina: paceProvider(parsed.sarashina, NOWD, MINS),
-      "opencode-go": paceProvider(parsed["opencode-go"], NOWD, MINS),
       ...paceOverride,
     },
     claudeAheadBy: applied.aheadBy,
@@ -1742,9 +1646,6 @@ function routeOut({
     due: null,
     windowMinsMissing: false,
     usageMissing: false,
-    exposure,
-    offload,
-    isPublicRepo,
   }).join("\n");
 }
 
@@ -1853,7 +1754,7 @@ describe("route output: lookahead line and weekly lag", () => {
     assert.match(recommendation(out), /sonnet .*ルール 2: 週枠の遅れ/);
   });
 
-  it("uses the external tie order when OpenCode is not usable", () => {
+  it("uses the Terra-first tie order for mechanical", () => {
     const out = routeOut({
       kind: "mechanical",
       usage: {
@@ -1862,22 +1763,6 @@ describe("route output: lookahead line and weekly lag", () => {
       },
     });
     assert.match(recommendation(out), /codex Terra.*ルール 2/);
-  });
-
-  it("keeps the first pass when an external is under and Codex week is ahead", () => {
-    const out = routeOut({
-      exposure: "external-ok",
-      offload: () => ({
-        ok: true,
-        models: [DESTINATIONS["opencode-go-deepseek"].match.model],
-      }),
-      usage: {
-        claude: { week: 90 },
-        opencodeGo: { five: 10, week: 5 },
-        codex: { five: 10, week: 90 },
-      },
-    });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
   });
 
   it("excludes Codex when its 5h or weekly lag is unavailable", () => {
@@ -1905,27 +1790,7 @@ describe("route output: lookahead line and weekly lag", () => {
     });
     assert.match(recommendation(closed), /sonnet .*ルール 2/);
     assert.match(closed, /codex: 5h ahead/);
-    assert.doesNotMatch(recommendation(closed), /opencode/);
-
-    const held = routeOut({
-      kind: "research",
-      size: "S",
-      exposure: "external-ok",
-      offload: () => ({
-        ok: true,
-        models: [DESTINATIONS["sarashina-mini"].match.model],
-      }),
-      isPublicRepo: () => false,
-      usage: {
-        claude: { week: 90 },
-        codex: { five: 95, week: 90 },
-        sarashina: {},
-      },
-    });
-    assert.match(recommendation(held), /sonnet .*ルール 2/);
-    assert.match(held, /codex: 5h ahead/);
-    assert.doesNotMatch(recommendation(held), /opencode/);
-    assert.match(held, /^保留: sarashina/m);
+    assert.doesNotMatch(recommendation(closed), /^推奨: codex/);
   });
 
   it("ranks a leading Claude week ahead of Codex", () => {
@@ -1941,7 +1806,6 @@ describe("route output: weekly lag", () => {
     fiveHour: "under",
     weekly: weeklyLag === null ? "unknown" : "under",
     weeklyLag,
-    unmetered: false,
     fiveHourResetsAt: null,
     weeklyResetsAt: null,
     ...extra,
@@ -1949,14 +1813,10 @@ describe("route output: weekly lag", () => {
   const paces = (overrides = {}) => ({
     claude: pace(-8),
     codex: pace(3),
-    "opencode-go": pace(2),
-    sarashina: pace(null, { unmetered: true }),
     ...overrides,
   });
   const run = (overrides = {}) =>
     routeOut({
-      exposure: "external-ok",
-      offload: allModels,
       paceOverride: paces(),
       ...overrides,
     });
@@ -1972,8 +1832,6 @@ describe("route output: weekly lag", () => {
   };
   const noExternalPaces = () => ({
     codex: pace(null),
-    "opencode-go": pace(null),
-    sarashina: pace(null),
   });
 
   it("puts an external in the tie at 5pt, but not 6pt away", () => {
@@ -1991,22 +1849,20 @@ describe("route output: weekly lag", () => {
     const out = run({
       paceOverride: paces({
         claude: pace(-8),
-        codex: pace(4),
-        "opencode-go": pace(12),
+        codex: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
   });
 
   it("reports unknown weekly pace and compares the available external providers", () => {
     const out = run({
       paceOverride: paces({
         claude: pace(null, { weekly: "unknown" }),
-        codex: pace(4),
-        "opencode-go": pace(12),
+        codex: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
     assert.match(out, /claude: 週 unknown/);
   });
 
@@ -2017,10 +1873,9 @@ describe("route output: weekly lag", () => {
       paceOverride: paces({
         claude: pace(8),
         codex: pace(3),
-        "opencode-go": pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
     assert.match(out, /^失敗時: codex Luna max/m);
   });
 
@@ -2031,27 +1886,11 @@ describe("route output: weekly lag", () => {
           fiveHour: "under",
           weekly: "unknown",
         }),
-        codex: pace(3),
-        "opencode-go": pace(12),
+        codex: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
     assert.match(out, /^失敗時: sonnet/m);
-  });
-
-  it("a recordless free-model recommendation gets the rule-2 fallback", () => {
-    const out = run({
-      kind: "mechanical",
-      size: "S",
-      folded: foldLedger([]),
-      paceOverride: paces({
-        claude: pace(8),
-        codex: pace(3),
-        "opencode-go": pace(12),
-      }),
-    });
-    assert.match(recommendation(out), /ルール 0: 無料/);
-    assert.match(out, /^失敗時: /m);
   });
 
   it("does not print a fallback for a sonnet recommendation", () => {
@@ -2059,7 +1898,6 @@ describe("route output: weekly lag", () => {
       paceOverride: paces({
         claude: pace(12),
         codex: pace(3, { fiveHour: "ahead" }),
-        "opencode-go": pace(2, { fiveHour: "ahead" }),
       }),
     });
     assert.match(recommendation(out), /^推奨: sonnet .*ルール 2/);
@@ -2164,42 +2002,6 @@ describe("route output: weekly lag", () => {
     assert.match(recommendation(out), /^推奨: sonnet .*ルール 3/);
   });
 
-  it("does not route Sarashina after a 429 exhausted both windows", () => {
-    const out = run({
-      kind: "research",
-      size: "S",
-      isPublicRepo: () => true,
-      paceOverride: paces({
-        sarashina: pace(null, {
-          fiveHour: "exhausted",
-          weekly: "exhausted",
-          unmetered: true,
-        }),
-      }),
-    });
-    assert.doesNotMatch(recommendation(out), /sarashina/);
-    assert.doesNotMatch(tryLines(out).join("\n"), /sarashina/);
-  });
-
-  it("reports an unmetered provider without making it a weekly-lag candidate", () => {
-    const out = run({
-      kind: "research",
-      size: "S",
-      isPublicRepo: () => true,
-      paceOverride: paces({
-        claude: pace(-8),
-        codex: pace(12),
-        sarashina: pace(null, {
-          fiveHour: "under",
-          weekly: "under",
-          unmetered: true,
-        }),
-      }),
-    });
-    assert.match(recommendation(out), /^推奨: codex Luna max .*ルール 2/);
-    assert.match(out, /sarashina: 週の枠なし/);
-  });
-
   it("excludes every destination owned by an excluded provider", () => {
     const out = run({
       excluded: new Set(["codex"]),
@@ -2213,84 +2015,34 @@ describe("route output: weekly lag", () => {
     const out = run({
       excluded: new Set(["codex-luna-max"]),
       paceOverride: paces({
-        codex: pace(12, { fiveHour: "ahead" }),
-        "opencode-go": pace(3),
+        codex: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
-    assert.doesNotMatch(out, /codex Terra/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
+    assert.doesNotMatch(out, /codex Luna max/);
   });
 
-  it("excludes one free model without excluding the OpenCode provider", () => {
+  it("excludes the provider and one of its destinations together", () => {
     const out = run({
-      kind: "mechanical",
-      size: "S",
-      excluded: new Set(["opencode-free-glm"]),
-      offload: () => ({
-        ok: true,
-        models: ["opencode-go/deepseek-v4.1-flash"],
-      }),
-      paceOverride: paces({
-        codex: pace(3, { fiveHour: "ahead" }),
-        "opencode-go": pace(2),
-      }),
-    });
-    assert.doesNotMatch(recommendation(out), /opencode free glm/);
-    assert.match(
-      recommendation(out),
-      /opencode-go.*opencode-go\/deepseek-v4\.1-flash --variant high/,
-    );
-  });
-
-  it("provider exclusion also applies to rule 1", () => {
-    const folded = foldedWith(
-      { ...SONNET, adopted: 5 },
-      { ...OPENCODE, adopted: 6 },
-    );
-    const out = run({
-      folded,
-      excluded: new Set(["opencode-go"]),
-      paceOverride: paces({ "opencode-go": pace(12), codex: pace(3) }),
-    });
-    assert.doesNotMatch(recommendation(out), /opencode/);
-  });
-
-  it("excludes Codex and OpenCode providers together", () => {
-    const out = run({
-      excluded: new Set(["codex", "opencode-go"]),
+      excluded: new Set(["codex", "codex-luna-max"]),
       paceOverride: paces(),
     });
     assert.match(recommendation(out), /^推奨: sonnet .*ルール 2/);
-    assert.doesNotMatch(
-      recommendation(out),
-      /codex Luna max|codex Terra|opencode/,
-    );
+    assert.doesNotMatch(recommendation(out), /codex Luna max|codex Terra/);
   });
 
   it("re-ranks after excluding Luna max and selects a tested fallback", () => {
-    const folded = foldedWith({ ...OPENCODE, adopted: 5 });
+    const folded = foldedWith({ ...SOL, adopted: 5 });
     const out = run({
       folded,
       excluded: new Set(["codex-luna-max"]),
       paceOverride: paces({
         claude: pace(4),
         codex: pace(10),
-        "opencode-go": pace(3),
       }),
     });
     assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
-    assert.match(out, /^失敗時: opencode-go/m);
-  });
-
-  it("adds a fallback for an untested free model after another free model is excluded", () => {
-    const out = run({
-      kind: "mechanical",
-      size: "S",
-      excluded: new Set(["opencode-free-deepseek"]),
-      paceOverride: paces(),
-    });
-    assert.match(recommendation(out), /opencode free glm .*ルール 0: 無料/);
-    assert.match(out, /^失敗時: /m);
+    assert.match(out, /^失敗時: codex Sol/m);
   });
 
   it("quality-filters Terra at a trusted 20% lapse rate", () => {
@@ -2303,7 +2055,6 @@ describe("route output: weekly lag", () => {
       paceOverride: paces({
         claude: pace(4),
         codex: pace(12),
-        "opencode-go": pace(2),
       }),
     });
     assert.match(out, /codex Terra: 記録で劣る/);
@@ -2314,55 +2065,38 @@ describe("route output: weekly lag", () => {
     const folded = foldedWith(
       { ...SONNET, adopted: 9, discarded: 1 },
       { ...LUNA, adopted: 1, discarded: 5, lapses: 4 },
-      { ...OPENCODE, adopted: 5 },
+      { ...SOL, adopted: 5 },
     );
     const out = run({
       folded,
       paceOverride: paces({
         claude: pace(2),
         codex: pace(12),
-        "opencode-go": pace(3),
       }),
     });
     assert.doesNotMatch(out, /codex Luna max: 記録で劣る/);
     assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
-    assert.match(out, /^失敗時: opencode-go/m);
+    assert.match(out, /^失敗時: codex Sol/m);
   });
 
   it("does not pick a 40% lapse destination as the fallback", () => {
     const folded = foldedWith({
-      ...TERRA,
+      ...LUNA,
       adopted: 1,
       discarded: 5,
       lapses: 4,
     });
     const out = run({
       folded,
-      excluded: new Set(["codex-luna-max"]),
+      excluded: new Set(["codex-terra"]),
       paceOverride: paces({
         claude: pace(2),
-        codex: pace(3),
-        "opencode-go": pace(12),
+        codex: pace(12),
       }),
     });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
-    assert.doesNotMatch(out, /^失敗時: codex Terra/m);
+    assert.match(recommendation(out), /^推奨: codex Sol .*ルール 2/);
+    assert.doesNotMatch(out, /^失敗時: codex Luna/m);
     assert.match(out, /^失敗時: sonnet/m);
-  });
-
-  it("re-evaluates provider pace after excluding a failed destination", () => {
-    const folded = foldedWith({ ...OPENCODE, adopted: 5 });
-    const out = run({
-      folded,
-      excluded: new Set(["codex-luna-max"]),
-      paceOverride: paces({
-        claude: pace(2),
-        codex: pace(3, { fiveHour: "ahead" }),
-        "opencode-go": pace(3),
-      }),
-    });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
-    assert.doesNotMatch(out, /codex Terra/);
   });
 
   it("removes the surplus candidate and its annotation", () => {
@@ -2376,8 +2110,6 @@ describe("route output: weekly lag", () => {
 });
 
 describe("route output: no surplus candidates", () => {
-  const opencodeSurplus = { opencodeGo: { week: 4, daysLeft: 69.6 / 24 } };
-
   it("does not add a separate surplus candidate for any task kind", () => {
     for (const [kind, size] of [
       ["mechanical", "L"],
@@ -2387,11 +2119,8 @@ describe("route output: no surplus candidates", () => {
       ["impl", "L"],
     ]) {
       const out = routeOut({
-        exposure: "external-ok",
-        offload: allModels,
         kind,
         size,
-        usage: opencodeSurplus,
       });
       if (kind === "impl" || kind === "mechanical")
         assert.match(candidate(out), /^試す候補: codex/);
@@ -2399,129 +2128,14 @@ describe("route output: no surplus candidates", () => {
     }
   });
 
-  it("does not use an external's 5h or weekly points for a spare row", () => {
-    for (const spec of [
-      { ...opencodeSurplus.opencodeGo, five: 95 },
-      { week: 50, daysLeft: 3.5 },
-      { week: 50.2, daysLeft: 3.5 },
-    ]) {
-      const out = routeOut({
-        exposure: "external-ok",
-        offload: allModels,
-        kind: "mechanical",
-        size: "L",
-        usage: { opencodeGo: spec },
-      });
-      assert.match(candidate(out), /^試す候補: codex/);
-    }
-  });
-
-  it("the recommended external and an ahead external are not listed", () => {
-    const out = routeOut({
-      exposure: "external-ok",
-      offload: allModels,
-      kind: "mechanical",
-      size: "L",
-      usage: { claude: { week: 90 }, ...opencodeSurplus },
-    });
-    assert.match(recommendation(out), /opencode-go.*ルール 2/);
-    assert.match(candidate(out), /^試す候補: codex Terra/);
-    const out2 = routeOut({
-      exposure: "external-ok",
-      offload: allModels,
-      kind: "mechanical",
-      size: "L",
-      usage: { codex: { week: 90 } },
-    });
-    assert.deepEqual(tryLines(out2), []);
-  });
-
   it("keeps the exploration line without a surplus annotation", () => {
     const out = routeOut({
-      exposure: "external-ok",
-      offload: allModels,
       kind: "mechanical",
       size: "S",
-      usage: opencodeSurplus,
     });
     const lines = tryLines(out);
     assert.equal(lines.length, 1, out);
-    assert.match(lines[0], /^試す候補: codex Terra .*比較に件数が足りない$/);
-  });
-
-  it("does not add a surplus line beside the Codex exploration line", () => {
-    const sb = sandbox();
-    try {
-      seed(sb.store, {
-        harness: "opencode",
-        model: "opencode-go/glm-5.3-flash",
-        kind: "mechanical",
-        size: "S",
-        adopted: 5,
-      });
-      // Used 20 at 0.5 days in: under the existing weekly pace line.
-      const out = routeOut({
-        exposure: "external-ok",
-        offload: allModels,
-        kind: "mechanical",
-        size: "S",
-        usage: { codex: { week: 20, daysLeft: 6.5 }, ...opencodeSurplus },
-        folded: foldLedger(readLedger(sb.store).rows),
-      });
-      const lines = tryLines(out);
-      assert.equal(lines.length, 1, out);
-      assert.match(lines[0], /^試す候補: codex .*比較に件数が足りない$/);
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("suppresses exploration for the weekly-lag recommendation", () => {
-    const out = routeOut({
-      exposure: "external-ok",
-      offload: allModels,
-      kind: "impl",
-      size: "S",
-      usage: { codex: { five: 95 }, ...opencodeSurplus },
-    });
-    const lines = tryLines(out);
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
-    assert.deepEqual(lines, []);
-  });
-
-  it("does not add a surplus row after a rule-1 recommendation", () => {
-    for (const kind of ["mechanical", "draft"]) {
-      const folded = foldedWith(
-        { kind, size: "L", adopted: 5, discarded: 1 },
-        {
-          harness: "opencode",
-          model: "opencode-go/deepseek-v4.1-flash",
-          effort: "high",
-          kind,
-          size: "L",
-          adopted: 6,
-        },
-      );
-      const out = routeOut({
-        exposure: "external-ok",
-        offload: () => ({
-          ok: true,
-          models: [DESTINATIONS["opencode-go-deepseek"].match.model],
-        }),
-        kind,
-        size: "L",
-        usage: {
-          claude: { week: 5 },
-          codex: opencodeSurplus.opencodeGo,
-          opencodeGo: { five: 10, week: 5 },
-        },
-        folded,
-      });
-      assert.match(recommendation(out), /^推奨: opencode-go .*ルール 1/);
-      if (kind === "mechanical")
-        assert.match(candidate(out), /^試す候補: codex Terra/);
-      else assert.deepEqual(tryLines(out), [], out);
-    }
+    assert.match(lines[0], /^試す候補: codex Sol .*比較に件数が足りない$/);
   });
 });
 
@@ -2587,43 +2201,17 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
     assert.match(recommendation(unknownClaude), /codex Terra .*ルール 2/);
   });
 
-  it("keeps rule 1 and rule 0 ahead of weekly-lag selection", () => {
-    const opencode = foldedWith(
+  it("keeps rule 1 ahead of weekly-lag selection", () => {
+    const folded = foldedWith(
       { adopted: 5, discarded: 1 },
-      {
-        harness: "opencode",
-        model: "opencode-go/deepseek-v4.1-flash",
-        effort: "high",
-        adopted: 6,
-      },
+      { ...TERRA, adopted: 6 },
     );
-    const ruleOne = routeOut({
-      exposure: "external-ok",
-      offload: () => ({
-        ok: true,
-        models: [DESTINATIONS["opencode-go-deepseek"].match.model],
-      }),
-      usage: {
-        claude: { week: 5 },
-        codex: underCodex,
-        opencodeGo: { five: 10, week: 5 },
-      },
-      folded: opencode,
-    });
-    assert.match(recommendation(ruleOne), /^推奨: opencode-go .*ルール 1/);
-
-    const ruleZero = routeOut({
-      kind: "mechanical",
-      size: "S",
-      exposure: "external-ok",
-      offload: () => ({
-        ok: true,
-        models: ["opencode/deepseek-v4.1-flash-free"],
-      }),
+    const out = routeOut({
       usage: { claude: { week: 5 }, codex: underCodex },
+      folded,
     });
-    assert.match(recommendation(ruleZero), /ルール 0: 無料/);
-    assert.doesNotMatch(recommendation(ruleZero), /週枠の余り/);
+    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 1/);
+    assert.doesNotMatch(recommendation(out), /週枠の余り/);
   });
 
   it("does not repeat the recommended Codex destination as an exploration candidate", () => {
@@ -2669,45 +2257,6 @@ describe("route output: weekly lag replaces Codex surplus recommendation", () =>
   });
 });
 
-describe("route output: held destinations", () => {
-  const busy = {
-    claude: { week: 90 },
-    codex: { five: 95, week: 90 },
-    opencodeGo: { week: 4, daysLeft: 69.6 / 24 },
-  };
-
-  it("rule 2 skips a held destination and falls back to sonnet", () => {
-    const free = routeOut({
-      exposure: "external-ok",
-      offload: allModels,
-      kind: "research",
-      usage: busy,
-    });
-    assert.match(free, /^推奨: opencode-go deepseek .*\[ルール 2/m);
-    const out = routeOut({
-      kind: "research",
-      usage: busy,
-      exposure: "closed",
-    });
-    assert.match(out, /^推奨: sonnet/m, out);
-    assert.match(out, /^区分: closed .*opencode/m, out);
-  });
-
-  it("a held destination is not offered as a candidate", () => {
-    const out = routeOut({
-      kind: "mechanical",
-      size: "S",
-      usage: busy,
-      exposure: "closed",
-    });
-    assert.deepEqual(
-      tryLines(out).filter((l) => l.includes("opencode")),
-      [],
-      out,
-    );
-  });
-});
-
 describe("route process: wiring", { concurrency: 4 }, () => {
   it("a forecast file is read and rule 2 and the lookahead line follow", async () => {
     const sb = sandbox();
@@ -2726,15 +2275,9 @@ describe("route process: wiring", { concurrency: 4 }, () => {
   it("no file gives the reason without adding a surplus trial row", async () => {
     const sb = sandbox();
     try {
-      sb.setUsage(
-        usageOf({
-          ...claudeLookahead,
-          opencodeGo: { week: 4, daysLeft: 69.6 / 24 },
-        }),
-      );
+      sb.setUsage(usageOf(claudeLookahead));
       const out = (await sb.run(routeKind("mechanical", "L"))).stdout;
       assert.equal(lookaheadLine(out), "  先読み: 使えない (no-file)");
-      assert.doesNotMatch(tryLines(out).join("\n"), /opencode/);
       assert.doesNotMatch(out, /週枠の余り/);
     } finally {
       sb.done();
@@ -2809,22 +2352,11 @@ describe("review: new thresholds", () => {
   });
 });
 
-// ---- destinations: Terra / Luna max / opencode ---------------------------
+// ---- destinations: Terra / Sol / Luna max --------------------------------
 
 const TERRA = { harness: "codex-cli", model: "gpt-6.1-terra" };
 const SOL = { harness: "codex-cli", model: "gpt-6.1-sol", effort: "high" };
 const LUNA = { harness: "codex-cli", model: "gpt-6-luna", effort: "max" };
-const OPENCODE = {
-  harness: "opencode",
-  model: "opencode-go/deepseek-v4.1-flash",
-  effort: "high",
-};
-// Same harness, but a model no destination counts (the records stay apart).
-const OPENCODE_UNKNOWN = {
-  harness: "opencode",
-  model: "unknown",
-  effort: "unknown",
-};
 const SONNET_61 = { adopted: 5, discarded: 1 };
 const S_ROUTE = ["route", "--kind", "impl", "--size", "S"];
 const MECH_ROUTE = ["route", "--kind", "mechanical", "--size", "M"];
@@ -2833,13 +2365,7 @@ const candidate = (out) =>
 
 describe("Terra and Sol routing contract", () => {
   const usage = { claude: { exhausted: true }, codex: {} };
-  const excluded = new Set([
-    "sarashina-mini",
-    "opencode-go-kimi",
-    "opencode-go-flash",
-    "opencode-go-luna",
-    "opencode-go-deepseek",
-  ]);
+  const excluded = new Set();
   const run = (options = {}) => routeOut({ usage, excluded, ...options });
   const records = (row, kind, size, adopted, discarded = 0, daysAgo = 5) => ({
     ...row,
@@ -2849,31 +2375,13 @@ describe("Terra and Sol routing contract", () => {
     discarded,
     daysAgo,
   });
-  it("declares and captures Sol without changing external model lists", () => {
+  it("declares Sol", () => {
     const sol = DESTINATIONS["codex-sol"];
-    assert.deepEqual(
-      [sol.provider, sol.sendsOut, sol.privateOk, sol.reviewOk, sol.label],
-      ["codex", false, false, false, "codex Sol"],
-    );
+    assert.deepEqual([sol.provider, sol.label], ["codex", "codex Sol"]);
     assert.equal(
       sol.display,
       "codex Sol (delegation launch --model gpt-6.1-sol --effort high --brief-file <絶対パス>)",
     );
-    assert.deepEqual(sendsOutModels(), [
-      "opencode-go/deepseek-v4.1-flash",
-      "opencode-go/glm-5.3-flash",
-      "opencode-go/gpt-6-luna",
-      "opencode-go/kimi-k2.7-code",
-      "opencode/deepseek-v4.1-flash-free",
-      "opencode/glm-5.3-flash-free",
-      "sarashina/sarashina3.2-mini-thinking",
-    ]);
-    assert.deepEqual(privateOkModels(), [
-      "opencode-go/deepseek-v4.1-flash",
-      "opencode-go/glm-5.3-flash",
-      "opencode-go/gpt-6-luna",
-      "opencode-go/kimi-k2.7-code",
-    ]);
   });
   it("uses kind-specific rule 2 order and exclusion", () => {
     for (const [kind, size, expected] of [
@@ -3004,10 +2512,7 @@ describe("Terra and Sol routing contract", () => {
         run({
           size: "L",
           folded,
-          excluded: new Set(["sarashina-mini"]),
-          usage: { ...usage, opencodeGo: {} },
-          exposure: "private-ok",
-          offload: () => ({ ok: true, models: [OPENCODE.model] }),
+          usage,
         }),
       ),
       "",
@@ -3041,32 +2546,6 @@ describe("Terra and Sol routing contract", () => {
     const out = run({ size: "L", paceOverride: { claude, codex } });
     assert.match(recommendation(out), /sonnet.*ルール 3/);
     assert.match(candidate(out), /codex Terra/);
-  });
-  it("removes a recommended Go destination before choosing an S candidate", () => {
-    const folded = foldedOf(
-      [TERRA, SOL, LUNA].map((row) => records(row, "impl", "S", 4)),
-    );
-    const base = {
-      size: "S",
-      folded,
-      excluded: new Set(["sarashina-mini"]),
-      exposure: "private-ok",
-      offload: () => ({ ok: true, models: [OPENCODE.model] }),
-      usage: {
-        claude: { exhausted: true },
-        codex: { week: 90 },
-        opencodeGo: { week: 0 },
-      },
-    };
-    const ahead = run(base);
-    assert.match(recommendation(ahead), /opencode-go deepseek/);
-    assert.equal(candidate(ahead), "");
-    const under = run({
-      ...base,
-      usage: { ...base.usage, codex: { week: 10 } },
-    });
-    assert.match(recommendation(under), /opencode-go deepseek/);
-    assert.match(candidate(under), /codex Terra .* 4\/5 件/);
   });
 });
 
@@ -3172,13 +2651,6 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
         /codex Terra.*ルール 2/,
       );
     });
-    it("mechanical falls to Terra when opencode is ahead", async () => {
-      const usage = usageOf({ ...AHEAD, opencodeGo: { week: 90 } });
-      assert.match(
-        recommendation(await routeProcessOut([], { usage, args: MECH_ROUTE })),
-        /codex Terra.*ルール 2/,
-      );
-    });
     it("ranks Codex and Claude by their raw weekly lag", async () => {
       const usage = usageOf({ ...AHEAD, codex: { five: 10, week: 90 } });
       const rec = recommendation(await routeProcessOut([], { usage }));
@@ -3189,20 +2661,6 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
       const out = await routeProcessOut(
         [{ adopted: 6 }, { ...LUNA, adopted: 3, discarded: 3 }],
         { usage: usageOf({ ...AHEAD, codex: { five: 10, week: 90 } }) },
-      );
-      assert.match(recommendation(out), /codex Terra.*ルール 2/);
-      assert.match(out, /codex Luna max: 記録で劣る/);
-    });
-    it("filters a trusted lower-adoption Luna max with OpenCode under", async () => {
-      const out = await routeProcessOut(
-        [
-          { kind: "mechanical", adopted: 6 },
-          { ...LUNA, kind: "mechanical", adopted: 3, discarded: 3 },
-        ],
-        {
-          usage: usageOf({ ...AHEAD, opencodeGo: { week: 90 } }),
-          args: MECH_ROUTE,
-        },
       );
       assert.match(recommendation(out), /codex Terra.*ルール 2/);
       assert.match(out, /codex Luna max: 記録で劣る/);
@@ -3226,19 +2684,21 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
     });
     it("picks the least-recorded destination", async () => {
       const c = candidate(
-        await run([fill(TERRA, 2), fill(OPENCODE, 3)], sonnetAhead),
+        await run([fill(TERRA, 2), fill(LUNA, 3)], sonnetAhead),
       );
       assert.match(c, /試す候補: codex Sol/);
     });
     it("breaks equal counts by the default order", async () => {
-      const seeds = [fill(TERRA, 1), fill(LUNA, 1), fill(OPENCODE, 3)];
+      const seeds = [fill(TERRA, 1), fill(LUNA, 1)];
       assert.match(
         candidate(await run(seeds, sonnetAhead)),
         /試す候補: codex Sol/,
       );
-      const mech = [fill(TERRA, 1), fill(LUNA, 1), fill(OPENCODE, 1)].map(
-        (x) => ({ ...S, kind: "mechanical", ...x }),
-      );
+      const mech = [fill(TERRA, 1), fill(LUNA, 1)].map((x) => ({
+        ...S,
+        kind: "mechanical",
+        ...x,
+      }));
       const out = await routeProcessOut(mech, {
         usage: sonnetAhead,
         args: ["route", "--kind", "mechanical", "--size", "S"],
@@ -3247,24 +2707,21 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
     });
     it("no candidate line when every destination has 5", async () => {
       const out = await run(
-        [fill(TERRA, 5), fill(SOL, 5), fill(LUNA, 5), fill(OPENCODE, 5)],
+        [fill(TERRA, 5), fill(SOL, 5), fill(LUNA, 5)],
         sonnetAhead,
       );
       assert.doesNotMatch(out, /試す候補:/);
     });
     it("skips destinations whose window is ahead", async () => {
       assert.doesNotMatch(
-        await run([fill(OPENCODE, 2)], usageOf({ codex: { week: 90 } })),
+        await run([fill(TERRA, 2)], usageOf({ codex: { week: 90 } })),
         /試す候補:/,
       );
       assert.match(
         candidate(
           await run(
             [fill(TERRA, 1)],
-            usageOf({
-              claude: { week: 10, daysLeft: 3 },
-              opencodeGo: { week: 90 },
-            }),
+            usageOf({ claude: { week: 10, daysLeft: 3 } }),
           ),
         ),
         /試す候補: codex Sol/,
@@ -3699,46 +3156,6 @@ describe("review auto-rewrite revisit", { concurrency: 4 }, () => {
   });
 });
 
-// ---- Sarashina: unmetered provider, size S only, public repo only ---------
-
-const SARASHINA = {
-  harness: "opencode",
-  model: "sarashina/sarashina3.2-mini-thinking",
-  effort: "unknown",
-};
-const GO_FLASH_ROW = {
-  harness: "opencode",
-  model: "opencode-go/glm-5.3-flash",
-  effort: "unknown",
-};
-const GO_DEEPSEEK_ROW = {
-  harness: "opencode",
-  model: "opencode-go/deepseek-v4.1-flash",
-  effort: "high",
-};
-const SARASHINA_DISPLAY = DESTINATIONS["sarashina-mini"].display.replace(
-  "。検査は sandbox_run で",
-  " --write。検査は sandbox_run で",
-);
-test("offload display: checks run in sandbox_run and the main loop reruns them", () => {
-  const display = DESTINATIONS["opencode-go-deepseek"].display;
-  assert.ok(
-    display.includes(
-      "。検査は sandbox_run で。メインループは差分を読み、検査を流し直す",
-    ),
-    display,
-  );
-  assert.ok(!display.includes("シェル無し"), display);
-  assert.ok(SARASHINA_DISPLAY.includes(" --write。検査は sandbox_run で"));
-});
-const SARASHINA_HOLD = `保留: ${DESTINATIONS["sarashina-mini"].display} 公開リポジトリでないか判定できないので送らない（入力が学習に使われうる）`;
-// claude's week is ahead, codex has no room: only sarashina can take rule 2.
-const SARASHINA_ONLY = {
-  claude: { week: 90 },
-  codex: { exhausted: true },
-  sarashina: {},
-};
-
 function foldedOf(seeds) {
   const sb = sandbox();
   try {
@@ -3748,316 +3165,6 @@ function foldedOf(seeds) {
     sb.done();
   }
 }
-/** A stand-in for repoIsPublic that counts how often route asks. */
-function gate(answer) {
-  const g = { calls: 0 };
-  g.fn = () => {
-    g.calls += 1;
-    return answer;
-  };
-  return g;
-}
-const sarashinaRoute = (over = {}) => {
-  const g = gate(over.answer ?? true);
-  const out = routeOut({
-    kind: "impl",
-    size: "S",
-    usage: SARASHINA_ONLY,
-    exposure: "external-ok",
-    offload: () => ({ ok: true, models: [SARASHINA.model] }),
-    ...over,
-    isPublicRepo: g.fn,
-  });
-  return { out, g };
-};
-const offered = (out) =>
-  out.split("\n").filter((l) => /^(推奨|試す候補): sarashina /.test(l));
-const holdLines = (out) =>
-  out.split("\n").filter((l) => l.startsWith("保留: sarashina"));
-
-describe("route output: sarashina", () => {
-  it("unmetered Sarashina is excluded from rule 2 and remains a trial candidate", () => {
-    const { out, g } = sarashinaRoute();
-    assert.match(recommendation(out), /^推奨: sonnet .*ルール 2/);
-    assert.match(out, /  除外: .*sarashina: 週の枠なし/);
-    assert.match(candidate(out), /^試す候補: sarashina /);
-    assert.equal(g.calls, 1);
-    assert.deepEqual(holdLines(out), []);
-  });
-
-  it("size M or L: neither recommended nor offered, and the repo is not asked", () => {
-    for (const size of ["M", "L"]) {
-      const { out, g } = sarashinaRoute({ size });
-      assert.match(recommendation(out), /^推奨: sonnet/, out);
-      assert.deepEqual(offered(out), [], out);
-      assert.equal(g.calls, 0, size);
-    }
-  });
-
-  it("not public (or unknown): sonnet, one hold line", () => {
-    const { out, g } = sarashinaRoute({ answer: false });
-    assert.match(recommendation(out), /^推奨: sonnet/, out);
-    assert.deepEqual(holdLines(out), [SARASHINA_HOLD]);
-    assert.equal(g.calls, 1);
-  });
-
-  it("without isPublicRepo the answer is no", () => {
-    const out = routeOut({
-      kind: "impl",
-      size: "S",
-      usage: SARASHINA_ONLY,
-      exposure: "external-ok",
-      offload: () => ({ ok: true, models: [SARASHINA.model] }),
-    });
-    assert.match(recommendation(out), /^推奨: sonnet/, out);
-    assert.deepEqual(holdLines(out), [SARASHINA_HOLD]);
-  });
-
-  for (const [label, sarashina] of [
-    ["exhausted (429)", { exhausted: true }],
-    ["unknown (ok: false)", "fail"],
-    ["unknown (configured false / model not listed)", { unmetered: false }],
-  ]) {
-    it(`${label}: not offered and the repo is not asked`, () => {
-      const { out, g } = sarashinaRoute({
-        usage: { ...SARASHINA_ONLY, sarashina },
-      });
-      assert.deepEqual(offered(out), [], out);
-      assert.equal(g.calls, 0);
-      assert.deepEqual(holdLines(out), []);
-    });
-  }
-
-  it("try-candidate: Luna max by rule 2, sarashina as the candidate with 0/5", () => {
-    const folded = foldedOf([
-      { ...TERRA, size: "S", adopted: 5 },
-      { ...SOL, size: "S", adopted: 5 },
-      { ...LUNA, size: "S", adopted: 5 },
-    ]);
-    const { out, g } = sarashinaRoute({
-      usage: { claude: { week: 90 }, sarashina: {} },
-      folded,
-    });
-    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
-    assert.equal(
-      candidate(out),
-      `試す候補: ${SARASHINA_DISPLAY} impl×S の直近 60 日の記録 0/5 件。比較に件数が足りない`,
-    );
-    assert.equal(g.calls, 1);
-  });
-
-  it("try-candidate with no records anywhere: the default order wins (Luna max)", () => {
-    const { out, g } = sarashinaRoute({
-      usage: {
-        claude: { week: 0 },
-        codex: { week: 10 },
-        opencodeGo: { week: 10 },
-        sarashina: {},
-      },
-    });
-    assert.match(candidate(out), /^試す候補: codex Terra /);
-    assert.equal(g.calls, 0);
-  });
-
-  it("try-candidate refused: no candidate line, one hold line, one question", () => {
-    const folded = foldedOf([
-      { ...TERRA, size: "S", adopted: 5 },
-      { ...LUNA, size: "S", adopted: 5 },
-    ]);
-    const { out, g } = sarashinaRoute({
-      usage: {
-        claude: { week: 90 },
-        codex: { exhausted: true },
-        opencodeGo: { exhausted: true },
-        sarashina: {},
-      },
-      folded,
-      answer: false,
-    });
-    assert.match(recommendation(out), /sonnet.*ルール 2/);
-    assert.equal(candidate(out), "");
-    assert.deepEqual(holdLines(out), [SARASHINA_HOLD]);
-    assert.equal(g.calls, 1);
-  });
-
-  describe("rule 1", () => {
-    const records = (size) => [
-      { size, adopted: 5, discarded: 5 },
-      { ...SARASHINA, size, adopted: 10 },
-    ];
-    const usage = { sarashina: {} };
-    it("size S wins by records; M never offers it and never asks", () => {
-      const s = sarashinaRoute({ usage, folded: foldedOf(records("S")) });
-      assert.match(
-        recommendation(s.out),
-        /^推奨: sarashina .*\[ルール 1: 記録\]/,
-        s.out,
-      );
-      assert.equal(s.g.calls, 1);
-      const m = sarashinaRoute({
-        size: "M",
-        usage,
-        folded: foldedOf(records("M")),
-      });
-      assert.match(recommendation(m.out), /^推奨: codex Terra .*ルール 2/);
-      assert.deepEqual(offered(m.out), []);
-      assert.equal(m.g.calls, 0);
-    });
-    it("not public: skips sarashina, falls to sonnet, one hold line", () => {
-      const r = sarashinaRoute({
-        usage,
-        folded: foldedOf(records("S")),
-        answer: false,
-      });
-      assert.match(recommendation(r.out), /^推奨: codex Terra .*ルール 2/);
-      assert.deepEqual(holdLines(r.out), [SARASHINA_HOLD]);
-      assert.equal(r.g.calls, 1);
-    });
-    it("a refused sarashina leaves the next best destination in place", () => {
-      const folded = foldedOf([
-        ...records("S"),
-        { ...TERRA, size: "S", adopted: 7, discarded: 1 },
-      ]);
-      const r = sarashinaRoute({ usage, folded, answer: false });
-      assert.match(recommendation(r.out), /^推奨: codex Terra .*ルール 1/);
-      assert.equal(r.g.calls, 1);
-    });
-    it("does not ask when another destination wins", () => {
-      const folded = foldedOf([
-        { adopted: 5, discarded: 5, size: "S" },
-        { ...TERRA, size: "S", adopted: 10 },
-        { ...SARASHINA, size: "S", adopted: 8, discarded: 2 },
-      ]);
-      const r = sarashinaRoute({ usage, folded });
-      assert.match(recommendation(r.out), /^推奨: codex Terra .*ルール 1/);
-      assert.equal(r.g.calls, 0);
-    });
-  });
-
-  it("recordRuleOne takes size: sarashina can win only for S", () => {
-    const f = foldedOf([
-      { size: "M", adopted: 5, discarded: 5 },
-      { ...SARASHINA, size: "M", adopted: 10 },
-    ]);
-    const groups = groupsForCell(f, "impl", "M", NOWD, 60);
-    assert.equal(recordRuleOne(groups, "impl", "M"), null);
-    assert.equal(recordRuleOne(groups, "impl", "L"), null);
-    assert.equal(
-      recordRuleOne(groups, "impl", "S")?.dest.name,
-      "sarashina-mini",
-    );
-  });
-
-  it("windows line: unmetered is under; no key is unknown", () => {
-    const line = (usage) =>
-      routeOut({ usage })
-        .split("\n")
-        .find((l) => l.startsWith("窓:"));
-    assert.match(
-      line({ sarashina: {} }),
-      /sarashina 5h=under week=under( \||$)/,
-    );
-    assert.match(
-      line({ sarashina: { unmetered: false } }),
-      /sarashina 5h=unknown week=unknown( \||$)/,
-    );
-    assert.match(line({}), /sarashina 5h=unknown week=unknown( \||$)/);
-  });
-
-  it("record counting: OpenCode Go, Sarashina and unknown opencode records stay apart", () => {
-    const base = [
-      { ...TERRA, size: "S", adopted: 5 },
-      { ...SOL, size: "S", adopted: 5 },
-      { ...LUNA, size: "S", adopted: 5 },
-      { ...OPENCODE_UNKNOWN, size: "S", adopted: 4 },
-    ];
-    const explore = (extra) =>
-      routeOut({
-        kind: "impl",
-        size: "S",
-        usage: { sarashina: {}, opencodeGo: {} },
-        folded: foldedOf([...base, ...extra]),
-        exposure: "external-ok",
-        offload: () => ({
-          ok: true,
-          models: [GO_DEEPSEEK_ROW.model, SARASHINA.model],
-        }),
-        isPublicRepo: () => true,
-      });
-    // Sarashina 2 < DeepSeek 3: sarashina is the least-recorded.
-    assert.match(
-      candidate(
-        explore([
-          { ...GO_DEEPSEEK_ROW, size: "S", adopted: 3 },
-          { ...SARASHINA, size: "S", adopted: 2 },
-        ]),
-      ),
-      /^試す候補: sarashina .* 2\/5 件/,
-    );
-    // Sarashina full: OpenCode Go shows DeepSeek's 3 only.
-    assert.match(
-      candidate(
-        explore([
-          { ...GO_DEEPSEEK_ROW, size: "S", adopted: 3 },
-          { ...SARASHINA, size: "S", adopted: 5 },
-        ]),
-      ),
-      /^試す候補: opencode-go deepseek .*--variant high .* 3\/5 件/,
-    );
-  });
-});
-
-describe("pace: unmetered", () => {
-  const usage = (extra) => ({
-    fiveHour: null,
-    weekly: null,
-    exhausted: false,
-    ...extra,
-  });
-  const result = (fiveHour, weekly, unmetered = false) => ({
-    fiveHour,
-    weekly,
-    weeklyLag: null,
-    unmetered,
-    fiveHourResetsAt: null,
-    weeklyResetsAt: null,
-  });
-  const under = result("under", "under", true);
-  it("only unmetered === true reads as under", () => {
-    assert.deepEqual(
-      paceProvider(usage({ unmetered: true }), NOWD, MINS),
-      under,
-    );
-    for (const unmetered of [false, undefined]) {
-      assert.deepEqual(paceProvider(usage({ unmetered }), NOWD, MINS), {
-        ...result("unknown", "unknown"),
-      });
-    }
-    for (const bad of ["yes", 1, "true"]) {
-      const p = parseUsageSummary({
-        providers: { sarashina: { ok: true, ...usage({ unmetered: bad }) } },
-      });
-      assert.equal(p.sarashina.unmetered, false, String(bad));
-      assert.equal(paceProvider(p.sarashina, NOWD, MINS).weekly, "unknown");
-    }
-    const p = parseUsageSummary({
-      providers: { sarashina: { ok: true, ...usage({ unmetered: true }) } },
-    });
-    assert.deepEqual(paceProvider(p.sarashina, NOWD, MINS), under);
-  });
-  it("order: missing usage, window exhaustion, unmetered and missing lengths", () => {
-    const both = usage({ unmetered: true, exhausted: true });
-    const gone = result("exhausted", "exhausted", true);
-    assert.deepEqual(paceProvider(both, NOWD, MINS), gone);
-    const unknown = result("unknown", "unknown");
-    assert.deepEqual(paceProvider(null, NOWD, MINS), unknown);
-    assert.deepEqual(
-      paceProvider(usage({ unmetered: true }), NOWD, null),
-      result("under", "under", true),
-    );
-  });
-});
-
 describe("fetchUsage: exit codes and candidates", () => {
   const okEntry = {
     ok: true,
@@ -4104,14 +3211,13 @@ describe("fetchUsage: exit codes and candidates", () => {
         1,
         envelope({
           claude: okEntry,
-          codex: okEntry,
-          sarashina: { ok: false, error: "x" },
+          codex: { ok: false, error: "x" },
         }),
       );
       const u = fetchUsage(f.env);
       assert.notEqual(u.claude, null);
-      assert.notEqual(u.codex, null);
-      assert.equal(u.sarashina, null);
+      assert.equal(u.codex, null);
+      assert.deepEqual(Object.keys(u), ["claude", "codex"]);
     }));
 
   it("exit 1 with empty output: the next candidate is tried", () =>
@@ -4137,8 +3243,24 @@ describe("fetchUsage: exit codes and candidates", () => {
         f.first(a, "not json");
         f.second(b, "also not json");
         const u = fetchUsage(f.env);
-        assert.deepEqual(Object.values(u), [null, null, null, null]);
+        assert.deepEqual(Object.values(u), [null, null]);
       }
+    }));
+
+  it("asks ai-usage for claude and codex only", () =>
+    withFakes((f) => {
+      const argsFile = join(f.env.HOME, "args");
+      writeFileSync(`${argsFile}.out`, `${envelope({ claude: okEntry })}\n`);
+      writeFakeBin(
+        join(f.env.HOME, ".local", "bin", "ai-usage"),
+        `#!/bin/sh\nprintf '%s\\n' "$*" > '${argsFile}'\ncat '${argsFile}.out'\n`,
+      );
+      f.first(2, "");
+      fetchUsage(f.env);
+      assert.equal(
+        readFileSync(argsFile, "utf8").trim(),
+        "claude codex --summary",
+      );
     }));
 
   it("exit 2 does not trust its output", () =>
@@ -4147,1590 +3269,6 @@ describe("fetchUsage: exit codes and candidates", () => {
       f.second(2, envelope({ claude: okEntry }));
       assert.equal(fetchUsage(f.env).claude, null);
     }));
-});
-
-describe("route process: sarashina wiring", { concurrency: 4 }, () => {
-  function bins(sb, visibility) {
-    const dir = join(sb.root, "bin");
-    mkdirSync(dir);
-    const calls = join(sb.root, "gh-calls");
-    writeFakeBin(
-      join(dir, "git"),
-      "#!/bin/sh\necho 'git@github.com:berlysia/dotfiles.git'\n",
-    );
-    writeFileSync(join(dir, "gh.visibility"), `${visibility}\n`);
-    writeFakeBin(
-      join(dir, "gh"),
-      '#!/bin/sh\necho "$@" >> "$(dirname "$0")/../gh-calls"\ncat "$0.visibility"\n',
-    );
-    return {
-      calls,
-      env: {
-        PATH: `${dir}:${process.env.PATH}`,
-        DELEGATION_GH_BIN: join(dir, "gh"),
-      },
-    };
-  }
-  const callCount = (path) => {
-    try {
-      return readFileSync(path, "utf8").split("\n").filter(Boolean).length;
-    } catch {
-      return 0;
-    }
-  };
-
-  it("S: closed does not query a public origin", async () => {
-    const sb = sandbox();
-    try {
-      const b = bins(sb, "public");
-      sb.setUsage(usageOf(SARASHINA_ONLY));
-      const out = (await sb.run(S_ROUTE, NOW, b.env)).stdout;
-      assert.match(recommendation(out), /^推奨: sonnet/, out);
-      assert.equal(callCount(b.calls), 0);
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("S: closed does not query a private origin", async () => {
-    const sb = sandbox();
-    try {
-      const b = bins(sb, "private");
-      sb.setUsage(usageOf(SARASHINA_ONLY));
-      const out = (await sb.run(S_ROUTE, NOW, b.env)).stdout;
-      assert.match(recommendation(out), /^推奨: sonnet/, out);
-      assert.match(out, /^区分: closed .*sarashina/m);
-      assert.equal(callCount(b.calls), 0);
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("M: gh is never started", async () => {
-    const sb = sandbox();
-    try {
-      const b = bins(sb, "public");
-      sb.setUsage(usageOf(SARASHINA_ONLY));
-      const out = (await sb.run(ROUTE, NOW, b.env)).stdout;
-      assert.match(recommendation(out), /^推奨: sonnet/, out);
-      assert.equal(callCount(b.calls), 0);
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("usageMissing is true only when every provider is null", async () => {
-    const sb = sandbox();
-    try {
-      const fail = { ok: false, error: "x" };
-      const three = {
-        claude: fail,
-        codex: fail,
-        sarashina: fail,
-        "opencode-go": fail,
-      };
-      sb.setUsage({ fetchedAt: NOW, providers: three });
-      const missing = (await sb.run(S_ROUTE)).stdout;
-      assert.match(missing, /窓の注意: ai-usage を起動できない/);
-      sb.setUsage({
-        fetchedAt: NOW,
-        providers: {
-          ...three,
-          sarashina: {
-            ok: true,
-            fiveHour: null,
-            weekly: null,
-            exhausted: false,
-          },
-        },
-      });
-      const keyless = (await sb.run(S_ROUTE)).stdout;
-      assert.doesNotMatch(keyless, /窓の注意/);
-      assert.match(keyless, /sarashina 5h=unknown week=unknown/);
-    } finally {
-      sb.done();
-    }
-  });
-});
-
-test("DESTINATIONS: only OpenCode, Sarashina and OpenCode Go send the brief out", () => {
-  assert.equal(DESTINATIONS["codex-terra"].sendsOut, false);
-  assert.equal(DESTINATIONS["codex-luna-max"].sendsOut, false);
-  assert.equal(DESTINATIONS["sarashina-mini"].sendsOut, true);
-  assert.equal(DESTINATIONS["opencode-go-kimi"].sendsOut, true);
-  assert.equal(DESTINATIONS["opencode-go-flash"].sendsOut, true);
-});
-
-describe("route exposure and verification", () => {
-  const available = {
-    claude: { week: 90 },
-    codex: {},
-    opencodeGo: {},
-    sarashina: {},
-  };
-  const selected = (out) =>
-    out.split("\n").filter((l) => /^(推奨|試す候補):/.test(l));
-  const classification = (out) =>
-    out.split("\n").find((l) => l.startsWith("区分:"));
-  const count = (verdict = allModels()) => {
-    let calls = 0;
-    return {
-      fn: () => {
-        calls++;
-        return verdict;
-      },
-      calls: () => calls,
-    };
-  };
-  it("defaults to closed and excludes all sending destinations", () => {
-    const input = {
-      kind: "mechanical",
-      size: "S",
-      usage: available,
-    };
-    const out = routeOut(input);
-    assert.equal(out, routeOut({ ...input, exposure: "closed" }));
-    assert.match(
-      classification(out),
-      /^区分: closed .*sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode-go deepseek, opencode free deepseek, opencode free glm/,
-    );
-    assert.doesNotMatch(selected(out).join("\n"), /opencode|sarashina/);
-    assert.match(recommendation(out), /^推奨: (codex|sonnet)/);
-  });
-  it("review forces closed and closed never invokes verification or public check", () => {
-    const c = count();
-    const g = gate(true);
-    const base = {
-      kind: "review",
-      size: "S",
-      usage: available,
-      offload: c.fn,
-      isPublicRepo: g.fn,
-    };
-    assert.equal(
-      routeOut({ ...base, exposure: "external-ok" }),
-      routeOut({ ...base, exposure: "closed" }),
-    );
-    assert.match(routeOut(base), /^区分: closed \(review は外部へ送らない\)$/m);
-    routeOut({ ...base, kind: "impl", size: "M", exposure: "closed" });
-    assert.equal(c.calls(), 0);
-    assert.equal(g.calls, 0);
-    assert.match(
-      classification(
-        routeOut({ ...base, kind: "research", exposure: "closed" }),
-      ),
-      /sarashina/,
-    );
-  });
-  it("verified OpenCode Go destinations follow kind access", () => {
-    const c = count();
-    const base = { exposure: "external-ok", offload: c.fn, usage: available };
-    const impl = routeOut({ ...base, kind: "impl", size: "M" });
-    assert.match(classification(impl), /^区分: external-ok$/);
-    assert.match(recommendation(impl), /^推奨: codex Terra .*ルール 2/);
-    const later = routeOut({
-      ...base,
-      kind: "impl",
-      size: "M",
-      usage: { ...available, codex: { exhausted: true } },
-    });
-    assert.match(
-      recommendation(later),
-      /^推奨: opencode-go deepseek .*--model opencode-go\/deepseek-v4\.1-flash --variant high .*ルール 2/,
-    );
-    const mech = routeOut({
-      ...base,
-      kind: "mechanical",
-      size: "M",
-      usage: { ...available, codex: { exhausted: true } },
-    });
-    assert.match(
-      recommendation(mech),
-      /^推奨: opencode-go deepseek .*--model opencode-go\/deepseek-v4\.1-flash --variant high .*--write/,
-    );
-    const research = routeOut({
-      ...base,
-      kind: "research",
-      size: "M",
-      usage: { ...available, codex: { exhausted: true } },
-    });
-    assert.match(
-      recommendation(research),
-      /--model opencode-go\/deepseek-v4\.1-flash --variant high/,
-    );
-    assert.doesNotMatch(recommendation(research), /--write/);
-    assert.equal(c.calls(), 4);
-  });
-  it("failed and omitted verification exclude candidates and show recovery", () => {
-    const base = { kind: "mechanical", size: "S", usage: available };
-    const failure = routeOut({
-      ...base,
-      exposure: "external-ok",
-      offload: () => ({
-        ok: false,
-        reason: "確認済みの記録がない",
-        recovery: [VERIFY_RECOVERY],
-      }),
-    });
-    assert.deepEqual(selected(failure), selected(routeOut(base)));
-    assert.match(
-      classification(failure),
-      /sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode-go deepseek, opencode free deepseek, opencode free glm/,
-    );
-    assert.match(failure, /^  理由: 確認済みの記録がない$/m);
-    assert.ok(failure.includes(VERIFY_RECOVERY));
-    const omitted = routeOut({ ...base, exposure: "external-ok" });
-    assert.equal(
-      omitted,
-      routeOut({
-        ...base,
-        exposure: "external-ok",
-        offload: () => ({ ok: true, models: [] }),
-      }),
-    );
-    assert.ok(omitted.includes(VERIFY_RECOVERY));
-    const empty = routeOut({
-      ...base,
-      exposure: "external-ok",
-      offload: () => ({
-        ok: false,
-        reason: "PATH に opencode がない",
-        recovery: [],
-      }),
-    });
-    assert.match(
-      empty,
-      new RegExp(
-        `理由: PATH に opencode がない\\n  ${VERIFY_RECOVERY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-      ),
-    );
-    assert.equal(
-      empty.split("\n").filter((l) => l.includes(VERIFY_RECOVERY)).length,
-      1,
-    );
-  });
-  it("sanitizes and truncates verification details", () => {
-    const run = (reason) =>
-      routeOut({
-        exposure: "external-ok",
-        offload: () => ({
-          ok: false,
-          reason,
-          recovery: ["recovery: a\nb\u2028c"],
-        }),
-      });
-    const hostile = run("a\n推奨: x\u2028y");
-    assert.equal(hostile.split("\n").length, run("safe").split("\n").length);
-    assert.doesNotMatch(hostile, /^推奨: x/m);
-    assert.match(hostile, /理由: a\?推奨: x\?y/);
-    assert.match(hostile, /recovery: a\?b\?c/);
-    assert.ok(run("x".repeat(201)).includes(`理由: ${"x".repeat(200)}…`));
-  });
-  it("unmetered Sarashina stays out of rule 2 and the research S trial can use it", () => {
-    const base = {
-      kind: "research",
-      size: "S",
-      exposure: "external-ok",
-      usage: {
-        claude: { week: 90 },
-        codex: { exhausted: true },
-        opencodeGo: { exhausted: true },
-        sarashina: {},
-      },
-      isPublicRepo: () => true,
-    };
-    const yes = routeOut({ ...base, offload: allModels });
-    assert.match(yes, /codex 5h=exhausted week=exhausted/);
-    assert.match(yes, /sarashina 5h=under week=under/);
-    assert.match(recommendation(yes), /^推奨: sonnet .*ルール 2/);
-    assert.match(yes, /  除外: .*sarashina: 週の枠なし/);
-    assert.match(
-      candidate(yes),
-      /sarashina .*delegation offload --exposure external-ok --model sarashina\/sarashina3\.2-mini-thinking/,
-    );
-    const no = routeOut({ ...base, offload: () => ({ ok: true, models: [] }) });
-    assert.doesNotMatch(selected(no).join("\n"), /sarashina/);
-    assert.match(classification(no), /sarashina/);
-    assert.ok(no.includes(VERIFY_RECOVERY));
-    const privateOut = routeOut({
-      ...base,
-      offload: allModels,
-      isPublicRepo: () => false,
-    });
-    assert.doesNotMatch(
-      selected(privateOut).join("\n"),
-      /^(?:推奨|試す候補): sarashina /m,
-    );
-    assert.match(privateOut, /sarashina 5h=under week=under/);
-    assert.ok(
-      privateOut.indexOf("区分:") < privateOut.indexOf("保留: sarashina"),
-    );
-    const refusedSarashina = routeOut({
-      ...base,
-      kind: "draft",
-      usage: { sarashina: {} },
-      offload: allModels,
-      isPublicRepo: () => false,
-    });
-    assert.doesNotMatch(selected(refusedSarashina).join("\n"), /sarashina/);
-  });
-  it("OpenCode Go lapse threshold retains 3 of 10 and excludes 4 of 11", () => {
-    for (const [lapses, wins] of [
-      [3, true],
-      [4, false],
-    ]) {
-      const folded = foldedOf([
-        { kind: "impl", size: "M", adopted: 5, discarded: 5 },
-        {
-          ...GO_DEEPSEEK_ROW,
-          kind: "impl",
-          size: "M",
-          adopted: 7,
-          lapses,
-        },
-      ]);
-      const out = routeOut({
-        kind: "impl",
-        size: "M",
-        exposure: "external-ok",
-        offload: allModels,
-        usage: { opencodeGo: {} },
-        folded,
-      });
-      assert.equal(
-        /推奨: opencode-go deepseek .*ルール 1/.test(out),
-        wins,
-        out,
-      );
-    }
-  });
-});
-
-describe("route rule 0: free models", () => {
-  const FREE_DEEPSEEK = {
-    harness: "opencode",
-    model: "opencode/deepseek-v4.1-flash-free",
-    effort: "unknown",
-  };
-  const FREE_GLM = {
-    harness: "opencode",
-    model: "opencode/glm-5.3-flash-free",
-    effort: "unknown",
-  };
-  const freeSeed = (model, kind, outcomes) => ({
-    ...model,
-    kind,
-    size: "S",
-    ...outcomes,
-  });
-  const sonnetSeed = (kind, outcomes) => ({
-    harness: "claude-code-agent",
-    model: "sonnet",
-    effort: "high",
-    kind,
-    size: "S",
-    ...outcomes,
-  });
-  const freeRoute = (kind, over = {}) =>
-    routeOut({
-      kind,
-      size: "S",
-      exposure: "external-ok",
-      offload: allModels,
-      ...over,
-    });
-  const selectedLines = (out) =>
-    out.split("\n").filter((line) => /^(推奨|試す候補):/.test(line));
-
-  it("starts mechanical S with DeepSeek at zero records and omits --write for triage", () => {
-    const mechanical = recommendation(freeRoute("mechanical"));
-    assert.match(
-      mechanical,
-      /^推奨: opencode free deepseek .*--model opencode\/deepseek-v4\.1-flash-free .*--write.*\[ルール 0: 無料\] mechanical×S の記録 0\/5 件$/,
-    );
-    const triage = recommendation(freeRoute("triage"));
-    assert.match(
-      triage,
-      /^推奨: opencode free deepseek .*--model opencode\/deepseek-v4\.1-flash-free .*\[ルール 0: 無料\] triage×S の記録 0\/5 件$/,
-    );
-    assert.doesNotMatch(triage, /--write/);
-  });
-
-  it("triage drops a 40% DeepSeek after five records and selects GLM with three", () => {
-    const out = freeRoute("triage", {
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "triage", { adopted: 2, discarded: 3 }),
-        freeSeed(FREE_GLM, "triage", { adopted: 2, discarded: 1 }),
-        sonnetSeed("triage", { adopted: 8, discarded: 2 }),
-      ]),
-    });
-    assert.match(
-      recommendation(out),
-      /opencode free glm .*--model opencode\/glm-5\.3-flash-free .*\[ルール 0: 無料\] triage×S の記録 3\/5 件$/,
-    );
-  });
-
-  it("breaks a four-record tie in favor of DeepSeek", () => {
-    const out = freeRoute("triage", {
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "triage", { adopted: 3, discarded: 1 }),
-        freeSeed(FREE_GLM, "triage", { adopted: 2, discarded: 2 }),
-      ]),
-    });
-    assert.match(recommendation(out), /free deepseek .*記録 4\/5 件$/);
-  });
-
-  it("keeps a four-record DeepSeek when a five-record GLM is filtered at zero percent", () => {
-    const out = freeRoute("triage", {
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "triage", { adopted: 2, discarded: 2 }),
-        freeSeed(FREE_GLM, "triage", { discarded: 5 }),
-      ]),
-    });
-    assert.match(recommendation(out), /free deepseek .*記録 4\/5 件$/);
-  });
-
-  it("uses the 70% floor when sonnet has two records", () => {
-    const out = freeRoute("mechanical", {
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "mechanical", { adopted: 3, discarded: 3 }),
-        freeSeed(FREE_GLM, "mechanical", { adopted: 5, discarded: 1 }),
-        sonnetSeed("mechanical", { adopted: 1, discarded: 1 }),
-      ]),
-    });
-    assert.match(recommendation(out), /free glm .*利用率 83% \(6 件\)$/);
-  });
-
-  it("does not consult provider pace for a free-model recommendation", () => {
-    const out = freeRoute("mechanical", {
-      usage: {
-        claude: { week: 90 },
-        codex: { exhausted: true },
-        opencodeGo: { exhausted: true },
-        sarashina: { exhausted: true },
-      },
-    });
-    assert.match(recommendation(out), /free deepseek .*\[ルール 0: 無料\]/);
-  });
-
-  it("uses the absolute floor for an unreliable baseline but explores unreliable candidates", () => {
-    for (const [adopted, lapses, chosen] of [
-      [3, 0, false],
-      [4, 0, true],
-      [3, 80, true],
-    ]) {
-      const out = freeRoute("mechanical", {
-        offload: () => ({ ok: true, models: [FREE_DEEPSEEK.model] }),
-        folded: foldedOf([
-          freeSeed(FREE_DEEPSEEK, "mechanical", {
-            adopted,
-            discarded: 5 - adopted,
-            lapses,
-          }),
-          sonnetSeed("mechanical", { adopted: 5, lapses: 80 }),
-        ]),
-      });
-      assert.equal(/ルール 0: 無料/.test(recommendation(out)), chosen, out);
-    }
-  });
-
-  it("keeps a free model at exactly 70% when sonnet has four records", () => {
-    const out = freeRoute("mechanical", {
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "mechanical", { adopted: 7, discarded: 3 }),
-        freeSeed(FREE_GLM, "mechanical", { adopted: 7, discarded: 3 }),
-        sonnetSeed("mechanical", { adopted: 3, discarded: 1 }),
-      ]),
-    });
-    assert.match(recommendation(out), /free deepseek .*利用率 70% \(10 件\)$/);
-  });
-
-  it("drops a free model exactly 15 points below sonnet at five records", () => {
-    const out = freeRoute("mechanical", {
-      offload: () => ({ ok: true, models: [FREE_DEEPSEEK.model] }),
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "mechanical", { adopted: 17, discarded: 3 }),
-        sonnetSeed("mechanical", { adopted: 5 }),
-      ]),
-    });
-    assert.doesNotMatch(recommendation(out), /ルール 0: 無料/);
-    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
-  });
-
-  it("keeps a free model 14 points below sonnet at five records", () => {
-    const out = freeRoute("mechanical", {
-      offload: () => ({ ok: true, models: [FREE_GLM.model] }),
-      folded: foldedOf([
-        freeSeed(FREE_GLM, "mechanical", { adopted: 43, discarded: 7 }),
-        sonnetSeed("mechanical", { adopted: 50 }),
-      ]),
-    });
-    assert.match(recommendation(out), /free glm .*利用率 86% \(50 件\)$/);
-  });
-
-  it("breaks an equal 6-of-7 rate in favor of DeepSeek", () => {
-    const out = freeRoute("mechanical", {
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "mechanical", {
-          adopted: 6,
-          discarded: 1,
-          lapses: 5,
-        }),
-        freeSeed(FREE_GLM, "mechanical", { adopted: 6, discarded: 1 }),
-        sonnetSeed("mechanical", { adopted: 1, discarded: 1 }),
-      ]),
-    });
-    assert.match(
-      recommendation(out),
-      /free deepseek .*比較不可 \(記録漏れ過多 5\/12 件\)$/,
-    );
-  });
-
-  it("chooses GLM when both free models have enough records and GLM leads", () => {
-    const out = freeRoute("mechanical", {
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "mechanical", { adopted: 8, discarded: 2 }),
-        freeSeed(FREE_GLM, "mechanical", { adopted: 9, discarded: 1 }),
-        sonnetSeed("mechanical", { adopted: 1, discarded: 1 }),
-      ]),
-    });
-    assert.match(recommendation(out), /free glm .*利用率 90% \(10 件\)$/);
-  });
-
-  it("treats high-lapse free models as exploratory", () => {
-    const out = freeRoute("mechanical", {
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "mechanical", {
-          adopted: 6,
-          discarded: 1,
-          lapses: 5,
-        }),
-        freeSeed(FREE_GLM, "mechanical", { adopted: 6, discarded: 1 }),
-        sonnetSeed("mechanical", { adopted: 1, discarded: 1 }),
-      ]),
-    });
-    assert.match(
-      recommendation(out),
-      /free deepseek .*比較不可 \(記録漏れ過多 5\/12 件\)$/,
-    );
-  });
-
-  it("falls through to rule 1 and 2 when both free models fail quality", () => {
-    const out = freeRoute("mechanical", {
-      usage: { claude: { week: 90 } },
-      folded: foldedOf([
-        freeSeed(FREE_DEEPSEEK, "mechanical", { discarded: 5 }),
-        freeSeed(FREE_GLM, "mechanical", { discarded: 5 }),
-        sonnetSeed("mechanical", { adopted: 5 }),
-      ]),
-    });
-    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
-    assert.doesNotMatch(recommendation(out), /ルール 0: 無料/);
-  });
-
-  it("falls through to rule 2 without printing a rule-0 line when no free model is usable", () => {
-    const out = freeRoute("mechanical", {
-      offload: () => ({ ok: true, models: ["opencode-go/glm-5.3-flash"] }),
-      folded: foldedOf([
-        { ...GO_FLASH_ROW, kind: "mechanical", size: "S", adopted: 5 },
-        sonnetSeed("mechanical", { adopted: 2, discarded: 3 }),
-      ]),
-    });
-    assert.match(
-      recommendation(out),
-      /^推奨: codex Terra .*\[ルール 2: 週枠の遅れ\]/,
-    );
-    assert.doesNotMatch(recommendation(out), /ルール 0: 無料/);
-  });
-
-  it("does not run rule 0 at mechanical M", () => {
-    const out = routeOut({
-      kind: "mechanical",
-      size: "M",
-      exposure: "external-ok",
-      offload: allModels,
-      usage: {
-        claude: { week: 90 },
-        codex: { exhausted: true },
-        opencodeGo: {},
-      },
-    });
-    assert.match(recommendation(out), /^推奨: opencode-go .*ルール 2/);
-    assert.doesNotMatch(recommendation(out), /ルール 0: 無料/);
-  });
-
-  it("does not run rule 0 unless the free model is verified", () => {
-    const out = freeRoute("mechanical", {
-      offload: () => ({ ok: true, models: ["opencode-go/glm-5.3-flash"] }),
-      usage: { claude: { week: 90 } },
-    });
-    assert.doesNotMatch(recommendation(out), /ルール 0: 無料/);
-    assert.match(recommendation(out), /^推奨: codex Terra .*ルール 2/);
-    assert.match(out, /opencode free deepseek, opencode free glm/);
-  });
-
-  it("uses the verified free GLM without exposing unverified DeepSeek", () => {
-    const out = freeRoute("mechanical", {
-      offload: () => ({ ok: true, models: [FREE_GLM.model] }),
-    });
-    assert.match(
-      recommendation(out),
-      /free glm .*--model opencode\/glm-5\.3-flash-free/,
-    );
-    assert.doesNotMatch(
-      recommendation(out),
-      /free deepseek|opencode\/deepseek-v4\.1-flash-free/,
-    );
-  });
-
-  it("keeps Sarashina out of rule 0 even when it is verified and public", () => {
-    const out = freeRoute("mechanical", { isPublicRepo: () => true });
-    assert.match(recommendation(out), /free deepseek .*\[ルール 0: 無料\]/);
-    assert.doesNotMatch(selectedLines(out).join("\n"), /sarashina/);
-  });
-
-  it("does not run rule 0 while exposure is closed", () => {
-    const out = routeOut({
-      kind: "mechanical",
-      size: "S",
-      exposure: "closed",
-      offload: allModels,
-      folded: foldLedger([]),
-    });
-    assert.doesNotMatch(recommendation(out), /ルール 0: 無料|opencode free/);
-    assert.match(
-      out,
-      /^区分: closed .*opencode free deepseek, opencode free glm/m,
-    );
-  });
-
-  it("the --model union across every kind and size excludes Flash, Kimi, and Luna", () => {
-    const seeds = [];
-    for (const kind of KINDS.filter((value) => value !== "review")) {
-      for (const destination of [TERRA, LUNA, GO_DEEPSEEK_ROW]) {
-        seeds.push({ ...destination, kind, size: "S", adopted: 5 });
-      }
-    }
-    seeds.push(
-      freeSeed(FREE_DEEPSEEK, "mechanical", { adopted: 3, discarded: 3 }),
-    );
-    const folded = foldedOf(seeds);
-    const models = new Set();
-    for (const kind of KINDS) {
-      for (const size of SIZES) {
-        const out = routeOut({
-          kind,
-          size,
-          exposure: "external-ok",
-          offload: allModels,
-          isPublicRepo: () => true,
-          usage: {
-            claude: {},
-            codex: { week: 4, daysLeft: 69.6 / 24 },
-            opencodeGo: { week: 4, daysLeft: 69.6 / 24 },
-            sarashina: {},
-          },
-          folded,
-        });
-        for (const match of out.matchAll(
-          /delegation offload [^)]*?--model ([^\s]+)/g,
-        )) {
-          models.add(match[1]);
-        }
-      }
-    }
-    // Go sits behind every other row: it shows up as the rule 2 pick once only
-    // Go has room, and its second row as the trial candidate once Flash has records.
-    const goFolded = foldedOf([
-      {
-        harness: "opencode",
-        model: DESTINATIONS["opencode-go-flash"].match.model,
-        effort: "unknown",
-        kind: "impl",
-        size: "S",
-        adopted: 5,
-      },
-    ]);
-    const goOut = routeOut({
-      kind: "impl",
-      size: "S",
-      exposure: "external-ok",
-      offload: allModels,
-      usage: {
-        claude: { week: 90 },
-        codex: { exhausted: true },
-        opencodeGo: {},
-      },
-      folded: goFolded,
-    });
-    for (const match of goOut.matchAll(
-      /delegation offload [^)]*?--model ([^\s]+)/g,
-    )) {
-      models.add(match[1]);
-    }
-    const excludedModels = [
-      DESTINATIONS["opencode-go-kimi"].match.model,
-      DESTINATIONS["opencode-go-luna"].match.model,
-      DESTINATIONS["opencode-go-flash"].match.model,
-    ];
-    assert.deepEqual(
-      [...models].sort(),
-      sendsOutModels().filter((m) => !excludedModels.includes(m)),
-    );
-  });
-});
-
-// ---- OpenCode Go: estimated window, behind the existing destinations -------
-
-describe("route output: opencode-go", () => {
-  const PRIMARY = DESTINATIONS["opencode-go-deepseek"];
-  const UNUSED = DESTINATIONS["opencode-go-flash"];
-  const goLines = (out) =>
-    out
-      .split("\n")
-      .filter((l) => /^(推奨|試す候補|失敗時): opencode-go /.test(l));
-  // claude is ahead and neither codex nor opencode has room: only Go can take rule 2.
-  const GO_ONLY = {
-    claude: { week: 90 },
-    codex: { exhausted: true },
-    opencodeGo: {},
-  };
-  const run = (over = {}) =>
-    routeOut({
-      exposure: "external-ok",
-      offload: allModels,
-      usage: GO_ONLY,
-      ...over,
-    });
-  const pace = (weeklyLag, extra = {}) => ({
-    fiveHour: "under",
-    weekly: weeklyLag === null ? "unknown" : "under",
-    weeklyLag,
-    unmetered: false,
-    fiveHourResetsAt: null,
-    weeklyResetsAt: null,
-    ...extra,
-  });
-
-  it("rows: send out, provider opencode-go, models sit after the existing rows", () => {
-    assert.equal(PRIMARY.match.model, "opencode-go/deepseek-v4.1-flash");
-    assert.equal(PRIMARY.match.effort, "high");
-    assert.equal(PRIMARY.variant, "high");
-    assert.equal(UNUSED.match.model, "opencode-go/glm-5.3-flash");
-    for (const d of [PRIMARY, UNUSED]) {
-      assert.equal(d.sendsOut, true);
-      assert.equal(d.provider, "opencode-go");
-      assert.equal(d.match.harness, "opencode");
-    }
-    assert.ok(sendsOutModels().includes(PRIMARY.match.model));
-    assert.ok(sendsOutModels().includes(UNUSED.match.model));
-  });
-
-  it("external-ok with Go furthest behind its week and 5h under: recommends the Go row", () => {
-    const out = run();
-    assert.match(
-      recommendation(out),
-      /^推奨: opencode-go deepseek \(delegation offload --exposure external-ok --model opencode-go\/deepseek-v4\.1-flash --variant high --brief-file /,
-    );
-    assert.match(recommendation(out), /ルール 2: 週枠の遅れ/);
-  });
-
-  it("closed: no Go row is offered and the classification line lists both", () => {
-    const out = routeOut({ usage: GO_ONLY });
-    assert.deepEqual(goLines(out), [], out);
-    assert.match(
-      out,
-      /^区分: closed \(外部へ送る委譲先を除いた: .*opencode-go kimi, opencode-go flash/m,
-    );
-  });
-
-  it("review stays closed whatever the exposure", () => {
-    const out = run({ kind: "review", size: "S" });
-    assert.deepEqual(goLines(out), [], out);
-    assert.match(out, /^区分: closed \(review は外部へ送らない\)/m);
-  });
-
-  it("usage null (not configured): excluded as unknown", () => {
-    const out = run({ usage: { ...GO_ONLY, opencodeGo: undefined } });
-    assert.deepEqual(goLines(out), [], out);
-    assert.match(out, /  除外: .*opencode-go: 5h unknown/);
-  });
-
-  it("5h under but the week unknown: excluded as 週 unknown", () => {
-    const out = run({
-      paceOverride: { "opencode-go": pace(null) },
-    });
-    assert.deepEqual(goLines(out), [], out);
-    assert.match(out, /  除外: .*opencode-go: 週 unknown/);
-  });
-
-  it("--exclude opencode-go (provider name) drops the Go row", () => {
-    const out = run({ excluded: new Set(["opencode-go"]) });
-    assert.deepEqual(goLines(out), [], out);
-    assert.doesNotMatch(out, /除外: .*opencode-go/);
-    assert.doesNotMatch(out, /--model opencode-go\//);
-  });
-
-  it("excluding the selected Go row does not fall back to Flash", () => {
-    const out = run({ excluded: new Set(["opencode-go-flash"]) });
-    assert.match(recommendation(out), /^推奨: opencode-go deepseek /);
-    const excluded = run({ excluded: new Set(["opencode-go-deepseek"]) });
-    assert.doesNotMatch(
-      excluded,
-      /^(推奨|失敗時|試す候補): opencode-go flash /m,
-    );
-  });
-
-  it("a tie with the existing first candidate does not take it over", () => {
-    const out = routeOut({
-      exposure: "external-ok",
-      offload: allModels,
-      usage: { claude: { week: 90 }, opencodeGo: {} },
-      paceOverride: {
-        codex: pace(3),
-        sarashina: pace(null),
-        "opencode-go": pace(3),
-      },
-    });
-    assert.match(recommendation(out), /^推奨: codex Terra /);
-  });
-
-  it("a clearly larger lag still wins over the existing rows", () => {
-    const out = routeOut({
-      exposure: "external-ok",
-      offload: allModels,
-      usage: { claude: { week: 90 }, opencodeGo: {} },
-      paceOverride: {
-        codex: pace(3),
-        sarashina: pace(null),
-        "opencode-go": pace(30),
-      },
-    });
-    assert.match(recommendation(out), /^推奨: opencode-go deepseek /);
-  });
-
-  it("monthly exhaustion (summary exhausted, 5h and week low): excluded", () => {
-    const out = run({
-      usage: { ...GO_ONLY, opencodeGo: { exhausted: true, five: 5, week: 5 } },
-    });
-    assert.deepEqual(goLines(out), [], out);
-    assert.match(out, /  除外: .*opencode-go: 5h exhausted/);
-  });
-
-  it("the windows line marks Go as an estimate", () => {
-    const line = run()
-      .split("\n")
-      .find((l) => l.startsWith("窓:"));
-    assert.match(line, /opencode-go 5h=under week=under/);
-  });
-
-  it("process: --exclude opencode-go is an accepted name; an unknown name is refused", async () => {
-    const sb = sandbox();
-    try {
-      sb.setUsage(usageOf(GO_ONLY));
-      const known = await sb.processRun([...ROUTE, "--exclude", "opencode-go"]);
-      assert.equal(known.status, 0, known.stderr);
-      assert.deepEqual(goLines(known.stdout), []);
-      const unknown = await sb.processRun([
-        ...ROUTE,
-        "--exclude",
-        "opencode-gx",
-      ]);
-      assert.equal(unknown.status, 2);
-    } finally {
-      sb.done();
-    }
-  });
-});
-
-// ---- provider names and destination names are separate vocabularies --------
-
-describe("route --exclude names", () => {
-  it("no provider name is also a destination name", () => {
-    const destinationNames = [
-      ...Object.keys(DESTINATIONS),
-      ...FREE_DESTINATIONS.map((d) => d.name),
-    ];
-    assert.deepEqual(
-      PROVIDERS.filter((name) => destinationNames.includes(name)),
-      [],
-    );
-    for (const d of Object.values(DESTINATIONS)) {
-      assert.equal(d.name in DESTINATIONS, true);
-      assert.ok(PROVIDERS.includes(d.provider), d.provider);
-    }
-  });
-
-  it("removed destinations do not appear in route output", () => {
-    const out = routeOut({
-      kind: "impl",
-      size: "M",
-      exposure: "external-ok",
-      offload: allModels,
-      isPublicRepo: () => true,
-    });
-    assert.doesNotMatch(out, /z\.ai|zai-glm|zai-coding-plan/);
-    const windows = out.split("\n").find((line) => line.startsWith("窓:"));
-    assert.doesNotMatch(windows, /zai/i);
-  });
-
-  it("sarashina and sarashina-mini both drop Sarashina", () => {
-    assert.equal(offered(sarashinaRoute().out).length > 0, true);
-    for (const name of ["sarashina", "sarashina-mini"]) {
-      const { out } = sarashinaRoute({ excluded: new Set([name]) });
-      assert.deepEqual(offered(out), [], name);
-    }
-  });
-
-  it("process: provider and destination names are accepted, opencode is refused", async () => {
-    const sb = sandbox();
-    try {
-      sb.setUsage(usageOf({}));
-      for (const name of [
-        "sarashina",
-        "sarashina-mini",
-        "opencode-go",
-        "opencode-go-kimi",
-        "opencode-go-flash",
-        "opencode-go-deepseek",
-        "opencode-free-glm",
-      ]) {
-        const r = await sb.run([...ROUTE, "--exclude", name]);
-        assert.equal(r.status, 0, `${name}: ${r.stderr}`);
-      }
-      const refused = await sb.run([...ROUTE, "--exclude", "opencode"]);
-      assert.equal(refused.status, 2);
-    } finally {
-      sb.done();
-    }
-  });
-
-  it("process: removed zai names are refused", async () => {
-    const sb = sandbox();
-    try {
-      sb.setUsage(usageOf({}));
-      for (const name of ["zai", "zai-glm"]) {
-        const r = await sb.run([...ROUTE, "--exclude", name]);
-        assert.equal(r.status, 2, `${name}: ${r.stderr}`);
-        assert.equal(r.stdout, "");
-        assert.match(r.stderr, new RegExp(name));
-      }
-    } finally {
-      sb.done();
-    }
-  });
-});
-
-// ---- private-ok: the owner's own non-public content, paid Go models only ---
-
-describe("route output: private-ok", () => {
-  const KIMI = DESTINATIONS["opencode-go-kimi"].match.model;
-  const FLASH = DESTINATIONS["opencode-go-flash"].match.model;
-  const LUNA = DESTINATIONS["opencode-go-luna"].match.model;
-  const DEEPSEEK = DESTINATIONS["opencode-go-deepseek"].match.model;
-  const GO_MODELS = [FLASH, DEEPSEEK];
-  const pace = (weeklyLag, extra = {}) => ({
-    fiveHour: "under",
-    weekly: weeklyLag === null ? "unknown" : "under",
-    weeklyLag,
-    unmetered: false,
-    fiveHourResetsAt: null,
-    weeklyResetsAt: null,
-    ...extra,
-  });
-  const exhausted = pace(null, { fiveHour: "exhausted", weekly: "exhausted" });
-  const paces = (over = {}) => ({
-    claude: pace(-8),
-    codex: exhausted,
-    sarashina: pace(null, { unmetered: true }),
-    "opencode-go": pace(7),
-    ...over,
-  });
-  const run = (over = {}) =>
-    routeOut({
-      exposure: "private-ok",
-      offload: () => ({ ok: true, models: GO_MODELS }),
-      paceOverride: paces(),
-      ...over,
-    });
-  const classification = (out) =>
-    out.split("\n").find((l) => l.startsWith("区分:")) ?? "";
-  const count = (verdict) => {
-    let calls = 0;
-    return {
-      fn: () => {
-        calls++;
-        return verdict;
-      },
-      calls: () => calls,
-    };
-  };
-
-  it("recommends a Go row with --exposure private-ok; z.ai is neither recommended nor offered", () => {
-    const out = run();
-    assert.match(
-      recommendation(out),
-      /^推奨: opencode-go deepseek \(delegation offload --exposure private-ok --model opencode-go\/deepseek-v4\.1-flash --variant high --brief-file /,
-    );
-    assert.doesNotMatch(out, /z\.ai|zai-coding-plan/);
-    assert.match(
-      classification(out),
-      /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: sarashina, opencode free deepseek, opencode free glm\)$/,
-    );
-  });
-
-  it("external-ok keeps the verified Go destination usable", () => {
-    const out = run({
-      exposure: "external-ok",
-      offload: allModels,
-    });
-    assert.match(recommendation(out), /^推奨: opencode-go /);
-  });
-
-  it("Go on or ahead of its week line: sonnet by rule 3", () => {
-    const out = run({
-      paceOverride: paces({
-        claude: pace(10),
-        "opencode-go": pace(0),
-      }),
-    });
-    assert.match(recommendation(out), /^推奨: sonnet /);
-    assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
-  });
-
-  it("recommendation line: private-ok text has no external-ok, external-ok text has no private-ok", () => {
-    for (const kind of ["impl", "mechanical", "research", "draft"]) {
-      const priv = run({ kind, size: "M" });
-      assert.match(recommendation(priv), /--exposure private-ok /, kind);
-      assert.doesNotMatch(priv, /external-ok/, kind);
-    }
-    const ext = run({
-      exposure: "external-ok",
-      offload: allModels,
-      paceOverride: paces({ "opencode-go": pace(30) }),
-    });
-    assert.match(recommendation(ext), /--exposure external-ok /);
-    assert.doesNotMatch(ext, /private-ok/);
-  });
-
-  it("failure line: private-ok text carries private-ok only; external-ok carries external-ok only", () => {
-    const folded = foldedWith({
-      harness: "opencode",
-      model: DEEPSEEK,
-      effort: "high",
-      kind: "impl",
-      size: "M",
-      adopted: 5,
-    });
-    const over = {
-      kind: "impl",
-      size: "M",
-      folded,
-      paceOverride: paces({
-        claude: pace(8),
-        codex: pace(30),
-        "opencode-go": pace(20),
-      }),
-    };
-    const priv = run(over);
-    assert.match(
-      priv,
-      /^失敗時: opencode-go deepseek .*--exposure private-ok .*--variant high/m,
-    );
-    assert.doesNotMatch(priv, /external-ok/);
-    const ext = run({ ...over, exposure: "external-ok", offload: allModels });
-    assert.match(
-      ext,
-      /^失敗時: opencode-go deepseek .*--exposure external-ok .*--variant high/m,
-    );
-    assert.doesNotMatch(ext, /private-ok/);
-  });
-
-  it("try-candidate line: unknown-effort DeepSeek is recordless and keeps private-ok", () => {
-    const over = {
-      size: "S",
-      folded: foldedWith(
-        { ...SOL, kind: "impl", size: "S", adopted: 5 },
-        {
-          harness: "codex-cli",
-          model: "gpt-6.1-terra",
-          effort: "high",
-          kind: "impl",
-          size: "S",
-          adopted: 5,
-        },
-        {
-          harness: "codex-cli",
-          model: "gpt-6-luna",
-          effort: "max",
-          kind: "impl",
-          size: "S",
-          adopted: 5,
-        },
-        {
-          harness: "opencode",
-          model: DEEPSEEK,
-          effort: "unknown",
-          kind: "impl",
-          size: "S",
-          adopted: 5,
-        },
-      ),
-      paceOverride: paces({
-        claude: pace(8),
-        codex: pace(30),
-        "opencode-go": pace(7),
-      }),
-    };
-    const priv = run(over);
-    assert.match(
-      priv,
-      /^試す候補: opencode-go deepseek .*--exposure private-ok .*--variant high/m,
-    );
-    assert.doesNotMatch(priv, /external-ok/);
-    const ext = run({ ...over, exposure: "external-ok", offload: allModels });
-    assert.match(
-      ext,
-      /^試す候補: opencode-go deepseek .*--exposure external-ok .*--variant high/m,
-    );
-    assert.doesNotMatch(ext, /private-ok/);
-  });
-
-  it("effort-trial line appears under private-ok and names neither exposure", () => {
-    const over = {
-      kind: "impl",
-      size: "S",
-      paceOverride: paces({
-        claude: pace(8),
-        codex: pace(30),
-        "opencode-go": pace(null),
-      }),
-    };
-    const priv = run(over);
-    assert.match(priv, /^推奨: codex Terra /m);
-    assert.match(priv, /^試す effort: /m);
-    assert.doesNotMatch(priv, /external-ok/);
-    const ext = run({ ...over, exposure: "external-ok", offload: allModels });
-    assert.match(ext, /^試す effort: /m);
-    assert.doesNotMatch(ext, /private-ok/);
-  });
-
-  it("Sarashina hold line: external-ok keeps it with its own exposure; private-ok prints none and lists sarashina as left out", () => {
-    const base = {
-      kind: "research",
-      size: "S",
-      isPublicRepo: () => false,
-      paceOverride: paces({
-        claude: pace(8),
-        codex: exhausted,
-        "opencode-go": pace(null),
-        sarashina: pace(null, { unmetered: true, weekly: "under" }),
-      }),
-    };
-    const ext = run({
-      ...base,
-      exposure: "external-ok",
-      offload: () => ({
-        ok: true,
-        models: [DESTINATIONS["sarashina-mini"].match.model],
-      }),
-    });
-    const hold = ext.split("\n").filter((l) => l.startsWith("保留: sarashina"));
-    assert.equal(hold.length, 1, ext);
-    assert.match(hold[0], /--exposure external-ok /);
-    assert.doesNotMatch(ext, /private-ok/);
-    const priv = run(base);
-    assert.deepEqual(
-      priv.split("\n").filter((l) => l.startsWith("保留:")),
-      [],
-    );
-    assert.match(classification(priv), /除いた: .*sarashina/);
-    assert.doesNotMatch(priv, /external-ok/);
-  });
-
-  it("review: external-ok and no exposure are closed, and the verification is never asked", () => {
-    for (const exposure of ["external-ok", "closed", undefined]) {
-      const c = count({ ok: true, models: [...GO_MODELS, LUNA] });
-      const out = run({ kind: "review", size: "S", exposure, offload: c.fn });
-      assert.equal(c.calls(), 0, String(exposure));
-      assert.match(
-        classification(out),
-        /^区分: closed \(review は外部へ送らない\)$/,
-      );
-      assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
-    }
-  });
-
-  const strip = (out) =>
-    out
-      .split("\n")
-      .filter((l) => !/^(窓|区分|追加|追加なし):/.test(l))
-      .join("\n");
-  const additional = (out) =>
-    out.split("\n").find((l) => /^追加(なし)?:/.test(l)) ?? "";
-  const codexLuna = {
-    harness: "codex-cli",
-    model: "gpt-6-luna",
-    effort: "max",
-  };
-  const goLuna = { harness: "opencode", model: LUNA, effort: "max" };
-  const reviewFolded = (...specs) =>
-    foldedWith(...specs.map((x) => ({ kind: "review", size: "M", ...x })));
-  const withLuna = () => ({ ok: true, models: [...GO_MODELS, LUNA] });
-
-  it("review at private-ok: keeps the closed recommendation without an extra line", () => {
-    const c = count(withLuna());
-    const out = run({ kind: "review", size: "M", offload: c.fn });
-    assert.equal(c.calls(), 1);
-    const closed = run({ kind: "review", size: "M", exposure: "closed" });
-    assert.equal(strip(out), strip(closed));
-    assert.equal(additional(out), "");
-    assert.doesNotMatch(out, /^追加(?:なし)?:/m);
-    assert.match(recommendation(out), /^推奨: /);
-    assert.doesNotMatch(recommendation(out), /opencode-go/);
-    assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): .*(kimi|flash)/m);
-    assert.match(
-      classification(out),
-      /^区分: private-ok \(自分の非公開を渡せない委譲先を除いた: sarashina, opencode-go kimi, opencode-go flash, opencode-go luna, opencode-go deepseek, opencode free deepseek, opencode free glm\)$/,
-    );
-  });
-
-  it("review at private-ok: a Codex-favoured ledger keeps the closed answer and shows no Go row", () => {
-    const folded = reviewFolded(
-      { ...codexLuna, adopted: 5 },
-      { ...goLuna, adopted: 20 },
-    );
-    for (const over of [
-      {},
-      {
-        paceOverride: paces({ claude: pace(8), codex: pace(3) }),
-      },
-      { paceOverride: paces({ codex: pace(3) }) },
-    ]) {
-      const out = run({
-        kind: "review",
-        size: "M",
-        folded,
-        offload: withLuna,
-        ...over,
-      });
-      const closed = run({
-        kind: "review",
-        size: "M",
-        folded,
-        exposure: "closed",
-        ...(over.paceOverride ? { paceOverride: over.paceOverride } : {}),
-      });
-      assert.equal(strip(out), strip(closed), out);
-      assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): .*opencode-go/m, out);
-      assert.equal(additional(out), "");
-    }
-  });
-
-  it("review at private-ok: weekly window state never changes the recommendation lines", () => {
-    const cases = ["ahead", "exhausted", "unknown"];
-    const closed = run({ kind: "review", size: "M", exposure: "closed" });
-    for (const weekly of cases) {
-      const out = run({
-        kind: "review",
-        size: "M",
-        offload: withLuna,
-        paceOverride: paces({ "opencode-go": pace(7, { weekly }) }),
-      });
-      assert.equal(additional(out), "");
-      assert.doesNotMatch(out, /^追加(?:なし)?:/m);
-      assert.equal(strip(out), strip(closed));
-    }
-    const unmetered = run({
-      kind: "review",
-      size: "M",
-      offload: withLuna,
-      paceOverride: paces({ "opencode-go": pace(null, { unmetered: true }) }),
-    });
-    assert.equal(additional(unmetered), "");
-  });
-
-  it("review at private-ok: excluding Luna does not add a route line", () => {
-    for (const excluded of [
-      new Set(["opencode-go-luna"]),
-      new Set(["opencode-go"]),
-    ]) {
-      const out = run({
-        kind: "review",
-        size: "M",
-        offload: withLuna,
-        excluded,
-      });
-      assert.equal(additional(out), "");
-    }
-  });
-
-  it("review closed and non-review kinds print no 追加 line", () => {
-    for (const exposure of ["closed", "external-ok", undefined]) {
-      const out = run({
-        kind: "review",
-        size: "M",
-        exposure,
-        offload: withLuna,
-      });
-      assert.equal(additional(out), "");
-    }
-    const impl = run({ kind: "impl", size: "M", offload: withLuna });
-    assert.equal(additional(impl), "");
-  });
-
-  it("review at private-ok without verified models has no additional line", () => {
-    const out = run({
-      kind: "review",
-      size: "M",
-      offload: () => ({
-        ok: false,
-        reason: "確認済みの記録がない",
-        recovery: [VERIFY_RECOVERY],
-      }),
-    });
-    assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
-    assert.equal(additional(out), "");
-    assert.doesNotMatch(out, /^追加(?:なし)?:/m);
-  });
-
-  it("non-review kinds: Luna remains outside ordinary candidates even when verified", () => {
-    for (const exposure of ["private-ok", "external-ok"]) {
-      const out = run({
-        kind: "impl",
-        size: "M",
-        exposure,
-        excluded: new Set(["opencode-go-flash", "opencode-go-deepseek"]),
-        offload: allModels,
-      });
-      assert.doesNotMatch(out, /^(推奨|試す候補|失敗時): opencode-go /m);
-    }
-  });
-
-  it("DeepSeek is eligible: verified and with a free window, route proposes it", () => {
-    for (const kind of ["impl", "research", "mechanical", "triage", "draft"]) {
-      for (const size of ["S", "M", "L"]) {
-        for (const exposure of ["private-ok", "external-ok"]) {
-          const out = run({
-            kind,
-            size,
-            exposure,
-            excluded: new Set(["opencode-go-kimi", "opencode-go-luna"]),
-            paceOverride: paces({ codex: exhausted, "opencode-go": pace(30) }),
-            offload: () => ({
-              ok: true,
-              models: [...GO_MODELS, LUNA, DEEPSEEK],
-            }),
-          });
-          assert.match(
-            recommendation(out),
-            /^推奨: opencode-go deepseek /,
-            `${kind} ${size} ${exposure}`,
-          );
-        }
-      }
-    }
-  });
-
-  it("closed never asks for the verification record; private-ok asks once", () => {
-    const closed = count({ ok: true, models: GO_MODELS });
-    run({ exposure: "closed", offload: closed.fn });
-    assert.equal(closed.calls(), 0);
-    const priv = count({ ok: true, models: GO_MODELS });
-    run({ offload: priv.fn });
-    assert.equal(priv.calls(), 1);
-  });
-
-  it("closed (the default) offers no Go row", () => {
-    const out = run({ exposure: undefined });
-    assert.doesNotMatch(out, /opencode-go (kimi|flash) \(/);
-    assert.match(classification(out), /^区分: closed /);
-  });
-
-  it("verification failed: no sending row, left-out line with reason and recovery, no external-ok", () => {
-    const out = run({
-      offload: () => ({
-        ok: false,
-        reason: "確認済みの記録がない",
-        recovery: [VERIFY_RECOVERY],
-      }),
-    });
-    assert.doesNotMatch(recommendation(out), /--model/);
-    assert.match(
-      out,
-      /^  確認済みでない model の委譲先を除いた: opencode-go kimi, opencode-go flash, opencode-go luna, opencode-go deepseek$/m,
-    );
-    assert.match(out, /^  理由: 確認済みの記録がない$/m);
-    assert.ok(out.includes(VERIFY_RECOVERY));
-    assert.doesNotMatch(out, /external-ok/);
-  });
-
-  it("only Kimi verified: no ordinary Go candidate is offered", () => {
-    const out = run({ offload: () => ({ ok: true, models: [KIMI] }) });
-    assert.match(
-      out,
-      /確認済みでない model の委譲先を除いた: opencode-go flash, opencode-go luna, opencode-go deepseek$/m,
-    );
-    assert.doesNotMatch(recommendation(out), /--model opencode-go\//);
-  });
-
-  it("rule 0 stays external-ok only: private-ok skips free models and recommends Go", () => {
-    const out = run({
-      kind: "mechanical",
-      size: "S",
-      paceOverride: paces({ "opencode-go": pace(30) }),
-    });
-    assert.doesNotMatch(out, /ルール 0/);
-    assert.match(recommendation(out), /^推奨: opencode-go /);
-    assert.doesNotMatch(out, /opencode\/(deepseek|glm)/);
-  });
-
-  it("exposureAllows refuses values other than the three", () => {
-    const row = DESTINATIONS["opencode-go-kimi"];
-    assert.equal(exposureAllows("public", row), false);
-    assert.equal(exposureAllows(undefined, row), false);
-  });
-
-  it("route and the offload entry agree on the private-ok model set", () => {
-    assert.deepEqual(
-      privateOkModels().sort(),
-      [DEEPSEEK, FLASH, LUNA, KIMI].sort(),
-    );
-  });
-
-  it("process: --exposure Private-ok exits 1 and lists the three values", async () => {
-    const sb = sandbox();
-    try {
-      sb.setUsage(usageOf({}));
-      const r = await sb.run([...ROUTE, "--exposure", "Private-ok"]);
-      assert.equal(r.status, 1);
-      assert.match(r.stderr, /closed, private-ok, external-ok/);
-    } finally {
-      sb.done();
-    }
-  });
-});
-
-describe("Go implementation model policy", () => {
-  const usage = {
-    claude: { week: 90 },
-    codex: { exhausted: true },
-    opencodeGo: {},
-  };
-  const run = (over = {}) =>
-    routeOut({
-      kind: "impl",
-      size: "S",
-      exposure: "private-ok",
-      offload: allModels,
-      usage,
-      ...over,
-    });
-  it("selects DeepSeek normally and does not fall back to Flash when excluded", () => {
-    assert.match(
-      recommendation(run()),
-      /--model opencode-go\/deepseek-v4\.1-flash --variant high/,
-    );
-    assert.doesNotMatch(
-      run({ excluded: new Set(["opencode-go-deepseek"]) }),
-      /^(推奨|失敗時|試す候補): opencode-go flash /m,
-    );
-  });
-  it("does not propose Flash, Kimi, or Go Luna even when their historical records win", () => {
-    const folded = foldedOf([
-      {
-        harness: "claude-code-agent",
-        model: "sonnet",
-        kind: "impl",
-        size: "S",
-        adopted: 5,
-        discarded: 5,
-      },
-      ...[
-        "opencode-go/glm-5.3-flash",
-        "opencode-go/kimi-k2.7-code",
-        "opencode-go/gpt-6-luna",
-      ].map((model) => ({
-        harness: "opencode",
-        model,
-        kind: "impl",
-        size: "S",
-        adopted: 10,
-      })),
-    ]);
-    for (const kind of KINDS.filter((value) => value !== "review")) {
-      const out = run({ kind, folded });
-      assert.doesNotMatch(
-        out,
-        /^(推奨|失敗時|試す候補): .*opencode-go\/(glm-5\.3-flash|kimi-k2\.7-code|gpt-6-luna)/m,
-      );
-    }
-  });
-  it("counts only DeepSeek high records; unknown-effort records do not count", () => {
-    const baseline = {
-      harness: "claude-code-agent",
-      model: "sonnet",
-      kind: "impl",
-      size: "S",
-      discarded: 5,
-    };
-    const highAndUnknown = foldedOf([
-      baseline,
-      {
-        harness: "opencode",
-        model: "opencode-go/deepseek-v4.1-flash",
-        effort: "high",
-        kind: "impl",
-        size: "S",
-        adopted: 5,
-      },
-      {
-        harness: "opencode",
-        model: "opencode-go/deepseek-v4.1-flash",
-        effort: "unknown",
-        kind: "impl",
-        size: "S",
-        adopted: 5,
-      },
-    ]);
-    const counted = run({ folded: highAndUnknown });
-    assert.match(
-      recommendation(counted),
-      /\[ルール 1: 記録\].*利用率 100% \(5 件\)/,
-    );
-    assert.doesNotMatch(recommendation(counted), /利用率 100% \(10 件\)/);
-
-    const unknownOnly = run({
-      folded: foldedOf([
-        baseline,
-        {
-          harness: "opencode",
-          model: "opencode-go/deepseek-v4.1-flash",
-          effort: "unknown",
-          kind: "impl",
-          size: "S",
-          adopted: 5,
-        },
-      ]),
-    });
-    assert.match(
-      recommendation(unknownOnly),
-      /^推奨: opencode-go deepseek .*\[ルール 2:/,
-    );
-    assert.match(unknownOnly, /^失敗時: sonnet /m);
-  });
-  it("does not fall back to another Go model when DeepSeek is excluded", () => {
-    const out = run({
-      excluded: new Set(["opencode-go-deepseek"]),
-    });
-    assert.doesNotMatch(out, /^(推奨|失敗時|試す候補): opencode-go /m);
-  });
-});
-
-test("Go window uses its provider name without provenance annotations", () => {
-  const out = routeOut({ usage: { opencodeGo: {} } });
-  assert.match(out, /opencode-go 5h=under week=under/);
-  assert.doesNotMatch(out, /opencode-go\(/);
 });
 
 describe("evidence quality and absent windows", () => {
@@ -5829,5 +3367,39 @@ describe("evidence quality and absent windows", () => {
       routeOut({ paceOverride: { codex: unknown } }),
       /codex 5h=unknown/,
     );
+  });
+});
+
+describe("route --exclude names", () => {
+  it("no provider name is also a destination name", () => {
+    const destinationNames = Object.values(DESTINATIONS).map((d) => d.name);
+    assert.deepEqual(
+      ["claude", "codex"].filter((name) => destinationNames.includes(name)),
+      [],
+    );
+    for (const d of Object.values(DESTINATIONS)) {
+      assert.ok(["claude", "codex"].includes(d.provider), d.provider);
+    }
+  });
+
+  it("process: removed provider and destination names are refused", async () => {
+    const sb = sandbox();
+    try {
+      sb.setUsage(usageOf({}));
+      for (const name of [
+        "zai",
+        "zai-glm",
+        "opencode",
+        "opencode-go",
+        "sarashina",
+      ]) {
+        const r = await sb.run([...ROUTE, "--exclude", name]);
+        assert.equal(r.status, 2, `${name}: ${r.stderr}`);
+        assert.equal(r.stdout, "");
+        assert.match(r.stderr, new RegExp(name));
+      }
+    } finally {
+      sb.done();
+    }
   });
 });

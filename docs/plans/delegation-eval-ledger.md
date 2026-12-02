@@ -7,7 +7,7 @@
 - レビュアーの brief に、指摘ごとの Tier（must / should / nit）を付与させる。must が解消された時点で周回を停止する（workflow.md の「全員 pass で軽微指摘のみ」と接続する）
 - 委譲 1 回ごとに 1 行を追記する台帳（JSONL）と、集計を出力する CLI を作成する
   - 識別情報: 日付、モデル ID（正確なバージョン）、effort、作業種別、規模
-  - 識別情報に加えて、ハーネスをバージョン付きで記録する（例: Codex CLI、Claude Code の Agent、OpenCode、Cursor）
+  - 識別情報に加えて、ハーネスをバージョン付きで記録する（例: Codex CLI、Claude Code の Agent、Cursor）
   - ハーネスの起動条件も記録する（sandbox の種類、`--auto` などの権限、渡した指示ファイル）
   - ハーネスを区別して記録するのは、同一モデルでもハーネスの組み込み指示や初期権限によって結果が変わるためである
   - 例: Codex の出力に毎回付与された「japanese-check 未検証」の断り書きは、Codex が読む AGENTS.md か配布スキルの指示に由来する可能性がある。モデルの性質かどうかは未確認である

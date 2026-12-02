@@ -12,8 +12,6 @@ const NAMES: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   cursor: "Cursor",
-  "opencode-go": "OpenCode Go",
-  sarashina: "Sarashina",
   antigravity: "Antigravity",
   muse: "Muse",
 };
@@ -44,16 +42,6 @@ function formatWindow(label: string, window: UsageWindow): string {
   return window.resetsAt === null
     ? percent
     : `${percent} (${localTime(window.resetsAt)})`;
-}
-
-// The summary has no month; only Go's payload carries one.
-function goMonth(data: Record<string, unknown>): UsageWindow | null {
-  const month = data.monthly;
-  if (!isRecord(month) || typeof month.usedPercent !== "number") return null;
-  return {
-    usedPercent: month.usedPercent,
-    resetsAt: typeof month.resetsAt === "string" ? month.resetsAt : null,
-  };
 }
 
 const MUSE_WARNING_AFTER = 3;
@@ -151,19 +139,15 @@ function describeRow(row: HumanRow): string {
       });
     }
   }
-  const month = row.provider === "opencode-go" ? goMonth(row.data) : null;
   const parts = [
     ...(summary.fiveHour === null
       ? []
       : [formatWindow("5h", summary.fiveHour)]),
     ...(summary.weekly === null ? [] : [formatWindow("week", summary.weekly)]),
-    ...(month === null ? [] : [formatWindow("month", month)]),
     ...(summary.exhausted ? ["exhausted"] : []),
   ];
   if (parts.length > 0) return parts.join("  ");
-  return summary.unmetered === true
-    ? "reachable, no usage API"
-    : "no usage data";
+  return "no usage data";
 }
 
 export function formatHuman(rows: readonly HumanRow[]): string {

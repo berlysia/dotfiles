@@ -59,7 +59,6 @@ describe("destination effort trials", () => {
       "high",
     ]);
     assert.deepEqual(DESTINATIONS["codex-terra"].effortTrials, ["medium"]);
-    assert.equal(DESTINATIONS["sarashina-mini"].effortTrials, undefined);
 
     for (const destination of Object.values(DESTINATIONS)) {
       if (destination.effortTrials === undefined) continue;
@@ -190,7 +189,6 @@ function pace({
     fiveHour,
     weekly,
     weeklyLag,
-    unmetered: false,
     fiveHourResetsAt,
     weeklyResetsAt,
   };
@@ -202,9 +200,6 @@ function routeOut({
   size = "M",
   paces = {},
   excluded = new Set(),
-  exposure,
-  offload,
-  isPublicRepo,
 } = {}) {
   return buildRoute({
     kind,
@@ -214,8 +209,6 @@ function routeOut({
     paces: {
       claude: pace({ weeklyLag: 0 }),
       codex: pace({ weeklyLag: 20 }),
-      sarashina: pace({ weeklyLag: -30 }),
-      "opencode-go": pace({ weeklyLag: -40 }),
       ...paces,
     },
     claudeAheadBy: null,
@@ -228,9 +221,6 @@ function routeOut({
     due: null,
     windowMinsMissing: false,
     usageMissing: false,
-    exposure,
-    offload,
-    isPublicRepo,
   });
 }
 
@@ -395,7 +385,7 @@ describe("route effort trials", () => {
     );
   });
 
-  it("does not print a trial line for sonnet, OpenCode, or wait", () => {
+  it("does not print a trial line for sonnet or wait", () => {
     const unknown = pace({
       fiveHour: "unknown",
       weekly: "unknown",
@@ -405,20 +395,7 @@ describe("route effort trials", () => {
       paces: {
         claude: unknown,
         codex: unknown,
-        sarashina: unknown,
       },
-    });
-    const opencode = routeOut({
-      kind: "impl",
-      size: "M",
-      paces: {
-        claude: unknown,
-        codex: unknown,
-        sarashina: unknown,
-      },
-      exposure: "external-ok",
-      offload: () => ({ ok: true, models: destinationModule.sendsOutModels() }),
-      isPublicRepo: () => true,
     });
     const wait = routeOut({
       paces: {
@@ -429,7 +406,6 @@ describe("route effort trials", () => {
           fiveHourResetsAt: new Date(NOW.getTime() + 60_000).toISOString(),
         }),
         codex: unknown,
-        sarashina: unknown,
       },
     });
     assert.match(
@@ -437,15 +413,10 @@ describe("route effort trials", () => {
       /sonnet/,
     );
     assert.match(
-      opencode.find((line) => line.startsWith("推奨:")),
-      /opencode/,
-    );
-    assert.match(
       wait.find((line) => line.startsWith("推奨:")),
       /待機/,
     );
     assert.equal(effortLine(sonnet), undefined);
-    assert.equal(effortLine(opencode), undefined);
     assert.equal(effortLine(wait), undefined);
   });
 
@@ -457,7 +428,7 @@ describe("route effort trials", () => {
     );
   });
 
-  it("prints the effort line after hold and try-candidate lines without changing other output", () => {
+  it("prints the effort line after the try-candidate line without changing other output", () => {
     const input = {
       kind: "impl",
       size: "S",
@@ -494,22 +465,9 @@ describe("route effort trials", () => {
           kind: "impl",
           size: "S",
         }),
-        ...delegationRows(5, {
-          harness: "opencode",
-          model: "opencode-go/kimi-k2.7-code",
-          effort: "unknown",
-          adopted: 0,
-          discarded: 5,
-          kind: "impl",
-          size: "S",
-        }),
       ],
-      exposure: "external-ok",
-      offload: () => ({ ok: true, models: destinationModule.sendsOutModels() }),
-      isPublicRepo: () => false,
     };
     const out = routeOut(input);
-    const holdIndex = out.findIndex((line) => line.startsWith("保留:"));
     const candidateIndex = out.findIndex((line) =>
       line.startsWith("試す候補:"),
     );
@@ -517,8 +475,7 @@ describe("route effort trials", () => {
       line.startsWith("試す effort:"),
     );
     assert.equal(out[0], "delegation route v1");
-    assert.ok(holdIndex >= 0);
-    assert.ok(candidateIndex > holdIndex);
+    assert.ok(candidateIndex >= 0);
     assert.ok(effortIndex > candidateIndex);
     assert.equal(
       out[effortIndex],

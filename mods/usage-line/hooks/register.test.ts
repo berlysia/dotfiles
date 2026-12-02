@@ -561,15 +561,7 @@ describe("external usage", () => {
     await clock.advance(0);
     expect(calls.runs).toEqual([
       {
-        argv: [
-          "ai-usage",
-          "current",
-          "codex",
-          "opencode-go",
-          "cursor",
-          "--timeout",
-          "8",
-        ],
+        argv: ["ai-usage", "current", "codex", "cursor", "--timeout", "8"],
         timeoutMs: 60000,
       },
     ]);

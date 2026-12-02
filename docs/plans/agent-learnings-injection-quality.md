@@ -4,9 +4,9 @@
 
 ## 広い trigger の見直し
 
-mistimed 48 件の内訳は path 30 / pre 18 だった。trigger 別では `cmd:node` 16、`path:*.ts` 9、`path:home/dot_claude/hooks/` 6、`path:*.test.ts` 5 だった。学び別では `L-cdef11f0f813`（opencode の containment 手順）が 12 件で最多だった。
+mistimed 48 件の内訳は path 30 / pre 18 だった。trigger 別では `cmd:node` 16、`path:*.ts` 9、`path:home/dot_claude/hooks/` 6、`path:*.test.ts` 5 だった。
 
-2026-11-10 に 2 件の trigger を付け替えた。`L-cdef11f0f813` は containment のスクリプトと opencode 設定のパスへ移し、`L-7e7b4b8d5235` は `tests/gh-auth-unlock-org.test.ts` のみに絞った。`cmd:` の語には `/` を含められないため、スクリプト名では絞れない。なお、`path:*.ts` で件数が多かった学びはすでに store に存在しない。
+2026-11-10 に trigger を付け替えた。`L-7e7b4b8d5235` は `tests/gh-auth-unlock-org.test.ts` のみに絞った。`cmd:` の語には `/` を含められないため、スクリプト名では絞れない。なお、`path:*.ts` で件数が多かった学びはすでに store に存在しない。
 
 残る 2 件はどちらも `path:*.test.ts` のまま維持した。時刻の表示テストの学び（`L-7474ce650ae9`）と `mkdtempSync` の学び（`L-83d77bf5aa29`）であり、テスト記述全般に当てはまるため限定的なパスを設定できない。付け替えの効果は「配備の後の確認」の節で確認する。
 

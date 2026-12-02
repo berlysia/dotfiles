@@ -52,11 +52,11 @@ describe("track", () => {
   });
 
   test("isBashCandidate looks at the head of each section", () => {
-    expect(isBashCandidate("cd x && opencode run -m y")).toBe(true);
+    expect(isBashCandidate("cd x && opencode run -m y")).toBe(false);
+    expect(isBashCandidate("echo opencode")).toBe(false);
     expect(isBashCandidate("echo hi | codex exec")).toBe(true);
     expect(isBashCandidate("bun a.ts")).toBe(true);
     expect(isBashCandidate("ls\nbun x")).toBe(true);
-    expect(isBashCandidate("echo opencode")).toBe(true);
     expect(isBashCandidate("git log | grep codex")).toBe(true);
     expect(isBashCandidate("FOO=1 codex exec x")).toBe(true);
     expect(isBashCandidate("git commit -m 'note; codex exec' ")).toBe(true);
@@ -64,12 +64,10 @@ describe("track", () => {
     expect(isBashCandidate(undefined)).toBe(false);
   });
 
-  test("isBashCandidate accepts delegation offload by basename and subcommand", () => {
-    expect(isBashCandidate("delegation offload --model x")).toBe(true);
-    expect(isBashCandidate("/home/u/.local/bin/delegation offload --x")).toBe(
-      true,
-    );
-    expect(isBashCandidate("cd x && delegation offload")).toBe(true);
+  test("isBashCandidate accepts delegation by basename and subcommand", () => {
+    expect(isBashCandidate("delegation --model x")).toBe(true);
+    expect(isBashCandidate("/home/u/.local/bin/delegation --x")).toBe(true);
+    expect(isBashCandidate("cd x && delegation")).toBe(true);
     expect(isBashCandidate("delegation route --kind impl")).toBe(false);
     expect(isBashCandidate("delegation record d-1")).toBe(false);
     expect(
@@ -89,7 +87,7 @@ describe("track", () => {
     expect(isBashCandidate("casm ls --json")).toBe(false);
     expect(isBashCandidate("casm cancel claude:1234")).toBe(false);
     expect(isBashCandidate("ls delegation")).toBe(true);
-    expect(isBashCandidate("mydelegation offload")).toBe(false);
+    expect(isBashCandidate("mydelegation foo")).toBe(false);
   });
 
   test("isBashCandidate drops only known non-delegation subcommands", () => {
@@ -100,19 +98,16 @@ describe("track", () => {
     expect(isBashCandidate("delegation record d-x --kind review")).toBe(false);
     // Not a delegation, but kept: the CLI makes the final call.
     expect(isBashCandidate("diff -rq . ~/.local/share/delegation")).toBe(true);
-    expect(isBashCandidate("delegation offload --exposure private-ok x")).toBe(
-      true,
-    );
-    expect(isBashCandidate("env X=1 delegation offload x")).toBe(true);
-    expect(isBashCandidate("cd x && delegation offload x")).toBe(true);
-    expect(isBashCandidate("~/.local/bin/delegation offload x")).toBe(true);
-    expect(isBashCandidate("delegation --exposure x offload")).toBe(true);
+    expect(isBashCandidate("env X=1 delegation foo x")).toBe(true);
+    expect(isBashCandidate("cd x && delegation foo x")).toBe(true);
+    expect(isBashCandidate("~/.local/bin/delegation foo x")).toBe(true);
+    expect(isBashCandidate("delegation --exposure x foo")).toBe(true);
     expect(isBashCandidate("delegation")).toBe(true);
     expect(isBashCandidate("delegation foo")).toBe(true);
     // An excluded section does not hide a real one in the same command.
-    expect(
-      isBashCandidate("delegation record d-1 && delegation offload x"),
-    ).toBe(true);
+    expect(isBashCandidate("delegation record d-1 && delegation foo x")).toBe(
+      true,
+    );
     expect(isBashCandidate("delegation record d-1; codex exec x")).toBe(true);
     // The next word is read within a section only.
     expect(isBashCandidate("delegation; record d-1")).toBe(true);
@@ -178,7 +173,7 @@ describe("track", () => {
 
   test("parseOpenStdoutAll validates every row and the 16-line byte limit", () => {
     const rows = [
-      "d-000000000001 opencode model high",
+      "d-000000000001 claude-cli model high",
       "d-000000000002 codex-cli gpt-6-luna unknown",
       "d-000000000003 claude-cli sonnet high",
     ];

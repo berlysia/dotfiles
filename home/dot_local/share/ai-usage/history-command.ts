@@ -15,11 +15,6 @@ import { fetchAntigravityUsage } from "./providers/antigravity.ts";
 import { fetchCodexUsage } from "./providers/codex.ts";
 import { fetchCursorUsage } from "./providers/cursor.ts";
 import { fetchMuseUsage } from "./providers/muse.ts";
-import { fetchOpencodeGoUsage } from "./providers/opencode-go.ts";
-import {
-  fetchSarashinaUsage,
-  SARASHINA_MODELS_URL,
-} from "./providers/sarashina.ts";
 
 type Fetcher = (opts: FetchOpts) => Promise<Record<string, unknown>>;
 type CommandDeps = {
@@ -30,17 +25,11 @@ const FETCHERS: Record<ProviderId, Fetcher> = {
   claude: fetchClaudeUsage,
   codex: fetchCodexUsage,
   cursor: fetchCursorUsage,
-  "opencode-go": (opts) => fetchOpencodeGoUsage(opts),
-  sarashina: (opts) => fetchSarashinaUsage(opts, SARASHINA_MODELS_URL),
   antigravity: fetchAntigravityUsage,
   muse: (opts) => fetchMuseUsage(opts),
 };
 export function errorCode(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  if (/invalid sarashina credential format/.test(message))
-    return "invalid_sarashina_credential";
-  if (/opencode-go is not configured/.test(message))
-    return "opencode_go_not_configured";
   if (message === "invalid_data") return "invalid_data";
   if (
     /401|403|unauthor|permission_denied|credential|not configured|sign.in|auth/i.test(
@@ -259,10 +248,6 @@ export async function runHistoryCommand(
   }
 }
 function legacyError(reason: string): string {
-  if (reason === "invalid_sarashina_credential")
-    return "invalid sarashina credential format";
-  if (reason === "opencode_go_not_configured")
-    return "opencode-go is not configured: no active credential";
   return reason;
 }
 function errorCodeArg(error: unknown): string {
