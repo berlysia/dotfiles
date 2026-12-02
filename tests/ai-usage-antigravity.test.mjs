@@ -47,8 +47,11 @@ const usage = (groups, overrides = {}) => ({
   ...overrides,
 });
 
-const GEMINI_5H_RESET = "2026-12-02T05:49:42Z";
-const GEMINI_WEEK_RESET = "2026-12-08T06:03:55Z";
+// Resets are relative to the run so the 5h window is never already expired.
+const isoSeconds = (ms) =>
+  new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
+const GEMINI_5H_RESET = isoSeconds(Date.now() + 2 * 3_600_000);
+const GEMINI_WEEK_RESET = isoSeconds(Date.now() + 5 * 86_400_000);
 const standard = usage([
   group("Gemini Models", [
     bucket("weekly", 0.569026529788971, GEMINI_WEEK_RESET),
@@ -200,9 +203,15 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(entry.ok, true);
     assert.ok(Math.abs(entry.fiveHour.usedPercent - 65.42806625366211) < 1e-6);
-    assert.equal(entry.fiveHour.resetsAt, "2026-12-02T05:49:42.000Z");
+    assert.equal(
+      entry.fiveHour.resetsAt,
+      GEMINI_5H_RESET.replace("Z", ".000Z"),
+    );
     assert.ok(Math.abs(entry.weekly.usedPercent - 43.0973470211029) < 1e-6);
-    assert.equal(entry.weekly.resetsAt, "2026-12-08T06:03:55.000Z");
+    assert.equal(
+      entry.weekly.resetsAt,
+      GEMINI_WEEK_RESET.replace("Z", ".000Z"),
+    );
     assert.equal(entry.exhausted, false);
 
     const current = await box.run(["current", "antigravity"]);
