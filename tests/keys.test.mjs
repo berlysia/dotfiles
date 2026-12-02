@@ -20,6 +20,9 @@ const concurrency = { concurrency: true };
 const fake = (name) => `#!/bin/bash
 if [ -t 0 ]; then tty=tty; else tty=notty; fi
 printf '%s %s [%s]\\n' ${name} "$*" "$tty" >> "$FAKE_STATE/calls"
+h=\${KEYS_OP_SESSION_FILE:-none}
+if [ "$h" != none ] && [ -d "\${h%/*}" ]; then d=dir; else d=nodir; fi
+printf '%s %s %s\\n' ${name} "$h" "$d" >> "$FAKE_STATE/handoff"
 exit "\${FAKE_${name.toUpperCase()}_EXIT:-0}"
 `;
 const GH_REL = ".local/share/gh-auth/keys-gh.sh";
@@ -261,6 +264,60 @@ describe("keys unlock exit codes", concurrency, () => {
     assert.deepEqual(f.callList(), ["ssh unlock [notty]"]);
   });
 });
+
+describe(
+  "keys unlock hands one 1Password signin to both stages",
+  concurrency,
+  () => {
+    const handoff = (f) =>
+      fs
+        .readFileSync(path.join(f.state, "handoff"), "utf8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => line.split(" "));
+
+    test("both stages get the same file in a private directory, removed at the end", (t) => {
+      const f = fixture(t);
+      const run = path.join(f.home, "run");
+      fs.mkdirSync(run, { mode: 0o700 });
+      const r = f.run(["unlock"], { XDG_RUNTIME_DIR: run, FAKE_SSH_EXIT: "4" });
+      assert.equal(r.status, 4, r.stderr);
+      const [ssh, gh] = handoff(f);
+      assert.equal(ssh[0], "ssh");
+      assert.equal(gh[0], "gh");
+      assert.equal(ssh[1], gh[1]);
+      assert.ok(ssh[1].startsWith(`${run}/keys-op.`), ssh[1]);
+      assert.equal(ssh[2], "dir");
+      assert.deepEqual(fs.readdirSync(run), []);
+    });
+
+    test("a file already named by the caller is passed on and left alone", (t) => {
+      const f = fixture(t);
+      const given = path.join(f.home, "given");
+      fs.mkdirSync(given);
+      const r = f.run(["unlock"], {
+        KEYS_OP_SESSION_FILE: `${given}/session`,
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(
+        handoff(f).map((h) => h[1]),
+        [`${given}/session`, `${given}/session`],
+      );
+      assert.ok(fs.existsSync(given));
+    });
+
+    for (const sub of ["lock", "status"]) {
+      test(`${sub} makes no handoff`, (t) => {
+        const f = fixture(t);
+        f.run([sub]);
+        assert.deepEqual(
+          handoff(f).map((h) => h[1]),
+          ["none", "none"],
+        );
+      });
+    }
+  },
+);
 
 describe("keys lock and keys status", concurrency, () => {
   test("lock runs both and exits with the first failure", (t) => {

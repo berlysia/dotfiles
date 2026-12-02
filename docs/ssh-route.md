@@ -44,13 +44,15 @@ WSL では `ssh-add -L` が Windows 側エージェントの鍵一覧を出力�
 
 SSH 鍵と gh の資格情報を一度に開く場合は `keys unlock [--lifetime <分>]` を使う。ssh-route の無いホストでは ssh を飛ばし、gh だけを開く。`keys lock` と `keys status` も同じ順で両方を扱う。`keys ssh unlock` を実行してから `keys gh unlock` を実行し、`--lifetime` は `keys ssh` にだけ渡す。`keys ssh` が失敗しても `keys gh` は実行する。ただし `keys ssh` が引数不正（64）または中断（128 以上）で終わった場合は `keys gh` を実行しない。終了コードは最初に失敗したものとし、最後の行に `keys: ssh ok; gh exit 4` の形で結果を要約する。
 
+`op`（Linux と macOS の `op signin`）のサインインは `keys unlock` 1 回につき 1 回で済む。各段は別プロセスのため、最初にサインインした段がセッションを `keys` の実行中だけ存在する一時ディレクトリ（0700、Linux では `XDG_RUNTIME_DIR` 配下）のファイルへ書き、後の段はそれを使う。`keys` の終了時（`Ctrl+C` を含む）にディレクトリを削除する。`keys gh unlock` を単独で実行した場合も、mine と org で同じように引き継ぐ。`op.exe`（Windows Hello）はセッションを発行しないため対象外である。
+
 ### `unlock`
 
 - 鍵の有効期限は `~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（現在 450 分）に従う。その回のみ変更する場合は `--lifetime` に 1〜1440 の整数（分）を指定する。
 - stdin が TTY の場合のみ実行可能であり、非 TTY では何もせず終了コード 5 で停止する。
 - 1Password を開く前に一覧各行の指紋とコメントを表示する。見覚えのない鍵が紛れていないか確認し、中止する場合は `Ctrl+C` を押す。
 - 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前にどちらの承認を待っているかを 1 行表示する。
-- Linux 版 `op` は `OP_` で始まる環境変数をすべて除外して呼び出す。
+- Linux 版 `op` は `OP_` で始まる環境変数をすべて除外して呼び出す。`keys unlock` が渡すセッションのファイル（`KEYS_OP_SESSION_FILE`）は例外とし、`OP_SESSION_` で始まる 1 行のみを受け付ける。
 - ロード後、エージェントが一覧と一致する鍵のみを保持し署名鍵を含まないことを検証する（不一致なら全鍵削除）。検証後にロードされた鍵と元の 1Password アイテムタイトルを表示する。
 - 秘密鍵は 1Password の出力をパイプで `ssh-add` へ渡し、`keys ssh` 自身は保持せず引数・ファイルのいずれにも残さない。
 - `unlock` はロック待機せず、別の `keys ssh` が実行中であれば終了コード 9 で停止する。

@@ -240,6 +240,18 @@ stage() {
     return 0
 }
 
+# One 1Password signin for mine and org: see step 4 of ~/.local/bin/keys,
+# which sets KEYS_OP_SESSION_FILE when it runs this body itself.
+if [ "$sub" = unlock ] && [ -z "${KEYS_OP_SESSION_FILE:-}" ]; then
+    if handoff_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/keys-op.XXXXXX" 2>/dev/null); then
+        trap 'rm -rf "$handoff_dir"' EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        export KEYS_OP_SESSION_FILE="$handoff_dir/session"
+    fi
+fi
+
 case "$sub" in
 unlock)
     if [ -n "$target" ]; then

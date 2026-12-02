@@ -162,11 +162,13 @@ if (args[0] === "account" && args[1] === "list") {
 }
 if (args[0] === "whoami") {
   if (!process.env.FAKE_SIGNIN) process.exit(0);
+  // strict: only the session signin printed counts as signed in.
+  if (process.env.FAKE_SIGNIN === "strict") process.exit(process.env.OP_SESSION_x === "y" ? 0 : 1);
   process.exit(process.env.FAKE_SIGNIN !== "failed" && fs.existsSync(path.join(state, "signed-in")) ? 0 : 1);
 }
 if (args[0] === "signin") {
   fs.writeFileSync(path.join(state, "signed-in"), "");
-  if (process.env.FAKE_SIGNIN === "session") out('export OP_SESSION_x="y"');
+  if (process.env.FAKE_SIGNIN === "session" || process.env.FAKE_SIGNIN === "strict") out('export OP_SESSION_x="y"');
   process.exit(0);
 }
 if (process.env.OP_SESSION_x) fs.writeFileSync(path.join(state, "session-env"), process.env.OP_SESSION_x);
@@ -340,6 +342,60 @@ test("Linux signin exports stay in the environment of later op calls", () => {
     "y",
   );
   assert.equal(opCalls(ctx).filter((args) => args[0] === "whoami").length, 1);
+});
+
+test("a session handed over by keys spares later processes the signin", () => {
+  const ctx = setup();
+  const file = path.join(ctx.root, "run", "session");
+  const extra = { FAKE_SIGNIN: "strict", KEYS_OP_SESSION_FILE: file };
+  withOpEnv(ctx, extra, (op) => assert.equal(op.ensureSignedIn().ok, true));
+  assert.equal(fs.readFileSync(file, "utf8"), "OP_SESSION_x=y\n");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // A second process (a new OnePassword) starts from the file.
+  withOpEnv(ctx, extra, (op) => {
+    assert.equal(op.ensureSignedIn().ok, true);
+    op.getItem("vault1", "missing");
+  });
+  const calls = opCalls(ctx).map((args) => args[0]);
+  assert.equal(calls.filter((c) => c === "signin").length, 1);
+  assert.equal(
+    fs.readFileSync(path.join(ctx.state, "session-env"), "utf8"),
+    "y",
+  );
+});
+
+test("a handed session op no longer accepts is replaced by a new signin", () => {
+  const ctx = setup();
+  const file = path.join(ctx.root, "run", "session");
+  fs.writeFileSync(file, "OP_SESSION_x=stale\n", { mode: 0o600 });
+  withOpEnv(ctx, { FAKE_SIGNIN: "strict", KEYS_OP_SESSION_FILE: file }, (op) =>
+    assert.equal(op.ensureSignedIn().ok, true),
+  );
+  assert.equal(fs.readFileSync(file, "utf8"), "OP_SESSION_x=y\n");
+  assert.equal(opCalls(ctx).filter((args) => args[0] === "signin").length, 1);
+});
+
+test("a handoff file that does not hold one OP_SESSION_ line is not used", () => {
+  for (const text of [
+    "OP_SERVICE_ACCOUNT_TOKEN=y\n",
+    "OP_SESSION_x=y\nOP_SESSION_z=w\n",
+    "OP_SESSION_x=y z\n",
+    "",
+  ]) {
+    const ctx = setup();
+    const file = path.join(ctx.root, "run", "session");
+    fs.writeFileSync(file, text, { mode: 0o600 });
+    withOpEnv(
+      ctx,
+      { FAKE_SIGNIN: "strict", KEYS_OP_SESSION_FILE: file },
+      (op) => assert.equal(op.ensureSignedIn().ok, true),
+    );
+    assert.equal(
+      opCalls(ctx).filter((args) => args[0] === "signin").length,
+      1,
+      JSON.stringify(text),
+    );
+  }
 });
 
 test("op availability is checked without an account flag", () => {

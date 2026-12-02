@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import type { OAuthTokens } from "./oauth.ts";
 import { hostPlatform } from "./platform.ts";
 import { defaultOrgsPath, readOnePasswordAccount } from "./orgs.ts";
@@ -138,6 +139,41 @@ export type KeyReceiver = {
 
 const OP_ID = /^[A-Za-z0-9_-]+$/;
 
+// `keys unlock` runs its stages (ssh, gh mine, gh org) as separate processes,
+// and each would ask for the master password again: a signin session lives
+// only in the process that ran `op signin`. `keys` makes a private directory
+// for one run and names a file in it here; the first stage that signs in
+// writes its session there, later stages start from it, and `keys` removes
+// the directory when the run ends. Unset, every process signs in on its own.
+export const SESSION_HANDOFF_VARIABLE = "KEYS_OP_SESSION_FILE";
+const SESSION_NAME = /^OP_SESSION_[A-Za-z0-9_]+$/;
+const SESSION_VALUE = /^[A-Za-z0-9_-]+$/;
+
+function readHandoff(file: string): [string, string] | null {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  const m = /^([^=\n]+)=([^\n]*)\n?$/.exec(text);
+  const [, name, value] = m ?? [];
+  if (!name || !value) return null;
+  return SESSION_NAME.test(name) && SESSION_VALUE.test(value)
+    ? [name, value]
+    : null;
+}
+
+// Best effort: a failed write only costs a later stage one more signin.
+function writeHandoff(file: string, name: string, value: string): void {
+  if (!SESSION_NAME.test(name) || !SESSION_VALUE.test(value)) return;
+  try {
+    writeFileSync(file, `${name}=${value}\n`, { mode: 0o600 });
+  } catch {
+    // keep going without a handoff
+  }
+}
+
 // "$@" is, in order: mode, op argv length, op argv, receiver argv. bash exits
 // with 1 + the index of the stage that failed (0 when none did), so the
 // parent learns which stage failed without reading any stage's output. Why not
@@ -267,7 +303,8 @@ export class OnePassword {
   }
 
   // The Linux op needs `op signin` in the terminal; its session token is kept
-  // in this process's environment for the later calls and nowhere else.
+  // in this process's environment for the later calls and, while `keys`
+  // runs, in its handoff file (SESSION_HANDOFF_VARIABLE) and nowhere else.
   ensureSignedIn(): OpResult<void> {
     if (this.command === "op.exe") return { ok: true, value: undefined };
     const account = this.accountArgs();
@@ -277,9 +314,15 @@ export class OnePassword {
         stdio: "ignore",
         env: this.opEnv(),
       }).status === 0;
+    const handoff = process.env[SESSION_HANDOFF_VARIABLE] ?? "";
+    const handed = handoff === "" ? null : readHandoff(handoff);
+    if (handed) this.sessionEnv[handed[0]] = handed[1];
     if (whoami()) {
       return { ok: true, value: undefined };
     }
+    // A handed session that op no longer accepts must not ride along into
+    // the signin below.
+    if (handed) delete this.sessionEnv[handed[0]];
     const r = spawnSync("op", ["signin", ...account.value], {
       encoding: "utf8",
       stdio: ["inherit", "pipe", "inherit"],
@@ -296,6 +339,7 @@ export class OnePassword {
       return { ok: false, reason: "op signin printed no session" };
     }
     this.sessionEnv[name] = session;
+    if (handoff !== "") writeHandoff(handoff, name, session);
     return { ok: true, value: undefined };
   }
 
