@@ -124,6 +124,7 @@ const ROWS = [
     expect: "japanese-check",
     subs: ["check", "verify"],
   },
+  { key: "keys", expect: "keys", subs: ["unlock"] },
   { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
   {
     key: "sshk",

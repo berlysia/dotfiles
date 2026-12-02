@@ -362,6 +362,7 @@
     "Edit(~/.local/bin/ghk)",
     "Edit(~/.shell_common/gh_auth_unlock.sh)",
     "Edit(~/.local/bin/sshk)",
+    "Edit(~/.local/bin/keys)",
     "Edit(~/.local/bin/git-ssh-route)",
     "Edit(~/.local/bin/git-sign-route)",
     "Edit(~/.local/share/ssh-route/**)",

@@ -12,7 +12,7 @@ Usage: sshk <subcommand>
   unlock [--lifetime <minutes>]
            Load the SSH keys listed in ~/.config/ssh-route/keys from 1Password
            into the agent, for agentLifetimeMinutes of ~/.config/gh-auth/config.json,
-           or for --lifetime minutes (whole minutes, 1-480) in this call only.
+           or for --lifetime minutes (whole minutes, 1-1440) in this call only.
            Needs a human at a terminal. Never loads the git signing key.
   lock     Remove every key from the agent. Does not need a human.
   status   Show whether the agent runs and which keys it holds. Does not need a human.

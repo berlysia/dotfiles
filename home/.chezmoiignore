@@ -56,6 +56,7 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 # ssh-route (git authenticates through a Linux ssh-agent): WSL only.
 {{ if ne (includeTemplate "is-wsl" .) "true" }}
 .local/bin/sshk
+.local/bin/keys
 .local/bin/git-ssh-route
 .local/bin/git-sign-route
 .local/share/ssh-route

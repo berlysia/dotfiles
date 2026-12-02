@@ -6,7 +6,8 @@
 # Called right before drawing, with the previous command line as $1.
 # ssh is asked at every prompt (one socket query, about 3 ms). gh is not:
 # shell-status.ts starts bun (about 30 ms), so its answer is kept for 30 s in
-# shell variables and dropped only after a command line containing `ghk`.
+# shell variables and dropped only after a command line containing `ghk` or
+# `keys unlock` (which runs ghk unlock).
 
 __prompt_auth_status() {
   local previous_status=$? command_line="${1-}" now auth_output mine org pat result
@@ -15,7 +16,7 @@ __prompt_auth_status() {
     grep -Eq '"promptOnShellStart"[[:space:]]*:[[:space:]]*true' "$HOME/.config/gh-auth/config.json"; then
     if command -v bun >/dev/null 2>&1 && [ -f "$HOME/.local/share/gh-auth/shell-status.ts" ]; then
       now=$(date +%s)
-      case "$command_line" in *ghk*) _PROMPT_AUTH_TIME= ;; esac
+      case "$command_line" in *ghk* | *"keys unlock"*) _PROMPT_AUTH_TIME= ;; esac
       if [ -z "${_PROMPT_AUTH_TIME:-}" ] || [ "$now" -lt "$_PROMPT_AUTH_TIME" ] || [ $((now - _PROMPT_AUTH_TIME)) -ge 30 ]; then
         auth_output=$(bun --config=/dev/null --no-env-file --no-install run --silent "$HOME/.local/share/gh-auth/shell-status.ts" 2>/dev/null) || auth_output=
         mine='' org='' pat=''

@@ -451,7 +451,7 @@ export function parseWaitArgs(args: string[]): { timeoutMinutes: number } {
 export function parseUnlockArgs(args: string[]): {
   lifetimeMinutes: number | undefined;
 } {
-  return { lifetimeMinutes: parseMinutesOption("--lifetime", args, 480) };
+  return { lifetimeMinutes: parseMinutesOption("--lifetime", args, 1440) };
 }
 
 // Asks the fixed agent whether it holds a key, by the exit code of ssh-add -l
