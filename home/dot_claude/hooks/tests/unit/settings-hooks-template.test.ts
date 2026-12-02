@@ -277,3 +277,40 @@ describe(
     });
   },
 );
+
+// These hooks return early for every tool outside their own list. Running
+// them for other tools only costs a bun start, so their matcher is narrowed
+// to the list; this keeps the two in step without needing chezmoi.
+describe("matchers narrowed to the tools a hook handles", () => {
+  const lines = readFileSync(TMPL, "utf8").split("\n");
+  const matcherOf = (event: string, hook: string): string | undefined => {
+    let inEvent = false;
+    let matcher: string | undefined;
+    for (const line of lines) {
+      const eventMatch = line.match(/^ {2}"([A-Za-z]+)": \[/);
+      if (eventMatch) inEvent = eventMatch[1] === event;
+      if (!inEvent) continue;
+      const m = line.match(/"matcher": "([^"]*)"/);
+      if (m) matcher = m[1];
+      if (line.includes(`implementations/${hook}.ts`)) return matcher;
+    }
+    return undefined;
+  };
+  const cases: [string, string, string[]][] = [
+    ["PreToolUse", "web-fetch-guardian", ["WebFetch"]],
+    ["PreToolUse", "block-package-json-tsx", ["Write", "Edit", "MultiEdit"]],
+    [
+      "PreToolUse",
+      "deny-node-modules",
+      ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"],
+    ],
+    ["PostToolUse", "command-logger", ["Bash", "Edit", "MultiEdit", "Write"]],
+  ];
+  for (const [event, hook, tools] of cases) {
+    it(`${event} ${hook} matches ${tools.join("|")}`, () => {
+      const matcher = matcherOf(event, hook);
+      ok(matcher !== undefined, `${hook} is registered under ${event}`);
+      deepStrictEqual(matcher.split("|").sort(), [...tools].sort());
+    });
+  }
+});

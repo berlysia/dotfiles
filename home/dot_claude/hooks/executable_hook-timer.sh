@@ -91,9 +91,22 @@ cat >"$work/in"
 # cwd / session_id / transcript_path. Adapt those payloads before the child
 # runs so cc-hooks-ts does not throw. Claude payloads are left byte-identical.
 # Best-effort: if bun or the adapter is missing, keep the original stdin.
+#
+# Starting bun for the adapter doubles the processes of every hook call, which
+# dominates CPU when many hooks fan out in parallel. A Claude payload always
+# carries a PascalCase hook_event_name, so the adapter only runs when that key
+# is not found or a Cursor "Shell" tool name is. An unescaped `"key"` cannot
+# appear inside a JSON string, so text in a command or file body does not
+# match. Without grep the adapter runs as before.
+needs_normalize() {
+  command -v grep >/dev/null 2>&1 || return 0
+  LC_ALL=C grep -Eq '"tool_name"[[:space:]]*:[[:space:]]*"Shell"' "$work/in" && return 0
+  LC_ALL=C grep -Eq '"hook_event_name"[[:space:]]*:[[:space:]]*"[A-Z]' "$work/in" && return 1
+  return 0
+}
 hooks_dir=$(CDPATH='' cd -- "$(dirname "$0")" && pwd) || hooks_dir=""
 adapter="$hooks_dir/lib/normalize-hook-input.ts"
-if [ -n "$hooks_dir" ] && [ -f "$adapter" ]; then
+if needs_normalize && [ -n "$hooks_dir" ] && [ -f "$adapter" ]; then
   bun_bin=$(command -v bun 2>/dev/null)
   if [ -z "$bun_bin" ]; then
     for candidate in "$HOME/.local/share/mise/shims/bun" "$HOME/.bun/bin/bun"; do
