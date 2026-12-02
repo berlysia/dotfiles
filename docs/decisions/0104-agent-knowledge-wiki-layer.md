@@ -1,4 +1,4 @@
-# ADR-0103: リポジトリ横断の Markdown 知識層（agent-knowledge）と少量 Push 統合
+# ADR-0104: リポジトリ横断の Markdown 知識層（agent-knowledge）と少量 Push 統合
 
 純粋 Markdown と Git で管理する個人知識層 `agent-knowledge` を新設し、MCP 取得と各エージェント向けの少量 Push hook を統合する。リポジトリをまたぐ設計・仕様・運用手順の知識を、既存の失敗教訓ストアと混ぜずに鮮度付きで再利用するためである。OpenCode 統合、埋め込み検索、マシン間同期、Notion 書き出しは決めない。
 
