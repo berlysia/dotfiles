@@ -91,11 +91,12 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-guard.test.ts > contract DW-15: denies a prompt that is only an approval, with a reason that points to ask-approval and approve
   - unit/document-workflow-guard.test.ts > contract DW-15: denies an approval question that already carries answers, naming the field
   - unit/document-workflow-guard.test.ts > contract DW-15: denies when answers or annotations is present in any form
-- DW-16: 承認前は Bash の書き込みと非 `--read-only` の casm / delegation launch を拒む。Claude Code では生 `codex` も拒み、`--help`・`-h`・`--version`・`-V` 単体参照のみ許可する。Antigravity の `agy-workflow-guard.ts` と外部スクリプト実行は対象外とする
+- DW-16: 承認前は Bash の書き込みと非 `--read-only` の casm / delegation launch を拒む。Claude Code と Antigravity の `agy-workflow-guard.ts` で生 `codex` も拒み、`--help`・`-h`・`--version`・`-V` 単体参照のみ許可する（ただし Antigravity の通常書込み・任意インタプリタ経由・外部スクリプト実行は対象外とする）
   - unit/document-workflow-guard.test.ts > contract DW-16: denies raw codex execution while gate is closed and allows standalone help/version, approved, and inactive states
   - unit/document-workflow-contract.test.ts > contract DW-16: a Bash write is denied before approval and passes after it
   - unit/document-workflow-guard.test.ts > contract DW-16: blocks Bash write-like command while pending
   - unit/document-workflow-guard.test.ts > contract DW-16: denies non-read-only casm spawn, flag spoofing, env overrides, inline shell, and casm resume while gate is closed
+  - unit/agy-approval-hooks.test.ts > contract DW-16: denies non-read-only casm, write delegation launch, raw codex, wrappers, and unknown-state workspaces while allowing read-only and approved states
 - DW-17: 二層で承認後、どの plan-N.md にも無いファイルへの書き込みは、拒まずに警告し `off-plan-writes.log` に記録する
   - unit/document-workflow-contract.test.ts > contract DW-17: after approval a write outside every plan-N.md is warned and logged, not denied
   - unit/document-workflow-guard.test.ts > contract DW-17: warns and audit-logs Write when target file is not in any plan-N.md Files section (implementation-phase relaxation)

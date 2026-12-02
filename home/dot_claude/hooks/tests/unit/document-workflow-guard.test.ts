@@ -2658,16 +2658,21 @@ describe("document-workflow-guard.ts casm protection (DW-13, DW-16)", () => {
       'PATH=/tmp/evil casm spawn codex --read-only -- "x"',
       "bash -c 'casm spawn codex -- \"edit\"'",
       'casm resume codex:abc -- "x"',
+      'setsid time casm spawn codex -- "q"',
+      'nice -n 10 codex "fix"',
     ]) {
       (await runHook(pendingRepo, "Bash", { command })).assertDeny();
     }
 
-    (
-      await runHook(pendingRepo, "Bash", {
-        command:
-          'CASM_TEST=1 ~/.local/bin/casm spawn codex --read-only --board none -- "review"',
-      })
-    ).assertSuccess({});
+    for (const allowed of [
+      'CASM_TEST=1 ~/.local/bin/casm spawn codex --read-only --board none -- "review"',
+      'casm spawn codex --device /dev/null --reply-timeout 5 --request-id x --read-only -- "q"',
+      'casm spawn codex --device=/dev/null --reply-timeout=5 --request-id=x --read-only -- "q"',
+    ]) {
+      (await runHook(pendingRepo, "Bash", { command: allowed })).assertSuccess(
+        {},
+      );
+    }
 
     envHelper.set("DOCUMENT_WORKFLOW_WARN_ONLY", "1");
     (

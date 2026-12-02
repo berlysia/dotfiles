@@ -639,4 +639,230 @@ describe("Antigravity standalone approval hooks", () => {
     const guardOut = JSON.parse(guardProc.stdout) as { decision: string };
     assert.equal(guardOut.decision, "deny");
   });
+
+  it("contract DW-16: denies non-read-only casm, write delegation launch, raw codex, wrappers, and unknown-state workspaces while allowing read-only and approved states", async () => {
+    const fInactive = realpathSync(
+      mkdtempSync(join(tmpdir(), "agy-inactive-")),
+    );
+    dirs.push(fInactive);
+    const fPending = setupAgyFixture({ withSpec: false });
+    const fakeHome = join(fInactive, "fake-home");
+    mkdirSync(fakeHome, { recursive: true });
+
+    const callCmd = (
+      CommandLine: string,
+      options?: {
+        cwd?: string;
+        workspacePaths?: string[];
+        conversationId?: unknown;
+        env?: Record<string, string | undefined>;
+        warn?: (msg: string) => void;
+      },
+    ) =>
+      handleAgyPreToolUse(
+        {
+          toolCall: { name: "run_command", args: { CommandLine } },
+          cwd: options?.cwd ?? fInactive,
+          workspacePaths: options?.workspacePaths ?? [fInactive, fPending.root],
+          conversationId:
+            options && "conversationId" in options
+              ? options.conversationId
+              : CONV_ID,
+        },
+        {
+          env: { HOME: fakeHome, ...options?.env },
+          passwdHomeDir: fakeHome,
+          warn: options?.warn,
+        },
+      );
+
+    // 1. Fail-closed across inactive cwd + pending workspacePaths[1], including wrappers and ANSI-C escapes
+    for (const cmd of [
+      'casm spawn codex -- "hi"',
+      'casm spawn agy -- "hi"',
+      "$'casm' spawn codex -- \"hi\"",
+      'env -S "casm resume codex:1"',
+      "bash -c \"bash -c 'codex fix'\"",
+      'sudo casm spawn --in-place agy -- "hi"',
+      'setsid nice -n 5 casm spawn agy -- "hi"',
+      'time -f "%e" casm spawn agy -- "hi"',
+      "delegation launch --agent codex --model m --effort low --brief-file /tmp/b --write",
+      `delegation launch --agent agy --model m --brief-file /tmp/b --out ${fPending.root}/file.txt`,
+      'codex "fix"',
+    ]) {
+      const res = await callCmd(cmd);
+      assert.equal(res.decision, "deny", cmd);
+    }
+
+    // 2. Allowed read-only commands under pending workspace
+    for (const cmd of [
+      'casm spawn agy --read-only --device /dev/null --reply-timeout 10 --request-id r1 -- "hi"',
+      'casm spawn agy --read-only --device=/dev/null --reply-timeout=10 --request-id=r1 -- "hi"',
+      `delegation launch --agent agy --model m --brief-file /tmp/b --out ${fPending.root}/.tmp/r.md`,
+      "codex --help",
+      "codex --version",
+      "git status",
+    ]) {
+      const res = await callCmd(cmd);
+      assert.equal(res.decision, "allow", cmd);
+    }
+
+    // 3. ANTIGRAVITY_CONVERSATION_ID fallback + DOCUMENT_WORKFLOW_DIR pin
+    const customRel = `.tmp/sessions/${CONV_ID.slice(0, 8)}`;
+    const envFallbackRes = await callCmd('casm spawn codex -- "hi"', {
+      conversationId: undefined,
+      env: {
+        ANTIGRAVITY_CONVERSATION_ID: CONV_ID,
+        DOCUMENT_WORKFLOW_DIR: customRel,
+      },
+    });
+    assert.equal(envFallbackRes.decision, "deny");
+
+    // 4. Warn-only mode warns and allows
+    const warnOnlyMessages: string[] = [];
+    const warnOnlyRes = await callCmd('casm spawn codex -- "hi"', {
+      env: { DOCUMENT_WORKFLOW_WARN_ONLY: "1" },
+      warn: (msg) => warnOnlyMessages.push(msg),
+    });
+    assert.equal(warnOnlyRes.decision, "allow");
+    assert.equal(
+      warnOnlyMessages.some((m) => m.includes("[would-block]")),
+      true,
+    );
+
+    // 5. Parser limit give-up under pending state vs warn-only vs inactive
+    const oversizedNested = `bash -c "echo ${"a".repeat(33_000)}"`;
+    assert.equal((await callCmd(oversizedNested)).decision, "deny");
+    const limitWarnings: string[] = [];
+    assert.equal(
+      (
+        await callCmd(oversizedNested, {
+          env: { DOCUMENT_WORKFLOW_WARN_ONLY: "1" },
+          warn: (msg) => limitWarnings.push(msg),
+        })
+      ).decision,
+      "allow",
+    );
+    assert.equal(limitWarnings.length > 0, true);
+    assert.equal(
+      (
+        await callCmd(oversizedNested, {
+          workspacePaths: [fInactive],
+        })
+      ).decision,
+      "allow",
+    );
+
+    // 6. Approved state and absent sessionId open the gate
+    writeFileSync(join(fPending.wf, "research.md"), "# Research\n");
+    fPending.writeTranscript([
+      {
+        step_index: 1,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\napprove plan.md\n</USER_REQUEST>",
+      },
+    ]);
+    handleAgyPreInvocation(
+      {
+        conversationId: CONV_ID,
+        cwd: fPending.root,
+        workspacePaths: [fPending.root],
+        transcriptPath: fPending.transcriptPath,
+        lastUserInput: "approve plan.md",
+      },
+      { env: { HOME: fakeHome }, now: () => NOW },
+    );
+    assert.equal((await callCmd('casm spawn codex -- "hi"')).decision, "allow");
+    assert.equal((await callCmd('codex "fix"')).decision, "allow");
+    assert.equal(
+      (
+        await callCmd('casm spawn codex -- "hi"', {
+          conversationId: undefined,
+          env: {},
+        })
+      ).decision,
+      "allow",
+    );
+
+    // 7. Fault injection: state-only corrupt JSON -> warn + deny, then recovery after repair
+    const fCorrupt = realpathSync(mkdtempSync(join(tmpdir(), "agy-corrupt-")));
+    dirs.push(fCorrupt);
+    const corruptWf = join(fCorrupt, ".tmp", "sessions", CONV_ID.slice(0, 8));
+    mkdirSync(corruptWf, { recursive: true });
+    const corruptStatePath = join(corruptWf, "workflow-state.json");
+    writeFileSync(corruptStatePath, "{corrupt json");
+    const corruptWarnings: string[] = [];
+    const corruptDeny = await callCmd('casm spawn codex -- "fix"', {
+      cwd: fCorrupt,
+      workspacePaths: [fCorrupt],
+      warn: (msg) => corruptWarnings.push(msg),
+    });
+    assert.equal(corruptDeny.decision, "deny");
+    assert.equal(
+      corruptWarnings.some(
+        (m) => m.includes(fCorrupt) && m.includes("unreadable-workflow-state"),
+      ),
+      true,
+    );
+    writeFileSync(corruptStatePath, JSON.stringify({ mode: "non-workflow" }));
+    assert.equal(
+      (
+        await callCmd('casm spawn codex -- "fix"', {
+          cwd: fCorrupt,
+          workspacePaths: [fCorrupt],
+        })
+      ).decision,
+      "allow",
+    );
+
+    // 8. Malformed / non-string conversationId -> warn + fail-closed deny
+    const badSidWarnings: string[] = [];
+    const badSidDeny = await callCmd('casm spawn codex -- "fix"', {
+      conversationId: "../bad",
+      workspacePaths: [fInactive, fPending.root],
+      warn: (msg) => badSidWarnings.push(msg),
+    });
+    assert.equal(badSidDeny.decision, "deny");
+    assert.equal(
+      badSidWarnings.some(
+        (m) => m.includes(fInactive) && m.includes("invalid-session-id"),
+      ),
+      true,
+    );
+    const nonStringWarnings: string[] = [];
+    const nonStringDeny = await callCmd('casm spawn codex -- "fix"', {
+      conversationId: 123,
+      workspacePaths: [fInactive],
+      warn: (msg) => nonStringWarnings.push(msg),
+    });
+    assert.equal(nonStringDeny.decision, "deny");
+    assert.equal(
+      nonStringWarnings.some(
+        (m) => m.includes(fInactive) && m.includes("invalid-session-id"),
+      ),
+      true,
+    );
+
+    // 9. DW-27 parser upgrade applies across wrappers/ANSI-C while inactive, keeping lookup allowed
+    for (const cmd of [
+      'env -S "workflow-approve plan.md"',
+      "sudo workflow-approve plan.md",
+      "$'workflow-approve' plan.md",
+      "setsid workflow-approve plan.md",
+      "nice -n 5 workflow-approve plan.md",
+      'script -qec "workflow-approve plan.md" /dev/null',
+    ]) {
+      const res = await callCmd(cmd, { workspacePaths: [fInactive] });
+      assert.equal(res.decision, "deny", cmd);
+    }
+    assert.equal(
+      (
+        await callCmd("command -v workflow-approve", {
+          workspacePaths: [fInactive],
+        })
+      ).decision,
+      "allow",
+    );
+  });
 });

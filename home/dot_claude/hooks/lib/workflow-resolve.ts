@@ -84,6 +84,7 @@ export type WorkflowDirResolution =
 export function resolveWorkflowDir(input: {
   cwd: string;
   sessionId: string;
+  env?: Record<string, string | undefined>;
 }): WorkflowDirResolution {
   const { cwd, sessionId } = input;
   if (!isValidSessionId(sessionId)) {
@@ -115,7 +116,7 @@ export function resolveWorkflowDir(input: {
     relative: derivedRelative,
   };
 
-  const envDir = process.env.DOCUMENT_WORKFLOW_DIR?.trim();
+  const envDir = (input.env ?? process.env).DOCUMENT_WORKFLOW_DIR?.trim();
   if (!envDir) {
     return derived;
   }
