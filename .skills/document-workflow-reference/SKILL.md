@@ -35,7 +35,7 @@ hash は次のとおりであり、いずれも `workflow-cli` が計算して m
 - **stamp**: pass の stamp は、形式どおりの行が 1 行以上あるときだけ通る。`足す` / `変える` は空でない「守るもの」を、`なし` は空でない理由を要る。plan-N.md には求めない（親の spec の行を実現する側である。テンプレートの「実現する親の行」に書く）。
 - **証跡**: `足す` / `変える` の行があると `workflow-test-evidence --none` は拒否される（「テストの証跡」）。
 - **機械が見ないこと**: 行が本当か（`なし` が正しいか、守るものが実在するか、plan-N.md が名指しした行を実現するか）はレビューで見る。推奨文がレビュアーにこの観点を渡す。
-- **記録**: 作業の終わりに移さない。契約はテストと、プロジェクトの契約の台帳（dotfiles では `home/dot_claude/hooks/tests/CONTRACTS.md`）が持つ。
+- **記録**: 作業の終わりに移さない。契約はテストと、作業中のプロジェクトの契約台帳が持つ。
 
 ## 承認の記録
 
@@ -247,17 +247,20 @@ Codex は起動前の `review-request` と、`sync <doc>` が読む実起動・�
 operator guide の共通フロー 5.4 と 6 の詳細である。
 
 - round ごとに、reviewer を起動する前に `delegation route --harness <claude|codex> --kind review --size <S|M|L>` を 1 回引く。規模は文書の最初の `## Reviewer Outputs` より前の行数で、150 行以下が S、400 行以下が M、それより長ければ L である。round を重ねても規模が変わらないように、Reviewer Outputs はカウントしない。
-- **Claude Code**: 推奨が codex（Terra か Luna max）なら下記の `executor: codex` の経路で起動する。Sonnet の推奨または route 自体の失敗では Agent を使う。
-- **Codex**: 比較基準は codex-luna-max である。下記「Codex の native reviewer」の経路を使う。Sonnet/haiku/Agent を要求せず、route 自体が失敗したらメインループで継続する。委譲先の失敗は `model-offloading` スキルの再 route 手順に従う。必須の独立レビューをメインループの自己申告で代替しない。独立 reviewer を起動できなければその制約を報告し、pass にしない。
+- **Claude Code**: 推奨が codex なら `reviewer-casm-run.ts` で起動する。
+  手順は「casm 経由の独立レビュー（3 起点共通）」に従う。
+  Sonnet の推奨または route 自体の失敗では native Agent を使う。
+- **Codex**: 比較基準は codex-luna-max である。下記「Codex の native reviewer」の経路を使う。route 自体が失敗したらメインループで継続する。委譲先の失敗は `model-offloading` スキルの再 route 手順に従う。必須の独立レビューをメインループの自己申告で代替しない。独立 reviewer を起動できなければその制約を報告し、pass にしない。
 - 同じ round の全 reviewer に同じ推奨を使う。Claude Code では Codex が失敗して Sonnet でやり直す場合がある。
-- 例外は、route が `試す effort:` の行を出したときである。その round に起動する reviewer が 2 名以上いて `scope-justification-reviewer` がその中にいれば、その 1 名だけ effort を下げる。依頼の `model:` は `推奨:` の行から、`effort:` は `試す effort:` の行から取る。前の round から引き継いだ reviewer はカウントしない。条件の理由は `~/.claude/rules/model-offloading.md` の手順 4 にある。
+- 例外は、route が `試す effort:` の行を出したときである。その round に起動する reviewer が 2 名以上いて `scope-justification-reviewer` がその中にいれば、その 1 名だけ effort を下げる。`--model` は `推奨:` の行から、`--effort` は `試す effort:` の行から取る。前の round から引き継いだ reviewer はカウントしない。条件の理由は `~/.claude/rules/model-offloading.md` の手順 4 にある。
 - 試した effort を Codex が拒んだら、拒否された起動の行を `delegation lapse <id>` で閉じる。同じ reviewer は `推奨:` の行の effort で起動し直す。値を削除する PR の扱いは、同じ rule の手順 3 の例外にある。
 - 結果を確認して triage が済んだら、各 reviewer を `delegation record <id> --kind review --size <S|M|L> --verdict <adopted|patched|discarded> --triage-excluded <N>` で記録する。指摘をそのまま反映したら adopted、修正して反映したら patched、全部除外したら discarded とする。`redone` は使わない。
-- Claude の Sonnet の reviewer の id は `[delegation]` の行から取る。Claude から Codex CLI で実行した reviewer の id は下記の選び方で pending の行を選ぶ。Codex native reviewer に pending がない場合も、実際の model/effort を `record --manual --harness codex-cli` で記録する。manual では `--triage-excluded` を付けない。Workflow の `sync` は採否台帳の record の代わりにはならない。
+- Claude の Sonnet の reviewer の id は `[delegation]` の行から取る。casm reviewer の id は返答の `delegation: <id>` 行から取る。Codex native reviewer に pending がない場合も、実際の model/effort を `record --manual --harness codex-cli` で記録する。manual では `--triage-excluded` を付けない。Workflow の `sync` は採否台帳の record の代わりにはならない。
 
 ## Codex の native reviewer
 
-Codex の親 session から `collaboration.spawn_agent` を使う。Claude の reviewer 定義を使う場合は役割の指示本文を読み、`executor:` の Claude 専用の起動指示は実行しない。
+Codex の親 session から `collaboration.spawn_agent` を使う。
+Claude の reviewer 定義を使う場合は役割の指示本文を読む。
 
 1. `workflow-cli round <doc>` を実行し、文書の絶対パス・現 round・必要な reviewer を確認する。
 2. reviewer ごとに `workflow-cli review-request <doc> --reviewer <slug>` を順次実行する。書き込みを伴う登録を並行させない。返却された nonce 付き `task_name` をそのまま新規起動に使う。返却の `message_prefix` は、可能なら依頼の先頭に置く。形式は次の 1 行 JSON である。
@@ -270,26 +273,34 @@ Codex の親 session から `collaboration.spawn_agent` を使う。Claude の r
 4. 差分レビューの前も `workflow-cli review-request <doc> --reviewer <slug> --target <既存 agent>` を順次実行する。返却の `target` を `collaboration.followup_task` に渡し、`message_prefix` を可能なら依頼の先頭に置く。現 round と文書で登録し直し、前の登録を流用しない。完了を待ち、Reviewer Outputs に結果を記す。
 5. `workflow-cli sync <doc>` → `stamp <doc> --verdict <…> --reviewers a+b` を実行する。sync は登録と親の call・成功 output、子の parent ID・agent path・完了結果を照合する。起動中・失敗・別 session/文書/round の証跡は使わない。平文の metadata 読み取りは旧経路との互換用で、通常は起動前登録を使う。rollout の形式が未知なら診断に従い、手書きで台帳を補わない。
 
-## reviewer を Codex で実行する
+## Claude Code の native reviewer と記録
 
-Claude Code の reviewer の依頼には、`workflow-cli round <doc>` が reviewer ごとに出す `workflow-review:` の行を先頭に置く。`executor: codex` の依頼では 5 行の設定の直後、6 行目に置く。行がない記録は `stamp` にカウントされない。記録が不足した場合は `stamp` が出す行を使って reviewer を起動し直せる。どうしても戻せない場合は `workflow-cli reset` で退避する。
+Claude Code の native reviewer は Agent で起動する。
+依頼の 1 行目に、`workflow-cli round <doc>` が出す `workflow-review:` の行を置く。
+行がない記録は `stamp` にカウントされない。
+不足時は `stamp` が出す行で起動し直し、戻せなければ `workflow-cli reset` で退避する。
 
-Claude Code では、帳簿に載る reviewer を `executor: codex` の依頼で Codex CLI に実行させられる。Codex の親 session では上記の native reviewer を使う。
+`Reviewer Outputs` の見出しは reviewer 名だけにする。
+各 reviewer には実行経路に応じ、次のどちらかの行を記す。
 
-- 起動ごとに scratchpad に新しいディレクトリを作り、そこに brief を書く。やり直すときも別のディレクトリを使う。依頼は `executor: codex` / `brief: <パス>` / `root: <パス>` / `model: <モデル>` / `effort: <effort>` の 5 行に続けて `workflow-review:` の行を置き、Agent の `model: "haiku"` で起動する。haiku は定義の 1 行に従って `~/.claude/scripts/reviewer-codex-run.ts` を実行し、その出力を返すだけである。
-- `model:` と `effort:` は `delegation route --kind review` の推奨行（Terra か Luna max）の括弧内にある起動コマンドから、`-m` と `model_reasoning_effort=` の値だけを書く。括弧内のコマンドはそのまま起動しない。依頼の 5 行では値に引用符を付けない。haiku は Bash の起動コマンドを組み立てるときに、4 つの値を単引用符で囲む。`model:` は `^gpt-[0-9a-z.-]{1,32}$`、`effort:` は `low|medium|high|xhigh|max` に一致しなければならず、省略もできない。
-- 古い 3 行の依頼は定義の検査で失敗するため、その reviewer を `executor: codex` なしで実行し直す。
-- haiku の返答を起動完了の合図として使う。`reviewed-by: codex failed` で始まるときは答えを読まず、返答の `reason` を記録する。`bad-arguments: request` は依頼の行の不足、`bad-arguments: quote` は値に単引用符か改行があったことを示す。スクリプトも検査に失敗すると `bad-arguments: <理由>` を返す。
-- それ以外の返答では、依頼に使った brief と reviewer 名で `bun ~/.claude/scripts/reviewer-codex-answer.ts '<brief>' <reviewer>` を実行する。終了コード 0 なら標準出力を Reviewer Outputs に写す。終了コード 1 なら `answer-invalid` の理由を記録する。どちらの経路でも失敗した reviewer は `executor: codex` なしで実行し直す。
-- Reviewer Outputs の各 reviewer に `- executor: codex <model>/<effort> (via haiku)` か `- executor: claude (sonnet)` の行を書く。実行し直したら `- note: codex failed (<理由>)` も書いてから stamp する。
-- 見出しは reviewer 名だけにする。hook が見出しを reviewer 名として読むためである。
-- 採用率の記録は、reviewer の結果を確認した後にメインループが `delegation record` で付ける。`reviewer-codex-run.ts` は自分で台帳の行を開き、終了時に所要時間と終了理由を書いて閉じる。行の invocation には `reviewer:<slug>` が入る。
-  - id は haiku の返答にある `delegation: <id>` 行から取る（verdict 行か `reason:` 行の直前にある）。`reviewer-codex-answer.ts` は answer の本文だけを返し、この行を含まない。
-  - 返答に id の行が無ければ、`delegation pending --session <自身の session 先頭 8 桁>` から invocation が `reviewer:<slug>` の行を選ぶ。
-  - reviewer 1 名につき 1 行ずつ `delegation record <id> --kind review --size <S|M|L> --verdict <…> --reworks <回数>` を実行する。同じ round の reviewer には同じ `--size` を書く（size は route の集計単位であり、行ごとに変えると集計が割れる）。
-  - `bad-arguments` で終わった起動は、引数の検査で止まったものなら行を作らない。行がある場合（`brief-dir-used` など、codex の実行後に止まったもの）は委譲先の結果ではないため、record せず `delegation lapse <id>` で閉じる。
-  - どちらでも行が見つからなければ（open の失敗。runner は stderr に `delegation: open failed` か `delegation: no session id` を出す）、`delegation record --manual --harness codex-cli --model <m> --effort <e> --kind review --size <S|M|L> --verdict <…>` で記録する。
-  - record も lapse もしなかった行は 7 日で lapse になり、その委譲先の lapse 比を押し上げて、route のルール 1 から黙って外れうるため、閉じ忘れないようにする。
+- `- executor: casm (<agent> <model>/<effort>)`
+- `- executor: claude (<model>)`
+
+結果を確認して triage を終えた後、メインループが `delegation record` で採否を記録する。
+casm runner は起動時に行を開き、終了時に所要時間と終了理由を書いて閉じる。
+
+- id は casm の返答の `delegation: <id>` 行、native Agent は `[delegation]` 行から取る。
+- id がなければ `delegation pending --session <自身の session 先頭 8 桁>` を使う。
+  invocation が `reviewer:<slug>` または `subagent:<slug>` の行を選ぶ。
+- reviewer ごとに次を実行する。同じ round の reviewer は同じ `--size` にそろえる。
+  `delegation record <id> --kind review --size <S|M|L> --verdict <…> --reworks <回数>`
+- 起動失敗で結果が得られなかった行は、record せず `delegation lapse <id>` で閉じる。
+  引数検査で止まり行が作られなかった場合は lapse しない。
+- 行が見つからなければ、実際の harness・model・effort で manual 記録する。
+  `delegation record --manual --harness <h> --model <m> --effort <e> --kind review --size <S|M|L> --verdict <…>`
+  manual では `--triage-excluded` を付けない。
+- record と lapse のどちらも行わないまま 7 日過ぎた行は lapse となり、route のルール 1 から外れうる。
+  Workflow の `sync` は採否の record の代わりにはならない。
 
 ## casm 経由の独立レビュー（3 起点共通）
 
