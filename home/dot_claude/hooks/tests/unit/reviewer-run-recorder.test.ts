@@ -38,54 +38,187 @@ describe("reviewer-run-recorder.ts", () => {
     envHelper.restore();
   });
 
-  it("rejects invalid metadata including the former sixth-line Codex format", async () => {
+  const openSpec = [
+    "## Reviewer Outputs (Round 1)",
+    "",
+    "### logic-validator",
+    "- verdict: ",
+    "",
+    "<!-- auto-review: pending -->",
+    "",
+  ].join("\n");
+
+  function setupRepo(extra: Record<string, string> = {}): {
+    repo: string;
+    wf: string;
+    ledger: () => string[];
+  } {
     envHelper.set("DOCUMENT_WORKFLOW_DIR", TEST_WORKFLOW_DIR);
     const repo = createWorkflowRepo(pendingWorkflowRepo());
     envHelper.set("CLAUDE_TEST_CWD", repo);
-    const doc = join(repo, TEST_WORKFLOW_DIR, "plan.md");
-    const line = (value: object) => `workflow-review: ${JSON.stringify(value)}`;
-    const valid = line({ doc, round: 1, reviewer: "plugin:logic-validator" });
-    const cases = [
-      [line({ doc, round: 1, reviewer: "other" }), "reviewer mismatch"],
+    const wf = join(repo, TEST_WORKFLOW_DIR);
+    for (const [name, body] of Object.entries(extra))
+      writeFileSync(join(wf, name), body);
+    return {
+      repo,
+      wf,
+      ledger: () => {
+        const path = join(wf, "reviewer-runs.log");
+        return existsSync(path)
+          ? readFileSync(path, "utf8").split("\n").filter(Boolean)
+          : [];
+      },
+    };
+  }
+
+  async function launch(
+    subagentType: string,
+    prompt?: string,
+  ): Promise<ReturnType<typeof createPostToolUseContextFor>> {
+    const ctx = createPostToolUseContextFor(hook, "Agent", {
+      subagent_type: subagentType,
+      ...(prompt === undefined ? {} : { prompt }),
+    });
+    await invokeRun(hook, ctx);
+    return ctx;
+  }
+
+  function warningText(ctx: { jsonCalls: unknown[] }): string {
+    const call = ctx.jsonCalls[0] as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    return call.hookSpecificOutput.additionalContext;
+  }
+
+  const metaLine = (value: object) =>
+    `workflow-review: ${JSON.stringify(value)}`;
+
+  it("records a 4-column not-line-1 row and warns when a sentence precedes the line", async () => {
+    const { wf, ledger } = setupRepo();
+    const valid = metaLine({
+      doc: join(wf, "plan.md"),
+      round: 1,
+      reviewer: "logic-validator",
+    });
+    const ctx = await launch("logic-validator", `intro\n${valid}`);
+    const rows = ledger().map((r) => r.split("\t"));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.length, 4);
+    assert.equal(rows[0]?.[3], "not-line-1");
+    assert.match(warningText(ctx), /1 行目以外に/);
+    assert.match(warningText(ctx), /workflow-cli review-brief/);
+    envHelper.restore();
+  });
+
+  it("records multiple-lines when a later line starts with the prefix", async () => {
+    const { wf, ledger } = setupRepo();
+    const valid = metaLine({
+      doc: join(wf, "plan.md"),
+      round: 1,
+      reviewer: "logic-validator",
+    });
+    const ctx = await launch("logic-validator", `${valid}\nworkflow-review: x`);
+    assert.equal(ledger()[0]?.split("\t")[3], "multiple-lines");
+    assert.equal(ctx.jsonCalls.length, 1);
+    envHelper.restore();
+  });
+
+  it("records no-line without a warning when no round is open", async () => {
+    const { ledger } = setupRepo();
+    const ctx = await launch("logic-validator", "plain brief");
+    const row = ledger()[0]?.split("\t") ?? [];
+    assert.equal(row.length, 4);
+    assert.equal(row[3], "no-line");
+    ctx.assertSuccess({});
+    envHelper.restore();
+  });
+
+  it("warns naming the open spec.md for a no-line launch, and stops once it is stamped", async () => {
+    const { wf, ledger } = setupRepo({ "spec.md": openSpec });
+    const ctx = await launch("plug:logic-validator", "plain brief");
+    assert.equal(ledger()[0]?.split("\t")[3], "no-line");
+    const text = warningText(ctx);
+    assert.match(text, /spec\.md/);
+    assert.match(text, /workflow-cli review-brief spec\.md logic-validator/);
+    assert.ok(!text.includes("review-brief spec.md plug:"));
+    assert.match(text, /review でなければ無視してよい/);
+    writeFileSync(
+      join(wf, "spec.md"),
+      openSpec.replace(
+        "<!-- auto-review: pending -->",
+        "<!-- auto-review: verdict=pass; hash=a; round=1; at=x -->",
+      ),
+    );
+    const ctx2 = await launch("logic-validator", "plain brief");
+    ctx2.assertSuccess({});
+    envHelper.restore();
+  });
+
+  it("fails open on an oversized or unreadable document", async () => {
+    const { ledger } = setupRepo({
+      "spec.md": `${openSpec}${"x".repeat(1024 * 1024 + 1)}`,
+    });
+    const ctx = await launch("logic-validator", "plain brief");
+    ctx.assertSuccess({});
+    assert.equal(ledger()[0]?.split("\t")[3], "no-line");
+    envHelper.restore();
+  });
+
+  it("records invalid-json outside any round and warns", async () => {
+    const { ledger } = setupRepo();
+    const ctx = await launch("logic-validator", "workflow-review: {");
+    assert.equal(ledger()[0]?.split("\t")[3], "invalid-json");
+    assert.equal(ctx.jsonCalls.length, 1);
+    envHelper.restore();
+  });
+
+  it("writes nothing for a subagent_type with a tab", async () => {
+    const { ledger } = setupRepo();
+    const ctx = await launch("x\ty:logic-validator", "plain");
+    assert.equal(ledger().length, 0);
+    ctx.assertSuccess({});
+    envHelper.restore();
+  });
+
+  it("records each metadata failure reason as a 4-column row with a warning", async () => {
+    const { wf, ledger } = setupRepo();
+    const doc = join(wf, "plan.md");
+    const cases: Array<[string, string]> = [
       [
-        line({
-          doc: "/elsewhere/plan.md",
+        metaLine({
+          doc: join(wf, "..", "other", "spec.md"),
           round: 1,
           reviewer: "logic-validator",
         }),
-        "doc outside wfDir",
+        "doc-outside-wfdir",
       ],
-      [line({ doc, round: "1", reviewer: "logic-validator" }), "invalid round"],
-      [line({ doc, round: 0, reviewer: "logic-validator" }), "invalid round"],
-      [`${valid}\n${valid}`, "multiple lines"],
-      ["workflow-review: {", "invalid json"],
-      [`body\n${valid}`, "multiple lines"],
       [
-        `executor: codex\nbrief: x\nroot: x\nmodel: x\neffort: x\n${valid}`,
-        "multiple lines",
+        metaLine({ doc, round: 0, reviewer: "logic-validator" }),
+        "invalid-round",
       ],
+      [metaLine({ doc, round: 1, reviewer: "other" }), "reviewer-mismatch"],
     ];
     for (const [prompt, reason] of cases) {
-      const ctx = createPostToolUseContextFor(hook, "Agent", {
-        subagent_type: "logic-validator",
-        prompt,
-      });
-      await invokeRun(hook, ctx);
-      ctx.assertJSON({
-        hookSpecificOutput: {
-          hookEventName: "PostToolUse",
-          additionalContext: `workflow-review: ${reason}; this run was recorded without a document, so stamp will not count it. Relaunch the reviewer with the workflow-review line printed by \`workflow-cli round\` or \`stamp\`, placed on line 1.`,
-        },
-      });
+      const ctx = await launch("logic-validator", prompt);
+      assert.equal(ctx.jsonCalls.length, 1, reason);
+      assert.equal(ledger().at(-1)?.split("\t")[3], reason);
     }
-    const rows = readFileSync(
-      join(repo, TEST_WORKFLOW_DIR, "reviewer-runs.log"),
-      "utf8",
-    )
-      .trim()
-      .split("\n");
-    assert.equal(rows.length, cases.length);
-    assert.ok(rows.every((row) => row.split("\t").length === 3));
+    envHelper.restore();
+  });
+
+  it("keeps a 5-column row and stays silent for a valid line 1, even with a trailing path", async () => {
+    const { wf, ledger } = setupRepo();
+    const valid = metaLine({
+      doc: join(wf, "plan.md"),
+      round: 1,
+      reviewer: "logic-validator",
+    });
+    const ctx = await launch(
+      "logic-validator",
+      `${valid}\nsee also ${join(wf, "plan-1.md")}`,
+    );
+    ctx.assertSuccess({});
+    assert.equal(ledger()[0]?.split("\t").length, 5);
     envHelper.restore();
   });
 

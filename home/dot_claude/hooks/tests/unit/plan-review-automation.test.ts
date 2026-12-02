@@ -771,7 +771,7 @@ describe("getWorkflowDocumentType / isWorkflowDocument", () => {
 });
 
 describe("buildRecommendation document-type branching", () => {
-  it("for spec.md uses spec reviewers (4 names) and includes <spec> delimiter note", () => {
+  it("for spec.md uses spec reviewers (4 names) and points to review-brief instead of a <spec> wrap note", () => {
     const result = buildRecommendation(
       "/tmp/wf/spec.md",
       null,
@@ -781,7 +781,8 @@ describe("buildRecommendation document-type branching", () => {
     ok(result.includes("logic-validator"));
     ok(result.includes("decision-quality-reviewer"));
     ok(result.includes("greenfield-perspective-reviewer"));
-    ok(result.includes("<spec>...</spec>"));
+    ok(!result.includes("<spec>...</spec>"));
+    ok(result.includes("workflow-cli review-brief"));
   });
 
   it("for plan-N.md uses plan reviewers (2 names) and includes parent-spec-hash field", () => {
@@ -799,7 +800,8 @@ describe("buildRecommendation document-type branching", () => {
     ok(result.includes("logic-validator"));
     ok(result.includes("scope-justification-reviewer"));
     ok(result.includes("parent-spec-hash=abcdef1234"));
-    ok(result.includes("<plan>...</plan>"));
+    ok(!result.includes("<plan>...</plan>"));
+    ok(result.includes("workflow-cli review-brief"));
     // Plan layer does not include design-layer reviewers as always-on.
     ok(!result.includes("1. subagent_type: decision-quality-reviewer"));
     ok(!result.includes("1. subagent_type: greenfield-perspective-reviewer"));
