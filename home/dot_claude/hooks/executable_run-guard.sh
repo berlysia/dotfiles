@@ -8,10 +8,12 @@
 # exit 2, which blocks the call and shows the reason to Claude. The timeout is
 # enforced here in plain sh, so it holds even when coreutils is not on PATH.
 #
-# Usage: run-guard.sh <hook.ts>   (stdin: the hook input JSON)
+# Usage: run-guard.sh <hook.ts> [arg...]   (stdin: the hook input JSON)
+#        Arguments after the hook file are passed to it.
 # Exit:  0 or 2 only.
 
 impl="$1"
+[ "$#" -gt 0 ] && shift
 timeout_s="${RUN_GUARD_TIMEOUT:-20}"
 
 block() {
@@ -74,7 +76,7 @@ sleep_pid=$!
 # stdout is buffered so that a crashing hook cannot emit half a decision.
 exec 3<&0
 (
-  "$bun_bin" --config=/dev/null --no-env-file --no-install "$impl" >"$work/out" 2>"$work/err"
+  "$bun_bin" --config=/dev/null --no-env-file --no-install "$impl" "$@" >"$work/out" 2>"$work/err"
   rc=$?
   : >"$work/done"
   kill -KILL "$sleep_pid" 2>/dev/null

@@ -53,6 +53,18 @@ describe("run-guard.sh", () => {
     strictEqual(result.stdout.trim(), '{"ok":true}');
   });
 
+  it("passes the arguments after the hook file to it", () => {
+    const dir = fakeBunDir(`cat >/dev/null\nshift 4\necho "$@"`);
+    const result = spawnSync("sh", [wrapper, throwingHook, "a.ts", "b c"], {
+      input: "{}",
+      encoding: "utf8",
+      env: { PATH: `${dir}:/usr/bin:/bin`, HOME: makeTempDir() },
+      timeout: 15_000,
+    });
+    strictEqual(result.status, 0, result.stderr);
+    strictEqual(result.stdout.trim(), "a.ts b c");
+  });
+
   it("passes exit 2 through", () => {
     const dir = fakeBunDir("exit 2");
     const result = runWrapper(throwingHook, {

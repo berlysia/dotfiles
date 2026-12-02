@@ -60,14 +60,24 @@ export function registration(text: string, name: string): Registration {
   const event = [...before.matchAll(/^ {2}"(\w+)": \[/gm)].at(-1)?.[1] ?? "";
   const matcher = [...before.matchAll(/"matcher": "([^"]*)"/g)].at(-1)?.[1];
   assert.ok(matcher !== undefined, `no matcher before ${name}`);
-  return {
-    command: match[1]!
-      .replaceAll("{{ .chezmoi.homeDir }}/.claude/hooks/", `${hooks}/`)
-      .replace("run-guard.sh", "executable_run-guard.sh")
-      .replace(/ \|\| exit 2$/, ""),
-    event,
-    matcher,
-  };
+  let line = match[1]!
+    .replaceAll("{{ .chezmoi.homeDir }}/.claude/hooks/", `${hooks}/`)
+    .replace("run-guard.sh", "executable_run-guard.sh")
+    .replace(/ \|\| exit 2$/, "");
+  // The guards share one pretool-guards process; keep only the guard asked
+  // for, so a scenario runs that guard alone through the same dispatcher.
+  if (line.includes("implementations/pretool-guards.ts"))
+    line = line
+      .replace(/\{\{[^}]*\}\}/g, "")
+      .split(" ")
+      .filter(
+        (word) =>
+          (word !== "" && !/implementations\/[a-z-]+\.ts$/.test(word)) ||
+          word.endsWith("/pretool-guards.ts") ||
+          word.includes(name),
+      )
+      .join(" ");
+  return { command: line, event, matcher };
 }
 
 /** The command line of `name`, checked to receive `event` (and `tool`). */
