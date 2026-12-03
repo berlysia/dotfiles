@@ -448,7 +448,9 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
       : { timeoutMs: deps.llmTimeoutMs }),
   });
   if (!answer.ok)
-    return fromRecall ? stop("llm failed") : retry("failed", "llm failed");
+    return fromRecall
+      ? stop(`llm ${answer.reason}`)
+      : retry("failed", `llm ${answer.reason}`);
   const parsed = parseLlmOps(answer.raw);
   if (!parsed.ok)
     return fromRecall
@@ -911,7 +913,7 @@ async function runReview(run: Run, job: QueueJob): Promise<void> {
     });
     touchLock(storePaths(store).state, WORKER_LOCK);
     if (answer.ok) stat.costUsd = answer.costUsd;
-    if (!answer.ok) return fail("llm failed");
+    if (!answer.ok) return fail(`llm ${answer.reason}`);
     const verdicts = parseVerdicts(answer.raw, candidateIds, fileIds);
     if (!verdicts.ok) return fail("response rejected");
 

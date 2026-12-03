@@ -90,6 +90,36 @@ describe("EVALUATOR_QUERY_OPTIONS", () => {
   it("loads no filesystem settings so user hooks do not run in the evaluator session", () => {
     deepStrictEqual(EVALUATOR_QUERY_OPTIONS.settingSources, []);
   });
+
+  // Same containment as the agent-learnings worker: no built-in tools, no
+  // MCP, no plugins, and any permission prompt is denied.
+  it("gives the session no tools, MCP servers or plugins", () => {
+    deepStrictEqual(EVALUATOR_QUERY_OPTIONS.tools, []);
+    strictEqual(EVALUATOR_QUERY_OPTIONS.strictMcpConfig, true);
+    deepStrictEqual(EVALUATOR_QUERY_OPTIONS.mcpServers, {});
+    deepStrictEqual(EVALUATOR_QUERY_OPTIONS.plugins, []);
+  });
+  it("does not bypass permissions", () => {
+    strictEqual(EVALUATOR_QUERY_OPTIONS.permissionMode, "default");
+    ok(!("allowDangerouslySkipPermissions" in EVALUATOR_QUERY_OPTIONS));
+    ok(!("allowedTools" in EVALUATOR_QUERY_OPTIONS));
+  });
+  it("denies every permission prompt through canUseTool", async () => {
+    const result = await EVALUATOR_QUERY_OPTIONS.canUseTool(
+      "Bash",
+      {},
+      {
+        signal: new AbortController().signal,
+        toolUseID: "t",
+      },
+    );
+    strictEqual(result.behavior, "deny");
+  });
+  it("keeps model, maxTurns and systemPrompt", () => {
+    strictEqual(EVALUATOR_QUERY_OPTIONS.model, "haiku");
+    strictEqual(EVALUATOR_QUERY_OPTIONS.maxTurns, 1);
+    strictEqual(EVALUATOR_QUERY_OPTIONS.systemPrompt, SYSTEM_PROMPT);
+  });
 });
 
 describe("SYSTEM_PROMPT deletion policy", () => {

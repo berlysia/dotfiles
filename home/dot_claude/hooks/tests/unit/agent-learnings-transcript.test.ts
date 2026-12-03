@@ -18,6 +18,7 @@ import {
   isTerminalTranscriptRejection,
   locateTranscript,
   reduceTranscript,
+  reduceTranscriptEntries,
   type TranscriptRejection,
 } from "../../lib/agent-learnings/claude/transcript.ts";
 
@@ -170,6 +171,53 @@ describe("reduceTranscript content", () => {
         ok(fragment.length <= 2_100, String(fragment.length));
       ok(!r.value.text.includes("x".repeat(2_001)));
     });
+  });
+});
+
+describe("reduceTranscriptEntries truncation marker", () => {
+  const MARKER = "[earlier transcript omitted]";
+  const region = (bodies: string[]): string =>
+    bodies.map((body) => user(body)).join("\n");
+
+  it("starts with the marker line and stays within 60,000 chars when it drops the head", () => {
+    const bodies = Array.from(
+      { length: 80 },
+      (_, i) => `${String(i).padStart(2, "0")}${"x".repeat(1998)}`,
+    );
+    bodies.push("LAST-LINE");
+    const { text } = reduceTranscriptEntries(region(bodies), []);
+    ok(text.startsWith(`${MARKER}\n[user] `));
+    ok(text.length <= 60_000);
+    ok(text.endsWith("LAST-LINE"));
+  });
+  it("lands on exactly 60,000 chars including the marker and its newline", () => {
+    // kept: one fragment of 499 chars and 59 of 1,007 chars, joined by "\n"
+    // = 59,971 chars; the 28-char marker and its newline make 60,000
+    const bodies = [
+      "d".repeat(100),
+      "k".repeat(492),
+      ...Array.from({ length: 59 }, () => "x".repeat(1000)),
+    ];
+    const { text } = reduceTranscriptEntries(region(bodies), []);
+    strictEqual(text.length, 60_000);
+    ok(text.startsWith(`${MARKER}\n[user] ${"k".repeat(492)}\n`));
+    ok(!text.includes("d".repeat(100)));
+    // one more char on the oldest kept fragment pushes it out
+    const over = [
+      "d".repeat(100),
+      "k".repeat(493),
+      ...Array.from({ length: 59 }, () => "x".repeat(1000)),
+    ];
+    const next = reduceTranscriptEntries(region(over), []).text;
+    ok(next.length <= 60_000);
+    ok(next.startsWith(`${MARKER}\n[user] x`));
+  });
+  it("adds no marker when nothing is dropped", () => {
+    const { text } = reduceTranscriptEntries(region(["a", "b"]), []);
+    strictEqual(text, "[user] a\n[user] b");
+  });
+  it("returns empty text without a marker when there is nothing to keep", () => {
+    strictEqual(reduceTranscriptEntries("", []).text, "");
   });
 });
 
