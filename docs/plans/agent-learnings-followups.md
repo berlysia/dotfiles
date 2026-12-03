@@ -19,10 +19,6 @@ ADR-0032 の作業でスコープ外とした課題の一覧である。
 
 PreCompact 後に worker が起動したかは未確認である。長いセッションで compact が発生した際、セッション継続中に当該セッションの行が `runs.log` に増えているかを確認する。ただし、他セッションの hook が worker を起動しても行は増えるため、これは状況証拠にとどまる。確実に特定したい場合は、worker の起動契機を `runs.log` に記録することを検討する。
 
-## runs.log の `llm failed` に理由を残すか
-
-`llm failed` の reason は固定文言にしている（LLM や transcript の文字列を混入させないため）。SDK の結果に含まれる `subtype` のように、固定の列挙値から選べる情報を追加できるか検討する。
-
 ## Codex の会話からの自動抽出
 
 現在は Claude の SessionEnd のみが自動整理を行う。Codex は手動で `add` を実行している。`~/.codex/sessions/` を読み込む入力アダプタ（`ReducedTranscript` を返すもの）を追加すれば、worker 以降の処理を変更せずに済む。

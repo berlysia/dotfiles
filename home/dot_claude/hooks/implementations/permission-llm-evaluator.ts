@@ -228,15 +228,28 @@ function parseLLMResponse(responseText: string): LLMEvaluationResult {
  * settings, and the evaluator session would run every user hook: its Stop
  * fires the voice / Discord / Slack notifications once per permission
  * request, which sounds like the main session stopping.
+ *
+ * The session is a single classification, so it gets no tools, MCP servers
+ * or plugins, and every permission prompt is denied (same containment as the
+ * agent-learnings worker). Why not `allowedTools: []` with bypassPermissions:
+ * allowedTools only auto-approves the listed tools and removes none, and
+ * canUseTool is not consulted under bypassPermissions, so neither stops a
+ * tool call.
  */
 const EVALUATOR_QUERY_OPTIONS = {
   model: "haiku",
   maxTurns: 1,
   systemPrompt: SYSTEM_PROMPT,
-  allowedTools: [],
+  tools: [],
   settingSources: [],
-  permissionMode: "bypassPermissions",
-  allowDangerouslySkipPermissions: true,
+  strictMcpConfig: true,
+  mcpServers: {},
+  plugins: [],
+  permissionMode: "default",
+  canUseTool: async () => ({
+    behavior: "deny",
+    message: "permission evaluator allows no tools",
+  }),
 } satisfies Options;
 
 /**

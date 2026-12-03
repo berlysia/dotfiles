@@ -364,6 +364,55 @@ describe("runDistill", () => {
       false,
     );
   });
+  it("reports not-success when only non-success results arrive", async () => {
+    deepStrictEqual(
+      await run(() => messages({ type: "result", subtype: "error_max_turns" })),
+      { ok: false, reason: "not-success" },
+    );
+  });
+  it("reports empty for an empty stream", async () => {
+    deepStrictEqual(await run(() => messages()), {
+      ok: false,
+      reason: "empty",
+    });
+  });
+  it("keeps empty for a success-subtype result with is_error", async () => {
+    deepStrictEqual(
+      await run(() =>
+        messages({
+          type: "result",
+          subtype: "success",
+          result: "x",
+          is_error: true,
+        }),
+      ),
+      { ok: false, reason: "empty" },
+    );
+  });
+  it("keeps empty for a success-subtype result with an empty string", async () => {
+    deepStrictEqual(
+      await run(() =>
+        messages({
+          type: "result",
+          subtype: "success",
+          result: "",
+          is_error: false,
+        }),
+      ),
+      { ok: false, reason: "empty" },
+    );
+  });
+  it("succeeds when a successful result follows a non-success one", async () => {
+    deepStrictEqual(
+      await run(() =>
+        messages(
+          { type: "result", subtype: "error_max_turns" },
+          { type: "result", subtype: "success", result: "ok" },
+        ),
+      ),
+      { ok: true, raw: "ok" },
+    );
+  });
   it("fails when the deadline passes even if the stream never ends", async () => {
     const r = await run(async function* () {
       await new Promise<void>(() => {});

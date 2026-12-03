@@ -843,7 +843,27 @@ describe("runWorker rejections and retries", () => {
       for (let i = 0; i < 3; i++) await runWorker(w.deps(failing));
       strictEqual(names(storePaths(w.store).failed).length, 1);
       strictEqual(names(storePaths(w.store).queue).length, 0);
-      strictEqual(w.runs().filter((r) => r.reason === "llm failed").length, 3);
+      strictEqual(w.runs().filter((r) => r.reason === "llm error").length, 3);
+    }));
+  it("records llm not-success and keeps the job queued when the result is not a success", async () =>
+    withWorld(async (w) => {
+      w.writeTranscript(utterances("x", 3));
+      w.enqueue();
+      const notSuccess: DistillQueryFn = () =>
+        (async function* () {
+          yield { type: "result", subtype: "error_max_budget_usd" };
+        })();
+      await runWorker(w.deps(notSuccess));
+      strictEqual(
+        w.runs().filter((r) => r.reason === "llm not-success").length,
+        1,
+      );
+      const queued = names(storePaths(w.store).queue);
+      strictEqual(queued.length, 1);
+      const job = JSON.parse(
+        readFileSync(join(storePaths(w.store).queue, queued[0] ?? ""), "utf8"),
+      );
+      strictEqual(job.attempts, 1);
     }));
   it("rejects a heading with a tag and a URL body, leaving the file alone", async () =>
     withWorld(async (w) => {
@@ -1695,6 +1715,22 @@ describe("periodic review", () => {
       strictEqual(record?.failures, 1);
       strictEqual(record?.finishedAt, undefined);
       strictEqual(reviewRuns(w)[0]?.["result"], "failed");
+    }));
+
+  it("logs llm not-success when the review call returns a non-success result", async () =>
+    withWorld(async (w) => {
+      seed(w, 2);
+      w.enqueue();
+      const { deps } = reviewDeps(w, () => "");
+      const notSuccess = () =>
+        (async function* () {
+          yield { type: "result", subtype: "error_max_turns" };
+        })();
+      await runWorker({ ...deps, reviewQueryFn: notSuccess as never });
+      const line = reviewRuns(w)[0];
+      strictEqual(line?.["result"], "failed");
+      strictEqual(line?.["reason"], "llm not-success");
+      strictEqual(reviewState(w).repos[KEY]?.failures, 1);
     }));
 
   it("sends no expired entry to the extraction call or the review call", async () =>

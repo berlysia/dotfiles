@@ -45,6 +45,8 @@ export const TRANSCRIPT_READ_MAX_BYTES = 20 * 1024 * 1024;
 // 1 行目のハッシュを取るために読む上限
 const FIRST_LINE_MAX_BYTES = 1024 * 1024;
 export const TRANSCRIPT_MAX_CHARS = 60_000;
+// 先頭を削ったことを LLM に伝える 1 行目
+const TRUNCATION_MARKER = "[earlier transcript omitted]";
 const USER_MAX = 2_000;
 const ASSISTANT_MAX = 1_000;
 const ERROR_MAX = 200;
@@ -356,10 +358,16 @@ export function reduceTranscriptEntries(
 
   let text = fragments.join("\n");
   if (text.length > TRANSCRIPT_MAX_CHARS) {
-    // 先頭から削る。途中で切れた断片は残さず、次の断片の先頭から始める
-    text = text.slice(-TRANSCRIPT_MAX_CHARS);
-    const boundary = text.indexOf("\n");
-    text = boundary < 0 ? "" : text.slice(boundary + 1);
+    // 先頭から削る。途中で切れた断片は残さず、次の断片の先頭から始める。
+    // 印と改行の分をあらかじめ差し引き、全体を上限以下に保つ。
+    // 中身が空なら印も付けない（印だけの本文を LLM に送らないため）
+    const keep = TRANSCRIPT_MAX_CHARS - TRUNCATION_MARKER.length - 1;
+    const start = text.length - keep;
+    // 切り口がちょうど断片の先頭なら、その断片を残す
+    const boundary =
+      text[start - 1] === "\n" ? start : text.indexOf("\n", start) + 1;
+    const kept = boundary === 0 ? "" : text.slice(boundary);
+    text = kept === "" ? "" : `${TRUNCATION_MARKER}\n${kept}`;
   }
   return { text, userTurns };
 }

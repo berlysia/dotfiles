@@ -23,7 +23,7 @@ export type DistillQueryFn = (args: {
 export type DistillResult =
   // costUsd は SDK が報告した費用（見直しの記録用。無ければ省く）
   | { ok: true; raw: string; costUsd?: number }
-  | { ok: false; reason: "error" | "empty" | "timeout" };
+  | { ok: false; reason: "error" | "empty" | "timeout" | "not-success" };
 
 export const DISTILL_TIMEOUT_MS = 5 * 60_000;
 // 1 回の呼び出しの費用の上限（USD。調整用の定数）
@@ -203,6 +203,7 @@ export async function runDistill(opts: {
   const consume = async (): Promise<DistillResult> => {
     let raw = "";
     let costUsd: number | undefined;
+    let sawNonSuccess = false;
     const conversation = opts.queryFn({
       prompt: opts.userPrompt,
       options: buildWorkerOptions({
@@ -216,6 +217,8 @@ export async function runDistill(opts: {
       }),
     });
     for await (const message of conversation) {
+      if (message.type === "result" && message.subtype !== "success")
+        sawNonSuccess = true;
       if (
         message.type === "result" &&
         message.subtype === "success" &&
@@ -227,9 +230,9 @@ export async function runDistill(opts: {
           costUsd = message.total_cost_usd;
       }
     }
-    return raw === ""
-      ? { ok: false, reason: "empty" }
-      : { ok: true, raw, ...(costUsd === undefined ? {} : { costUsd }) };
+    if (raw === "")
+      return { ok: false, reason: sawNonSuccess ? "not-success" : "empty" };
+    return { ok: true, raw, ...(costUsd === undefined ? {} : { costUsd }) };
   };
   try {
     const outcome = await Promise.race([
