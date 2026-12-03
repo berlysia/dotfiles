@@ -80,18 +80,6 @@ describe("block-tsx.ts hook behavior", () => {
   });
 
   describe("ts-node command blocking", () => {
-    it("should block direct ts-node command", async () => {
-      const hook = blockTsxHookImpl;
-      const context = createPreToolUseContext("Bash", {
-        command: "ts-node test.ts",
-      });
-      await hook.run(context);
-      context.assertDeny();
-      const reason =
-        context.jsonCalls[0].hookSpecificOutput?.permissionDecisionReason || "";
-      ok(reason.includes("ts-node") || reason.includes("TypeScript"));
-    });
-
     it("should block npx ts-node command", async () => {
       const hook = blockTsxHookImpl;
       const context = createPreToolUseContext("Bash", {

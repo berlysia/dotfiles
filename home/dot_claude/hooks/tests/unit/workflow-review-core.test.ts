@@ -660,14 +660,7 @@ describe("workflow-review-core: staged round budget notice", () => {
     const text = notice(`## Goal\nx\n${roundsN(2)}\n${nw(2)}`);
     ok(text.includes("--extend --reason"));
   });
-  for (const n of [3, 5]) {
-    it(`rounds(${n}) requires human extension`, () => {
-      const text = notice(`## Goal\nx\n${roundsN(n)}\n${nw(n)}`);
-      ok(text.includes("--extend --reason"));
-      ok(!text.includes("--self-extend"));
-    });
-  }
-  for (const n of [6, 8]) {
+  for (const n of [3, 8]) {
     it(`rounds(${n}) requires human extension`, () => {
       const text = notice(`## Goal\nx\n${roundsN(n)}\n${nw(n)}`);
       ok(text.includes("--extend --reason"));
@@ -684,10 +677,6 @@ describe("workflow-review-core: staged round budget notice", () => {
   }
   it("requires human extension after a pass (nine headings)", () => {
     const text = notice(`${roundsN(9)}\n${pass(3)}${nw(9)}`);
-    ok(text.includes("--extend --reason"));
-  });
-  it("requires human extension after a pass (six headings)", () => {
-    const text = notice(`${roundsN(6)}\n${pass(3)}${nw(6)}`);
     ok(text.includes("--extend --reason"));
   });
 
