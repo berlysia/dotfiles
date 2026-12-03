@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import type { OAuthTokens } from "./oauth.ts";
 import { hostPlatform } from "./platform.ts";
 import { defaultOrgsPath, readOnePasswordAccount } from "./orgs.ts";
 
 // Opens 1Password with the Windows op.exe (approved by Windows Hello through
-// the desktop app) or, over SSH or without op.exe, the Linux op signed in in
-// the terminal. Values travel only on stdin/stdout, never in argv.
+// the desktop app) or, over SSH from another machine or without op.exe, the
+// Linux op signed in in the terminal. Values travel only on stdin/stdout, never in argv.
 
 export type OpCommand = "op" | "op.exe";
 
@@ -14,11 +15,50 @@ export type OpResult<T> =
   | { ok: true; value: T }
   | { ok: false; reason: string };
 
+// What this host looks like from the inside: whether it is WSL (Windows
+// commands can be started from it) and the addresses of its interfaces.
+export type HostView = { wsl: boolean; addresses: readonly string[] };
+
+export function hostView(): HostView {
+  const wsl = ["WSLInterop", "WSLInterop-late"].some((name) =>
+    existsSync(`/proc/sys/fs/binfmt_misc/${name}`),
+  );
+  const addresses = wsl
+    ? Object.values(networkInterfaces()).flatMap((list) =>
+        (list ?? []).map((entry) => entry.address),
+      )
+    : [];
+  return { wsl, addresses };
+}
+
+// An SSH session opened from the Windows of this same PC: the client address
+// is a loopback or one of this host's own addresses, which is what a
+// connection from Windows looks like under WSL mirrored networking. There
+// the Windows Hello prompt of op.exe shows on the screen the person is using.
+// Not counted: the NAT gateway, because a port proxy on Windows makes a
+// connection from another machine arrive from that same address, and a
+// prompt nobody sees would only stall the unlock.
+export function sshFromThisWindows(
+  env: NodeJS.ProcessEnv,
+  view: HostView,
+): boolean {
+  if (!view.wsl) return false;
+  const first = (env.SSH_CONNECTION ?? "").trim().split(/\s+/)[0] ?? "";
+  const client = first.toLowerCase().replace(/^::ffff:/, "");
+  if (client === "") return false;
+  if (client === "::1" || /^127\./.test(client)) return true;
+  return view.addresses.some(
+    (address) => address.toLowerCase().replace(/^::ffff:/, "") === client,
+  );
+}
+
 export function chooseOpCommand(
   env: NodeJS.ProcessEnv,
   opExeRuns: () => boolean,
+  view: () => HostView = hostView,
 ): OpCommand {
-  if ((env.SSH_CONNECTION ?? "") !== "") return "op";
+  if ((env.SSH_CONNECTION ?? "") !== "" && !sshFromThisWindows(env, view()))
+    return "op";
   return opExeRuns() ? "op.exe" : "op";
 }
 

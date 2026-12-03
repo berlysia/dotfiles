@@ -51,7 +51,7 @@ SSH 鍵と gh の資格情報を一度に開く場合は `keys unlock [--lifetim
 - 鍵の有効期限は `~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（現在 450 分）に従う。その回のみ変更する場合は `--lifetime` に 1〜1440 の整数（分）を指定する。
 - stdin が TTY の場合のみ実行可能であり、非 TTY では何もせず終了コード 5 で停止する。
 - 1Password を開く前に一覧各行の指紋とコメントを表示する。見覚えのない鍵が紛れていないか確認し、中止する場合は `Ctrl+C` を押す。
-- 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前にどちらの承認を待っているかを 1 行表示する。
+- 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。ただし同じ PC の Windows からの SSH 接続（WSL で、接続元がループバックかこのホスト自身のアドレス。mirrored ネットワークでの Windows からの接続がこれにあたる）は SSH 接続でない場合と同じに扱い、`op.exe` が動作すれば `op.exe` を使う。NAT 構成の既定ゲートウェイからの接続は、Windows のポートプロキシ経由で別の PC から来た接続と区別できないため対象外とする。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前にどちらの承認を待っているかを 1 行表示する。
 - Linux 版 `op` は `OP_` で始まる環境変数をすべて除外して呼び出す。`keys unlock` が渡すセッションのファイル（`KEYS_OP_SESSION_FILE`）は例外とし、`OP_SESSION_` で始まる 1 行のみを受け付ける。
 - ロード後、エージェントが一覧と一致する鍵のみを保持し署名鍵を含まないことを検証する（不一致なら全鍵削除）。検証後にロードされた鍵と元の 1Password アイテムタイトルを表示する。
 - 秘密鍵は 1Password の出力をパイプで `ssh-add` へ渡し、`keys ssh` 自身は保持せず引数・ファイルのいずれにも残さない。
@@ -153,7 +153,7 @@ WSL の導入スクリプトは、固定ソケットに鍵がロードされて�
 
 - **未設定または空文字（自動選択）**: `keys ssh` のルールに AI セッション条件と 15 秒上限を加えた判定を行う。`op.exe` が使えない場合はエラーにせず `op` へフォールバックする。
   - Windows ターミナルから開いた WSL シェル：`op.exe --version` が 15 秒以内に成功すれば `op.exe`（Windows 承認が出る）。
-  - SSH 接続シェル（`SSH_CONNECTION` あり）：`op`（`op.exe` は起動しない）。
+  - SSH 接続シェル（`SSH_CONNECTION` あり）：`op`（`op.exe` は起動しない）。同じ PC の Windows からの SSH 接続は除き、Windows ターミナルから開いた WSL シェルと同じ判定にする（`keys ssh` と同じ規則）。
   - AI セッション（`CLAUDECODE` / `CODEX_SANDBOX` / `GEMINI_CLI` / `CURSOR_AGENT` / `AI_AGENT` のいずれかが設定）：`op`（誰も見ていない Windows 画面へ承認を出さないため。TTY 有無は見ないため、AI 出力をパイプで受ける人間のシェルは自動選択のままになる）。
   - `op.exe` が存在しない／動作しない環境（macOS、非 WSL Linux 含む）：`op`（表示なし）。
 - **`OPE_OP=op`**: `op.exe` を検証せず `op` を使用する。出力マスクが必要な場合や CI・ログ記録実行時に指定する（自動で `op.exe` を選んだ際の警告は stderr のみに出る）。

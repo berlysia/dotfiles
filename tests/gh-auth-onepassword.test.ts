@@ -16,6 +16,7 @@ import {
   opNotice,
   opSignInHint,
   resolveOpCommand,
+  sshFromThisWindows,
   linuxOpRuns,
   MAX_PASSPHRASE_BYTES,
   normalizePassphrase,
@@ -74,6 +75,55 @@ test("SSH or a missing op.exe picks the Linux op; otherwise op.exe", () => {
     chooseOpCommand({}, () => true),
     "op.exe",
   );
+});
+
+test("SSH from this PC's Windows under WSL still tries op.exe", () => {
+  const wsl = { wsl: true, addresses: ["127.0.0.1", "::1", "192.168.1.20"] };
+  const ssh = (client: string) => ({
+    SSH_CONNECTION: `${client} 50000 192.168.1.20 22`,
+  });
+  for (const client of [
+    "127.0.0.1",
+    "::1",
+    "192.168.1.20",
+    "::ffff:192.168.1.20",
+  ]) {
+    assert.equal(sshFromThisWindows(ssh(client), wsl), true, client);
+    assert.equal(
+      chooseOpCommand(
+        ssh(client),
+        () => true,
+        () => wsl,
+      ),
+      "op.exe",
+      client,
+    );
+    // op.exe that does not start falls back to op, as without SSH.
+    assert.equal(
+      chooseOpCommand(
+        ssh(client),
+        () => false,
+        () => wsl,
+      ),
+      "op",
+    );
+  }
+  // Another machine, the NAT gateway, and a host that is not WSL keep op,
+  // and op.exe is never started for them.
+  const never = () => {
+    throw new Error("op.exe must not be probed");
+  };
+  for (const [env, view] of [
+    [ssh("192.168.1.99"), wsl],
+    [ssh("172.20.0.1"), wsl],
+    [ssh("127.0.0.1"), { wsl: false, addresses: ["127.0.0.1"] }],
+  ] as const) {
+    assert.equal(
+      chooseOpCommand(env, never, () => view),
+      "op",
+    );
+  }
+  assert.equal(sshFromThisWindows({}, wsl), false);
 });
 
 test("the marker holds three fields, mode 600 under a 700 directory", () => {
