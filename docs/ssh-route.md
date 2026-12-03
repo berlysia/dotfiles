@@ -51,7 +51,7 @@ SSH 鍵と gh の資格情報を一度に開く場合は `keys unlock [--lifetim
 - 鍵の有効期限は `~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（現在 450 分）に従う。その回のみ変更する場合は `--lifetime` に 1〜1440 の整数（分）を指定する。
 - stdin が TTY の場合のみ実行可能であり、非 TTY では何もせず終了コード 5 で停止する。
 - 1Password を開く前に一覧各行の指紋とコメントを表示する。見覚えのない鍵が紛れていないか確認し、中止する場合は `Ctrl+C` を押す。
-- 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。ただし同じ PC の Windows からの SSH 接続（WSL で、接続元がループバックかこのホスト自身のアドレス。mirrored ネットワークでの Windows からの接続がこれにあたる）は SSH 接続でない場合と同じに扱い、`op.exe` が動作すれば `op.exe` を使う。NAT 構成の既定ゲートウェイからの接続は、Windows のポートプロキシ経由で別の PC から来た接続と区別できないため対象外とする。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前にどちらの承認を待っているかを 1 行表示する。
+- 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。ただし同じ PC の Windows からの SSH 接続（WSL で、接続元がループバックかこのホスト自身のアドレス。mirrored ネットワークでの Windows からの接続がこれにあたる）は SSH 接続でない場合と同じに扱い、`op.exe` が動作すれば `op.exe` を使う。NAT 構成の既定ゲートウェイからの接続は、Windows のポートプロキシ経由で別の PC から来た接続と区別できないため対象外とする。SSH で入った WSL のシェルは `wsl.exe` を経由しないため、`WSL_INTEROP` が空で Windows の PATH も付かず、そのままでは `op.exe` を起動できない。そこで `init.sh` は、`WSL_DISTRO_NAME` が空の WSL シェルで `wsl_restore_interop`（`~/.shell_common/wsl_interop.sh`）を呼ぶ。この関数は、プロセスが生きている最新の `/run/WSL/<pid>_interop` を `WSL_INTEROP` に設定し、`op.exe` を持つ WinGet の Links ディレクトリが Windows ユーザー 1 人分だけ見つかれば、そのディレクトリを PATH の末尾に足す。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前にどちらの承認を待っているかを 1 行表示する。
 - Linux 版 `op` は `OP_` で始まる環境変数をすべて除外して呼び出す。`keys unlock` が渡すセッションのファイル（`KEYS_OP_SESSION_FILE`）は例外とし、`OP_SESSION_` で始まる 1 行のみを受け付ける。
 - ロード後、エージェントが一覧と一致する鍵のみを保持し署名鍵を含まないことを検証する（不一致なら全鍵削除）。検証後にロードされた鍵と元の 1Password アイテムタイトルを表示する。
 - 秘密鍵は 1Password の出力をパイプで `ssh-add` へ渡し、`keys ssh` 自身は保持せず引数・ファイルのいずれにも残さない。
