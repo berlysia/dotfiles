@@ -67,13 +67,13 @@ export function sandbox() {
       child.stdin.on("error", () => {});
       child.stdin.end(input ?? "");
     });
-  const run = async (args, { now = T0, extraEnv = {} } = {}) => {
+  const run = async (args, { input, now = T0, extraEnv = {} } = {}) => {
     let stdout = "";
     let stderr = "";
     const status = await runCli(args, {
       env: { ...env, DELEGATION_NOW: now, ...extraEnv },
       cwd: process.cwd(),
-      stdin: Readable.from([]),
+      stdin: Readable.from(input === undefined ? [] : [input]),
       stdout: {
         write: (s) => {
           stdout += s;
@@ -87,8 +87,10 @@ export function sandbox() {
     });
     return { status, stdout, stderr };
   };
+  // In process: the CLI is injectable, so most open cases need no process.
+  // processRun stays for the tests that pin the executable's wiring.
   const open = (payload, opts) =>
-    processRun(["open"], {
+    run(["open"], {
       input: JSON.stringify({ v: 1, ...payload }),
       ...opts,
     });
