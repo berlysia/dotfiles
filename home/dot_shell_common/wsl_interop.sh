@@ -12,6 +12,7 @@ wsl_restore_interop() {
   _wri_run=${1:-/run/WSL}
   _wri_users=${2:-/mnt/c/Users}
   if [ -z "${WSL_INTEROP:-}" ] && [ -d "$_wri_run" ]; then
+    # shellcheck disable=SC2012 # ls -t gives the newest first; names are read line by line
     _wri_sock=$(
       ls -t "$_wri_run" 2>/dev/null | while IFS= read -r _wri_name; do
         case "$_wri_name" in *_interop) ;; *) continue ;; esac
@@ -29,6 +30,7 @@ wsl_restore_interop() {
     fi
   fi
   if ! command -v op.exe >/dev/null 2>&1 && [ -d "$_wri_users" ]; then
+    # shellcheck disable=SC2012 # one name per line is enough here
     _wri_links=$(
       ls "$_wri_users" 2>/dev/null | while IFS= read -r _wri_user; do
         _wri_dir="$_wri_users/$_wri_user/AppData/Local/Microsoft/WinGet/Links"
