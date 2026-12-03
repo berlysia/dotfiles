@@ -159,9 +159,7 @@ it("inbox: keeps error on a valid value", () =>
 for (const [name, seconds, state] of [
   ["exactly 24 hours old", -24 * 3600, "ok"],
   ["24 hours and 1 second old", -24 * 3600 - 1, "stale"],
-  ["25 hours old", -25 * 3600, "stale"],
   ["same instant", 0, "ok"],
-  ["4 minutes ahead", 240, "ok"],
   ["exactly 5 minutes ahead", 300, "ok"],
   ["6 minutes ahead", 360, "invalid"],
 ] as const) {

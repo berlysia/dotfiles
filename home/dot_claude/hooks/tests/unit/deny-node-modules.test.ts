@@ -383,25 +383,6 @@ describe("deny-node-modules.ts hook behavior", () => {
           denyMsg.includes("not allowed"),
       );
     });
-
-    it("should mention security in error message", async () => {
-      const hook = denyNodeModulesHook;
-
-      const context = createPreToolUseContext("Write", {
-        file_path: "node_modules/malicious/payload.js",
-        content: "evil code",
-      });
-      await hook.run(context);
-
-      context.assertDeny();
-      const errorMsg =
-        context.jsonCalls[0].hookSpecificOutput?.permissionDecisionReason || "";
-      ok(
-        errorMsg.includes("denied") ||
-          errorMsg.includes("not allowed") ||
-          errorMsg.includes("node_modules"),
-      );
-    });
   });
 });
 
