@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import * as reviewerModule from "../../../scripts/reviewer-casm-run.ts";
 import { REVIEWER_SLUGS } from "../../lib/workflow-review-core.ts";
 import { sharedTmpPaths } from "../../lib/shared-tmp.ts";
 import { captureBashAll } from "../../../../dot_local/share/delegation/capture.ts";
@@ -72,6 +73,73 @@ function baseArgs(
 }
 
 describe("reviewer-casm-run", () => {
+  it("defines fixed explanations for every argument error label", () => {
+    const expected = {
+      "casm-worker": "an invocation outside a casm worker",
+      shape: "known flags with values and all required arguments",
+      agent: "claude, codex, or agy",
+      model: "a valid model name for the selected agent",
+      effort: "low, medium, high, xhigh, or max",
+      reviewer:
+        "an existing reviewer name using lowercase letters, digits, and hyphens",
+      doc: "a file name inside --wf-dir, such as plan.md or spec.md, not a path",
+      timeout: "an integer number of seconds from 1 to 3600",
+      root: "an absolute project root containing --wf-dir",
+      "wf-dir": "an absolute path to an existing workflow directory",
+      "agents-dir": "an absolute path to an existing agents directory",
+      brief: "an absolute path to an existing non-symlink file",
+      "prompt-too-large": "a review prompt within the size limit",
+    };
+    assert.deepEqual(
+      (reviewerModule as Record<string, unknown>).BAD_ARGUMENT_EXPECTATIONS,
+      expected,
+    );
+  });
+
+  it("explains invalid values without echoing them", async () => {
+    const fx = setupFixture();
+    try {
+      for (const [flag, value, explanation] of [
+        [
+          "--doc",
+          "/abs/path/plan.md",
+          "a file name inside --wf-dir, such as plan.md or spec.md, not a path",
+        ],
+        ["--model", "x;y", "a valid model name for the selected agent"],
+        ["--effort", "turbo", "low, medium, high, xhigh, or max"],
+      ]) {
+        const result = await runCasmReviewer(
+          baseArgs(fx, { [flag]: value }),
+          { REVIEWER_CASM_AGENTS_DIR: fx.agentsDir },
+          { isGitWorkTree: async () => true },
+        );
+        assert.ok(
+          result.stdout.includes(
+            `reason: bad-arguments: ${flag.slice(2)} (expected ${explanation})`,
+          ),
+        );
+        assert.ok(!result.stdout.includes(value));
+      }
+      writeFileSync(
+        join(fx.wfDir, "big.md"),
+        "ZZMARKER" + "a".repeat(PROMPT_MAX_BYTES),
+      );
+      const result = await runCasmReviewer(
+        baseArgs(fx, { "--doc": "big.md" }),
+        { REVIEWER_CASM_AGENTS_DIR: fx.agentsDir },
+        { isGitWorkTree: async () => true },
+      );
+      assert.ok(
+        result.stdout.includes(
+          "reason: bad-arguments: prompt-too-large (expected a review prompt within the size limit)",
+        ),
+      );
+      assert.ok(!result.stdout.includes("ZZMARKER"));
+    } finally {
+      fx.cleanup();
+    }
+  });
+
   it("strips BOM/CRLF and YAML frontmatter while retaining every role paragraph", () => {
     const body =
       "Check invariants carefully.\n\nKeep all subsequent paragraphs.\n\nFinal role instruction.";
