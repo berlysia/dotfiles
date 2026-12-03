@@ -61,6 +61,12 @@ case "$(uname -s)" in
     # WSL detection
     # shellcheck disable=SC2263 # plain grep is wanted; color aliases live in the human layer and are not defined here
     if grep -q microsoft /proc/version 2>/dev/null; then
+      # Not started by wsl.exe (SSH, systemd): bring back Windows interop and op.exe.
+      if [ -z "${WSL_DISTRO_NAME:-}" ] && [ -f "$SHELL_COMMON/wsl_interop.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$SHELL_COMMON/wsl_interop.sh"
+        wsl_restore_interop
+      fi
       if [ -x "$HOME/.local/bin/wsl2-ssh-agent" ] && [ -f "$SHELL_COMMON/wsl_ssh_agent.sh" ]; then
         . "$SHELL_COMMON/wsl_ssh_agent.sh"
         if ! wsl_forwarded_agent_available; then
