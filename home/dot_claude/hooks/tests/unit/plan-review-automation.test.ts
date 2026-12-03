@@ -348,11 +348,7 @@ describe("buildRecommendation with dynamic reviewers", () => {
       null,
       "## Plan\nUpdate README",
     );
-    ok(
-      result.includes(
-        "Recommended sub-agents (use Agent tool, run ALL in parallel):",
-      ),
-    );
+    ok(result.includes("Recommended reviewers (run ALL in parallel):"));
     ok(
       result.includes(
         "reviewers=logic-validator+scope-justification-reviewer+decision-quality-reviewer+greenfield-perspective-reviewer",
@@ -380,11 +376,11 @@ describe("buildRecommendation with dynamic reviewers", () => {
       "## Plan\nUpdate README",
     );
     ok(
-      result.includes("ALL reviewers below are Agent tool subagent_types"),
+      result.includes("Reviewers are not Skills"),
       "should explicitly state reviewers are Agent subagent_types",
     );
     ok(
-      result.includes("same name as a Skill"),
+      result.includes("Skill tool"),
       "should warn about reviewers sharing names with Skills",
     );
   });
@@ -916,4 +912,34 @@ describe("doc drift detection (integration boundary)", () => {
       deepStrictEqual(docSlugs, constantSlugs);
     });
   }
+});
+
+describe("review launch guidance", () => {
+  it("routes each round and quotes populated paths", () => {
+    const result = buildRecommendation(
+      "/tmp/a b/x; touch y/spec.md",
+      null,
+      "## Spec",
+      { documentType: "spec", projectRoot: "/abs/repo" },
+    );
+    ok(result.includes("delegation route --kind review --size <S|M|L>"));
+    ok(
+      result.includes(
+        "--doc spec.md --wf-dir '/tmp/a b/x; touch y' --root /abs/repo",
+      ),
+    );
+    ok(
+      result.includes(
+        "workflow-cli review-brief spec.md <reviewer> > <brief ファイル>",
+      ),
+    );
+    ok(result.includes("--brief <brief ファイル>"));
+    ok(result.includes("Skill tool"));
+    ok(!result.includes("always use Agent tool"));
+    ok(
+      buildRecommendation("/abs/wf/spec.md", null, "## Spec", {
+        documentType: "spec",
+      }).includes("--root <projectRoot>"),
+    );
+  });
 });

@@ -15,9 +15,8 @@ const { DESTINATIONS } = destinationModule;
 const NOW = new Date("2026-10-30T00:00:00.000Z");
 let nextId = 1;
 
-function effortTrialDisplay(destination, effort) {
-  assert.equal(typeof destinationModule.effortTrialDisplay, "function");
-  return destinationModule.effortTrialDisplay(destination, effort);
+function effortTrialDisplay(destination, effort, kind = "impl") {
+  return destinationModule.destinationDisplay(destination, kind, effort);
 }
 
 describe("destination effort trials", () => {
@@ -25,8 +24,7 @@ describe("destination effort trials", () => {
     for (const name of ["codex-sol", "codex-terra", "codex-luna-max"]) {
       const d = DESTINATIONS[name];
       for (const effort of [d.match.effort, ...d.effortTrials]) {
-        const display =
-          effort === d.match.effort ? d.display : effortTrialDisplay(d, effort);
+        const display = effortTrialDisplay(d, effort);
         const args = /\(delegation launch ([^)]*)\)/
           .exec(display)[1]
           .replace("<絶対パス>", "/tmp/brief.md")
@@ -45,7 +43,7 @@ describe("destination effort trials", () => {
     assert.deepEqual(sol.effortTrials, ["medium"]);
     assert.equal(
       effortTrialDisplay(sol, "medium"),
-      "codex Sol (delegation launch --model gpt-6.1-sol --effort medium --brief-file <絶対パス>)",
+      "codex Sol medium (delegation launch --model gpt-6.1-sol --effort medium --brief-file <絶対パス>)",
     );
     assert.equal(
       (effortTrialDisplay(sol, "medium").match(/--effort medium/g) ?? [])
@@ -76,11 +74,13 @@ describe("destination effort trials", () => {
     const destination = DESTINATIONS["codex-luna-max"];
     assert.equal(
       effortTrialDisplay(destination, "high"),
-      "codex Luna max (delegation launch --model gpt-6-luna --effort high --brief-file <絶対パス>)",
+      "codex Luna high (delegation launch --model gpt-6-luna --effort high --brief-file <絶対パス>)",
     );
     assert.equal(
       effortTrialDisplay(destination, "high"),
-      destination.display.replace("--effort max", "--effort high"),
+      destinationModule
+        .destinationDisplay(destination, "impl")
+        .replaceAll("max", "high"),
     );
   });
 
@@ -88,38 +88,9 @@ describe("destination effort trials", () => {
     const destination = DESTINATIONS["codex-terra"];
     assert.equal(
       effortTrialDisplay(destination, "medium"),
-      destination.display.replace("--effort high", "--effort medium"),
-    );
-  });
-
-  it("rejects malformed effort settings", () => {
-    for (const display of [
-      "delegation launch --model m",
-      "codex exec -c model_reasoning_effort=high",
-      "delegation launch --effort )",
-      "delegation launch --foo-effort high",
-    ]) {
-      assert.throws(() => effortTrialDisplay({ display }, "high"));
-    }
-  });
-
-  it("throws when the display has no effort setting", () => {
-    assert.equal(typeof destinationModule.effortTrialDisplay, "function");
-    assert.throws(() =>
-      effortTrialDisplay({ display: "codex exec", match: {} }, "high"),
-    );
-  });
-
-  it("throws when the display has multiple effort settings", () => {
-    assert.equal(typeof destinationModule.effortTrialDisplay, "function");
-    assert.throws(() =>
-      effortTrialDisplay(
-        {
-          display: "delegation launch --effort high --effort max",
-          match: {},
-        },
-        "low",
-      ),
+      destinationModule
+        .destinationDisplay(destination, "impl")
+        .replaceAll("high", "medium"),
     );
   });
 });
@@ -229,7 +200,7 @@ const effortLine = (lines) =>
 
 function expectedEffortLine(destinationName, effort, kind, size, count) {
   const destination = DESTINATIONS[destinationName];
-  return `試す effort: ${effortTrialDisplay(destination, effort)} ${kind}×${size} の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${count}/${EXPLORE_MIN_RECORDS} 件`;
+  return `試す effort: ${effortTrialDisplay(destination, effort, kind)} ${kind}×${size} の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${count}/${EXPLORE_MIN_RECORDS} 件`;
 }
 
 function reviewOut(rows, sinceDays = EXPLORE_WINDOW_DAYS) {
@@ -257,6 +228,70 @@ function expectedReviewEffortLine(
 }
 
 describe("route effort trials", () => {
+  it("routes review launches and effort trials using the review runner", () => {
+    const out = routeOut({ kind: "review", size: "S" });
+    const recommended = out.find((line) => line.startsWith("推奨:"));
+    const trial = effortLine(out);
+    assert.match(
+      recommended,
+      /reviewer-casm-run\.ts --agent codex --model gpt-6-luna --effort max --reviewer <reviewer>/,
+    );
+    assert.doesNotMatch(recommended, /delegation launch/);
+    assert.match(trial, /試す effort: codex Luna xhigh .*--effort xhigh/);
+    assert.doesNotMatch(trial, /codex Luna max|delegation launch/);
+    const candidate = routeOut({
+      kind: "review",
+      size: "S",
+      rows: delegationRows(1, { effort: "max", size: "S" }),
+    }).find((line) => line.startsWith("試す候補:"));
+    assert.match(candidate, /reviewer-casm-run\.ts/);
+    assert.doesNotMatch(candidate, /delegation launch/);
+    const fallback = routeOut({
+      kind: "review",
+      size: "S",
+      rows: delegationRows(5, {
+        model: "gpt-6.1-terra",
+        effort: "high",
+        size: "S",
+      }),
+    }).find((line) => line.startsWith("失敗時:"));
+    assert.match(
+      fallback,
+      /^失敗時: codex Terra high \(bun ~\/\.claude\/scripts\/reviewer-casm-run\.ts /,
+    );
+    assert.doesNotMatch(fallback, /delegation launch/);
+  });
+
+  it("uses delegation launch for non-review recommendations and trials", () => {
+    const out = routeOut({ kind: "research", size: "S" });
+    assert.match(
+      out.find((line) => line.startsWith("推奨:")),
+      /delegation launch --model gpt-6-luna --effort max/,
+    );
+    assert.match(
+      effortLine(out),
+      /codex Luna xhigh .*delegation launch .*--effort xhigh/,
+    );
+    const impl = routeOut({
+      kind: "impl",
+      size: "S",
+      excluded: new Set(["codex-terra", "codex-sol"]),
+    });
+    assert.match(
+      impl.find((line) => line.startsWith("推奨:")),
+      /delegation launch --model gpt-6-luna --effort max/,
+    );
+    const sonnet = routeOut({
+      kind: "review",
+      size: "S",
+      paces: { claude: pace({ weeklyLag: 20 }), codex: pace({ weeklyLag: 0 }) },
+    });
+    assert.match(
+      sonnet.find((line) => line.startsWith("推奨:")),
+      /推奨: sonnet \(Agent の model: "sonnet"\)/,
+    );
+  });
+
   it("prints Luna xhigh when both trial groups have no records", () => {
     const out = routeOut();
     assert.equal(
@@ -620,5 +655,19 @@ describe("review effort trials", () => {
     );
     assert.ok(revisitIndex >= 0);
     assert.ok(effortIndex > revisitIndex);
+  });
+});
+
+describe("kind-specific destination displays", () => {
+  it("uses reviewer launch for review and matching labels for trial effort", () => {
+    const d = DESTINATIONS["codex-luna-max"];
+    assert.equal(
+      destinationModule.destinationDisplay(d, "review", "xhigh"),
+      "codex Luna xhigh (bun ~/.claude/scripts/reviewer-casm-run.ts --agent codex --model gpt-6-luna --effort xhigh --reviewer <reviewer> --doc <文書名> --wf-dir <wfDir> --root <projectRoot> --brief <brief ファイル>)",
+    );
+    assert.match(
+      destinationModule.destinationDisplay(d, "research", "xhigh"),
+      /^codex Luna xhigh \(delegation launch .*--effort xhigh/,
+    );
   });
 });

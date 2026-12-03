@@ -347,7 +347,7 @@ export function collectCasmReviewRuns(options: {
 
   const scopedRequests = options.requests.filter(
     (row) =>
-      row.doc === options.doc &&
+      normalize(row.doc) === normalize(options.doc) &&
       row.round === options.round &&
       (row.session === options.sessionId || row.session === ""),
   );

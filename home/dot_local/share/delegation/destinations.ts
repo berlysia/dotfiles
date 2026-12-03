@@ -14,29 +14,21 @@ export type Destination = {
   match: { harness: string; model?: string; effort?: string };
   variant?: Effort;
   effortTrials?: readonly Effort[];
-  /** Fixed text, including the launch command: never built from records. */
-  display: string;
-  /** Fixed short name for review lines; never built from records. */
+  /** Fixed short name for summaries. */
   label: string;
+  /** Fixed name base for launch displays. */
+  displayBase: string;
 };
 
-export function effortTrialDisplay(
-  d: Pick<Destination, "display">,
-  effort: Effort,
+export function destinationDisplay(
+  d: Destination,
+  kind: string,
+  effort: Effort = d.match.effort as Effort,
 ): string {
-  const matches = [...d.display.matchAll(/(?<=^|[\s(])--effort\s+[^ )\s]+/g)];
-  if (matches.length !== 1) {
-    throw new Error(`expected exactly one --effort setting in ${d.display}`);
-  }
-  return d.display.replace(/(?<=^|[\s(])(--effort\s+)[^ )\s]+/, `$1${effort}`);
-}
-
-function codexLaunchDisplay(
-  label: string,
-  model: string,
-  effort: Effort,
-): string {
-  return `${label} (delegation launch --model ${model} --effort ${effort} --brief-file <絶対パス>)`;
+  const prefix = `${d.displayBase} ${effort}`;
+  return kind === "review"
+    ? `${prefix} (bun ~/.claude/scripts/reviewer-casm-run.ts --agent codex --model ${d.match.model} --effort ${effort} --reviewer <reviewer> --doc <文書名> --wf-dir <wfDir> --root <projectRoot> --brief <brief ファイル>)`
+    : `${prefix} (delegation launch --model ${d.match.model} --effort ${effort} --brief-file <絶対パス>)`;
 }
 
 const TERRA_MODEL = "gpt-6.1-terra",
@@ -50,23 +42,23 @@ export const DESTINATIONS: Record<DestinationName, Destination> = {
     provider: "codex",
     match: { harness: "codex-cli", model: TERRA_MODEL, effort: HIGH_EFFORT },
     effortTrials: ["medium"],
-    display: codexLaunchDisplay("codex Terra", TERRA_MODEL, HIGH_EFFORT),
     label: "codex Terra",
+    displayBase: "codex Terra",
   },
   "codex-sol": {
     name: "codex-sol",
     provider: "codex",
     match: { harness: "codex-cli", model: SOL_MODEL, effort: HIGH_EFFORT },
     effortTrials: ["medium"],
-    display: codexLaunchDisplay("codex Sol", SOL_MODEL, HIGH_EFFORT),
     label: "codex Sol",
+    displayBase: "codex Sol",
   },
   "codex-luna-max": {
     name: "codex-luna-max",
     provider: "codex",
     match: { harness: "codex-cli", model: LUNA_MODEL, effort: MAX_EFFORT },
     effortTrials: ["xhigh", "high"],
-    display: codexLaunchDisplay("codex Luna max", LUNA_MODEL, MAX_EFFORT),
     label: "codex Luna max",
+    displayBase: "codex Luna",
   },
 };

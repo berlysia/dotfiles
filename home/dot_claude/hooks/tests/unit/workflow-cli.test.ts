@@ -3607,6 +3607,187 @@ describe("workflow-cli: casm review sync and stamp union (DW-9, DW-25)", () => {
     };
   }
 
+  it("stamp imports casm evidence and reports pending and reader errors", () => {
+    const f = casmCliFixture();
+    seedTriage(f.wf, "plan-1.md");
+    const at = new Date(NOW.getTime() + 1000).toISOString();
+    writeFileSync(
+      join(f.wf, "reviewer-runs.log"),
+      `${f.baseDeps.sessionId}\tscope-justification-reviewer\t${at}\tplan-1.md\t1\n`,
+    );
+    const args = [
+      "stamp",
+      "plan-1.md",
+      "--verdict",
+      "pass",
+      "--reviewers",
+      "logic-validator+scope-justification-reviewer",
+    ];
+    let calls = 0;
+    const empty = runWorkflowCli(args, {
+      ...f.baseDeps,
+      readCasmSessions: () => {
+        calls++;
+        throw new Error("reader failed");
+      },
+    });
+    assert.equal(calls, 0);
+    assert.match(empty.stderr, /delegation route --kind review/);
+    const req = runWorkflowCli(
+      [
+        "review-request",
+        "plan-1.md",
+        "--reviewer",
+        "logic-validator",
+        "--via",
+        "casm",
+      ],
+      f.baseDeps,
+    );
+    const parsed = JSON.parse(req.stdout) as {
+      nonce: string;
+      message_prefix: string;
+    };
+    const sha = "e".repeat(64);
+    assert.equal(
+      runWorkflowCli(
+        [
+          "review-request",
+          "plan-1.md",
+          "--reviewer",
+          "logic-validator",
+          "--via",
+          "casm",
+          "--seal-nonce",
+          parsed.nonce,
+          "--prompt-sha256",
+          sha,
+        ],
+        f.baseDeps,
+      ).exitCode,
+      0,
+    );
+    const error = runWorkflowCli(args, {
+      ...f.baseDeps,
+      readCasmSessions: () => {
+        throw new Error("reader failed");
+      },
+    });
+    assert.equal(error.exitCode, 1);
+    assert.match(error.stderr, /reader failed/);
+    const session = makeV1Session({
+      cwd: f.root,
+      header: parsed.message_prefix,
+      sha,
+      status: "running",
+    });
+    const pending = runWorkflowCli(args, {
+      ...f.baseDeps,
+      readCasmSessions: () => ({
+        sessions: [session],
+        supportsContractV1: true,
+      }),
+    });
+    assert.equal(pending.exitCode, 1);
+    assert.match(pending.stderr, /logic-validator.*casm ls --json/);
+    assert.doesNotMatch(pending.stderr, /Agent tool/);
+    const done = makeV1Session({
+      cwd: f.root,
+      header: parsed.message_prefix,
+      sha,
+    });
+    const deps = {
+      ...f.baseDeps,
+      readCasmSessions: () => ({ sessions: [done], supportsContractV1: true }),
+    };
+    const stamped = runWorkflowCli(args, deps);
+    assert.equal(stamped.exitCode, 0, stamped.stderr);
+    runWorkflowCli(["sync", "plan-1.md"], deps);
+    assert.equal(runWorkflowCli(args, deps).exitCode, 0);
+    assert.equal(
+      readFileSync(join(f.wf, "reviewer-runs.casm.jsonl"), "utf8")
+        .trim()
+        .split("\n").length,
+      1,
+    );
+  });
+
+  it("stamp matches casm request and run paths through symlinks", () => {
+    const f = casmCliFixture();
+    seedTriage(f.wf, "plan-1.md");
+    const at = new Date(NOW.getTime() + 1000).toISOString();
+    writeFileSync(
+      join(f.wf, "reviewer-runs.log"),
+      `${f.baseDeps.sessionId}\tscope-justification-reviewer\t${at}\tplan-1.md\t1\n`,
+    );
+    const req = runWorkflowCli(
+      [
+        "review-request",
+        "plan-1.md",
+        "--reviewer",
+        "logic-validator",
+        "--via",
+        "casm",
+      ],
+      f.baseDeps,
+    );
+    const parsed = JSON.parse(req.stdout) as { nonce: string };
+    const sha = "e".repeat(64);
+    assert.equal(
+      runWorkflowCli(
+        [
+          "review-request",
+          "plan-1.md",
+          "--reviewer",
+          "logic-validator",
+          "--via",
+          "casm",
+          "--seal-nonce",
+          parsed.nonce,
+          "--prompt-sha256",
+          sha,
+        ],
+        f.baseDeps,
+      ).exitCode,
+      0,
+    );
+    const link = join(f.root, "wf-link");
+    symlinkSync(f.wf, link);
+    const requestPath = join(f.wf, "reviewer-requests.casm.jsonl");
+    const row = JSON.parse(readFileSync(requestPath, "utf8"));
+    row.doc = join(link, "plan-1.md");
+    writeFileSync(requestPath, `${JSON.stringify(row)}\n`);
+    const session = makeV1Session({
+      cwd: f.root,
+      header: casmReviewHeader(row),
+      sha,
+    });
+    const result = runWorkflowCli(
+      [
+        "stamp",
+        "plan-1.md",
+        "--verdict",
+        "pass",
+        "--reviewers",
+        "logic-validator+scope-justification-reviewer",
+      ],
+      {
+        ...f.baseDeps,
+        readCasmSessions: () => ({
+          sessions: [session],
+          supportsContractV1: true,
+        }),
+      },
+    );
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(
+      readFileSync(join(f.wf, "reviewer-runs.casm.jsonl"), "utf8")
+        .trim()
+        .split("\n").length,
+      1,
+    );
+  });
+
   it("contract DW-25: review-request --via casm, --seal-nonce, and sync record casm evidence idempotently without Codex session", () => {
     const { root, wf, baseDeps } = casmCliFixture({ sessionId: "" });
     const reqRes = runWorkflowCli(

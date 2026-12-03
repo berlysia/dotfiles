@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bun run --silent
 
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { defineHook } from "cc-hooks-ts";
@@ -135,6 +136,7 @@ const hook = defineHook({
       planContent,
       {
         documentType,
+        projectRoot: findProjectRoot(baseDir),
         specPath: hasSpec ? specPath : null,
         parentSpecHash,
         fullTextEmittedForRound: cache?.fullTextEmittedForRound,
@@ -171,6 +173,20 @@ function getWorkingDirectory(cwd: string | undefined): string {
     return cwd;
   }
   return process.cwd();
+}
+
+function findProjectRoot(dir: string): string | null {
+  try {
+    return (
+      execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], {
+        encoding: "utf8",
+        timeout: 3000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim() || null
+    );
+  } catch {
+    return null;
+  }
 }
 
 function normalizePath(cwd: string, path: string): string {

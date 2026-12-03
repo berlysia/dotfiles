@@ -51,7 +51,7 @@ import {
   foldedAsOf,
   groupsForCell,
 } from "../home/dot_local/share/delegation/aggregate.ts";
-import { effortTrialDisplay } from "../home/dot_local/share/delegation/destinations.ts";
+import { destinationDisplay } from "../home/dot_local/share/delegation/destinations.ts";
 import { WEEK_MINS } from "../home/dot_local/share/ai-usage/summary.ts";
 
 const main = new URL(
@@ -2379,8 +2379,8 @@ describe("Terra and Sol routing contract", () => {
     const sol = DESTINATIONS["codex-sol"];
     assert.deepEqual([sol.provider, sol.label], ["codex", "codex Sol"]);
     assert.equal(
-      sol.display,
-      "codex Sol (delegation launch --model gpt-6.1-sol --effort high --brief-file <絶対パス>)",
+      destinationDisplay(sol, "impl"),
+      "codex Sol high (delegation launch --model gpt-6.1-sol --effort high --brief-file <絶対パス>)",
     );
   });
   it("uses kind-specific rule 2 order and exclusion", () => {
@@ -2565,8 +2565,7 @@ describe("delegation route destinations", { concurrency: 4 }, () => {
     for (const name of ["codex-sol", "codex-terra", "codex-luna-max"]) {
       const d = DESTINATIONS[name];
       for (const effort of [d.match.effort, ...d.effortTrials]) {
-        const display =
-          effort === d.match.effort ? d.display : effortTrialDisplay(d, effort);
+        const display = destinationDisplay(d, "impl", effort);
         const command = /\(delegation launch ([^)]*)\)/.exec(display)[1];
         const parsed = parseLaunchArgs(
           command.replace("<絶対パス>", "/tmp/brief.md").split(/\s+/),
