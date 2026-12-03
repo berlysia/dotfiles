@@ -16,7 +16,6 @@ import "../types/tool-schemas.ts";
 
 const MAX_RETRIES = 2;
 const COUNTER_FILENAME = ".resume-incomplete-retries";
-const MIN_MESSAGE_LENGTH = 20;
 
 // K7: a turn-ending line that declares an action ("...を走らせます。",
 // "Let me run the tests.") without doing it. Matched against the LAST
@@ -150,10 +149,8 @@ const hook = defineHook({
         return context.success({});
       }
 
-      // K7 announce-then-stop: inserted ahead of the short-message allow path
-      // below, since a long declarative message ("...を走らせます。") passes
-      // that path today even though it ends the turn without acting or naming
-      // what it is waiting on. stop_hook_active always allows (this hook is
+      // K7 announce-then-stop runs before the empty-message check.
+      // stop_hook_active always allows (this hook is
       // itself re-invoked on the resulting Stop; do not re-block it).
       if (
         !stop_hook_active &&
@@ -174,24 +171,16 @@ const hook = defineHook({
 
       const message = last_assistant_message?.trim() ?? "";
 
-      // モデルが substantive なテキストを返して end_turn したなら
-      // 「ターンを終える意思」は表明済み。長さ判定一本で trust する。
-      // 旧実装は「完了文言」regex (しました/してください/ご確認ください 等)
-      // で再判定していたが、これらは mid-task 文に頻出するため heuristic
-      // としての信頼性が低く、実質的に noise だった。
-      if (message.length >= MIN_MESSAGE_LENGTH) {
+      // 空でない応答は長さを理由に止めない。
+      if (message.length > 0) {
         return context.success({});
       }
 
-      // 空 or 極短文だけが「沈黙落ち」の真のシグナル
+      // 空応答だけを「沈黙落ち」のシグナルとして止める。
       // (典型: tool_use 直後にテキストなしで end_turn)
-      const count = incrementRetryCount(counterPath);
-      const remaining = MAX_RETRIES - count;
-
+      incrementRetryCount(counterPath);
       const reason =
-        message.length === 0
-          ? "You stopped without any message. The task may be incomplete. Review the original request and either continue working or explain what was completed and what remains."
-          : `You stopped with a very brief message ("${message.slice(0, 60)}"). The task may be incomplete. Review the original request and either continue working or provide a clear completion summary. (attempt ${count}/${MAX_RETRIES}, ${remaining} remaining)`;
+        "You stopped without any message. The task may be incomplete. Review the original request and either continue working or explain what was completed and what remains.";
 
       return context.json({
         event: "Stop",

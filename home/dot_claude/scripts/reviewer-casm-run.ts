@@ -40,6 +40,26 @@ export const SESSION_ENV_PRECEDENCE = [
 ] as const;
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 export const PROMPT_MAX_BYTES = 102_400;
+export const BAD_ARGUMENT_EXPECTATIONS = {
+  "casm-worker": "an invocation outside a casm worker",
+  shape: "known flags with values and all required arguments",
+  agent: "claude, codex, or agy",
+  model: "a valid model name for the selected agent",
+  effort: "low, medium, high, xhigh, or max",
+  reviewer:
+    "an existing reviewer name using lowercase letters, digits, and hyphens",
+  doc: "a file name inside --wf-dir, such as plan.md or spec.md, not a path",
+  timeout: "an integer number of seconds from 1 to 3600",
+  root: "an absolute project root containing --wf-dir",
+  "wf-dir": "an absolute path to an existing workflow directory",
+  "agents-dir": "an absolute path to an existing agents directory",
+  brief: "an absolute path to an existing non-symlink file",
+  "prompt-too-large": "a review prompt within the size limit",
+} as const;
+
+function badArguments(label: keyof typeof BAD_ARGUMENT_EXPECTATIONS): string {
+  return `bad-arguments: ${label} (expected ${BAD_ARGUMENT_EXPECTATIONS[label]})`;
+}
 
 export type CasmAgent = keyof typeof AGENT_MODEL_PATTERNS;
 
@@ -108,13 +128,13 @@ function parseFlags(args: readonly string[]): Record<string, string> | null {
 }
 
 async function checkSafePath(
-  label: string,
+  label: keyof typeof BAD_ARGUMENT_EXPECTATIONS,
   target: string,
   kind: "file" | "dir" | "non-symlink-file",
   deps: Pick<CasmReviewerDeps, "stat" | "lstat">,
 ): Promise<string | null> {
   if (!SAFE_PATH_PATTERN.test(target) || target.split("/").includes("..")) {
-    return `bad-arguments: ${label}`;
+    return badArguments(label);
   }
   try {
     const info =
@@ -122,18 +142,18 @@ async function checkSafePath(
         ? await deps.lstat(target)
         : await deps.stat(target);
     if (kind === "dir") {
-      if (!info.isDirectory()) return `bad-arguments: ${label}`;
+      if (!info.isDirectory()) return badArguments(label);
     } else if (kind === "non-symlink-file") {
       if (info.isSymbolicLink() || !info.isFile()) {
-        return `bad-arguments: ${label}`;
+        return badArguments(label);
       }
     } else if (!info.isFile()) {
-      return `bad-arguments: ${label}`;
+      return badArguments(label);
     }
     return null;
   } catch (error) {
     if (["ENOENT", "ENOTDIR", "ELOOP"].includes(errorName(error))) {
-      return `bad-arguments: ${label}`;
+      return badArguments(label);
     }
     return `internal-error: ${errorName(error)}`;
   }
@@ -354,10 +374,10 @@ async function validateAndParseArgs(
   deps: CasmReviewerDeps,
 ): Promise<{ error: string } | { parsed: ParsedCliArgs; rootReal: string }> {
   if (typeof env.CASM_SELF === "string" && env.CASM_SELF.length > 0) {
-    return { error: "bad-arguments: casm-worker" };
+    return { error: badArguments("casm-worker") };
   }
   const flags = parseFlags(args);
-  if (flags === null) return { error: "bad-arguments: shape" };
+  if (flags === null) return { error: badArguments("shape") };
 
   const agent = flags["--agent"];
   const model = flags["--model"];
@@ -378,31 +398,30 @@ async function validateAndParseArgs(
     wfDir === undefined ||
     root === undefined
   ) {
-    return { error: "bad-arguments: shape" };
+    return { error: badArguments("shape") };
   }
   if (agent !== "claude" && agent !== "codex" && agent !== "agy") {
-    return { error: "bad-arguments: agent" };
+    return { error: badArguments("agent") };
   }
   if (!AGENT_MODEL_PATTERNS[agent].test(model)) {
-    return { error: "bad-arguments: model" };
+    return { error: badArguments("model") };
   }
   if (!(EFFORT_VALUES as readonly string[]).includes(effort)) {
-    return { error: "bad-arguments: effort" };
+    return { error: badArguments("effort") };
   }
   if (!REVIEWER_PATTERN.test(reviewer)) {
-    return { error: "bad-arguments: reviewer" };
+    return { error: badArguments("reviewer") };
   }
   if (!BARE_DOC_PATTERN.test(doc) || doc === "." || doc === "..") {
-    return { error: "bad-arguments: doc" };
+    return { error: badArguments("doc") };
   }
 
   let timeoutSec: number | undefined;
   if (timeoutRaw !== undefined) {
-    if (!/^[0-9]+$/.test(timeoutRaw))
-      return { error: "bad-arguments: timeout" };
+    if (!/^[0-9]+$/.test(timeoutRaw)) return { error: badArguments("timeout") };
     timeoutSec = Number(timeoutRaw);
     if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 3600) {
-      return { error: "bad-arguments: timeout" };
+      return { error: badArguments("timeout") };
     }
   }
 
@@ -443,13 +462,13 @@ async function validateAndParseArgs(
 
   const wfDirPrefix = wfDirReal === "/" ? "/" : `${wfDirReal}/`;
   if (!docReal.startsWith(wfDirPrefix)) {
-    return { error: "bad-arguments: doc" };
+    return { error: badArguments("doc") };
   }
 
   // Delegate .tmp/sessions containment to workflow-fs so ADR-0092 shared-tmp
   // stores and linked worktrees share the exact single canonical check.
   if (!isStrictlyUnderProjectSubdir(root, SESSIONS_ROOT, wfDir)) {
-    return { error: "bad-arguments: root" };
+    return { error: badArguments("root") };
   }
 
   if (
@@ -458,9 +477,9 @@ async function validateAndParseArgs(
   ) {
     try {
       const envRootReal = await deps.realpath(env.CLAUDE_PROJECT_DIR);
-      if (envRootReal !== rootReal) return { error: "bad-arguments: root" };
+      if (envRootReal !== rootReal) return { error: badArguments("root") };
     } catch {
-      return { error: "bad-arguments: root" };
+      return { error: badArguments("root") };
     }
   }
 
@@ -570,7 +589,7 @@ export async function runCasmReviewer(
       Buffer.byteLength(body, "utf8") + CASM_HEADER_MAX_BYTES + 2 >
       PROMPT_MAX_BYTES
     ) {
-      return failure("bad-arguments: prompt-too-large");
+      return failure(badArguments("prompt-too-large"));
     }
 
     const wfCliBin = env.REVIEWER_WORKFLOW_CLI_BIN ?? "workflow-cli";
@@ -607,7 +626,7 @@ export async function runCasmReviewer(
 
     const prompt = `${messagePrefix}\n\n${body}`;
     if (Buffer.byteLength(prompt, "utf8") > PROMPT_MAX_BYTES) {
-      return failure("bad-arguments: prompt-too-large");
+      return failure(badArguments("prompt-too-large"));
     }
     const promptSha256 = createHash("sha256")
       .update(Buffer.from(prompt, "utf8"))

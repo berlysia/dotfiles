@@ -177,6 +177,59 @@ describe("resume-incomplete-work.ts: announce-then-stop (K7)", () => {
     ctx.assertSuccess({});
   });
 
+  it("allows short nonempty messages with and without research", async () => {
+    envHelper.set("CLAUDE_TEST_CWD", process.cwd());
+    const wfDir = join(process.cwd(), ".tmp", "sessions", "test-ses");
+    mkdirSync(wfDir, { recursive: true });
+    writeFileSync(join(wfDir, "research.md"), "research");
+    try {
+      for (const [message, session] of [
+        ["完了。", "test-session"],
+        ["OK", "no-such-session-dir"],
+      ]) {
+        const ctx = createStopContextFor(hook, {
+          last_assistant_message: message,
+          stop_hook_active: false,
+          session_id: session,
+        });
+        await invokeRun(hook, ctx);
+        ctx.assertSuccess({});
+      }
+    } finally {
+      rmSync(wfDir, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks empty and whitespace-only messages", async () => {
+    for (const message of ["", "   \n"]) {
+      cleanupCounter();
+      const ctx = createStopContextFor(hook, {
+        last_assistant_message: message,
+        stop_hook_active: false,
+        session_id: "../bad",
+      });
+      await invokeRun(hook, ctx);
+      assert.equal(ctx.jsonCalls.at(-1)?.decision, "block");
+      assert.match(
+        String(ctx.jsonCalls.at(-1)?.reason),
+        /You stopped without any message/,
+      );
+    }
+  });
+
+  it("allows an empty message after two blocked attempts", async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ctx = createStopContextFor(hook, {
+        last_assistant_message: "",
+        stop_hook_active: false,
+        session_id: "../bad",
+      });
+      await invokeRun(hook, ctx);
+      if (attempt < 2) assert.equal(ctx.jsonCalls.at(-1)?.decision, "block");
+      else ctx.assertSuccess({});
+    }
+  });
+
   it("resets the retry counter on UserPromptSubmit", async () => {
     const ctx = createUserPromptSubmitContext("next turn");
     await invokeRun(hook, ctx);
