@@ -40,12 +40,32 @@ _ope_probe_exe() {
 	fi
 }
 
+# Is this SSH session opened from the Windows of this same PC? True under WSL
+# when the client address is a loopback or one of this host's own addresses
+# (what WSL mirrored networking shows for a connection from Windows). Same
+# rule as sshFromThisWindows in home/dot_local/share/gh-auth/lib/onepassword.ts;
+# the NAT gateway is not counted, since a Windows port proxy makes other
+# machines arrive from it too.
+_ope_ssh_from_this_windows() {
+	{ [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop-late ]; } || return 1
+	_ope_client=${SSH_CONNECTION%% *}
+	_ope_client=${_ope_client#::ffff:}
+	case "$_ope_client" in
+		"") return 1 ;;
+		::1 | 127.*) return 0 ;;
+	esac
+	command -v ip >/dev/null 2>&1 || return 1
+	ip -o addr show 2>/dev/null | awk '{ sub(/\/.*/, "", $4); sub(/^::ffff:/, "", $4); print $4 }' |
+		grep -qixF -- "$_ope_client"
+}
+
 # Pick the 1Password CLI from OPE_OP and verify it. Sets _ope_bin and _ope_auto
 # (1 when the choice was automatic); returns 2 without calling anything when
 # OPE_OP is invalid or an explicit op.exe cannot run. An explicit value never
 # falls back to the other CLI: a typo or a broken Windows interop must not
 # silently route secrets through a different CLI.
-# Unset or empty OPE_OP chooses automatically: op over SSH (SSH_CONNECTION) and
+# Unset or empty OPE_OP chooses automatically: op over SSH (SSH_CONNECTION,
+# unless opened from this PC's Windows, _ope_ssh_from_this_windows) and
 # in an AI session (the variables that is_human.sh checks, so no Windows approval is
 # raised for an agent), else op.exe when `op.exe --version` succeeds within the
 # limit, else op, silently. This is the rule of resolveOpCommand in
@@ -64,7 +84,7 @@ _ope_select_op() {
 				# shellcheck source=/dev/null
 				. "${SHELL_COMMON:-$HOME/.shell_common}/is_human.sh"
 			fi
-			if [ -z "${SSH_CONNECTION:-}" ] \
+			if { [ -z "${SSH_CONNECTION:-}" ] || _ope_ssh_from_this_windows; } \
 				&& { if command -v has_ai_env >/dev/null 2>&1; then ! has_ai_env; else [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}${ANTIGRAVITY_AGENT:-}" ]; fi; } \
 				&& _ope_probe_exe; then
 				_ope_bin=op.exe
