@@ -420,6 +420,7 @@ export function planRoundReviewers(
 }
 
 export interface RecommendationOptions {
+  projectRoot?: string | null | undefined;
   documentType?: WorkflowDocumentType | undefined;
   specPath?: string | null | undefined;
   parentSpecHash?: string | null | undefined;
@@ -652,9 +653,10 @@ export function buildRecommendation(
 
   lines.push(
     "",
-    "IMPORTANT: ALL reviewers below are Agent tool subagent_types. Execute every one via Agent tool with the specified subagent_type. A reviewer having the same name as a Skill does NOT mean it should be invoked as a Skill — always use Agent tool.",
+    "Reviewers are not Skills; do not invoke them with the Skill tool.",
+    "Once per round, run `delegation route --kind review --size <S|M|L>` and follow the 推奨: line.",
     "",
-    "Recommended sub-agents (use Agent tool, run ALL in parallel):",
+    "Recommended reviewers (run ALL in parallel):",
     ...recommended.map(
       (r, i) => `${i + 1}. subagent_type: ${r.subagentType} — ${r.description}`,
     ),
@@ -667,8 +669,21 @@ export function buildRecommendation(
       `Run \`workflow-cli round ${docLabel}\` first: it inserts the round that the reviewer briefs below belong to.`,
     );
   }
+  const shellQuote = (value: string) =>
+    /^[a-zA-Z0-9/._-]+$/.test(value)
+      ? value
+      : `'${value.replace(/'/g, "'\\''")}'`;
+  const doc = shellQuote(basename(planPath));
+  const wfDir = shellQuote(dirname(planPath));
+  const root = options.projectRoot
+    ? shellQuote(options.projectRoot)
+    : "<projectRoot>";
   lines.push(
-    `Launch each reviewer with the Agent tool, using the stdout of \`workflow-cli review-brief ${docLabel} <reviewer>\` (the bare slug, e.g. ${bareSlug(recommended[0]?.subagentType ?? "logic-validator")}) as the prompt. Put any extra note after the brief, never before it.`,
+    `For sonnet, pass the unmodified stdout of \`workflow-cli review-brief ${doc} <reviewer>\` to the Agent tool.`,
+    `For codex, save the brief in the scratchpad: \`workflow-cli review-brief ${doc} <reviewer> > <brief ファイル>\``,
+    `Launch: bun ~/.claude/scripts/reviewer-casm-run.ts --agent codex --model <推奨行の model> --effort <推奨行の effort> --reviewer <reviewer> --doc ${doc} --wf-dir ${wfDir} --root ${root} --brief <brief ファイル>`,
+    "Stamp imports completed casm reviewer runs automatically.",
+    "Put any extra note after the brief, never before it.",
   );
 
   if (roundPlan.kind === "full" && isProseOnlyChange(planContent)) {

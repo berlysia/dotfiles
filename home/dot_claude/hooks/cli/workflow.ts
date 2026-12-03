@@ -1405,6 +1405,21 @@ function cmdStamp(
   const isCodex = Boolean(deps.codexSession);
   const isAntigravity = Boolean(deps.antigravitySession);
   const isClaude = !isCodex && !isAntigravity && deps.sessionId !== "";
+  let casmRequests: CasmReviewRequest[] = [];
+  if (isClaude) {
+    try {
+      casmRequests = scopedCasmRequests(
+        wfDir,
+        docPath,
+        currentRound,
+        deps.sessionId,
+      );
+      if (casmRequests.length > 0)
+        importCasmRuns(wfDir, docPath, currentRound, deps);
+    } catch (error) {
+      return err(`cannot import casm reviewer evidence: ${String(error)}`);
+    }
+  }
   const ranSlugs = isClaude
     ? readLedgerSlugsAtOrAfter(ledgerPath, baselineTime, docName, currentRound)
     : new Set<string>();
@@ -1435,7 +1450,7 @@ function cmdStamp(
           : row.session === deps.sessionId || row.session === "";
       if (
         sessionMatches &&
-        row.doc === docPath &&
+        safeRealpath(row.doc) === safeRealpath(docPath) &&
         row.round === currentRound &&
         Number.isFinite(baselineMs) &&
         Number.isFinite(atMs) &&
@@ -1464,10 +1479,17 @@ function cmdStamp(
           ? "Complete the Codex reviewers with workflow-review metadata, then run workflow-cli sync <doc>."
           : deps.antigravitySession
             ? "Run them via reviewer-casm-run.ts (then run workflow-cli sync <doc>), then retry"
-            : "Run them via Agent tool (reviewer-run-recorder logs each run), then retry"
+            : "Follow the guidance for each missing reviewer below, then retry"
       } — do not hand-edit reviewer ledgers.`,
     );
     for (const slug of missing) {
+      if (isClaude) {
+        stderrParts.push(
+          casmRequests.some((req) => req.reviewer === slug)
+            ? `${slug}: casm execution is incomplete or did not pass verification. Check casm ls --json; wait if still running, or relaunch with the same command if failed.`
+            : `${slug}: launch according to delegation route --kind review.`,
+        );
+      }
       const hints = [...new Set(ledgerHints(ledgerPath, slug))];
       if (hints.length) stderrParts.push(`${slug}: ${hints.join(", ")}`);
       stderrParts.push(`workflow-cli review-brief ${docName} ${slug}`);
@@ -2183,58 +2205,15 @@ function cmdSync(
       }
     }
 
-    const allCasmRequests = parseCasmRequests(
-      readOwnedState(resolve(wfDir, CASM_REQUESTS)),
-    );
-    const scopedCasmRequests = allCasmRequests.filter(
-      (req) =>
-        req.doc === docPath &&
-        req.round === round &&
-        (req.session === deps.sessionId || req.session === ""),
-    );
-    if (scopedCasmRequests.length === 0) {
-      if (!deps.codexSession) {
-        notes.push(`verified casm reviewer runs: 0 for ${doc} round ${round}`);
-      }
-    } else {
-      if (!deps.readCasmSessions) {
-        return err("casm session reader is not configured");
-      }
-      const probe = deps.readCasmSessions();
-      const casmRuns = collectCasmReviewRuns({
-        probe,
-        requests: scopedCasmRequests,
-        doc: docPath,
-        round,
-        sessionId: deps.sessionId,
-        projectRootReal: safeRealpath(deps.cwd),
-        normalizePath: safeRealpath,
-      });
-      const casmRunsPath = resolve(wfDir, CASM_RUNS);
-      withOwnedStateLock(wfDir, ".casm-state.lock", () => {
-        const existing = parseCasmRuns(readOwnedState(casmRunsPath));
-        // Omit session from dedup key so one casm execution cannot be credited under multiple sessions.
-        const identity = (row: CasmRunRow) =>
-          JSON.stringify([row.doc, row.round, row.casmId]);
-        const seen = new Set(existing.map(identity));
-        let changed = false;
-        for (const run of casmRuns) {
-          if (!seen.has(identity(run))) {
-            existing.push(run);
-            seen.add(identity(run));
-            changed = true;
-          }
-        }
-        if (changed || !existsSync(casmRunsPath)) {
-          writeOwnedStateAtomic(
-            casmRunsPath,
-            existing.map((row) => JSON.stringify(row)).join("\n") +
-              (existing.length ? "\n" : ""),
-          );
-        }
-      });
+    let imported: number | null;
+    try {
+      imported = importCasmRuns(wfDir, docPath, round, deps);
+    } catch (error) {
+      return err(error instanceof Error ? error.message : String(error));
+    }
+    if (imported !== null || !deps.codexSession) {
       notes.push(
-        `verified casm reviewer runs: ${casmRuns.length} for ${doc} round ${round}`,
+        `verified casm reviewer runs: ${imported ?? 0} for ${doc} round ${round}`,
       );
     }
 
@@ -2247,6 +2226,66 @@ function cmdSync(
 }
 
 // ---------------------------------------------------------------------------
+function scopedCasmRequests(
+  wfDir: string,
+  docPath: string,
+  round: number,
+  sessionId: string,
+): CasmReviewRequest[] {
+  return parseCasmRequests(
+    readOwnedState(resolve(wfDir, CASM_REQUESTS)),
+  ).filter(
+    (req) =>
+      safeRealpath(req.doc) === safeRealpath(docPath) &&
+      req.round === round &&
+      (req.session === sessionId || req.session === ""),
+  );
+}
+
+function importCasmRuns(
+  wfDir: string,
+  docPath: string,
+  round: number,
+  deps: RunWorkflowCliDeps,
+): number | null {
+  const requests = scopedCasmRequests(wfDir, docPath, round, deps.sessionId);
+  if (requests.length === 0) return null;
+  if (!deps.readCasmSessions)
+    throw new Error("casm session reader is not configured");
+  const runs = collectCasmReviewRuns({
+    probe: deps.readCasmSessions(),
+    requests,
+    doc: docPath,
+    round,
+    sessionId: deps.sessionId,
+    projectRootReal: safeRealpath(deps.cwd),
+    normalizePath: safeRealpath,
+  });
+  const path = resolve(wfDir, CASM_RUNS);
+  withOwnedStateLock(wfDir, ".casm-state.lock", () => {
+    const existing = parseCasmRuns(readOwnedState(path));
+    const identity = (row: CasmRunRow) =>
+      JSON.stringify([safeRealpath(row.doc), row.round, row.casmId]);
+    const seen = new Set(existing.map(identity));
+    let changed = false;
+    for (const run of runs) {
+      const key = identity(run);
+      if (!seen.has(key)) {
+        existing.push(run);
+        seen.add(key);
+        changed = true;
+      }
+    }
+    if (changed || !existsSync(path))
+      writeOwnedStateAtomic(
+        path,
+        existing.map((row) => JSON.stringify(row)).join("\n") +
+          (existing.length ? "\n" : ""),
+      );
+  });
+  return runs.length;
+}
+
 // triage
 // ---------------------------------------------------------------------------
 

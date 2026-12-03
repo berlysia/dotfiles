@@ -34,7 +34,7 @@ import {
 } from "./pace.ts";
 import {
   DESTINATIONS,
-  effortTrialDisplay,
+  destinationDisplay,
   type Destination,
   type DestinationName,
 } from "./destinations.ts";
@@ -65,7 +65,7 @@ function baselineStats(
       );
 }
 /** Every destination is a codex row; route reads these fields from it. */
-type Row = Pick<Destination, "match" | "variant" | "label" | "display"> & {
+type Row = Pick<Destination, "match" | "variant" | "label"> & {
   name: string;
   provider?: External;
 };
@@ -188,7 +188,7 @@ function ruleOne(
   return {
     dest: best.dest.provider,
     destination: best.dest.name,
-    line: `推奨: ${best.dest.display} [ルール 1: 記録] ${kind}×${size} の利用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が ${harness === "codex" ? "codex Luna max" : "sonnet"} の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
+    line: `推奨: ${destinationDisplay(best.dest, kind)} [ルール 1: 記録] ${kind}×${size} の利用率 ${percent(successes(best.rep), best.rep.n)}% (${best.rep.n} 件) が ${harness === "codex" ? "codex Luna max" : "sonnet"} の ${percent(successes(claude), claude.n)}% (${claude.n} 件) より ${RECORD_GAP_POINTS}pt 以上高い`,
   };
 }
 
@@ -338,7 +338,7 @@ function ruleTwo(
       : {
           dest: DESTINATIONS[first.destination].provider,
           destination: first.destination,
-          line: `推奨: ${DESTINATIONS[first.destination].display} [ルール 2: 週枠の遅れ]${lagReason === "" ? "" : ` ${lagReason}`}`,
+          line: `推奨: ${destinationDisplay(DESTINATIONS[first.destination], kind)} [ルール 2: 週枠の遅れ]${lagReason === "" ? "" : ` ${lagReason}`}`,
         };
   return { chosen, candidates: ranked, reasons };
 }
@@ -378,7 +378,7 @@ function explore(
   return {
     name: least.dest.provider,
     destination: least.dest.name,
-    line: `試す候補: ${least.dest.display} ${kind}×${size} の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${least.count}/${EXPLORE_MIN_RECORDS} 件。比較に件数が足りない`,
+    line: `試す候補: ${destinationDisplay(least.dest, kind)} ${kind}×${size} の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${least.count}/${EXPLORE_MIN_RECORDS} 件。比較に件数が足りない`,
   };
 }
 
@@ -419,7 +419,7 @@ function effortTrialLine(
     }
   }
   if (least === null) return null;
-  return `試す effort: ${effortTrialDisplay(destination, least.effort)} ${kind}×${size} の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${least.count}/${EXPLORE_MIN_RECORDS} 件`;
+  return `試す effort: ${destinationDisplay(destination, kind, least.effort)} ${kind}×${size} の直近 ${EXPLORE_WINDOW_DAYS} 日の記録 ${least.count}/${EXPLORE_MIN_RECORDS} 件`;
 }
 
 const oneDecimal = (x: number) => Math.max(0, x).toFixed(1);
@@ -462,7 +462,7 @@ function ruleThree(
       return {
         dest: "codex",
         destination: dest.name,
-        line: `推奨: ${dest.display} [ルール 3: 既定]`,
+        line: `推奨: ${destinationDisplay(dest, kind)} [ルール 3: 既定]`,
       };
     }
     return {
@@ -551,7 +551,7 @@ function failureLine(
       hasHistory(candidate.destination, groups),
   );
   if (next !== undefined && next.destination !== "sonnet") {
-    return `失敗時: ${DESTINATIONS[next.destination].display}`;
+    return `失敗時: ${destinationDisplay(DESTINATIONS[next.destination], kind)}`;
   }
   if (remaining.some((candidate) => candidate.destination === "sonnet")) {
     return `失敗時: ${SONNET_DISPLAY}`;
