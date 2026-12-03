@@ -126,6 +126,8 @@ Providers (default: all):
              client (AI_USAGE_TORIFUNE_CLIENT) and profile, else "not configured"
 
 Options:
+  credits [claude|openai]  Estimated remaining subscription API credits
+                       (grant - spend this billing cycle); see "ai-usage credits --help"
   current [provider...]  Normalized current values (shared 5 minute cache)
   history [provider...]  Normalized history and current support states; no network
     --db <path>         Override AI_USAGE_DB / XDG_STATE_HOME/ai-usage/usage.db
@@ -243,6 +245,11 @@ async function fetchOne(
 
 async function main(): Promise<void> {
   const command = process.argv[2];
+  if (command === "credits") {
+    const { runCredits } = await import("./credits.ts");
+    process.exitCode = await runCredits(process.argv.slice(3));
+    return;
+  }
   if (
     (command === "current" || command === "history") &&
     !process.argv.includes("--help")
