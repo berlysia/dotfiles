@@ -94,3 +94,5 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .claude/scripts/reviewer-run.ts
 .claude/scripts/reviewer-codex-run.ts
 .claude/scripts/reviewer-codex-answer.ts
+.claude/rules/debugging.md
+.claude/rules/context-md.md

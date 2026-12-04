@@ -1,9 +1,5 @@
 # Developer Experience Rules
 
-## Tool Selection
-
-Prefer specialized tools over Bash for file operations (Read over `cat`, Grep over `grep`, Edit over `sed`, Glob over `find`). Reserve Bash for execution, builds, and git operations.
-
 ## Shell State
 
 Each Bash tool call starts a fresh shell: environment variables (including `HOME`) and the working directory set in one call do not carry over to the next.
@@ -59,7 +55,6 @@ When proposing an optional follow-up check or smoke test beyond the requested sc
 - WIP docs: `.tmp/docs/` (gitignored)
 - Final docs: `docs/` (tracked), `docs/decisions/` (ADRs)
 - Use `/verify-doc` for document self-consistency checks
-- MEMORY.md: record pitfalls/lessons only, not what's in CLAUDE.md
 - Committed docs link to git-tracked files. A record that is no longer in the tree is cited as `git show <commit>:<path>`, and only when that commit is reachable from the default branch
 - To find an explanation from a past session, search with the claude-recall MCP and keep `limit` small: results can be huge (measured 2026-10-27, four hits were 250k characters and one of them was 210k). When the result exceeds the limit, add words to the query or narrow with `from`, `to`, or `project`. An oversized result is saved to a file, so grep that file
 - claude-recall matches Japanese by substring, not by meaning. The current session is included in the results, so bound the search with `to` (2026-10-27)

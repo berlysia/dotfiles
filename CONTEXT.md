@@ -8,7 +8,7 @@ AI は `.tmp/docs/CONTEXT.md` が存在しなければこのファイルを読�
 機密パス（`.env*`、`secrets/`、`~/.ssh/` 等）は本ファイル内の `@path` 参照に含めないこと。
 AI が参照を辿った際に機密情報がコンテキストへ取り込まれるリスク（R6）を回避するためである（コミット版・個人用版に共通）。
 
-仕様: `~/.claude/rules/context-md.md`
+仕様: `.skills/context-md/SKILL.md`
 ADR: `docs/decisions/0010-context-md-mechanism.md`
 -->
 
@@ -21,7 +21,7 @@ ADR: `docs/decisions/0010-context-md-mechanism.md`
 - @CLAUDE.md — このプロジェクト固有の CLAUDE.md（chezmoi / hooks / skills 管理規約）
 - @home/dot_claude/CLAUDE.md — グローバル CLAUDE.md（デプロイ先 `~/.claude/CLAUDE.md`）
 - @home/dot_claude/rules/workflow.md — Document Workflow Protocol、Task Routing、Session Artifact Retention
-- @home/dot_claude/rules/context-md.md — CONTEXT.md 機構の仕様 SSoT
+- @.skills/context-md/SKILL.md — CONTEXT.md 機構の仕様 SSoT
 - @home/dot_claude/rules/code-quality.md — naming / 関数型ドメインモデリング / セキュリティ
 - @home/dot_claude/rules/developer-experience.md — git worktree convention、commit standards
 - @home/dot_claude/rules/external-review.md — logic-validator / Codex review の使い分け

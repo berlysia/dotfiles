@@ -17,7 +17,6 @@ Leverage multiple validation tools for logic verification, external perspective,
 
 | Situation                      | Recommended Tool                  | Purpose                                                    |
 | ------------------------------ | --------------------------------- | ---------------------------------------------------------- |
-| **Plan mode complete**         | logic-validator agent             | Validate consistency before ExitPlanMode                   |
 | **Plan auto-review**           | plan-review-automation (auto)     | Content-based reviewer selection + parallel execution      |
 | **Quick logic check**          | logic-validator agent             | Fast validation of reasoning/decisions                     |
 | **Approach change mid-task**   | logic-validator agent             | Verify reasoning before switching strategies               |
@@ -35,9 +34,7 @@ Leverage multiple validation tools for logic verification, external perspective,
 3. **Validate feedback**: Treat suggestions as reference, make final judgment yourself
 4. **Protect sensitive data**: Don't send confidential code or credentials
 
-## Plan Mode Self-Review Procedure
-
-Before executing `ExitPlanMode`:
+## Document Workflow Review
 
 ### 1. Auto-Review via plan-review-automation (Required)
 
@@ -77,28 +74,3 @@ plan 層では設計判断が spec 層で完了している前提のため、`de
 
 - `/codex:review` - Codex plugin による code review
 - `/self-review` - Comprehensive review from multiple perspectives
-
-## Usage Examples
-
-### Logic Validation
-
-```
-Task tool (subagent_type: logic-validator):
-  "以下の実装計画の論理的整合性を検証：
-   [計画詳細]
-
-   確認ポイント：
-   - 各ステップの論理的根拠は明確か
-   - 検証なしに成功を仮定していないか
-   - エッジケース・失敗シナリオは考慮されているか"
-```
-
-### External Code Review
-
-```
-/codex:review
-
-or
-
-/self-review
-```
