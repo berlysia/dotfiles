@@ -189,14 +189,20 @@ function safeRealpath(path: string): string {
   }
 }
 
-export function defaultReadCasmSessions(): CasmLsProbeResult {
+// casm ls --json returns every worker record with its final output, so it
+// passes spawnSync's 1 MiB default after about 200 records.
+const CASM_LS_MAX_BUFFER = 64 * 1024 * 1024;
+
+export function defaultReadCasmSessions(
+  bin = join(userInfo().homedir, ".local", "bin", "casm"),
+): CasmLsProbeResult {
   const passwdHome = userInfo().homedir;
   const childEnv: NodeJS.ProcessEnv = { ...process.env, HOME: passwdHome };
   delete childEnv.CASM_SRC;
   delete childEnv.XDG_STATE_HOME;
-  const bin = join(passwdHome, ".local", "bin", "casm");
   const res = spawnSync(bin, ["ls", "--json"], {
     encoding: "utf8",
+    maxBuffer: CASM_LS_MAX_BUFFER,
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -214,6 +220,7 @@ export function defaultReadCasmSessions(): CasmLsProbeResult {
   if (parsed.length === 0) {
     const help = spawnSync(bin, ["--help"], {
       encoding: "utf8",
+      maxBuffer: CASM_LS_MAX_BUFFER,
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
