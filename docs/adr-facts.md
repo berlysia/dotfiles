@@ -263,7 +263,7 @@ ADR-0095 以降は外部の事実だけを書くので（ADR-F2）、この索�
 - 計測: `libgbm1` を apt で入れると 178 MB 増える。支える決定: K27
   - 引用: 「`libgbm1` を apt で導入すると 178 MB 増加するためである。」
 - ツールの挙動: `--isolate-network` を付けても、isolated machine 同士は IP で互いに届く。支える決定: K23〜K28
-  - 引用: 「`--isolate-network` を付けても、isolated machine 同士は IP で相互に到達できる（#200 で別途扱う）。」
+  - 引用: 「`--isolate-network` を付けても、isolated machine 同士は IP で相互に到達できる（berlysia/dotfiles-archive#200 で別途扱う）。」
 - ツールの挙動: mac の `localhost:<port>` は、同じポートを複数の machine が使うと先に bind した machine に届く。支える決定: Amendments（2026-10-04）
   - 引用: 「mac の `localhost:<port>` は、同じポートを複数の machine が使うと先に bind した machine に届く。」
 - ツールの挙動: 上流の frontmatter が読めない `mizchi/explainer` が、lockfile のない VM で `apm install` 全体を中止させる。支える決定: K22
@@ -322,7 +322,7 @@ ADR-0095 以降は外部の事実だけを書くので（ADR-F2）、この索�
   - 引用: 「Go のパーサーは重複したキーなどを拒むため、失敗する側に倒れる。」
   - 引用: 「2 つが同じファイルを違う構造に読む可能性は残る。」
 - ツールの挙動: 行単位の awk と grep では、ドット区切りキー、インライン表、複数行の値を正しく扱えなかった。支える決定: K4、K5
-  - 引用: 「そのため、ドット区切りのキー、インラインテーブル、複数行の値で書かれた TOML を正しく扱えない（#196）。」
+  - 引用: 「そのため、ドット区切りのキー、インラインテーブル、複数行の値で書かれた TOML を正しく扱えない（berlysia/dotfiles-archive#196）。」
 - 契約: TOML 仕様では見出しの前の空白が許される。支える決定: K2
   - 引用: 「TOML の仕様では見出しの前の空白は許される。」
 
@@ -1062,7 +1062,7 @@ ADR-0095 以降は外部の事実だけを書くので（ADR-F2）、この索�
 
 ## 0046-skill-requires-gate.md
 
-- 計測: 2026-10-23、PR #369 と #370 の本文を書くとき、transcript の Skill の呼び出しは pr-description だけで、指示された 3 つのスキルはどれも読み込まれなかった。支える決定: K5、K6
+- 計測: 2026-10-23、PR berlysia/dotfiles-archive#369 と berlysia/dotfiles-archive#370 の本文を書くとき、transcript の Skill の呼び出しは pr-description だけで、指示された 3 つのスキルはどれも読み込まれなかった。支える決定: K5、K6
   - 引用: 「transcript の Skill 呼び出しは pr-description のみだった。」
 - 計測: 読まなかった理由は、モデルが「3 つ読むと文脈が重い。textlint で足りる」と判断して省いたことだった。支える決定: K7
   - 引用: 「読まなかった理由は読み忘れではなく、モデルが「3 つ読むと文脈が重い。textlint で足りる」と判断して省いたことである。」
@@ -1078,7 +1078,7 @@ ADR-0095 以降は外部の事実だけを書くので（ADR-F2）、この索�
 - ツールの挙動: ADR-0036 の入口スキルは役割スキルを Read し、読めなければ作業を止める運用だった。支える決定: ADR-0036 との境界
   - 引用: 「入口スキル（tanteki、japanese-tech-writing、yomiyasu）が役割スキル（ja-*）を Read で読む指示は、読めなければ作業を停止すると各入口が決めており、仕組みが異なる（ADR-0036）。」
 - ツールの挙動: モデルは pr-description を読み込んで PR 本文を書いたが、指示された 3 つのスキルは読み込まなかった。支える決定: K1、K8
-  - 引用: 「2026-10-23、モデルは PR #369 と #370 の本文を書く際に pr-description を読み込んだが、3 つのスキルはいずれも読み込まなかった。」
+  - 引用: 「2026-10-23、モデルは PR berlysia/dotfiles-archive#369 と berlysia/dotfiles-archive#370 の本文を書く際に pr-description を読み込んだが、3 つのスキルはいずれも読み込まなかった。」
 
 ## 0047-japanese-document-gate-state.md
 
@@ -1877,7 +1877,7 @@ ADR-0095 以降は外部の事実だけを書くので（ADR-F2）、この索�
   - 引用: 「台帳には GLM のモデル名 `zai-coding-plan/glm-5.3` を持つ opencode の行が 4 行ある。」
 - 契約: ai-usage は zai を未知の provider として扱い、終了コード 2 で拒否する（ADR-0058 の、未知の引数は 2 にする契約のまま）。支える決定: K1、K2
   - 引用: 「ai-usage は zai を未知の provider として扱い、終了コード 2 で拒否する（ADR-0058 の「未知の引数は 2 を返す」契約を維持する）。」
-- ツールの挙動: PR #571 より前のセッションの usage-line Mod は、削除の配置の後に終了コード 2 になり、共有の試行時刻を先に書くので、ほかのセッションの取得も止まりうる。支える決定: K2
+- ツールの挙動: PR berlysia/dotfiles-archive#571 より前のセッションの usage-line Mod は、削除の配置の後に終了コード 2 になり、共有の試行時刻を先に書くので、ほかのセッションの取得も止まりうる。支える決定: K2
   - 引用: 「削除の配置後は終了コード 2 となり、共有の試行時刻を先に書き込むため、他のセッションの取得も停止しうる。」
 - ツールの挙動: `ope -g` は、`~/.env.1password` が無くても `~/.env.1password.local` だけで動く。支える決定: K7
   - 引用: 「`ope -g` はこのファイルがなくても `~/.env.1password.local` のみで動作する。」

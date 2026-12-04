@@ -12,6 +12,6 @@ ADR-0068 の削除は、作業を実施した端末でのみ確認済みであ�
 3. `opencode auth logout zai-coding-plan` を実行する。auth.json のキーと opencode.db の credential テーブルの integration_id の両方から `zai-coding-plan` が削除されたことを確認する。DB に残っていた場合は、DB を手動で書き換えずに作業を停止する。
 4. `~/.env.1password.local` に `ZAI_API_KEY` または `ZAI_CODING_API_KEY` があれば、該当行のみを削除する。
 5. 以下の条件に該当する claude プロセスを再起動する。Remote Control のフォルダは `rc-sync restart <name>`、ローカルの対話セッションは終了して再起動する。
-   - その端末で PR #571 を配備する前に起動したもの
+   - その端末で PR berlysia/dotfiles-archive#571 を配備する前に起動したもの
    - `ANTHROPIC_BASE_URL` が z.ai を指しているもの
    - 環境変数に `ZAI_API_KEY` または `ZAI_CODING_API_KEY` を持つもの

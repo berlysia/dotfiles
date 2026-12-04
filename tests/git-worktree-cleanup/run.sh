@@ -1401,7 +1401,7 @@ test_U3() {
   assert_kept "$d" "U3 keep kept"
 }
 
-# ---- context drift (#269): main changed a line near the branch's change before the merge ----
+# ---- context drift (berlysia/dotfiles-archive#269): main changed a line near the branch's change before the merge ----
 
 # put_lines <dir> <file> <message> <line>...: one commit that rewrites <file> with the given lines
 put_lines() {
@@ -1459,7 +1459,7 @@ test_D1() {
   assert_contains "$OUT" "; branch rb stays at $(git -C "$REPO" rev-parse --short=12 rb)" "D1 where the commits are"
 }
 
-# The shape of #242: the branch was rebased somewhere else, got one more commit, and was merged with a merge commit.
+# The shape of berlysia/dotfiles-archive#242: the branch was rebased somewhere else, got one more commit, and was merged with a merge commit.
 test_D2() {
   make_repo d2
   seed_lines

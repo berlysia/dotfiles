@@ -75,10 +75,10 @@ ADR-0050 の語の一覧は、解析器を寄せる判断を `git show f7cc3f1de
 ## References
 
 - 実装:
-  - PR #421: 語の契約
-  - PR #424: lindera-unidic への入れ替え
-  - PR #425: 名詞として使う連用形の照合と、語幹の正規表現の移し替え
-  - PR #426: tanteki の 2 本の作り直し
+  - PR berlysia/dotfiles-archive#421: 語の契約
+  - PR berlysia/dotfiles-archive#424: lindera-unidic への入れ替え
+  - PR berlysia/dotfiles-archive#425: 名詞として使う連用形の照合と、語幹の正規表現の移し替え
+  - PR berlysia/dotfiles-archive#426: tanteki の 2 本の作り直し
 - コード（いずれも `home/dot_local/share/japanese-check/` 配下）:
   - `contract.ts`
   - `adapter-lindera-unidic.ts`

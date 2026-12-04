@@ -15,7 +15,7 @@ ADR-0066 の K1（provider の ID を `zai`、委譲先の名前を `zai-glm` �
 > 「z.ai のサブスクは切ったので消して良いよ」
 > 「本体とdelegationからも消しといて」
 
-usage-line の Mod からは、先に PR #571 で zai を削除した。残存箇所は次のとおりだった。
+usage-line の Mod からは、先に PR berlysia/dotfiles-archive#571 で zai を削除した。残存箇所は次のとおりだった。
 
 - ai-usage の provider
 - delegation の委譲先と窓
@@ -39,7 +39,7 @@ usage-line の Mod からは、先に PR #571 で zai を削除した。残存�
 - **K1: zai 固有のコード、ファイル、テスト記述を削除し、互換層は設けない。**
   ai-usage は zai を未知の provider として扱い、終了コード 2 で拒否する（ADR-0058 の「未知の引数は 2 を返す」契約を維持する）。削除したファイルの配置先は `home/.chezmoiremove` に記載する。
 - **K2: 古いセッションは再起動で復旧する。**
-  PR #571 より前に起動したセッションの usage-line Mod は `ai-usage … zai …` を呼び出す。削除の配置後は終了コード 2 となり、共有の試行時刻を先に書き込むため、他のセッションの取得も停止しうる。ai-usage 側で未知の名前を受け付ける案は K1 の契約を変えるため採用しない。
+  PR berlysia/dotfiles-archive#571 より前に起動したセッションの usage-line Mod は `ai-usage … zai …` を呼び出す。削除の配置後は終了コード 2 となり、共有の試行時刻を先に書き込むため、他のセッションの取得も停止しうる。ai-usage 側で未知の名前を受け付ける案は K1 の契約を変えるため採用しない。
 - **K3: 台帳と `KNOWN_MODELS` の GLM の行は残す。**
   台帳は追記専用の記録であり書き換えない（ADR-0055）。`KNOWN_MODELS` から削除すると過去の 4 行が `delegation review` で `m-<sha6>` 表示となり、何の行か判別できなくなる。
 - **K4: 過去の ADR は書き換えず、本 ADR で ADR-0066 の K1 を置き換える。**
@@ -72,7 +72,7 @@ usage-line の Mod からは、先に PR #571 で zai を削除した。残存�
 
 ## Consequences
 
-- PR #571 より前に起動したセッションは、配置後に ai-usage を終了コード 2 で呼び出し続ける。そのセッションを再起動するまで、他セッションの取得も停止しうる。
+- PR berlysia/dotfiles-archive#571 より前に起動したセッションは、配置後に ai-usage を終了コード 2 で呼び出し続ける。そのセッションを再起動するまで、他セッションの取得も停止しうる。
 - 他端末は、その端末で手順を実施するまで完了しない。認証が残った端末では、offload が停止する際に `recovery: opencode auth logout zai-coding-plan` の行を出力する。
 - `--exclude zai` と `--exclude zai-glm` は未知の名前として終了コード 2 を返す。
 - route の「記録」欄には過去の GLM の行がモデル名付きで表示される。推奨、候補、窓の行には表示されない。

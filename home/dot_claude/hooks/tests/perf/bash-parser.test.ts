@@ -7,7 +7,7 @@ import {
   parserGiveUpReasonSince,
 } from "../../lib/bash-parser.ts";
 
-describe("for-loop body splitting (Issue #219 H)", () => {
+describe("for-loop body splitting (Issue berlysia/dotfiles-archive#219 H)", () => {
   it("splits a body with a long blank run in linear time", async () => {
     const command = `bash -c "for x in a; do echo${" ".repeat(30000)}y; done"`;
     const start = performance.now();
@@ -16,7 +16,7 @@ describe("for-loop body splitting (Issue #219 H)", () => {
   });
 });
 
-describe("parser limits (Issue #235)", () => {
+describe("parser limits (Issue berlysia/dotfiles-archive#235)", () => {
   for (const [name, command] of [
     ["a chain of wrapper words", "xargs ".repeat(700)],
     ["sibling substitutions", `echo ${"$(xargs echo a) ".repeat(500)}`],

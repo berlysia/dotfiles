@@ -1,6 +1,6 @@
 #!/usr/bin/env node --test
 
-// Differential test over the production tables (Issue #219): every linear
+// Differential test over the production tables (Issue berlysia/dotfiles-archive#219): every linear
 // matcher in a deny/ask table must accept exactly the language of the regex
 // it replaced. The tables are iterated directly, so a pattern added to a
 // table without a rule spec below fails on the counts and on ORIGINAL_SOURCES.

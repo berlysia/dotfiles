@@ -211,7 +211,7 @@ const SAFE_BASH_PATTERNS = [
 /**
  * Dangerous patterns that should never be auto-approved. Exported for the
  * differential test (linear-match-equivalence.test.ts). Do not add a regex of
- * the form `X\s+.*Y` / `X.*Y` here; use prefixThenOnLine (see Issue #219).
+ * the form `X\s+.*Y` / `X.*Y` here; use prefixThenOnLine (see Issue berlysia/dotfiles-archive#219).
  */
 const DANGEROUS_PATTERNS: ReadonlyArray<TextMatcher> = [
   // Destructive file operations

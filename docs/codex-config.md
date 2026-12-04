@@ -24,7 +24,7 @@ base と overlay に含まれる `__CHEZMOI_HOME__` は、読み込み時にホ�
 - TOML をパースして再シリアライズするため、コメントとキーの並び順は保持されない（値は保持される）。
 - すべての `[profiles.*]` から `sandbox_mode` と `approval_policy` を削除する。codex は有効な profile 内の設定を最上位設定より優先し、`-p` オプションを使えば最上位の `profile` 指定がなくても任意の profile を選択できるため、これらを残すと強制キーを上書きできてしまう。profile 内のその他のキーと最上位の `profile` 自体は残す。
   - 他の 5 つの強制キーは codex の profile 仕様上記述できないため、削除対象から除外している。
-  - 新しい codex の `--profile` が重ねる `<name>.config.toml` と、強制キーに含まれていない `default_permissions` は、現行の合成処理では制御できていない（未対応の懸念点として #198 に記録）。
+  - 新しい codex の `--profile` が重ねる `<name>.config.toml` と、強制キーに含まれていない `default_permissions` は、現行の合成処理では制御できていない（未対応の懸念点として berlysia/dotfiles-archive#198 に記録）。
 
 ## worktree への書き込み許可
 

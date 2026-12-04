@@ -126,7 +126,7 @@ type DangerousPattern =
 
 // Exported for the differential test (linear-match-equivalence.test.ts).
 // Do not add a regex of the form `X\s+.*Y` / `X.*Y` here; use prefixThenOnLine
-// (see Issue #219).
+// (see Issue berlysia/dotfiles-archive#219).
 export const DANGEROUS_COMMAND_PATTERNS: ReadonlyArray<DangerousPattern> = [
   // === Destructive file operations ===
   {

@@ -1,6 +1,6 @@
 # yomiyasu の作り直しで残った Document Workflow の気がかり
 
-yomiyasu の作り直し（PR #870、#873 と quipu の `ad6739d`）では、親のセッションが spec と plan-1〜7 を承認し、子のセッションが別の worktree で実装した。
+yomiyasu の作り直し（PR berlysia/dotfiles-archive#870、berlysia/dotfiles-archive#873 と quipu の `ad6739d`）では、親のセッションが spec と plan-1〜7 を承認し、子のセッションが別の worktree で実装した。
 その途中で、Document Workflow の hook と、承認の記録と文書の hash が揃わないときに書き込みを止めるゲートについて、気になる挙動が 3 つ見えた。
 どれも再現できていない、または意図どおりの動作の可能性を除けていないので、dotfiles-feedback には送っていない。
 この文書は、再現の手がかりを残すための残件である。片付いた節は消し、空になったらこのファイルを消す。

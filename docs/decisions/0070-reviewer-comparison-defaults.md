@@ -8,13 +8,13 @@ accepted (2026-11-05)
 
 ## Context
 
-新規にした理由: Go Luna の追加の reviewer、DeepSeek の登録、PR #581 の並びには ADR がなかった。ADR-0065 と ADR-0067 の決定を部分的に置き換えるため、比較の結果と合わせて 1 本にまとめる。
+新規にした理由: Go Luna の追加の reviewer、DeepSeek の登録、PR berlysia/dotfiles-archive#581 の並びには ADR がなかった。ADR-0065 と ADR-0067 の決定を部分的に置き換えるため、比較の結果と合わせて 1 本にまとめる。
 
 2026-11-03 から 11-05 にかけて、Document Workflow の reviewer と実装の委譲先に、どのモデルをどう使うかを比較した。それまでの経緯には ADR がないものがある。
 
 - Go Luna を追加の reviewer にする仕組みは、commit bbfe46e0 で入った。route の review の出力に `追加:` の 1 行を出力し、メインループが Go Luna を 1 名追加して起動する。
 - DeepSeek 4.1 Flash の Go 版は、commit 308de4c3 で委譲先テーブルに追加した。
-- PR #581 で、route が勧める Go の委譲先を GLM 5.3 Flash と DeepSeek にした（GLM が先）。
+- PR berlysia/dotfiles-archive#581 で、route が勧める Go の委譲先を GLM 5.3 Flash と DeepSeek にした（GLM が先）。
 
 比較した内容と結果は次のとおりである。条件ごとに 1〜2 回しか実行しておらず、揺れは測っていない。
 
@@ -27,14 +27,14 @@ accepted (2026-11-05)
   - Codex Terra high: 13%
   - Codex Terra xhigh: 15%
 - 欠陥を 3 つ仕込んだ plan のレビューでは、どの条件も 3 つとも検出し、差が出なかった。
-- 実装: 2 つの PR（#573、#572）の plan を、merge 前の commit から各条件に 1 回ずつ実装させ、merge 後のテストに差し替えて実行した。手直しが不要だったのは次の条件である。
+- 実装: 2 つの PR（berlysia/dotfiles-archive#573、berlysia/dotfiles-archive#572）の plan を、merge 前の commit から各条件に 1 回ずつ実装させ、merge 後のテストに差し替えて実行した。手直しが不要だったのは次の条件である。
   - sonnet
   - Codex Luna max
   - Codex Terra high
   - Go DeepSeek high
 - 実装で手直しが必要だったのは次の 2 つである。
   - Go Luna max: 2 題とも、自身で書いたテストの誤りか整形が残った。
-  - Go GLM high: #572 で、plan のテストケースに反する欠陥が 1 件あった。
+  - Go GLM high: berlysia/dotfiles-archive#572 で、plan のテストケースに反する欠陥が 1 件あった。
 - Go の委譲先はシェルを持たないため、テストも formatter も実行できない。Go Luna と GLM の手直しの多くは、この条件に起因する見込みが高い。
 
 結果を見て、ユーザーは次のように決めた（2026-11-05）。

@@ -6,7 +6,7 @@
  * hash (spec K8), and only this hook writes that file: the guard denies
  * tool writes to the ledger and to the Approval line (spec K9). An approval
  * therefore names a version that was in front of the user, and a later
- * revision needs a new one (#221).
+ * revision needs a new one (berlysia/dotfiles-archive#221).
  *
  * Reacts only when the whole prompt is the approval and nothing else, so
  * "承認します、ただし…" or a sentence that mentions 承認 never records one,

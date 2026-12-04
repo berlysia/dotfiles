@@ -10,7 +10,7 @@ D5 のうち必須 context の条件の一文は、2026-10-25 の Amendments で
 
 ## Context
 
-Claude Code の Bash ツールの説明文には `Commit or push only when the user asks.` があり、オーダーの「片付いたら」を「PR は頼まれていない」と解釈して commit で停止することが多かった。PR #367 で、完了した作業をどこまで進めるか（`commit` / `pr` / `merge`）を repo ごとに `.tmp/docs/CONTEXT.md` に記録する Delivery Policy を導入した。
+Claude Code の Bash ツールの説明文には `Commit or push only when the user asks.` があり、オーダーの「片付いたら」を「PR は頼まれていない」と解釈して commit で停止することが多かった。PR berlysia/dotfiles-archive#367 で、完了した作業をどこまで進めるか（`commit` / `pr` / `merge`）を repo ごとに `.tmp/docs/CONTEXT.md` に記録する Delivery Policy を導入した。
 
 しかし、次の 2 つの問題が残った。
 
@@ -64,7 +64,7 @@ Claude Code の Bash ツールの説明文には `Commit or push only when the u
 - Codex の実セッションを読めない場合と、sandbox が状態への書き込みを拒否した場合は記録しない。任意の `CODEX_HOME` の利用や書き込み範囲の拡大は扱わない。操作と復旧は delivery-policy スキルで案内する。
 - 記録処理が異常終了してロックが残った場合は、自動で奪わず記録を停止する。競合中の処理を古いものと誤認しないためであり、稼働中の処理がないことを確認してからユーザーが復旧する。
 - 台帳の `v` を上げるときは、新しいバージョンを読める CLI を先に配布し、書き込む hook を後に配布する。古い CLI は未知の `v` を無効な行として扱い、merge を停止する。
-- 他プロジェクトの `.tmp/docs/CONTEXT.md` に PR #367 の `## Delivery policy` が残っていても読まれない。
+- 他プロジェクトの `.tmp/docs/CONTEXT.md` に PR berlysia/dotfiles-archive#367 の `## Delivery policy` が残っていても読まれない。
 - delivery-policy 自身を変更する PR は保護パスに該当するため、このラッパーでは merge できない。人間または従来の `gh pr merge` で merge する。
 
 ## Amendments
@@ -158,7 +158,7 @@ D6 の「1 回の呼び出しは開始から 100 秒で打ち切る」を次の�
 - `delivery-policy wait <PR>` を追加した。`merge` と同じループで必須 check の完了を待機し、台帳は読まず merge もしない。guard はバックグラウンド起動のみを通す。
 - 同じ周の読み直しで、PR が MERGED かつ head が待機していた sha と同じなら、30 ではなく 0 で終了する。head が異なれば 11 とする。
 
-**きっかけ**: 保護パスの PR は 30 で停止し、ユーザーの `!` が必要だった。`!` は Remote Control から使えない。PR #528 では、CI を待つためにエージェントが `gh run watch` を独自に起動した。
+**きっかけ**: 保護パスの PR は 30 で停止し、ユーザーの `!` が必要だった。`!` は Remote Control から使えない。PR berlysia/dotfiles-archive#528 では、CI を待つためにエージェントが `gh run watch` を独自に起動した。
 
 **却下した案**:
 

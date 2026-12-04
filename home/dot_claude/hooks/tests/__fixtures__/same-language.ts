@@ -1,5 +1,5 @@
 // Differential-test helpers: a linear matcher must accept exactly the language
-// of the regex it replaces (Issue #219). Generators are deterministic (seeded)
+// of the regex it replaces (Issue berlysia/dotfiles-archive#219). Generators are deterministic (seeded)
 // so a failure reproduces from its printed input.
 import { strictEqual } from "node:assert";
 import type { OracleMatcher } from "../../lib/linear-match.ts";

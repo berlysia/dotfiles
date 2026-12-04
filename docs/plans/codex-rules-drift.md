@@ -5,7 +5,7 @@ chezmoi は前回適用後に配布先が変更されていると、上書きの
 そのため TTY のない環境（モデルの Bash など）では `chezmoi apply` がそこで停止し、後続のステップ（スキル同期など）も実行されない。
 
 2026-10-23 には、`bun run test` と `bun run typecheck` の 2 行が続けて追記された。
-ユーザーの判断により、いずれもソースの `home/dot_codex/rules/default.rules` に取り込んだ（#372 と #375）。
+ユーザーの判断により、いずれもソースの `home/dot_codex/rules/default.rules` に取り込んだ（berlysia/dotfiles-archive#372 と berlysia/dotfiles-archive#375）。
 
 ## 決めること
 

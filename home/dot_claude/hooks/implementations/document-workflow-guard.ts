@@ -229,7 +229,7 @@ const hook = defineHook({
       // tool write that makes a document read as approved, or touches a
       // ledger, is refused whatever phase the workflow is in -- the gate
       // would still hold (K8), but the document would mislead both the
-      // human and the model into thinking it was approved (#221).
+      // human and the model into thinking it was approved (berlysia/dotfiles-archive#221).
       const approvalWriteReason = checkApprovalWrite(
         tool_name,
         tool_input,
@@ -720,7 +720,7 @@ export function pathOpen(): OracleMatcher {
  * read-only scripts and must not trip this classifier (spec K3 read-only
  * allow case). Exported for the differential test
  * (linear-match-equivalence.test.ts). Do not add a regex of the form
- * `X\s+.*Y` / `X.*Y` / `X[^)]*Y` here; use a linear matcher (see Issue #219).
+ * `X\s+.*Y` / `X.*Y` / `X[^)]*Y` here; use a linear matcher (see Issue berlysia/dotfiles-archive#219).
  */
 export const INTERPRETER_WRITE_INDICATOR_PATTERNS: ReadonlyArray<TextMatcher> =
   [

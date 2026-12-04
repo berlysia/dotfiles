@@ -1,6 +1,6 @@
 # dotfiles-feedback の残件（2026-11 のトリアージ）
 
-2026-11-08 に dotfiles-feedback の 34 件、2026-11-24 に 23 件をトリアージした。#73 は ADR-0093、#72 は `SLOW_ON` のテーブル、#79 は #838、#85 は #840、#88 は #839 で解消した。#82 の無視ファイルの消失と #89 の管理者権限の merge は、ユーザーが現行の挙動と ADR-0046 を維持すると決定したため除外した。そのうち、設計判断を要するため修正を見送った案件をここに記録する。番号は berlysia/dotfiles-feedback の Issue 番号であり、`L` が付く件は GitHub に未送信のローカル案件（id を併記）である。
+2026-11-08 に dotfiles-feedback の 34 件、2026-11-24 に 23 件をトリアージした。#73 は ADR-0093、#72 は `SLOW_ON` のテーブル、#79 は berlysia/dotfiles-archive#838、#85 は berlysia/dotfiles-archive#840、#88 は berlysia/dotfiles-archive#839 で解消した。#82 の無視ファイルの消失と #89 の管理者権限の merge は、ユーザーが現行の挙動と ADR-0046 を維持すると決定したため除外した。そのうち、設計判断を要するため修正を見送った案件をここに記録する。番号は berlysia/dotfiles-feedback の Issue 番号であり、`L` が付く件は GitHub に未送信のローカル案件（id を併記）である。
 
 ## ai-usage の観測に出どころを残す
 

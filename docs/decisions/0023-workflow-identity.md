@@ -8,12 +8,12 @@ accepted (2026-10-02)。予約プロンプトの承認、AskUserQuestion によ�
 
 Document Workflow の各部品（hook・`workflow-cli`・gate）が、「どのセッションの workflow か」「人間がどの版を承認したか」「どのディレクトリを基準にするか」を別々の情報源から決定しており、次の 4 件の障害が発生していた。
 
-- **#197**: `/clear` の後の `workflow-cli` が、別セッションの承認済み plan を暗黙的に書き換えた。CLI は env（`CLAUDE_SESSION_ID` / `DOCUMENT_WORKFLOW_DIR`）しか参照できず、hook は入力の `session_id` を参照する。両 env が同じ古いセッションを指していたため、env 同士の比較では検出できなかった。
-- **#221**: 承認の後に plan を改訂しても、レビューを通し直せば再承認なしで実装に進めた。`Approval Status: approved` の行はモデルが書ける文書の 1 行にすぎず、人間の承認とモデルの書き込みを区別できなかった。
-- **#209**: worktree に入る・`cd` するたびに、guard・CLI・`status` が別の workflow dir を参照した。`## Files` の相対パスの基準も `status` と guard で異なっていた。
-- **#216**: worktree の中では `git-worktree-create` が失敗した。
+- **berlysia/dotfiles-archive#197**: `/clear` の後の `workflow-cli` が、別セッションの承認済み plan を暗黙的に書き換えた。CLI は env（`CLAUDE_SESSION_ID` / `DOCUMENT_WORKFLOW_DIR`）しか参照できず、hook は入力の `session_id` を参照する。両 env が同じ古いセッションを指していたため、env 同士の比較では検出できなかった。
+- **berlysia/dotfiles-archive#221**: 承認の後に plan を改訂しても、レビューを通し直せば再承認なしで実装に進めた。`Approval Status: approved` の行はモデルが書ける文書の 1 行にすぎず、人間の承認とモデルの書き込みを区別できなかった。
+- **berlysia/dotfiles-archive#209**: worktree に入る・`cd` するたびに、guard・CLI・`status` が別の workflow dir を参照した。`## Files` の相対パスの基準も `status` と guard で異なっていた。
+- **berlysia/dotfiles-archive#216**: worktree の中では `git-worktree-create` が失敗した。
 
-別ターミナルでの実測では、`/clear` の前後で `CLAUDE_CODE_SESSION_ID` が新しいセッションの値に追従し、hook の `session_id` も同じ値に追従した（CHANGELOG も一致を明記している）。`/resume` では ID が維持される。この実測が、CLI が `CLAUDE_CODE_SESSION_ID` を使用する前提となった。同じ試行では `CLAUDE_ENV_FILE` 由来の `CLAUDE_SESSION_ID` も追従したため、#197 で古い値が残った経路は特定できていない。ユーザー側の配送を同一性に使わないという判断（K4）は、経路が特定できないまま維持した。
+別ターミナルでの実測では、`/clear` の前後で `CLAUDE_CODE_SESSION_ID` が新しいセッションの値に追従し、hook の `session_id` も同じ値に追従した（CHANGELOG も一致を明記している）。`/resume` では ID が維持される。この実測が、CLI が `CLAUDE_CODE_SESSION_ID` を使用する前提となった。同じ試行では `CLAUDE_ENV_FILE` 由来の `CLAUDE_SESSION_ID` も追従したため、berlysia/dotfiles-archive#197 で古い値が残った経路は特定できていない。ユーザー側の配送を同一性に使わないという判断（K4）は、経路が特定できないまま維持した。
 
 ## Decision
 
@@ -37,10 +37,10 @@ Document Workflow の各部品（hook・`workflow-cli`・gate）が、「どの�
 
 ## 却下した代替案
 
-- **差分最小案**: CLI の不一致警告の強化、`--wf-dir` の必須化、改訂時に承認行を `pending` に戻す無効化案、guard の `## Files` 解決のみを `CLAUDE_PROJECT_DIR` 基準にする案、`--git-common-dir` への変更のみの #216 対応。警告の強化では、両 env が同じ古いセッションを指す障害を env 同士の比較で検出できない。`--wf-dir` の必須化では、モデルがその dir を知る手段が古くなりうる env しかない。無効化案は #221 の経路を塞ぐが、承認行を approved にする操作がモデルの書き込みのまま残り、人間の承認と区別できない。
+- **差分最小案**: CLI の不一致警告の強化、`--wf-dir` の必須化、改訂時に承認行を `pending` に戻す無効化案、guard の `## Files` 解決のみを `CLAUDE_PROJECT_DIR` 基準にする案、`--git-common-dir` への変更のみの berlysia/dotfiles-archive#216 対応。警告の強化では、両 env が同じ古いセッションを指す障害を env 同士の比較で検出できない。`--wf-dir` の必須化では、モデルがその dir を知る手段が古くなりうる env しかない。無効化案は berlysia/dotfiles-archive#221 の経路を塞ぐが、承認行を approved にする操作がモデルの書き込みのまま残り、人間の承認と区別できない。
 - **承認行をモデルが書く現行のまま hash のみを記録する案**: 人間が見ていない状態でモデルが承認を成立させられる点が変わらない。
 - **`/execute-plan` を承認として残す案**: 承認と実装開始が 1 つの操作になり、承認した版を特定できない。承認は発話で、`/execute-plan` は承認後に実装を開始する操作へ分離した。
-- **承認行を人間が手動で書き換える案**: 版に結びつかず（#221 の経路が残る）、人間の操作が増える。
+- **承認行を人間が手動で書き換える案**: 版に結びつかず（berlysia/dotfiles-archive#221 の経路が残る）、人間の操作が増える。
 
 ## Consequences
 
@@ -51,7 +51,7 @@ Document Workflow の各部品（hook・`workflow-cli`・gate）が、「どの�
 5. **人間による手動の再承認**: 取り消した後に人間が承認行を手動で approved に戻すと、log の最新 hash が一致していれば再発話なしで通る。モデルには K9 により実行できない。
 6. **log の `v` を上げる際は読み手を先に配備する**: 読み手は `v !== 1` の行を読み飛ばして `ignored-lines` を出力する。書き手のみを先に上げると、すべての承認が読み飛ばされる。
 7. **`ignored-lines` と `ledger-unreadable` を診断に必ず出力する**: 読み飛ばした行や読めない log を黙って破棄しないためである。読めない log は gate を閉じたままにする（例外にすると guard が fail-open で通すため）。
-8. **`CLAUDE_PROJECT_DIR` は export し続ける**: Bash の env に残る値だが、`/clear` をまたいでも同じプロジェクトを指すため #197 の取り違えは起きない。`CLAUDE_TEST_CWD` が本番に漏れると優先される点は followups 課題 E で追跡中である。
+8. **`CLAUDE_PROJECT_DIR` は export し続ける**: Bash の env に残る値だが、`/clear` をまたいでも同じプロジェクトを指すため berlysia/dotfiles-archive#197 の取り違えは起きない。`CLAUDE_TEST_CWD` が本番に漏れると優先される点は followups 課題 E で追跡中である。
 9. **K4 の検査テストの許可リスト**: 禁止形を含むのは guard の docstring 2 か所のみであり、許可リストはその範囲に限る。
 10. **K1 が置き換えるのは 9 個の hook**: `plan-review-automation` と `file-access-guard` はツール cwd の用途のみを持つ（`file-access-guard` は K10 で `getProjectRoot()` を新たに使用する）。
 11. **Bash による log への追記はブロックしない**: 不注意な逸脱を防ぐ仕組みであり、意図的な迂回への耐性は主張しない。
@@ -143,4 +143,4 @@ guard は、workflow dir の台帳への Write / Edit / MultiEdit を拒否す�
 - 設計の全文: `git show 52dc6fd447:docs/plans/workflow-identity/`（research / spec / plan-1〜5。レビューの記録を含む）
 - AskUserQuestion による承認の設計の全文（実測の生の記録、却下した代替案、各ラウンドのレビュー指摘）: `git show 52dc6fd447:docs/plans/approval-ask/`
 - `docs/decisions/0013-workflow-dir-session-derivation.md`（Open observation items 1 を本 ADR で解消）
-- Issue #197 / #221 / #209 / #216
+- Issue berlysia/dotfiles-archive#197 / berlysia/dotfiles-archive#221 / berlysia/dotfiles-archive#209 / berlysia/dotfiles-archive#216

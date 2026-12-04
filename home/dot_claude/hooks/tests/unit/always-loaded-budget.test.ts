@@ -14,7 +14,7 @@ const claudeDir = join(repoRoot, "home/dot_claude");
 
 // Ceiling for the bytes loaded into every session: CLAUDE.md plus the rules it
 // imports with an `@~/.claude/rules/<name>.md` line and that have no `paths:`
-// frontmatter. The total was 65,000 bytes after PR #804 (64,999 by an earlier count); the ceiling is
+// frontmatter. The total was 65,000 bytes after PR berlysia/dotfiles-archive#804 (64,999 by an earlier count); the ceiling is
 // 68,500, about 5% above it, so a small honest edit does not trip the test but
 // a rule that grows back to its old size does.
 //

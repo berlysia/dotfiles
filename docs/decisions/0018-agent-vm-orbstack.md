@@ -79,11 +79,11 @@ VM の Claude から playwright と chrome-devtools の MCP を利用可能に�
 - **R9**: Codex 内蔵 sandbox（Landlock + seccomp）が OrbStack のカーネルで動作するかは V9 で確認する。動作しない場合は VM 境界を sandbox とみなし、VM 内の Codex のみ `sandbox_mode` を緩める設定を別 plan とする。
 - Phase 1 で意図的に提供しない体験（egress の許可リスト制御、mac クリップボード画像の貼り付け、1Password 以外の host 資格情報ストアとの連携）は、`docs/agent-vm.md` に現状の制約として明記した。
 - **K17〜K22 の帰結**: drawio MCP と音声通知は VM には提供しない（playwright と chrome-devtools は K23〜K28 で提供する）。VM 内で手動で `chezmoi apply` を実行すると、次の bootstrap まで音声通知の hook と除外した MCP が戻る。VM の mise と starship の installer は、host と同様にチェックサム検証を行わない。
-- **R21**: VM では APM のスキルの一部が入らず、`apm install` が失敗することがある。上流の frontmatter が読めない `mizchi/explainer` が、lockfile のない VM で `apm install` 全体を中断させる。private の `berlysia/shiori` は VM に GitHub token を置かないため取得できない（#231）。失敗は K22 のとおり WARNING に留め、`docs/agent-vm.md` に既知の制約として記載した。
+- **R21**: VM では APM のスキルの一部が入らず、`apm install` が失敗することがある。上流の frontmatter が読めない `mizchi/explainer` が、lockfile のない VM で `apm install` 全体を中断させる。private の `berlysia/shiori` は VM に GitHub token を置かないため取得できない（berlysia/dotfiles-archive#231）。失敗は K22 のとおり WARNING に留め、`docs/agent-vm.md` に既知の制約として記載した。
 - **R22**: VM の mise で `npm:@mizchi/readability` がサプライチェーン対策の閾値で拒否され導入できなかった。mise の設定で `allow_low_downloads` を指定して解消済みである。
 - **K18 の帰結（dasel）**: VM は codex の設定マージのためにソースの `.mise.toml` を信頼して dasel を導入していた。ADR-0019 でマージを chezmoi の TOML 関数へ移行し、VM はソースの `.mise.toml` を信頼しなくなった。
 - **K23〜K28 の影響（ブラウザ）**:
-  - `--isolate-network` を付けても、isolated machine 同士は IP で相互に到達できる（#200 で別途扱う）。docs の記述と食い違う既存の性質であり、ブラウザ追加で生じたものではない。VM のブラウザは、他の VM が `0.0.0.0` に bind したサービスへ到達しうる。
+  - `--isolate-network` を付けても、isolated machine 同士は IP で相互に到達できる（berlysia/dotfiles-archive#200 で別途扱う）。docs の記述と食い違う既存の性質であり、ブラウザ追加で生じたものではない。VM のブラウザは、他の VM が `0.0.0.0` に bind したサービスへ到達しうる。
   - mac の `localhost:<port>` は、同じポートを複数の machine が使うと先に bind した machine に届く。OrbStack 転送の既存の性質であり、`docs/agent-vm.md` に注意点を記載した。portless の proxy で回避できる範囲は Amendments に記載する。
   - VM の Codex にはブラウザ MCP を提供しない。利用頻度が低いため別 issue とし、代わりに同一 VM の Claude を使う。
 
@@ -91,8 +91,8 @@ VM の Claude から playwright と chrome-devtools の MCP を利用可能に�
 
 - 2026-10-01（`git show 52dc6fd447:docs/plans/dependency-update-paths/spec.md`）: K22 の script を `run_after_10-install-apm-skills` とし、VM では APM の失敗を WARNING に留める。K5 の軽量セットはファイル配置で実現し、K17 の mise はファイル単位で戻す。変更後の決定は K5・K17・K22 に反映した。
 - 2026-10-01（`git show 52dc6fd447:docs/plans/agent-vm-gh-token/spec.md`）: gh の token は K7 の例外として、repo ごとの fine-grained PAT（権限は pull_requests / issues の write と contents / actions の read）を起動時に `GH_TOKEN` で注入する。残存リスクは、VM 内のエージェントが token の有効期限（Personal 90 日、Formal 30 日）まで読み取れることである。
-- 2026-10-02（#194）: R21 の原因は `https://github.com/` を SSH に書き換える `insteadOf` だった。VM の SSH は転送された agent の承認を毎回要するため、承認のない取得は拒否されるか停止する。VM の `~/.gitconfig` では取得の書き換えを外し、`url."git@github.com:".pushInsteadOf` のみを残す。取得は匿名の HTTPS、push は SSH となり、VM に GitHub token を置かない方針は維持される。
-- 2026-10-04（#207、`git show 52dc6fd447:docs/plans/agent-vm/portless/spec.md`）: dev server のポートは VM ごとの portless の proxy で振り分ける。launcher は machine ごとに 17300〜17399 から proxy のポートを 1 つ割り当てて meta に記録し、`PORTLESS_PORT` と `PORTLESS_HTTPS=0` でセッションに渡す。proxy は loopback に bind するため K1 と K23 の境界は変わらない。VM 内のプロセスが他の machine の proxy ポートに直接 bind して `localhost` 転送を奪える点は、防止に host の常駐部品が必要になるため受容した。
+- 2026-10-02（berlysia/dotfiles-archive#194）: R21 の原因は `https://github.com/` を SSH に書き換える `insteadOf` だった。VM の SSH は転送された agent の承認を毎回要するため、承認のない取得は拒否されるか停止する。VM の `~/.gitconfig` では取得の書き換えを外し、`url."git@github.com:".pushInsteadOf` のみを残す。取得は匿名の HTTPS、push は SSH となり、VM に GitHub token を置かない方針は維持される。
+- 2026-10-04（berlysia/dotfiles-archive#207、`git show 52dc6fd447:docs/plans/agent-vm/portless/spec.md`）: dev server のポートは VM ごとの portless の proxy で振り分ける。launcher は machine ごとに 17300〜17399 から proxy のポートを 1 つ割り当てて meta に記録し、`PORTLESS_PORT` と `PORTLESS_HTTPS=0` でセッションに渡す。proxy は loopback に bind するため K1 と K23 の境界は変わらない。VM 内のプロセスが他の machine の proxy ポートに直接 bind して `localhost` 転送を奪える点は、防止に host の常駐部品が必要になるため受容した。
 
 ## References
 

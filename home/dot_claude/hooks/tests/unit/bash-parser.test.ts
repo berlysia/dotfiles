@@ -591,7 +591,7 @@ describe("collectExecutableTexts (spec K3 (a)(b))", () => {
   });
 });
 
-describe("for-loop body splitting (Issue #219 H)", () => {
+describe("for-loop body splitting (Issue berlysia/dotfiles-archive#219 H)", () => {
   it("keeps the command list for a body with padded and doubled semicolons", async () => {
     const command = 'bash -c "for x in a; do echo y ; ls ;; done"';
     deepStrictEqual(await extractCommandsStructured(command), {
@@ -629,7 +629,7 @@ describe("parse budget (spec K11)", () => {
   });
 });
 
-describe("parser limits (Issue #235)", () => {
+describe("parser limits (Issue berlysia/dotfiles-archive#235)", () => {
   it("does not analyse a command longer than 32,000 characters", async () => {
     const command = `echo ${"a".repeat(MAX_COMMAND_CHARS - 4)}`;
     strictEqual(command.length, MAX_COMMAND_CHARS + 1);

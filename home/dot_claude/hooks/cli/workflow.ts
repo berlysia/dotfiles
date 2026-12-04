@@ -807,7 +807,7 @@ function cmdStatus(
     }
   }
   if (targetArg) {
-    // The decision the guard makes for a write to this path (#209-2): its
+    // The decision the guard makes for a write to this path (berlysia/dotfiles-archive#209-2): its
     // shortcuts first, then the gate. The path is relative to where the CLI
     // runs, like any shell argument.
     const target = resolve(deps.cwd, expandTilde(targetArg));

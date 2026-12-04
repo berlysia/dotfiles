@@ -20,7 +20,7 @@ describe("permission-auto-approve.ts hook behavior", () => {
   });
 
   describe("staticRuleEngine - Dangerous patterns", () => {
-    // Issue #219: these shapes took seconds with the regex versions of the dangerous patterns.
+    // Issue berlysia/dotfiles-archive#219: these shapes took seconds with the regex versions of the dangerous patterns.
     for (const [name, cmd] of [
       ["a long blank run after dd", "dd " + " ".repeat(100000) + "x"],
       ["a repeated dd word", "dd if ".repeat(16667)],

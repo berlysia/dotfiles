@@ -1,6 +1,6 @@
 # delivery-policy の exit 33 の残件
 
-PR #640 で必須 check の失敗を exit 33 に分離し、agent が CI ログから修正する手順を規約に記載した。
+PR berlysia/dotfiles-archive#640 で必須 check の失敗を exit 33 に分離し、agent が CI ログから修正する手順を規約に記載した。
 以下の点は未決定のまま残している。実害が出た時点で修正するかを判断する。
 
 ## 手順の言葉の範囲
