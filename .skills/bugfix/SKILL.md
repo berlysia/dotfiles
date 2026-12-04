@@ -62,4 +62,4 @@ description: Standardized bug fix workflow using TDD (Red-Green-Refactor). Use w
 - **症状的修正を避ける**: 「とりあえず動く」修正ではなく根本原因に対処する
 - **既存パターンを尊重する**: テスト構造、エラーハンドリング、コーディングスタイルをプロジェクトに合わせる
 - **最小限の変更**: バグ修正に直接関係ない変更は別コミットにする
-- **debugging.md を参照**: 詳細なデバッグ手順は `@~/.claude/rules/debugging.md` に従う
+- **debugging スキルを参照**: 詳細なデバッグ手順は `debugging` スキルに従う

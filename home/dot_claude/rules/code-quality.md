@@ -2,8 +2,6 @@
 
 ## Formatting
 
-Use project formatter (oxfmt/biome/prettier as configured). Enforced by PostToolUse hook.
-
 Check staged content from the index; restaging a whole file includes unstaged edits.
 
 ## Naming
