@@ -60,3 +60,10 @@ dependencies:
     - u-ichi/agent-plugins/plugins/figure-docs/skills/figure-docs#3a1a791bdb6dca62d963df7dd2fbaf9b6e52d6f2
     # Pinned to the commit whose SKILL.md was read (single file, no scripts; MIT, Jane Street). To update: read the upstream diff, then replace the hash
     - janestreet/agent_skills/socratic-tutor#7c6715c29548a3b39d4a9545c698ee4fd17a7213
+    # Pinned to the commit whose SKILL.md files were read (MIT, Lauren Tan; backnotprop/pstack mirrors cursor/plugins/pstack with
+    # harness-neutral wording). no-prose names the other two, so install them together. All three set disable-model-invocation,
+    # so they run only when called by name. poteto-mode ships scripts/ (watch-pr calls gh; bootstrap.ts runs bun install).
+    # To update: read the upstream diff, including scripts, then replace the hash
+    - backnotprop/pstack/skills/no-prose#c3fd8951cf011a176f0885005688110bc66e4f8d
+    - backnotprop/pstack/skills/principle-encode-lessons-in-structure#c3fd8951cf011a176f0885005688110bc66e4f8d
+    - backnotprop/pstack/skills/poteto-mode#c3fd8951cf011a176f0885005688110bc66e4f8d

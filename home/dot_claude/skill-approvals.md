@@ -114,3 +114,6 @@
 - [x] mutator
 - [x] mutation-test-loop
 - [x] yomiyasu — allowed-tools: Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/yomiyasu_lint.py *) Bash(python3 ${CLAU
+- [x] no-prose
+- [x] principle-encode-lessons-in-structure
+- [x] poteto-mode
