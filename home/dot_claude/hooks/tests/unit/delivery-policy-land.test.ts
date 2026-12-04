@@ -1,7 +1,13 @@
 #!/usr/bin/env node --test
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, realpathSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -273,6 +279,51 @@ describe("delivery-policy land", () => {
       "an organization repo reads no rules",
     );
     assert.ok(pushed());
+  });
+
+  describe("an organization repo and deliveryPolicyOrgs", () => {
+    // The fixture's owner login is reused as the org name.
+    const declare = (orgs: string[], deliveryPolicyOrgs: string[]) => {
+      mkdirSync(join(home, ".config", "gh-auth"), { recursive: true });
+      writeFileSync(
+        join(home, ".config", "gh-auth", "orgs.json"),
+        JSON.stringify({ orgs, deliveryPolicyOrgs }),
+      );
+    };
+
+    it("a declared org passes the owner step and prints the push line (32)", async () => {
+      world.isInOrganization = true;
+      world.viewer = "someone-in-the-org";
+      declare(["berlysia"], ["berlysia"]);
+      assert.equal(await land(), 32);
+      assert.match(lastLine(), /^delivery-policy: 32: git push /);
+    });
+
+    it("an org that is not declared is 30 with how to declare or re-record", async () => {
+      world.isInOrganization = true;
+      declare(["berlysia"], []);
+      assert.equal(await land(), 30);
+      assert.match(lastLine(), /deliveryPolicyOrgs/);
+      assert.match(lastLine(), /delivery-policy ask/);
+      assert.ok(pushed());
+    });
+
+    it("an org declared but not in orgs is 30 and says so", async () => {
+      world.isInOrganization = true;
+      declare([], ["berlysia"]);
+      assert.equal(await land(), 30);
+      assert.match(
+        lastLine(),
+        /berlysia is in deliveryPolicyOrgs but not in orgs/,
+      );
+    });
+
+    it("a declaration does not open another person's repo", async () => {
+      world.viewer = "someone-else";
+      declare(["berlysia"], ["berlysia"]);
+      assert.equal(await land(), 30);
+      assert.match(lastLine(), /viewer is not the repo owner/);
+    });
   });
 
   it("gh repo view failing is 40", async () => {

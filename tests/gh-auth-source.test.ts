@@ -3,6 +3,10 @@ import { test } from "node:test";
 import { classify } from "../home/dot_local/share/gh-auth/lib/classify.ts";
 import { resolveOwner } from "../home/dot_local/share/gh-auth/lib/owner.ts";
 import { selectSource } from "../home/dot_local/share/gh-auth/lib/source.ts";
+import {
+  DELIVERY_POLICY_QUERIES,
+  isDeliveryPolicyQuery,
+} from "../home/dot_local/share/gh-auth/lib/delivery-policy-queries.ts";
 
 test("source selection follows the routing table", async (t) => {
   const rows: Array<{
@@ -354,4 +358,145 @@ test("split reads and explicit source requests", async (t) => {
       );
       if (row.warning) assert.match(decision.warnings.join("\n"), row.warning);
     });
+});
+
+test("delivery-policy's marked GraphQL reads of a used org use the org token", async (t) => {
+  const [first] = [...DELIVERY_POLICY_QUERIES];
+  const fixed = [
+    "api",
+    "graphql",
+    "-f",
+    `query=${first}`,
+    "-f",
+    "owner=acme",
+    "-f",
+    "name=app",
+    "-F",
+    "number=5",
+  ];
+  const rows: Array<{
+    name: string;
+    args: string[];
+    marked: boolean;
+    usedOrgs?: string[];
+    expected: string;
+  }> = [
+    { name: "fixed query, marked", args: fixed, marked: true, expected: "org" },
+    {
+      name: "fixed query, unmarked",
+      args: fixed,
+      marked: false,
+      expected: "ghtkn",
+    },
+    {
+      name: "fixed query, marked, owner not a used org",
+      args: fixed,
+      marked: true,
+      usedOrgs: ["other"],
+      expected: "ghtkn",
+    },
+    {
+      name: "any other read query, marked",
+      args: [
+        "api",
+        "graphql",
+        "-f",
+        'query={repository(owner:"acme",name:"app"){object(expression:"HEAD:README"){id}}}',
+      ],
+      marked: true,
+      expected: "ghtkn",
+    },
+    {
+      name: "a mutation, marked",
+      args: [
+        "api",
+        "graphql",
+        "-f",
+        'query=mutation{addStar(input:{starrableId:"acme"}){clientMutationId}}',
+      ],
+      marked: true,
+      expected: "approval",
+    },
+    {
+      name: "fixed query with an extra flag, marked",
+      args: [...fixed, "--jq", ".data"],
+      marked: true,
+      expected: "ghtkn",
+    },
+  ];
+  for (const row of rows)
+    await t.test(row.name, () => {
+      const access = classify(row.args);
+      const owner = resolveOwner({
+        args: row.args,
+        access,
+        env: {},
+        remote: null,
+        usedOrgs: row.usedOrgs ?? ["acme"],
+      });
+      if (owner.kind === "other-host") throw new Error("unexpected host");
+      // As route.ts computes it.
+      const deliveryPolicyRead =
+        row.marked && access === "read" && isDeliveryPolicyQuery(row.args);
+      const decision = selectSource({
+        owner,
+        access,
+        human: false,
+        approved: false,
+        humanAsked: false,
+        deliveryPolicyMerge: false,
+        deliveryPolicyRead,
+      });
+      assert.equal(
+        "source" in decision ? decision.source : decision.stop,
+        row.expected,
+      );
+      if (row.expected === "org") assert.deepEqual(decision.warnings, []);
+    });
+});
+
+test("isDeliveryPolicyQuery takes only fields, one fixed query and its variables", () => {
+  const [first] = [...DELIVERY_POLICY_QUERIES];
+  assert.equal(
+    isDeliveryPolicyQuery(["api", "graphql", "-f", `query=${first}`]),
+    true,
+  );
+  assert.equal(
+    isDeliveryPolicyQuery([
+      "api",
+      "graphql",
+      "-f",
+      `query=${first}`,
+      "-f",
+      `query=${first}`,
+    ]),
+    false,
+  );
+  assert.equal(
+    isDeliveryPolicyQuery([
+      "api",
+      "graphql",
+      "-f",
+      `query=${first}`,
+      "-F",
+      "owner=@file",
+    ]),
+    false,
+  );
+  assert.equal(
+    isDeliveryPolicyQuery([
+      "api",
+      "graphql",
+      "-f",
+      `query=${first}`,
+      "-f",
+      "after=x",
+    ]),
+    false,
+  );
+  assert.equal(
+    isDeliveryPolicyQuery(["api", "graphql", "--input", "body.json"]),
+    false,
+  );
+  assert.equal(isDeliveryPolicyQuery(["api", "user"]), false);
 });

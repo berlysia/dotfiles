@@ -17,6 +17,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   unlinkSync,
   fsyncSync,
@@ -543,11 +544,34 @@ const METHOD_DESCRIPTIONS: Record<MethodLabel, string> = {
     "push も PR もせず、作業をローカルの統合先へ fast-forward して止まる。push は人が後で行う。到達点が merge のときだけ効く",
 };
 
-/** The two questions depend on the repo and the remote URL alone, so a hook can rebuild them. */
+const MERGE_DESCRIPTION_ORG_EXCLUDED =
+  "この org では PR の merge と direct は使えない（deliveryPolicyOrgs に無い）。次の質問で local だけ選べる";
+
+/**
+ * Whether a recorded scope pushes into the default branch (`merge`, `direct`):
+ * those are offered only where `mergeAllowedFor` holds.
+ */
+export function scopeNeedsMergeAllowed(scope: Scope): boolean {
+  return scope === "merge" || scope === "direct";
+}
+
+/**
+ * The two questions depend on the repo, the remote URL and whether the repo's
+ * owner allows merges (deliveryPolicyOrgs) alone, so a hook can rebuild them.
+ */
 export function buildDeliveryPolicyQuestion(
   repo: string,
   remoteUrl: string,
+  mergeAllowed = true,
 ): DeliveryPolicyQuestion[] {
+  // A repo of an org not in deliveryPolicyOrgs: `merge` stays as the way to
+  // `local`, and the method question offers nothing that pushes.
+  const reachDescriptions: Record<ReachLabel, string> = mergeAllowed
+    ? REACH_DESCRIPTIONS
+    : { ...REACH_DESCRIPTIONS, merge: MERGE_DESCRIPTION_ORG_EXCLUDED };
+  const methods: readonly MethodLabel[] = mergeAllowed
+    ? METHOD_LABELS
+    : ["local"];
   return [
     {
       question: `${DELIVERY_POLICY_QUESTION_PREFIX}: ${repo}（${remoteUrl}）で、作業をどこまで進めるか。${MERGE_WARNING}。${NO_CHECK_NOTE}。`,
@@ -555,14 +579,14 @@ export function buildDeliveryPolicyQuestion(
       multiSelect: false,
       options: REACH_LABELS.map((label) => ({
         label,
-        description: REACH_DESCRIPTIONS[label],
+        description: reachDescriptions[label],
       })),
     },
     {
       question: `${DELIVERY_POLICY_QUESTION_PREFIX}（merge の方法）: ${repo} で merge まで進めるとき、PR を経由するか。上の質問で merge 以外を選んだ場合、この答えは使われない。`,
       header: DELIVERY_POLICY_METHOD_HEADER,
       multiSelect: false,
-      options: METHOD_LABELS.map((label) => ({
+      options: methods.map((label) => ({
         label,
         description: METHOD_DESCRIPTIONS[label],
       })),
@@ -678,6 +702,118 @@ export function createGh(cwd: string, home: string | null = passwdHome()): Gh {
         },
       );
     });
+}
+
+// --- orgs whose repos may be merged or landed -------------------------------
+
+/**
+ * The orgs the user declared in gh-auth's orgs.json under `deliveryPolicyOrgs`
+ * whose repos `merge` and `land` may integrate. Only names also in `orgs`
+ * count: gh-auth gives the org token (and honours delivery-policy's marks)
+ * only to those. Read here rather than imported from gh-auth: this module
+ * imports only node builtins. Any problem leaves `orgs` empty (closed).
+ */
+export interface DeliveryPolicyOrgs {
+  orgs: readonly string[];
+  /** Why a declared name does not count; shown in the 30 reason. */
+  notes: readonly string[];
+}
+
+export const NO_DELIVERY_POLICY_ORGS: DeliveryPolicyOrgs = {
+  orgs: [],
+  notes: [],
+};
+
+/** Relative to the passwd home; the user edits it, never an agent. */
+export const GH_AUTH_ORGS_RELATIVE = ".config/gh-auth/orgs.json";
+
+function isOrgNameList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every((name) => typeof name === "string" && name.length > 0)
+  );
+}
+
+export function parseDeliveryPolicyOrgs(
+  text: string,
+  file: string,
+): DeliveryPolicyOrgs {
+  const closed = (why: string): DeliveryPolicyOrgs => ({
+    orgs: [],
+    notes: [`${file}: ${why}`],
+  });
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return closed("not valid JSON");
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return closed("not an object");
+  }
+  const { orgs, deliveryPolicyOrgs } = raw as Record<string, unknown>;
+  if (deliveryPolicyOrgs === undefined) return NO_DELIVERY_POLICY_ORGS;
+  if (!isOrgNameList(deliveryPolicyOrgs)) {
+    return closed('"deliveryPolicyOrgs" must be an array of non-empty strings');
+  }
+  if (deliveryPolicyOrgs.some((name) => name !== name.toLowerCase())) {
+    return closed('"deliveryPolicyOrgs" must be lowercase');
+  }
+  if (!isOrgNameList(orgs)) {
+    return closed('"orgs" must be an array of org names');
+  }
+  const notes: string[] = [];
+  const counted: string[] = [];
+  for (const name of deliveryPolicyOrgs) {
+    if (orgs.includes(name)) counted.push(name);
+    else
+      notes.push(`${file}: ${name} is in deliveryPolicyOrgs but not in orgs`);
+  }
+  return { orgs: counted, notes };
+}
+
+export function readDeliveryPolicyOrgs(home: string): DeliveryPolicyOrgs {
+  const file = join(home, GH_AUTH_ORGS_RELATIVE);
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+    if (code === "ENOENT") return NO_DELIVERY_POLICY_ORGS;
+    return { orgs: [], notes: [`${file}: cannot read (${code})`] };
+  }
+  return parseDeliveryPolicyOrgs(text, file);
+}
+
+/**
+ * Whether `merge` and `direct` may be offered and used for the repo: a repo
+ * of a person, or of a declared org. The viewer check for a person's repo
+ * stays in `ownerStopReason`; the question does not know the viewer.
+ */
+export function mergeAllowedFor(
+  repo: Pick<RepoInfo, "ownerLogin" | "isInOrganization">,
+  declared: DeliveryPolicyOrgs,
+): boolean {
+  return !repo.isInOrganization || declared.orgs.includes(repo.ownerLogin);
+}
+
+const RERECORD = "record pr or below with ~/.local/bin/delivery-policy ask";
+
+/** The owner rows shared by `merge` and `land`: null lets the call through. */
+export function ownerStopReason(
+  viewer: string,
+  repo: Pick<RepoInfo, "ownerLogin" | "isInOrganization">,
+  declared: DeliveryPolicyOrgs,
+): string | null {
+  if (!repo.isInOrganization) {
+    return viewer.toLowerCase() === repo.ownerLogin
+      ? null
+      : `viewer is not the repo owner; ${RERECORD}`;
+  }
+  if (declared.orgs.includes(repo.ownerLogin)) return null;
+  const notes =
+    declared.notes.length > 0 ? ` (${declared.notes.join("; ")})` : "";
+  return `${repo.ownerLogin} is not in deliveryPolicyOrgs (and orgs) of ~/${GH_AUTH_ORGS_RELATIVE}; ask the user to add it there, or ${RERECORD}${notes}`;
 }
 
 export interface RepoInfo {
@@ -1025,6 +1161,13 @@ export function guardedHomeDenyRules(): string[] {
 
 const LEDGER_DIR_MARK = ".claude/state/delivery-policy";
 const WRAPPER_MARK = ".local/bin/delivery-policy";
+// orgs.json there holds deliveryPolicyOrgs, which widens where merge and
+// land may integrate; Edit is denied by the settings, Bash is refused here.
+// The string test is the same level as the ledger's, not proof against
+// obfuscation.
+const GH_AUTH_CONFIG_MARK = ".config/gh-auth/";
+const GH_AUTH_CONFIG_REASON =
+  "~/.config/gh-auth/ (orgs.json, config.json) is edited only by the user: it decides which orgs get the org token and where delivery-policy may merge. Ask the user to make the change.";
 const SHELL_METACHARACTERS = /[;&|><`\n\r]|\$\(/;
 const LAND_SHAPE = /^land [0-9a-f]{40}$/;
 const INTEGRATE_SHAPE = /^integrate [0-9a-f]{40}(?: [A-Za-z0-9._/-]+)?$/;
@@ -1042,7 +1185,11 @@ const MERGE_FOREGROUND_REASON =
  * anything else that reaches it is stopped here.
  */
 export function namesDeliveryPolicyPath(command: string): boolean {
-  return command.includes(LEDGER_DIR_MARK) || command.includes(WRAPPER_MARK);
+  return (
+    command.includes(LEDGER_DIR_MARK) ||
+    command.includes(WRAPPER_MARK) ||
+    command.includes(GH_AUTH_CONFIG_MARK)
+  );
 }
 
 export function judgeDeliveryPolicyBash(
@@ -1050,6 +1197,7 @@ export function judgeDeliveryPolicyBash(
   home: string,
   runInBackground: boolean,
 ): string | null {
+  if (command.includes(GH_AUTH_CONFIG_MARK)) return GH_AUTH_CONFIG_REASON;
   if (!command.includes(LEDGER_DIR_MARK) && !command.includes(WRAPPER_MARK)) {
     return null;
   }
@@ -1117,14 +1265,10 @@ export function decideLandLedger(
 export function decideLandOwner(
   viewer: string,
   repo: Pick<RepoInfo, "ownerLogin" | "isInOrganization">,
+  declared: DeliveryPolicyOrgs = NO_DELIVERY_POLICY_ORGS,
 ): LandVerdict {
-  if (viewer.toLowerCase() !== repo.ownerLogin) {
-    return landStop(30, "viewer is not the repo owner");
-  }
-  if (repo.isInOrganization) {
-    return landStop(30, "repo belongs to an organization");
-  }
-  return LAND_OK;
+  const reason = ownerStopReason(viewer, repo, declared);
+  return reason === null ? LAND_OK : landStop(30, reason);
 }
 
 const SAFE_BRANCH_NAME = /^[A-Za-z0-9._/-]+$/;
@@ -1490,6 +1634,8 @@ export interface MergeState {
   /** Lowercased login of `gh api user`. */
   viewer: string;
   pr: PrInfo;
+  /** The orgs whose repos may be merged; absent means none. */
+  deliveryPolicyOrgs?: DeliveryPolicyOrgs;
   files: readonly ChangedFile[];
   requiredContexts: readonly RequiredContext[];
   checkRuns: readonly CheckRun[];
@@ -1601,12 +1747,17 @@ export function decideMerge(state: MergeState): MergeDecision {
   const ledgerDecision = decideLedger(state.ledger, repo);
   if (ledgerDecision.kind !== "merge") return ledgerDecision;
 
-  if (viewer.toLowerCase() !== repo.ownerLogin) {
-    return stop(30, "viewer is not the repo owner");
-  }
-  if (repo.isInOrganization) return stop(30, "repo belongs to an organization");
+  const ownerReason = ownerStopReason(
+    viewer,
+    repo,
+    state.deliveryPolicyOrgs ?? NO_DELIVERY_POLICY_ORGS,
+  );
+  if (ownerReason !== null) return stop(30, ownerReason);
   if (pr.author !== viewer.toLowerCase()) {
-    return stop(30, "PR author is not the viewer");
+    return stop(
+      30,
+      `PR author ${pr.author} is not the viewer ${viewer.toLowerCase()}`,
+    );
   }
   if (pr.state !== "OPEN") return stop(30, `PR state is ${pr.state}`);
   if (pr.baseRepository !== repo.nameWithOwner) {

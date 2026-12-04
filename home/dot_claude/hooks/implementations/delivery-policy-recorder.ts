@@ -19,9 +19,12 @@ import {
   createGh,
   type Gh,
   isDeliveryPolicyQuestion,
+  mergeAllowedFor,
   passwdHome,
+  readDeliveryPolicyOrgs,
   resolveRepo,
   scopeFromAnswers,
+  scopeNeedsMergeAllowed,
   type Scope,
 } from "../lib/delivery-policy.ts";
 import { deepEqualIgnoringKeyOrder } from "../lib/workflow-approval.ts";
@@ -135,14 +138,35 @@ export async function recordDeliveryPolicyAnswer(
       reason: `repo を決められなかった（${resolved.reason}）`,
     };
   }
+  // The declaration as it is now, not when `ask` ran: a question built
+  // before the user changed it no longer matches and is not recorded.
+  const mergeAllowed = mergeAllowedFor(
+    resolved.repo,
+    readDeliveryPolicyOrgs(deps.home),
+  );
   const rebuilt = buildDeliveryPolicyQuestion(
     resolved.repo.nameWithOwner,
     resolved.repo.url,
+    mergeAllowed,
   );
   if (!deepEqualIgnoringKeyOrder(rebuilt, questions)) {
+    const other = buildDeliveryPolicyQuestion(
+      resolved.repo.nameWithOwner,
+      resolved.repo.url,
+      !mergeAllowed,
+    );
     return {
       kind: "skip",
-      reason: `質問が、この cwd の repo（${resolved.repo.nameWithOwner}）から作った質問と一致しない`,
+      reason: deepEqualIgnoringKeyOrder(other, questions)
+        ? `ask の後で ${resolved.repo.ownerLogin} の deliveryPolicyOrgs（~/.config/gh-auth/orgs.json）が変わった。ask からやり直す`
+        : `質問が、この cwd の repo（${resolved.repo.nameWithOwner}）から作った質問と一致しない`,
+    };
+  }
+  // Typed in as "Other", a label the rebuilt question did not offer.
+  if (!mergeAllowed && scopeNeedsMergeAllowed(answer)) {
+    return {
+      kind: "skip",
+      reason: `${resolved.repo.ownerLogin} は deliveryPolicyOrgs に無いので ${answer} は記録できない。pr 以下か local を選ぶ`,
     };
   }
   appendLedger(deps.home, {

@@ -10,6 +10,11 @@ type Input = {
   approved: boolean;
   humanAsked: boolean;
   deliveryPolicyMerge: boolean;
+  /**
+   * The call is one of delivery-policy's fixed GraphQL reads carrying its
+   * mark (route.ts). Optional: absent is false.
+   */
+  deliveryPolicyRead?: boolean;
   requested?: AuthSource | undefined;
 };
 
@@ -23,6 +28,7 @@ function automaticSource({
   approved,
   humanAsked,
   deliveryPolicyMerge,
+  deliveryPolicyRead,
 }: Input): Selection {
   switch (owner.kind) {
     case "self":
@@ -37,6 +43,16 @@ function automaticSource({
         source: approved ? "org" : access === "read" ? "ghtkn" : "pat",
       };
     case "undetermined":
+      // delivery-policy reads a PR of a used org it names: the App token
+      // cannot see that org's private repos.
+      if (
+        deliveryPolicyRead === true &&
+        access === "read" &&
+        owner.cause === "no-target" &&
+        owner.callKind === "graphql" &&
+        owner.graphqlOrgs.length > 0
+      )
+        return { source: "org" };
       if (humanAsked) return { stop: "confirm-human" };
       if (
         access === "read" &&

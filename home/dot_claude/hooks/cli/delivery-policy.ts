@@ -44,10 +44,14 @@ import {
   judgeIntegrateHead,
   judgeIntegrateWorktree,
   decideLandOwner,
+  readDeliveryPolicyOrgs,
+  mergeAllowedFor,
+  scopeNeedsMergeAllowed,
   decideLedger,
   decideMerge,
   decideWait,
   type Gh,
+  type GhOptions,
   type GhResult,
   judgeBranchRules,
   judgeClassicProtection,
@@ -93,6 +97,7 @@ const GH_APPROVAL_REQUIRED_EXIT = 112;
 const GH_AUTH_CLOSED_EXIT = 111;
 const GH_APPROVAL_REQUIRED_TAG = "gh-auth: approval-required";
 const GH_AUTH_MERGE_CALLER = "delivery-policy-merge";
+const GH_AUTH_READ_CALLER = "delivery-policy-read";
 
 /**
  * Printed on its own line before the result line of the exits whose next step
@@ -264,7 +269,7 @@ exit codes:
   30  a merge condition is not met; hand back to the human
   31  protected path, all checks passed: start the printed gh pr merge (before
       the first ";") in the foreground; the user's permission prompt confirms.
-      Also when the gh wrapper needs the user's approval (company org): the line
+      Also when the gh wrapper needs the user's approval (declared org): the line
       starts with GH_APPROVED=1 and ends with "reason approval-required"
   32  land only: start the printed git push unchanged, in the foreground
   33  a required check failed; investigate using the delivery-policy procedure
@@ -343,11 +348,11 @@ function invalidLines(ledger: Ledger, home: string): string[] {
 
 // --- GitHub reads ----------------------------------------------------------
 
-const PR_QUERY =
+export const PR_QUERY =
   "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state author{login} baseRepository{nameWithOwner} baseRefName headRefName isCrossRepository changedFiles mergeStateStatus}}}";
-const SHA_QUERY =
+export const SHA_QUERY =
   "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid state}}}";
-const CHECKS_QUERY =
+export const CHECKS_QUERY =
   "query($owner:String!,$name:String!,$sha:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$sha){... on Commit{status{contexts{context state creator{__typename}}} checkSuites(first:100){nodes{app{databaseId} checkRuns(first:100){nodes{name status conclusion}}}}}}}}";
 
 function parseJson(text: string, what: string): unknown {
@@ -358,8 +363,13 @@ function parseJson(text: string, what: string): unknown {
   }
 }
 
-async function ghJson(gh: Gh, args: string[], what: string): Promise<unknown> {
-  const result = await gh(args);
+async function ghJson(
+  gh: Gh,
+  args: string[],
+  what: string,
+  options?: GhOptions,
+): Promise<unknown> {
+  const result = await gh(args, options);
   if (result.status !== 0) {
     throw new FetchError(
       `${what} failed: ${result.stderr.trim().slice(0, 200)}`,
@@ -378,7 +388,13 @@ async function ghGraphql(
   for (const [name, value] of Object.entries(variables)) {
     args.push(typeof value === "number" ? "-F" : "-f", `${name}=${value}`);
   }
-  const body = await ghJson(gh, args, what);
+  // The gh wrapper (gh-auth) cannot tell whose repo a GraphQL call reads, so
+  // it uses the App token, which cannot see a used org's private repos. This
+  // mark, with a query text equal to one of the three below (gh-auth keeps a
+  // copy and its tests compare them), lets it use the org token instead.
+  const body = await ghJson(gh, args, what, {
+    env: { GH_AUTH_CALLER: GH_AUTH_READ_CALLER },
+  });
   if (typeof body !== "object" || body === null) {
     throw new FetchError(`${what} answered an unexpected shape`);
   }
@@ -767,9 +783,14 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
     deps.err(`delivery-policy: ${resolved.reason}\n`);
     return 40;
   }
+  const mergeAllowed = mergeAllowedFor(
+    resolved.repo,
+    readDeliveryPolicyOrgs(deps.home),
+  );
   const questions = buildDeliveryPolicyQuestion(
     resolved.repo.nameWithOwner,
     resolved.repo.url,
+    mergeAllowed,
   );
   if (deps.codexSession !== undefined) {
     try {
@@ -787,28 +808,37 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
           nonce: request.nonce,
           reply: `delivery-policy ${resolved.repo.nameWithOwner} <scope> ${request.nonce}`,
           scopes: [
-            ...(questions[0]?.options ?? []).map((option) =>
-              option.label === "merge"
-                ? {
-                    label: "merge",
-                    description:
-                      "PR を作り、CI が通ったら agent が確認なしで merge する",
-                  }
-                : option,
+            // Outside deliveryPolicyOrgs, merge and direct would only stop
+            // with 30, so they are not offered (sync refuses them too).
+            ...(questions[0]?.options ?? []).flatMap((option) =>
+              option.label !== "merge"
+                ? [option]
+                : mergeAllowed
+                  ? [
+                      {
+                        label: "merge",
+                        description:
+                          "PR を作り、CI が通ったら agent が確認なしで merge する",
+                      },
+                    ]
+                  : [],
             ),
-            {
-              label: "direct",
-              description:
-                "PR を作らず default branch へ直接 push する。取り込み前に CI で確認できない。PR や必須 check のルールがある branch では停止する",
-            },
+            ...(mergeAllowed
+              ? [
+                  {
+                    label: "direct",
+                    description:
+                      "PR を作らず default branch へ直接 push する。取り込み前に CI で確認できない。PR や必須 check のルールがある branch では停止する",
+                  },
+                ]
+              : []),
             {
               label: "local",
               description:
                 "push も PR もせず、作業をローカルの統合先へ fast-forward して止まる。push は人が後で行う",
             },
           ],
-          instruction:
-            "Show the repo, scopes and reply template to the user. Present this formal approval in chat, not request_user_input; use request_user_input only for requirements, preferences or how to proceed. Ask for the exact one-line reply with <scope> replaced by commit, push, pr, merge, direct or local. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.",
+          instruction: `Show the repo, scopes and reply template to the user. Present this formal approval in chat, not request_user_input; use request_user_input only for requirements, preferences or how to proceed. Ask for the exact one-line reply with <scope> replaced by ${mergeAllowed ? "commit, push, pr, merge, direct or local" : "commit, push, pr or local (this org is not in deliveryPolicyOrgs)"}. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.`,
         })}\n`,
       );
       return 0;
@@ -841,6 +871,11 @@ async function runSync(deps: DeliveryPolicyCliDeps): Promise<number> {
       repo: resolved.repo.nameWithOwner,
       session: deps.codexSession,
       at: new Date(deps.now()).toISOString(),
+      refuseScope: (scope) =>
+        scopeNeedsMergeAllowed(scope) &&
+        !mergeAllowedFor(resolved.repo, readDeliveryPolicyOrgs(deps.home))
+          ? `${resolved.repo.ownerLogin} is not in deliveryPolicyOrgs of ~/.config/gh-auth/orgs.json, so ${scope} cannot be recorded; reply with pr or below, or local`
+          : null,
     });
     switch (result.kind) {
       case "pending":
@@ -1173,8 +1208,8 @@ async function runLand(
     say(`delivery-policy: ${code}: ${reason}`);
     return code;
   };
-  const gh: Gh = withAuthCheck((args) =>
-    deps.gh(args, { timeoutMs: PER_CALL_TIMEOUT_MS }),
+  const gh: Gh = withAuthCheck((args, options) =>
+    deps.gh(args, { ...options, timeoutMs: PER_CALL_TIMEOUT_MS }),
   );
   const git: Git = async (args) => {
     if (!gitReadAllowed(args)) {
@@ -1204,7 +1239,13 @@ async function runLand(
     }
     // 2. owner
     const early =
-      stopped(decideLandOwner(await readViewer(gh), repo)) ??
+      stopped(
+        decideLandOwner(
+          await readViewer(gh),
+          repo,
+          readDeliveryPolicyOrgs(deps.home),
+        ),
+      ) ??
       // The name is used in API paths below, so it is checked before the first.
       stopped(judgeLandBranchName(repo.defaultBranch));
     if (early !== null) return early;
@@ -1386,9 +1427,9 @@ async function runLoop(
   // Reads stop at an abort. `gh pr merge` uses `bounded` instead: once it is
   // started it is left to finish, because stopping it would leave no way to
   // tell whether the PR was merged.
-  const gh: Gh = async (args) => {
+  const gh: Gh = async (args, options) => {
     if (deps.signal.aborted) throw new InterruptedError();
-    return bounded(args);
+    return bounded(args, options);
   };
   try {
     const resolved = await resolveRepo(gh);
@@ -1482,6 +1523,9 @@ async function runLoop(
                   repo,
                   viewer,
                   pr,
+                  // Read each round like the ledger: the user may take an
+                  // org out while a merge waits.
+                  deliveryPolicyOrgs: readDeliveryPolicyOrgs(deps.home),
                   files,
                   requiredContexts,
                   checkRuns,
@@ -1608,7 +1652,7 @@ async function runLoop(
       // Last, to leave the shortest gap between this check and the start.
       if (deps.signal.aborted) return finish(10, INTERRUPTED_REASON);
       // Only this call carries GH_AUTH_CALLER: the gh wrapper (gh-auth spec
-      // K9) lets a company-org merge through without the one-time value when
+      // K9) lets a used-org merge through without the one-time value when
       // it comes from here, after the ledger and check gates above.
       const merged = await bounded(
         [
@@ -1646,7 +1690,8 @@ async function runLoop(
         let reread: HeadRead;
         try {
           reread = await readHead(
-            (args) => deps.gh(args, { timeoutMs: PER_CALL_TIMEOUT_MS }),
+            (args, options) =>
+              deps.gh(args, { ...options, timeoutMs: PER_CALL_TIMEOUT_MS }),
             repo,
             prNumber,
           );
