@@ -39,7 +39,10 @@ const edges: Record<string, readonly string[]> = {
     "../agent-collection/auth",
     // plan-1: ghtkn profile の実 token 取得（process 起動）は共通層の I/O module が持つ。
     "../agent-collection/ghtkn",
+    "redirect-terms",
   ],
+  // 承認待ちの件の検査語を、書く側（target）と読む側（spool）で同じ判定にする。
+  "redirect-terms": ["../agent-collection/origin"],
   refresh: [
     "flush",
     "gh",
@@ -87,6 +90,7 @@ const edges: Record<string, readonly string[]> = {
     "deps",
     // plan-5 T1: 宛先 ID の形は共通層の定義を借りる。
     "../agent-collection/types",
+    "redirect-terms",
   ],
   gh: [
     "issue-body",

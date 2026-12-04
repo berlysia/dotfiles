@@ -93,6 +93,55 @@ it("redirect holds retain local check terms and are never automatically restored
     "conflict",
   );
 });
+for (const [label, origin, drop, readable] of [
+  [
+    "public forge without a host term",
+    "git@github.com:acme/billing.git",
+    null,
+    true,
+  ],
+  [
+    "private host missing its host term",
+    "git@git.corp.internal:acme/billing.git",
+    "host",
+    false,
+  ],
+  [
+    "public forge missing cwd-path",
+    "git@github.com:acme/billing.git",
+    "cwd-path",
+    false,
+  ],
+] as const) {
+  it(`readRedirectHeld asks for the terms the writer adds: ${label}`, async (t) => {
+    const { root, deps } = await fixture();
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const spool = await openSpool(root, deps);
+    const candidate = item();
+    candidate.source.host = "redacted";
+    const check = redirectCheckTerms(origin, "/company/work").filter((term) =>
+      drop === "host"
+        ? !(term.kind === "origin-host" && !term.bounded)
+        : drop === "cwd-path"
+          ? term.kind !== "cwd-path"
+          : true,
+    );
+    const redirect = { checkout: "/dotfiles", check };
+    strictEqual(
+      await spool.holdRaw(
+        candidate.id,
+        JSON.stringify(candidate),
+        "dotfiles-redirect-review",
+        redirect,
+      ),
+      "written",
+    );
+    deepStrictEqual(
+      await spool.readRedirectHeld(candidate.id),
+      readable ? { item: candidate, redirect } : null,
+    );
+  });
+}
 for (const unsafe of [
   "root-mode",
   "root-link",

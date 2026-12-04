@@ -19,6 +19,7 @@ import {
   type FeedbackItemV1,
 } from "./item.ts";
 import { hasCode, unlinkIfPresent } from "./lock.ts";
+import { privateOriginHost } from "./redirect-terms.ts";
 import { atomicWrite, openRetry, type RetryDeps } from "./retry.ts";
 import {
   DESTINATION_ID_PATTERN,
@@ -666,18 +667,31 @@ export async function openSpool(
           )
         )
           return null;
+        const origins = redirect.check.filter(
+          (term) => term.kind === "origin-host" && term.bounded,
+        );
         if (
-          !redirect.check.some(
-            (term) => term.kind === "origin-host" && term.bounded,
-          ) ||
-          !redirect.check.some(
-            (term) => term.kind === "origin-host" && !term.bounded,
-          ) ||
+          origins.length === 0 ||
           !redirect.check.some(
             (term) => term.kind === "cwd-path" && term.bounded,
           )
         )
           return null;
+        // The writer adds a host term only for a private host (a public
+        // forge's host names no company); ask for exactly the terms it adds.
+        for (const origin of origins) {
+          const host = privateOriginHost(origin.value);
+          if (
+            host !== null &&
+            !redirect.check.some(
+              (term) =>
+                term.kind === "origin-host" &&
+                !term.bounded &&
+                term.value.toLowerCase() === host,
+            )
+          )
+            return null;
+        }
         const item = JSON.parse(wrapped.item) as FeedbackItemV1 | null;
         if (!item || item.id !== id) return null;
         return { item, redirect };
