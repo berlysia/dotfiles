@@ -68,3 +68,23 @@ cpk-events のセッション（2026-10-29）から届いたフィードバッ�
 - **報告者の提案**: インタプリタの heredoc や `-c` による書き込み経路を Bash guard で書き込みとして扱い、判定できない場合は拒否側に倒す。
 - 対象: Bash guard、document-workflow-guard。
 - **未決**: 通過した理由（判定対象外だったのか、書き込み先を読み取れなかったのか）は未確認である。現行 guard の判定ロジックを読み、通過したコマンド形式を再現するところから着手する。
+
+## Claude Code の worktree セッションで wfDir が本体の checkout を指す
+
+提案・未決。出どころ: dotfiles-feedback 20261125T032715Z-6dd1c05ec7fd。
+
+- **観察**: セッションの cwd は、Claude Code が作成した worktree の `<repo>/.claude/worktrees/<name>` だった。
+  `CLAUDE_PROJECT_DIR` は本体の `<repo>` を指していた。
+- `workflow-cli dir` は `<repo>/.tmp/sessions/<id8>`（source=derived）を返した。
+  この wfDir への Write と Edit は、worktree の外への書き込みとして PreToolUse で拒否された。
+  拒否したのが dotfiles の hook か Claude Code 本体かは未確認である。
+- worktree 側の `.tmp` を本体の `.tmp` への symlink にすると、research.md は書けた。
+  一方、spec.md と testament.md は Document Workflow の gate が wfDir の成果物と認めず拒否した。
+- 報告者は scratchpad で書いてから Bash の `cp` で置いた。これは「成果物は Edit と Write で書く」という rules/workflow.md の規則に反する経路である。
+- **コードの現状**（2026-12-04 に確認）: `cli/workflow.ts` は `getProjectRoot()`（`lib/project-root.ts`）を基点に wfDir を導く。この関数は `CLAUDE_PROJECT_DIR` を hook 入力の cwd より優先する。
+  `resolveWorkflowDir`（`lib/workflow-resolve.ts`）は、包含を realpath で判定するが、返す `dir` は字句のパスである。利用側は `startsWith(wfDir + "/")` で照合するため、symlink を経由したパスは一致しない。
+- **報告者の提案**: cwd が `CLAUDE_PROJECT_DIR` 配下の worktree のときは、wfDir をその worktree の `.tmp/sessions/<id8>` に解決する。あるいは gate のパス照合を realpath に揃える。
+- **判断すること**: worktree セッションの wfDir を本体と worktree のどちらに置くかを決める。
+  worktree に置くと、worktree の片付けで成果物が消える。本体に置くと、Claude Code の worktree 隔離と衝突する。
+  realpath での照合に切り替える場合は、同じ project の別名（`~/proj` と `/mnt/data/proj` など）の扱いも合わせて決める。
+  `resolveWorkflowDir` のコメントは、この別名を字句のパスを返す理由に挙げている。
