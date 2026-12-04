@@ -17,6 +17,9 @@ umask = 0o022
 [data]
 only_private = {{ has .chezmoi.hostname (list "CITRINE" "BIXBITE") }}
 agent_vm = {{ stat "/etc/agent-vm" | not | not }}
+# Cloud development machines (docs/cloud-dev.md): "vm" when cloud-init wrote /etc/cloud-dev,
+# "codespaces" inside GitHub Codespaces, "" everywhere else.
+cloud_dev = {{ if stat "/etc/cloud-dev" }}"vm"{{ else if eq (env "CODESPACES") "true" }}"codespaces"{{ else }}""{{ end }}
 
 [onepassword]
 prompt = false

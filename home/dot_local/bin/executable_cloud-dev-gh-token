@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# cloud-dev-gh-token: GitHub App installation token for the cloud VM (docs/cloud-dev.md, cloud_dev = "vm").
+#
+#   cloud-dev-gh-token token                 print a token (cached until 5 minutes before it expires)
+#   cloud-dev-gh-token git-credential get    git credential helper; answers only for https://github.com
+#
+# Plain bash with curl, jq and openssl: on the VM's first `chezmoi apply` git calls this helper to clone the
+# private externals before mise has installed bun or node.
+#
+# Reads ~/.config/cloud-dev/github-app.env (APP_ID=, INSTALLATION_ID=, optional API_URL=) and
+# ~/.config/cloud-dev/github-app.pem, both written by `cloud-dev secrets push` from the local machine.
+# Exit codes: 0 ok, 1 API or usage error, 2 the key file is not 0600 or not ours, 3 the files are missing.
+set -euo pipefail
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cloud-dev"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cloud-dev"
+ENV_FILE="$CONFIG_DIR/github-app.env"
+KEY_FILE="$CONFIG_DIR/github-app.pem"
+CACHE_FILE="$CACHE_DIR/token.json"
+REFRESH_MARGIN=300 # seconds left on a cached token before it is fetched again
+
+die() { # status message
+  echo "cloud-dev-gh-token: $2" >&2
+  exit "$1"
+}
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+file_owner() { stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1"; }
+
+load_config() {
+  [[ -f "$ENV_FILE" && -f "$KEY_FILE" ]] ||
+    die 3 "missing $ENV_FILE or $KEY_FILE; run 'cloud-dev secrets push <this host>' on your local machine"
+  [[ "$(file_mode "$KEY_FILE")" == "600" && "$(file_owner "$KEY_FILE")" == "$(id -u)" ]] ||
+    die 2 "$KEY_FILE must be mode 600 and owned by $(id -un)"
+  APP_ID="" INSTALLATION_ID="" API_URL="https://api.github.com"
+  local key value
+  while IFS='=' read -r key value; do
+    case "$key" in
+      APP_ID) APP_ID=$value ;;
+      INSTALLATION_ID) INSTALLATION_ID=$value ;;
+      API_URL) API_URL=$value ;;
+    esac
+  done <"$ENV_FILE"
+  [[ "$APP_ID" =~ ^[0-9]+$ && "$INSTALLATION_ID" =~ ^[0-9]+$ ]] ||
+    die 1 "$ENV_FILE needs numeric APP_ID= and INSTALLATION_ID= lines"
+}
+
+cached_token() { # prints the cached token if it has more than REFRESH_MARGIN left
+  [[ -f "$CACHE_FILE" ]] || return 1
+  local token expires now
+  token=$(jq -er '.token' "$CACHE_FILE" 2>/dev/null) || return 1
+  expires=$(jq -er '.expires_epoch' "$CACHE_FILE" 2>/dev/null) || return 1
+  now=$(date +%s)
+  ((expires - now >= REFRESH_MARGIN)) || return 1
+  printf '%s\n' "$token"
+}
+
+fetch_token() {
+  local now header payload signature jwt response token expires_at expires_epoch tmp
+  now=$(date +%s)
+  # GitHub allows at most 10 minutes; iat is backdated 60 seconds for clock drift.
+  header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+  payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' "$((now - 60))" "$((now + 540))" "$APP_ID" | b64url)
+  signature=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign "$KEY_FILE" -binary | b64url)
+  jwt="$header.$payload.$signature"
+  # Headers go through a file descriptor so neither the JWT nor the token shows up in argv.
+  response=$(curl --proto '=https' -fsS -X POST \
+    -H @<(printf 'Authorization: Bearer %s\nAccept: application/vnd.github+json\nX-GitHub-Api-Version: 2022-11-28\n' "$jwt") \
+    "$API_URL/app/installations/$INSTALLATION_ID/access_tokens") ||
+    die 1 "GitHub refused the installation token request (check APP_ID, INSTALLATION_ID and the key)"
+  token=$(jq -er '.token' <<<"$response") || die 1 "no token in GitHub's response"
+  expires_at=$(jq -er '.expires_at' <<<"$response") || die 1 "no expires_at in GitHub's response"
+  expires_epoch=$(date -d "$expires_at" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$expires_at" +%s)
+
+  (umask 077 && mkdir -p "$CACHE_DIR")
+  tmp=$(umask 077 && mktemp "$CACHE_DIR/token.XXXXXX")
+  jq -n --arg token "$token" --argjson expires_epoch "$expires_epoch" \
+    '{token: $token, expires_epoch: $expires_epoch}' >"$tmp"
+  mv -f "$tmp" "$CACHE_FILE" # atomic on the same file system: a concurrent reader sees old or new, never half
+  printf '%s\n' "$token"
+}
+
+cmd_token() {
+  load_config
+  cached_token || fetch_token
+}
+
+cmd_git_credential() {
+  [[ "${1:-}" == "get" ]] || exit 0 # store and erase are no-ops: the token is ours to manage
+  local line protocol="" host=""
+  while IFS= read -r line && [[ -n "$line" ]]; do
+    case "$line" in
+      protocol=*) protocol=${line#protocol=} ;;
+      host=*) host=${line#host=} ;;
+    esac
+  done
+  [[ "$host" == "github.com" && "${protocol:-https}" == "https" ]] || exit 0
+  local token
+  token=$(cmd_token) || exit 0 # let git report the failure; the message is already on stderr
+  printf 'username=x-access-token\npassword=%s\n' "$token"
+}
+
+case "${1:-}" in
+  token) cmd_token ;;
+  git-credential)
+    shift
+    cmd_git_credential "$@"
+    ;;
+  *)
+    sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 1
+    ;;
+esac

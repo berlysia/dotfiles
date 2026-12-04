@@ -22,6 +22,15 @@ on:
       - "home/dot_zshenv"
       - "home/dot_zshrc"
       - "home/dot_zsh/**"
+      # cloud development profiles (docs/cloud-dev.md) share the allowlist and these tests run here
+      - "tests/cloud-dev/**"
+      - "cloud-dev/**"
+      - "install.sh"
+      - "home/dot_gitconfig.tmpl"
+      - "home/.chezmoitemplates/**"
+      - "home/dot_local/bin/executable_cloud-dev"
+      - "home/dot_local/bin/executable_cloud-dev-gh-token"
+      - "home/dot_local/share/cloud-dev/**"
   workflow_dispatch:
     inputs:
       macos:
@@ -74,3 +83,6 @@ jobs:
       - name: Run node_modules helper tests
         if: runner.os == 'Linux'
         run: bash tests/agent-vm/run-node-modules.sh
+      - name: Run cloud-dev tests
+        if: runner.os == 'Linux'
+        run: bash tests/cloud-dev/run.sh

@@ -50,7 +50,9 @@ STATE_FILE="$APM_DIR/.install-state"
 LOCK_FILE="$APM_DIR/apm.lock.yaml"
 MARKER_FILE="$HOME/.claude/.apm-skills-install-failed"
 RECOVER_COMMAND="mise install apm && apm install -g"
-IN_AGENT_VM={{ if dig "agent_vm" false . }}1{{ else }}0{{ end }}
+# agent-vm and Codespaces rebuild from scratch and run without the host's recovery loop, so a failed
+# APM install only warns there (ADR-0018 R21).
+WARN_ONLY_PROFILE={{ if or (dig "agent_vm" false .) (eq (dig "cloud_dev" "" .) "codespaces") }}1{{ else }}0{{ end }}
 
 {{ template "record-provisioning-failure.sh" . }}
 {{ template "skill-sync-keep.sh" . }}
@@ -58,8 +60,8 @@ IN_AGENT_VM={{ if dig "agent_vm" false . }}1{{ else }}0{{ end }}
 # report_failure REASON
 report_failure() {
     local reason="$1"
-    if [ "$IN_AGENT_VM" = "1" ]; then
-        log "APM skills were not installed (${reason}); only a warning inside agent-vm (ADR-0018 R21)" "WARNING"
+    if [ "$WARN_ONLY_PROFILE" = "1" ]; then
+        log "APM skills were not installed (${reason}); only a warning inside agent-vm and Codespaces (ADR-0018 R21)" "WARNING"
         return 0
     fi
     if record_provisioning_failure "$MARKER_FILE" "$reason" "$RECOVER_COMMAND"; then
