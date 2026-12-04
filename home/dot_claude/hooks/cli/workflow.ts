@@ -1041,8 +1041,19 @@ function cmdRound(
     );
   }
   const previous = parseLatestAutoReviewMarker(oldContent);
+  // A plan-N.md whose spec.md changed after its stamp cannot be re-stamped
+  // (stamp sends it here), so its own unchanged text must not refuse the
+  // extension.
+  const specPath = resolveWorkflowPaths(wfDir).spec;
+  const parentChanged =
+    documentType === "plan-numbered" &&
+    previous?.parentSpecHash != null &&
+    existsSync(specPath) &&
+    previous.parentSpecHash !==
+      computeDocumentHash(readFileSync(specPath, "utf-8"), SPEC_NORMALIZERS);
   if (
     previous?.verdict === "pass" &&
+    !parentChanged &&
     previous.hash ===
       computeDocumentHash(oldContent, normalizersFor(documentType))
   ) {

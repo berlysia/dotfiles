@@ -168,6 +168,22 @@ it("contract DW-10: a re-stamp in the same round is refused once the spec has ch
     assert.match(again.stderr, /parent-spec-hash changed/);
     assert.match(again.stderr, /--extend/);
     assert.equal(readFileSync(join(f.wf, "plan-1.md"), "utf8"), before);
+    // The extension the refusal asks for must start, even though the plan's
+    // own text still matches its pass stamp.
+    const extend = f.cliRun([
+      "round",
+      "plan-1.md",
+      "--wf-dir",
+      f.wf,
+      "--extend",
+      "--reason",
+      "spec.md changed",
+    ]);
+    assert.equal(extend.status, 0, extend.stderr);
+    assert.match(
+      readFileSync(join(f.wf, "plan-1.md"), "utf8"),
+      /## Reviewer Outputs \(Round 2\)/,
+    );
   } finally {
     f.cleanup();
   }
