@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# cloud-dev: local-machine side of the cloud development VM (docs/cloud-dev.md).
+#
+#   cloud-dev secrets push <ssh host>   resolve each secret with the local `op` and write it on the VM
+#
+# The list lives in ~/.config/cloud-dev/secrets on this machine (not in Git), one item per line:
+#   <file name on the VM> <op:// reference>
+# Each file lands in ~/.config/cloud-dev/<file name> on the VM with mode 0600. Values travel only through
+# pipes: never in argv, the environment or the terminal. Exit codes: 0 ok, 1 op or ssh failed,
+# 2 bad list or usage.
+set -euo pipefail
+
+LIST="${CLOUD_DEV_SECRETS_LIST:-${XDG_CONFIG_HOME:-$HOME/.config}/cloud-dev/secrets}"
+
+usage() {
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+secrets_push() {
+  local host=${1:-}
+  [[ -n "$host" ]] || usage
+  [[ -f "$LIST" ]] || {
+    echo "cloud-dev: no secret list at $LIST" >&2
+    exit 2
+  }
+
+  # Read and check the whole list before sending anything.
+  local -a names=() refs=()
+  local name ref rest lineno=0
+  while read -r name ref rest || [[ -n "$name" ]]; do
+    lineno=$((lineno + 1))
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ || "$name" == "." || "$name" == ".." || -n "$rest" || "$ref" != op://* ]]; then
+      echo "cloud-dev: $LIST line $lineno: expected '<file name> op://...' with a file name of [A-Za-z0-9._-]" >&2
+      exit 2
+    fi
+    names+=("$name")
+    refs+=("$ref")
+  done <"$LIST"
+  [[ ${#names[@]} -gt 0 ]] || {
+    echo "cloud-dev: $LIST lists no secrets" >&2
+    exit 2
+  }
+
+  local i tmp
+  tmp=$(umask 077 && mktemp)
+  trap 'rm -f "$tmp"' EXIT
+  for i in "${!names[@]}"; do
+    # The whole value first: a failing op must not leave the VM with an empty or half-written file.
+    if ! op read --no-newline "${refs[$i]}" >"$tmp"; then
+      echo "cloud-dev: op could not read the secret for ${names[$i]}; nothing more was sent" >&2
+      exit 1
+    fi
+    # The remote command holds only the file name, checked above.
+    # shellcheck disable=SC2029 # expanded locally on purpose
+    if ! ssh "$host" "umask 077 && mkdir -p ~/.config/cloud-dev && t=\$(mktemp ~/.config/cloud-dev/.${names[$i]}.XXXXXX) && cat >\"\$t\" && mv -f \"\$t\" ~/.config/cloud-dev/${names[$i]}" <"$tmp"; then
+      echo "cloud-dev: could not write ${names[$i]} on $host" >&2
+      exit 1
+    fi
+    echo "cloud-dev: wrote ~/.config/cloud-dev/${names[$i]} on $host"
+  done
+}
+
+case "${1:-}" in
+  secrets)
+    [[ "${2:-}" == "push" ]] || usage
+    secrets_push "${3:-}"
+    ;;
+  *) usage ;;
+esac

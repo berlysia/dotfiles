@@ -133,5 +133,7 @@ if command -v promote_to_path >/dev/null 2>&1; then
     promote_to_path "$SHELL_COMMON/safe-chain-fastpath"
   fi
   [ -d "$HOME/.local/share/gh-auth/bin" ] && promote_to_path "$HOME/.local/share/gh-auth/bin"
+  # Cloud VM only (docs/cloud-dev.md): gh wrapper that supplies the GitHub App token.
+  [ -d "$HOME/.local/share/cloud-dev/bin" ] && promote_to_path "$HOME/.local/share/cloud-dev/bin"
   export PATH
 fi

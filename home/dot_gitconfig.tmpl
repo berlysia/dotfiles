@@ -85,6 +85,16 @@
      there (berlysia/dotfiles-archive#194), and git:// is unreachable. Fetch over anonymous HTTPS; only pushes go over SSH. */ -}}
 [url "git@github.com:"]
     pushInsteadOf = https://github.com/
+{{ else if eq (dig "cloud_dev" "" .) "vm" -}}
+{{/* Cloud VMs hold no SSH key (docs/cloud-dev.md): everything goes over HTTPS. Only github.com gets the
+     GitHub App token, and the empty helper line drops helpers set elsewhere (e.g. /etc/gitconfig). */ -}}
+[credential "https://github.com"]
+    helper =
+    helper = "!{{ joinPath .chezmoi.homeDir ".local" "bin" "cloud-dev-gh-token" }} git-credential"
+[include]
+    path = ~/.config/cloud-dev/gitconfig
+{{ else if eq (dig "cloud_dev" "" .) "codespaces" -}}
+{{/* Codespaces sets its own credential helper for its token; keep HTTPS as is. */ -}}
 {{ else -}}
 [url "git://"]
     insteadOf = https://

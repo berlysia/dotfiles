@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# gh on the cloud VM (cloud_dev = "vm"): hand gh the GitHub App installation token in GH_TOKEN, then run the
+# real gh. The shell puts this directory first on PATH (dot_shell_common/init.sh, bash_env.sh). A GH_TOKEN the
+# caller set is kept.
+set -euo pipefail
+self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+real_gh=""
+IFS=: read -r -a path_dirs <<<"${PATH:-}"
+for dir in "${path_dirs[@]}"; do
+  [[ -n "$dir" && -x "$dir/gh" ]] || continue
+  [[ "$(cd "$dir" 2>/dev/null && pwd)" == "$self_dir" ]] && continue
+  real_gh="$dir/gh"
+  break
+done
+[[ -n "$real_gh" ]] || {
+  echo "gh (cloud-dev): no gh on PATH besides this wrapper" >&2
+  exit 127
+}
+
+if [[ -z "${GH_TOKEN:-}" ]]; then
+  GH_TOKEN="$("$HOME/.local/bin/cloud-dev-gh-token" token)" || exit $?
+  export GH_TOKEN
+fi
+exec "$real_gh" "$@"

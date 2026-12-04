@@ -71,12 +71,13 @@ exact = true
 checksum.sha256 = "{{ .japanese_check.dictionary.sha256 }}"
 {{ end }}
 
+{{/* On cloud machines (cloud_dev) the private externals come over HTTPS: they hold no SSH key (docs/cloud-dev.md). */}}
 {{/* private-skills: personal canon (berlysia-style, berlysia-slide). */}}
 {{/* Cloned via SSH to a holding location, then merged into ~/.claude/skills and */}}
 {{/* ~/.codex/skills by run_after_sync-skills.sh. Public dotfiles stays safe. */}}
 [".local/share/private-skills"]
 type = "git-repo"
-url = "git@github.com:berlysia/private-skills.git"
+url = "{{ if ne (dig "cloud_dev" "" .) "" }}https://github.com/{{ else }}git@github.com:{{ end }}berlysia/private-skills.git"
 refreshPeriod = "168h" # 1 week
 [".local/share/private-skills".pull]
 args = ["--ff-only"]
@@ -84,7 +85,7 @@ args = ["--ff-only"]
 {{ if ne .chezmoi.os "windows" }}
 [".local/share/quipu"]
 type = "git-repo"
-url = "git@github.com:berlysia/quipu.git"
+url = "{{ if ne (dig "cloud_dev" "" .) "" }}https://github.com/{{ else }}git@github.com:{{ end }}berlysia/quipu.git"
 refreshPeriod = "168h"
 [".local/share/quipu".pull]
 args = ["--ff-only"]
@@ -96,7 +97,7 @@ args = ["--ff-only"]
 {{ if ne .chezmoi.os "windows" }}
 [".local/share/casm"]
 type = "git-repo"
-url = "git@github.com:berlysia/casm.git"
+url = "{{ if ne (dig "cloud_dev" "" .) "" }}https://github.com/{{ else }}git@github.com:{{ end }}berlysia/casm.git"
 refreshPeriod = "168h"
 [".local/share/casm".pull]
 args = ["--ff-only"]

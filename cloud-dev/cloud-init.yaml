@@ -1,0 +1,78 @@
+#cloud-config
+# First-boot provisioning for the cloud development VM (docs/cloud-dev.md). Paste this file into the
+# "cloud-init script" field when creating the instance (Oracle Cloud A1.Flex, Ubuntu 24.04 aarch64),
+# after replacing the Tailscale auth key placeholder below with a one-off, pre-approved, tag:cloud-dev
+# key that expires within an hour. A used one-off key cannot join again, so the copy cloud-init keeps
+# on the VM is harmless.
+#
+# It does not run `chezmoi init --apply`: push the secrets first (`cloud-dev secrets push` on the local
+# machine), then apply on the VM and log in to Claude Code, Codex and agy there.
+package_update: true
+packages:
+  - git
+  - curl
+  - jq
+  - openssl
+  - rsync
+  - ca-certificates
+  - build-essential
+  - unzip
+  - zsh
+write_files:
+  # Read by home/.chezmoi.toml.tmpl: cloud_dev = "vm".
+  - path: /etc/cloud-dev
+    content: "1\n"
+    permissions: "0644"
+  # Programs on the VM must not reach the local 1Password agent when a Mac connects with ForwardAgent.
+  - path: /etc/ssh/sshd_config.d/10-cloud-dev.conf
+    content: |
+      AllowAgentForwarding no
+      PasswordAuthentication no
+    permissions: "0644"
+  - path: /usr/local/sbin/cloud-dev-firstboot
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      log() { echo "[cloud-dev-firstboot] $*" | tee -a /var/log/cloud-dev-init.log; }
+      authkey="$1"
+
+      # chezmoi, pinned and checked against the sha256 recorded here (same values as install.sh).
+      version=2.73.3
+      case "$(uname -m)" in
+        aarch64) arch=arm64 sum=c9e6a6e71eb5291018e161a8426d7c313cd2e8553c2ca4029511fec2a33bc28c ;;
+        x86_64) arch=amd64 sum=6e5827598cbfc02d132b04f95b5ea10efb5b79230e2a4a0e52df4af144a8ee9f ;;
+        *) log "unsupported architecture $(uname -m)"; exit 1 ;;
+      esac
+      work=$(mktemp -d)
+      tarball="chezmoi_${version}_linux_${arch}.tar.gz"
+      curl --proto '=https' -fsSL -o "$work/$tarball" \
+        "https://github.com/twpayne/chezmoi/releases/download/v${version}/${tarball}"
+      echo "$sum  $work/$tarball" | sha256sum -c - >/dev/null || { log "chezmoi sha256 mismatch"; exit 1; }
+      tar -xzf "$work/$tarball" -C "$work" chezmoi
+      install -m 0755 "$work/chezmoi" /usr/local/bin/chezmoi
+      rm -rf "$work"
+      log "chezmoi $version installed"
+
+      # Tailscale from its signed apt repository.
+      . /etc/os-release
+      curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${VERSION_CODENAME}.noarmor.gpg" \
+        -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+      curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${VERSION_CODENAME}.tailscale-keyring.list" \
+        -o /etc/apt/sources.list.d/tailscale.list
+      apt-get update
+      apt-get install -y tailscale
+      case "$authkey" in
+        tskey-*)
+          tailscale up --authkey="$authkey" --ssh=false
+          log "joined the tailnet as $(tailscale ip -4 2>/dev/null | head -1)"
+          ;;
+        *) log "no Tailscale auth key was pasted; join later with 'sudo tailscale up'" ;;
+      esac
+
+      # claude-rc / codex-rc are systemd user units: keep the user manager running without a login.
+      loginctl enable-linger ubuntu
+      systemctl restart ssh || systemctl restart sshd || true
+      log "done"
+runcmd:
+  - [/usr/local/sbin/cloud-dev-firstboot, "__TAILSCALE_AUTHKEY__"]

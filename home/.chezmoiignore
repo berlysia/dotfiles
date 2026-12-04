@@ -53,6 +53,30 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 .chezmoiscripts/restart-gh-auth-launchd.sh
 {{ end }}
 
+{{- /* Cloud VMs (cloud_dev = "vm") have no 1Password: git and gh use the GitHub App token helper instead of
+       gh-auth, whose wrapper would wait on a locked ghtkn agent (docs/cloud-dev.md). */}}
+{{- if eq (dig "cloud_dev" "" .) "vm" }}
+.config/gh-auth
+.config/ghtkn
+.config/mise/conf.d/gh-auth.toml
+.local/share/gh-auth
+.local/bin/keys
+.shell_common/gh_auth_unlock.sh
+.shell_common/keyring_health.sh
+.config/systemd/user/ghtkn-agent.service
+.config/systemd/user/ghtkn-agent.service.d
+.config/systemd/user/gh-org-agent.service
+.config/systemd/user/gh-org-agent.service.d
+.config/systemd/user/gh-pat-agent.service
+.config/systemd/user/gh-pat-agent.service.d
+.chezmoiscripts/reload-gh-auth-units.sh
+.chezmoiscripts/restart-gh-auth-agents.sh
+{{- else if not (dig "agent_vm" false .) }}
+{{- /* agent-vm's allowlist below already leaves these out. */}}
+.local/bin/cloud-dev-gh-token
+.local/share/cloud-dev
+{{- end }}
+
 # ssh-route (git authenticates through a Linux ssh-agent): WSL only.
 {{ if ne (includeTemplate "is-wsl" .) "true" }}
 .local/bin/git-ssh-route
@@ -80,69 +104,8 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 {{ end }}
 
 # agent-vm machines: bring in only what the VM needs, by target path (docs/decisions/0018-agent-vm-orbstack.md K17).
-{{- if dig "agent_vm" false . }}
-**
-!.bashrc
-!.bash_profile
-!.zshenv
-!.zshrc
-!.zsh
-!.zsh/**
-!.shell_common
-!.shell_common/**
-!.gitconfig
-!.gitconfig_gpg_ssh
-!.config
-!.config/git
-!.config/git/**
-!.config/mise
-!.config/mise/config.toml
-!.config/starship.toml
-!.config/ccstatusline
-!.config/ccstatusline/**
-!.config/uv
-!.config/uv/**
-!.config/pnpm
-!.config/pnpm/**
-!.npmrc
-!.yarnrc.yml
-!.aikido
-!.aikido/**
-!.apm
-!.apm/**
-!.claude
-!.claude/**
-!.codex
-!.codex/**
-!.local
-!.local/bin
-!.local/bin/hook-timing
-!.local/bin/dotfiles
-!.local/bin/formal-check
-!.local/bin/japanese-check
-!.local/bin/workflow-cli
-!.local/bin/git-worktree-create
-!.local/bin/git-worktree-deps
-!.local/bin/git-worktree-cleanup
-!.local/bin/ask-grokbot
-!.local/bin/agent-vm-node-modules
-!.local/bin/claude-task-list-id
-!.local/bin/dotfiles-feedback
-!.local/share
-!.local/share/japanese-check
-!.local/share/japanese-check/**
-!.local/share/private-skills
-!.local/share/private-skills/**
-!.chezmoiscripts/install-packages-0-prepare.sh
-!.chezmoiscripts/00-install-mise-tools.sh
-!.chezmoiscripts/10-install-hook-deps.sh
-!.chezmoiscripts/zz-verify-provisioning.sh
-!.chezmoiscripts/update-settings-json.sh
-!.chezmoiscripts/update-claude-json.sh
-!.chezmoiscripts/install-claude-plugins-8.sh
-!.chezmoiscripts/10-install-apm-skills.sh
-!.chezmoiscripts/sync-skills.sh
-!.chezmoiscripts/install-safe-chain.sh
+{{- if or (dig "agent_vm" false .) (eq (dig "cloud_dev" "" .) "codespaces") }}
+{{ includeTemplate "minimal-allowlist" (dict "private_skills" (dig "agent_vm" false .)) | trimSuffix "\n" }}
 {{- end }}
 
 # Karabiner-Elements is macOS-only.

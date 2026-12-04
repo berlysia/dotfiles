@@ -1,0 +1,128 @@
+*.md
+
+# Skill auto-approve checklist: read from the source tree by
+# scripts/skill-inventory.sh, never deployed. `*.md` above only matches the
+# root level, so this target path needs its own entry.
+.claude/skill-approvals.md
+
+# Test files - exclude from deployment
+**/*.test.ts
+
+# Patterns below match target paths (`.zsh/...`), not source names
+# (`dot_zsh/...`); a source-named line never matches anything.
+
+# Zsh completion cache files
+.zsh/.zcompdump*
+
+**/node_modules
+**/node_modules/**
+
+# Windows専用ファイル - Windows以外では無視
+
+Documents
+install-packages-*-windows.ps1
+
+
+# gh credentials (ghtkn, the org agent, the unlock tools): Linux and macOS.
+# On agent-vm the allowlist below keeps .shell_common/** (excludes win), so the two
+# shell files reach the VM; they do nothing there without ~/.config/gh-auth/config.json.
+
+
+
+Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
+.chezmoiscripts/reload-gh-auth-launchd.sh
+.chezmoiscripts/restart-gh-auth-launchd.sh
+
+
+# ssh-route (git authenticates through a Linux ssh-agent): WSL only.
+
+.local/bin/git-ssh-route
+.local/bin/git-sign-route
+.local/share/ssh-route
+.config/ssh-route
+.config/systemd/user/ssh-route-agent.service
+.shell_common/ssh_route_status.sh
+
+
+# wsl-lag-snapshot (reads Windows counters through powershell.exe): WSL only.
+
+.local/bin/wsl-lag-snapshot
+
+
+# agent-vm (OrbStack launcher) - macOS host only
+
+.local/bin/agent-vm
+.config/agent-vm
+
+
+# agent-vm-node-modules runs only inside agent-vm machines (docs/decisions/0022-agent-vm-node-modules.md)
+
+
+# agent-vm machines: bring in only what the VM needs, by target path (docs/decisions/0018-agent-vm-orbstack.md K17).
+**
+!.bashrc
+!.bash_profile
+!.zshenv
+!.zshrc
+!.zsh
+!.zsh/**
+!.shell_common
+!.shell_common/**
+!.gitconfig
+!.gitconfig_gpg_ssh
+!.config
+!.config/git
+!.config/git/**
+!.config/mise
+!.config/mise/config.toml
+!.config/starship.toml
+!.config/ccstatusline
+!.config/ccstatusline/**
+!.config/uv
+!.config/uv/**
+!.config/pnpm
+!.config/pnpm/**
+!.npmrc
+!.yarnrc.yml
+!.aikido
+!.aikido/**
+!.apm
+!.apm/**
+!.claude
+!.claude/**
+!.codex
+!.codex/**
+!.local
+!.local/bin
+!.local/bin/hook-timing
+!.local/bin/dotfiles
+!.local/bin/formal-check
+!.local/bin/japanese-check
+!.local/bin/workflow-cli
+!.local/bin/git-worktree-create
+!.local/bin/git-worktree-deps
+!.local/bin/git-worktree-cleanup
+!.local/bin/ask-grokbot
+!.local/bin/agent-vm-node-modules
+!.local/bin/claude-task-list-id
+!.local/bin/dotfiles-feedback
+!.local/share
+!.local/share/japanese-check
+!.local/share/japanese-check/**
+!.local/share/private-skills
+!.local/share/private-skills/**
+!.chezmoiscripts/install-packages-0-prepare.sh
+!.chezmoiscripts/00-install-mise-tools.sh
+!.chezmoiscripts/10-install-hook-deps.sh
+!.chezmoiscripts/zz-verify-provisioning.sh
+!.chezmoiscripts/update-settings-json.sh
+!.chezmoiscripts/update-claude-json.sh
+!.chezmoiscripts/install-claude-plugins-8.sh
+!.chezmoiscripts/10-install-apm-skills.sh
+!.chezmoiscripts/sync-skills.sh
+!.chezmoiscripts/install-safe-chain.sh
+
+# Karabiner-Elements is macOS-only.
+
+.config/karabiner
+
