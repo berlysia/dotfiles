@@ -17,7 +17,7 @@ dotfiles-feedback の CLI と運用で挙がった要望を記録する。解消
 
 ## plan-5 と plan-6 の残件
 
-提案・未定。由来: plan-5（PR #480）の実機確認、plan-6 のレビュー。決定事項は `docs/decisions/0060-dotfiles-feedback.md` にある。
+提案・未定。由来: plan-5（PR berlysia/dotfiles-archive#480）の実機確認、plan-6 のレビュー。決定事項は `docs/decisions/0060-dotfiles-feedback.md` にある。
 
 plan-5 の残件（6 点）:
 

@@ -580,7 +580,7 @@ export interface TargetQuery {
 /**
  * The gate's decision for one write target, shared by the guard and
  * `workflow-cli status <path>` so the two cannot disagree on a gated
- * target (#209-2). The guard's shortcuts for workflow documents and paths
+ * target (berlysia/dotfiles-archive#209-2). The guard's shortcuts for workflow documents and paths
  * outside the project run before this (classifyExemption, T3).
  * - allow: single-layer plan.md approved, or a plan-N.md listing the
  *   target approved (or delegated) with parent-spec-hash equal to the

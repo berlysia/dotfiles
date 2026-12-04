@@ -473,7 +473,7 @@ const hook = defineHook({
       // The workflow dir and the session id are deliberately not exported
       // (spec K4). An exported value outlives /clear in the Bash env and
       // pointed `workflow-cli` and model-written paths at the previous
-      // session's dir (#197). Bash gets them from `workflow-cli dir` and from
+      // session's dir (berlysia/dotfiles-archive#197). Bash gets them from `workflow-cli dir` and from
       // CLAUDE_CODE_SESSION_ID, which Claude Code itself keeps current.
       const envFile = process.env.CLAUDE_ENV_FILE;
       if (envFile) {

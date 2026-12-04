@@ -351,7 +351,7 @@ describe("auto-approve.ts hook behavior", () => {
     });
   });
 
-  describe("parser limits (Issue #235)", () => {
+  describe("parser limits (Issue berlysia/dotfiles-archive#235)", () => {
     it("denies a command over the length limit without classifying fragments", async () => {
       let classified = 0;
       const result = await processBashTool(

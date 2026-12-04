@@ -9,7 +9,7 @@ const REPO_ROOT = join(import.meta.dirname, "../../../../..");
 
 /**
  * Bash-side references to values the SessionStart hook no longer exports
- * (spec K4). A leftover one silently brings back #197: a model following the
+ * (spec K4). A leftover one silently brings back berlysia/dotfiles-archive#197: a model following the
  * text writes to, or passes, the previous session's dir.
  */
 const FORBIDDEN =

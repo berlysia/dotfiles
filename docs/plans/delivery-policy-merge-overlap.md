@@ -8,7 +8,7 @@
 
 ## 分かっていること
 
-- 2026-10-30 に、PR #512 に対して `delivery-policy merge 512` を background で 4 回起動し、4 プロセスが同時に待機した。結果は `0: merged #512` が 1 件、`0: already merged at ...` が 2 件、`30: PR state is MERGED` が 1 件だった。
+- 2026-10-30 に、PR berlysia/dotfiles-archive#512 に対して `delivery-policy merge 512` を background で 4 回起動し、4 プロセスが同時に待機した。結果は `0: merged berlysia/dotfiles-archive#512` が 1 件、`0: already merged at ...` が 2 件、`30: PR state is MERGED` が 1 件だった。
 - 重複の原因はエージェントの挙動にある。完了通知が届く前に出力ファイルを読み込み、`waiting:` 行しかない状態を「結果行がない」と誤認して同一コマンドを再起動した。
 - round 先頭で `readHead` が MERGED を取得すると終了コード 0 で終了する（`home/dot_claude/hooks/cli/delivery-policy.ts` の `alreadyMergedReason` 呼び出し）。
 - 同一 round 内の再読み込みで MERGED を取得し、head が待機中の sha と一致すれば `alreadyMergedReason` により 0 となる。head が異なれば 11 となる。

@@ -920,7 +920,7 @@ describe("document-workflow-guard.ts hook behavior", () => {
     });
   });
 
-  describe("parser limits (Issue #235)", () => {
+  describe("parser limits (Issue berlysia/dotfiles-archive#235)", () => {
     it("denies a Bash command over the length limit", async () => {
       const repo = createWorkflowRepo(pendingWorkflowRepo());
       envHelper.set("CLAUDE_TEST_CWD", repo);

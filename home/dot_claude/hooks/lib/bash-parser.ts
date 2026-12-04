@@ -118,7 +118,7 @@ const META_COMMANDS = {
   // Removed 'bun' - bun run/test/install are direct commands, not meta commands
 };
 
-// Limits on what the guards analyse (issue #235). A command over a limit is
+// Limits on what the guards analyse (issue berlysia/dotfiles-archive#235). A command over a limit is
 // not analysed further and the hooks deny it; the two character limits depend
 // only on the input, so the verdict is the same on every machine.
 export const MAX_COMMAND_CHARS = 32_000;

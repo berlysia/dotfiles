@@ -8,7 +8,7 @@ accepted (2026-09-30)
 
 `~/.codex/config.toml` の合成は dasel と bun に依存していた。host では、dasel が repo の `.mise.toml` から入っていないと `chezmoi apply` が失敗する。bun がないと、ユーザーの設定（`projects` の信頼設定など）が警告なく消える。VM は dasel のためだけに、ソースの `.mise.toml` を信頼していた。
 
-VM の codex の MCP の絞り込みと自己検査は、TOML を行の並びとして扱う awk と grep で実装されていた。そのため、ドット区切りのキー、インラインテーブル、複数行の値で書かれた TOML を正しく扱えない（#196）。行単位の TOML 処理は設定を破壊しうるという指摘を受けて変更した。
+VM の codex の MCP の絞り込みと自己検査は、TOML を行の並びとして扱う awk と grep で実装されていた。そのため、ドット区切りのキー、インラインテーブル、複数行の値で書かれた TOML を正しく扱えない（berlysia/dotfiles-archive#196）。行単位の TOML 処理は設定を破壊しうるという指摘を受けて変更した。
 
 使い方と回復手順は `docs/codex-config.md` にある。
 
@@ -41,14 +41,14 @@ VM の codex の MCP の絞り込みと自己検査は、TOML を行の並びと
 - **R1（初回の書式の差分）**: `toToml` の書式は dasel と違い（キーの順、下位テーブルの見出しの字下げ）、初回の apply で書式だけの差分が出る。値は変わらず、コメントは変更前から残らないため、失われるものは増えない。
 - **R2（codex が出力を読めるか）**: TOML の仕様では見出しの前の空白は許される。ただし開発ホストでは、codex の CLI が現在起動しない（インストール後にネイティブバイナリが消える。原因は未特定）。そのため「codex が合成したファイルを読める」ことの確認は、ホストではなく agent-vm の VM の中で行う。
 - **R7（ローカル日付・時刻のずれ）**: chezmoi の `fromToml` と `toToml` の往復は、タイムゾーンを持たない日付・時刻・日時を、実行環境のタイムゾーンの分だけずらし、ずれは apply のたびに累積する（chezmoi v2.72.1）。host の `~/.codex/config.toml` と repo の base・overlay には日付・時刻の値がなく、日付型のキーを使う codex の設定も知られていないため、現在の実害はない。既知の制約として `docs/codex-config.md` に記載し、`scripts/test-codex-config-merge.sh` の M9 が挙動を固定する。テンプレートの中で検出して停止する案は、見分けの根拠が chezmoi と go-toml の文書化されていない内部ラベルであり、使われない型のためにテンプレートが複雑になるため採用しない。
-- **対象外 1（`profile` と `profiles`）**: 既存のファイルの `[profiles.x]` に強制キーを書くと、codex がプロファイルの値を優先しうる（codex の実装では未確認）。現行のコードも同じ挙動で、この変更では変わらない。別の Issue として扱う（#198）。
+- **対象外 1（`profile` と `profiles`）**: 既存のファイルの `[profiles.x]` に強制キーを書くと、codex がプロファイルの値を優先しうる（codex の実装では未確認）。現行のコードも同じ挙動で、この変更では変わらない。別の Issue として扱う（berlysia/dotfiles-archive#198）。
 - **対象外 2（他の場所から読む MCP の設定）**: プロジェクトの `.codex/config.toml`、`-c` の上書き、`/etc/codex` などは、絞り込みも自己検査も対象にしない。現行の VM の許可リストも対象にしていない。
 - **対象外 3（パーサーの違い）**: 自己検査は Go の TOML パーサー（chezmoi）で読み、codex は Rust のパーサーで読む。Go のパーサーは重複したキーなどを拒むため、失敗する側に倒れる。ただし 2 つが同じファイルを違う構造に読む可能性は残る。
 - **VM の依存の減少**: VM はソースの `.mise.toml` を信頼しなくなり、VM で `.mise.toml` の env や hook が動く経路がなくなる。
 
 ## References
 
-- https://github.com/berlysia/dotfiles/issues/196
-- https://github.com/berlysia/dotfiles/issues/198
+- https://github.com/berlysia/dotfiles-archive/issues/196
+- https://github.com/berlysia/dotfiles-archive/issues/198
 - `docs/codex-config.md`
 - `docs/decisions/0018-agent-vm-orbstack.md`

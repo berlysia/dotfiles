@@ -1,6 +1,6 @@
 # gh-auth の macOS 対応の残件
 
-gh-auth を macOS に配置した作業（#705、#709、#711、#712）において、修正を見送って残した項目をまとめる。テスト高速化の件は `docs/plans/gh-auth-process-test-speed.md` に記載している。
+gh-auth を macOS に配置した作業（berlysia/dotfiles-archive#705、berlysia/dotfiles-archive#709、berlysia/dotfiles-archive#711、berlysia/dotfiles-archive#712）において、修正を見送って残した項目をまとめる。テスト高速化の件は `docs/plans/gh-auth-process-test-speed.md` に記載している。
 
 ## Linux での動作を CI で確かめる
 

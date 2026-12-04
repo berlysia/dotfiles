@@ -8,7 +8,7 @@ ADR-0089 で、pr-description が読み込みを求めるスキルを ja-core �
 
 ## Context
 
-pr-description は「執筆前に `tanteki`・`japanese-tech-writing`・`koncise` の各スキルを読み込む」と指示している。2026-10-23、モデルは PR #369 と #370 の本文を書く際に pr-description を読み込んだが、3 つのスキルはいずれも読み込まなかった。transcript の Skill 呼び出しは pr-description のみだった。
+pr-description は「執筆前に `tanteki`・`japanese-tech-writing`・`koncise` の各スキルを読み込む」と指示している。2026-10-23、モデルは PR berlysia/dotfiles-archive#369 と berlysia/dotfiles-archive#370 の本文を書く際に pr-description を読み込んだが、3 つのスキルはいずれも読み込まなかった。transcript の Skill 呼び出しは pr-description のみだった。
 
 読まなかった理由は読み忘れではなく、モデルが「3 つ読むと文脈が重い。textlint で足りる」と判断して省いたことである。指示の文言を強めても、同じ判断で再び省きうる。
 

@@ -1,14 +1,14 @@
 // lib/linear-match.ts — pure, no I/O, no imports
 //
 // Linear-time replacements for deny/ask-path regexes of the shape `X\s+.*Y` / `X.*Y`
-// (Issue #219). On a long blank run or a repeated word those regexes are
+// (Issue berlysia/dotfiles-archive#219). On a long blank run or a repeated word those regexes are
 // quadratic or worse, and a hook that runs past run-guard's timeout blocks a
 // legitimate command. Each matcher here accepts exactly the same language as
 // the regex it replaces and carries that regex as `oracle`, so differential
 // tests can compare the two over the production tables.
 //
 // Do not add a regex of the form `X\s+.*Y` / `X.*Y` to a deny/ask table; use
-// prefixThenOnLine (see Issue #219).
+// prefixThenOnLine (see Issue berlysia/dotfiles-archive#219).
 
 /** Anything with RegExp's `test`; a RegExp satisfies it structurally. */
 export interface TextMatcher {

@@ -274,7 +274,7 @@ function deletionReason(
 /**
  * Destructive operations - clear deny. Exported for the differential test
  * (linear-match-equivalence.test.ts). Do not add a regex of the form
- * `X\s+.*Y` / `X.*Y` here; use prefixThenOnLine (see Issue #219).
+ * `X\s+.*Y` / `X.*Y` here; use prefixThenOnLine (see Issue berlysia/dotfiles-archive#219).
  * `trigger` is shown as `Matched:`; review it when `pattern` changes. The
  * prefix `\s+` also matches a line break, so it never says "same line".
  */

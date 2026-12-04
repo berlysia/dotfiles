@@ -68,7 +68,7 @@ R1(e) の主な露出面は、作業ツリー全体を読む research の委譲�
 
 - ユーザーが指定した無料モデルは `opencode/deepseek-v4.1-flash-free` と `opencode/glm-5.3-flash-free` である。
 - 台帳の invocation にある `opencode:--agent=` は、起動に使った agent を表す。値は読み取り用の `worktree-read` か、書き込み用の `worktree-edit` である。
-- #479 の commit にある “until delegations carry an exposure” は、「委譲が区分を route の入力として持つまで」と読む。
+- berlysia/dotfiles-archive#479 の commit にある “until delegations carry an exposure” は、「委譲が区分を route の入力として持つまで」と読む。
 - external-ok にできる委譲の件数は未知である。route の区分表示と台帳から後で確認する。
 - 効果は、台帳の harness `opencode` の行数、ルール 0 の推奨が採用された件数、`offload.log` の `spawned` と拒否の件数で判断する。`offload.log` の形式版が異なる記録は集計から除外する。2026-11-03 に ADR-0067 で各行に `exposure` を追加した。`exposure` のキーがない行と `null` の行は、区分不明として扱う。
 - `**外部送信**` の宣言に伴う承認の手間は意図した設計である。この gate は、宣言がないまま external-ok を渡す起動を停止しない。

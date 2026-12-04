@@ -5,7 +5,7 @@
 - pre-commit は unit（`bun run test`）のみを実行する。heavy については、`.chezmoiremove` 周辺のパスを変更した際に `tests/chezmoiremove-coverage.test.mjs` を直接実行するのみである
 - pre-push は jactionlint と gitleaks のみを実行する
 - heavy の全件（`home/dot_claude/hooks/tests/heavy/` の 36 ファイルと `tests/heavy/` の 2 ファイル）を実行するのは CI と `bun run check` のみである。ローカルでは 66 秒かかった
-- PR #378 では、ADR に `.tmp/sessions/` を記載した誤りを `doc-structure.test.ts` が CI で初めて検知した。heavy を最後に実行したのが ADR 執筆前だったためである
+- PR berlysia/dotfiles-archive#378 では、ADR に `.tmp/sessions/` を記載した誤りを `doc-structure.test.ts` が CI で初めて検知した。heavy を最後に実行したのが ADR 執筆前だったためである
 
 pre-push で heavy を全件実行する案は、push のたびに約 1 分待たされるため不採用とした。
 

@@ -1,6 +1,6 @@
 # ADR の外部の事実の索引の残件
 
-`docs/adr-facts.md`（#848）を作った作業で残ったことを並べる。
+`docs/adr-facts.md`（berlysia/dotfiles-archive#848）を作った作業で残ったことを並べる。
 
 ## 索引の項目の確かさ
 

@@ -1,6 +1,6 @@
 # tailnet-ssh register-key の残件
 
-`register-key` を追加した PR #617 の時点で、未検証の項目と原因不明の不具合を記録する。
+`register-key` を追加した PR berlysia/dotfiles-archive#617 の時点で、未検証の項目と原因不明の不具合を記録する。
 解消した項目は削除し、すべて片付いたら本ファイルを削除する。
 
 ## 本物の 1Password への書き込みを確かめる

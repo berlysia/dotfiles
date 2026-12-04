@@ -226,7 +226,7 @@ else
 fi
 
 # codex 0.130.0 lets the active profile's sandbox_mode / approval_policy win over the top-level values, and a profile
-# can be selected with -p even when no top-level `profile` is set (#198). Those two keys are removed from every
+# can be selected with -p even when no top-level `profile` is set (berlysia/dotfiles-archive#198). Those two keys are removed from every
 # profile; the rest of each profile survives.
 new_case
 cat <<'EOF' | base

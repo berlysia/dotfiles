@@ -283,10 +283,10 @@ describe("deny-node-modules.ts hook behavior", () => {
     });
   });
 
-  // Issue #219: with the regex versions these shapes took seconds to minutes.
+  // Issue berlysia/dotfiles-archive#219: with the regex versions these shapes took seconds to minutes.
   describe("long repeated words", () => {
     const NM = "node" + "_modules";
-    // Issue #235: over the parser's length limit the command is not analysed.
+    // Issue berlysia/dotfiles-archive#235: over the parser's length limit the command is not analysed.
     for (const [name, command] of [
       ["mentions node_modules", NM + " cp ".repeat(25000)],
       ["does not mention it", `echo ${"a".repeat(32000)}`],

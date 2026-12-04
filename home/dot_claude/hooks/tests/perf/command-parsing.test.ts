@@ -4,7 +4,7 @@ import { checkDangerousCommand } from "../../lib/command-parsing.ts";
 
 describe("Command Parsing Library", () => {
   describe("checkDangerousCommand", () => {
-    // Issue #219: these shapes took tens of seconds with the regex versions.
+    // Issue berlysia/dotfiles-archive#219: these shapes took tens of seconds with the regex versions.
     for (const [name, cmd] of [
       [
         "a long blank run inside rm -r -f",

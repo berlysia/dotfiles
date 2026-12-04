@@ -84,7 +84,7 @@ mise の `github:` backend は、GitHub API の digest で checksum を確認し
 - claude.yml の concurrency は待ちの実行を 1 つしか持たないため、1 つの issue で作業中に 3 回以上メンションすると間の待ちは消える
 - fallow は knip と未使用 export のカウント方法が異なる（2026-10-21: knip は export 42・type 12、fallow は export 46・type 2）。`ignoreExportsUsedInFile` を有効にすると export 7・type 2 で knip から離れたため使わない。knip の「Unlisted binaries」に当たる検査は fallow にない
 - CI の job は、mise-action の `install_args` で jactionlint を導入したうえで、`mise exec "github:jdx/jactionlint@<版>"` で呼ぶ。`install_args` はバージョンを選択しないため、shim から呼ぶと「No version is set」で停止する（`ci-shellcheck.yml` が shim で動くのは、shellcheck が repo の `.mise.toml` に記載されているため）
-- PR #348 の CI で jactionlint の job が通り、online 検査は `complete` だった（2026-10-21）。崩した workflow で job が落ちることは CI では未確認である（ローカルの `lint:actions` と pre-push で確認した）
+- PR berlysia/dotfiles-archive#348 の CI で jactionlint の job が通り、online 検査は `complete` だった（2026-10-21）。崩した workflow で job が落ちることは CI では未確認である（ローカルの `lint:actions` と pre-push で確認した）
 - install-chezmoi の照合が守るのは完全性（破損、経路上の改ざん、tarball のみの差し替え）であり、真正性は守らない。twpayne/chezmoi の release 資産そのものの差し替えは検知できない
 - chezmoi のバージョンを固定したため、新しい release での退行は Renovate の PR まで CI が検知しない。action のみを変更する PR では ci-agent-vm と validate-codex-config が走らない
 
