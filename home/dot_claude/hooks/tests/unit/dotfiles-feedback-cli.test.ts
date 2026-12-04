@@ -83,7 +83,10 @@ const SEND = ["send", "--title", "t", "--target", "x", "--kind", "bug"];
 const pending = async (root: string) =>
   existsSync(join(root, "pending")) ? fs.readdir(join(root, "pending")) : [];
 
-async function redirectFixture(t: Parameters<typeof fixture>[0]) {
+async function redirectFixture(
+  t: Parameters<typeof fixture>[0],
+  origin = "git@git.corp.internal:acme/payroll-app.git",
+) {
   const f = await fixture(t);
   const checkout = join(f.dir, "d.f");
   await fs.mkdir(checkout);
@@ -101,9 +104,7 @@ async function redirectFixture(t: Parameters<typeof fixture>[0]) {
     runGit: (_args: readonly string[], cwd?: string) => ({
       ok: true,
       stdout:
-        cwd === checkout
-          ? "git@github.com:berlysia/dotfiles.git"
-          : "git@git.corp.internal:acme/payroll-app.git",
+        cwd === checkout ? "git@github.com:berlysia/dotfiles.git" : origin,
     }),
   });
   const send = () =>
@@ -148,6 +149,23 @@ it("redirect send holds without flushing; approve writes only the inner item", a
   await flush(f.deps);
   strictEqual(f.fake.issues.length, 1);
   strictEqual((await pending(f.root)).length, 0);
+});
+
+it("approve reads a hold from a public forge origin, which has no host term", async (t) => {
+  const f = await redirectFixture(t, "git@github.com:acme/payroll-app.git");
+  strictEqual(await f.send(), 0, f.err.join(""));
+  const h = await f.held();
+  const wrapper = JSON.parse(await fs.readFile(h.path, "utf8"));
+  ok(
+    !wrapper.redirect.check.some(
+      (term: { kind: string; bounded: boolean }) =>
+        term.kind === "origin-host" && !term.bounded,
+    ),
+  );
+  f.deps.confirm = async () => true;
+  strictEqual(await runCli(["approve", h.id], f.deps), 0, f.err.join(""));
+  ok(existsSync(join(f.root, "pending", `${h.id}.json`)));
+  ok(!existsSync(h.path));
 });
 
 it("approve writes the current destination stamp in the destination area", async (t) => {

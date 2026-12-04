@@ -56,6 +56,7 @@ import {
   type GhResult,
 } from "./gh.ts";
 import { classifyIssue } from "./issue-body.ts";
+import { privateOriginHost } from "./redirect-terms.ts";
 import { isFeedbackId } from "./item.ts";
 import {
   destinationArea,
@@ -66,13 +67,6 @@ import {
 } from "./spool.ts";
 
 type FeedbackErrorCode = Extract<GhResult<never>, { ok: false }>["error"];
-
-const PUBLIC_FORGE_HOSTS = new Set([
-  "github.com",
-  "gitlab.com",
-  "bitbucket.org",
-  "codeberg.org",
-]);
 
 export function redirectCheckTerms(
   url: string,
@@ -86,12 +80,9 @@ export function redirectCheckTerms(
   ];
   // A public forge's host names no company, and dotfiles feedback often has
   // to mention it, so only a private host is a term on its own.
-  if (!PUBLIC_FORGE_HOSTS.has(parsed.value.host.toLowerCase()))
-    terms.push({
-      kind: "origin-host",
-      value: parsed.value.host,
-      bounded: false,
-    });
+  const host = privateOriginHost(url);
+  if (host !== null)
+    terms.push({ kind: "origin-host", value: host, bounded: false });
   for (const [kind, value] of [
     ["repo", parsed.value.repo],
     ["owner", parsed.value.owner],
