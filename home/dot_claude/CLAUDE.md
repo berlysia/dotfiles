@@ -15,8 +15,6 @@
 パッケージマネージャーはプロジェクトの設定（lockfile や `packageManager` フィールド）に従う。以下は `pnpm` / `bun` を併記する。
 
 - **Test**: `pnpm run test` / `bun run test`
-- **Typecheck**: `pnpm run typecheck` / `bun run typecheck`
-- **Lint**: `pnpm run lint` / `bun run lint`
 - **Worktree**: `git-worktree-create <branch>`, `git-worktree-cleanup`
 - **Dev server**: `PORTLESS_PORT` が設定されている環境（agent-vm）では `portless run <dev コマンド>` で起動し、表示された URL を使用する。ポートを自分で選択しない。`portless` が失敗した場合は、別ポートで起動し直さずそのまま報告する。
 - **Temp files**: `${projectRoot}/.tmp` (gitignored)

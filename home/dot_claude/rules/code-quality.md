@@ -68,7 +68,7 @@ Do not implement backward compatibility, fallbacks, or migration shims unless ex
 ## Security
 
 - **Prohibited**: Hardcoded secrets, unvalidated inputs, suppressed errors
-- **Required**: Input validation, env vars for secrets, structured logging, all tests/lints passing
+- **Required**: Input validation, env vars for secrets, structured logging
 - Validate each input boundary so data cannot become instructions or forge output.
 - Keep unfixed weaknesses and device-to-key mappings out of public records.
 
@@ -89,7 +89,6 @@ Do not implement backward compatibility, fallbacks, or migration shims unless ex
 - Follow t-wada's TDD style (strict Red-Green-Refactor)
 - Grep existing tests for similar patterns before writing new ones
 - Code started through an entrypoint (hooks, CLIs) has at least one test that launches it as a process, so the entrypoint wiring is exercised; unit tests of the exported functions pass even when the entrypoint never runs
-- Tests must pass before commits
 - Break the guarded condition and confirm the intended assertion fails; passing alone proves little.
 - Isolate HOME, XDG paths, and inherited environment in test children so tests cannot touch live state.
 
