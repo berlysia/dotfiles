@@ -15,6 +15,7 @@ import { classify } from "./lib/classify.ts";
 import { CMD } from "./lib/commands.ts";
 import { readConfig } from "./lib/config.ts";
 import { readOrgs } from "./lib/orgs.ts";
+import { isDeliveryPolicyQuery } from "./lib/delivery-policy-queries.ts";
 import { isHuman } from "./lib/human.ts";
 import { resolveOwner, readRemote } from "./lib/owner.ts";
 import { markerLine, readMarker } from "./lib/pending-marker.ts";
@@ -265,6 +266,13 @@ async function main(): Promise<never> {
     args[0] === "pr" &&
     args[1] === "merge";
 
+  // delivery-policy marks its GraphQL reads, whose owner the wrapper cannot
+  // read; only its fixed query texts count (lib/delivery-policy-queries.ts).
+  const deliveryPolicyRead =
+    env.GH_AUTH_CALLER === "delivery-policy-read" &&
+    access === "read" &&
+    isDeliveryPolicyQuery(args);
+
   const decision = selectSource({
     owner,
     access,
@@ -272,6 +280,7 @@ async function main(): Promise<never> {
     approved,
     humanAsked,
     deliveryPolicyMerge,
+    deliveryPolicyRead,
     requested,
   });
   for (const warning of decision.warnings) say(warning);

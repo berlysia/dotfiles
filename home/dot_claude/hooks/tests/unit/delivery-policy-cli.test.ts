@@ -39,6 +39,8 @@ const T0 = Date.parse("2026-10-23T00:00:00.000Z");
 
 interface World {
   repoStatus: number;
+  /** `isInOrganization` of the repo; its owner login stays the fixture's. */
+  inOrg: boolean;
   viewer: string;
   /** Consumed one per head-sha read; the last one repeats. */
   shas: string[];
@@ -71,6 +73,7 @@ interface World {
 function freshWorld(): World {
   return {
     repoStatus: 0,
+    inOrg: false,
     viewer: "berlysia",
     shas: [SHA_A],
     pr: {
@@ -157,7 +160,7 @@ describe("delivery-policy CLI", () => {
         JSON.stringify({
           nameWithOwner: "berlysia/dotfiles",
           owner: { id: "x", login: "berlysia" },
-          isInOrganization: false,
+          isInOrganization: world.inOrg,
           defaultBranchRef: { name: "main" },
           url: "https://github.com/berlysia/dotfiles",
         }),
@@ -707,6 +710,111 @@ describe("delivery-policy CLI", () => {
     assert.equal(readFileSync(ledgerPath(home), "utf8"), narrowed);
   });
 
+  describe("an organization repo and deliveryPolicyOrgs", () => {
+    // The fixture's owner login is reused as the org name.
+    const declare = (deliveryPolicyOrgs: string[]) => {
+      mkdirSync(join(home, ".config", "gh-auth"), { recursive: true });
+      writeFileSync(
+        join(home, ".config", "gh-auth", "orgs.json"),
+        JSON.stringify({ orgs: ["berlysia"], deliveryPolicyOrgs }),
+      );
+    };
+
+    it("merges a PR of a declared org", async () => {
+      world.inOrg = true;
+      world.viewer = "member";
+      world.pr.author = "member";
+      declare(["berlysia"]);
+      record("merge");
+      assert.equal(await run("merge", "5"), 0);
+      assert.equal(mergeCalls().length, 1);
+    });
+
+    it("an org that is not declared is 30 without gh pr merge", async () => {
+      world.inOrg = true;
+      declare([]);
+      record("merge");
+      assert.equal(await run("merge", "5"), 30);
+      assert.match(lastLine() ?? "", /deliveryPolicyOrgs/);
+      assert.match(lastLine() ?? "", /delivery-policy ask/);
+      assert.equal(mergeCalls().length, 0);
+    });
+
+    it("ask offers only local as the method for an undeclared org, and the usual question for a declared one", async () => {
+      world.inOrg = true;
+      declare([]);
+      assert.equal(await run("ask"), 0);
+      assert.deepEqual(JSON.parse(out), {
+        questions: buildDeliveryPolicyQuestion(
+          "berlysia/dotfiles",
+          "https://github.com/berlysia/dotfiles",
+          false,
+        ),
+      });
+      out = "";
+      declare(["berlysia"]);
+      assert.equal(await run("ask"), 0);
+      assert.deepEqual(JSON.parse(out), {
+        questions: buildDeliveryPolicyQuestion(
+          "berlysia/dotfiles",
+          "https://github.com/berlysia/dotfiles",
+        ),
+      });
+    });
+
+    it("Codex ask leaves merge and direct out for an undeclared org, and sync refuses them", async () => {
+      world.inOrg = true;
+      declare([]);
+      const id = "01a1a56b-fc9e-77d3-86c3-51453de75951";
+      const dir = join(home, ".codex", "sessions", "2026", "10", "23");
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, `rollout-test-${id}.jsonl`);
+      const meta = JSON.stringify({
+        timestamp: new Date(T0 - 1000).toISOString(),
+        type: "session_meta",
+        payload: { id, cwd: home, source: "cli" },
+      });
+      writeFileSync(path, `${meta}\n`);
+      const codexSession = resolveCodexSession({
+        threadId: id,
+        codexHome: join(home, ".codex"),
+      });
+      const codexDeps: DeliveryPolicyCliDeps = { ...deps(), codexSession };
+      assert.equal(await runDeliveryPolicyCli(["ask"], codexDeps), 0);
+      const details = JSON.parse(out) as {
+        nonce: string;
+        scopes: Array<{ label: string }>;
+      };
+      assert.deepEqual(
+        details.scopes.map((scope) => scope.label),
+        ["commit", "push", "pr", "local"],
+      );
+      writeFileSync(
+        path,
+        `${meta}\n${JSON.stringify({
+          timestamp: new Date(T0 + 1000).toISOString(),
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            id: "user-delivery-answer",
+            content: [
+              {
+                type: "input_text",
+                text: `delivery-policy berlysia/dotfiles direct ${details.nonce}`,
+              },
+            ],
+          },
+        })}\n`,
+      );
+      out = "";
+      wall = T0 + 2000;
+      assert.equal(await runDeliveryPolicyCli(["sync"], codexDeps), 40);
+      assert.match(err, /deliveryPolicyOrgs/);
+      assert.equal(existsSync(ledgerPath(home)), false);
+    });
+  });
+
   it("prints usage to stdout with 0 for a lone --help or -h", async () => {
     for (const flag of ["--help", "-h"]) {
       out = "";
@@ -1140,7 +1248,7 @@ describe("delivery-policy CLI", () => {
       assert.equal(mergeCalls().length, 1);
     });
 
-    it("passes the caller marker only to the checked pr merge call", async () => {
+    it("passes the merge marker only to the checked pr merge call and the read marker only to GraphQL reads", async () => {
       record("merge");
       assert.equal(await run("merge", "5"), 0);
       const mergeIndex = calls.findIndex(
@@ -1156,8 +1264,15 @@ describe("delivery-policy CLI", () => {
         calls.some((args) => args[0] === "api" && args[1] === "graphql"),
       );
       for (const [index, options] of ghOptions.entries()) {
-        if (index !== mergeIndex)
-          assert.equal(options?.env, undefined, calls[index]?.join(" "));
+        if (index === mergeIndex) continue;
+        const args = calls[index] ?? [];
+        if (args[0] === "api" && args[1] === "graphql")
+          assert.deepEqual(
+            options?.env,
+            { GH_AUTH_CALLER: "delivery-policy-read" },
+            args.join(" "),
+          );
+        else assert.equal(options?.env, undefined, args.join(" "));
       }
     });
 

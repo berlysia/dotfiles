@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  writeFileSync,
   rmSync,
   realpathSync,
 } from "node:fs";
@@ -92,6 +94,84 @@ describe("delivery-policy-recorder", () => {
     existsSync(ledgerPath(home))
       ? readFileSync(ledgerPath(home), "utf-8").split("\n").filter(Boolean)
       : [];
+
+  describe("an organization repo and deliveryPolicyOrgs", () => {
+    const ORG_VIEW = JSON.stringify({
+      nameWithOwner: "acme-corp/app",
+      owner: { id: "x", login: "acme-corp" },
+      isInOrganization: true,
+      defaultBranchRef: { name: "main" },
+      url: "https://github.com/acme-corp/app",
+    });
+    const declare = (deliveryPolicyOrgs: string[]) => {
+      mkdirSync(join(home, ".config", "gh-auth"), { recursive: true });
+      writeFileSync(
+        join(home, ".config", "gh-auth", "orgs.json"),
+        JSON.stringify({ orgs: ["acme-corp"], deliveryPolicyOrgs }),
+      );
+    };
+    const orgQuestions = (mergeAllowed: boolean) =>
+      buildDeliveryPolicyQuestion(
+        "acme-corp/app",
+        "https://github.com/acme-corp/app",
+        mergeAllowed,
+      );
+    const orgAnswer = (
+      mergeAllowed: boolean,
+      reach: string,
+      method: string,
+    ) => {
+      const qs = orgQuestions(mergeAllowed);
+      return {
+        questions: qs,
+        answers: {
+          [(qs[0] as { question: string }).question]: reach,
+          [(qs[1] as { question: string }).question]: method,
+        },
+      };
+    };
+
+    it("an org that is not declared records local", async () => {
+      repoView = ORG_VIEW;
+      declare([]);
+      const { output } = await fire(orgAnswer(false, "merge", "local"));
+      assert.match(
+        output?.systemMessage ?? "",
+        /acme-corp\/app を local と記録した/,
+      );
+      assert.equal(ledgerLines().length, 1);
+    });
+
+    it("an org that is not declared does not record merge typed in as Other", async () => {
+      repoView = ORG_VIEW;
+      declare([]);
+      for (const method of ["via-pr", "no-pr"]) {
+        const { output } = await fire(orgAnswer(false, "merge", method));
+        assert.match(output?.systemMessage ?? "", /記録していない/);
+        assert.match(output?.systemMessage ?? "", /deliveryPolicyOrgs/);
+      }
+      assert.equal(ledgerLines().length, 0);
+    });
+
+    it("a declared org records merge from the same question as a personal repo", async () => {
+      repoView = ORG_VIEW;
+      declare(["acme-corp"]);
+      const { output } = await fire(orgAnswer(true, "merge", "via-pr"));
+      assert.match(
+        output?.systemMessage ?? "",
+        /acme-corp\/app を merge と記録した/,
+      );
+    });
+
+    it("a declaration removed between ask and the answer is not recorded and says why", async () => {
+      repoView = ORG_VIEW;
+      declare([]);
+      const { output } = await fire(orgAnswer(true, "merge", "via-pr"));
+      assert.match(output?.systemMessage ?? "", /記録していない/);
+      assert.match(output?.systemMessage ?? "", /ask の後で/);
+      assert.equal(ledgerLines().length, 0);
+    });
+  });
 
   it("maps the two answers to one scope, one ledger line each", async () => {
     const pairs: Array<[string, string, string]> = [

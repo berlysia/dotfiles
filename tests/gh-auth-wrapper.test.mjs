@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { issueApproval } from "../home/dot_claude/hooks/implementations/gh-approval-mark.ts";
 import { approvalsDir } from "../home/dot_local/share/gh-auth/lib/approval.ts";
 import { agentServiceHint } from "../home/dot_local/share/gh-auth/lib/platform.ts";
+import { DELIVERY_POLICY_QUERIES } from "../home/dot_local/share/gh-auth/lib/delivery-policy-queries.ts";
 import {
   setup,
   assertGhRan,
@@ -199,6 +200,43 @@ describe("gh-auth wrapper process", () => {
     });
     assertGhRan(org, "org");
     assert.deepEqual(org.agentRequests, [{ op: "get", kind: "org" }]);
+
+    // delivery-policy's own GraphQL read of a used org's PR, with its mark;
+    // the same mark on any other query text changes nothing.
+    const [dpQuery] = [...DELIVERY_POLICY_QUERIES];
+    const dpArgs = [
+      "api",
+      "graphql",
+      "-f",
+      `query=${dpQuery}`,
+      "-f",
+      "owner=dwango",
+      "-f",
+      "name=private",
+      "-F",
+      "number=1",
+    ];
+    const dpRead = await invoke(dpArgs, {
+      cwd: ctx.selfRepo,
+      env: { GH_AUTH_CALLER: "delivery-policy-read" },
+    });
+    assertGhRan(dpRead, "org");
+    assert.doesNotMatch(dpRead.stderr, /GH_AUTH_SOURCE=org/);
+    const dpUnmarked = await invoke(dpArgs, { cwd: ctx.selfRepo });
+    assertGhRan(dpUnmarked, "ghtkn");
+    const dpOtherQuery = await invoke(
+      [
+        "api",
+        "graphql",
+        "-f",
+        'query={repository(owner:"dwango",name:"private"){id}}',
+      ],
+      {
+        cwd: ctx.selfRepo,
+        env: { GH_AUTH_CALLER: "delivery-policy-read" },
+      },
+    );
+    assertGhRan(dpOtherQuery, "ghtkn");
 
     const self = await invoke(["api", "user"], { cwd: ctx.selfRepo });
     assertGhRan(self, "ghtkn");

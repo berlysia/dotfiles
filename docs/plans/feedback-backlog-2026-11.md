@@ -16,22 +16,6 @@
 - 判断すること: #27 は、公開判定を push・commit・PR に実際に含まれる文書へ絞るかを決定する。git の起動と ADR-0047 の設計変更を伴うため、Document Workflow で計画を作成する。それまでは `exclude` で回避できる。#35 は、文章系スキルの読み込み量を削減するか（文書の種類や長さに応じて読み込み量を変える等）を決定する。
 - 対象: dotfiles
 
-## delivery-policy が会社の org のリポジトリで取り込みまで進めない
-
-- 対象（Feedback-Id）:
-  - 20261125T084514Z-a100a8f52b8e
-  - 20261125T084948Z-796640503027
-  - 20261125T084949Z-3d83795e5e98
-  - 20261125T084949Z-52dcfdb1c443
-- 現状（owner と org の門）: `lib/delivery-policy.ts` の `decideMerge` と `decideLandOwner` が対象である。どちらも、viewer が repo の owner でないときと `isInOrganization` のときに、無条件で 30 を返す。gh-auth の `orgs.json` は読まない。一方、`ask` は org のリポジトリでも `merge` と `direct` を選択肢に出す。利用者はそれを記録できる。そのため、記録した範囲が取り込みの時点で必ず 30 になる。
-- 現状（記述との食い違い）: delivery-policy スキルの exit 31 の項と CLI のコメント（gh-auth spec K9）の記述は次のとおりである。会社の org の PR も delivery-policy が merge する。承認が要る場合は `GH_APPROVED=1 gh pr merge ... reason approval-required` の 31 を返すという。しかし上記の門が先に止めるため、この経路には到達しない。`land` には承認を経由する経路そのものがない。
-- 現状（読み取りの認証元）: `merge` と `wait` は head sha を GraphQL（`gh api graphql`）で読む。used org の private repo に触れる GraphQL を App token で実行すると、gh-auth は `GH_AUTH_SOURCE=org` での再実行を勧めて失敗させる。delivery-policy はこの失敗を 4 回再試行し、40 で終わる。guard は `GH_AUTH_SOURCE=org` を前置きした `delivery-policy` の呼び出しを拒否する。そのため、エージェントは勧められた回避を実行できない。
-- 判断すること: 会社の org のリポジトリを、delivery-policy の `merge` と `land` の対象に含めるかを決定する。
-  - 含める場合: `orgs.json` の org で owner と org の門を外し、書き込みの承認を gh wrapper（merge）と承認 hook（land の push）に委ねる。CLI の内部で GraphQL の読み取りに `GH_AUTH_SOURCE=org` を使うか、gh-auth の失敗理由を見て読み直す。
-  - 含めない場合: org のリポジトリでは `ask` が `merge` と `direct` を選択肢から外す（または「取り込みは通らない」と添える）。あわせて、スキルの exit 31 の company-org の記述と CLI のコメントを削除する。
-  - どちらの場合も、30 の理由には、org のリポジトリでは pr まで進められることと、記録をやり直す手順を示す。
-- 対象: dotfiles
-
 ## dotfiles-feedback approve の確認が形だけになる
 
 - 対象（Feedback-Id）: 20261125T084515Z-4f28ef1dc95c

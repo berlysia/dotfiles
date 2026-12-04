@@ -441,6 +441,8 @@ export function syncCodexDeliveryPolicyAnswer(options: {
   repo: string;
   session: CodexSession;
   at: string;
+  /** Why the repo cannot take this scope now (deliveryPolicyOrgs), or null. */
+  refuseScope?: (scope: Scope) => string | null;
 }):
   | { kind: "recorded" | "consumed"; scope: Scope }
   | { kind: "pending" }
@@ -489,6 +491,8 @@ export function syncCodexDeliveryPolicyAnswer(options: {
       if (scope !== null) answer = { message, scope };
     }
     if (answer === null) return { kind: "pending" };
+    const refused = options.refuseScope?.(answer.scope) ?? null;
+    if (refused !== null) return { kind: "stale", reason: refused };
     if (syncAt < timestamp(answer.message.at, "answer"))
       throw new Error("sync timestamp predates the verified user answer");
 
