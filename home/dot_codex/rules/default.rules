@@ -212,9 +212,21 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["casm", ["thread", "memory"], "read"],
+    pattern = ["casm", "thread", ["read", "list"]],
     decision = "allow",
-    justification = "Reads a thread or the project memory",
+    justification = "Reads one thread or lists the threads",
+)
+
+prefix_rule(
+    pattern = ["casm", "memory", "read"],
+    decision = "allow",
+    justification = "Reads the project memory",
+)
+
+prefix_rule(
+    pattern = ["casm", "project", "list"],
+    decision = "allow",
+    justification = "Lists the projects",
 )
 
 prefix_rule(
@@ -236,9 +248,21 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["casm", ["project", "hub"]],
+    pattern = ["casm", "project", "init"],
     decision = "prompt",
-    justification = "Creates a project or runs the hub, which starts workers",
+    justification = "Creates a project",
+)
+
+prefix_rule(
+    pattern = ["casm", "hub"],
+    decision = "prompt",
+    justification = "Runs the hub, which starts workers",
+)
+
+prefix_rule(
+    pattern = ["casm", "watch"],
+    decision = "forbidden",
+    justification = "The person's own screen: it answers cards, so an agent does not run it",
 )
 
 prefix_rule(
