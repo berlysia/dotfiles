@@ -37,7 +37,7 @@ self-memory propose --kind <interaction|activity|interest> \
 
 - 利用者が言ったことだけを書く。推測や一般論は書かない。迷ったら提案しない。
 - 表面の決め事ではなく、その背後にある原則を書く。title に原則、本文に理由と適用例を書く（例: title「主言語のエコシステムで完結する道具を選ぶ」、適用例「TS のプロジェクトで TLA+ には tla-ts を使う」）。
-- クラウドなど clone が無い環境では `--via-api` を付ける。
+- clone が無い環境では `--via-api` を付ける。ただし Claude Code のクラウドでは、proxy が API での branch の作成を拒む。そこでは `~/.local/share/self-memory` に clone し、`--via-api` なしで実行する。
 - `--since` を省くと今日の日付になる。id は CLI が作る。
 - 改行・制御文字・ゼロ幅文字を含む値と、生活の事情に当たる語を含む値は exit 2 で拒否し、push しない。
 - 同じ id が main にあれば exit 3。
