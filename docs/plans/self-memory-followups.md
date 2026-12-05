@@ -10,6 +10,13 @@ awai は awai で利用者についての記憶を持つ。self-memory とは次
 - awai から self-memory へ: awai は C-profile の公開版の項目を PR で提案する。対象は本人の発言と照合が取れた（supported）interaction・activity・interest だけである。`origin: awai` を付け、id は `awai-<awai の項目 id>` にする。DM 版と `user_profile_candidates` は送らない。マージは利用者が行う。
 - awai は dotfiles の `self-memory` CLI に依存しない。契約は private リポジトリの README の「entry の形式」節（schema 1）と branch 名 `self-memory/<id>` だけである。awai は GitHub の API で同じ形の PR を作ればよい。dotfiles 側の読み手は形に合わない entry を invalid として外す。awai 側に誤りがあっても索引は壊れない。awai 側の実装のときに、README の形式と `home/dot_claude/hooks/tests/unit/self-memory.test.ts` の fixture を突き合わせる。
 
+## 上の層（考え方の癖・傾向）
+
+接し方や活動・関心のさらに上に、利用者の考え方の癖や傾向がある。仕事から見えるものと普段の会話から見えるものは、根が共通かもしれないし違うかもしれない（利用者、2026-12-05）。一足飛びには作らず、次の 2 点を今から守る。
+
+- entry の `source` と `origin` に、仕事から見えたのか（コーディングエージェント）、会話から見えたのか（awai）を残す。後で両方に出る根と片方だけの根を見分けるため。
+- 傾向は本人の発言ではなく推定である。self-memory の事実とは混ぜず、本人が確かめたものだけを entry にする。推定を育てる側は awai の人物像（portrait）と組み合わせるのが自然。
+
 ## private リポジトリの設定
 
 - main への直接の push を禁じる ruleset（PR 必須）を付けるかを、利用者が決める。初期化の commit だけは main へ直接入れた。
