@@ -30,6 +30,8 @@ export const NON_DELEGATION_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "review",
   "route",
   "pending",
+  "casm-route",
+  "casm-record",
   "help",
   "-h",
   "--help",

@@ -1,6 +1,6 @@
 ---
 name: casm
-description: 別のツールの coding agent（Claude Code・Codex・Antigravity の agy）を worker として起動し、実装・調査・レビュー・第二の意見・独立した並行作業を頼むとき、または起動済みの worker を再開・待機・確認・取り込みするときに使う。同じツールの subagent で足りる作業や、人との対話が要る作業には使わない。
+description: 別のツールの coding agent（Claude Code・Codex・Antigravity の agy）を worker として起動し、実装・調査・レビュー・第二の意見・独立した並行作業を頼むとき、または起動済みの worker を再開・待機・確認・取り込みするとき、casm のプロジェクト（調整役とスレッド、カード、記憶）を使うときに使う。同じツールの subagent で足りる作業や、人との対話が要る作業には使わない。
 ---
 
 # casm
@@ -56,6 +56,33 @@ casm prune [--days 7]                                                           
 - `worktree.error` があれば、casm の commit が失敗している（git の利用者設定が無いなど）。変更は `worktree.path` に未 commit で残っている。この場合は未検証扱いとし、`worktree.path` の差分を直接確かめる。
 - 検証用の使い捨てリポジトリで既定 `worktree` モードを試した後は、削除の順序に注意する。一時 repo を `rm -rf` する前に `git -C <repo> worktree remove --force <worktree.path>` で隔離 worktree を撤去する。リポジトリを先に消すと孤立ディレクトリが残り、`casm prune` の失敗要因になる。
 
+## プロジェクト（調整役とスレッド）
+
+`casm project` は、調整役（`coord`）とスレッド（作業 1 件の worker）を帳簿で結ぶ。スレッドは人に 2〜4 択のカードで聞き、人が答えると同じセッションが続きから進む。仕組みの詳細は casm の README の「プロジェクト」の節にある。
+
+```bash
+casm project init <p> --cwd <repo> [--coordinator claude|codex] [--agents claude,codex]
+casm say <p> -- "<調整役への依頼>"                     # 調整役に頼む
+casm thread new <p> <agent> [--title <t>] [--read-only] [--after <thread>] -- "<brief>"   # 直接スレッドを立てる
+casm thread send <p> <thread> -- "<追加の依頼>"
+casm inbox <p> [--json]                                # 返信、答えの無いカード、スレッドの状態
+casm thread read <p> <thread> [--json]
+casm hub run --project <p> --once                      # 出来事を届けて起こす（1 巡）
+casm memory read <p> [<topic>]                         # プロジェクトの記憶
+casm files list <p>                                    # 棚
+```
+
+- **人だけが打つもの**: `answer`・`thread close`・`coordinator renew`・`memory write`・`files add` は、端末から人が打ったときだけ通る。agent から打つと終了コード 13 で止まる。agent は打たない。カードが出たら、カードの id と 1 始まりの番号つきの選択肢を人に示し、`casm answer <p> <card> <番号>` を人に打ってもらう。
+- **柵であり境界ではない**: 人の判定は、端末と agent の印の有無で見る。同じ uid のプロセスは擬似端末を作れるので、破ろうとする agent は止められない。境界は人の窓口を作る段 5 で設ける。
+- **発言の出所**: 対話セッションから `say` や `thread send` を打つと、帳簿の origin は `agent` になる。人の発言として扱われない。
+- **スレッドの agent の選び方**: 既存の委譲の判断（`model-offloading`）に従う。依存は `--after <thread>` で書き、相手が review_ready か done になってから始まる。
+- **振り分けと記録**: `project.json` に次の 2 つを書く。調整役の `auto` の依頼は delegation の判定で振り分けられ、閉じたスレッドの採否は delegation の台帳に残る。
+  - `"router": {"command": ["delegation", "casm-route"]}`
+  - `"recorder": {"command": ["delegation", "casm-record"]}`
+- **記憶**: 読むのは `casm memory read`。書くのは調整役の `@casm` の `memory.propose`（調整役の提案はそのまま入る）か、人の `casm memory write`。
+- **compact**: 調整役の文脈が長くなると hub が引き継ぎを頼み、新しいセッションに替える。人の操作は要らない。スレッドは替えず、inbox に `長い` と出る。
+- **取り込み**: スレッドのブランチは「書いた結果を取り込む」の節と同じく merge か cherry-pick で取り込む。取り込んだら、人に `casm thread close <p> <thread> --verdict adopted` を頼む。
+
 ## brief の書き方
 
 worker は会話の文脈を持たず、人に質問できない。brief だけで完結するように、目的、対象のパス、返してほしい形（箇条書き、根拠の位置）、実行してよいテストの範囲、やらないことを書く。
@@ -81,5 +108,6 @@ worker は会話の文脈を持たず、人に質問できない。brief だけ�
 | 5          | 書き込み境界を確かめていない agent と OS の組み合わせか、`--cwd` が git repository の外（`--in-place` では worktree の最上位でない）。`--read-only` で頼む |
 | 6          | 深さの上限。自分で作業するか、呼び出し元へ返す                                                                                                             |
 | 11         | `agent-board` が使えない。`--board` を外すか、`chezmoi apply` を利用者に頼む                                                                               |
+| 13         | 人だけが打てるコマンド（`answer` など）を agent が打った。カードの id と選択肢を人に示して打ってもらう                                                     |
 
 ほかの終了コードと `send` の使い方は `casm --help` と casm の README を見る。

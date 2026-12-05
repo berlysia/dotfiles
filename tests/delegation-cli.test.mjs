@@ -1042,7 +1042,7 @@ describe("delegation cli: pending", { concurrency: 4 }, () => {
       const help = (await sb.run(["--help"])).stdout;
       const block = help.split("Commands:\n")[1].split("\n\n")[0];
       const listed = new Set(
-        [...block.matchAll(/^ {2}([a-z]+)/gm)].map((m) => m[1]),
+        [...block.matchAll(/^ {2}([a-z][a-z-]*)/gm)].map((m) => m[1]),
       );
       assert.ok(listed.has("pending") && !listed.has("offload"));
       const unplaced = [...listed].filter(

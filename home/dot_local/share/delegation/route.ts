@@ -124,6 +124,8 @@ type Chosen = {
   line: string;
   dest: External | "sonnet" | "wait" | null;
   destination: DestinationName | null;
+  /** For a wait: when the blocking window resets (ISO), if known. */
+  until?: string;
 };
 
 export type RecordPick = {
@@ -506,6 +508,7 @@ function ruleThree(
   return {
     dest: "wait",
     destination: null,
+    until: new Date(latest.at).toISOString(),
     line: `推奨: 待機 [ルール 3: 使える委譲先がない] claude ${window} のリセット ${localResetTime(latest.at, latest.weekly)}`,
   };
 }
@@ -565,16 +568,9 @@ function failureLine(
   ).line.replace(/^推奨:/, "失敗時:");
 }
 
-/** Everything printed is an enum, a number, or a display name: never stored free text. */
-export function buildRoute(input: RouteInput): string[] {
+function decide(input: RouteInput) {
   const { kind, size, now, folded, paces } = input;
   const harness = input.harness ?? "claude";
-  const out: string[] = [ROUTE_HEADER];
-  if (input.ledgerLarge) out.push("台帳が大きい。分割を検討");
-  if (folded.exclusions.length > 0) {
-    out.push(`集計から外した: ${folded.exclusions.length} 件`);
-  }
-
   const groups = groupsForCell(folded, kind, size, now, DEFAULT_SINCE_DAYS);
   const excluded = input.excluded;
   const usable: Usable = (d) =>
@@ -587,6 +583,35 @@ export function buildRoute(input: RouteInput): string[] {
     recordPick ??
     ruleTwoResult?.chosen ??
     ruleThree(now, paces, kind, harness, usable);
+  return { harness, groups, usable, recordPick, ruleTwoResult, pick };
+}
+
+/** The recommendation as values, for callers that are programs (casm's router). */
+export type RouteChoice =
+  | { wait: true; until: string | null }
+  | { wait: false; dest: "sonnet" | External; destination: Destination | null };
+export function chooseRoute(input: RouteInput): RouteChoice {
+  const { pick } = decide(input);
+  if (pick.dest === "wait" || pick.dest === null)
+    return { wait: true, until: pick.until ?? null };
+  return {
+    wait: false,
+    dest: pick.dest,
+    destination:
+      pick.destination === null ? null : DESTINATIONS[pick.destination],
+  };
+}
+
+/** Everything printed is an enum, a number, or a display name: never stored free text. */
+export function buildRoute(input: RouteInput): string[] {
+  const { kind, size, now, folded, paces } = input;
+  const out: string[] = [ROUTE_HEADER];
+  if (input.ledgerLarge) out.push("台帳が大きい。分割を検討");
+  if (folded.exclusions.length > 0) {
+    out.push(`集計から外した: ${folded.exclusions.length} 件`);
+  }
+  const { harness, groups, usable, recordPick, ruleTwoResult, pick } =
+    decide(input);
   out.push(pick.line);
   if (
     ruleTwoResult !== null &&
