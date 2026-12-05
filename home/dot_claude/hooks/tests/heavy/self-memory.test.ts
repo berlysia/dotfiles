@@ -18,7 +18,7 @@ import type { RunGhFn } from "../../lib/self-memory/propose.ts";
 
 const entry = (id: string, over: Partial<SelfEntry> = {}): SelfEntry => ({
   id,
-  kind: "preference",
+  kind: "interaction",
   title: `title ${id}`,
   since: "2026-12-05",
   source: "test",
@@ -211,7 +211,7 @@ describe("self-memory propose (local)", () => {
   const args = [
     "propose",
     "--kind",
-    "preference",
+    "interaction",
     "--title",
     "t",
     "--body",
@@ -229,7 +229,7 @@ describe("self-memory propose (local)", () => {
       ok(
         w
           .git(w.bare, "branch", "--list")
-          .includes("self-memory/preference-20261205-a1b2c3"),
+          .includes("self-memory/interaction-20261205-a1b2c3"),
       );
       strictEqual(
         w.git(w.clone, "symbolic-ref", "--short", "HEAD").trim(),

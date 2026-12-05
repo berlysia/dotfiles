@@ -33,6 +33,7 @@ Document Workflow 未承認時の Claude Code では、生 `codex` 起動は拒�
 
 ## 運用ルール
 
+- 委譲先や外部の道具に渡す権限は、価格ではなくデータの扱い（保持・学習に使われるか）で絞る。学習に使われうる委譲先には、web・bash・秘密や非公開のコードを読める権限を渡さない。データを保持・学習しない契約の委譲先や、外へ送らないローカルのモデルには、この理由での制限をかけない。
 - Document Workflow の reviewer は round ごとに `delegation route --kind review` を実行する。
   独立レビューは `reviewer-casm-run.ts` または各 harness の native 経路を使う。
   `/document-workflow-reference`「casm 経由の独立レビュー（3 起点共通）」を参照する。

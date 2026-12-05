@@ -7,7 +7,7 @@
 awai は awai で利用者についての記憶を持つ。self-memory とは次の 2 つの向きで共有する。awai 側の実装は awai のリポジトリで行う。
 
 - self-memory から awai へ: awai は main に commit 済みの entry を「本人が述べた事実」として読む。`origin: awai` の entry は読み戻さない（awai の推定を本人の言葉と取り違える循環を避ける）。
-- awai から self-memory へ: awai は C-profile の公開版の項目を PR で提案する。対象は本人の発言と照合が取れた（supported）activity・interest・preference だけである。`origin: awai` を付け、id は `awai-<awai の項目 id>` にする。DM 版と `user_profile_candidates` は送らない。マージは利用者が行う。
+- awai から self-memory へ: awai は C-profile の公開版の項目を PR で提案する。対象は本人の発言と照合が取れた（supported）interaction・activity・interest だけである。`origin: awai` を付け、id は `awai-<awai の項目 id>` にする。DM 版と `user_profile_candidates` は送らない。マージは利用者が行う。
 - awai は dotfiles の `self-memory` CLI に依存しない。契約は private リポジトリの README の「entry の形式」節（schema 1）と branch 名 `self-memory/<id>` だけである。awai は GitHub の API で同じ形の PR を作ればよい。dotfiles 側の読み手は形に合わない entry を invalid として外す。awai 側に誤りがあっても索引は壊れない。awai 側の実装のときに、README の形式と `home/dot_claude/hooks/tests/unit/self-memory.test.ts` の fixture を突き合わせる。
 
 ## private リポジトリの設定
