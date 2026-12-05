@@ -41,3 +41,14 @@ Renovate の PR が出たとき、または TLC の新リリースを利用し�
 
 - `bun run test:heavy` をローカルで実行する（CI では実 solver を使用するテストが skip になる）。
 - jar を更新する場合は、`.chezmoiexternal.toml.tmpl` のバージョンと sha256 を更新する。さらに verdict の写像（`lib/verdict.mjs`）と TLC バージョン行（`lib/version.mjs`）を、上流の終了コード定義と照合して修正する。
+
+## symlink の `.tmp` の下でも既定の置き場を使えるようにする
+
+`git-worktree-create` を一度でも使ったリポジトリでは、`.tmp` がリポジトリ外の共有ディレクトリへの symlink になる。
+`lib/manifest.mjs` は manifest を `realpathSync` で解決してから上位の `.git` を探すため、既定の置き場では `no-repo-root` で停止する。
+現在は `SKILL.md` で symlink を検出し、ユーザーに置き場を尋ねる手順にしている（feedback id 20261126T090628Z-0b052dea6ed7）。
+
+判断すること:
+
+- ハーネスが symlink をたどる前の字面のパスからリポジトリルートを決めるか。決める場合は、`path-escape` の検査（実パスでの包含判定）と、manifest の置き場を表す相対パスの算出をどう両立させるか。
+- 毎回の置き場の質問は実際に負担になっているか。formal-check の利用頻度から確かめる。
