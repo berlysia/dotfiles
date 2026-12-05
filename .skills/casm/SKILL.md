@@ -1,11 +1,11 @@
 ---
 name: casm
-description: 別のツールの coding agent（Claude Code・Codex・Antigravity の agy）を worker として起動し、実装・調査・レビュー・第二の意見・独立した並行作業を頼むとき、または起動済みの worker を再開・待機・確認・取り込みするとき、casm のプロジェクト（調整役とスレッド、カード、記憶）を使うときに使う。同じツールの subagent で足りる作業や、人との対話が要る作業には使わない。
+description: 別のツールの coding agent（Claude Code・Codex・Antigravity の agy、Claude Code のクラウドセッション）を worker として起動し、実装・調査・レビュー・第二の意見・独立した並行作業を頼むとき、または起動済みの worker を再開・待機・確認・取り込みするとき、casm のプロジェクト（調整役とスレッド、カード、記憶）を使うときに使う。同じツールの subagent で足りる作業や、人との対話が要る作業には使わない。
 ---
 
 # casm
 
-`casm` で、Claude Code・Codex・Antigravity の CLI を worker として起動・再開し、結果を受け取る。起点は Claude Code・Codex・Antigravity のどれでもよい。worker として起動できる agent は `claude`・`codex`・`agy` である。`agy` の注意は「agy を worker にするとき」の節にまとめた。
+`casm` で、Claude Code・Codex・Antigravity の CLI を worker として起動・再開し、結果を受け取る。起点は Claude Code・Codex・Antigravity のどれでもよい。worker として起動できる agent は `claude`・`codex`・`agy` と、Claude Code のクラウドセッションを使う `claude-cloud` である。`agy` の注意は「agy を worker にするとき」、`claude-cloud` は「クラウドで動かすとき」の節にまとめた。
 
 ## 使う前に決めること
 
@@ -48,6 +48,25 @@ casm prune [--days 7]                                                           
 - **送信**: `casm send` で `agy` の worker へ送ることはできない。追加の指示は `resume` で渡す。
 - **自分の handle**: Antigravity から `casm whoami` を呼ぶと、`ANTIGRAVITY_CONVERSATION_ID` から `agy:<id>` を返す。
 
+## クラウドで動かすとき（claude-cloud）
+
+`claude-cloud` は、claude.ai のクラウドセッションで作業させる。手元の資源を使わない長い作業で使う。結果はクラウドが push したブランチで受け取る。
+
+```bash
+casm spawn claude-cloud --cwd <repo> --background -- "<brief>"   # claude-cloud:session_… が返る
+casm wait <handle> --timeout 3600                                # result と cloud.branch
+casm resume <handle> -- "<追加の指示>"                            # 同じセッションに 1 件送る
+casm resume <handle> --collect --timeout 3600                    # 期限切れのターンの結果を待ち直す
+```
+
+- **前提**: 次の 4 つが要る。claude.ai のサインイン（30 日ごとに `claude auth login`）と repository の Claude GitHub App。加えて、Claude が信頼済みの cwd と push 済みのブランチ。未 push の commit と未 commit の変更は渡らない（`cloud.startedFrom` に始点の行が出る）。
+- **使えない指定**: 終了コード 2 になる。対象は `--read-only`・`--in-place`・`--write`・`--model`・`--effort`・`--board rw|write`・`--device` と、100 KiB を超える brief。書き込みは常にクラウド側のブランチで、`mode` は `cloud`。
+- **ターンの終わり**: casm は brief の末尾に turn ファイルの指示を足す。クラウドが `.casm/<id>/turn-<k>.json` を `claude/` のブランチへ push した時点でターンを閉じる。成果ブランチに `.casm/` が残るので、PR の前に消すよう頼むか、取り込むときに除く。
+- **期限と取り消し**: `--timeout`（既定 1800 秒）の期限切れと `cancel` は casm の待機だけを止め、クラウドは動き続ける。結果が後から届いたら `--collect` で受け取る。止めるのは claude.ai から。
+- **成果の取り込み**: `git fetch origin <cloud.branch>` で取り、自分の worktree で確かめてから merge か cherry-pick する。`claude --teleport` は手元の checkout を切り替えるので使わない。
+- **外の内容**: クラウドの中で何を読んだかは見えないため、作業場の段階と project の印は常に「外を読んだ」扱いになる。結果を作業場に `add` しない。
+- **プロジェクト**: `--agents` に `claude-cloud` を含めると `thread new <p> claude-cloud` で立てられる。`@casm` 行はターンの終わりにだけ取り込まれる。
+
 ## 書いた結果を取り込む
 
 - `status` の `worktree` に `path`・`branch`・`base`・`head`・`commits` が出る。`commits` が 0 なら worker は何も変えていない。
@@ -61,7 +80,7 @@ casm prune [--days 7]                                                           
 `casm project` は、調整役（`coord`）とスレッド（作業 1 件の worker）を帳簿で結ぶ。スレッドは人に 2〜4 択のカードで聞き、人が答えると同じセッションが続きから進む。仕組みの詳細は casm の README の「プロジェクト」の節にある。
 
 ```bash
-casm project init <p> --cwd <repo> [--coordinator claude|codex] [--agents claude,codex]
+casm project init <p> --cwd <repo> [--coordinator claude|codex] [--agents claude,codex,claude-cloud]
 casm project list                                      # プロジェクトとスレッドの数
 casm say <p> -- "<調整役への依頼>"                     # 調整役に頼む
 casm thread new <p> <agent> [--title <t>] [--read-only] [--after <thread>] -- "<brief>"   # 直接スレッドを立てる
