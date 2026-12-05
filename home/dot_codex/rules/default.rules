@@ -202,6 +202,69 @@ prefix_rule(
     justification = "Starts or messages a worker: the prompt goes to a provider and costs money",
 )
 
+# casm project. Rules are split to the third word so no two rules match the same
+# command: with codex 0.174.0, `files add` matched by both a prompt and a
+# forbidden rule came out as prompt.
+prefix_rule(
+    pattern = ["casm", "inbox"],
+    decision = "allow",
+    justification = "Reads the project ledger",
+)
+
+prefix_rule(
+    pattern = ["casm", ["thread", "memory"], "read"],
+    decision = "allow",
+    justification = "Reads a thread or the project memory",
+)
+
+prefix_rule(
+    pattern = ["casm", "thread", ["new", "send"]],
+    decision = "prompt",
+    justification = "Starts or messages a project thread: the prompt goes to a provider",
+)
+
+prefix_rule(
+    pattern = ["casm", "say"],
+    decision = "prompt",
+    justification = "Talks to the coordinator, which may start threads",
+)
+
+prefix_rule(
+    pattern = ["casm", "files", "list"],
+    decision = "prompt",
+    justification = "Lists the file shelf (outside the sandbox)",
+)
+
+prefix_rule(
+    pattern = ["casm", ["project", "hub"]],
+    decision = "prompt",
+    justification = "Creates a project or runs the hub, which starts workers",
+)
+
+prefix_rule(
+    pattern = ["casm", ["answer", "coordinator"]],
+    decision = "forbidden",
+    justification = "Only the person answers cards and renews the coordinator",
+)
+
+prefix_rule(
+    pattern = ["casm", "thread", "close"],
+    decision = "forbidden",
+    justification = "Only the person closes a thread",
+)
+
+prefix_rule(
+    pattern = ["casm", "memory", "write"],
+    decision = "forbidden",
+    justification = "Only the person writes project memory directly; agents propose",
+)
+
+prefix_rule(
+    pattern = ["casm", "files", "add"],
+    decision = "forbidden",
+    justification = "Only the person adds files to the shelf from outside a branch",
+)
+
 prefix_rule(
     pattern = ["npx", "biome"],
     decision = "allow",

@@ -74,7 +74,13 @@ import {
   loadWindowMins,
   paceProvider,
 } from "./pace.ts";
-import { buildRoute } from "./route.ts";
+import { buildRoute, chooseRoute } from "./route.ts";
+import type { RouteInput } from "./route.ts";
+import {
+  parseRecordRequest,
+  parseRouteRequest,
+  toCasmRoute,
+} from "./casm-bridge.ts";
 import { DESTINATIONS } from "./destinations.ts";
 import { buildReview } from "./review.ts";
 import { foldedAsOf } from "./aggregate.ts";
@@ -875,30 +881,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     return removed ? 0 : 1;
   }
 
-  async function cmdRoute(args: Args, now: Date): Promise<number> {
-    const kind = flagString(args, "kind");
-    const size = flagString(args, "size");
-    const harness =
-      flagString(args, "harness") ??
-      (io.env.CODEX_THREAD_ID ? "codex" : "claude");
-    if (harness !== "claude" && harness !== "codex") {
-      io.stderr.write("delegation: --harness must be claude or codex\n");
-      return 1;
-    }
-    const session =
-      flagString(args, "session") ??
-      (harness === "codex"
-        ? io.env.CODEX_THREAD_ID
-        : io.env.CLAUDE_CODE_SESSION_ID);
-    if (!isOneOf(KINDS, kind)) {
-      invalidChoice("kind", KINDS);
-      return 1;
-    }
-    if (!isOneOf(SIZES, size)) {
-      invalidChoice("size", SIZES);
-      return 1;
-    }
-    if (session !== undefined && !isToolUseId(session)) return 1;
+  /** Everything route reads besides the request: ledger, pendings, usage windows. */
+  async function routeContext(
+    now: Date,
+    session: string | undefined,
+  ): Promise<
+    Omit<RouteInput, "harness" | "kind" | "size" | "now" | "excluded">
+  > {
     const store = openStore(io.env);
     lapseStalePendings(store, now);
     const ledger = readLedger(store);
@@ -924,20 +913,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     }
     const claudePace = paceProvider(usage.claude, now, mins);
     const applied = applyLookahead(claudePace, claudeWeek, forecast, now, mins);
-    const paces = {
-      claude: applied.pace,
-      codex: paceProvider(usage.codex, now, mins),
-    };
-    const lines = buildRoute({
-      harness,
-      kind,
-      size,
-      now,
+    return {
       folded: foldLedger(ledger.rows),
-      paces,
+      paces: {
+        claude: applied.pace,
+        codex: paceProvider(usage.codex, now, mins),
+      },
       claudeAheadBy: applied.aheadBy,
       lookahead: applied.lookahead,
-      excluded: new Set(args.excluded),
       pendingTotal: pendings.length,
       pendingSession:
         session === undefined
@@ -948,8 +931,109 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       due: reviewDue(ledger.rows, now),
       windowMinsMissing: mins === null,
       usageMissing: usage.claude === null && usage.codex === null,
+    };
+  }
+
+  async function cmdRoute(args: Args, now: Date): Promise<number> {
+    const kind = flagString(args, "kind");
+    const size = flagString(args, "size");
+    const harness =
+      flagString(args, "harness") ??
+      (io.env.CODEX_THREAD_ID ? "codex" : "claude");
+    if (harness !== "claude" && harness !== "codex") {
+      io.stderr.write("delegation: --harness must be claude or codex\n");
+      return 1;
+    }
+    const session =
+      flagString(args, "session") ??
+      (harness === "codex"
+        ? io.env.CODEX_THREAD_ID
+        : io.env.CLAUDE_CODE_SESSION_ID);
+    if (!isOneOf(KINDS, kind)) {
+      invalidChoice("kind", KINDS);
+      return 1;
+    }
+    if (!isOneOf(SIZES, size)) {
+      invalidChoice("size", SIZES);
+      return 1;
+    }
+    if (session !== undefined && !isToolUseId(session)) return 1;
+    const lines = buildRoute({
+      harness,
+      kind,
+      size,
+      now,
+      excluded: new Set(args.excluded),
+      ...(await routeContext(now, session)),
     });
     io.stdout.write(`${lines.join("\n")}\n`);
+    return 0;
+  }
+
+  /** casm's router: one JSON line in, one out (casm project stage 2). */
+  async function cmdCasmRoute(now: Date): Promise<number> {
+    const text = await readStdinLimited(64 * 1024);
+    const request = text === null ? "stdin too large" : parseRouteRequest(text);
+    if (typeof request === "string") {
+      io.stderr.write(`delegation: casm-route: ${request}\n`);
+      return 2;
+    }
+    const context = await routeContext(now, undefined);
+    // Without usage windows the pick would be a guess; casm falls back to its default agent.
+    if (context.usageMissing) {
+      io.stderr.write("delegation: casm-route: ai-usage could not be read\n");
+      return 1;
+    }
+    const choice = chooseRoute({
+      harness: "claude",
+      kind: request.kind,
+      size: request.size,
+      now,
+      excluded: new Set(),
+      ...context,
+    });
+    io.stdout.write(`${JSON.stringify(toCasmRoute(choice, request.agents))}\n`);
+    return 0;
+  }
+
+  /** casm's recorder: a closed thread's verdict, recorded like `record --manual`. */
+  async function cmdCasmRecord(now: Date): Promise<number> {
+    const text = await readStdinLimited(64 * 1024);
+    const request =
+      text === null ? "stdin too large" : parseRecordRequest(text);
+    if (typeof request === "string") {
+      io.stderr.write(`delegation: casm-record: ${request}\n`);
+      return 2;
+    }
+    if (
+      request.harness === null ||
+      request.kind === null ||
+      request.size === null
+    ) {
+      io.stdout.write("skipped\n");
+      return 0;
+    }
+    const store = openStore(io.env);
+    const id = newDelegationId(store, ledgerIds(readLedger(store).rows));
+    appendLedger(
+      store,
+      buildDelegationRow({
+        id,
+        at: now.toISOString(),
+        harness: request.harness,
+        invocation: ["manual", "casm-record"],
+        model: request.model,
+        effort: request.effort,
+        sessionId: null,
+        manual: true,
+        durationMs: null,
+        endReason: null,
+        kind: request.kind,
+        size: request.size,
+        verdict: request.verdict,
+      }),
+    );
+    io.stdout.write(`recorded ${id}\n`);
     return 0;
   }
 
@@ -1070,6 +1154,8 @@ Commands:
   record <id> --kind --size --verdict [--shape-errors N] [--reworks N]
          [--triage-excluded N] [--note T]
   record --manual --harness <h> [--model m] [--effort e] --kind --size --verdict
+  casm-route                   stdin {v:1,kind,size,agents} -> {v:1,agent,model,effort} | {v:1,wait,until} (casm's router)
+  casm-record                  stdin {v:1,agent,model,effort,kind,size,verdict} -> ledger row (casm's recorder)
   amend <id> (--verdict <verdict> --reason <text> | --later-defect <foundBy> [--attribution <delegate|main|unknown>] | --rework | --exclude <reason> | --unexclude)
   lapse <id>
   launch --model <m> [--effort <e>] --brief-file <abs> [--agent <codex|claude|agy>] [--dir <abs>] [--write | --in-place] [--board <none|write|rw>] [--out <abs>] [--timeout <sec>] [--stall-sec <sec>] [--session <id>]
@@ -1109,6 +1195,14 @@ size: S M L   verdict: adopted patched redone discarded
         stdout: io.stdout,
         stderr: io.stderr,
       });
+    }
+    if (cmd === "casm-route" || cmd === "casm-record") {
+      if (rest.length > 0) {
+        io.stderr.write(`delegation: ${cmd} takes no arguments\n`);
+        return 2;
+      }
+      const at = nowFromEnv(io.env);
+      return cmd === "casm-route" ? cmdCasmRoute(at) : cmdCasmRecord(at);
     }
     const parsed = parseArgs(rest, cmd === "route", cmd === "amend");
     if (!parsed.ok) {
