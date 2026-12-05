@@ -37,6 +37,7 @@ import {
   type FeedbackLine,
   type InjectionLine,
 } from "../../lib/agent-learnings/core/metrics.ts";
+import { formatRepeatLine } from "../../lib/agent-learnings/core/repeats.ts";
 import { COMMON_KEY } from "../../lib/agent-learnings/core/learnings-file.ts";
 import {
   defaultStoreDir,
@@ -2489,6 +2490,66 @@ describe("agent-learnings status (metrics)", () => {
     );
     return ctx;
   };
+  it("prints the repeats line and the repeat details", async () => {
+    const { deps, paths } = setup();
+    const at = (hoursAgo: number) =>
+      new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString();
+    const repeat = (
+      id: string,
+      hoursAgo: number,
+      op: "add" | "update" = "add",
+    ) =>
+      `${formatRepeatLine({
+        v: 1,
+        at: at(hoursAgo),
+        sessionId: "s1",
+        repoKey: REPO,
+        id,
+        op,
+      })}\n`;
+    const Y = "L-00000000000b";
+    const Z = "L-00000000000c";
+    put(
+      paths.injectionsLog,
+      formatInjectionLine(injection({ at: at(10) })),
+      formatInjectionLine(injection({ id: Y, kind: "session", at: at(10) })),
+      formatInjectionLine(injection({ id: Z, at: at(1) })),
+    );
+    put(
+      paths.repeatsLog,
+      repeat(ID, 5),
+      repeat(ID, 3),
+      repeat(Y, 5),
+      repeat(Z, 5),
+      repeat(Z, 4, "update"),
+      repeat(ID, 15 * 24),
+      "not json\n",
+    );
+    const lines = (await runLearningsCli(["status"], deps)).stdout.split("\n");
+    ok(
+      lines.includes(
+        "repeats (14d): add 4 update 1（add のうち場面で注入済み 2 開始時の索引のみ 1 注入なし 1） unreadable 1",
+      ),
+      lines.join("\n"),
+    );
+    ok(
+      lines.includes(
+        `repeat: ${ID}（再抽出 2 / 先の場面注入 1: pre 1）${REPO}`,
+      ),
+      lines.join("\n"),
+    );
+    strictEqual(lines.filter((l) => l.startsWith("repeat: ")).length, 1);
+  });
+  it("prints zero repeats when repeats.log is missing", async () => {
+    const { deps } = setup();
+    ok(
+      (await runLearningsCli(["status"], deps)).stdout
+        .split("\n")
+        .includes(
+          "repeats (14d): add 0 update 0（add のうち場面で注入済み 0 開始時の索引のみ 0 注入なし 0）",
+        ),
+    );
+  });
   it("prints the injection and feedback counts and the review line", async () => {
     const { deps } = reviewSetup();
     const r = await runLearningsCli(["status"], deps);

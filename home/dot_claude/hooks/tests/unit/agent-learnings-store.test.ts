@@ -241,6 +241,16 @@ describe("rotateLogs for the metrics logs", () => {
       ok(!existsSync(`${p.feedbackLog}.1`));
     });
   });
+  it("rotates an oversized repeats.log", () => {
+    withStore((store) => {
+      const p = storePaths(store);
+      writeFileSync(p.repeatsLog, "");
+      truncateSync(p.repeatsLog, 1024 * 1024 + 1);
+      rotateLogs(store);
+      ok(existsSync(`${p.repeatsLog}.1`));
+      ok(!existsSync(p.repeatsLog));
+    });
+  });
   it("returns immediately and leaves a FIFO alone", { timeout: 1000 }, () => {
     withStore((store) => {
       const p = storePaths(store);

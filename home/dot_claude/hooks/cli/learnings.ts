@@ -126,6 +126,11 @@ import {
   recordFeedback,
 } from "../lib/agent-learnings/core/metrics-log.ts";
 import {
+  formatRepeatStatusLines,
+  loadRepeats,
+  summarizeRepeats,
+} from "../lib/agent-learnings/core/repeats.ts";
+import {
   EXPIRED_HEADING,
   expiredCountLine,
   renderExpiredMarks,
@@ -3173,6 +3178,7 @@ function metricsStatusLines(
   }
   if (metrics.reviewCount > metrics.review.length)
     lines.push(`review: 他 ${metrics.reviewCount - metrics.review.length} 件`);
+  lines.push(...repeatStatusLines(store, deps.now, metrics));
   lines.push(retagStatusLine(store, deps));
   // 回転されず書けなくなったログ。手で退避する手順を grep できる形で運ぶ
   const state = storePaths(store).state;
@@ -3181,6 +3187,30 @@ function metricsStatusLines(
     lines.push(`log full: ${name} fix=mv ${path} ${path}.1`);
   }
   return lines;
+}
+
+// 注入した後にまた抽出された学び（二度言われた学び）の数と、場面で注入済みのものの内訳
+function repeatStatusLines(
+  store: string,
+  now: Date,
+  metrics: ReturnType<typeof loadMetrics>,
+): string[] {
+  const repeats = loadRepeats(store);
+  const injections = loadInjections(store);
+  let coverDays: number | null = null;
+  if (metrics.injectionsTruncated && metrics.oldestInjectionAt !== null) {
+    const span = now.getTime() - Date.parse(metrics.oldestInjectionAt);
+    if (span >= 0 && span < WINDOW_MS) coverDays = Math.floor(span / DAY_MS);
+  }
+  return formatRepeatStatusLines({
+    summary: summarizeRepeats({
+      repeats: repeats.lines,
+      injections: injections.lines,
+      now,
+    }),
+    unreadable: repeats.unreadable,
+    injectionsCoverDays: coverDays,
+  });
 }
 
 // 今の repo と common の archive の件数。読めなければ読めないと出す

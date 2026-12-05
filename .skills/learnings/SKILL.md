@@ -122,6 +122,8 @@ Claude のセッションが終わると、worker が会話を読み直して re
 
 - `queue: <n> processing: <n> failed: <n>`: 整理待ち、処理中、3 回失敗して停止したジョブの数。`failed` が 0 でなければセッション開始時にも 1 行で知らされる。`queue` が 24 時間以上減らないときも同様である。
 - `worker (14d): applied <n> skipped <n> rejected <n> failed <n>`: 直近 14 日の worker の結果。`applied` は適用または変更なし、`skipped` はユーザーの発言が 3 回未満など、`rejected` は LLM の応答を検査で拒否した回数、`failed` は処理に失敗した回数。`rejected` や `failed` が多いときは `.state/runs.log` に理由が 1 行ずつ残っている。
+- `repeats (14d): add <n> update <u>（…）`: 既存の学びが別のセッションでまた抽出された回数。`add` は同じ学びがまた出た数、`update` は本文の手直しの数。括弧の中は、`add` のうち先に場面（pre・path・fail）で注入していた数、開始時の索引だけだった数、注入していなかった数である。
+- `repeat: <id>（再抽出 <n> / 先の場面注入 <m>: …）<repo>`: 場面で注入したのにまた抽出された学び。注入は届いたが効かなかったので、`on` の付け直し、本文の書き直し、規約への昇格のいずれかを検討する。
 
 ## 共通の学びへの昇格
 

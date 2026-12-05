@@ -77,6 +77,7 @@
 - [x] agent-board
 - [x] casm
 - [x] agent-knowledge
+- [x] self-memory
 
 ## External
 

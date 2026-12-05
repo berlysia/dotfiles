@@ -95,6 +95,10 @@ import {
 import { readNoPromote } from "../hooks/lib/agent-learnings/core/no-promote.ts";
 import { applyOps } from "../hooks/lib/agent-learnings/core/ops.ts";
 import {
+  appendRepeats,
+  detectRepeats,
+} from "../hooks/lib/agent-learnings/core/repeats.ts";
+import {
   applyPromotes,
   buildCandidates,
 } from "../hooks/lib/agent-learnings/core/promote.ts";
@@ -663,6 +667,24 @@ async function processJob(run: Run, job: QueueJob): Promise<JobOutcome> {
         }
         if (file.key === job.repoKey) repoBodyWritten = true;
         wroteFiles = true;
+      }
+      // 既存の学びが同じ session でまた抽出された（seen が増えた）ことを残す。
+      // 指標なので、記録の失敗は適用の結果を変えない
+      if (writes.some((file) => file.key === job.repoKey)) {
+        const at = deps.now().toISOString();
+        appendRepeats(
+          store,
+          detectRepeats(current.value.entries, promo.repoFile.entries).map(
+            ({ id, op }) => ({
+              v: 1 as const,
+              at,
+              sessionId: job.sessionId,
+              repoKey: job.repoKey,
+              id,
+              op,
+            }),
+          ),
+        );
       }
       const voteLines: string[] = [];
       let votesDropped = 0;

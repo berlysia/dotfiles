@@ -65,6 +65,7 @@ export type StorePaths = {
   failed: string;
   processed: string;
   runsLog: string;
+  repeatsLog: string;
   orphanJournals: string;
   orphanJournalsLog: string;
   workerLock: string;
@@ -94,6 +95,7 @@ export function storePaths(store: string): StorePaths {
     failed: join(state, "failed"),
     processed: join(state, "processed.json"),
     runsLog: join(state, "runs.log"),
+    repeatsLog: join(state, "repeats.log"),
     orphanJournals: join(state, "orphan-journals"),
     orphanJournalsLog: join(state, "orphan-journals.log"),
     workerLock: join(state, "worker.lock"),
@@ -859,6 +861,7 @@ export function rotateLogs(store: string): void {
     paths.feedbackLog,
     paths.codexFeedbackLog,
     paths.orphanJournalsLog,
+    paths.repeatsLog,
   ]) {
     try {
       // FIFO を開いて worker が lock を握ったまま止まらないよう O_NONBLOCK と通常ファイルの確認を付ける
