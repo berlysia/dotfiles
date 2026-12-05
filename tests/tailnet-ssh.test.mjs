@@ -20,6 +20,7 @@ import {
   validateSettings,
   syncFrom1Password,
   bootstrapFrom1Password,
+  bootstrapClientFrom1Password,
   inventoryTemplate,
   parseInventoryItem,
   fingerprint,
@@ -139,6 +140,33 @@ test("existing SSH access survives repeated applies and key rotation removes the
     0o600,
   );
   assert.equal(statSync(join(home, ".ssh")).mode & 0o777, 0o700);
+});
+
+test("Windows writes only the client configuration and keeps authorized_keys as it is", (t) => {
+  const home = fixture(t);
+  const authorizedPath = join(home, ".ssh/authorized_keys");
+  const existingKey = `restrict ${key(3)} unmanaged\n`;
+  writeFileSync(authorizedPath, existingKey);
+  applySettings(home, settings(), "win32");
+  const config = readFileSync(join(home, ".ssh/config"), "utf8");
+  assert.match(config, /Host example/);
+  assert.match(config, /IdentityAgent none/);
+  assert.match(config, /ForwardAgent no/);
+  assert.equal(readFileSync(authorizedPath, "utf8"), existingKey);
+  const fresh = fixture(t);
+  applySettings(fresh, settings(), "win32");
+  assert.ok(!existsSync(join(fresh, ".ssh/authorized_keys")));
+});
+
+test("Windows leaves the key access check to ssh-keygen and explains a refusal", (t) => {
+  const home = fixture(t);
+  // ssh-keygen refuses a key that others can read; on Windows it reads the ACL.
+  chmodSync(localKeyPath(home, key(1)), 0o644);
+  assert.throws(
+    () => applySettings(home, settings(), "win32"),
+    /leave only your own access/,
+  );
+  assert.ok(!existsSync(join(home, ".ssh/config")));
 });
 
 test("WSL disables the shared agent and duplicate public keys are consolidated", (t) => {
@@ -411,6 +439,36 @@ test("legacy inventory templates preserve item metadata and normalize identicall
   );
   assert.deepEqual(syncFrom1Password(model.home, model.run), oldPlan);
   assert.deepEqual(inventoryTemplate(converted), converted);
+});
+
+test("bootstrap-client gives a source-only key the hosts and accepts no keys", (t) => {
+  const model = scenario(t);
+  const item = sectionItemFromModel(model);
+  const windowsKey = key(11);
+  appendSection(item, "windows-key", "Windows", {
+    type: "key",
+    name: "windows",
+    publicKey: windowsKey,
+    keyFingerprint: fingerprint(windowsKey),
+  });
+  model.opItem = item;
+  const input = bootstrapClientFrom1Password("windows", model.run);
+  assert.equal(input.clientPublicKey, windowsKey);
+  assert.deepEqual(input.authorizedKeys, []);
+  assert.equal(input.localName, undefined);
+  assert.deepEqual(
+    input.hosts.map((host) => host.name),
+    model.inventory.machines.map((machine) => machine.name),
+  );
+  assert.throws(
+    () => bootstrapClientFrom1Password("controller", model.run),
+    /use bootstrap/,
+  );
+  assert.throws(
+    () => bootstrapClientFrom1Password("unknown", model.run),
+    /not registered/,
+  );
+  assert.equal(model.uploads.length, 0);
 });
 
 test("source-only keys and their previous keys remain authorized without host probes", (t) => {

@@ -171,6 +171,29 @@ macOS では「一般 → 共有 → リモートログイン」で対象ユー�
 
 接続先セクションおよびその端末での `bootstrap`・`import` は不要である。`register-key` が公開鍵から指紋を算出するため手動転記も不要である。`plan` と `sync` はこの端末へ接続せず、管理対象接続先へ公開鍵を配布する。
 
+## Windows から接続する
+
+Windows（WSL ではなく Windows の OpenSSH）は接続元専用の端末として扱う。Windows で作った鍵を接続元専用の鍵として一覧に登録し、WSL の鍵は Windows へ複製しない。Windows には Tailscale を入れる（WSL 内の Tailscale には Windows の通信は乗らない）。ヘルパーは Windows でも `chezmoi apply` が `~\.local\bin\tailnet-ssh.mts` に配置するが、`dotfiles` コマンドは無いため PowerShell から `node` で直接実行する。
+
+1. Windows の PowerShell で `node $HOME\.local\bin\tailnet-ssh.mts keygen` を実行し、出力された公開鍵を依頼ファイルにする（`host` は記載しない）。既に作った鍵を使う場合は、その公開鍵 1 行を依頼ファイルに書く。
+2. 配布元端末で `register-key` から `sync --approve` までを、スマホと同じ手順で実行する（前節の手順 3・4）。
+3. 配布元端末で `bootstrap-client` を実行し、出力を信頼できる経路で Windows へ渡す。
+4. Windows の PowerShell で `import` を実行する。
+5. Windows の PowerShell で `ssh <接続先の別名>` を実行して接続を確認する。
+
+```sh
+umask 077
+dotfiles tailnet-ssh bootstrap-client <公開鍵セクションのname> > /path/to/private-settings.json
+```
+
+```powershell
+Get-Content C:\path\to\private-settings.json -Raw | node $HOME\.local\bin\tailnet-ssh.mts import
+```
+
+`bootstrap-client` の設定は接続先の一覧と接続元の鍵のみを持ち、受け入れる鍵を持たない。`import` と `apply` は Windows では `~\.ssh\config` の管理ブロックと `tailnet-login.pub` だけを書き、`authorized_keys` は変更しない。以後は `chezmoi apply` が保存済み設定から再反映する。`sync` は接続元専用の端末へ接続しないため、接続先を追加・変更した後は手順 3・4 をやり直す。
+
+秘密鍵は `~\.ssh\tailnet-keys\<公開鍵の SHA256 指紋を 16 進にした名前>` に置く。既存の鍵を使う場合は、`import` が停止時に表示するパスへ移す。Windows の OpenSSH は POSIX のパーミッションではなく ACL を確認するため、ヘルパーは `600` を検査せず、`ssh-keygen -y` の読み取り可否で判定する。他のユーザーやグループが読める鍵は拒否されるので、PowerShell で `icacls <鍵のパス> /inheritance:r /grant:r "$($env:USERNAME):F"` を実行して自分だけの権限にする。`\\wsl$\` 越しの鍵ファイルはこの検査を通らないため使用しない。
+
 ## 通常の鍵更新
 
 1. 更新対象端末で `keygen` を実行する（旧秘密鍵はそのまま残す）。

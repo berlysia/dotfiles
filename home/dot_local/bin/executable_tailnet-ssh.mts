@@ -362,12 +362,17 @@ function renderSnapshot(
       ? replaceBlock("", [...configLines, "Host *", ""]) +
         replaceBlock(before.config, [])
       : replaceBlock(before.config, []),
-    authorizedKeys: replaceBlock(
-      before.authorizedKeys,
-      settings.authorizedKeys.map(
-        (key) => `from="100.64.0.0/10,fd7a:115c:a1e0::/48" ${key}`,
-      ),
-    ),
+    // Windows is only a client: its sshd is not part of the tailnet, so the
+    // receiving side stays as it is.
+    authorizedKeys:
+      platform === "win32"
+        ? before.authorizedKeys
+        : replaceBlock(
+            before.authorizedKeys,
+            settings.authorizedKeys.map(
+              (key) => `from="100.64.0.0/10,fd7a:115c:a1e0::/48" ${key}`,
+            ),
+          ),
     clientPublicKey: `${settings.clientPublicKey}\n`,
     settings: `${JSON.stringify(settings, null, 2)}\n`,
   };
@@ -377,6 +382,7 @@ function commitSnapshot(
   home: string,
   next: Snapshot,
   persistSettings: boolean,
+  platform: string,
 ) {
   privateDirectory(join(home, ".ssh"));
   if (persistSettings) {
@@ -385,7 +391,8 @@ function commitSnapshot(
     // Persist desired state first: a later apply can repair an interrupted import.
     writePrivate(path, next.settings);
   }
-  writePrivate(join(home, ".ssh", "authorized_keys"), next.authorizedKeys);
+  if (platform !== "win32")
+    writePrivate(join(home, ".ssh", "authorized_keys"), next.authorizedKeys);
   writePrivate(join(home, ".ssh", "config"), next.config);
   // Switch the sending identity only after the receiving configuration is installed.
   writePrivate(join(home, ".ssh", "tailnet-login.pub"), next.clientPublicKey);
@@ -398,9 +405,9 @@ export function applySettings(
 ): Settings {
   const settings = validateSettings(input);
   if (settings.identityMode === "local")
-    verifyLocalKey(home, settings.clientPublicKey);
+    verifyLocalKey(home, settings.clientPublicKey, platform);
   const next = renderSnapshot(readSnapshot(home), settings, platform);
-  commitSnapshot(home, next, false);
+  commitSnapshot(home, next, false, platform);
   return settings;
 }
 
@@ -409,7 +416,7 @@ function importSettings(home: string, input: unknown) {
   if (settings.identityMode === "local")
     verifyLocalKey(home, settings.clientPublicKey);
   const next = renderSnapshot(readSnapshot(home), settings, process.platform);
-  commitSnapshot(home, next, true);
+  commitSnapshot(home, next, true, process.platform);
 }
 
 function hash(value: string): string {
@@ -511,21 +518,36 @@ export function localKeyPath(home: string, key: unknown): string {
   return join(home, ".ssh", "tailnet-keys", keyId(key));
 }
 
-function verifyLocalKey(home: string, key: unknown): string {
+function verifyLocalKey(
+  home: string,
+  key: unknown,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const expected = publicKey(key);
   const path = localKeyPath(home, expected);
   const directory = lstatSync(dirname(path), { throwIfNoEntry: false });
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (!directory?.isDirectory() || !entry?.isFile())
     throw new Error(
-      "Machine-local private key is missing or not a regular file",
+      `Machine-local private key is missing or not a regular file: ${path}`,
     );
-  if ((entry.mode & 0o777) !== 0o600)
+  // Windows has no POSIX modes; its OpenSSH checks the file's ACL instead, and
+  // the ssh-keygen call below runs that same check.
+  if (platform !== "win32" && (entry.mode & 0o777) !== 0o600)
     throw new Error("Machine-local private key must have permissions 600");
-  const derived = execFileSync("ssh-keygen", ["-y", "-P", "", "-f", path], {
-    encoding: "utf8",
-    timeout: 10_000,
-  }).trim();
+  let derived: string;
+  try {
+    derived = execFileSync("ssh-keygen", ["-y", "-P", "", "-f", path], {
+      encoding: "utf8",
+      timeout: 10_000,
+    }).trim();
+  } catch (error) {
+    if (platform !== "win32") throw error;
+    throw new Error(
+      `ssh-keygen could not read the machine-local private key; if it reports an unprotected key, leave only your own access on ${path} (see docs/tailnet-ssh.md)`,
+      { cause: error },
+    );
+  }
   if (derived !== expected)
     throw new Error(
       "Machine-local private key does not match the registered public key",
@@ -1292,6 +1314,33 @@ export function bootstrapFrom1Password(
   const machine = inventory.machines.find((entry) => entry.name === name);
   if (!machine) throw new Error(`Machine is not registered: ${name}`);
   return settingsFor(inventory, machine, true);
+}
+
+// A source-only key belongs to a computer that only connects out, such as
+// Windows beside WSL on the same PC. It gets the host list and nothing to
+// accept: no other key is allowed into it.
+export function bootstrapClientFrom1Password(
+  keyName: string,
+  run: CommandRunner = execFileSync,
+): Settings {
+  const inventory = loadInventory(run);
+  const entry = inventory.keys.find((candidate) => candidate.name === keyName);
+  if (!entry) throw new Error(`Key is not registered: ${keyName}`);
+  if (!entry.sourceOnly)
+    throw new Error(
+      `Key belongs to a registered machine; use bootstrap for it: ${keyName}`,
+    );
+  return validateSettings({
+    clientPublicKey: entry.key.publicKey,
+    identityMode: "local",
+    authorizedKeys: [],
+    hosts: inventory.machines.map(({ name, hostname, user, platform }) => ({
+      name,
+      hostname,
+      user,
+      platform,
+    })),
+  });
 }
 
 function sshArgs(
@@ -2298,6 +2347,7 @@ Commands:
   keygen                         generate the local key and print it as JSON
   import                         read private settings JSON from stdin and apply
   bootstrap <machine>            print bootstrap data for a registered machine
+  bootstrap-client <key>         print bootstrap data for a source-only key
   inventory-template            print the validated 1Password item as JSON
   plan                           show the planned sync from 1Password
   sync --approve <plan hash>     apply the planned sync
@@ -2370,6 +2420,15 @@ function main() {
     process.stdout.write(
       `${JSON.stringify(bootstrapFrom1Password(name), null, 2)}\n`,
     );
+  } else if (command === "bootstrap-client") {
+    const name = process.argv[3];
+    if (!name || process.argv.length !== 4)
+      throw new Error(
+        "Usage: dotfiles tailnet-ssh bootstrap-client <source-only key name>",
+      );
+    process.stdout.write(
+      `${JSON.stringify(bootstrapClientFrom1Password(name), null, 2)}\n`,
+    );
   } else if (command === "inventory-template") {
     if (process.argv.length !== 3)
       throw new Error("Usage: dotfiles tailnet-ssh inventory-template");
@@ -2380,7 +2439,7 @@ function main() {
     checkConnections(home);
   } else {
     throw new Error(
-      "Usage: dotfiles tailnet-ssh [keygen|apply|import|register-key <request.json>|bootstrap <machine>|inventory-template|plan|sync --approve <hash>|check]",
+      "Usage: dotfiles tailnet-ssh [keygen|apply|import|register-key <request.json>|bootstrap <machine>|bootstrap-client <key>|inventory-template|plan|sync --approve <hash>|check]",
     );
   }
 }
