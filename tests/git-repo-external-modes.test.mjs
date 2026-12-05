@@ -1,4 +1,4 @@
-// run_after_05-fix-git-repo-external-modes: every git-repo external in
+// run_after_fix-git-repo-external-modes: every git-repo external in
 // .chezmoiexternal.toml.tmpl is listed, and the rendered script drops only
 // group/other write from those directories under an isolated HOME.
 import assert from "node:assert/strict";
@@ -9,8 +9,7 @@ import path from "node:path";
 import test from "node:test";
 
 const homeSrc = path.join(import.meta.dirname, "../home");
-const script =
-  ".chezmoiscripts/run_after_05-fix-git-repo-external-modes.sh.tmpl";
+const script = ".chezmoiscripts/run_after_fix-git-repo-external-modes.sh.tmpl";
 const hasChezmoi =
   spawnSync("chezmoi", ["--version"], { stdio: "ignore" }).status === 0;
 const opts = { skip: !hasChezmoi && "needs chezmoi" };
