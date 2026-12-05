@@ -49,6 +49,12 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 .local/bin/wsl-lag-snapshot
 
 
+# casm web and hub units: private Linux machines only (one of them runs the hub; stage 5).
+
+.config/systemd/user/casm-web.service
+.config/systemd/user/casm-hub.service
+
+
 # agent-vm (OrbStack launcher) - macOS host only
 
 .local/bin/agent-vm

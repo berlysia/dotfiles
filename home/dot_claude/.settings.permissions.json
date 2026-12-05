@@ -83,6 +83,7 @@
     "Bash(casm project list *)",
     "Bash(casm memory read *)",
     "Bash(casm files list *)",
+    "Bash(casm web passkeys)",
     "Bash(textlint-global *)",
     "Bash(git status)",
     "Bash(git log *)",

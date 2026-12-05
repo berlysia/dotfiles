@@ -260,6 +260,21 @@ prefix_rule(
 )
 
 prefix_rule(
+    pattern = ["casm", "web", "passkeys"],
+    decision = "allow",
+    justification = "Lists the registered passkeys (ids and names only)",
+)
+
+# Bare `casm web` (the server) has no rule: a prefix rule cannot say "nothing
+# follows", and ["casm", "web"] would also match enroll and revoke below. It
+# runs outside the sandbox, so it asks through the normal escalation.
+prefix_rule(
+    pattern = ["casm", "web", ["enroll", "revoke"]],
+    decision = "forbidden",
+    justification = "Only the person enrolls or revokes a passkey for the web window",
+)
+
+prefix_rule(
     pattern = ["casm", "watch"],
     decision = "forbidden",
     justification = "The person's own screen: it answers cards, so an agent does not run it",
