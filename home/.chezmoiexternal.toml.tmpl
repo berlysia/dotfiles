@@ -75,13 +75,15 @@ checksum.sha256 = "{{ .japanese_check.dictionary.sha256 }}"
 {{/* private-skills: personal canon (berlysia-style, berlysia-slide). */}}
 {{/* Cloned via SSH to a holding location, then merged into ~/.claude/skills and */}}
 {{/* ~/.codex/skills by run_after_sync-skills.sh. Public dotfiles stays safe. */}}
-{{/* Windows git has no GitHub SSH key; it clones over HTTPS with Git Credential Manager. */}}
+{{/* Not on Windows for now (user, 2026-12-06): skills are not synced to Windows tools yet; bring this back with that sync. */}}
+{{ if ne .chezmoi.os "windows" }}
 [".local/share/private-skills"]
 type = "git-repo"
-url = "{{ if or (ne (dig "cloud_dev" "" .) "") (eq .chezmoi.os "windows") }}https://github.com/{{ else }}git@github.com:{{ end }}berlysia/private-skills.git"
+url = "{{ if ne (dig "cloud_dev" "" .) "" }}https://github.com/{{ else }}git@github.com:{{ end }}berlysia/private-skills.git"
 refreshPeriod = "168h" # 1 week
 [".local/share/private-skills".pull]
 args = ["--ff-only"]
+{{ end }}
 
 {{ if ne .chezmoi.os "windows" }}
 [".local/share/quipu"]
@@ -106,10 +108,11 @@ args = ["--ff-only"]
 
 {{/* self-memory: facts about the user (work preferences, decisions, activities, interests), berlysia/self-memory (private). */}}
 {{/* Only on only_private machines. Hooks and the self-memory CLI read committed main only; writes go through PRs. */}}
-{{ if dig "only_private" false . }}
+{{/* Not on Windows, for the same reason as private-skills. */}}
+{{ if and (dig "only_private" false .) (ne .chezmoi.os "windows") }}
 [".local/share/self-memory"]
 type = "git-repo"
-url = "{{ if eq .chezmoi.os "windows" }}https://github.com/{{ else }}git@github.com:{{ end }}berlysia/self-memory.git"
+url = "git@github.com:berlysia/self-memory.git"
 refreshPeriod = "168h"
 [".local/share/self-memory".pull]
 args = ["--ff-only"]
