@@ -8,4 +8,4 @@
 # deployed formal-check runtime. Copying verbatim keeps one source of truth, which also
 # means anything added to the root file - a private registry with credentials,
 # say - arrives here on the next apply. Deployed at 600 for that reason.
-{{ output "cat" (joinPath .chezmoi.workingTree "bunfig.toml") }}
+{{ include (joinPath .chezmoi.workingTree "bunfig.toml") }}
