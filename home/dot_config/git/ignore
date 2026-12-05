@@ -122,6 +122,8 @@ mise.local.toml
 **/.claude/tasks/*
 **/.claude/plans/*
 **/.claude/scheduled_tasks.lock
+# Claude Code appends this line when it is missing; keeping it here stops the drift.
+**/.claude/.cc-writes/
 CLAUDE.local.md
 
 .tmp

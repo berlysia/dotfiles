@@ -40,7 +40,7 @@ description: chezmoi で apply や status を実行するとき、配置対象�
 4. `create_` は初回のみ作成する属性である。後からテンプレートを変更しても、作成済みの配置先ファイルには反映されない。
 5. `modify_` script は配置先のファイルを入力として受け取り、加工した結果を出力する。実行時にツールが追記した項目は apply をまたいで残るため、一時的な項目は配置先から直接削除する。
 6. 配置後に別ツールが書き換えるファイルを通常ファイルで管理すると、chezmoi は「外部から変更された」とみなして確認を求め、非対話の apply 全体が exit 1 で停止し、run_after script も実行されない。吸収する方法は 3 つある（毎回 repo の内容で上書きする `modify_`、1 つにまとめる symlink、script でのコピー）が、それぞれトレードオフが異なる。もう 1 つの吸収方法は、配置先にだけ増えた行をソースへ取り込んで commit することである。Codex が `~/.codex/rules/default.rules` に許可行を追記して apply が停止した際は、同じ行を `home/dot_codex/rules/default.rules` に追加して commit してから apply し直すことで通過した。ただし Codex が追記するたびに再発するため、根本策は別文書に残す。
-   - Claude Code が `~/.config/git/ignore` 末尾へ `**/.claude/.cc-writes/` を追記し、`MM` 差分で非対話 `apply` が止まることがある。その場合は `umask 002 && chezmoi status` と `chezmoi diff ~/.config/git/ignore` で差分を確認する。ユーザー了承後に `chezmoi apply --force --no-tty ~/.config/git/ignore` で単体適用してから全体 `apply` へ進む。全体への `--force` は使わない。
+   - Claude Code は `~/.config/git/ignore` に `**/.claude/.cc-writes/` が無いと末尾へ追記する。source の `home/dot_config/git/ignore` にこの行を入れてあるので、通常は差分にならない。それでも `MM` 差分で非対話 `apply` が止まったら、`umask 002 && chezmoi status` と `chezmoi diff ~/.config/git/ignore` で差分を確認する。ユーザー了承後に `chezmoi apply --force --no-tty ~/.config/git/ignore` で単体適用してから全体 `apply` へ進む。全体への `--force` は使わない。
 7. `has changed since chezmoi last wrote it` で停止するのは、persistent state が記憶している前回の内容と現在のファイルが異なる場合である。2 つのファイルの更新時刻が一致するかは、ユーザーが修正したのかツールが書き換えたのかを切り分ける最初の手がかりになる。
 8. 配置済みファイルと `chezmoi cat` を比較するときは、整形込みの差分をそのまま読まず、`jq -S` などで正規化してから比較する。複数のテンプレートが同じ部品を引数違いで呼ぶ場合、1 行の変更が複数の出力に影響する。
 9. 復旧手順を文書に書くときは、その手順が仕組み上実際に動作するかを検証する。復旧手順は執筆時点で実行されないことが多く、誤りに気づきにくい（`run_onchange` の仕組み上「apply で作り直す」が機能しない案内の例がある）。
