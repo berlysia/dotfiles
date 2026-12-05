@@ -18,6 +18,12 @@ const UNITS = [
 ];
 
 function renderIgnore(data) {
+  return render(".chezmoiignore", data)
+    .split("\n")
+    .map((line) => line.trim());
+}
+
+function render(file, data) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "casm-units-")),
   );
@@ -36,7 +42,7 @@ function renderIgnore(data) {
         JSON.stringify(data),
       ],
       {
-        input: fs.readFileSync(path.join(homeSrc, ".chezmoiignore"), "utf8"),
+        input: fs.readFileSync(path.join(homeSrc, file), "utf8"),
         encoding: "utf8",
         env: {
           PATH: process.env.PATH,
@@ -49,7 +55,7 @@ function renderIgnore(data) {
       },
     );
     assert.equal(result.status, 0, result.stderr);
-    return result.stdout.split("\n").map((line) => line.trim());
+    return result.stdout;
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -97,3 +103,42 @@ test("the units run the casm wrapper and are not enabled by apply", () => {
       script,
     );
 });
+
+const PLISTS = ["web", "hub"].map(
+  (kind) => `Library/LaunchAgents/com.berlysia.casm-${kind}.plist.tmpl`,
+);
+for (const [name, data, deployed] of [
+  [
+    "private macOS",
+    { chezmoi: { os: "darwin", homeDir: "/Users/u" }, only_private: true },
+    true,
+  ],
+  [
+    "other macOS",
+    { chezmoi: { os: "darwin", homeDir: "/Users/u" }, only_private: false },
+    false,
+  ],
+  [
+    "private Linux",
+    { chezmoi: { ...linux, homeDir: "/home/u" }, only_private: true },
+    false,
+  ],
+]) {
+  test(
+    `casm launch agents on ${name}: ${deployed ? "rendered, disabled" : "empty"}`,
+    opts,
+    () => {
+      for (const plist of PLISTS) {
+        const text = render(plist, data);
+        if (!deployed) {
+          assert.equal(text.trim(), "", plist);
+          continue;
+        }
+        assert.match(text, /^<\?xml/);
+        assert.match(text, /<string>\/Users\/u\/\.local\/bin\/casm<\/string>/);
+        assert.match(text, /<key>Disabled<\/key>\s*<true\/>/);
+        assert.match(text, /<key>SuccessfulExit<\/key>\s*<false\/>/);
+      }
+    },
+  );
+}

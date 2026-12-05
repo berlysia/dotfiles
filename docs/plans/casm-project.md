@@ -35,7 +35,7 @@ claude.ai の Projects のような協調を、Claude Code・Codex・OpenCode・
 
 段 5 の窓口は、利用者が 2026-12-05 に案 A（tailnet 内の Web の窓口。カードは passkey つきで答え、Web Push か ntfy で通知）を選んだ。どのツールのスレッドも 1 か所に並び、承認を agent から切り離せるのは A だけだったためである。各社のアプリ（Remote Control など）は、人がスレッドを引き取る逃げ道として併設する。却下した案は、チャットの橋（Discord か torifune。本人確認がアカウントか鍵に頼る）と各社のアプリだけの形（OpenCode・Grok・agy のスレッドが並ばない）である。
 
-段 5 の実装（2026-12-06 承認）は、`casm web` が 127.0.0.1 で待ち、Tailscale Serve の後ろに立つ形である。Serve の転送先に Unix socket を使うには root が要るため、TCP で待ち、接続の相手が root（tailscaled）であることを `/proc/net/tcp` で確かめる。カードの答えとスレッドを閉じる操作は passkey で確かめ、署名を帳簿に残す。passkey の検証は同じ uid で行う（K3。別の uid の検証者は、残した署名で後から足せる）。通知は ntfy だけにした（K6。Web Push は使い込んで不足が見えてから）。passkey は hub の ts.net 名に結び付くので、hub を移すと登録し直しになる。常駐は `casm-web.service` と `casm-hub.service`（only_private の Linux にだけ配る）で、有効にするのは利用者が hub の 1 台を選んでからである。
+段 5 の実装（2026-12-06 承認）は、`casm web` が 127.0.0.1 で待ち、Tailscale Serve の後ろに立つ形である。Serve の転送先に Unix socket を使うには root が要るため、TCP で待ち、接続の相手が root（tailscaled）であることを `/proc/net/tcp` で確かめる。カードの答えとスレッドを閉じる操作は passkey で確かめ、署名を帳簿に残す。passkey の検証は同じ uid で行う（K3。別の uid の検証者は、残した署名で後から足せる）。通知は ntfy だけにした（K6。Web Push は使い込んで不足が見えてから）。passkey は hub の ts.net 名に結び付くので、hub を移すと登録し直しになる。常駐は、Linux では systemd の `casm-web` と `casm-hub`、macOS では launchd の `com.berlysia.casm-web` と `casm-hub` である。どちらも only_private の端末にだけ配る。有効にするのは、利用者が hub の 1 台を選んでからである。Linux は `systemctl --user enable --now`、macOS は `launchctl enable` の後に `launchctl bootstrap` を打つ。macOS の `casm web` は、接続の相手が自分と同じ uid のプロセスでないことを `lsof` で確かめる。
 
 ## 意図的に提供していないもの
 
@@ -63,3 +63,4 @@ claude.ai の Projects のような協調を、Claude Code・Codex・OpenCode・
 - 段 5: 電話（iPhone・Android）と PC のブラウザで、ts.net の名前を RP ID とする passkey を作れる（`casm web enroll` の URL を開く）。その passkey でカードに答えると、出来事に `assurance: passkey` と署名が残る。
 - 段 5: Serve の後ろから開くと通る。同じマシンから `curl -H 'Tailscale-User-Login: …' http://127.0.0.1:<port>/api/projects` で直接つなぐと切られる。Funnel は使わない。
 - 段 5: `web.json` に ntfy のトピックを書くと、カード・確認待ち・失敗・調整役の返信が 1 回ずつ届き、押すと窓のそのスレッドが開く。`casm web` を再起動しても同じ通知が 2 度来ない。
+- 段 5: CITRINE（macOS）で `casm web` を Tailscale アプリの Serve の後ろに置くと通り、同じ Mac から直接つなぐと切られる。`launchctl enable` と `bootstrap` で常駐し、ログインし直しても起動する。

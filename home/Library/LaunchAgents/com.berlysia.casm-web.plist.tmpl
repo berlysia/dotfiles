@@ -1,0 +1,41 @@
+{{- /* casm web (stage 5): private Macs only. Disabled until the user picks the one machine
+       that runs the hub: launchctl enable gui/$(id -u)/com.berlysia.casm-web, then
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-web.plist
+       (docs/plans/casm-project.md). */ -}}
+{{- if and (eq .chezmoi.os "darwin") (dig "only_private" false .) -}}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.berlysia.casm-web</string>
+    <key>Disabled</key>
+    <true/>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{{ .chezmoi.homeDir | html }}/.local/bin/casm</string>
+        <string>web</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>{{ .chezmoi.homeDir | html }}/.local/share/mise/shims:{{ .chezmoi.homeDir | html }}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>{{ .chezmoi.homeDir | html }}</string>
+    </dict>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>StandardOutPath</key>
+    <string>{{ .chezmoi.homeDir | html }}/Library/Logs/casm-web.log</string>
+    <key>StandardErrorPath</key>
+    <string>{{ .chezmoi.homeDir | html }}/Library/Logs/casm-web.log</string>
+</dict>
+</plist>
+{{- end -}}
