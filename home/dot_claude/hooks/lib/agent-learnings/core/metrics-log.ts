@@ -120,6 +120,7 @@ export function fullLogs(store: string): string[] {
     paths.injectionsLog,
     paths.feedbackLog,
     paths.codexFeedbackLog,
+    paths.repeatsLog,
   ]) {
     try {
       const stat = lstatSync(path);

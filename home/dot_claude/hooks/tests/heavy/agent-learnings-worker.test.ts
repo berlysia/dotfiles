@@ -2138,3 +2138,86 @@ describe("worker writes the capture journal for committed changes", () => {
       );
     }));
 });
+
+describe("worker records repeated extractions", () => {
+  const seed = (w: World) => {
+    const file = readLearnings(w.store, KEY);
+    ok(file.ok);
+    file.value.entries = [{ ...entry(1), seen: 2 }];
+    ok(writeLearnings(w.store, file.value).ok);
+  };
+  const repeats = (w: World) => {
+    const path = storePaths(w.store).repeatsLog;
+    if (!existsSync(path)) return [];
+    return readFileSync(path, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  };
+  const run = async (w: World, ops: unknown[]) => {
+    w.writeTranscript(utterances("hello ", 3));
+    w.enqueue();
+    return runWorker(w.deps(w.queryFor(() => fenced(ops))));
+  };
+  it("records an add that hits an existing heading", async () =>
+    withWorld(async (w) => {
+      seed(w);
+      strictEqual(
+        (await run(w, [addOp(entry(1).title, entry(1).body)])).status,
+        "done",
+      );
+      strictEqual(entriesOf(w)[0]?.seen, 3);
+      const lines = repeats(w);
+      strictEqual(lines.length, 1);
+      strictEqual(lines[0]?.["id"], entry(1).id);
+      strictEqual(lines[0]?.["op"], "add");
+      strictEqual(lines[0]?.["sessionId"], SID);
+      strictEqual(lines[0]?.["repoKey"], KEY);
+    }));
+  it("records an update that changes the body as update", async () =>
+    withWorld(async (w) => {
+      seed(w);
+      await run(w, [
+        { op: "update", id: entry(1).id, body: "rewritten", evidence: "ev" },
+      ]);
+      deepStrictEqual(
+        repeats(w).map((line) => line["op"]),
+        ["update"],
+      );
+    }));
+  it("records an update with the same text as add", async () =>
+    withWorld(async (w) => {
+      seed(w);
+      await run(w, [
+        {
+          op: "update",
+          id: entry(1).id,
+          title: entry(1).title,
+          body: entry(1).body,
+          evidence: "ev",
+        },
+      ]);
+      strictEqual(entriesOf(w)[0]?.seen, 3);
+      deepStrictEqual(
+        repeats(w).map((line) => line["op"]),
+        ["add"],
+      );
+    }));
+  it("records nothing for a new heading or an on-only change", async () =>
+    withWorld(async (w) => {
+      seed(w);
+      await run(w, [
+        addOp("brand new heading", "brand new body"),
+        { op: "update", id: entry(1).id, on: ["cmd:git tag"], evidence: "e" },
+      ]);
+      deepStrictEqual(repeats(w), []);
+    }));
+  it("keeps the run applied when repeats.log cannot be written", async () =>
+    withWorld(async (w) => {
+      seed(w);
+      mkdirSync(storePaths(w.store).repeatsLog);
+      await run(w, [addOp(entry(1).title, entry(1).body)]);
+      strictEqual(w.runs()[0]?.result, "applied");
+      strictEqual(entriesOf(w)[0]?.seen, 3);
+    }));
+});
