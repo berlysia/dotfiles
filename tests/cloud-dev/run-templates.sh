@@ -121,6 +121,21 @@ test_codespaces_allowlist_has_no_op_templates() {
   assert_eq "" "$bad" "no codespaces target calls onepassword template functions"
 }
 
+test_self_memory_external_only_on_private_hosts() {
+  local priv pub
+  priv=$(render .chezmoiexternal.toml.tmpl '{"only_private":true}')
+  pub=$(render .chezmoiexternal.toml.tmpl '{"only_private":false}')
+  assert_contains "$priv" '[".local/share/self-memory"]' "only_private clones self-memory"
+  assert_contains "$priv" 'git@github.com:berlysia/self-memory.git' "self-memory uses the ssh URL"
+  assert_not_contains "$pub" 'self-memory' "other hosts do not clone self-memory"
+}
+
+test_self_memory_agy_hook_rendered() {
+  local out
+  out=$(render dot_gemini/config/hooks.json.tmpl '{}')
+  assert_contains "$out" '/.claude/hooks/implementations/agy-self-memory-session.ts' "Antigravity runs the self-memory adapter"
+}
+
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
   ("$t") </dev/null || record "FAIL $t (test aborted)"
 done

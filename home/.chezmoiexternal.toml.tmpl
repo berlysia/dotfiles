@@ -103,6 +103,17 @@ refreshPeriod = "168h"
 args = ["--ff-only"]
 {{ end }}
 
+{{/* self-memory: facts about the user (work preferences, decisions, activities, interests), berlysia/self-memory (private). */}}
+{{/* Only on only_private machines. Hooks and the self-memory CLI read committed main only; writes go through PRs. */}}
+{{ if dig "only_private" false . }}
+[".local/share/self-memory"]
+type = "git-repo"
+url = "git@github.com:berlysia/self-memory.git"
+refreshPeriod = "168h"
+[".local/share/self-memory".pull]
+args = ["--ff-only"]
+{{ end }}
+
 {{/* wsl2-ssh-agent is only needed in WSL2 environment */}}
 {{ if and (eq .chezmoi.os "linux") (.chezmoi.kernel.osrelease | lower | contains "microsoft") }}
 [".local/bin/wsl2-ssh-agent"]
