@@ -1,0 +1,27 @@
+{{ if ne .chezmoi.os "windows" -}}
+{{- /* Every git-repo external in .chezmoiexternal.toml.tmpl, read from its raw text so new ones need no edit here. */ -}}
+{{- $externals := include ".chezmoiexternal.toml.tmpl" -}}
+{{- $dirs := list -}}
+{{- range regexFindAll "(?m)^\\[\"[^\"]+\"\\]\\s*\\ntype = \"git-repo\"" $externals -1 -}}
+{{-   $dirs = append $dirs (regexReplaceAll "(?s)^\\[\"([^\"]+)\"\\].*$" . "${1}") -}}
+{{- end -}}
+#!/bin/bash
+# Drop group/other write from the top directory of each git-repo external.
+#
+# chezmoi records these directories as 0777 &^ umask with its pinned umask 022
+# (.chezmoi.toml.tmpl), i.e. 755, but `git clone` runs as a child process and
+# creates the directory with the process umask. A login shell's 002 leaves 775,
+# and the next apply stops with "has changed since chezmoi last wrote it?".
+# This runs after every apply, so the apply that clones also leaves 755 behind.
+
+set -euo pipefail
+
+for rel in{{ range $dirs }} {{ . | quote }}{{ end }}; do
+  dir="$HOME/$rel"
+  [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+  if [ -n "$(find "$dir" -maxdepth 0 -perm /022)" ]; then
+    chmod go-w "$dir"
+    echo "[git-repo external] $rel: removed group/other write to match chezmoi's recorded 755"
+  fi
+done
+{{ end -}}
