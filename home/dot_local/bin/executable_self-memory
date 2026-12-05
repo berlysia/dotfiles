@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # self-memory: thin wrapper around ~/.claude/hooks/lib/self-memory/cli.ts.
-# Facts about the user (preferences, decisions, activities, interests) kept in
+# Facts about the user (how to interact with them, activities, interests) kept in
 # the private repo berlysia/self-memory, cloned to ~/.local/share/self-memory
 # only on only_private machines. Reads committed main only; writes only by PR
 # (`self-memory propose`). Kept as a file, not a symlink, so permission

@@ -1,6 +1,6 @@
 ---
 name: self-memory
-description: 利用者が自分の作業の好み・決めたこと・取り組んでいる活動・関心を「覚えておいて」と言ったとき、またはそれらを確かめたいときに使う。repo 固有の罠（learnings）、作業の規則（CLAUDE.md）、生活の事情には使わない。
+description: 利用者が自分への接し方・取り組んでいる活動・関心を「覚えておいて」と言ったとき、またはそれらを確かめたいときに使う。仕事の考え方（CLAUDE.md や rules）、repo 固有の罠（learnings）、生活の事情には使わない。
 ---
 
 # self-memory
@@ -9,10 +9,12 @@ description: 利用者が自分の作業の好み・決めたこと・取り組�
 
 ## 置き場の分け方
 
-- 利用者の作業の好み・決めたこと・活動・関心: self-memory。
-- 作業の規則（いつも守ること）: CLAUDE.md や rules。
+- 利用者への接し方（`interaction`。返事の言語、判断の仰ぎ方など）・取り組んでいる活動（`activity`）・関心（`interest`）: self-memory。
+- 仕事の考え方（道具の選び方、進め方、記録の置き場など）と作業の規則: global の CLAUDE.md や rules。self-memory には書かない。
 - repo 固有の罠や失敗から得た教訓: `learnings`。
 - 生活の事情（健康、家族、お金、住まい、ほかの人のこと）: どこにも書かない。
+- いまの状況に原則を当てはめた結果（一時的な決め事）: プロジェクトのメモ。
+- 特定のリポジトリやツールでの当てはめ方（運用）: そのリポジトリの文書や dotfiles の規則。
 
 ## 読む
 
@@ -29,11 +31,12 @@ description: 利用者が自分の作業の好み・決めたこと・取り組�
 clone を直接編集・commit しない。`self-memory propose` だけを使う。書き込みは利用者が PR をマージしたときだけ main に入る。
 
 ```bash
-self-memory propose --kind <preference|decision|activity|interest> \
+self-memory propose --kind <interaction|activity|interest> \
   --title "<80 字まで>" --body "<600 字まで>" --source "<どこで分かったか>"
 ```
 
 - 利用者が言ったことだけを書く。推測や一般論は書かない。迷ったら提案しない。
+- 表面の決め事ではなく、その背後にある原則を書く。title に原則、本文に理由と適用例を書く（例: title「主言語のエコシステムで完結する道具を選ぶ」、適用例「TS のプロジェクトで TLA+ には tla-ts を使う」）。
 - クラウドなど clone が無い環境では `--via-api` を付ける。
 - `--since` を省くと今日の日付になる。id は CLI が作る。
 - 改行・制御文字・ゼロ幅文字を含む値と、生活の事情に当たる語を含む値は exit 2 で拒否し、push しない。

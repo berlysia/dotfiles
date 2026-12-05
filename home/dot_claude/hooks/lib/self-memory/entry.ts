@@ -1,12 +1,8 @@
 // self-memory の entry（`entries/<id>.md`）の形と検査。I/O を持たない。
-// 形は private リポジトリの README の「entry の形式」節と同じ（schema 1）。awai も同じ形で書く
+// 形は private リポジトリの README の「entry の形式」節と同じ（schema 1）。awai も同じ形で書く。
+// kind は利用者についての事実だけ（接し方・活動・関心）。仕事の考え方は global の CLAUDE.md と rules に置く
 
-export const ENTRY_KINDS = [
-  "preference",
-  "decision",
-  "activity",
-  "interest",
-] as const;
+export const ENTRY_KINDS = ["interaction", "activity", "interest"] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
 export const ENTRY_ORIGINS = ["user", "awai"] as const;
 export type EntryOrigin = (typeof ENTRY_ORIGINS)[number];

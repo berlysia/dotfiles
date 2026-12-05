@@ -29,8 +29,8 @@ import { buildEntry, propose } from "../../lib/self-memory/propose.ts";
 import { readCommittedEntries } from "../../lib/self-memory/repo.ts";
 
 const entry = (over: Partial<SelfEntry> = {}): SelfEntry => ({
-  id: "preference-20261205-a1b2c3",
-  kind: "preference",
+  id: "interaction-20261205-a1b2c3",
+  kind: "interaction",
   title: "返事は日本語で書く",
   since: "2026-12-05",
   source: "プロジェクトのメモ",
@@ -69,7 +69,7 @@ describe("self-memory entry", () => {
     strictEqual(
       parseEntry(
         entry().id,
-        formatEntry(entry()).replace("kind: preference", "kind: health"),
+        formatEntry(entry()).replace("kind: interaction", "kind: health"),
       ).ok,
       false,
     );
@@ -77,8 +77,8 @@ describe("self-memory entry", () => {
   });
   it("rejects a duplicated key", () => {
     const text = formatEntry(entry()).replace(
-      "kind: preference",
-      "kind: preference\nkind: decision",
+      "kind: interaction",
+      "kind: interaction\nkind: activity",
     );
     strictEqual(parseEntry(entry().id, text).ok, false);
   });
@@ -132,7 +132,7 @@ describe("self-memory propose input", () => {
   const build = (over: Record<string, string | undefined> = {}) =>
     buildEntry(
       {
-        kind: "preference",
+        kind: "interaction",
         title: "git クローンは shallow で取る",
         body: "テストの書き方を工夫する",
         source: "会話",
@@ -144,7 +144,7 @@ describe("self-memory propose input", () => {
   it("does not reject ordinary work words", () => {
     const built = build();
     strictEqual(built.ok, true);
-    strictEqual(built.ok && built.entry.id, "preference-20261205-a1b2c3");
+    strictEqual(built.ok && built.entry.id, "interaction-20261205-a1b2c3");
     strictEqual(built.ok && built.entry.since, "2026-12-05");
   });
   it("rejects life-detail words in any field, ignoring spaces", () => {
@@ -154,7 +154,7 @@ describe("self-memory propose input", () => {
   });
   it("rejects newlines, control and zero-width characters", () => {
     strictEqual(build({ body: "通​院" }).ok, false);
-    strictEqual(build({ title: "t\nkind: decision" }).ok, false);
+    strictEqual(build({ title: "t\nkind: activity" }).ok, false);
   });
   it("normalizes with NFKC before the word check", () => {
     strictEqual(build({ body: "ｶﾞｲﾄﾞ" }).ok, true);
