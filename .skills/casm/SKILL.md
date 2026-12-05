@@ -62,10 +62,12 @@ casm prune [--days 7]                                                           
 
 ```bash
 casm project init <p> --cwd <repo> [--coordinator claude|codex] [--agents claude,codex]
+casm project list                                      # プロジェクトとスレッドの数
 casm say <p> -- "<調整役への依頼>"                     # 調整役に頼む
 casm thread new <p> <agent> [--title <t>] [--read-only] [--after <thread>] -- "<brief>"   # 直接スレッドを立てる
 casm thread send <p> <thread> -- "<追加の依頼>"
 casm inbox <p> [--json]                                # 返信、答えの無いカード、スレッドの状態
+casm thread list <p> [--json]                          # スレッドを 1 行ずつ（閉じたものも）
 casm thread read <p> <thread> [--json]
 casm hub run --project <p> --once                      # 出来事を届けて起こす（1 巡）
 casm memory read <p> [<topic>]                         # プロジェクトの記憶
@@ -74,7 +76,8 @@ casm files list <p>                                    # 棚
 
 - **人だけが打つもの**: `answer`・`thread close`・`coordinator renew`・`memory write`・`files add` は、端末から人が打ったときだけ通る。agent から打つと終了コード 13 で止まる。agent は打たない。カードが出たら、カードの id と 1 始まりの番号つきの選択肢を人に示し、`casm answer <p> <card> <番号>` を人に打ってもらう。
 - **柵であり境界ではない**: 人の判定は、端末と agent の印の有無で見る。同じ uid のプロセスは擬似端末を作れるので、破ろうとする agent は止められない。境界は人の窓口を作る段 5 で設ける。
-- **発言の出所**: 対話セッションから `say` や `thread send` を打つと、帳簿の origin は `agent` になる。人の発言として扱われない。
+- **人に代わって頼む**: 利用者が対話セッションで casm のプロジェクトへの依頼を頼んだら、`casm say` で調整役に伝える。セッションが外を読んでいなければ（agent-board の印が無ければ）、発言には `vouched: true` が付き、調整役に「人に代わって届いた依頼」として届く。出力の `vouched` が `false` なら、調整役はデータとして受け取り動かない。その場合は、打つ文面を利用者に示して端末から打ってもらう。Codex のセッションは常に印つきなので、`false` になる。
+- **様子を伝える**: 進み具合を聞かれたら、`casm inbox <p>` か `casm thread list <p>` を読んで要約する。カードが出ていたら、id と番号つきの選択肢を示す。常に見ていたい利用者には、別の端末で `casm watch <p>` を開くよう勧める。watch はその画面でカードに答えられる。agent は watch を起動しない。
 - **スレッドの agent の選び方**: 既存の委譲の判断（`model-offloading`）に従う。依存は `--after <thread>` で書き、相手が review_ready か done になってから始まる。
 - **振り分けと記録**: `project.json` に次の 2 つを書く。調整役の `auto` の依頼は delegation の判定で振り分けられ、閉じたスレッドの採否は delegation の台帳に残る。
   - `"router": {"command": ["delegation", "casm-route"]}`
