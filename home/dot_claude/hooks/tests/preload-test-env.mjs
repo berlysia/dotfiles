@@ -104,6 +104,7 @@ process.env.CLAUDE_HOOKS_DISABLE_FEEDBACK_NOTICE = "1";
 process.env.CLAUDE_HOOKS_DISABLE_DUE_NOTICE = "1";
 // Keep hook tests from spawning `agent-learnings share sync` against the real config.
 process.env.CLAUDE_HOOKS_DISABLE_SHARE_SYNC = "1";
+process.env.CLAUDE_HOOKS_DISABLE_SESSION_RECALL = "1";
 
 // Avoid spawning `agent-knowledge` against the real home cache during unrelated unit tests.
 process.env.CLAUDE_HOOKS_DISABLE_KNOWLEDGE_NOTICE = "1";

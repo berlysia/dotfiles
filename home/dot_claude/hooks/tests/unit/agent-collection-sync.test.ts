@@ -247,3 +247,36 @@ it("shareSyncNotice は設定された宛先の止まった sync だけを出す
     [],
   );
 });
+
+it("session-recall index は配置されていて worker でも無効でもないときだけ起動する", async () => {
+  const { kickSessionRecallIndex, sessionRecallIndexArgv } =
+    await import("../../lib/session-recall-hook.ts");
+  const home = tempHome();
+  const spawned: string[][] = [];
+  const spawn = async (argv: readonly string[]) => {
+    spawned.push([...argv]);
+    return true;
+  };
+  strictEqual(await kickSessionRecallIndex({ home, env: {}, spawn }), false);
+  const main = sessionRecallIndexArgv(home)[1] as string;
+  mkdirSync(dirname(main), { recursive: true });
+  writeFileSync(main, "");
+  strictEqual(
+    await kickSessionRecallIndex({
+      home,
+      env: { AGENT_LEARNINGS_WORKER: "1" },
+      spawn,
+    }),
+    false,
+  );
+  strictEqual(
+    await kickSessionRecallIndex({
+      home,
+      env: { CLAUDE_HOOKS_DISABLE_SESSION_RECALL: "1" },
+      spawn,
+    }),
+    false,
+  );
+  strictEqual(await kickSessionRecallIndex({ home, env: {}, spawn }), true);
+  deepStrictEqual(spawned[0]?.slice(1), [main, "index"]);
+});
