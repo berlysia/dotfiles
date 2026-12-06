@@ -55,5 +55,5 @@
     "oxlint": "1.91.0",
     "typescript": "7.0.2"
   },
-  "packageManager": "bun@1.4.4"
+  "packageManager": "bun@1.4.5"
 }
