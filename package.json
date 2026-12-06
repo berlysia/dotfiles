@@ -41,15 +41,15 @@
     "prepare": "./scripts/install-hooks.sh"
   },
   "dependencies": {
-    "@playwright/mcp": "0.0.83",
-    "@upstash/context7-mcp": "4.4.4",
-    "chrome-devtools-mcp": "1.12.0",
-    "supergateway": "4.2.1"
+    "@playwright/mcp": "0.0.86",
+    "@upstash/context7-mcp": "4.9.1",
+    "chrome-devtools-mcp": "1.14.0",
+    "supergateway": "4.3.1"
   },
   "devDependencies": {
     "@mizchi/lsmcp": "0.10.0",
     "@types/node": "26.6.11",
-    "fallow": "3.36.0",
+    "fallow": "3.51.0",
     "fast-check": "4.11.0",
     "oxfmt": "0.80.0",
     "oxlint": "1.95.0",
