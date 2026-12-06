@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { formatHuman } from "../home/dot_local/share/ai-usage/human.ts";
 import { summarizeAntigravity } from "../home/dot_local/share/ai-usage/summary.ts";
+import { compactUsage } from "./lib/ai-usage-text.mjs";
 
 const main = new URL(
   "../home/dot_local/share/ai-usage/main.ts",
@@ -27,14 +28,16 @@ const localReset = new Date(RESET)
   .replace("-", "/");
 
 test("uses a readable name and floors the percent", () => {
-  const out = formatHuman([
-    {
-      provider: "codex",
-      ok: true,
-      data: {},
-      summary: summary(window(99.96, RESET), window(2)),
-    },
-  ]);
+  const out = compactUsage(
+    formatHuman([
+      {
+        provider: "codex",
+        ok: true,
+        data: {},
+        summary: summary(window(99.96, RESET), window(2)),
+      },
+    ]),
+  );
   assert.equal(out, `Codex  5h 99% (${localReset})  week 2%\n`);
 });
 
@@ -54,8 +57,8 @@ test("exhausted, windowless and failed rows say so", () => {
     },
     { provider: "claude", ok: false, error: "boom" },
   ]);
-  assert.deepEqual(out.trimEnd().split("\n"), [
-    "Codex   5h 100%  week 40%  exhausted",
+  assert.deepEqual(compactUsage(out).trimEnd().split("\n"), [
+    "Codex  5h 100%  week 40%  exhausted",
     "Cursor  no usage data",
     "Claude  failed: boom",
   ]);
@@ -104,8 +107,8 @@ test("Antigravity leads with Gemini and lists Claude and GPT only while in use",
     }),
   ]);
   assert.equal(
-    out,
-    `Antigravity  Gemini 5h 40% (${at(fiveHourReset)})  week 70% (${at(weeklyReset)})  Claude and GPT 5h 75% (${at(fiveHourReset)})  week 10% (${at(weeklyReset)})\n`,
+    compactUsage(out),
+    `Antigravity  Gemini 5h 40% (${at(fiveHourReset)})  Gemini week 70% (${at(weeklyReset)})  Claude and GPT 5h 75% (${at(fiveHourReset)})  Claude and GPT week 10% (${at(weeklyReset)})\n`,
   );
   const idle = formatHuman([
     antigravity({
@@ -124,7 +127,7 @@ test("Antigravity leads with Gemini and lists Claude and GPT only while in use",
       ],
     }),
   ]);
-  assert.equal(idle, "Antigravity  Gemini 5h 40%\n");
+  assert.equal(compactUsage(idle), "Antigravity  Gemini 5h 40%\n");
 });
 
 test("Antigravity shows the Gemini maximum, other groups in use, and exhausted status", () => {
@@ -154,8 +157,9 @@ test("Antigravity shows the Gemini maximum, other groups in use, and exhausted s
       ],
     }),
   ]);
-  assert.match(out, /Gemini 5h 90%  Claude and GPT 5h 50%/);
-  assert.match(out, /Antigravity {2}Gemini 5h 100%  exhausted/);
+  const compact = compactUsage(out);
+  assert.match(compact, /Gemini 5h 90%  Claude and GPT 5h 50%/);
+  assert.match(compact, /Antigravity {2}Gemini 5h 100%  exhausted/);
 });
 
 test("Antigravity skips invalid values and reset times without throwing", () => {
@@ -172,7 +176,7 @@ test("Antigravity skips invalid values and reset times without throwing", () => 
       ],
     }),
   ]);
-  assert.match(out, /Gemini week 10%\n/);
+  assert.match(compactUsage(out), /Gemini week 10%\n/);
   assert.doesNotMatch(out, /5h|bad/);
   assert.equal(
     formatHuman([antigravity({ groups: [] })]),
@@ -258,5 +262,5 @@ test("Cursor shows billing period usage when the API does not identify a weekly 
       summary: summary(null, null),
     },
   ]);
-  assert.equal(out, `Cursor  period 42% (${localReset})\n`);
+  assert.equal(compactUsage(out), `Cursor  period 42% (${localReset})\n`);
 });

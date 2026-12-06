@@ -7,6 +7,7 @@
  *   claude-usage|codex-usage|…  thin wrappers that pin the provider
  */
 
+import { useColor } from "./bar.ts";
 import { formatHuman } from "./human.ts";
 import { type FetchOpts } from "./lib.ts";
 import { fetchClaudeUsage } from "./providers/claude.ts";
@@ -111,7 +112,9 @@ function printHelp(): void {
   process.stdout.write(`Usage: ai-usage [provider...] [options]
 
 Fetch account usage for Claude, Codex, Cursor, Antigravity, and Muse.
-By default, prints one readable line per provider.
+By default, prints one bar per usage window: the fill is the share used and
+the marker (┃) the share of the window's time elapsed, so a fill past the
+marker means usage runs ahead of time. Colors only on a terminal (NO_COLOR off).
 
 Providers (default: all):
   claude     Anthropic OAuth /usage (5h + weekly)
@@ -361,6 +364,7 @@ async function main(): Promise<void> {
                 error: `${result.error}${note ?? ""}`,
               };
         }),
+        { color: useColor(process.stdout.isTTY, process.env) },
       ),
     );
     if (results.some((result) => !result.ok)) process.exitCode = 1;

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { HistoryStore } from "../home/dot_local/share/ai-usage/history.ts";
+import { compactUsage } from "./lib/ai-usage-text.mjs";
 
 const main = new URL(
   "../home/dot_local/share/ai-usage/main.ts",
@@ -189,8 +190,8 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     const result = await box.run(["antigravity"]);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
-      result.stdout,
-      `Antigravity  Gemini 5h 65% (${localTime(GEMINI_5H_RESET)})  week 43% (${localTime(GEMINI_WEEK_RESET)})\n`,
+      compactUsage(result.stdout),
+      `Antigravity  Gemini 5h 65% (${localTime(GEMINI_5H_RESET)})  Gemini week 43% (${localTime(GEMINI_WEEK_RESET)})\n`,
     );
   });
 
@@ -217,7 +218,10 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     const box = makeBox(t, { raw: REAL_AGY_OUTPUT });
     const result = await box.run(["antigravity"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /Gemini 5h 65% \(.*\)  week 43% \(.*\)\n$/);
+    assert.match(
+      compactUsage(result.stdout),
+      /Gemini 5h 65% \(.*\)  Gemini week 43% \(.*\)\n$/,
+    );
     assert.doesNotMatch(result.stdout, /Claude/);
   });
 
@@ -231,7 +235,7 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     assert.ok(Math.abs(entry.fiveHour.usedPercent - 10) < 1e-9);
     const text = await box.run(["antigravity"]);
     assert.equal(
-      text.stdout,
+      compactUsage(text.stdout),
       `Antigravity  Gemini 5h 10% (${localTime(GEMINI_5H_RESET)})  Claude and GPT 5h 80% (${localTime(GEMINI_5H_RESET)})\n`,
     );
   });
@@ -248,7 +252,7 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     });
     const result = await box.run(["antigravity"]);
     assert.equal(
-      result.stdout,
+      compactUsage(result.stdout),
       "Antigravity  Gemini 5h 50%  Claude and GPT 5h 80%\n",
     );
   });
@@ -284,7 +288,7 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     const text = await box.run(["antigravity"]);
     assert.equal(text.status, 0, text.stderr);
     assert.equal(
-      text.stdout,
+      compactUsage(text.stdout),
       `Antigravity  Gemini week 43% (${localTime(GEMINI_WEEK_RESET)})\n`,
     );
     const { entry } = await summaryOf(box);
@@ -313,7 +317,10 @@ describe("antigravity via agy /usage", { concurrency: true }, () => {
     });
     const result = await box.run(["antigravity"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, "Antigravity  Gemini 5h 0%  week 0%\n");
+    assert.equal(
+      compactUsage(result.stdout),
+      "Antigravity  Gemini 5h 0%  Gemini week 0%\n",
+    );
     const { entry } = await summaryOf(box);
     assert.equal(entry.fiveHour.resetsAt, null);
   });

@@ -26,6 +26,7 @@ import { HistoryStore } from "../home/dot_local/share/ai-usage/history.ts";
 import { cachedCurrent } from "../home/dot_local/share/ai-usage/history-command.ts";
 import { maxWindowAgeMs } from "../home/dot_local/share/ai-usage/history-types.ts";
 import { formatHuman } from "../home/dot_local/share/ai-usage/human.ts";
+import { compactUsage } from "./lib/ai-usage-text.mjs";
 import { summarizeMuse } from "../home/dot_local/share/ai-usage/summary.ts";
 
 const main = new URL(
@@ -937,12 +938,12 @@ test("the text row shows the week, the check time, and the wait", () => {
     data: payload(checked, checked, extra),
     summary: summarizeMuse(payload(checked, checked, extra)),
   });
-  const line = formatHuman([row({})]);
+  const line = compactUsage(formatHuman([row({})]));
   assert.match(
     line,
-    /^Muse  week 9% \(\d\d\/\d\d \d\d:\d\d\), checked \d\d\/\d\d \d\d:\d\d\n$/,
+    /^Muse  week 9% \(\d\d\/\d\d \d\d:\d\d\) {2}checked \d\d\/\d\d \d\d:\d\d\n$/,
   );
-  assert.match(formatHuman([row({ pending: true })]), /, awaiting reply\n$/);
+  assert.match(formatHuman([row({ pending: true })]), / {2}awaiting reply\n$/);
   const waiting = {
     provider: "muse",
     ok: true,
@@ -959,7 +960,7 @@ test("the text row shows the week, the check time, and the wait", () => {
   const since = new Date(NOW - 5 * HOUR).toISOString();
   assert.match(
     formatHuman([row({ unanswered: 3, unansweredSince: since })]),
-    /; warning: 3 queries unanswered since \d\d\/\d\d \d\d:\d\d\n$/,
+    / {2}warning: 3 queries unanswered since \d\d\/\d\d \d\d:\d\d\n$/,
   );
   assert.doesNotMatch(
     formatHuman([row({ unanswered: 2, unansweredSince: since })]),
@@ -1012,8 +1013,8 @@ test("ai-usage muse prints the reply once, records one observation, and stays qu
   const first = runMain(box);
   assert.equal(first.status, 0, first.stderr);
   assert.match(
-    first.stdout,
-    /^Muse  week 9% \(.*\), checked \d\d\/\d\d \d\d:\d\d\n$/,
+    compactUsage(first.stdout),
+    /^Muse  week 9% \(.*\) {2}checked \d\d\/\d\d \d\d:\d\d\n$/,
   );
   assert.deepEqual(museRows(box), [{ id: "seven_day", used_percent: 9 }]);
   const launched = keys(box).length;
@@ -1041,7 +1042,7 @@ test("a warning for three unanswered queries keeps the exit code at 0", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(
     result.stdout,
-    /^Muse  awaiting reply; warning: 3 queries unanswered since /,
+    /^Muse  awaiting reply {2}warning: 3 queries unanswered since /,
   );
   writeQuery(
     box,
