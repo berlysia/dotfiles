@@ -1,5 +1,6 @@
 // SessionStart・SessionEnd の hook から `agent-learnings share sync` を detached で起動し、
 // SessionStart では止まっている宛先を 1 行ずつ知らせる。どちらも通信せず、失敗しても投げない。
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadCollectionConfig } from "../../agent-collection/config.ts";
 import { nodeConfigIo } from "../../agent-collection/journal.ts";
@@ -7,7 +8,6 @@ import {
   claimSessionStartSync,
   syncNoticeLines,
 } from "../../agent-collection/sync.ts";
-import { spawnDetached } from "../../dotfiles-feedback/spawn.ts";
 import { isWorkerSession } from "./worker-guard.ts";
 
 export type ShareSyncHookDeps = {
@@ -16,6 +16,33 @@ export type ShareSyncHookDeps = {
   now: Date;
   spawn?: (argv: readonly string[]) => Promise<boolean>;
 };
+
+// dotfiles-feedback の spawn は境界の外（agent-learnings から import しない）なので、ここで持つ。
+function spawnDetached(argv: readonly string[]): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const [file, ...args] = argv;
+      if (file === undefined) return resolve(false);
+      const child = spawn(file, args, {
+        detached: true,
+        stdio: "ignore",
+        shell: false,
+      });
+      const timer = setTimeout(() => resolve(false), 1000);
+      child.once("spawn", () => {
+        clearTimeout(timer);
+        child.unref();
+        resolve(true);
+      });
+      child.once("error", () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
 
 export const SHARE_SYNC_DISABLE_ENV = "CLAUDE_HOOKS_DISABLE_SHARE_SYNC";
 
