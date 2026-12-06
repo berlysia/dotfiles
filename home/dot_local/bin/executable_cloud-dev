@@ -12,8 +12,17 @@ set -euo pipefail
 
 LIST="${CLOUD_DEV_SECRETS_LIST:-${XDG_CONFIG_HOME:-$HOME/.config}/cloud-dev/secrets}"
 
+HELP='usage: cloud-dev <command>
+  secrets push <ssh host>   resolve each secret in the list with the local op and write it on the VM
+  help, --help, -h          show this help
+
+The list lives in ~/.config/cloud-dev/secrets on this machine (CLOUD_DEV_SECRETS_LIST overrides it),
+one item per line: <file name on the VM> <op:// reference>. Each file lands in
+~/.config/cloud-dev/<file name> on the VM with mode 0600.
+Exit codes: 0 ok, 1 op or ssh failed, 2 bad list or usage.'
+
 usage() {
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
+  printf '%s\n' "$HELP" >&2
   exit 2
 }
 
@@ -63,9 +72,20 @@ secrets_push() {
 }
 
 case "${1:-}" in
+  help | --help | -h)
+    printf '%s\n' "$HELP"
+    ;;
   secrets)
-    [[ "${2:-}" == "push" ]] || usage
-    secrets_push "${3:-}"
+    case "${2:-}" in
+      help | --help | -h) printf '%s\n' "$HELP" ;;
+      push)
+        case "${3:-}" in
+          --help | -h) printf '%s\n' "$HELP" ;;
+          *) secrets_push "${3:-}" ;;
+        esac
+        ;;
+      *) usage ;;
+    esac
     ;;
   *) usage ;;
 esac
