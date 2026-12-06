@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { elapsedPercent, percentText, renderBar, useColor } from "./bar.ts";
 import { isRecord, readJsonFile } from "./lib.ts";
 import { usesMacOSLoginHome } from "./macos-auth.ts";
 
@@ -46,6 +47,8 @@ export type CreditsDeps = {
   fetch: FetchLike;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
+  /** ANSI colors on the text bars; tests leave it out. */
+  color?: boolean;
 };
 
 type ProviderConfig = { grantUsd: number; cycleDay: number };
@@ -94,6 +97,7 @@ export function defaultDeps(): CreditsDeps {
     fetch: (input, init) => fetch(input, init),
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
+    color: useColor(process.stdout.isTTY, process.env),
   };
 }
 
@@ -350,12 +354,22 @@ function localStamp(ms: number, withTime: boolean): string {
     : date;
 }
 
-function formatLine(provider: CreditProvider, result: Result): string {
+function formatLine(
+  provider: CreditProvider,
+  result: Result,
+  now: number,
+  color: boolean,
+): string {
   const label = LABEL[provider];
   if (!result.ok) return `${label}  error: ${result.error}\n`;
   if (!result.configured) return `${label}  not configured\n`;
+  const used =
+    result.grantUsd > 0 ? (result.spentUsd / result.grantUsd) * 100 : 100;
+  const elapsed = elapsedPercent(result.cycleStart, result.resetsAt, now);
+  const time = elapsed === null ? "time    ?" : `time ${percentText(elapsed)}`;
   return (
-    `${label}  $${result.remainingUsd.toFixed(2)} left of ${money(result.grantUsd)} (est.)` +
+    `${label}  ${renderBar(used, elapsed, color)}  used ${percentText(used)}  ${time}` +
+    `  $${result.remainingUsd.toFixed(2)} left of ${money(result.grantUsd)} (est.)` +
     `  spent $${result.spentUsd.toFixed(2)}` +
     `  resets ${localStamp(result.resetsAt, false)}` +
     `  data ${localStamp(result.dataAsOf, true)}\n`
@@ -459,7 +473,9 @@ export async function runCredits(
   } else {
     deps.stdout(
       results
-        .map(({ provider, result }) => formatLine(provider, result))
+        .map(({ provider, result }) =>
+          formatLine(provider, result, deps.now(), deps.color ?? false),
+        )
         .join(""),
     );
   }
