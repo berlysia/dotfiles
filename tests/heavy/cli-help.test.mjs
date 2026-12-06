@@ -106,6 +106,11 @@ const ROWS = [
   { key: "formal-check", expect: "formal-check", subs: ["--inspect"] },
   { key: "gemini-polish", expect: "gemini-polish" },
   {
+    key: "git-sequential-stage",
+    expect: "git-sequential-stage",
+    subs: ["stage", "count-hunks"],
+  },
+  {
     key: "git-sign-route",
     exclude:
       "git starts it as gpg.ssh.program and it hands every argument to the signer, so --help is not its own",
@@ -345,6 +350,10 @@ before(() => {
   link(
     join(REPO, "home/dot_local/share/japanese-check"),
     join(fakeHome, ".local/share/japanese-check"),
+  );
+  link(
+    join(REPO, "home/dot_local/share/git-sequential-stage"),
+    join(fakeHome, ".local/share/git-sequential-stage"),
   );
   link(
     join(REPO, "mods/workflow-band"),

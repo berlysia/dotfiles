@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# git-sequential-stage: stage chosen hunks of a patch into the git index.
+# Deployed by chezmoi at ~/.local/bin/git-sequential-stage; logic lives at
+# ~/.local/share/git-sequential-stage/main.ts. Replaces the Go tool of the same
+# name, whose go-git status check misread this repository.
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.local/share/git-sequential-stage/main.ts" "$@"
