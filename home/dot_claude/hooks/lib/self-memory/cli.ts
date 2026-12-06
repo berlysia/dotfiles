@@ -47,7 +47,7 @@ const err = (stderr: string, exitCode: number): CliResult => ({
   stderr,
 });
 
-const HELP = `usage: self-memory <command>
+const HELP = `usage: self-memory <command> [--help]
   index                    開始時の索引を出す（clone が無ければ何も出さない）
   show --id <id>           1 件を出す
   show --grep <語>         title・本文に語を含む件の索引（複数語は AND）
@@ -56,6 +56,7 @@ const HELP = `usage: self-memory <command>
   propose --kind <k> --title <t> --body <b> --source <s> [--since YYYY-MM-DD]
           [--origin awai --id awai-<id>] [--via-api]
                            entry を PR で提案する（main には直接書かない）
+  help, --help, -h         この説明を出す（各コマンドの後ろに付けても同じ）
 `;
 
 type Parsed = {
@@ -84,6 +85,10 @@ function parseArgs(argv: readonly string[]): Parsed {
   const unknown: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i] as string;
+    if (arg === "-h") {
+      bools.add("help");
+      continue;
+    }
     const m = /^--([a-z-]+)(?:=(.*))?$/s.exec(arg);
     if (m === null) {
       unknown.push(arg);
@@ -265,7 +270,7 @@ export function runSelfMemoryCli(
   deps: CliDeps = {},
 ): CliResult {
   const p = parseArgs(argv);
-  if (p.command === "" || p.command === "help" || p.bools.has("help"))
+  if (["", "help", "--help", "-h"].includes(p.command) || p.bools.has("help"))
     return out(HELP);
   if (p.unknown.length > 0)
     return err(`self-memory: 知らない引数: ${p.unknown.join(" ")}\n`, 2);
