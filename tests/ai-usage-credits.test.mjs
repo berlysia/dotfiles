@@ -98,7 +98,7 @@ test("text output shows remaining, grant, spend, reset and data time", async () 
   assert.equal(code, 0);
   assert.match(
     h.out(),
-    /^Claude API {2}\$163\.20 left of \$200 \(est\.\) {2}spent \$36\.80 {2}resets 12\/21 {2}data 12\/03 12:00\n$/,
+    /^Claude API {2}[█▏▎▍▌▋▊▉░┃]{20} {2}used {2}18% {2}time {1,3}\d+% {2}\$163\.20 left of \$200 \(est\.\) {2}spent \$36\.80 {2}resets 12\/21 {2}data 12\/03 12:00\n$/,
   );
 });
 
@@ -269,7 +269,10 @@ test("HTTP エラーは provider 行のエラーになる", async () => {
   assert.equal(await runCredits([], h.deps), 1);
   const text = h.out();
   assert.match(text, /^Claude API {2}error: HTTP 401: /m);
-  assert.match(text, /^OpenAI API {2}\$90\.00 left of \$100 \(est\.\)/m);
+  assert.match(
+    text,
+    /^OpenAI API {2}\S{20} {2}used {2}10% .* \$90\.00 left of \$100 \(est\.\)/m,
+  );
   assert.ok(!text.includes(KEY), "key must not appear in text output");
 });
 
