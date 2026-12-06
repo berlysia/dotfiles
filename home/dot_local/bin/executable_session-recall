@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# session-recall: Claude Code と Codex の過去のセッションを端末を問わず探して読む。
+# Deployed by chezmoi at ~/.local/bin/session-recall; logic lives at
+# ~/.local/share/session-recall/main.ts.
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.local/share/session-recall/main.ts" "$@"

@@ -1,5 +1,17 @@
 # 過去のやり取りを、harness とマシンを問わず引ける道具にする
 
+## 状態（2026-12-06）
+
+`session-recall`（`home/dot_local/share/session-recall/`）を実装した。各端末で Claude Code と Codex の記録から本文だけを抽出し、`~/.local/share/session-recall/corpus/<machine>/` に置く。他の端末の抽出は `session-recall pull <host>` で tailnet-ssh 越しに写す。生の記録は運ばない。
+
+- 抽出の対象: ユーザーの発言とエージェントの文。道具の呼び出しと結果、注入文、subagent の記録は入れない（取るレコードの表は `extract.ts` の冒頭）。
+- 索引: FTS5 の trigram。2 文字以下の語は LIKE で探す。
+- 鮮度: SessionEnd の hook が `session-recall index` を起動する。search も先にこの端末の分を取り込む。他の端末の分は pull した時点まで。
+- 設定: `~/.config/session-recall/config.json` の `machine` は省略時に hostname を使う。`hosts` は `[{ "host": "bixbite", "machine": "bixbite" }]` の形で書く。Windows は tailnet-ssh の受け側でないので対象外。
+- 残り: Codex の記録の形は fixture で固定しただけで、実機の rollout での確認が要る。agy・OpenCode の記録、SessionStart での自動 pull は使ってから決める。
+
+以下は 2026-11-12 時点の課題の記録である。
+
 ユーザーの方針: 過去のやり取りに、harness（Claude Code、Codex など）を問わずアクセスできるツールにする。結果の全文が一度に出力されないよう、使い勝手も調整する。
 
 ## 困ったこと（2026-11-12）

@@ -30,6 +30,10 @@ import {
   spawnWorker,
 } from "../lib/agent-learnings/claude/session-context.ts";
 import { isWorkerSession } from "../lib/agent-learnings/claude/worker-guard.ts";
+import {
+  kickShareSync,
+  shareSyncNotice,
+} from "../lib/agent-learnings/claude/share-sync-hook.ts";
 import { readInbox, readLastFlush } from "../lib/dotfiles-feedback/cache.ts";
 import { DOTFILES_REPO_KEY } from "../lib/dotfiles-feedback/constants.ts";
 import {
@@ -645,6 +649,14 @@ const hook = defineHook({
         } catch (error) {
           console.error(`agent-learnings health notice failed: ${error}`);
         }
+        // 学びの共有: 止まっている宛先を知らせ、間隔を過ぎていれば sync を detached で起動する
+        const shareDeps = {
+          home: getHomeDir(),
+          env: process.env,
+          now: new Date(),
+        };
+        messages.push(...shareSyncNotice(shareDeps));
+        await kickShareSync("start", shareDeps);
       }
       // 通知は UI の systemMessage にも、同じ 1 行をモデルの文脈にも渡す（spec K6）。
       const feedbackLine = await feedbackNoticeLine(cwd);

@@ -134,6 +134,7 @@ import {
   formatTriggers,
   parseTriggers,
 } from "../lib/agent-learnings/core/triggers.ts";
+import { heaviestExit, syncDestination } from "../lib/agent-collection/sync.ts";
 import type { RunGit } from "../lib/run-git.ts";
 
 export type ShareCliResult = {
@@ -194,6 +195,7 @@ const USAGE = [
   "  collect                 journal を outbox へ（明示実行。cron ではない）",
   "  send                    outbox の pending を inbox へ送る",
   "  process                 collect → receive を順に行う",
+  "  sync                    通信が有効な宛先ごとに collect → send → process → receive（hook から detached で呼ぶ）",
   "  migrate [--apply] [--archive] [--destination=ID]",
   "                          既存 store の学びを共有へ移行（既定は active のみ dry-run）",
   "  merge --source=D:L-… --target=D:L-… --source-revision=N --target-revision=N [--apply]",
@@ -1971,6 +1973,8 @@ export async function runShareCli(
     case "send":
     case "process":
       return runNetwork(deps, command, rest);
+    case "sync":
+      return runSync(deps, rest);
     case "migrate":
       return runMigrate(deps, rest);
     case "merge":
@@ -1982,6 +1986,48 @@ export async function runShareCli(
     default:
       return fail(`unknown share command\n${USAGE}`);
   }
+}
+
+/**
+ * 宛先ごとに collect → send → process → receive を回す（利用者の判断 2026-12-06: process も自動）。
+ * process の人の判定はここでだけ外す。`share process` を直接打つときは今のまま人を要する。
+ * 各段は個別の lock を取る（runNetwork と同じ経路）。lock を取れない段は未完了（2）として残る。
+ */
+async function runSync(
+  deps: ShareCliDeps,
+  args: readonly string[],
+): Promise<ShareCliResult> {
+  const parsed = parse(args, { destination: { type: "string" } }, false);
+  if (parsed === null || parsed.positionals.length > 0) return fail(USAGE);
+  const loaded = loadCollectionConfig({ home: deps.home, io: nodeConfigIo() });
+  if (!loaded.ok) return fail(`設定を読めない（${loaded.reason}）`, 2);
+  if (!loaded.config.learningsEnabled)
+    return done(0, "学びの通信が無効なので sync しない\n");
+  const only = stringOf(parsed.values, "destination");
+  const ids = loaded.config.destinations
+    .filter((d) => d.learningsRepo !== null)
+    .map((d) => d.id)
+    .filter((id) => only === undefined || id === only);
+  if (ids.length === 0) return done(0, "学びの宛先が無いので sync しない\n");
+  const stageDeps: ShareCliDeps = { ...deps, human: true };
+  const lines: string[] = [];
+  const codes: number[] = [];
+  for (const id of ids) {
+    const results = await syncDestination(
+      deps.home,
+      id,
+      (stage, destination) =>
+        runNetwork(stage === "process" ? stageDeps : deps, stage, [
+          `--destination=${destination}`,
+        ]),
+      () => new Date(),
+    );
+    for (const r of results) {
+      codes.push(r.exitCode);
+      lines.push(`${id} ${r.stage}: ${r.exitCode} ${r.summary}`);
+    }
+  }
+  return done(heaviestExit(codes), `${lines.join("\n")}\n`);
 }
 
 // ---- 通信の実体（本番の CLI から使う） ------------------------------------------

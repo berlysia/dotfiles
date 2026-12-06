@@ -6,7 +6,7 @@
 
 - 個人用の宛先は `personal` とし、学びと feedback の両方を `github.com/berlysia/dotfiles-feedback`（private）へ送信する。認証は ghtkn の auth profile を使用し、actor は `berlysia` である（ADR-0085）。
 - 設定は端末ごとに `~/.config/agent-collection/config.json` と `no-sync.json` に配置し、配布物には含めない。現在 `no-sync.json` は空である。
-- 送信・受信・中央処理はいずれも自動実行されない（hook や cron からは呼び出さない）。
+- 送信・受信・中央処理は SessionStart（30 分間隔）と SessionEnd の hook が `share sync` として detached で起動する。cron や常駐ワーカーは使わない。sync 中の `process` は人の判定を外す（2026-12-06 の利用者の判断）。
   - 各端末: `agent-learnings share send` で自身の inbox branch へ送信し、`share receive` で catalog を取得する。エージェントからも実行できる。
   - 中央処理: CITRINE で、人間が端末から `share process` を実行する。宛先 repo の inbox branch をすべて処理する。いずれかの端末で send した後に実行する。
 - ghtkn agent がロックされている間は、send・receive・process が認証エラーで停止する。復旧手順は `keys gh unlock mine` である。
