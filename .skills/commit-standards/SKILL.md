@@ -21,6 +21,7 @@ read-before: ["Bash(git commit)"]
 - Present tense imperative, lowercase, no trailing period
 - Apply the `pr-description` skill's 「タイトル」 criteria to the description.
 - Follow the `pr-description` skill's 「リンクの書き方」 for links.
+- commit メッセージに内部の名前（端末名・ホスト名、社内のサービス名、個人の環境のパス）を書かない。非公開の repo でも同じ
 - Commit body follows [Contextual Commits](https://github.com/berserkdisruptors/contextual-commits) — use action lines (`intent`, `decision`, `rejected`, `constraint`, `learned`) to capture reasoning the diff cannot show
 - Use `/commit` for complex multi-type changes
 - PR titles and descriptions: follow the `pr-description` skill
