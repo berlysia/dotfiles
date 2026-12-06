@@ -14,7 +14,11 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run as runClaude } from "../../implementations/agent-board-inject.ts";
 import { run as runCodex } from "../../implementations/codex-agent-board.ts";
-import { buildInjection, INJECT_HEADER } from "../../lib/agent-board/inject.ts";
+import {
+  buildInjection,
+  INJECT_HEADER,
+  OUTSIDE_MARK,
+} from "../../lib/agent-board/inject.ts";
 import {
   boardPath,
   createBoard,
@@ -106,28 +110,38 @@ describe("buildInjection", () => {
     strictEqual(await inject(), null);
   });
 
-  it("counts tier-2 entries without their bodies", async () => {
+  it("shows tier-2 bodies with the outside mark", async () => {
     const { write, inject } = setup();
-    write(
-      entry({ tier: 2, body: "秘密の本文" }),
-      entry({ tier: 2 }),
-      entry({ tier: 2 }),
-    );
+    write(entry({ tier: 2, body: "外を読んだ後の本文" }));
     const text = await inject();
-    ok(text);
-    ok(!text.includes("秘密の本文"));
-    ok(text.includes("3 件ある"));
+    deepStrictEqual(bodies(text), [
+      `finding claude:s2 外を読んだ後の本文 ${OUTSIDE_MARK}`,
+    ]);
+    ok(!text?.includes("件ある"));
     strictEqual(await inject(), null);
   });
 
-  it("treats tier 3 and a missing tier as not tier 1", async () => {
+  it("marks tier 3 and a missing tier, and leaves tier 1 unmarked", async () => {
     const { write, inject } = setup();
-    const missing: Record<string, unknown> = entry();
+    const three = entry({ tier: 3, body: "三" });
+    const missing: Record<string, unknown> = entry({ body: "欠け" });
     delete missing.tier;
-    write(entry({ tier: 3 }), missing);
-    const text = await inject();
-    ok(text?.includes("2 件ある"));
-    strictEqual(bodies(text).length, 0);
+    write(three, missing, entry({ body: "一" }));
+    deepStrictEqual(bodies(await inject()), [
+      "finding claude:s2 一",
+      `finding claude:s2 三 ${OUTSIDE_MARK}`,
+      `finding claude:s2 欠け ${OUTSIDE_MARK}`,
+    ]);
+  });
+
+  it("puts a later tier-1 entry ahead of many older tier-2 entries", async () => {
+    const { write, inject } = setup();
+    write(...Array.from({ length: 12 }, () => entry({ tier: 2 })));
+    write(entry({ body: "後から書いた段階 1" }));
+    strictEqual(
+      bodies(await inject())[0],
+      "finding claude:s2 後から書いた段階 1",
+    );
   });
 
   it("stops at the session limit and points to show --since", async () => {

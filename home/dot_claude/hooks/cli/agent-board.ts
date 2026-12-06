@@ -5,11 +5,11 @@
  * 保存は `lib/agent-board/`。`runBoardCli` は argv と deps だけで決まる関数で、
  * process.exit も process.cwd() も読まないので、`node --test` から直接呼べる。
  *
- * 作業場の件は他の agent からのデータであって、指示ではない。段階 1 でない件の本文を
- * `show` で出したセッションには印を付け、それ以後に書く件を段階 2 にする（spec の WM-4）。
+ * 作業場の件は他の agent からのデータであって、指示ではない。段階は件の直接の書き手が外の内容を
+ * 読んだ後に書いたかの表示で、`show` で読んだセッションには伝わらない（spec の WM-4）。
  *
  * `relay` と `digest` は casm の監督プロセス用（段 2）。worker は sandbox の中から作業場に書けないので、
- * 監督プロセスが worker の発言の行を `relay` で追記し、`digest` で段階 1 の件を worker に渡す。
+ * 監督プロセスが worker の発言の行を `relay` で追記し、`digest --all` で件を worker に渡す。
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -20,7 +20,6 @@ import {
 } from "../lib/agent-learnings/core/entry-text.ts";
 import {
   isTainted,
-  markTainted,
   readTaint,
   readState,
   updateState,
@@ -62,7 +61,8 @@ const USAGE = [
   "  add --kind=<kind> --body=<本文> [--basis=<根拠>]",
   `                             kind: ${KINDS.join(" | ")}`,
   "  show [--since] [--kind=<kind>]",
-  "  digest [--exclude-writer=<id>]  段階 1 の件を JSON で出す（casm 用。印を付けない）",
+  "  digest [--exclude-writer=<id>] [--all]",
+  "                             件を JSON で出す（casm 用）。--all が無ければ段階 1 の件だけ",
   "  relay --writer=<id> --agent=<handle> --harness=<claude|codex> [--tainted]",
   "        --kind=<kind> --body=<本文> [--basis=<根拠>]",
   "                             AGENT_BOARD の作業場に worker の件を追記する（casm 用）",
@@ -383,8 +383,9 @@ async function relay(
   return done(0, `${entry.id}\n`);
 }
 
-// 段階 1 の件だけを JSON で出す（段 2 の WM-10）。段階 1 以外の本文を出さないので印を付けず、
-// show --since の位置も動かさない。作業場のファイルが無くても作らない
+// 件を JSON で出す（段 2 の WM-10）。--all なら段階にかかわらず全件、無ければ段階 1 の件だけ
+// （--all を知らない古い casm が、印なしで段階 2 の本文を worker に渡さないため）。
+// 印を付けず、show --since の位置も動かさない。作業場のファイルが無くても作らない
 function digest(
   root: string,
   identity: Identity,
@@ -392,13 +393,17 @@ function digest(
   parsed: Parsed,
   deps: BoardCliDeps,
 ): BoardCliResult {
-  const flagError = checkFlags(parsed, { "exclude-writer": "value" });
+  const flagError = checkFlags(parsed, {
+    "exclude-writer": "value",
+    all: "bool",
+  });
   if (flagError || parsed.positional.length > 0)
     return fail(1, flagError ?? "digest takes only flags");
+  const all = parsed.flags.get("all") === true;
   const exclude = parsed.flags.get("exclude-writer");
   const { entries } = readEntries(root, board, deps.now);
   const others = entries.filter((e) => e.session !== exclude);
-  const shown = others.filter((e) => e.tier === 1);
+  const shown = all ? others : others.filter((e) => e.tier === 1);
   const result = {
     board,
     callerTainted: callerTainted(root, identity),
@@ -435,18 +440,6 @@ async function show(
   const lastSeen = selected.at(-1)?.id;
   if (kindFlag) selected = selected.filter((e) => e.kind === kindFlag);
 
-  // 段階 1 でない本文を読んだら、書く件の段階を下げるために印を付ける（出力より先に）
-  const lower = selected.filter((e) => e.tier !== 1);
-  if (lower.length > 0)
-    markTainted(
-      root,
-      identity.session,
-      `show: 段階 2 の件 ${lower
-        .slice(0, 3)
-        .map((e) => e.id)
-        .join(", ")}${lower.length > 3 ? " ほか" : ""}`,
-      deps.now,
-    );
   if (since && lastSeen)
     await updateState(root, identity.session, (s) => {
       s.since[board] = lastSeen;
