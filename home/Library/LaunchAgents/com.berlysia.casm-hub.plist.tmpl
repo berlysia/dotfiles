@@ -31,6 +31,9 @@
     </dict>
     <key>RunAtLoad</key>
     <true/>
+    <!-- Workers the hub starts must outlive a hub restart. -->
+    <key>AbandonProcessGroup</key>
+    <true/>
     <key>ThrottleInterval</key>
     <integer>5</integer>
     <key>StandardOutPath</key>

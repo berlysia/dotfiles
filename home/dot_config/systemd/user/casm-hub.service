@@ -11,6 +11,9 @@ Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bi
 ExecStart=%h/.local/bin/casm hub run
 Restart=on-failure
 RestartSec=5
+# Workers the hub starts run detached and must outlive a hub restart; the default
+# (control-group) would kill every running thread turn with the hub.
+KillMode=process
 
 [Install]
 WantedBy=default.target

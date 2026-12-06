@@ -95,6 +95,16 @@ test("the units run the casm wrapper and are not enabled by apply", () => {
     assert.match(text, /^Restart=on-failure$/m);
     assert.match(text, /^WantedBy=default\.target$/m);
   }
+  // A hub restart must not kill the thread turns it started.
+  const hub = fs.readFileSync(
+    path.join(homeSrc, "dot_config/systemd/user/casm-hub.service"),
+    "utf8",
+  );
+  assert.match(hub, /^KillMode=process$/m);
+  assert.match(
+    fs.readFileSync(path.join(homeSrc, PLISTS[1]), "utf8"),
+    /<key>AbandonProcessGroup<\/key>\s*<true\/>/,
+  );
   const scripts = path.join(homeSrc, ".chezmoiscripts");
   for (const script of fs.readdirSync(scripts))
     assert.doesNotMatch(
