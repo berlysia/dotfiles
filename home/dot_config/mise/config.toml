@@ -28,7 +28,7 @@ credential_command = "gh auth token"
 _.path = ["~/.shell_common/safe-chain-fastpath", "~/.safe-chain/shims"]
 
 [tools]
-bun = "1.4.4"
+bun = "1.4.5"
 deno = "2.9.8"
 direnv = "2.38.2"
 # Through mise, not Homebrew: the merge wrapper of the delivery policy runs with PATH fixed to
