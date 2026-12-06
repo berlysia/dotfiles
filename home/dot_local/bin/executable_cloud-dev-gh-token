@@ -19,6 +19,15 @@ KEY_FILE="$CONFIG_DIR/github-app.pem"
 CACHE_FILE="$CACHE_DIR/token.json"
 REFRESH_MARGIN=300 # seconds left on a cached token before it is fetched again
 
+HELP='usage: cloud-dev-gh-token <command>
+  token                    print a GitHub App installation token (cached until 5 minutes before it expires)
+  git-credential get       git credential helper; answers only for https://github.com (store and erase do nothing)
+  help, --help, -h         show this help
+
+Reads ~/.config/cloud-dev/github-app.env (APP_ID=, INSTALLATION_ID=, optional API_URL=) and
+~/.config/cloud-dev/github-app.pem (mode 600), written by `cloud-dev secrets push` from the local machine.
+Exit codes: 0 ok, 1 API or usage error, 2 the key file is not 0600 or not ours, 3 the files are missing.'
+
 die() { # status message
   echo "cloud-dev-gh-token: $2" >&2
   exit "$1"
@@ -103,13 +112,22 @@ cmd_git_credential() {
 }
 
 case "${1:-}" in
-  token) cmd_token ;;
+  help | --help | -h) printf '%s\n' "$HELP" ;;
+  token)
+    case "${2:-}" in
+      --help | -h) printf '%s\n' "$HELP" ;;
+      *) cmd_token ;;
+    esac
+    ;;
   git-credential)
     shift
-    cmd_git_credential "$@"
+    case "${1:-}" in
+      --help | -h) printf '%s\n' "$HELP" ;;
+      *) cmd_git_credential "$@" ;;
+    esac
     ;;
   *)
-    sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2
+    printf '%s\n' "$HELP" >&2
     exit 1
     ;;
 esac
