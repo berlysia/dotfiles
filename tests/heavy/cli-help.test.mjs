@@ -75,6 +75,16 @@ const ROWS = [
     exclude:
       "it runs the casm clone that chezmoi fetches from a private repository, which the fake HOME does not have (tests/casm-wrapper.test.mjs covers the wrapper)",
   },
+  {
+    key: "cloud-dev",
+    expect: "cloud-dev",
+    subs: ["secrets push"],
+  },
+  {
+    key: "cloud-dev-gh-token",
+    expect: "cloud-dev-gh-token",
+    subs: ["token", "git-credential get"],
+  },
   { key: "claude-rc-launch", expect: "claude-rc-launch" },
   { key: "rc-sync", expect: "rc-sync" },
   { key: "claude-sessions", expect: "claude-sessions" },
@@ -136,6 +146,16 @@ const ROWS = [
       "the source is a chezmoi template and runs the quipu clone that apply builds, which the fake HOME does not have (tests/smoke/run_after_10-install-quipu covers the deployed wrapper)",
   },
   { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
+  {
+    key: "self-memory",
+    expect: "self-memory",
+    subs: ["index", "show", "status", "pull", "propose"],
+  },
+  {
+    key: "session-recall",
+    expect: "session-recall",
+    subs: ["index", "search", "read", "pull"],
+  },
   { key: "tailnet-ssh.mts", expect: "tailnet-ssh" },
   { key: "textlint-global", expect: "textlint-global" },
   { key: "workflow-approve", expect: "workflow-approve" },
@@ -218,6 +238,18 @@ const PROBES = [
   ]),
   ["rc-sync", ["status", "--help"]],
   ["rc-sync", ["restart", "--help"]],
+  ["cloud-dev", ["secrets", "--help"]],
+  ["cloud-dev", ["secrets", "push", "--help"]],
+  ["cloud-dev-gh-token", ["token", "--help"]],
+  ["cloud-dev-gh-token", ["git-credential", "--help"]],
+  ...["index", "show", "status", "pull", "propose"].map((sub) => [
+    "self-memory",
+    [sub, "-h"],
+  ]),
+  ...["index", "search", "read", "pull"].map((sub) => [
+    "session-recall",
+    [sub, "--help"],
+  ]),
   ["git-worktree-cleanup", ["probe-branch", "--help"]],
   ["git-worktree-create", ["probe-branch", "--help"]],
   ["git-worktree-deps", ["probe-dir", "--help"]],
@@ -350,6 +382,10 @@ before(() => {
   link(
     join(REPO, "home/dot_local/share/japanese-check"),
     join(fakeHome, ".local/share/japanese-check"),
+  );
+  link(
+    join(REPO, "home/dot_local/share/session-recall"),
+    join(fakeHome, ".local/share/session-recall"),
   );
   link(
     join(REPO, "home/dot_local/share/git-sequential-stage"),
