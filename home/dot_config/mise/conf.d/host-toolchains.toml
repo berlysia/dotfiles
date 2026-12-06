@@ -10,4 +10,5 @@ rust = "1.99.1"
 # CLI tools (migrated from go install / cargo install)
 "cargo:similarity-ts" = "0.5.0"
 "go:github.com/syou6162/git-sequential-stage" = "latest"
-"cargo:octorus" = "latest"
+# octorus depends on the unix-only xdg crate and does not build on Windows.
+"cargo:octorus" = { version = "latest", os = ["linux", "macos"] }
