@@ -635,7 +635,7 @@ check_command "bat" "optional" "Cat with wings" "apt install bat / brew install 
 check_command "jq" "optional" "JSON processor" "apt install jq / brew install jq"
 check_command "age" "optional" "Encryption tool" "apt install age / brew install age"
 check_command_with_deps "similarity-ts" "optional" "Code similarity detector" "cargo install similarity-ts" "cargo"
-check_command_with_deps "git-sequential-stage" "optional" "Git staging helper" "go install github.com/syou6162/git-sequential-stage@latest" "go"
+check_command_with_deps "git-sequential-stage" "optional" "Git staging helper" "chezmoi apply (ships in ~/.local/bin)" "bun"
 
 # Text Editors
 print_status "header" "Text Editors"

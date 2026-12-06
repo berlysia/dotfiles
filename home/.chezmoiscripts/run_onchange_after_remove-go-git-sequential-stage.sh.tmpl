@@ -1,0 +1,25 @@
+{{ if ne .chezmoi.os "windows" -}}
+#!/bin/bash
+# One-time removal of the Go build of git-sequential-stage that mise installed
+# from host-toolchains.toml. The command now ships as ~/.local/bin/git-sequential-stage,
+# but mise's shims come before ~/.local/bin on PATH, so a leftover shim would
+# keep starting the Go build. Runs once (run_onchange_ with fixed content); a
+# failure only warns, because the next `mise reshim` after any install also
+# drops the shim.
+set -uo pipefail
+tool="go:github.com/syou6162/git-sequential-stage"
+if ! command -v mise >/dev/null 2>&1; then
+    exit 0
+fi
+if [ -z "$(mise ls --installed --no-header "$tool" 2>/dev/null)" ]; then
+    exit 0
+fi
+echo "[git-sequential-stage] removing the Go build installed by mise"
+if ! mise uninstall --all "$tool"; then
+    echo "[git-sequential-stage] WARNING: mise uninstall --all $tool failed" >&2
+fi
+if ! mise reshim; then
+    echo "[git-sequential-stage] WARNING: mise reshim failed" >&2
+fi
+exit 0
+{{ end -}}

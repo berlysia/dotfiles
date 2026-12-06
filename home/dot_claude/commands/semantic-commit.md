@@ -375,7 +375,7 @@ A successful workflow produces:
 
 - `git` (standard git installation)
 - `git-sequential-stage` (for hunk-based staging; subcommands: `stage`, `count-hunks`)
-  - Installation: See [GitHub README](https://github.com/syou6162/git-sequential-stage)
+  - Ships with these dotfiles (`~/.local/bin/git-sequential-stage`, run by bun). Same usage as [syou6162/git-sequential-stage](https://github.com/syou6162/git-sequential-stage), but it uses only the git CLI; `git-sequential-stage --help` lists the options
 - `filterdiff` (patchutils package)
   - macOS: `brew install patchutils`
   - Ubuntu/Debian: `apt-get install patchutils`

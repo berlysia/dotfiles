@@ -390,7 +390,7 @@ test_language_tools() {
     
     # Specialized tools
     check_command_with_deps "similarity-ts" "optional" "Code similarity detector" "cargo install similarity-ts" "cargo" "$TEST_CATEGORY_DEVELOPMENT"
-    check_command_with_deps "git-sequential-stage" "optional" "Git staging helper" "go install github.com/syou6162/git-sequential-stage@latest" "go" "$TEST_CATEGORY_DEVELOPMENT"
+    check_command_with_deps "git-sequential-stage" "optional" "Git staging helper" "chezmoi apply (ships in ~/.local/bin)" "bun" "$TEST_CATEGORY_DEVELOPMENT"
     
     # Language-specific tools (runtime dependent)
     if command -v go >/dev/null 2>&1; then
