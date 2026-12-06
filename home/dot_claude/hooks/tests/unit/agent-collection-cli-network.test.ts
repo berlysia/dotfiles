@@ -662,3 +662,27 @@ it("transport の credential は宛先ごとに 1 回だけ引き、token を en
   if (!failed.ok) strictEqual(failed.error.kind, "auth");
   strictEqual(calls.length, before);
 });
+
+it("sync は人の判定なしでも process まで回し、process を直接打つときは人を要する", async () => {
+  const f = setup();
+  f.seed(MACHINE_ID, 701);
+  const agentDeps: ShareCliDeps = { ...f.deps, human: false };
+  const direct = await runShareCli(["process"], agentDeps);
+  strictEqual(direct.exitCode, 1, direct.stdout);
+  ok(direct.stderr.includes("人が明示して"), direct.stderr);
+  strictEqual(f.publishes.length, 0);
+  const result = await runShareCli(["sync"], agentDeps);
+  ok(result.stdout.includes("personal process: 0"), result.stdout);
+  ok(!result.stdout.includes("personal receive:"), result.stdout);
+  strictEqual(f.publishes.length, 1);
+  const state = JSON.parse(
+    readFileSync(
+      join(f.home, ".local/share/agent-collection/personal/sync-state.json"),
+      "utf8",
+    ),
+  ) as { stages: { stage: string }[] };
+  deepStrictEqual(
+    state.stages.map((s) => s.stage),
+    ["collect", "send", "process"],
+  );
+});

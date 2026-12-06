@@ -1,8 +1,18 @@
 # agent-learnings の共有（2 台・2 宛先の運用）
 
-この手順書は、2 台の端末で `agent-learnings` の学びを共有するユーザー向けである。業務用の学びと個人の学びを別の保存先に分離し、片方の内容がもう片方の保存先・履歴・注入へ漏れないように運用する。操作はすべて手元の端末から明示的に実行し、常駐ワーカーや cron は使用しない。
+この手順書は、2 台の端末で `agent-learnings` の学びを共有するユーザー向けである。業務用の学びと個人の学びを別の保存先に分離し、片方の内容がもう片方の保存先・履歴・注入へ漏れないように運用する。通信はセッションの開始時と終了時に hook が `agent-learnings share sync` を裏で起動して行う。常駐ワーカーや cron は使用しない。
 
-`agent-learnings share` の操作は保存先（destination）ごとに独立した outbox と cache を持つ。自動送信はなく、`collect` と `send` は別操作である。`process` も指定した端末の inbox を採用して受信するだけで、ローカル変更の収集や端末 ID の生成は行わない。
+`agent-learnings share` の操作は保存先（destination）ごとに独立した outbox と cache を持つ。個別に実行する場合、`collect` と `send` は別操作である。`process` も指定した端末の inbox を採用して受信するだけで、ローカル変更の収集や端末 ID の生成は行わない。
+
+## 自動の sync
+
+SessionStart と SessionEnd の hook が `agent-learnings share sync` を detached で起動する。SessionStart は最後の起動から 30 分以上経過している場合に限る。sync は通信が有効な宛先ごとに `collect` → `send` → `process` → `receive` を順に実行する。
+
+- 段が失敗しても後の段を続ける。`process` が成功した場合は、その中の受信で `receive` を兼ねる。
+- 各段は宛先の lock を個別に取る。別の sync や手動の操作と重なった段は未完了（終了コード 2）として残り、次の sync で再実行される。
+- `process` の人の判定は sync の中でだけ外す（利用者の判断 2026-12-06）。`share process` を直接実行する場合は今までどおり人の実行を要する。
+- 結果は `~/.local/share/agent-collection/<destinationId>/sync-state.json` に記録する。失敗が 24 時間以上続いた宛先は、SessionStart の文脈に 1 行で知らされる。
+- agent-learnings の worker のセッションでは起動しない。`CLAUDE_HOOKS_DISABLE_SHARE_SYNC=1` で止められる。
 
 ## 保存場所と流れ
 

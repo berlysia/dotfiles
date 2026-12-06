@@ -8,10 +8,12 @@ import {
   spawnWorker,
 } from "../lib/agent-learnings/claude/session-context.ts";
 import { getHomeDir } from "../lib/path-utils.ts";
+import { kickShareSync } from "../lib/agent-learnings/claude/share-sync-hook.ts";
 
 /**
  * SessionEnd / PreCompact hook: queue the session for the agent-learnings
- * worker and start the worker without waiting for it. Registered with
+ * worker and start the worker without waiting for it. SessionEnd also starts
+ * `agent-learnings share sync` detached. Registered with
  * `"async": true`. A failure is reported on stderr and never blocks the session.
  *
  * The file keeps its "session-end" name because the settings template and its
@@ -19,7 +21,7 @@ import { getHomeDir } from "../lib/path-utils.ts";
  */
 const hook = defineHook({
   trigger: { SessionEnd: true, PreCompact: true },
-  run: (context) => {
+  run: async (context) => {
     try {
       enqueueSessionJob(jobInputFromHook(context.input), {
         home: getHomeDir(),
@@ -30,6 +32,13 @@ const hook = defineHook({
     } catch (error) {
       console.error(`agent-learnings session-end failed: ${error}`);
     }
+    // 学びの共有を回す（PreCompact では回さない）。この回の抽出は次の契機で送る
+    if (context.input.hook_event_name === "SessionEnd")
+      await kickShareSync("end", {
+        home: getHomeDir(),
+        env: process.env,
+        now: new Date(),
+      });
     return context.success({});
   },
 });
