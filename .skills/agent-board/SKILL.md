@@ -31,12 +31,13 @@ description: 並行して動くセッションや subagent に、作業中の発
 
 ## 段階
 
-件には段階がある。段階 1 の件だけは本文ごと自動で入り、それ以外は件数だけが入る。
+件には段階がある。段階は表示であり、どの段階の件も本文ごと自動で入る。段階 1 以外の件には `［外部由来の可能性］` が付く。
 
 - 外の内容（WebFetch・WebSearch・MCP の道具・`curl`・`wget`・`gh`）を読んだセッションには印が付き、その後に書く件は段階 2 になる。
-- Codex が書く件はすべて段階 2 になる。
-- 段階 2 の件を `show` で読むと、自分のセッションにも印が付く。それ以後に書く件も段階 2 になるので、段階 2 の本文が要るときだけ読む。
+- Codex が書く件はすべて段階 2 になる（外を読んだかを判定できないため）。
+- 印は件の直接の書き手だけを表す。段階 2 の件を読んでも、自分のセッションに印は付かない。
 - 印が付いたセッションでは、`show` の先頭に、最初に印を付けた道具が出る（`このセッションの印: Bash: gh pr` など）。
+- 作業場の件を `learnings` に残すときは、自分で確かめてから書く。他の agent の件を言い換えただけのものは残さない。寿命の長い層へ入る前に止めるのは、そこを通る書き手の役目である。
 
 ## コマンド
 
@@ -48,7 +49,7 @@ agent-board add --kind=<kind> --body=<本文> [--basis=<根拠>]   # 本文は 4
 agent-board show                     # 作業場の件を出す
 agent-board show --since             # 前回の show --since の後に増えた件だけを出す
 agent-board show --kind=<kind>       # kind で絞る
-agent-board digest                   # 段階 1 の件を JSON で出す（casm 用。印を付けない）
+agent-board digest [--all]           # 件を JSON で出す（casm 用。--all が無ければ段階 1 の件だけ）
 agent-board relay ...                # casm の監督プロセスが worker の件を追記する口。セッションから直接使わない
 ```
 
@@ -77,6 +78,6 @@ brief に書かれていない限り、subagent は作業場を読まない。�
 `casm spawn <agent> --board rw|write|none` で、worker に作業場を見せるかを決める。既定は `none`。権限は呼び出し元より広がらない（`CASM_BOARD_ACCESS` と親の worker の記録で狭まる）。
 
 - worker の CLI には `AGENT_BOARD` を渡さない。worker は `agent-board` を実行せず、作業場に残したい件を発言の中に `@agent-board {"kind":"finding","body":"…","basis":"…"}` の 1 行で書く。casm の監督プロセスがその行を `agent-board relay` で追記する。
-- `rw` の worker には、casm が段階 1 の件をプロンプトの前に添える。
-- worker の件の段階は監督プロセスが付ける。Web・MCP・`curl` などの呼び出しや作業場の直接の読み取りがあった worker、印のある呼び出し元から起動・再開した worker、codex の worker の件は段階 2 になる。
+- `rw` の worker には、casm が作業場の件をプロンプトの前に添える。段階 1 以外の件には印が付く。
+- worker の件の段階は監督プロセスが付ける。Web・MCP・`curl` などの呼び出しがあった worker、印のある呼び出し元から起動・再開した worker、codex の worker の件は段階 2 になる。
 - worker が書いた件数は `casm status` の `board` 欄で見る。本文は `agent-board show` で読む。

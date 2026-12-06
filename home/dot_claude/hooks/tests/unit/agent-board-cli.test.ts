@@ -200,7 +200,7 @@ describe("agent-board add", () => {
     strictEqual(e.tier, 2);
   });
 
-  it("drops to tier 2 after showing a tier 2 entry", async () => {
+  it("stays tier 1 after showing a tier 2 entry (the mark is not passed on)", async () => {
     const { cli, lines, root } = setup();
     await cli(S1, "id");
     await cli(S2, "join", "s1");
@@ -208,11 +208,11 @@ describe("agent-board add", () => {
     await cli(S2, "add", "--kind=finding", "--body=外から");
     const shown = await cli(S1, "show");
     ok(shown.stdout.includes("外から"));
-    const first = shown.stdout.split("\n")[0] as string;
-    ok(/^このセッションの印: show: 段階 2 の件 \S+（/.test(first), first);
+    ok(!shown.stdout.includes("このセッションの印"));
     await cli(S1, "add", "--kind=finding", "--body=後の件");
     const mine = lines("s1").filter((e) => e.session === "s1");
-    strictEqual(mine[0].tier, 2);
+    strictEqual(mine[0].tier, 1);
+    strictEqual(existsSync(join(root, "sessions", "s1.tainted")), false);
   });
 });
 
@@ -404,6 +404,24 @@ describe("agent-board digest", () => {
       ["one", "two"],
     );
     strictEqual(out.withheld, 2);
+  });
+
+  it("lists every entry with --all", async () => {
+    const { cli, root } = setup();
+    await cli(S1, "id");
+    const path = boardPath(root, "s1");
+    appendFileSync(path, entry({ body: "one" }));
+    appendFileSync(path, entry({ tier: 2, body: "tier2" }));
+    appendFileSync(path, entry({ tier: undefined, body: "no-tier" }));
+    appendFileSync(path, entry({ session: "w1", tier: 2, body: "mine2" }));
+    const r = await cli(S1, "digest", "--all", "--exclude-writer=w1");
+    strictEqual(r.exitCode, 0);
+    const out = JSON.parse(r.stdout);
+    deepStrictEqual(
+      out.entries.map((e: { body: string }) => e.body),
+      ["one", "tier2", "no-tier"],
+    );
+    strictEqual(out.withheld, 0);
   });
 
   it("does not taint the reader", async () => {
