@@ -1,9 +1,7 @@
-#!/bin/bash
-# NPM/PNPM Security Configuration with existing token preservation
-# See: https://zenn.dev/azu/articles/ad168118524135
-
-# Security settings
-cat <<'EOF'
+{{- /* chezmoi:modify-template */ -}}
+{{- /* NPM/PNPM security configuration that keeps an existing auth token.
+       See: https://zenn.dev/azu/articles/ad168118524135
+       A modify template, not a bash script, so Windows can apply it too. */ -}}
 # Prevent automatic execution of lifecycle scripts (postinstall, etc.)
 # This blocks supply chain attacks via malicious scripts
 ignore-scripts=true
@@ -11,7 +9,7 @@ ignore-scripts=true
 # Always install exact versions to avoid unintended updates
 save-exact=true
 
-EOF
-
-# Preserve existing authToken lines
-grep "_authToken" | head -1 || true
+{{ range splitList "\n" .chezmoi.stdin -}}
+{{   if contains "_authToken" . }}{{ trimSuffix "\r" . }}
+{{     break }}{{ end -}}
+{{ end -}}
