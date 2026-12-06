@@ -25,7 +25,7 @@ HELP='usage: cloud-dev-gh-token <command>
   help, --help, -h         show this help
 
 Reads ~/.config/cloud-dev/github-app.env (APP_ID=, INSTALLATION_ID=, optional API_URL=) and
-~/.config/cloud-dev/github-app.pem (mode 600), written by `cloud-dev secrets push` from the local machine.
+~/.config/cloud-dev/github-app.pem (mode 600), written by "cloud-dev secrets push" from the local machine.
 Exit codes: 0 ok, 1 API or usage error, 2 the key file is not 0600 or not ours, 3 the files are missing.'
 
 die() { # status message

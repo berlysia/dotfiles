@@ -13,7 +13,7 @@ set -euo pipefail
 LIST="${CLOUD_DEV_SECRETS_LIST:-${XDG_CONFIG_HOME:-$HOME/.config}/cloud-dev/secrets}"
 
 HELP='usage: cloud-dev <command>
-  secrets push <ssh host>   resolve each secret in the list with the local `op` and write it on the VM
+  secrets push <ssh host>   resolve each secret in the list with the local op and write it on the VM
   help, --help, -h          show this help
 
 The list lives in ~/.config/cloud-dev/secrets on this machine (CLOUD_DEV_SECRETS_LIST overrides it),
