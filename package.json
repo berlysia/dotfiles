@@ -48,7 +48,7 @@
   },
   "devDependencies": {
     "@mizchi/lsmcp": "0.10.0",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "fallow": "3.36.0",
     "fast-check": "4.11.0",
     "oxfmt": "0.76.0",
