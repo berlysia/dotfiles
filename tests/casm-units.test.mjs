@@ -105,13 +105,33 @@ test("the units run the casm wrapper and are not enabled by apply", () => {
     fs.readFileSync(path.join(homeSrc, PLISTS[1]), "utf8"),
     /<key>AbandonProcessGroup<\/key>\s*<true\/>/,
   );
+  // Apply never enables or starts them. Only the casm dependency installer
+  // names them: it restarts a casm web that is already running.
   const scripts = path.join(homeSrc, ".chezmoiscripts");
-  for (const script of fs.readdirSync(scripts))
-    assert.doesNotMatch(
-      fs.readFileSync(path.join(scripts, script), "utf8"),
-      /casm-(web|hub)/,
-      script,
+  const installer = "run_after_10-install-casm-deps.sh.tmpl";
+  for (const script of fs.readdirSync(scripts)) {
+    const text = fs.readFileSync(path.join(scripts, script), "utf8");
+    if (script !== installer) {
+      assert.doesNotMatch(text, /casm-(web|hub)/, script);
+      continue;
+    }
+    const calls = text
+      .split("\n")
+      .filter((line) => !/^\s*(#|log )/.test(line))
+      .join("\n")
+      .match(/^\s*(?:if !? ?)?(?:systemctl|launchctl) .*$/gm);
+    assert.deepEqual(
+      calls.map((line) => line.trim().replace(/^if (! )?|; then$/g, "")),
+      [
+        "systemctl --user is-active --quiet casm-web.service 2>/dev/null",
+        "systemctl --user try-restart casm-web.service",
+        "systemctl --user is-active --quiet casm-hub.service 2>/dev/null",
+        'launchctl print "$domain/com.berlysia.casm-web" >/dev/null 2>&1',
+        'launchctl kickstart -k "$domain/com.berlysia.casm-web"',
+        'launchctl print "$domain/com.berlysia.casm-hub" >/dev/null 2>&1',
+      ],
     );
+  }
 });
 
 const PLISTS = ["web", "hub"].map(
