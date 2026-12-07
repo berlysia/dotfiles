@@ -57,6 +57,20 @@ test_install_scripts_hash_the_shared_mise_config() {
   assert_contains "$(cat "$SRC/.chezmoiscripts/run_onchange_after_install-safe-chain.sh.tmpl")" \
     'include "dot_config/mise/config.toml" | sha256sum' "safe-chain re-runs when config.toml changes"
 }
+# setup-ci appends a PATH line to the file $BASH_ENV names; ours is the chezmoi-managed bash_env.sh,
+# so a leaked BASH_ENV leaves that target modified and stops the next non-interactive apply.
+test_safe_chain_setup_ci_runs_without_bash_env() {
+  local dir="$TMP_BASE/safe-chain" seen
+  mkdir -p "$dir/bin" "$dir/home"
+  # shellcheck disable=SC2016 # ${BASH_ENV-unset} must expand when the fake runs, not here
+  printf '#!/bin/sh\nprintf "%%s" "${BASH_ENV-unset}" >"%s/seen"\n' "$dir" >"$dir/bin/safe-chain"
+  chmod +x "$dir/bin/safe-chain"
+  chezmoi execute-template --source "$SRC" <"$SRC/.chezmoiscripts/run_onchange_after_install-safe-chain.sh.tmpl" >"$dir/script.sh"
+  HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" BASH_ENV="$dir/bash_env.sh" GITHUB_PATH="$dir/github_path" \
+    bash "$dir/script.sh" >/dev/null 2>&1 || true
+  seen=$(cat "$dir/seen" 2>/dev/null || echo "not-run")
+  assert_eq "unset" "$seen" "safe-chain setup-ci runs with BASH_ENV unset"
+}
 
 # .chezmoiignore matches target paths, not source names: `dot_local/bin/executable_agent-vm` would never match.
 test_ignore_excludes_launcher_off_darwin_by_target_path() {

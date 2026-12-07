@@ -17,5 +17,7 @@ if ! command -v safe-chain &> /dev/null; then
 fi
 
 echo "Running safe-chain setup-ci..."
-env -u GITHUB_PATH safe-chain setup-ci || echo "safe-chain setup-ci encountered issues"
+# setup-ci writes its PATH line into the files GITHUB_PATH and BASH_ENV name, meant for CI runners.
+# Here BASH_ENV is the chezmoi-managed ~/.shell_common/bash_env.sh, which already puts the shims on PATH.
+env -u GITHUB_PATH -u BASH_ENV safe-chain setup-ci || echo "safe-chain setup-ci encountered issues"
 {{- end }}
