@@ -97,6 +97,7 @@ args = ["--ff-only"]
 {{/* casm: lets coding agent CLIs start each other as workers (berlysia/casm, private). */}}
 {{/* ~/.local/bin/casm runs src/cli.ts from this clone with node. run_after_10-install-casm-deps installs its */}}
 {{/* dependencies (casm web bundles its window with esbuild) and restarts a running casm web on a new commit. */}}
+{{/* To take a casm update before refreshPeriod, run `casm upgrade` (pull, install, build, restart web and hub). */}}
 {{/* It follows main for the same reason quipu does not pin a commit. */}}
 {{ if ne .chezmoi.os "windows" }}
 [".local/share/casm"]
