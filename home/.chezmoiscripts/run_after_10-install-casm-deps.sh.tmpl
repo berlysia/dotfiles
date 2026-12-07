@@ -13,8 +13,9 @@
 # A running casm web keeps serving the build and the code it started with, so
 # after the clone moves to another commit it is restarted (only when it is
 # already running: try-restart on systemd, kickstart -k on launchd). casm hub
-# is left alone, because a restart would cut a coordinator or thread turn in
-# progress; the log says when it still runs the previous commit.
+# is left alone, so that apply never restarts the long-running hub unasked;
+# the log points at `casm upgrade`, the one command that pulls, installs,
+# builds and restarts web and hub (a hub restart does not cut running turns).
 #
 # Runs on every apply: a satisfied `pnpm install --frozen-lockfile` is the
 # accurate check of whether node_modules matches pnpm-lock.yaml. Dependency
@@ -84,7 +85,7 @@ if [ "$previous" != "$sha" ]; then
                     fi
                 fi
                 if systemctl --user is-active --quiet casm-hub.service 2>/dev/null; then
-                    log "casm hub still runs the previous commit; restart it when no turn is running: systemctl --user restart casm-hub" WARNING
+                    log "casm hub still runs the previous commit; restart it with: casm upgrade --no-pull" WARNING
                 fi
             fi
             ;;
@@ -98,7 +99,7 @@ if [ "$previous" != "$sha" ]; then
                 fi
             fi
             if launchctl print "$domain/com.berlysia.casm-hub" >/dev/null 2>&1; then
-                log "casm hub still runs the previous commit; restart it when no turn is running: launchctl kickstart -k $domain/com.berlysia.casm-hub" WARNING
+                log "casm hub still runs the previous commit; restart it with: casm upgrade --no-pull" WARNING
             fi
             ;;
     esac

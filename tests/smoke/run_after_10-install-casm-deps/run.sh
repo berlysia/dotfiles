@@ -59,6 +59,7 @@ grep -qx "$test_root/repo install --frozen-lockfile" "$HOME/pnpm.log"
 grep -q 'try-restart casm-web.service' "$HOME/systemctl.log"
 ! grep -q 'restart casm-hub' "$HOME/systemctl.log" || exit 1
 grep -q 'casm hub still runs the previous commit' "$test_root/output"
+grep -q 'casm upgrade --no-pull' "$test_root/output"
 [ ! -e "$HOME/.claude/.casm-deps-install-failed" ]
 echo 'PASS first install restarts a running casm web only'
 
