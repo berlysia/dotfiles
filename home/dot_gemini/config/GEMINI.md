@@ -6,3 +6,6 @@
 - 標準サンドボックス（`BypassSandbox: false`）は作業外の `~/.claude` や `~/.local/share` 等をマウントしない。そのため `chezmoi status` や `diff` が終了コード 0 のまま全件 `A` になり、`test ! -e "$HOME/..."` も偽成功し得る。存在すべき基準ファイルの `test -f` 等で未マウントを確かめたうえ、`BypassSandbox: true` で実 `$HOME` を確認する。
 - ページャを起動し得る Git コマンド（`git diff` / `git log` / `git show` 等）には常に `git --no-pager` を付ける。仮想 PTY 配下で `script`・`timeout`・対話シェル（`zsh -i` や `bash -l -i`）を含む処理がハングする場合は、`setsid -w <cmd> </dev/null` で切り離す。
 - 外部ツールの設定記法やパス展開・権限仕様の可否を根拠にするときは、Web 検索の要約だけで決めない。公式の一次ドキュメント（Markdown 原文や JSON Schema 等）を直接確認し、仕様上の記載と試していない実行時の挙動は分けて伝える。
+- 複数ファイルや特定の行を読むときは `read_file` を連続して呼ばない。`git --no-pager grep -n` で行番号を特定し、必要な範囲を 1 回の `run_command` で `sed -n` でまとめて読む。`read_file` は画像・PDF の確認と、初見のファイル 1〜2 個の全体把握に限る。
+- `edit_file` は 1〜2 ファイル、各 1〜2 hunk の局所的な変更に限る。1 ファイルで 3 hunk 以上、または 3 ファイル以上を変更するときは、`python3 - <<'PY'` の 1 本のスクリプトにまとめる。各置換の前に置換対象がちょうど 1 回だけ現れることを `assert` し（失敗時はパスと出現回数を表示）、すべての assert が通ってから書き込む。
+- 20 ファイル以上にまたがる実装では、すべての編集を親セッションに積まない。commit やパッケージなどの論理単位ごとに subagent へ委ね、親のコンテキストの増加を抑える。
