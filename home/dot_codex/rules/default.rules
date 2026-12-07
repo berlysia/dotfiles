@@ -206,9 +206,9 @@ prefix_rule(
 # command: with codex 0.174.0, `files add` matched by both a prompt and a
 # forbidden rule came out as prompt.
 prefix_rule(
-    pattern = ["casm", "inbox"],
+    pattern = ["casm", ["inbox", "follow"]],
     decision = "allow",
-    justification = "Reads the project ledger",
+    justification = "Reads the project ledger (follow waits on it for the replies and reports)",
 )
 
 prefix_rule(
