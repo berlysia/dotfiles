@@ -1,152 +1,125 @@
 # dotfiles
 
-depends on [chezmoi](https://github.com/twpayne/chezmoi)
+depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in [`home/.chezmoiversion`](home/.chezmoiversion))
 
-## How to use(for me)
+設計方針は [`CONCEPT.md`](CONCEPT.md) を参照する。
+このリポジトリでの開発ルールや詳細手順は [`CLAUDE.md`](CLAUDE.md) を参照する。
+
+## How to use (for me)
 
 1. [install chezmoi](https://www.chezmoi.io/install/)
    - `sh -c "$(curl -fsLS get.chezmoi.io)" -- -b $HOME/.local/bin`
    - `winget install twpayne.chezmoi`
-1. if you are in PowerShell, `Set-ExecutionPolicy -ExecutionPolicy ByPass -Scope Process`
-1. `chezmoi init --apply berlysia`
+2. if you are in PowerShell, `Set-ExecutionPolicy -ExecutionPolicy ByPass -Scope Process`
+3. `chezmoi init --apply berlysia`
 
-## note
+chezmoi のソースルートは [`.chezmoiroot`](.chezmoiroot) により [`home/`](home/) 配下へ置いている。
+GitHub Codespaces ではリポジトリルートの [`install.sh`](install.sh) から自動的にセットアップされる（詳細は [`docs/cloud-dev.md`](docs/cloud-dev.md)）。
 
-- `~/.local/bin` will be added to `$PATH`
-- `~/.local/.bin` will be added to `$PATH` , and overwrite this directory with symlink
+## Notes & Guides
 
-Tailscale 経由の SSH と、公開リポジトリに端末情報を置かない鍵管理については [SSH 設定の手順](docs/tailnet-ssh.md) を参照する。
+- `~/.local/bin` と `~/.local/.bin` が `$PATH` に追加される（[`home/dot_shell_common/path.sh`](home/dot_shell_common/path.sh)）。
+- 配置後の自作 CLI や管理スクリプトの一覧は `dotfiles tools` で確認できる。
+
+主要な仕組みごとの詳細手順は次のドキュメントを参照する。
+
+- [`home/dot_shell_common/README.md`](home/dot_shell_common/README.md) — zsh / bash 共通レイヤー、PATH 優先順位、`safe-chain`、起動時チェック
+- [`WINDOWS.md`](WINDOWS.md) — Windows + WSL の SSH Agent と Windows Terminal Preview 通知（OSC 777）
+- [`docs/tailnet-ssh.md`](docs/tailnet-ssh.md) — Tailscale 経由の SSH と端末ローカル鍵管理
+- [`docs/ssh-route.md`](docs/ssh-route.md) — WSL の git における SSH 認証と署名の振り分け
+- [`docs/codex-config.md`](docs/codex-config.md) — `~/.codex/config.toml` の 3 層合成
+- [`docs/agent-vm.md`](docs/agent-vm.md) — macOS で OrbStack の隔離マシン上に Claude / Codex を動かす `agent-vm`
+- [`docs/cloud-dev.md`](docs/cloud-dev.md) — Oracle Cloud VM と GitHub Codespaces での利用
+- [`docs/llm-gateway-sessions.md`](docs/llm-gateway-sessions.md) — LLM gateway 経由での Claude Code 利用
+- [`docs/repository-settings.md`](docs/repository-settings.md) — GitHub リポジトリ設定の記録
+
+## What Gets Set Up
+
+OS パッケージと `mise` 管理ツール、シェル環境、各種外部ツールを `chezmoi apply` で構成する。
+
+- **OS パッケージ**（[`home/.chezmoidata/packages.yaml`](home/.chezmoidata/packages.yaml)）:
+  - macOS: Homebrew（`bat`, `fd`, `ripgrep`, `jq`, `mise`, `ghq`, `age`, `shellcheck`, 1Password, OrbStack 等）と Starship
+  - Linux: `apt`（`bat`, `fd-find`, `ripgrep`, `jq`, `gh`, `zsh`, `age`, `shellcheck` 等）、公式インストーラ経由の `mise`、Starship
+  - Windows: `winget`（Git, VSCode, PowerShell, Windows Terminal Preview, `ripgrep`, `bat`, `fzf`, `jq`, `gh`, `mise` 等）
+- **`mise` 管理ツール**（[`home/dot_config/mise/config.toml`](home/dot_config/mise/config.toml) / [`home/dot_config/mise/conf.d/`](home/dot_config/mise/conf.d/)）:
+  - ランタイム・パッケージマネージャ: `bun`, `node`, `npm`, `pnpm`, `yarn`, `deno`, `python`, `uv`（ホスト専用設定に `go`, `rust`）
+  - CLI・開発/セキュリティツール: `direnv`, `fzf`, `gh`, `gitleaks`, `safe-chain`（`~/.safe-chain/shims` を自動生成）, `apm`, `yq`, `shfmt`, `hyperfine`, `duckdb`, `ast-grep`, `gomi`, `claude-recall` 等
+  - AI CLI: `codex`, `opencode`, `gemini-api-cli` 等
+- **シェル環境**: zsh / bash 共通設定、カスタムプロンプト（`USE_STARSHIP=1` で Starship へ切替可能）、[`home/dot_local/bin/`](home/dot_local/bin/) 配下の自作 CLI 群
+- **WSL 専用**: `wsl2-ssh-agent`（[`home/.chezmoiexternal.toml.tmpl`](home/.chezmoiexternal.toml.tmpl)）、`wsl-notify-send`（[`home/.chezmoiscripts/run_onchange_install-wsl-notify-send.sh.tmpl`](home/.chezmoiscripts/run_onchange_install-wsl-notify-send.sh.tmpl)）、`ssh-route`
+- **補助ランタイム**: Claude hooks 依存、グローバル `textlint`、`japanese-check`、`formal-check`（Z3 / TLA+）などの依存を `run_after_10-*` スクリプトで導入する（詳細は [`CLAUDE.md`](CLAUDE.md)）
 
 ## Local CI
 
-Local workflow verification uses `actrun`, managed by this project's [`mise`](https://mise.jdx.dev/) config.
+Local workflow verification uses `actrun` and pinned `shellcheck`, managed by this project's [`.mise.toml`](.mise.toml) (`packageManager` is `bun`).
 
 ```bash
 mise install
-pnpm ci:local:typescript
-pnpm ci:local:codex
-pnpm ci:local:shell
+bun run ci:local
+bun run ci:local:typescript
+bun run ci:local:codex
+bun run ci:local:lint
 ```
 
+`ci:local:codex` と `ci:local:shell` はどちらも [`.github/workflows/ci-lint.yml`](.github/workflows/ci-lint.yml) を実行する。
+`actrun` は `jdx/mise-action` を実行できないため、ShellCheck の検証は `bun run lint:shell` で直接実行する。
 If your shell is not activated by `mise`, run commands through `mise exec -- ...` instead.
 
 ## GitHub Environments
 
-Claude workflows use environment-scoped secrets instead of repository-wide secrets.
+Claude workflow uses an environment-scoped secret instead of a repository-wide secret.
 
-- `claude-manual`: used by [`.github/workflows/claude.yml`](./.github/workflows/claude.yml)
-- `claude-autofix`: used by [`.github/workflows/auto-fix-dependencies.yml`](./.github/workflows/auto-fix-dependencies.yml)
+- `claude-manual`: used by [`.github/workflows/claude.yml`](.github/workflows/claude.yml)
 
-Add `CLAUDE_CODE_OAUTH_TOKEN` to both environments. If you want unattended automation, leave approvals and wait timers disabled.
-
-## list of something will be set up
-
-- homebrew (only mac)
-- [mise](https://github.com/jdx/mise)
-- direnv
-- fzf
-- ripgrep
-- bat
-- WSL2 ssh-agent (only WSL)
-
-- my custom zsh prompt
-
-## Claude Decision Log Analysis
-
-This dotfiles project includes tools for analyzing Claude Code hook decision logs:
-
-### `home/dot_claude/scripts/update-auto-approve.ts`
-
-Automated permission pattern analysis and management tool:
-
-```bash
-# Interactive review of all patterns
-bun home/dot_claude/scripts/update-auto-approve.ts
-
-# Preview changes without applying
-bun home/dot_claude/scripts/update-auto-approve.ts --dry-run
-
-# Analyze last 7 days only
-bun home/dot_claude/scripts/update-auto-approve.ts --since 7d
-
-# Auto-approve safe patterns without interaction
-bun home/dot_claude/scripts/update-auto-approve.ts --auto-approve-safe
-
-# Show detailed analysis information
-bun home/dot_claude/scripts/update-auto-approve.ts --verbose
-```
-
-**Features:**
-
-- Analyzes `~/.claude/logs/decisions.jsonl` for permission patterns
-- Provides risk scoring and confidence levels
-- Interactive review interface for pattern approval
-- Automatic backup of permission files
-- Supports time-based filtering of logs
+Add `CLAUDE_CODE_OAUTH_TOKEN` to `claude-manual`.
+If you want unattended automation, leave approvals and wait timers disabled.
 
 ## Claude Code Configuration
 
-This repository includes comprehensive Claude Code configuration with:
+このリポジトリでは Claude Code 向けの設定・フック・スキル・Mod をまとめて管理している。
 
-- Custom skills (see `.skills/` directory)
-- Global development guidelines (CLAUDE.md)
-- Development rules (debugging, external-review, TypeScript standards)
+- **グローバル指針**: [`home/dot_claude/CLAUDE.md`](home/dot_claude/CLAUDE.md)（`~/.claude/CLAUDE.md` へ配置）
+- **開発ルール**: [`home/dot_claude/rules/`](home/dot_claude/rules/)（`workflow.md`, `code-quality.md`, `developer-experience.md`, `external-review.md`, `model-offloading.md`, `adr.md`, `autonomous-lane.md`）
+- **フック・権限モデル**: 詳細は [`home/dot_claude/hooks/README.md`](home/dot_claude/hooks/README.md) と [`home/dot_claude/README-permissions.md`](home/dot_claude/README-permissions.md) を参照する
 
 ### Settings.json Split Management
 
-`~/.claude/settings.json` is managed by splitting it into multiple files:
+`~/.claude/settings.json` は次の 3 ファイルを [`home/.chezmoiscripts/run_onchange_update-settings-json.sh.tmpl`](home/.chezmoiscripts/run_onchange_update-settings-json.sh.tmpl) で統合して生成する（非 Windows）。
 
-- **`.settings.base.json.tmpl`**: Core settings (model, language, statusLine, alwaysThinkingEnabled, etc.)
-- **`.settings.permissions.json`**: Permission settings (allow/deny)
-- **`.settings.hooks.json.tmpl`**: Hooks configuration (dynamically generated with chezmoi variables)
+- [`home/dot_claude/.settings.base.json.tmpl`](home/dot_claude/.settings.base.json.tmpl): 基本設定（`statusLine`, `alwaysThinkingEnabled`, `language`, `defaultMode`, `skillOverrides`, `env` 等）
+- [`home/dot_claude/.settings.permissions.json`](home/dot_claude/.settings.permissions.json): 権限設定（[`home/dot_claude/skill-approvals.md`](home/dot_claude/skill-approvals.md) から計算した `Skill(...)` 許可も自動統合される）
+- [`home/dot_claude/.settings.hooks.json.tmpl`](home/dot_claude/.settings.hooks.json.tmpl): フック設定（`chezmoi` 変数で展開し、計測用ラッパーを付与する）
 
-These files are automatically merged by `run_onchange_update-settings-json.sh.tmpl` during `chezmoi apply`.
+`enabledPlugins` やテンプレート外の既存キーはマージ時に保持される。
+運用上の注意は [`CLAUDE.md`](CLAUDE.md) を参照する。
 
-**Important notes:**
+### `~/.claude.json` Automatic Management
 
-- To modify hooks configuration, edit `.settings.hooks.json.tmpl` and run `chezmoi apply`
-- `enabledPlugins` is managed by the `claude plugin` CLI; existing values are preserved on merge (see Plugin Management)
+`~/.claude.json` は [`home/.chezmoiscripts/run_onchange_update-claude-json.sh.tmpl`](home/.chezmoiscripts/run_onchange_update-claude-json.sh.tmpl) で自動マージする（非 Windows）。
 
-### ~/.claude.json Automatic Management
+- MCP サーバーのバージョンはルート [`package.json`](package.json)（`chrome-devtools-mcp`, `@playwright/mcp`, `@upstash/context7-mcp`）と [`home/dot_claude/package.json`](home/dot_claude/package.json)（`@mizchi/readability`）の `dependencies` から読み取る。
+- `mcpServers`、`installMethod`、`preferredNotifChannel`（WSL は `ghostty`、それ以外は `terminal_bell`）、`defaultMode` を更新し、その他の既存キーは保持する。
+- macOS で [`home/.chezmoidata/mcp.toml`](home/.chezmoidata/mcp.toml) の `shared_mode = true` が有効な場合、`readability` と `context7` はローカル SSE エンドポイント向けに設定される。
+- 更新時は一時バックアップを作成し、`mcpServers` の差分を表示する。
 
-`~/.claude.json` (MCP servers configuration) is automatically managed by `run_onchange_update-claude-json.sh.tmpl`:
+### Skills Management
 
-**How it works:**
+スキルは次の層で管理し、`chezmoi apply`（引数なし、非 Windows）で同期する。
 
-- Reads MCP server versions from `package.json` dependencies
-- Merges template content with existing `~/.claude.json`
-- Auto-updates `mcpServers`, `preferredNotifChannel`, and `defaultMode`
-- Creates backup before changes and shows diff
+- **手作りスキル（[`.skills/`](.skills/)）**: [`home/.chezmoiscripts/run_after_sync-skills.sh.tmpl`](home/.chezmoiscripts/run_after_sync-skills.sh.tmpl) が `~/.claude/skills/`・`~/.codex/skills/`・`~/.gemini/config/skills/` の 3 箇所へ `rsync` 同期する（private-skills・quipu 由来も併せて配置する）。
+- **外部スキル（[`home/dot_apm/apm.yml`](home/dot_apm/apm.yml)）**: [`home/.chezmoiscripts/run_after_10-install-apm-skills.sh.tmpl`](home/.chezmoiscripts/run_after_10-install-apm-skills.sh.tmpl) が `apm install -g` で導入し、`~/.apm/apm.lock.yaml` で追跡する。
+- **スキル許可管理**: [`home/dot_claude/skill-approvals.md`](home/dot_claude/skill-approvals.md) のチェック済み項目が `settings.json` の `permissions.allow` へ反映される（新規スキル追加時の手順は [`CLAUDE.md`](CLAUDE.md) を参照する）。
 
-The managed MCP servers are defined in the template of `run_onchange_update-claude-json.sh.tmpl`.
+### Claude Code Mods (`mods/`)
 
-**To update versions:** Edit `package.json` dependencies and run `chezmoi apply`
-
-### Dual-Layer Skills Management
-
-This project uses a two-layer approach for managing Claude Code skills:
-
-#### 1. Handcrafted Skills (`.skills/`)
-
-- Stored in `${projectRoot}/.skills/` for unified management (at repo root, outside `home/`)
-- Synced to both `~/.claude/skills/` and `~/.codex/skills/` via `run_after_sync-skills.sh.tmpl`
-- Used by both Claude Code and Codex
-- Always preserved during updates
-
-#### 2. External Skills (`home/dot_apm/apm.yml`)
-
-- Declaratively managed in APM manifest (`apm.yml`)
-- Installed via `apm install -g` from GitHub repositories
-- Tracked via `apm.lock.yaml`
-- Auto-removed when deleted from manifest (handcrafted skills are protected)
-
-Both layers coexist in `~/.claude/skills/` directory.
+Claude Code Mods のソースはリポジトリルートの [`mods/`](mods/) で管理している。
+引数なしの `chezmoi apply`（非 Windows）で [`home/.chezmoiscripts/run_after_sync-mods.sh.tmpl`](home/.chezmoiscripts/run_after_sync-mods.sh.tmpl) が `~/.claude/mods/` へ `rsync` 同期し（テストファイルは除外）、`settings.json` の `env.CLAUDE_CODE_PLUGIN_DIRS` を自動生成する。
+対象 Mod 一覧の定義と開発・検証手順（`claude --plugin-dir`、`claude plugin validate|test`、`workflow-band-preview`）は [`CLAUDE.md`](CLAUDE.md) を参照する。
 
 ### Plugin Management
 
-Plugins and marketplaces are declared in `home/.chezmoidata/claude_plugins.yaml`. `chezmoi apply` installs and removes them to match the declaration (`run_onchange_install-claude-plugins-8.sh.tmpl`).
-
-**Auditing and syncing:**
+Plugins and marketplaces are declared in [`home/.chezmoidata/claude_plugins.yaml`](home/.chezmoidata/claude_plugins.yaml).
+`chezmoi apply` installs and removes them to match the declaration via [`home/.chezmoiscripts/run_onchange_install-claude-plugins-8.sh.tmpl`](home/.chezmoiscripts/run_onchange_install-claude-plugins-8.sh.tmpl) (non-Windows).
 
 ```bash
 # Compare declared plugins (YAML) with the actual state of the claude CLI
@@ -156,21 +129,38 @@ Plugins and marketplaces are declared in `home/.chezmoidata/claude_plugins.yaml`
 ~/.claude/scripts/sync-enabled-plugins.sh
 ```
 
-### Using in Other Projects
+### Decision Log Analysis (`update-auto-approve.ts`)
 
-To use these skills in another project:
+[`home/dot_claude/scripts/update-auto-approve.ts`](home/dot_claude/scripts/update-auto-approve.ts) は `~/.claude/logs/decisions.jsonl` を分析し、リスク評価と対話レビュー（または安全なパターンの自動承認）で許可設定の更新を支援する。
+`dot_claude/.settings.permissions.json` をカレントディレクトリ基準で読み書きするため、`home/` に移動して実行する。
+
+```bash
+cd home
+
+# Preview changes without applying
+bun dot_claude/scripts/update-auto-approve.ts --dry-run
+
+# Analyze last 7 days with detailed summary
+bun dot_claude/scripts/update-auto-approve.ts --dry-run --verbose --since 7d
+
+# Interactive review (creates backup before updating)
+bun dot_claude/scripts/update-auto-approve.ts
+
+# Auto-approve low-risk patterns without interaction
+bun dot_claude/scripts/update-auto-approve.ts --auto-approve-safe
+```
+
+ログ分析からルール・評価プロンプト・テストまで含めた改善手順は [`.skills/update-auto-approve/SKILL.md`](.skills/update-auto-approve/SKILL.md) を参照する。
+
+### Using Skills in Remote / Web Projects
+
+他のプロジェクトで Claude Code on the web などのリモート環境（`CLAUDE_CODE_REMOTE` が設定された環境）からこのリポジトリのスキルとルールを使う場合は、[`scripts/setup-claude-skills.sh`](scripts/setup-claude-skills.sh) を実行する。
 
 ```bash
 cd /path/to/your/project
 curl -fsSL https://raw.githubusercontent.com/berlysia/dotfiles/master/scripts/setup-claude-skills.sh | bash
 ```
 
-This creates a simple `.claude/settings.json` with inline SessionStart command - no hook files needed!
-
-Skills are installed to `~/.claude/` and auto-update on Claude Code startup.
-
-See [docs/external-usage.md](docs/external-usage.md) for detailed documentation.
-
-### Skills Included
-
-See `.skills/` directory for available skills.
+このスクリプトは `.claude/settings.json` に `SessionStart` フック（[`scripts/install-skills.sh`](scripts/install-skills.sh) の実行）を追加する。
+`scripts/install-skills.sh` は `CLAUDE_CODE_REMOTE` が設定されている場合のみ `.skills/` を `~/.claude/skills/` へ、`home/dot_claude/rules/` を `~/.claude/rules/` へコピーし、通常のローカル CLI 環境（chezmoi 管理）ではスキップする。
+詳細は [`docs/external-usage.md`](docs/external-usage.md) を参照する。
