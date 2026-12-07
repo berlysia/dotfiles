@@ -7,7 +7,14 @@ unset BASH_ENV
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 test_root=$(mktemp -d "${TMPDIR:-/tmp}/casm-deps-test.XXXXXX")
-trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "FAIL rc=$rc"; cat "$test_root/output" 2>/dev/null; } >&2; rm -rf "$test_root"' EXIT
+report_failure() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    { echo "FAIL rc=$rc"; cat "$test_root/output" 2>/dev/null; } >&2
+  fi
+  rm -rf "$test_root"
+}
+trap report_failure EXIT
 export HOME="$test_root/home" XDG_CONFIG_HOME="$test_root/config" XDG_CACHE_HOME="$test_root/cache" XDG_DATA_HOME="$test_root/data" XDG_STATE_HOME="$test_root/state"
 mkdir -p "$HOME/.claude" "$test_root/bin" "$test_root/repo"
 export CHEZMOI_CASM_SRC="$test_root/repo"

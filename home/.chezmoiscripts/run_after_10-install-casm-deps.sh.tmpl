@@ -77,9 +77,11 @@ if [ "$previous" != "$sha" ]; then
         Linux)
             if command -v systemctl >/dev/null 2>&1; then
                 if systemctl --user is-active --quiet casm-web.service 2>/dev/null; then
-                    systemctl --user try-restart casm-web.service \
-                        && log "Restarted casm web on ${sha:0:7}" SUCCESS \
-                        || log "Could not restart casm web; run: systemctl --user restart casm-web" WARNING
+                    if systemctl --user try-restart casm-web.service; then
+                        log "Restarted casm web on ${sha:0:7}" SUCCESS
+                    else
+                        log "Could not restart casm web; run: systemctl --user restart casm-web" WARNING
+                    fi
                 fi
                 if systemctl --user is-active --quiet casm-hub.service 2>/dev/null; then
                     log "casm hub still runs the previous commit; restart it when no turn is running: systemctl --user restart casm-hub" WARNING
@@ -89,17 +91,20 @@ if [ "$previous" != "$sha" ]; then
         Darwin)
             domain="gui/$(id -u)"
             if launchctl print "$domain/com.berlysia.casm-web" >/dev/null 2>&1; then
-                launchctl kickstart -k "$domain/com.berlysia.casm-web" \
-                    && log "Restarted casm web on ${sha:0:7}" SUCCESS \
-                    || log "Could not restart casm web; run: launchctl kickstart -k $domain/com.berlysia.casm-web" WARNING
+                if launchctl kickstart -k "$domain/com.berlysia.casm-web"; then
+                    log "Restarted casm web on ${sha:0:7}" SUCCESS
+                else
+                    log "Could not restart casm web; run: launchctl kickstart -k $domain/com.berlysia.casm-web" WARNING
+                fi
             fi
             if launchctl print "$domain/com.berlysia.casm-hub" >/dev/null 2>&1; then
                 log "casm hub still runs the previous commit; restart it when no turn is running: launchctl kickstart -k $domain/com.berlysia.casm-hub" WARNING
             fi
             ;;
     esac
-    mkdir -p "$state_dir" && printf '%s\n' "$sha" >"$head_file" \
-        || log "Could not record the installed casm commit at $head_file" WARNING
+    if ! { mkdir -p "$state_dir" && printf '%s\n' "$sha" >"$head_file"; }; then
+        log "Could not record the installed casm commit at $head_file" WARNING
+    fi
 fi
 exit 0
 {{ end -}}
