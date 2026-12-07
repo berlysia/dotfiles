@@ -56,6 +56,10 @@ report_marker "$HOME/.claude/.quipu-install-failed" "quipu-install" \
     "quipu installation failed" \
     "chezmoi apply"
 
+report_marker "$HOME/.claude/.casm-deps-install-failed" "casm-deps" \
+    "casm dependencies were not installed; ~/.local/share/casm/node_modules does not match pnpm-lock.yaml, so casm web cannot build its window." \
+    "cd ~/.local/share/casm && pnpm install --frozen-lockfile"
+
 report_marker "$HOME/.claude/.skill-allow-failed" "skill-allow" \
     "The Skill permission list could not be computed; the previous Skill(...) permissions in ~/.claude/settings.json were kept." \
     "bash {{ .chezmoi.workingTree }}/scripts/skill-inventory.sh allow (same arguments as the settings step), fix the reported error, then chezmoi apply"

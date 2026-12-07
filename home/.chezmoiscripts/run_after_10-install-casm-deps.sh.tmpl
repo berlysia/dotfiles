@@ -1,0 +1,110 @@
+{{ if ne .chezmoi.os "windows" -}}
+#!/bin/bash
+# Installs casm's dependencies in the clone that chezmoi keeps at
+# ~/.local/share/casm (an external git-repo that follows main), and restarts a
+# running casm web when the clone moved to another commit.
+#
+# casm web bundles its window with esbuild and loads marked, DOMPurify and
+# diff2html, so the clone needs `pnpm install --frozen-lockfile`; its root
+# `prepare` script builds the window. Without node_modules, casm web showed
+# agent Markdown as plain text (the libraries 404ed into the plain fallback),
+# and the React window cannot be built at all.
+#
+# A running casm web keeps serving the build and the code it started with, so
+# after the clone moves to another commit it is restarted (only when it is
+# already running: try-restart on systemd, kickstart -k on launchd). casm hub
+# is left alone, because a restart would cut a coordinator or thread turn in
+# progress; the log says when it still runs the previous commit.
+#
+# Runs on every apply: a satisfied `pnpm install --frozen-lockfile` is the
+# accurate check of whether node_modules matches pnpm-lock.yaml. Dependency
+# lifecycle scripts stay off through casm's own pnpm-workspace.yaml
+# (allowBuilds); the root `prepare` is casm's own code, which the casm wrapper
+# runs anyway.
+#
+# Exit code: 0 even when the install fails, so the remaining run_after_ scripts
+# still run. The failure is recorded in MARKER_FILE and
+# run_after_zz-verify-provisioning turns it into a non-zero apply at the end.
+set -uo pipefail
+
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] [${2:-INFO}] $1"; }
+{{ template "record-provisioning-failure.sh" . }}
+case "${CHEZMOI_CASM_SRC:-}" in
+    /*) src=$CHEZMOI_CASM_SRC ;;
+    *) src="$HOME/.local/share/casm" ;;
+esac
+MARKER_FILE="$HOME/.claude/.casm-deps-install-failed"
+RECOVER_COMMAND="cd $src && pnpm install --frozen-lockfile"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/casm-install"
+head_file="$state_dir/head"
+
+fail() {
+    log "$1" ERROR
+    if record_provisioning_failure "$MARKER_FILE" "$2" "$RECOVER_COMMAND"; then
+        log "Recorded the failure at $MARKER_FILE"
+    else
+        log "Could not record the failure at $MARKER_FILE. Failing now." ERROR
+        log "Recover with: $RECOVER_COMMAND" ERROR
+        exit 1
+    fi
+    exit 0
+}
+
+[ -d "$src/.git" ] || { log "casm clone missing at $src; skipping" WARNING; exit 0; }
+[ -f "$src/pnpm-lock.yaml" ] || { log "casm clone has no pnpm-lock.yaml; skipping" WARNING; exit 0; }
+sha=$(git -C "$src" rev-parse --verify HEAD 2>/dev/null) || fail "Could not read casm HEAD" "head-unreadable"
+
+if command -v mise >/dev/null 2>&1; then
+    if mise_env=$(mise env --shell bash 2>/dev/null); then eval "$mise_env"; fi
+fi
+if ! command -v pnpm >/dev/null 2>&1; then
+    # 00-install-mise-tools already logged why the toolchain is missing.
+    log "pnpm not found. Skipping casm dependency install." WARNING
+    exit 0
+fi
+
+log "Installing casm dependencies in $src..."
+if ! (cd "$src" && pnpm install --frozen-lockfile 2>&1); then
+    fail "pnpm install --frozen-lockfile failed in $src (see output above)" "pnpm-install-frozen-lockfile-failed"
+fi
+if [ -e "$MARKER_FILE" ] && ! rm -f "$MARKER_FILE"; then
+    log "Could not clear stale $MARKER_FILE; remove it by hand" ERROR
+fi
+
+previous=$(cat "$head_file" 2>/dev/null) || previous=''
+if [ "$previous" != "$sha" ]; then
+    case "$(uname -s)" in
+        Linux)
+            if command -v systemctl >/dev/null 2>&1; then
+                if systemctl --user is-active --quiet casm-web.service 2>/dev/null; then
+                    if systemctl --user try-restart casm-web.service; then
+                        log "Restarted casm web on ${sha:0:7}" SUCCESS
+                    else
+                        log "Could not restart casm web; run: systemctl --user restart casm-web" WARNING
+                    fi
+                fi
+                if systemctl --user is-active --quiet casm-hub.service 2>/dev/null; then
+                    log "casm hub still runs the previous commit; restart it when no turn is running: systemctl --user restart casm-hub" WARNING
+                fi
+            fi
+            ;;
+        Darwin)
+            domain="gui/$(id -u)"
+            if launchctl print "$domain/com.berlysia.casm-web" >/dev/null 2>&1; then
+                if launchctl kickstart -k "$domain/com.berlysia.casm-web"; then
+                    log "Restarted casm web on ${sha:0:7}" SUCCESS
+                else
+                    log "Could not restart casm web; run: launchctl kickstart -k $domain/com.berlysia.casm-web" WARNING
+                fi
+            fi
+            if launchctl print "$domain/com.berlysia.casm-hub" >/dev/null 2>&1; then
+                log "casm hub still runs the previous commit; restart it when no turn is running: launchctl kickstart -k $domain/com.berlysia.casm-hub" WARNING
+            fi
+            ;;
+    esac
+    if ! { mkdir -p "$state_dir" && printf '%s\n' "$sha" >"$head_file"; }; then
+        log "Could not record the installed casm commit at $head_file" WARNING
+    fi
+fi
+exit 0
+{{ end -}}
