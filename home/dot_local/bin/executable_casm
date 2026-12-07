@@ -1,7 +1,8 @@
 #!/bin/sh
 # casm: runs the casm CLI (berlysia/casm) from the clone that chezmoi keeps at
-# ~/.local/share/casm (an external git-repo that follows main). casm needs no
-# build and no runtime dependencies: Node 24.12+ strips the TypeScript types.
+# ~/.local/share/casm (an external git-repo that follows main). Node 24.12+
+# strips the TypeScript types, so the CLI needs no build; casm web's
+# dependencies are installed by run_after_10-install-casm-deps on apply.
 # CASM_SRC points at another clone (for example a working copy under test).
 src="${CASM_SRC:-$HOME/.local/share/casm}"
 if [ ! -f "$src/src/cli.ts" ]; then
