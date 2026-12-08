@@ -113,6 +113,7 @@ casm files list <p>                                    # 棚
   - `"router": {"command": ["delegation", "casm-route"]}`
   - `"recorder": {"command": ["delegation", "casm-record"]}`
 - **記憶**: 読むのは `casm memory read`。書くのは調整役の `@casm` の `memory.propose`（調整役の提案はそのまま入る）か、人の `casm memory write`。
+- **プロジェクトの指示**: 調整役とスレッドは、毎ターンの起動の前に指示の読み元（https の URL か絶対パス）を読み直して受け取る。全プロジェクト共通の読み元は `~/.config/casm/project-instructions.txt`（dotfiles が `docs/projects-common.md` の raw URL を配る）、プロジェクトごとの読み元は人が `casm project instructions <p> -- <読み元>...` で足す（agent からは終了コード 13）。引数なしで今の設定を読める。共通の指示を変えるときは dotfiles の `docs/projects-common.md` を PR で直す。
 - **compact**: 調整役の文脈が長くなると hub が引き継ぎを頼み、新しいセッションに替える。人の操作は要らない。スレッドは替えず、inbox に `長い` と出る。
 - **取り込み**: スレッドのブランチは「書いた結果を取り込む」の節と同じく merge か cherry-pick で取り込む。取り込んだら、人に `casm thread close <p> <thread> --verdict adopted` を頼む。
 

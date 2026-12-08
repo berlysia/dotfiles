@@ -4,7 +4,7 @@ Claude Projects と casm の project の両方に適用する指示を記載す�
 どちらの仕組みでも、調整役とスレッドはこの文書の master の最新版に従う。
 
 - Claude Projects では `docs/claude-projects.md` がこの文書を読ませる。
-- casm では project の設定に指定した読み元から、ターンごとに読み直して役割文へ加える。
+- casm では、dotfiles が配る `~/.config/casm/project-instructions.txt` がこの文書の raw URL を読み元に挙げ、調整役とスレッドがターンごとに読み直す（berlysia/casm の `casm project instructions`）。
 - raw URL は次のとおり。
   - `https://raw.githubusercontent.com/berlysia/dotfiles/master/docs/projects-common.md`
 
