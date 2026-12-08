@@ -2,11 +2,11 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup",
+        "matcher": "startup|resume|compact",
         "hooks": [
           {
             "type": "command",
-            "command": "if [[ -n \"${CLAUDE_CODE_REMOTE:-}\" ]]; then mkdir -p ~/.claude/skills ~/.claude/rules && cp -rf \"$CLAUDE_PROJECT_DIR\"/dot_claude/skills/* ~/.claude/skills/ && cp -rf \"$CLAUDE_PROJECT_DIR\"/dot_claude/rules/* ~/.claude/rules/ && echo '[session-start] Skills installed to ~/.claude/' >&2; fi"
+            "command": "if [[ -n \"${CLAUDE_CODE_REMOTE:-}\" ]]; then mkdir -p ~/.claude/rules && cp -f \"$CLAUDE_PROJECT_DIR\"/home/dot_claude/rules/*.md ~/.claude/rules/ && cp -f \"$CLAUDE_PROJECT_DIR\"/home/dot_claude/CLAUDE.md ~/.claude/CLAUDE.md && echo '[session-start] Global CLAUDE.md and rules installed to ~/.claude/' >&2; fi"
           }
         ]
       }
