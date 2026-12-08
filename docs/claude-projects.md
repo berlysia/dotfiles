@@ -4,6 +4,7 @@ claude.ai の Claude Projects すべてに適用する指示を記載する。
 各 Project の指示欄にはこの文書の raw URL と、その Project 固有の指示だけを書く。
 
 - 調整役とスレッドは、作業の最初に毎回この文書を読み、従う。compact の要約から作業を再開したときも読み直す。
+  - plugin `projects-instructions` が `[projects-instructions]` で始まる全文を会話に入れていれば、それが最新の版であり、読み直さなくてよい。
 - 正とするのは master の最新版である。リポジトリを clone したスレッドは master を、clone していない調整役は次の raw URL を読む。
   - `https://raw.githubusercontent.com/berlysia/dotfiles/master/docs/claude-projects.md`
 
@@ -23,3 +24,12 @@ claude.ai の Claude Projects すべてに適用する指示を記載する。
 
 - casm の project にも当てはまる指示は `docs/projects-common.md` へ、Claude Projects だけに当てはまる指示はこの文書へ PR で追加する。
 - 特定の Project だけに必要な指示は、その Project の指示欄に書く。
+
+## 入れ直しの仕組み
+
+- plugin `projects-instructions`（`plugins/projects-instructions/`）は、Claude Projects の会話（環境変数 `CLAUDE_CODE_PROJECTS_SESSION=1`）でだけ動く。
+  - 開始時・`/clear` 後・compact 後に、この文書と `docs/projects-common.md` の master の全文を会話に入れる。
+  - wake ごとの再開と各発言の前には、master の全文が前回入れた版から変わったときだけ入れ直す。発言の前の取得は 60 秒に 1 回までとする。
+  - 取得に失敗したときは前回の写しを使う。写しも無ければ、指示欄の raw URL を自分で読むよう伝える。
+- 入れ方：claude.ai の <https://claude.ai/customize/plugins> で marketplace に `berlysia/dotfiles` を足し、`projects-instructions` を入れる。master への merge で新しい版が配られる。
+- dotfiles を clone したスレッドでは、リポジトリの `.claude/settings.json` の SessionStart hook が `home/dot_claude/CLAUDE.md` と `rules/` を `~/.claude/` に写す。グローバル CLAUDE.md はこちらの経路で届く。
