@@ -1,0 +1,11 @@
+{
+  "name": "berlysia-dotfiles",
+  "owner": { "name": "berlysia" },
+  "plugins": [
+    {
+      "name": "projects-instructions",
+      "source": "./plugins/projects-instructions",
+      "description": "Claude Projects の会話に、dotfiles master の共通指示を開始時・compact 後・更新時に入れ直す。"
+    }
+  ]
+}

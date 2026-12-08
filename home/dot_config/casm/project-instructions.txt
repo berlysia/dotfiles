@@ -1,0 +1,3 @@
+# casm project の調整役とスレッドが毎ターン読み直す、全プロジェクト共通の指示の読み元。
+# 1 行に 1 つ、https の URL か絶対パスを書く。プロジェクトごとの読み元は `casm project instructions` で足す。
+https://raw.githubusercontent.com/berlysia/dotfiles/master/docs/projects-common.md
