@@ -2,7 +2,7 @@
   "name": "@berlysia-dotfiles/textlint",
   "private": true,
   "dependencies": {
-    "textlint": "15.8.0",
+    "textlint": "16.1.4",
     "textlint-rule-preset-japanese": "10.0.4"
   }
 }
