@@ -219,6 +219,12 @@ describe("a held unlock lock is reported, not waited on forever", () => {
       assert.equal(result.status, 9, result.out);
       assert.deepEqual(ctx.log(), []);
       assert.match(result.out, /another keys gh holds .*; finish or stop it/);
+      assert.match(
+        result.out,
+        new RegExp(
+          `run: keys gh kill-stale ${args.includes("mine") ? "mine" : "org"}`,
+        ),
+      );
       if (fs.existsSync("/proc/self/fd")) {
         // The holder is named so the human knows what to stop.
         assert.match(result.out, new RegExp(`^\\s*${holder.pid}\\s`, "m"));
@@ -233,4 +239,96 @@ describe("a held unlock lock is reported, not waited on forever", () => {
       );
     });
   }
+});
+
+describe("kill-stale stops what holds an unlock lock, after a yes", () => {
+  const hold = async (ctx, file) => {
+    fs.mkdirSync(ctx.lockDir, { recursive: true, mode: 0o700 });
+    const holder = spawn(
+      realPerl,
+      [
+        flockHelper,
+        path.join(ctx.lockDir, file),
+        "sh",
+        "-c",
+        "echo held; exec sleep 30",
+      ],
+      { stdio: ["ignore", "pipe", "ignore"], detached: true },
+    );
+    ctx.onCleanup(() => {
+      try {
+        process.kill(-holder.pid, "SIGKILL");
+      } catch {
+        /* already stopped */
+      }
+    });
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    return holder.pid;
+  };
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const procfs = fs.existsSync("/proc/self/fd");
+  const procOpts = { ...opts, skip: opts.skip || (!procfs && "needs /proc") };
+
+  test("yes stops the holder of the mine lock", procOpts, async (t) => {
+    const ctx = setup(t);
+    const pid = await hold(ctx, "ghtkn-unlock.lock");
+    const result = await runGhk(ctx, ["kill-stale", "mine"], { answer: "y\n" });
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, new RegExp(`^\\s*${pid}\\s`, "m"));
+    assert.match(result.out, /stopped; check the agents/);
+    const deadline = Date.now() + 2000;
+    while (alive(pid) && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(alive(pid), false);
+  });
+
+  test("no keeps the holder running", procOpts, async (t) => {
+    const ctx = setup(t);
+    const pid = await hold(ctx, "org.lock");
+    const result = await runGhk(ctx, ["kill-stale"], { answer: "n\n" });
+    assert.equal(result.status, 0, result.out);
+    assert.match(result.out, /nothing stopped/);
+    assert.equal(alive(pid), true);
+  });
+
+  test(
+    "the org target leaves the mine lock's holder alone",
+    procOpts,
+    async (t) => {
+      const ctx = setup(t);
+      const pid = await hold(ctx, "ghtkn-unlock.lock");
+      const result = await runGhk(ctx, ["kill-stale", "org"], { tty: false });
+      assert.equal(result.status, 0, result.out);
+      assert.match(result.out, /no process holds the org lock/);
+      assert.equal(alive(pid), true);
+    },
+  );
+
+  test(
+    "without a terminal it refuses and stops nothing",
+    procOpts,
+    async (t) => {
+      const ctx = setup(t);
+      const pid = await hold(ctx, "ghtkn-unlock.lock");
+      const result = await runGhk(ctx, ["kill-stale", "mine"], { tty: false });
+      assert.equal(result.status, 5, result.out);
+      assert.match(result.out, /only a human at a terminal/);
+      assert.equal(alive(pid), true);
+    },
+  );
+
+  test("kill-stale takes at most one target", opts, async (t) => {
+    const ctx = setup(t);
+    const result = await runGhk(ctx, ["kill-stale", "mine", "org"], {
+      tty: false,
+    });
+    assert.equal(result.status, 64, result.out);
+  });
 });

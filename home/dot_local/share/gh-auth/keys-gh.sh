@@ -23,6 +23,9 @@ Usage: keys gh <subcommand> [args]
                                 Wait for open agents (default: all, 1440 minutes; range 1-1440).
                                 all means mine and org, excluding PAT. Does not need a human.
   login-org                     Sign in for the org OAuth token and store it in 1Password.
+  kill-stale [mine|org]         Stop the processes that hold the unlock lock of mine,
+                                org, or both (an unlock left waiting in another
+                                terminal). Lists them and asks before stopping.
   revoke-old                    Not available yet (plan-3).
 GH_AUTH_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
 Exit codes: 0 ok, 2 config, 3 lifetime cap, 4 agent, 5 not a human, 6-8 see the
@@ -62,7 +65,7 @@ unlock)
     done
     [ "$target" = org ] && [ -n "$manual" ] && bad_usage "--manual is for mine only"
     ;;
-lock)
+lock | kill-stale)
     for arg in "$@"; do
         case "$arg" in
         mine | org) [ -z "$target" ] || bad_usage "only one target"; target="$arg" ;;
@@ -123,23 +126,88 @@ agent_service() {
 }
 BUSY=209 # flock's exit code when a lock cannot be taken in time
 
-# Lists the processes that have a lock file open (the holder and any waiter),
-# so a busy lock names what to stop instead of leaving the human guessing.
+# The PIDs (one per line) of the processes that have any of the lock files
+# open: the holder and any waiter.
+lock_pids() {
+    local file fd pid
+    {
+        if [ -d /proc/self/fd ]; then
+            for fd in /proc/[0-9]*/fd/*; do
+                for file in "$@"; do
+                    [ "$(readlink "$fd" 2>/dev/null)" = "$file" ] || continue
+                    pid=${fd#/proc/}
+                    echo "${pid%%/*}"
+                done
+            done
+        elif command -v lsof >/dev/null 2>&1; then
+            for file in "$@"; do
+                [ -e "$file" ] && lsof -t -- "$file" 2>/dev/null
+            done
+        fi
+    } | sort -un
+}
+
+# Lists those processes, so a busy lock names what to stop instead of leaving
+# the human guessing.
 lock_holders() {
-    local file="$1" fd pid pids=""
-    if [ -d /proc/self/fd ]; then
-        for fd in /proc/[0-9]*/fd/*; do
-            [ "$(readlink "$fd" 2>/dev/null)" = "$file" ] || continue
-            pid=${fd#/proc/}
-            pid=${pid%%/*}
-            case " $pids " in *" $pid "*) ;; *) pids="$pids $pid" ;; esac
-        done
-    elif command -v lsof >/dev/null 2>&1; then
-        pids=$(lsof -t -- "$file" 2>/dev/null | tr '\n' ' ')
-    fi
-    pids=$(printf '%s' "$pids" | tr -s ' ' ',' | sed 's/^,//; s/,$//')
+    local pids
+    pids=$(lock_pids "$@" | paste -sd, -)
     [ -n "$pids" ] || return 0
     ps -o pid=,etime=,tty=,args= -p "$pids" 2>/dev/null | sed 's/^/  /'
+}
+
+# keys gh kill-stale: stops what lock_holders lists, after the human says yes
+# at the terminal (a coding agent cannot answer, so it cannot stop an unlock a
+# human is in the middle of). TERM first, so an unlock that is typing into
+# ghtkn closes the agent again; KILL for what is left after 5 seconds.
+kill_stale() {
+    local files=() pids holders answer pid left="" what="${target:-mine or org}"
+    case "$target" in
+    mine) files=("$lock_dir/ghtkn-unlock.lock" "$lock_dir/ghtkn-auth.lock") ;;
+    org) files=("$lock_dir/org.lock") ;;
+    *) files=("$lock_dir/ghtkn-unlock.lock" "$lock_dir/ghtkn-auth.lock" "$lock_dir/org.lock") ;;
+    esac
+    pids=$(lock_pids "${files[@]}" | grep -vx "$$" | paste -sd' ' -)
+    if [ -z "$pids" ]; then
+        echo "keys gh kill-stale: no process holds the $what lock"
+        return 0
+    fi
+    holders=$(ps -o pid=,etime=,tty=,args= -p "${pids// /,}" 2>/dev/null | sed 's/^/  /')
+    printf 'keys gh kill-stale: processes with the %s lock open:\n%s\n' "$what" "$holders"
+    answer=""
+    if { exec 3<>/dev/tty; } 2>/dev/null; then
+        printf 'keys gh kill-stale: stop them? [y/N] ' >&3
+        read -r answer <&3 || answer=""
+        exec 3>&-
+    else
+        echo "keys gh kill-stale: refusing: only a human at a terminal stops them" >&2
+        return 5
+    fi
+    case "$answer" in
+    [yY]*) ;;
+    *) echo "keys gh kill-stale: nothing stopped"; return 0 ;;
+    esac
+    # shellcheck disable=SC2086 # a space-separated list of numbers
+    kill -TERM $pids 2>/dev/null
+    for _ in $(seq 50); do
+        left=""
+        for pid in $pids; do kill -0 "$pid" 2>/dev/null && left="$left $pid"; done
+        [ -n "$left" ] || break
+        sleep 0.1
+    done
+    if [ -n "$left" ]; then
+        # shellcheck disable=SC2086
+        kill -KILL $left 2>/dev/null
+        sleep 0.2
+        left=""
+        for pid in $pids; do kill -0 "$pid" 2>/dev/null && left="$left $pid"; done
+    fi
+    if [ -n "$left" ]; then
+        echo "keys gh kill-stale: could not stop:$left" >&2
+        return 4
+    fi
+    echo "keys gh kill-stale: stopped; check the agents with keys gh status, then run keys gh unlock${target:+ $target} again"
+    return 0
 }
 
 # An unlock waits for a human (1Password approval, a typed passphrase) and may
@@ -147,19 +215,20 @@ lock_holders() {
 # without a word: it waits a few seconds (a lock finishes quickly), then names
 # the processes that hold the lock and exits 9.
 locked_run() {
-    local what="$1" file="$2" rc holders
-    shift 2
+    local what="$1" file="$2" kill_target="$3" rc holders
+    shift 3
     perl "$flock_helper" -w "${GH_AUTH_LOCK_WAIT_SECONDS:-5}" -E "$BUSY" "$file" "$@"
     rc=$?
     [ "$rc" -eq "$BUSY" ] || return "$rc"
     holders=$(lock_holders "$file")
     echo "keys gh $what: another keys gh holds $file; finish or stop it (^C or kill), then try again" >&2
     [ -z "$holders" ] || printf 'keys gh %s: processes with the lock open:\n%s\n' "$what" "$holders" >&2
+    echo "keys gh $what: to stop them, run: keys gh kill-stale $kill_target" >&2
     return 9
 }
 
 unlock_mine() {
-    locked_run "unlock mine" "$lock_dir/ghtkn-unlock.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
+    locked_run "unlock mine" "$lock_dir/ghtkn-unlock.lock" mine bun --config=/dev/null --no-env-file --no-install run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
     local rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
     # The App token check and the device flow, once at a time across terminals.
@@ -193,7 +262,7 @@ unlock_mine() {
 }
 
 unlock_org() {
-    locked_run "unlock org" "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/unlock-org.ts"
+    locked_run "unlock org" "$lock_dir/org.lock" org bun --config=/dev/null --no-env-file --no-install run --silent "$share/unlock-org.ts"
 }
 
 ghtkn_running() {
@@ -315,8 +384,12 @@ status)
     bun --config=/dev/null --no-env-file --no-install run --silent "$share/shell-status.ts" --human
     exit 0
     ;;
+kill-stale)
+    kill_stale
+    exit $?
+    ;;
 login-org)
-    locked_run login-org "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/login-org.ts"
+    locked_run login-org "$lock_dir/org.lock" org bun --config=/dev/null --no-env-file --no-install run --silent "$share/login-org.ts"
     exit $?
     ;;
 esac
