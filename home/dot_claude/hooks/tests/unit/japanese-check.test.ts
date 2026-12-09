@@ -600,7 +600,7 @@ describe("long-sentence length", () => {
 
 const TEST_ANALYZER = {
   engine: "lindera-unidic",
-  version: "6.2.0",
+  version: "7.3.0",
   dictionary: "d".repeat(64),
 };
 
@@ -1011,7 +1011,7 @@ describe("Japanese checker CLI", () => {
         assert.ok(data && typeof data === "object" && "analyzer" in data);
         assert.deepEqual(data.analyzer, {
           engine: ANALYZER_IDENTITY.engine,
-          version: "6.2.0",
+          version: "7.3.0",
           dictionary: dictionaryIdentity(),
         });
       } finally {

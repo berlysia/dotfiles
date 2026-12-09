@@ -4,8 +4,8 @@
 # Only go, rust and cargo:/go: backend tools belong here
 # (tests/agent-vm/run-templates.sh checks it).
 [tools]
-go = "1.27.3"
-rust = "1.99.1"
+go = "1.27.4"
+rust = "1.100.1"
 
 # CLI tools (migrated from go install / cargo install)
 "cargo:similarity-ts" = "0.5.0"

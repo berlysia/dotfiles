@@ -36,7 +36,7 @@ import {
 
 const ANALYZER = {
   engine: "lindera-unidic",
-  version: "6.2.0",
+  version: "7.3.0",
   dictionary: "d".repeat(64),
 };
 const ON = {

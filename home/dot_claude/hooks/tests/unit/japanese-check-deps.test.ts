@@ -115,6 +115,7 @@ describe("dependency lookup", () => {
     return { base, parent, dir, runtime };
   }
   const SHAPE_ENTRY = `export function loadDictionary() { return {}; }
+export class Mode { static normal() { return new Mode(); } }
 export class Tokenizer {
   tokenize() { return []; }
 }
@@ -435,6 +436,7 @@ export class Tokenizer {
         { version: LINDERA_VERSION },
         `import { readFileSync } from "node:fs";
 export function loadDictionary() { return {}; }
+export class Mode { static normal() { return new Mode(); } }
 export class Tokenizer {
   tokenize(text) {
     ${tokenizeBody}
