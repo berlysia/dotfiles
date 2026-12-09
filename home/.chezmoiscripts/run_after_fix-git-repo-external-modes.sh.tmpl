@@ -19,7 +19,7 @@ set -euo pipefail
 for rel in{{ range $dirs }} {{ . | quote }}{{ end }}; do
   dir="$HOME/$rel"
   [ -d "$dir" ] && [ ! -L "$dir" ] || continue
-  if [ -n "$(find "$dir" -maxdepth 0 -perm /022)" ]; then
+  if [ -n "$(find "$dir" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ]; then
     chmod go-w "$dir"
     echo "[git-repo external] $rel: removed group/other write to match chezmoi's recorded 755"
   fi
