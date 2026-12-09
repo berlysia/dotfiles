@@ -5,8 +5,8 @@
 // | harness | 行                                                        | role      |
 // | claude  | type=user、content が文字列か text ブロックだけ、isMeta でない | user      |
 // | claude  | type=assistant の text ブロック                             | assistant |
-// | codex   | event_msg の payload.type=user_message の message          | user      |
-// | codex   | event_msg の payload.type=agent_message の message         | assistant |
+// | codex   | event_msg の item_completed で item.type=UserMessage の text  | user      |
+// | codex   | event_msg の item_completed で item.type=AgentMessage の text | assistant |
 // 取らないもの: claude の isSidechain・isCompactSummary・tool_result・`<` で始まる注入文、
 // codex の response_item（同じ発言の重複と、AGENTS.md や環境の注入を含む）、subagent の rollout。
 
@@ -121,17 +121,28 @@ export function parseCodexLine(line: string): LineResult {
       payload["thread_source"] === "subagent";
     return { kind: "meta", sessionId: id, cwd: str(payload["cwd"]), subagent };
   }
-  if (entry["type"] !== "event_msg") return SKIP;
-  const kind = payload["type"];
-  if (kind !== "user_message" && kind !== "agent_message") return SKIP;
-  const raw = str(payload["message"]);
-  if (raw === null) return SKIP;
-  const text = clean(raw);
+  if (entry["type"] !== "event_msg" || payload["type"] !== "item_completed")
+    return SKIP;
+  const item = payload["item"];
+  if (!isRecord(item)) return SKIP;
+  const kind = item["type"];
+  if (kind !== "UserMessage" && kind !== "AgentMessage") return SKIP;
+  const content = item["content"];
+  if (!Array.isArray(content)) return SKIP;
+  // UserMessage は text、AgentMessage は Text の部品で書かれる。画像などの部品は飛ばす。
+  const parts = content.flatMap((part) =>
+    isRecord(part) &&
+    (part["type"] === "text" || part["type"] === "Text") &&
+    typeof part["text"] === "string"
+      ? [part["text"]]
+      : [],
+  );
+  const text = clean(parts.join("\n"));
   if (text === null) return SKIP;
   return {
     kind: "utterance",
     utterance: {
-      role: kind === "user_message" ? "user" : "assistant",
+      role: kind === "UserMessage" ? "user" : "assistant",
       ts,
       cwd: null,
       text,
