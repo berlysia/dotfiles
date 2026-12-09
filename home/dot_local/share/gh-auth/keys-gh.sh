@@ -123,8 +123,43 @@ agent_service() {
 }
 BUSY=209 # flock's exit code when a lock cannot be taken in time
 
+# Lists the processes that have a lock file open (the holder and any waiter),
+# so a busy lock names what to stop instead of leaving the human guessing.
+lock_holders() {
+    local file="$1" fd pid pids=""
+    if [ -d /proc/self/fd ]; then
+        for fd in /proc/[0-9]*/fd/*; do
+            [ "$(readlink "$fd" 2>/dev/null)" = "$file" ] || continue
+            pid=${fd#/proc/}
+            pid=${pid%%/*}
+            case " $pids " in *" $pid "*) ;; *) pids="$pids $pid" ;; esac
+        done
+    elif command -v lsof >/dev/null 2>&1; then
+        pids=$(lsof -t -- "$file" 2>/dev/null | tr '\n' ' ')
+    fi
+    pids=$(printf '%s' "$pids" | tr -s ' ' ',' | sed 's/^,//; s/,$//')
+    [ -n "$pids" ] || return 0
+    ps -o pid=,etime=,tty=,args= -p "$pids" 2>/dev/null | sed 's/^/  /'
+}
+
+# An unlock waits for a human (1Password approval, a typed passphrase) and may
+# be left waiting in another terminal. A second one must not queue behind it
+# without a word: it waits a few seconds (a lock finishes quickly), then names
+# the processes that hold the lock and exits 9.
+locked_run() {
+    local what="$1" file="$2" rc holders
+    shift 2
+    perl "$flock_helper" -w "${GH_AUTH_LOCK_WAIT_SECONDS:-5}" -E "$BUSY" "$file" "$@"
+    rc=$?
+    [ "$rc" -eq "$BUSY" ] || return "$rc"
+    holders=$(lock_holders "$file")
+    echo "keys gh $what: another keys gh holds $file; finish or stop it (^C or kill), then try again" >&2
+    [ -z "$holders" ] || printf 'keys gh %s: processes with the lock open:\n%s\n' "$what" "$holders" >&2
+    return 9
+}
+
 unlock_mine() {
-    perl "$flock_helper" "$lock_dir/ghtkn-unlock.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
+    locked_run "unlock mine" "$lock_dir/ghtkn-unlock.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/ghtkn-unlock.ts" ${manual:+"$manual"}
     local rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
     # The App token check and the device flow, once at a time across terminals.
@@ -158,7 +193,7 @@ unlock_mine() {
 }
 
 unlock_org() {
-    perl "$flock_helper" "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/unlock-org.ts"
+    locked_run "unlock org" "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/unlock-org.ts"
 }
 
 ghtkn_running() {
@@ -281,6 +316,7 @@ status)
     exit 0
     ;;
 login-org)
-    exec perl "$flock_helper" "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/login-org.ts"
+    locked_run login-org "$lock_dir/org.lock" bun --config=/dev/null --no-env-file --no-install run --silent "$share/login-org.ts"
+    exit $?
     ;;
 esac

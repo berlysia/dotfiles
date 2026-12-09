@@ -191,3 +191,46 @@ test("two mine locks serialize; a short waiter exits 9", opts, async (t) => {
     1,
   );
 });
+
+// An unlock left waiting for a human in another terminal holds its lock; a new
+// unlock used to queue behind it with no output at all.
+describe("a held unlock lock is reported, not waited on forever", () => {
+  for (const [args, file] of [
+    [["unlock", "mine"], "ghtkn-unlock.lock"],
+    [["unlock", "org"], "org.lock"],
+    [["login-org"], "org.lock"],
+  ]) {
+    test(args.join(" "), opts, async (t) => {
+      const ctx = setup(t);
+      ctx.set("info", LOCKED_INFO);
+      fs.mkdirSync(ctx.lockDir, { mode: 0o700 });
+      const lockFile = path.join(ctx.lockDir, file);
+      const holder = spawn(
+        realPerl,
+        [flockHelper, lockFile, "sh", "-c", "echo held; sleep 30"],
+        { stdio: ["ignore", "pipe", "ignore"], detached: true },
+      );
+      ctx.onCleanup(() => process.kill(-holder.pid, "SIGKILL"));
+      await new Promise((resolve) => holder.stdout.once("data", resolve));
+      const result = await runGhk(ctx, args, {
+        tty: false,
+        extraEnv: { GH_AUTH_LOCK_WAIT_SECONDS: "0.2" },
+      });
+      assert.equal(result.status, 9, result.out);
+      assert.deepEqual(ctx.log(), []);
+      assert.match(result.out, /another keys gh holds .*; finish or stop it/);
+      if (fs.existsSync("/proc/self/fd")) {
+        // The holder is named so the human knows what to stop.
+        assert.match(result.out, new RegExp(`^\\s*${holder.pid}\\s`, "m"));
+      }
+      const flockCalls = fs
+        .readFileSync(path.join(ctx.state, "flock-log"), "utf8")
+        .trim()
+        .split("\n");
+      assert.ok(
+        flockCalls[0].startsWith(`-w 0.2 -E 209 ${lockFile} bun`),
+        flockCalls[0],
+      );
+    });
+  }
+});
