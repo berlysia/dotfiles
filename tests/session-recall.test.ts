@@ -68,6 +68,23 @@ const codexRow = (type: string, payload: Record<string, unknown>) => ({
   payload,
 });
 
+// Codex の rollout は発言を event_msg の item_completed に書く。
+const codexUser = (text: string) =>
+  codexRow("event_msg", {
+    type: "item_completed",
+    item: { type: "UserMessage", id: "u", content: [{ type: "text", text }] },
+  });
+const codexAgent = (text: string, phase = "final_answer") =>
+  codexRow("event_msg", {
+    type: "item_completed",
+    item: {
+      type: "AgentMessage",
+      id: "a",
+      content: [{ type: "Text", text }],
+      phase,
+    },
+  });
+
 function writeClaude(home: string, session: string, rows: unknown[]) {
   const dir = join(home, ".claude/projects/-work-dotfiles");
   mkdirSync(dir, { recursive: true });
@@ -139,10 +156,28 @@ test("Codex: event_msg の発言だけを取り、response_item と subagent を
     }),
   );
   assert.equal(child.kind === "meta" && child.subagent, true);
+  assert.deepEqual(pick(codexUser("探して")), {
+    kind: "utterance",
+    utterance: {
+      role: "user",
+      ts: "2026-12-04T03:00:00Z",
+      cwd: null,
+      text: "探して",
+    },
+  });
+  const commentary = pick(codexAgent("確認します", "commentary"));
   assert.equal(
-    pick(codexRow("event_msg", { type: "user_message", message: "探して" }))
-      .kind,
-    "utterance",
+    commentary.kind === "utterance" && commentary.utterance.role,
+    "assistant",
+  );
+  assert.equal(
+    pick(
+      codexRow("event_msg", {
+        type: "item_completed",
+        item: { type: "Extension", kind: "web.search", query: "q" },
+      }),
+    ).kind,
+    "skip",
   );
   assert.equal(
     pick(codexRow("event_msg", { type: "exec_command_end", stdout: "x" })).kind,
@@ -208,12 +243,12 @@ test("index: Codex の rollout は session_meta の id で書き、subagent は�
   const paths = pathsFor(home);
   writeCodex(home, "a", [
     codexRow("session_meta", { id: "codex-1", cwd: "/w", source: "cli" }),
-    codexRow("event_msg", { type: "user_message", message: "BIXBITE の計画" }),
-    codexRow("event_msg", { type: "agent_message", message: "書いた" }),
+    codexUser("BIXBITE の計画"),
+    codexAgent("書いた"),
   ]);
   writeCodex(home, "b", [
     codexRow("session_meta", { id: "child", source: { subagent: {} } }),
-    codexRow("event_msg", { type: "agent_message", message: "子の文" }),
+    codexAgent("子の文"),
   ]);
   assert.deepEqual(indexLocal(paths, "bixbite"), { files: 1, utterances: 2 });
   assert.ok(existsSync(join(paths.corpus, "bixbite/codex/codex-1.jsonl")));
@@ -221,6 +256,37 @@ test("index: Codex の rollout は session_meta の id で書き、subagent は�
     existsSync(join(paths.corpus, "bixbite/codex/child.jsonl")),
     false,
   );
+});
+
+test("index: 読み方の版が古い state で読んだ Codex の rollout は最初から読み直す", () => {
+  const home = tempHome();
+  const paths = pathsFor(home);
+  const file = writeCodex(home, "a", [
+    codexRow("session_meta", { id: "codex-1", cwd: "/w", source: "cli" }),
+    codexUser("前の版で読めなかった発言"),
+  ]);
+  const st = statSync(file);
+  // 前の版の読み方は発言を 1 件も拾わずに末尾まで進めていた。
+  mkdirSync(paths.state, { recursive: true });
+  writeFileSync(
+    join(paths.state, "codex.json"),
+    JSON.stringify({
+      v: 1,
+      files: {
+        [file]: {
+          size: st.size,
+          mtimeMs: st.mtimeMs,
+          offset: st.size,
+          sessionId: "codex-1",
+          cwd: "/w",
+          n: 0,
+          ignored: false,
+        },
+      },
+    }),
+  );
+  assert.deepEqual(indexLocal(paths, "bixbite"), { files: 1, utterances: 1 });
+  assert.deepEqual(indexLocal(paths, "bixbite"), { files: 0, utterances: 0 });
 });
 
 test("search: 部分一致・短い語・記号・絞り込み・既定 10 件・取り込み時刻", async () => {
@@ -236,10 +302,7 @@ test("search: 部分一致・短い語・記号・絞り込み・既定 10 件�
   writeClaude(home, "s-1", rows);
   writeCodex(home, "a", [
     codexRow("session_meta", { id: "codex-1", cwd: "/w", source: "cli" }),
-    codexRow("event_msg", {
-      type: "user_message",
-      message: "記憶機構を Codex で",
-    }),
+    codexUser("記憶機構を Codex で"),
   ]);
   const r1 = await runCli(["search", "記憶機"], deps(home));
   assert.equal(r1.code, 0, r1.stderr);
@@ -282,10 +345,7 @@ test("search: index を呼ばずに置いた新しい rollout が当たる", asy
   await runCli(["index"], deps(home));
   writeCodex(home, "new", [
     codexRow("session_meta", { id: "fresh", cwd: "/w", source: "cli" }),
-    codexRow("event_msg", {
-      type: "user_message",
-      message: "新しい計画の場所",
-    }),
+    codexUser("新しい計画の場所"),
   ]);
   const r = await runCli(["search", "新しい計画"], deps(home));
   assert.match(r.stdout, /citrine:fresh#1/);

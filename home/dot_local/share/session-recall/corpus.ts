@@ -40,7 +40,12 @@ type FileState = {
   /** subagent の rollout など、取らないと決めたファイル。 */
   ignored: boolean;
 };
-type HarnessState = { v: 1; files: Record<string, FileState> };
+/** parser は読み方の版。SOURCES の parser と違えば、各ファイルを最初から読み直す。無ければ 1。 */
+type HarnessState = {
+  v: 1;
+  parser?: number;
+  files: Record<string, FileState>;
+};
 
 const CHUNK = 4 * 1024 * 1024;
 
@@ -104,12 +109,20 @@ function codexSources(home: string): string[] {
   return files;
 }
 
+/**
+ * parser は読み方を変えて拾う行が変わったときに上げる。上げると、前の版で末尾まで読んだ記録も読み直す。
+ * codex の 2 は、発言を event_msg の item_completed から読む版。
+ */
 export const SOURCES: Record<
   Harness,
-  { list: (home: string) => string[]; parse: (line: string) => LineResult }
+  {
+    list: (home: string) => string[];
+    parse: (line: string) => LineResult;
+    parser: number;
+  }
 > = {
-  claude: { list: claudeSources, parse: parseClaudeLine },
-  codex: { list: codexSources, parse: parseCodexLine },
+  claude: { list: claudeSources, parse: parseClaudeLine, parser: 1 },
+  codex: { list: codexSources, parse: parseCodexLine, parser: 2 },
 };
 
 function statePath(paths: Paths, harness: Harness): string {
@@ -183,9 +196,13 @@ export function indexLocal(
   let utterances = 0;
   for (const harness of Object.keys(sources) as Harness[]) {
     const source = sources[harness];
-    const state = readState(paths, harness);
+    const read = readState(paths, harness);
+    const stale = (read.parser ?? 1) !== source.parser;
+    const state: HarnessState = stale
+      ? { v: 1, parser: source.parser, files: {} }
+      : read;
     const outDir = join(paths.corpus, machine, harness);
-    let dirty = false;
+    let dirty = stale;
     for (const path of source.list(paths.home)) {
       let st;
       try {
