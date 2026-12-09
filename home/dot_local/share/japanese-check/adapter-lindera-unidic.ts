@@ -29,7 +29,7 @@ import type {
   PartOfSpeech,
 } from "./contract.ts";
 
-export const LINDERA_VERSION = "6.2.0";
+export const LINDERA_VERSION = "7.3.0";
 
 // Only lindera is listed. The native package for the platform is not: listing it
 // would make the checker hash differ per OS. Its bytes are fixed by the integrity
@@ -41,15 +41,15 @@ export const ANALYZER_DEPENDENCIES: ReadonlyArray<{
 
 export const DICTIONARY_FILE_HASHES: Readonly<Record<string, string>> = {
   "NOTICE.txt":
-    "eea323c4928ad00819113a4dd3547964d33b40c62eb9478bb7d2d202cf235c3c",
+    "1ac383870f918e17a61d96a1a3b0164eb30bafa09d829bb8b8a5b702188da8f5",
   "char_def.bin":
-    "fc47b7472f9a66bd02754d9214bd9362ca194d5d4e3326bca1c2cb0b958ce1b3",
+    "bafac7e019c44981af8081f7ba58d53538217eeb49b95699687bcd4d66e51ca4",
   "dict.trie":
-    "df37d906a7c27da61afab98883617694b67f51e09336c528168bdb675d25db8c",
+    "a852e0e4d96225dba5df7ae2cd2a032224d22f42a848de0bd516d7a31dbb6e8a",
   "dict.vals":
-    "268e226a3b7ce49c6a72f41e87eb359fdbc39f35d5807f11e276faf06164451f",
+    "78de2c1593bf7d595fbe5d38b5a85460b5f65e95dd9bbf68a52db2c730f438f1",
   "dict.valsidx":
-    "daba3721e79b27a78d65668f2672315341e42c834ef3d893d3e1d46a499c5680",
+    "2e47bb2c66a432b472425026a2a574094d8988917760d753154a0bfec81713c9",
   "dict.words":
     "2f764678d3e0a5d1eeca84ab13c6c0d52b880cc19df8e43a48a8d5fdde281b34",
   "dict.wordsidx":
@@ -57,7 +57,7 @@ export const DICTIONARY_FILE_HASHES: Readonly<Record<string, string>> = {
   "matrix.mtx":
     "877844021e97b81429972fa3bc327f9b343112ff3d19a767a582a29dd4d1e3aa",
   "metadata.json":
-    "7e0a11dcfc299c8056815c2ab53e348214824e9380f0e7e457bfbb01936b7d25",
+    "a53e3514c8444445102b6f95d7d0a929d76ba4b3e2cc07d2156f8fcb8a02665d",
   "unk.bin": "bb56ce6a509341e1b4ee276eda917e176684989931acac1e7f3c4f1038c481f0",
 };
 
@@ -381,16 +381,21 @@ export async function createAnalyzer(
     if (
       !record(loaded) ||
       typeof loaded.Tokenizer !== "function" ||
-      typeof loaded.loadDictionary !== "function"
+      typeof loaded.loadDictionary !== "function" ||
+      typeof loaded.Mode !== "function" ||
+      typeof (loaded.Mode as unknown as { normal?: unknown }).normal !==
+        "function"
     )
       throw new Error("shape");
     const dictionary = (loaded.loadDictionary as (path: string) => unknown)(
       dictionaryDir,
     );
+    // lindera 7 takes a Mode object; the "normal" string of v6 is rejected.
+    const mode = (loaded.Mode as unknown as { normal: () => unknown }).normal();
     tokenizer = new (loaded.Tokenizer as new (
       dictionary: unknown,
-      mode: string,
-    ) => { tokenize: (text: string) => unknown })(dictionary, "normal");
+      mode: unknown,
+    ) => { tokenize: (text: string) => unknown })(dictionary, mode);
   } catch {
     // The package's own message is dropped: it may carry a path or a piece of text.
     throw new AnalyzerOutputError("解析器を読み込めません。");
