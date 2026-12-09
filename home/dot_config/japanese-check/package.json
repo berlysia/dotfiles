@@ -2,6 +2,6 @@
   "name": "@berlysia-dotfiles/japanese-check",
   "private": true,
   "dependencies": {
-    "lindera": "6.2.0"
+    "lindera": "7.3.0"
   }
 }
