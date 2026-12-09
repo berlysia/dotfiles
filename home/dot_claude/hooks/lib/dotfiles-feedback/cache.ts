@@ -83,9 +83,11 @@ export function clearLastFlush(path: string): void {
   try {
     unlinkSync(path);
   } catch (error) {
-    if (
-      !(error instanceof Error && "code" in error && error.code === "ENOENT")
-    ) {
+    if (!(
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ENOENT"
+    )) {
       console.error("dotfiles-feedback: キャッシュを削除できませんでした");
       throw error;
     }
