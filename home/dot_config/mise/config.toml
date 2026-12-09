@@ -97,5 +97,5 @@ hyperfine = "2.0.0"
 # filter, was a deliberate choice to take it anyway. Keep the table form: the plugin external in
 # .chezmoiexternal.toml.tmpl reads .version from it and fails the apply if the two disagree. Renovate
 # updates both in one PR (customManagers in renovate.json).
-"github:babarot/claude-recall" = { version = "v1.12.0", bin = "recall" }
+"github:babarot/claude-recall" = { version = "v1.16.1", bin = "recall" }
 cloudflare-cf = "0.15.0"
