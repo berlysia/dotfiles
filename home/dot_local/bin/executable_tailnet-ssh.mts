@@ -317,6 +317,14 @@ function readSnapshot(home: string): Snapshot {
   };
 }
 
+// Post-quantum hybrid key exchanges, preferred over everything else on macOS
+// (see renderSnapshot). mlkem768x25519 needs OpenSSH 9.9 on both sides;
+// sntrup761x25519 covers peers from 8.5 on, such as Ubuntu 24.04's 9.6.
+const POST_QUANTUM_KEX = [
+  "mlkem768x25519-sha256",
+  "sntrup761x25519-sha512",
+] as const;
+
 function renderSnapshot(
   before: Snapshot,
   settings: Settings,
@@ -355,12 +363,25 @@ function renderSnapshot(
       "",
     ];
   });
+  // Why macOS gets a key exchange line: the system ssh_config includes
+  // /etc/ssh/crypto/apple.conf, whose "KexAlgorithms ^ecdh-sha2-nistp256" puts
+  // a non post-quantum method first, so GitHub and Linux hosts settle on it.
+  // ssh keeps the first value it reads and reads ~/.ssh/config first, so this
+  // line, placed before any Host, wins over it for every destination. The "^"
+  // form keeps OpenSSH's own default list and only moves these to the front.
+  const globalLines =
+    platform === "darwin"
+      ? [`KexAlgorithms ^${POST_QUANTUM_KEX.join(",")}`, ""]
+      : [];
+  const managedLines = [
+    ...globalLines,
+    ...(configLines.length ? [...configLines, "Host *", ""] : []),
+  ];
   return {
     // Tailnet-specific values must precede broad user defaults. Reset Host scope
     // so the preserved Includes and defaults keep their original global scope.
-    config: configLines.length
-      ? replaceBlock("", [...configLines, "Host *", ""]) +
-        replaceBlock(before.config, [])
+    config: managedLines.length
+      ? replaceBlock("", managedLines) + replaceBlock(before.config, [])
       : replaceBlock(before.config, []),
     // Windows is only a client: its sshd is not part of the tailnet, so the
     // receiving side stays as it is.
