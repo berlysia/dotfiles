@@ -946,3 +946,31 @@ test("settings built from the inventory carry each host's platform", (t) => {
     model.inventory.machines.map((machine) => machine.platform),
   );
 });
+
+test("a macOS client puts post-quantum key exchange first for every host", (t) => {
+  const home = fixture(t);
+  const configPath = join(home, ".ssh/config");
+  writeFileSync(configPath, "Host *\n    ServerAliveInterval 30\n");
+  applySettings(home, settings(), "darwin");
+  const config = readFileSync(configPath, "utf8");
+  const kex = "KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512";
+  // Global only when it comes before the first Host line; ssh keeps the first
+  // value, so it must also precede the preserved user config.
+  assert.ok(config.indexOf(kex) < config.indexOf("\nHost "));
+  assert.ok(config.startsWith(`# BEGIN chezmoi tailnet-ssh\n${kex}\n`));
+  assert.equal(config.split(kex).length, 2);
+  applySettings(home, settings(), "darwin");
+  assert.equal(readFileSync(configPath, "utf8"), config);
+});
+
+test("Linux and Windows clients leave key exchange to OpenSSH's defaults", (t) => {
+  for (const platform of ["linux", "win32"]) {
+    const home = fixture(t);
+    applySettings(home, settings(), platform);
+    assert.ok(
+      !readFileSync(join(home, ".ssh/config"), "utf8").includes(
+        "KexAlgorithms",
+      ),
+    );
+  }
+});

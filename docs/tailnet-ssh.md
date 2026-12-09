@@ -232,6 +232,8 @@ dotfiles tailnet-ssh apply
 
 `~/.ssh/config` と `authorized_keys` では `BEGIN/END chezmoi tailnet-ssh` で囲まれたブロックのみを更新し、既存の鍵や OrbStack の `Include` は保持する（管理ブロックのマーカーが不正な場合は更新を中止）。Tailscale 用管理ブロックは既存 `Include`・共通設定より前に配置して `IdentityAgent none` 等が先に適用されるようにし、ブロック末尾で `Host *` へ戻して後続設定の適用範囲を維持する。実効設定は `ssh -G <別名>` で確認する。
 
+macOS では、管理ブロックの先頭（最初の `Host` より前）に `KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512` を置き、耐量子の鍵交換を全接続先で先頭にする。macOS 標準の `/etc/ssh/crypto/apple.conf` が `KexAlgorithms ^ecdh-sha2-nistp256` で耐量子でない方式を先頭へ足すためである。ssh は最初に読んだ値を採用し、`~/.ssh/config` はシステムの設定より先に読まれるので、こちらが優先される。Linux と Windows では OpenSSH の既定が耐量子の方式を先頭に置くため、何も足さない。
+
 一括配布・接続確認では通常の SSH 設定を読み込まず、エージェント無効化・接続先・秘密鍵ファイル・`known_hosts` を明示指定する。保存済み設定を先に書き込み、受信設定・接続設定・接続元鍵の順に反映する。途中失敗時はエラー終了し、保存済み設定から再反映できる。
 
 ## `legacyAgent`
