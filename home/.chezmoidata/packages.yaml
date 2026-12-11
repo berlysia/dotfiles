@@ -2,6 +2,8 @@ packages:
   darwin:
     taps: []
     # Tools that mise can pin (see ~/.config/mise/config.toml) belong there, not here.
+    # mise itself is not listed: the darwin installer puts it in ~/.local/bin via mise.run, as on Linux,
+    # because a second Homebrew copy is found first by chezmoi scripts and goes stale (it cannot self-update).
     # chezmoi is not listed: README installs it into ~/.local/bin on every OS.
     brews:
       # shell and everyday CLI
@@ -15,7 +17,6 @@ packages:
       - "gnupg"
       - "jq"
       - "mas"
-      - "mise"
       - "mkcert"
       - "nkf"
       - "p7zip"
