@@ -490,6 +490,79 @@ describe("document-workflow-guard.ts hook behavior", () => {
     context.assertDeny();
   });
 
+  it("records each write it holds back in gate-blocks.log, in deny and warn-only mode", async () => {
+    const repo = createWorkflowRepo(pendingWorkflowRepo());
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const logPath = join(repo, TEST_WORKFLOW_DIR, "gate-blocks.log");
+
+    const denied = createPreToolUseContextFor(hook, "Write", {
+      file_path: "src/a.ts",
+      content: "const a = 1;",
+    });
+    await invokeRun(hook, denied);
+    denied.assertDeny();
+
+    const bash = createPreToolUseContextFor(hook, "Bash", {
+      command: "echo hi > src/b.ts",
+    });
+    await invokeRun(hook, bash);
+    bash.assertDeny();
+
+    envHelper.set("DOCUMENT_WORKFLOW_WARN_ONLY", "1");
+    const warned = createPreToolUseContextFor(hook, "Write", {
+      file_path: "src/c.ts",
+      content: "const c = 3;",
+    });
+    await invokeRun(hook, warned);
+    warned.assertSuccess({});
+
+    const lines = readFileSync(logPath, "utf-8").trim().split("\n");
+    strictEqual(lines.length, 3);
+    ok(
+      /\ttool=Write\tmode=deny\tunmet=\w+\tpath="src\/a\.ts"$/.test(
+        lines[0] ?? "",
+      ),
+      lines[0],
+    );
+    ok(
+      /\ttool=Bash\tmode=deny\tunmet=\w+\tpath="src\/b\.ts"$/.test(
+        lines[1] ?? "",
+      ),
+      lines[1],
+    );
+    ok(
+      /\ttool=Write\tmode=warn\tunmet=\w+\tpath="src\/c\.ts"$/.test(
+        lines[2] ?? "",
+      ),
+      lines[2],
+    );
+  });
+
+  it("tells a casm worker not to wait for an approval nobody can give", async () => {
+    const repo = createWorkflowRepo(pendingWorkflowRepo());
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const write = { file_path: "src/a.ts", content: "const a = 1;" };
+
+    const plain = createPreToolUseContextFor(hook, "Write", write);
+    await invokeRun(hook, plain);
+    plain.assertDeny();
+    ok(
+      !plain.jsonCalls[0].hookSpecificOutput.permissionDecisionReason.includes(
+        "CASM_SELF",
+      ),
+    );
+
+    envHelper.set("CASM_SELF", "worker-1");
+    const worker = createPreToolUseContextFor(hook, "Write", write);
+    await invokeRun(hook, worker);
+    worker.assertDeny();
+    ok(
+      worker.jsonCalls[0].hookSpecificOutput.permissionDecisionReason.includes(
+        "Do not wait for approval or ask for it here",
+      ),
+    );
+  });
+
   it("warn-only mode allows but records would-block log", async () => {
     const repo = createWorkflowRepo(pendingWorkflowRepo());
     envHelper.set("CLAUDE_TEST_CWD", repo);

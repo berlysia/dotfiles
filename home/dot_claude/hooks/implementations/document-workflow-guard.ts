@@ -35,6 +35,7 @@ import { sanitizeForDisplay } from "../lib/sanitize-display.ts";
 import { spellWorktreeTmp } from "../lib/shared-tmp.ts";
 import { collectTempRoots } from "../lib/temp-roots.ts";
 import {
+  appendGateBlockLog,
   appendOffPlanLog,
   DELEGATION_USES_LOG,
   recordDelegatedOffPlanWrite,
@@ -60,6 +61,7 @@ import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
 import {
   classifyExemption,
   evaluateTarget,
+  firstUnmetCondition,
   formatGateDiagnosis,
   implementationPhaseBasis,
   isWorkflowActive,
@@ -88,8 +90,17 @@ const SCHEDULING_TOOLS = new Set(["CronCreate", "ScheduleWakeup"]);
 const SCRATCH_HINT =
   "hint: if this is throwaway work, put it only under the session scratchpad or a fresh `mktemp -d` directory — never in other repositories, $HOME, or dotfiles. Run `mktemp -d` first, then write the printed path literally in the next command: targets are read as literal text, so shell variables are not expanded and `cd` is not followed.";
 
+// A casm worker cannot record an approval (DW-5) and has no person to ask, so
+// the gate's "ask for approval" next step would leave it waiting for nobody.
+const CASM_WORKER_HINT =
+  "note: this session is a casm worker (CASM_SELF is set), where no one can approve. Do not wait for approval or ask for it here: report the blocked target and the unmet condition to the caller, then end the task.";
+
+/** The write gate's denial: the diagnosis, the scratchpad hint, and in a casm worker what to do instead of asking. */
 function withScratchHint(reason: string): string {
-  return `${reason}\n${SCRATCH_HINT}`;
+  const casmWorker = (process.env.CASM_SELF ?? "").trim() !== "";
+  return casmWorker
+    ? `${reason}\n${SCRATCH_HINT}\n${CASM_WORKER_HINT}`
+    : `${reason}\n${SCRATCH_HINT}`;
 }
 
 const ASK_PREFILLED_DENY =
@@ -350,6 +361,8 @@ const hook = defineHook({
         // Classified as write-like with zero targets means "could not tell
         // what it writes", not "writes nothing" (research.md §10.14).
         let reasonForThisCall = emptyTargetDenyReason;
+        let blockedTarget: string | null = null;
+        let blockedUnmet = "unknown-target";
         if (analysis.targets.length > 0) {
           const evaluations = analysis.targets.map((target) =>
             evaluateTarget({
@@ -391,6 +404,8 @@ const hook = defineHook({
           }
           const blocked = evaluations[blockedIndex];
           if (blocked && isBlocked(blocked)) {
+            blockedTarget = analysis.targets[blockedIndex] ?? null;
+            blockedUnmet = firstUnmetCondition(blocked.diagnosis);
             reasonForThisCall = formatGateDiagnosis(
               blocked.diagnosis,
               sanitizeForDisplay(analysis.targets[blockedIndex] ?? ""),
@@ -399,6 +414,12 @@ const hook = defineHook({
           }
         }
 
+        appendGateBlockLog(wfDir, {
+          toolName: "Bash",
+          target: blockedTarget,
+          mode: warnOnly ? "warn" : "deny",
+          unmet: blockedUnmet,
+        });
         if (warnOnly) {
           console.error(
             `[document-workflow-guard][would-block] Bash: ${command}`,
@@ -472,6 +493,15 @@ const hook = defineHook({
             });
       }
 
+      appendGateBlockLog(wfDir, {
+        toolName: tool_name,
+        target: targetPath,
+        mode: warnOnly ? "warn" : "deny",
+        unmet:
+          evaluation.kind === "deny" || evaluation.kind === "no-plan-owner"
+            ? firstUnmetCondition(evaluation.diagnosis)
+            : "unknown",
+      });
       if (warnOnly) {
         console.error(
           `[document-workflow-guard][would-block] ${tool_name}: ${targetPath}`,
