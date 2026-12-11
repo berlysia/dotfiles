@@ -4,7 +4,7 @@
 //   show <path>                   README の冒頭・最上位のファイル・メモを出す
 //   note <path> <text...>         選ぶときに使う 1 行のメモを残す（次回の list に出る）
 //   clone <owner>/<name>          gh で clone する（置き場は config の cloneRoot）
-//   open <path> [--agent claude|codex|agy] [--via link|casm|print] [--read-only] [--prompt-file F]
+//   open <path> [--agent claude|codex|agy] [--via link|casm|print] [--read-only] [--model M] [--effort E] [--prompt-file F]
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -26,7 +26,8 @@ export const USAGE = `usage: repo-handoff <command>
   note <path> <text...>               選ぶときに使う 1 行のメモを残す
   clone <owner>/<name>                gh で cloneRoot の下に clone する
   open <path> [--agent claude|codex|agy] [--via link|casm|print]
-       [--read-only] [--prompt-file F]   選んだ repository で agent を起動する
+       [--read-only] [--model M] [--effort E] [--prompt-file F]
+                                      選んだ repository で agent を起動する
                                       （プロンプトは --prompt-file か標準入力）
   help, --help, -h                    この説明を出す
 設定: ~/.config/repo-handoff/config.json {"roots": ["~/workspace"], "cloneRoot": "~/workspace", "depth": 4}
@@ -50,6 +51,8 @@ const SKIP_DIRS = new Set([
   "dist",
   "build",
 ]);
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const SLUG_RE =
   /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
@@ -399,6 +402,8 @@ function cmdOpen(args: string[], deps: CliDeps): CliResult {
         agent: { type: "string", default: "claude" },
         via: { type: "string" },
         "read-only": { type: "boolean" },
+        model: { type: "string" },
+        effort: { type: "string" },
         "prompt-file": { type: "string" },
       },
       allowPositionals: true,
@@ -421,8 +426,15 @@ function cmdOpen(args: string[], deps: CliDeps): CliResult {
       "repo-handoff open: --via link は claude だけ。codex と agy は casm か print",
       2,
     );
-  if (values["read-only"] && via !== "casm")
-    return fail("repo-handoff open: --read-only は --via casm のときだけ", 2);
+  if ((values["read-only"] || values.model || values.effort) && via !== "casm")
+    return fail(
+      "repo-handoff open: --read-only・--model・--effort は --via casm のときだけ",
+      2,
+    );
+  if (values.model !== undefined && !MODEL_RE.test(values.model))
+    return fail("repo-handoff open: --model の形が不正", 2);
+  if (values.effort !== undefined && !EFFORTS.includes(values.effort))
+    return fail(`repo-handoff open: --effort は ${EFFORTS.join("|")}`, 2);
 
   let prompt: string;
   try {
@@ -471,6 +483,8 @@ function cmdOpen(args: string[], deps: CliDeps): CliResult {
   if (via === "casm") {
     const casmArgs = ["spawn", agent, "--cwd", path, "--background"];
     if (values["read-only"]) casmArgs.push("--read-only");
+    if (values.model) casmArgs.push("--model", values.model);
+    if (values.effort) casmArgs.push("--effort", values.effort);
     casmArgs.push("--", "-");
     const r = deps.run("casm", casmArgs, prompt);
     if (r.code !== 0)

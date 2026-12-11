@@ -262,6 +262,39 @@ test("open --agent codex|agy は casm spawn に全文を標準入力で渡す", 
   }
 });
 
+test("open は --model と --effort を casm spawn に渡す", () => {
+  const home = tempHome();
+  const repo = makeRepo(join(home, "workspace/app"));
+  const d = deps(home, { stdin: "x" });
+  const r = runCli(
+    [
+      "open",
+      repo,
+      "--agent",
+      "codex",
+      "--model",
+      "gpt-6.2-sol",
+      "--effort",
+      "high",
+    ],
+    d,
+  );
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(d.calls[0]?.args, [
+    "spawn",
+    "codex",
+    "--cwd",
+    repo,
+    "--background",
+    "--model",
+    "gpt-6.2-sol",
+    "--effort",
+    "high",
+    "--",
+    "-",
+  ]);
+});
+
 test("open の組み合わせの誤りは終了コード 2、空のプロンプトも 2", () => {
   const home = tempHome();
   const repo = makeRepo(join(home, "workspace/app"));
@@ -270,6 +303,9 @@ test("open の組み合わせの誤りは終了コード 2、空のプロンプ�
     ["open", repo, "--agent", "codex", "--via", "link"],
     ["open", repo, "--via", "nope"],
     ["open", repo, "--read-only"],
+    ["open", repo, "--model", "x"],
+    ["open", repo, "--agent", "codex", "--model", "-x"],
+    ["open", repo, "--agent", "codex", "--effort", "huge"],
   ]) {
     assert.equal(
       runCli(argv, deps(home, { stdin: "x" })).code,
