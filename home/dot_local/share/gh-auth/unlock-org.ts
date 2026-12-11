@@ -74,7 +74,9 @@ export async function main(
 
   const opChoice = resolveOpCommand(process.env, opExeRuns);
   if (!opChoice.ok) fail(10, opChoice.reason);
-  process.stderr.write(`${opNotice(opChoice.value, platform)}\n`);
+  process.stderr.write(
+    `${opNotice(opChoice.value, platform, undefined, opChoice.why)}\n`,
+  );
   const op = new OnePassword(opChoice.value);
   const signedIn = op.ensureSignedIn();
   if (!signedIn.ok)

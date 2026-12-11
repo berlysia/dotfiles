@@ -92,6 +92,11 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 .local/bin/wsl-lag-snapshot
 {{ end }}
 
+# herdr-client-ssh (picks op or op.exe from the attached Herdr client): WSL only.
+{{ if ne (includeTemplate "is-wsl" .) "true" }}
+.local/bin/herdr-client-ssh
+{{ end }}
+
 # casm web and hub units: private Linux machines only (one of them runs the hub; stage 5).
 {{ if or (ne .chezmoi.os "linux") (not (dig "only_private" false .)) }}
 .config/systemd/user/casm-web.service

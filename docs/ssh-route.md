@@ -51,7 +51,7 @@ SSH 鍵と gh の資格情報を一度に開く場合は `keys unlock [--lifetim
 - 鍵の有効期限は `~/.config/gh-auth/config.json` の `agentLifetimeMinutes`（現在 450 分）に従う。その回のみ変更する場合は `--lifetime` に 1〜1440 の整数（分）を指定する。
 - stdin が TTY の場合のみ実行可能であり、非 TTY では何もせず終了コード 5 で停止する。
 - 1Password を開く前に一覧各行の指紋とコメントを表示する。見覚えのない鍵が紛れていないか確認し、中止する場合は `Ctrl+C` を押す。
-- 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。ただし同じ PC の Windows からの SSH 接続（WSL で、接続元がループバックかこのホスト自身のアドレス。mirrored ネットワークでの Windows からの接続がこれにあたる）は SSH 接続でない場合と同じに扱い、`op.exe` が動作すれば `op.exe` を使う。NAT 構成の既定ゲートウェイからの接続は、Windows のポートプロキシ経由で別の PC から来た接続と区別できないため対象外とする。SSH で入った WSL のシェルは `wsl.exe` を経由しないため、`WSL_INTEROP` が空で Windows の PATH も付かず、そのままでは `op.exe` を起動できない。そこで `init.sh` は、`WSL_DISTRO_NAME` が空の WSL シェルで `wsl_restore_interop`（`~/.shell_common/wsl_interop.sh`）を呼ぶ。この関数は、プロセスが生きている最新の `/run/WSL/<pid>_interop` を `WSL_INTEROP` に設定し、`op.exe` を持つ WinGet の Links ディレクトリが Windows ユーザー 1 人分だけ見つかれば、そのディレクトリを PATH の末尾に足す。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前にどちらの承認を待っているかを 1 行表示する。
+- 使用する CLI は SSH 接続中なら `op`、それ以外では `op.exe` が動作すれば `op.exe` である。ただし同じ PC の Windows からの SSH 接続（WSL で、接続元がループバックかこのホスト自身のアドレス。mirrored ネットワークでの Windows からの接続がこれにあたる）は SSH 接続でない場合と同じに扱い、`op.exe` が動作すれば `op.exe` を使う。NAT 構成の既定ゲートウェイからの接続は、Windows のポートプロキシ経由で別の PC から来た接続と区別できないため対象外とする。Herdr のペインでは、ペインの環境が Herdr サーバーを起動したときのまま残るため、`SSH_CONNECTION` が今つないでいるクライアントと食い違う。このため `HERDR_ENV=1` のときは、`herdr-client-ssh`（WSL のみ配置）が返す今のクライアントの `SSH_CONNECTION` で判定する。このコマンドは、ペインのクライアント用ソケットにつないでいる herdr プロセスを `ss -xp` で探し、各プロセスの `/proc/<pid>/environ` を読む。`ss` が無いときは、サーバーとペイン内を除く herdr プロセスをすべて対象にする。複数のクライアントがつないでいる場合は、標準入力の端末の最終入力時刻（`w` の IDLE と同じ値）が最も新しいクライアントを採る。端末を持たないクライアント（`herdr --remote` の中継）が混じるときや時刻が同じときは SSH のクライアントを採る。クライアントが見つからなければペインの `SSH_CONNECTION` をそのまま使う。SSH で入った WSL のシェルは `wsl.exe` を経由しないため、`WSL_INTEROP` が空で Windows の PATH も付かず、そのままでは `op.exe` を起動できない。そこで `init.sh` は、`WSL_DISTRO_NAME` が空の WSL シェルで `wsl_restore_interop`（`~/.shell_common/wsl_interop.sh`）を呼ぶ。この関数は、プロセスが生きている最新の `/run/WSL/<pid>_interop` を `WSL_INTEROP` に設定し、`op.exe` を持つ WinGet の Links ディレクトリが Windows ユーザー 1 人分だけ見つかれば、そのディレクトリを PATH の末尾に足す。`SSHK_OP=op` または `SSHK_OP=op.exe` で明示指定できる（指定側が動作しない場合は他方へフォールバックせずエラー終了する）。1Password を開く前に、使う CLI とその理由を 1 行表示する。
 - Linux 版 `op` は `OP_` で始まる環境変数をすべて除外して呼び出す。`keys unlock` が渡すセッションのファイル（`KEYS_OP_SESSION_FILE`）は例外とし、`OP_SESSION_` で始まる 1 行のみを受け付ける。
 - ロード後、エージェントが一覧と一致する鍵のみを保持し署名鍵を含まないことを検証する（不一致なら全鍵削除）。検証後にロードされた鍵と元の 1Password アイテムタイトルを表示する。
 - 秘密鍵は 1Password の出力をパイプで `ssh-add` へ渡し、`keys ssh` 自身は保持せず引数・ファイルのいずれにも残さない。
@@ -153,19 +153,20 @@ WSL の導入スクリプトは、固定ソケットに鍵がロードされて�
 
 - **未設定または空文字（自動選択）**: `keys ssh` のルールに AI セッション条件と 15 秒上限を加えた判定を行う。`op.exe` が使えない場合はエラーにせず `op` へフォールバックする。
   - Windows ターミナルから開いた WSL シェル：`op.exe --version` が 15 秒以内に成功すれば `op.exe`（Windows 承認が出る）。
-  - SSH 接続シェル（`SSH_CONNECTION` あり）：`op`（`op.exe` は起動しない）。同じ PC の Windows からの SSH 接続は除き、Windows ターミナルから開いた WSL シェルと同じ判定にする（`keys ssh` と同じ規則）。
+  - SSH 接続シェル（`SSH_CONNECTION` あり。Herdr のペインでは今つないでいるクライアントの値）：`op`（`op.exe` は起動しない）。同じ PC の Windows からの SSH 接続は除き、Windows ターミナルから開いた WSL シェルと同じ判定にする（`keys ssh` と同じ規則）。
   - AI セッション（`CLAUDECODE` / `CODEX_SANDBOX` / `GEMINI_CLI` / `CURSOR_AGENT` / `AI_AGENT` のいずれかが設定）：`op`（誰も見ていない Windows 画面へ承認を出さないため。TTY 有無は見ないため、AI 出力をパイプで受ける人間のシェルは自動選択のままになる）。
-  - `op.exe` が存在しない／動作しない環境（macOS、非 WSL Linux 含む）：`op`（表示なし）。
+  - `op.exe` が存在しない／動作しない環境（macOS、非 WSL Linux 含む）：`op`。`op.exe` が PATH に無ければ何も表示しない。
+  - `op.exe` が PATH にあるときは、どちらを使うかと理由を 1 行表示する。理由は `not over SSH`、`SSH from <接続元>`、`SSH from this PC's Windows`、`AI session`、`op.exe does not start` のいずれか。Herdr のペインでは `SSH` を `Herdr client over SSH` と、`not over SSH` を `Herdr client on this PC` と表示する。
 - **`OPE_OP=op`**: `op.exe` を検証せず `op` を使用する。出力マスクが必要な場合や CI・ログ記録実行時に指定する（自動で `op.exe` を選んだ際の警告は stderr のみに出る）。
 - **`OPE_OP=op.exe`**: 環境にかかわらず `op.exe` を使用する（Windows 承認が出る）。
 - `op`・`op.exe` 以外の値や動作しない `op.exe` を指定した場合は終了コード 2 でエラー終了し、他方へ切り替えない。
-- `op.exe` は Linux コマンドを直接起動できないため、`op run` 相当の操作は `op.exe inject` の出力を環境変数へ展開して Linux 側でコマンドを起動する。この方式では `op run` の出力マスクが効かないため、起動ごとに `ope: op.exe mode: secrets in the command output are not masked` を表示する（自動選択時は続けて `ope: op.exe was chosen automatically; set OPE_OP=op to use the Linux CLI` も表示）。
+- `op.exe` は Linux コマンドを直接起動できないため、`op run` 相当の操作は `op.exe inject` の出力を環境変数へ展開して Linux 側でコマンドを起動する。この方式では `op run` の出力マスクが効かない。そのため起動ごとに `ope: op.exe mode: secrets in the command output are not masked` を表示する。
 - 1Password 参照の展開結果が複数行であっても、空行・末尾改行を含めてコマンドへ渡す（入力代入行に付けたマーカーで境界を判定）。
 - 起動用 env ファイルは `名前=値` を 1 行ずつ記述する。キー・値前後の空白、値全体を囲む引用符、空行、行頭コメントは除去し、引用符内の空白と空値は保持する。
 - 入力ファイル内で改行を含む値、変数展開、バックスラッシュ、行末コメント、`export` 接頭辞を使う場合は `OPE_OP=op` を指定する（Windows CLI 選択時はファイル番号と行番号を表示して終了コード 2 で停止する）。
 - load 系操作（`ope -l`、`opl`、`oplg`）は `op`・`op.exe` ともに `inject` 出力をシェルへ読み込ませるため、値に `$(...)` があると実行される（従来挙動）。sh / bash ではパイプ先サブシェルで読み込むため呼び出し元シェルへ変数が残らないが、zsh では残る。
 - `agent-vm` が呼び出す `op` の選択は本設定の対象外である。
-- 自動選択の対象外として、`PATH` 先頭の別 `op.exe` や `SSH_CONNECTION` を引き継がない tmux ペインがある。
+- 自動選択の対象外として、`PATH` 先頭の別 `op.exe` や `SSH_CONNECTION` を引き継がない tmux ペインがある（Herdr のペインは対象）。
 
 ## 切り戻し手順
 

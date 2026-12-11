@@ -1,5 +1,5 @@
 // Drives ope/opr/opl/opri from functions.sh under sh, bash and zsh with fake
-// `op`, `op.exe`, `script` and `uname` on PATH. The fakes log every call to
+// `op`, `op.exe`, `script`, `uname` and `herdr-client-ssh` on PATH. The fakes log every call to
 // $LOG; HOME is isolated. OPE_OP picks which 1Password CLI the functions use.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -93,6 +93,10 @@ case "$1" in
 esac
 `;
 
+// The line the automatic choice prints when it picks op while op.exe is on PATH.
+const linuxNotice = (why) =>
+  `ope: using the Linux op, chosen automatically (${why}); set OPE_OP=op.exe to use op.exe\n`;
+
 const FAKE_SCRIPT = `#!/bin/sh
 echo "script $*" >> "$LOG"
 echo "script-A=\${A-unset}" >> "$LOG"
@@ -111,6 +115,9 @@ function setup(files = { ".env": "A=1\n" }, { exe = true } = {}) {
     "op.exe": FAKE_EXE,
     script: FAKE_SCRIPT,
     uname: "#!/bin/sh\necho Linux\n",
+    // Prints FAKE_HERDR_SSH as the attached Herdr client's SSH_CONNECTION.
+    "herdr-client-ssh":
+      '#!/bin/sh\necho "herdr-client-ssh" >> "$HERDR_LOG"\n[ "${FAKE_HERDR_STATUS:-0}" = 0 ] || exit "$FAKE_HERDR_STATUS"\nprintf \'%s\\n\' "${FAKE_HERDR_SSH:-}"\n',
   };
   if (!exe) delete fakes["op.exe"];
   for (const [name, body] of Object.entries(fakes)) {
@@ -129,6 +136,8 @@ function setup(files = { ".env": "A=1\n" }, { exe = true } = {}) {
     FUNCS: funcs,
     // The automatic choice reads these; a case that needs one sets it in extra.
     SSH_CONNECTION: "",
+    HERDR_ENV: "",
+    HERDR_LOG: path.join(root, "herdr-log"),
     ...Object.fromEntries(AI_VARS.map((v) => [v, ""])),
     SHELL_COMMON: shellCommon,
     REC: path.join(root, "rec"),
@@ -326,6 +335,11 @@ describe(
             assert.equal(countLines(stderr, "not masked"), 1, shell);
             assert.equal(countLines(stderr, "chosen automatically"), 1, shell);
             assert.match(stderr, /OPE_OP=op to use the Linux CLI/, shell);
+            assert.match(
+              stderr,
+              /ope: using op\.exe, chosen automatically \(not over SSH\)/,
+              shell,
+            );
           },
         );
       });
@@ -338,11 +352,77 @@ describe(
           ({ s, shell, stdout, stderr }) => {
             assert.equal(stdout, "1\n", shell);
             assert.equal(s.log(), opOnly(s), shell);
-            assert.ok(!stderr.includes("op.exe"), shell);
+            assert.equal(stderr, linuxNotice("SSH from 10.0.0.1"), shell);
           },
         );
       });
     }
+
+    describe("in a Herdr pane the attached client decides", () => {
+      const remote = "10.0.0.1 1 10.0.0.2 22";
+      test("a local client chooses op.exe though the pane has SSH_CONNECTION", async () => {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { HERDR_ENV: "1", SSH_CONNECTION: remote, FAKE_HERDR_SSH: "" },
+          "opr printenv A",
+          ({ s, shell, stdout, stderr }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.match(
+              stderr,
+              /op\.exe, chosen automatically \(Herdr client on this PC\)/,
+              shell,
+            );
+            assert.equal(s.log(), "op.exe --version\nop.exe inject\n", shell);
+          },
+        );
+      });
+
+      test("a client over SSH chooses op though the pane has none", async () => {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { HERDR_ENV: "1", FAKE_HERDR_SSH: remote },
+          "opr printenv A",
+          ({ s, shell, stdout, stderr }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.equal(s.log(), opOnly(s), shell);
+            assert.equal(
+              stderr,
+              linuxNotice("Herdr client over SSH from 10.0.0.1"),
+              shell,
+            );
+          },
+        );
+      });
+
+      test("when the client cannot be told, the pane's own value stays", async () => {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { HERDR_ENV: "1", SSH_CONNECTION: remote, FAKE_HERDR_STATUS: "1" },
+          "opr printenv A",
+          ({ s, shell, stdout }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.equal(s.log(), opOnly(s), shell);
+            assert.equal(
+              fs.readFileSync(path.join(s.root, "herdr-log"), "utf8"),
+              "herdr-client-ssh\n",
+              shell,
+            );
+          },
+        );
+      });
+
+      test("outside Herdr the helper is never started", async () => {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { FAKE_HERDR_SSH: remote },
+          "opr printenv A",
+          ({ s, shell }) => {
+            assert.equal(s.log(), "op.exe --version\nop.exe inject\n", shell);
+            assert.ok(!s.exists("herdr-log"), shell);
+          },
+        );
+      });
+    });
 
     for (const name of AI_VARS) {
       test(`${name} set chooses op and never starts op.exe`, async () => {
@@ -353,7 +433,7 @@ describe(
           ({ s, shell, stdout, stderr }) => {
             assert.equal(stdout, "1\n", shell);
             assert.equal(s.log(), opOnly(s), shell);
-            assert.ok(!stderr.includes("op.exe"), shell);
+            assert.equal(stderr, linuxNotice("AI session"), shell);
           },
         );
       });
@@ -371,7 +451,7 @@ describe(
           ({ s, shell, stdout, stderr }) => {
             assert.equal(stdout, "1\n", shell);
             assert.equal(s.log(), opOnly(s), shell);
-            assert.ok(!stderr.includes("op.exe"), shell);
+            assert.equal(stderr, linuxNotice("AI session"), shell);
           },
         );
       } finally {
@@ -379,7 +459,7 @@ describe(
       }
     });
 
-    test("op.exe --version failing falls back to op: op's exit code, no error", async () => {
+    test("op.exe --version failing falls back to op: op's exit code, the choice is shown", async () => {
       await inEveryShell(
         { ".env": "A=1\n" },
         { FAKE_EXE_VERSION: "1" },
@@ -391,7 +471,11 @@ describe(
             `op.exe --version\nop whoami\nop run --env-file=${s.proj}/.env -- sh -c exit 7\n`,
             shell,
           );
-          assert.equal(stderr, "", shell);
+          assert.equal(
+            stderr,
+            linuxNotice("not over SSH, op.exe does not start"),
+            shell,
+          );
         },
       );
     });
@@ -422,7 +506,11 @@ describe(
             `op.exe --version\nop whoami\nop run --env-file=${s.proj}/.env -- printenv A\n`,
             shell,
           );
-          assert.equal(stderr, "", shell);
+          assert.equal(
+            stderr,
+            linuxNotice("not over SSH, op.exe does not start"),
+            shell,
+          );
         },
       );
     });
@@ -483,14 +571,18 @@ describe(
       );
     });
 
-    test("load path prints no warning; -i path prints both lines", async () => {
+    test("load path prints only the choice; -i path also warns about masking", async () => {
       await inEveryShell(
         { ".env": "A=1\n" },
         {},
         "opl",
         ({ shell, stderr }) => {
           assert.ok(!stderr.includes("not masked"), shell);
-          assert.ok(!stderr.includes("chosen automatically"), shell);
+          assert.equal(
+            countLines(stderr, "using op.exe, chosen automatically"),
+            1,
+            shell,
+          );
         },
       );
       await inEveryShell(

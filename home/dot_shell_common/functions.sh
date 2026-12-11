@@ -40,6 +40,18 @@ _ope_probe_exe() {
 	fi
 }
 
+# The SSH_CONNECTION that decides the choice, in _ope_ssh. Inside a Herdr pane
+# the pane's own value is the one the Herdr server started with, so ask
+# herdr-client-ssh for the client attached now; when it cannot tell, keep the
+# pane's value. Same rule as clientSshConnection in
+# home/dot_local/share/gh-auth/lib/onepassword.ts.
+_ope_client_ssh() {
+	_ope_ssh=${SSH_CONNECTION:-}
+	[ "${HERDR_ENV:-}" = 1 ] && command -v herdr-client-ssh >/dev/null 2>&1 || return 0
+	_ope_herdr=$(herdr-client-ssh 2>/dev/null) && _ope_ssh=$_ope_herdr
+	unset _ope_herdr
+}
+
 # Is this SSH session opened from the Windows of this same PC? True under WSL
 # when the client address is a loopback or one of this host's own addresses
 # (what WSL mirrored networking shows for a connection from Windows). Same
@@ -48,7 +60,7 @@ _ope_probe_exe() {
 # machines arrive from it too.
 _ope_ssh_from_this_windows() {
 	{ [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop-late ]; } || return 1
-	_ope_client=${SSH_CONNECTION%% *}
+	_ope_client=${_ope_ssh%% *}
 	_ope_client=${_ope_client#::ffff:}
 	case "$_ope_client" in
 		"") return 1 ;;
@@ -64,11 +76,13 @@ _ope_ssh_from_this_windows() {
 # OPE_OP is invalid or an explicit op.exe cannot run. An explicit value never
 # falls back to the other CLI: a typo or a broken Windows interop must not
 # silently route secrets through a different CLI.
-# Unset or empty OPE_OP chooses automatically: op over SSH (SSH_CONNECTION,
-# unless opened from this PC's Windows, _ope_ssh_from_this_windows) and
+# Unset or empty OPE_OP chooses automatically: op over SSH (SSH_CONNECTION, or
+# in a Herdr pane that of the attached client, _ope_client_ssh; unless opened
+# from this PC's Windows, _ope_ssh_from_this_windows) and
 # in an AI session (the variables that is_human.sh checks, so no Windows approval is
 # raised for an agent), else op.exe when `op.exe --version` succeeds within the
-# limit, else op, silently. This is the rule of resolveOpCommand in
+# limit, else op. When op.exe is on PATH one line says which CLI was chosen
+# and why (in a Herdr pane, the attached client). This is the rule of resolveOpCommand in
 # home/dot_local/share/gh-auth/lib/onepassword.ts (keys ssh and keys gh), kept in shell
 # so no bun starts here. Differences: the AI-session condition exists only here
 # (keys ssh unlock and keys gh unlock need a terminal and a person), and an explicit OPE_OP=op
@@ -84,11 +98,39 @@ _ope_select_op() {
 				# shellcheck source=/dev/null
 				. "${SHELL_COMMON:-$HOME/.shell_common}/is_human.sh"
 			fi
-			if { [ -z "${SSH_CONNECTION:-}" ] || _ope_ssh_from_this_windows; } \
-				&& { if command -v has_ai_env >/dev/null 2>&1; then ! has_ai_env; else [ -z "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}${ANTIGRAVITY_AGENT:-}" ]; fi; } \
-				&& _ope_probe_exe; then
-				_ope_bin=op.exe
+			_ope_client_ssh
+			_ope_who=SSH
+			_ope_exe_ok=1
+			[ "${HERDR_ENV:-}" = 1 ] && _ope_who='Herdr client over SSH'
+			if [ -z "$_ope_ssh" ]; then
+				_ope_why='not over SSH'
+				[ "${HERDR_ENV:-}" = 1 ] && _ope_why='Herdr client on this PC'
+			elif _ope_ssh_from_this_windows; then
+				_ope_why="$_ope_who from this PC's Windows"
+			else
+				_ope_why="$_ope_who from ${_ope_ssh%% *}"
+				_ope_exe_ok=0
 			fi
+			if [ "$_ope_exe_ok" = 1 ] &&
+				if command -v has_ai_env >/dev/null 2>&1; then has_ai_env; else [ -n "${CLAUDECODE:-}${CODEX_SANDBOX:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${AI_AGENT:-}${ANTIGRAVITY_AGENT:-}" ]; fi; then
+				_ope_why='AI session'
+				_ope_exe_ok=0
+			fi
+			if [ "$_ope_exe_ok" = 1 ]; then
+				if _ope_probe_exe; then
+					_ope_bin=op.exe
+				else
+					_ope_why="$_ope_why, op.exe does not start"
+				fi
+			fi
+			# Say which CLI was chosen and why whenever there was a choice to
+			# make, that is, whenever op.exe is on PATH.
+			if [ "$_ope_bin" = op.exe ]; then
+				printf 'ope: using op.exe, chosen automatically (%s); set OPE_OP=op to use the Linux CLI\n' "$_ope_why" >&2
+			elif command -v op.exe >/dev/null 2>&1; then
+				printf 'ope: using the Linux op, chosen automatically (%s); set OPE_OP=op.exe to use op.exe\n' "$_ope_why" >&2
+			fi
+			unset _ope_who _ope_why _ope_exe_ok
 			;;
 		op) _ope_bin=op ;;
 		op.exe)
@@ -190,9 +232,6 @@ _ope_run_exe() (
 	_ope_f2=$2
 	shift 2
 	echo 'ope: op.exe mode: secrets in the command output are not masked' >&2
-	if [ "$_ope_auto" = 1 ]; then
-		echo 'ope: op.exe was chosen automatically; set OPE_OP=op to use the Linux CLI' >&2
-	fi
 
 	_ope_marker=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
 	if [ "${#_ope_marker}" -ne 32 ]; then
