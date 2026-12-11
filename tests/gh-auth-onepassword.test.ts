@@ -10,7 +10,9 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
+  chooseOp,
   chooseOpCommand,
+  clientSshConnection,
   fieldValue,
   parseExpiry,
   opNotice,
@@ -124,6 +126,128 @@ test("SSH from this PC's Windows under WSL still tries op.exe", () => {
     );
   }
   assert.equal(sshFromThisWindows({}, wsl), false);
+});
+
+test("in a Herdr pane the attached client's SSH_CONNECTION decides", () => {
+  const remote = "203.0.113.5 50000 10.0.0.2 22";
+  const asked: string[] = [];
+  const herdr = (value: string | null) => (env: NodeJS.ProcessEnv) => {
+    asked.push(env.HERDR_ENV ?? "");
+    return value;
+  };
+  const noView = () => ({ wsl: false, addresses: [] });
+  // A local client: op.exe though the pane kept the server's SSH_CONNECTION.
+  assert.equal(
+    chooseOpCommand(
+      { HERDR_ENV: "1", SSH_CONNECTION: remote },
+      () => true,
+      noView,
+      herdr(""),
+    ),
+    "op.exe",
+  );
+  // A client over SSH: op though the pane has none.
+  assert.equal(
+    chooseOpCommand({ HERDR_ENV: "1" }, () => true, noView, herdr(remote)),
+    "op",
+  );
+  // A client from this PC's Windows keeps the op.exe rule.
+  const wsl = { wsl: true, addresses: ["192.168.1.20"] };
+  assert.equal(
+    chooseOpCommand(
+      { HERDR_ENV: "1" },
+      () => true,
+      () => wsl,
+      herdr("192.168.1.20 50000 192.168.1.20 22"),
+    ),
+    "op.exe",
+  );
+  // Undecided: the pane's own value stays.
+  assert.equal(
+    clientSshConnection(
+      { HERDR_ENV: "1", SSH_CONNECTION: remote },
+      herdr(null),
+    ),
+    remote,
+  );
+  assert.deepEqual(asked, ["1", "1", "1", "1"]);
+  // Outside Herdr the client is never asked.
+  const never = () => {
+    throw new Error("herdr-client-ssh must not run");
+  };
+  assert.equal(clientSshConnection({ SSH_CONNECTION: remote }, never), remote);
+  assert.equal(clientSshConnection({ HERDR_ENV: "0" }, never), "");
+});
+
+test("the choice carries its reason, and the notice names the CLI and the reason", () => {
+  const remote = "203.0.113.5 50000 10.0.0.2 22";
+  const noView = () => ({ wsl: false, addresses: [] });
+  const wsl = () => ({ wsl: true, addresses: ["192.168.1.20"] });
+  const herdr = (value: string | null) => () => value;
+  const cases: [
+    NodeJS.ProcessEnv,
+    boolean,
+    () => any,
+    string | null,
+    string,
+    string,
+  ][] = [
+    [{}, true, noView, null, "op.exe", "not over SSH"],
+    [{}, false, noView, null, "op", "not over SSH, op.exe does not start"],
+    [
+      { SSH_CONNECTION: remote },
+      true,
+      noView,
+      null,
+      "op",
+      "SSH from 203.0.113.5",
+    ],
+    [
+      { SSH_CONNECTION: "192.168.1.20 1 192.168.1.20 22" },
+      true,
+      wsl,
+      null,
+      "op.exe",
+      "SSH from this PC's Windows",
+    ],
+    [{ HERDR_ENV: "1" }, true, noView, "", "op.exe", "Herdr client on this PC"],
+    [
+      { HERDR_ENV: "1" },
+      true,
+      noView,
+      remote,
+      "op",
+      "Herdr client over SSH from 203.0.113.5",
+    ],
+  ];
+  for (const [env, exe, view, client, command, why] of cases) {
+    assert.deepEqual(
+      chooseOp(env, () => exe, view, herdr(client)),
+      { command, why },
+      why,
+    );
+  }
+  assert.equal(
+    opNotice("op.exe", "linux", undefined, "Herdr client on this PC"),
+    "gh-auth: using op.exe (Herdr client on this PC): waiting for 1Password approval on Windows (Windows Hello); set GH_AUTH_OP=op to use the Linux op instead",
+  );
+  assert.equal(
+    opNotice("op", "linux", undefined, "SSH from 203.0.113.5"),
+    "gh-auth: using the Linux op (SSH from 203.0.113.5): 1Password master password in this terminal",
+  );
+  // An explicit choice names the variable.
+  assert.deepEqual(
+    resolveOpCommand(
+      { GH_AUTH_OP: "op" },
+      () => true,
+      () => true,
+    ),
+    {
+      ok: true,
+      value: "op",
+      why: "GH_AUTH_OP=op",
+    },
+  );
 });
 
 test("the marker holds three fields, mode 600 under a 700 directory", () => {
@@ -949,14 +1073,17 @@ test("GH_AUTH_OP picks the tool and never falls back silently", () => {
   assert.deepEqual(resolveOpCommand({}, yes, yes), {
     ok: true,
     value: "op.exe",
+    why: "not over SSH",
   });
   assert.deepEqual(resolveOpCommand({ GH_AUTH_OP: "op" }, yes, yes), {
     ok: true,
     value: "op",
+    why: "GH_AUTH_OP=op",
   });
   assert.deepEqual(resolveOpCommand({ GH_AUTH_OP: "op.exe" }, yes, no), {
     ok: true,
     value: "op.exe",
+    why: "GH_AUTH_OP=op.exe",
   });
   assert.equal(resolveOpCommand({ GH_AUTH_OP: "op" }, yes, no).ok, false);
   assert.equal(resolveOpCommand({ GH_AUTH_OP: "op.exe" }, no, yes).ok, false);
@@ -970,6 +1097,7 @@ test("GH_AUTH_OP picks the tool and never falls back silently", () => {
     {
       ok: true,
       value: "op",
+      why: "SSH from 1",
     },
   );
 });
@@ -1290,7 +1418,7 @@ test("resolveOpCommand and opNotice take another variable name and prefix", () =
       () => true,
       "SSHK_OP",
     ),
-    { ok: true, value: "op" },
+    { ok: true, value: "op", why: "SSHK_OP=op" },
   );
   assert.deepEqual(resolveOpCommand({ SSHK_OP: "OP" }, no, no, "SSHK_OP"), {
     ok: false,

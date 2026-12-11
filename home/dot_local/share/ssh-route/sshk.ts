@@ -263,7 +263,7 @@ function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
   }
 
   process.stderr.write(
-    `${opNotice(choice.value, undefined, { prefix: "keys ssh", variable: "SSHK_OP" })}\n`,
+    `${opNotice(choice.value, undefined, { prefix: "keys ssh", variable: "SSHK_OP" }, choice.why)}\n`,
   );
   // The Linux op reads OP_* from the environment (service-account token,
   // Connect host, stale session) and would answer for a 1Password other than

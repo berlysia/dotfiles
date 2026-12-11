@@ -34,7 +34,9 @@ if (vault === "")
 
 const opChoice = resolveOpCommand(process.env, opExeRuns);
 if (!opChoice.ok) fail(7, opChoice.reason);
-process.stderr.write(`${opNotice(opChoice.value)}\n`);
+process.stderr.write(
+  `${opNotice(opChoice.value, undefined, undefined, opChoice.why)}\n`,
+);
 const op = new OnePassword(opChoice.value);
 const signedIn = op.ensureSignedIn();
 if (!signedIn.ok) fail(7, signedIn.reason);

@@ -6,13 +6,16 @@ import { hostPlatform } from "./platform.ts";
 import { defaultOrgsPath, readOnePasswordAccount } from "./orgs.ts";
 
 // Opens 1Password with the Windows op.exe (approved by Windows Hello through
-// the desktop app) or, over SSH from another machine or without op.exe, the
-// Linux op signed in in the terminal. Values travel only on stdin/stdout, never in argv.
+// the desktop app) or, over SSH from another machine (in a Herdr pane, through
+// the attached client) or without op.exe, the Linux op signed in in the
+// terminal. Values travel only on stdin/stdout, never in argv.
 
 export type OpCommand = "op" | "op.exe";
 
+// why: for the op choice, the reason shown with the notice (for example
+// "SSH from 203.0.113.5" or "GH_AUTH_OP=op").
 export type OpResult<T> =
-  | { ok: true; value: T }
+  | { ok: true; value: T; why?: string }
   | { ok: false; reason: string };
 
 // What this host looks like from the inside: whether it is WSL (Windows
@@ -52,14 +55,63 @@ export function sshFromThisWindows(
   );
 }
 
+// What herdr-client-ssh prints: the SSH_CONNECTION of the Herdr client in
+// use ("" for a local one), or null when it cannot tell.
+export function herdrClientSsh(env: NodeJS.ProcessEnv): string | null {
+  const r = spawnSync("herdr-client-ssh", [], {
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 5_000,
+  });
+  return r.status === 0 ? r.stdout.replace(/\r?\n$/, "") : null;
+}
+
+// The SSH_CONNECTION that decides the choice. A Herdr pane keeps the
+// environment the Herdr server started with, whichever client is attached
+// now, so there the attached client's value is asked for; when that cannot
+// be told, the pane's own value stays. Same rule as _ope_client_ssh in
+// home/dot_shell_common/functions.sh.
+export function clientSshConnection(
+  env: NodeJS.ProcessEnv,
+  herdr: (env: NodeJS.ProcessEnv) => string | null = herdrClientSsh,
+): string {
+  const own = env.SSH_CONNECTION ?? "";
+  if (env.HERDR_ENV !== "1") return own;
+  return herdr(env) ?? own;
+}
+
+export type OpChoice = { command: OpCommand; why: string };
+
+// The automatic choice and why it was made, for the notice: the person sees
+// both which CLI is asked and what decided it (in a Herdr pane, the client).
+export function chooseOp(
+  env: NodeJS.ProcessEnv,
+  opExeRuns: () => boolean,
+  view: () => HostView = hostView,
+  herdr: (env: NodeJS.ProcessEnv) => string | null = herdrClientSsh,
+): OpChoice {
+  const inHerdr = env.HERDR_ENV === "1";
+  const ssh = clientSshConnection(env, herdr);
+  const client = ssh.trim().split(/\s+/)[0] ?? "";
+  const who = inHerdr ? "Herdr client over SSH" : "SSH";
+  let reason: string;
+  if (ssh === "") reason = inHerdr ? "Herdr client on this PC" : "not over SSH";
+  else if (sshFromThisWindows({ ...env, SSH_CONNECTION: ssh }, view()))
+    reason = `${who} from this PC's Windows`;
+  else return { command: "op", why: `${who} from ${client}` };
+  return opExeRuns()
+    ? { command: "op.exe", why: reason }
+    : { command: "op", why: `${reason}, op.exe does not start` };
+}
+
 export function chooseOpCommand(
   env: NodeJS.ProcessEnv,
   opExeRuns: () => boolean,
   view: () => HostView = hostView,
+  herdr: (env: NodeJS.ProcessEnv) => string | null = herdrClientSsh,
 ): OpCommand {
-  if ((env.SSH_CONNECTION ?? "") !== "" && !sshFromThisWindows(env, view()))
-    return "op";
-  return opExeRuns() ? "op.exe" : "op";
+  return chooseOp(env, opExeRuns, view, herdr).command;
 }
 
 // GH_AUTH_OP picks the tool explicitly ("op" or "op.exe"), ahead of the
@@ -74,16 +126,18 @@ export function resolveOpCommand(
   variable = "GH_AUTH_OP",
 ): OpResult<OpCommand> {
   const wanted = env[variable] ?? "";
-  if (wanted === "")
-    return { ok: true, value: chooseOpCommand(env, opExeRuns) };
+  if (wanted === "") {
+    const choice = chooseOp(env, opExeRuns);
+    return { ok: true, value: choice.command, why: choice.why };
+  }
   if (wanted === "op.exe") {
     return opExeRuns()
-      ? { ok: true, value: "op.exe" }
+      ? { ok: true, value: "op.exe", why: `${variable}=op.exe` }
       : { ok: false, reason: `${variable}=op.exe but op.exe cannot run here` };
   }
   if (wanted === "op") {
     return opRuns()
-      ? { ok: true, value: "op" }
+      ? { ok: true, value: "op", why: `${variable}=op` }
       : {
           ok: false,
           reason: `${variable}=op but the Linux op cannot run here`,
@@ -99,6 +153,8 @@ function opName(platform: NodeJS.Platform): string {
   return platform === "linux" ? "the Linux op" : "op";
 }
 
+// The line names the CLI first, then why it was chosen (when known), so the
+// person can tell op.exe from op at a glance.
 export function opNotice(
   command: OpCommand,
   platform: NodeJS.Platform = hostPlatform,
@@ -106,10 +162,12 @@ export function opNotice(
     prefix: "gh-auth",
     variable: "GH_AUTH_OP",
   },
+  why?: string,
 ): string {
+  const because = why ? ` (${why})` : "";
   return command === "op.exe"
-    ? `${names.prefix}: waiting for 1Password approval on Windows (Windows Hello); set ${names.variable}=op to use the Linux op instead`
-    : `${names.prefix}: using ${opName(platform)} (1Password master password in this terminal)`;
+    ? `${names.prefix}: using op.exe${because}: waiting for 1Password approval on Windows (Windows Hello); set ${names.variable}=op to use the Linux op instead`
+    : `${names.prefix}: using ${opName(platform)}${because}: 1Password master password in this terminal`;
 }
 
 /** What to do when 1Password could not be opened or read with this command. */

@@ -156,7 +156,9 @@ export async function main(
               signInReason = `1Password could not be opened: ${choice.reason}`;
               return { ok: false, reason: signInReason };
             }
-            process.stderr.write(`${opNotice(choice.value)}\n`);
+            process.stderr.write(
+              `${opNotice(choice.value, undefined, undefined, choice.why)}\n`,
+            );
             op = new OnePassword(choice.value);
             const result = op.ensureSignedIn();
             signedIn = result.ok;
@@ -229,7 +231,9 @@ export async function main(
 
   const opChoice = resolveOpCommand(process.env, opExeRuns);
   if (!opChoice.ok) fail(2, opChoice.reason);
-  process.stderr.write(`${opNotice(opChoice.value, platform)}\n`);
+  process.stderr.write(
+    `${opNotice(opChoice.value, platform, undefined, opChoice.why)}\n`,
+  );
   op = new OnePassword(opChoice.value);
   const opHint = opSignInHint(op.command, platform);
   signInAttempted = true;
