@@ -96,7 +96,7 @@ harness-audit の問い「何の失敗のために、どのモデルで足した
 
 - [x] この計画を docs/plans に置く
 - [x] 段階 1: 書き込みゲートの拒否を記録する（wfDir の `gate-blocks.log`）
-- [ ] 段階 1: delivery-policy の merge に DW の検証を報告だけで足す
+- [x] 段階 1: merge 前の検証を報告だけで足す（`workflow-cli verify-diff`。置き場所はユーザーが選んだ。delivery-policy への組み込みは記録を見てから）
 - [x] 拒否の文面を確かめて直す（casm worker への書き込みゲートの拒否は、承認を待たずに報告して終えるよう伝える）
 - [x] 外す候補の由来を ADR から書く（上の表）
 - [ ] 段階 2 で変える契約に、台帳で由来を書く

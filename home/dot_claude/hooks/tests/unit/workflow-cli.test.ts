@@ -1237,6 +1237,99 @@ describe("workflow-cli: status", () => {
     ]);
   });
 
+  describe("verify-diff", () => {
+    function verifyDiff(
+      repo: string,
+      wf: string,
+      files: string[],
+      args: string[] = [],
+    ) {
+      const bases: string[] = [];
+      const r = runWorkflowCli(["verify-diff", ...args], {
+        cwd: repo,
+        wfDir: wf,
+        sessionId: "test-ses",
+        wfDirSource: "derived",
+        now: NOW,
+        listChangedFiles: (base) => {
+          bases.push(base);
+          return { files };
+        },
+      });
+      return { ...r, bases };
+    }
+
+    it("reports each changed file against the approved plans and never fails on an uncovered one", () => {
+      const { repo, wf } = statusRepo();
+      const spec = buildPlanContent(approvedWorkflowRepo());
+      writeFileSync(join(wf, "spec.md"), spec);
+      writeFileSync(
+        join(wf, "plan-1.md"),
+        buildPlanNContent(
+          approvedWorkflowRepo(),
+          ["src/a.ts"],
+          computeWorkflowRepoPlanHash(spec),
+        ),
+      );
+      recordApprovalsForTest(wf);
+
+      const r = verifyDiff(
+        repo,
+        wf,
+        ["src/a.ts", "src/z.ts", ".tmp/sessions/x/plan-1.md"],
+        ["--base", "origin/master"],
+      );
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.deepEqual(r.bases, ["origin/master"]);
+      const lines = r.stdout.split("\n");
+      assert.equal(
+        lines[0],
+        "verify-diff: base=origin/master files=3 covered=1 uncovered=1 not-gated=1",
+      );
+      assert.ok(
+        lines.some((l) => l.startsWith("✓ src/a.ts (")),
+        r.stdout,
+      );
+      assert.ok(
+        lines.includes("✗ src/z.ts (not in any plan-N.md Files section)"),
+        r.stdout,
+      );
+      assert.match(
+        readFileSync(join(wf, "verify-diff.log"), "utf8"),
+        /\tbase=origin\/master\tfiles=3\tcovered=1\tuncovered=1\tnot-gated=1\n$/,
+      );
+    });
+
+    it("names the unmet condition when the gate is still closed", () => {
+      const { repo, wf } = statusRepo();
+      writeFileSync(
+        join(wf, "plan.md"),
+        buildPlanContent(pendingWorkflowRepo()),
+      );
+      const r = verifyDiff(repo, wf, ["src/a.ts"]);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.deepEqual(r.bases, ["origin/HEAD"]);
+      assert.match(
+        r.stdout,
+        /^✗ src\/a\.ts \(gate closed on plan\.md: \w+\)$/m,
+      );
+    });
+
+    it("says there is nothing to check without an active workflow, and refuses a base that is not a ref", () => {
+      const repo = realpathSync(mkdtempSync(join(tmpdir(), "cli-verify-")));
+      const wf = join(repo, ".tmp", "sessions", "x");
+      const idle = verifyDiff(repo, wf, ["src/a.ts"]);
+      assert.equal(idle.exitCode, 0);
+      assert.match(idle.stdout, /no active workflow/);
+      assert.deepEqual(idle.bases, []);
+
+      const { repo: r2, wf: wf2 } = statusRepo();
+      const bad = verifyDiff(r2, wf2, [], ["--base", "--output=/tmp/x"]);
+      assert.equal(bad.exitCode, 1);
+      assert.deepEqual(bad.bases, []);
+    });
+  });
+
   it("status says whether delegation is active", () => {
     const statusOf = (delegateSpec: boolean) => {
       const { repo, wf } = statusRepo();

@@ -130,7 +130,7 @@ plan に `## テスト計画 (ISO 25010)` を設け、関連品質特性（最�
 
 ## Task Completion Protocol
 
-停止前に確認する: 元タスクの完全達成 / テスト・ビルド成功 / 完了範囲（`developer-experience.md` Delivery Policy）到達 / 応答の残件と `impl-notes` 未処理の解消。テスト失敗・明確な次手順・範囲までの残りがあれば継続する。残件は自身・ユーザー双方の指摘とも応答を閉じる前に `docs/plans/`（承認前は workflow dir の `followups/`）へ記録し、記録先を報告する（`/document-workflow-reference`「記録の移し方」）。
+停止前に確認する: 元タスクの完全達成 / テスト・ビルド成功 / 完了範囲（`developer-experience.md` Delivery Policy）到達 / 応答の残件と `impl-notes` 未処理の解消。テスト失敗・明確な次手順・範囲までの残りがあれば継続する。workflow を使った作業では、push や merge の前に `workflow-cli verify-diff --base <既定ブランチ>` を実行し、承認済み plan に無いファイル（`✗` の行）を応答で報告する。報告だけで、merge は止めない。残件は自身・ユーザー双方の指摘とも応答を閉じる前に `docs/plans/`（承認前は workflow dir の `followups/`）へ記録し、記録先を報告する（`/document-workflow-reference`「記録の移し方」）。
 
 ## 起動軸（pull / push）
 

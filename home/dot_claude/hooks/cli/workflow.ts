@@ -77,10 +77,13 @@ import {
   diagnoseGate,
   evaluateApprovalReadiness,
   evaluateTarget,
+  firstUnmetCondition,
   formatGateChecklist,
   formatTargetEvaluation,
   isImplementationPhase,
+  isWorkflowActive,
   listApprovalCandidates,
+  readWorkflowState,
   resolveDelegationOffer,
   resolveSpecContext,
   summarizePlans,
@@ -179,6 +182,38 @@ export interface RunWorkflowCliDeps {
   ledgerPath?: string | undefined;
   /** Test-only override for `reset`'s rename, so a mid-way failure can be injected; defaults to `renameSync`. */
   renameEntry?: ((from: string, to: string) => void) | undefined;
+  /** Files changed on the branch since `base` (`git diff --name-only base...HEAD`); defaults to running git in `cwd`. */
+  listChangedFiles?: ((base: string) => ChangedFiles) | undefined;
+}
+
+export type ChangedFiles = { files: string[] } | { error: string };
+
+/** A ref given on the command line goes to git as data, never as an option. */
+const BASE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/@^~-]*$/;
+
+function defaultListChangedFiles(cwd: string, base: string): ChangedFiles {
+  const res = spawnSync(
+    "git",
+    [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "core.fsmonitor=",
+      "diff",
+      "--name-only",
+      "-z",
+      "--no-renames",
+      `${base}...HEAD`,
+      "--",
+    ],
+    { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (res.status !== 0) {
+    return {
+      error: `git diff against ${base} failed: ${(res.stderr ?? "").trim() || `exit ${res.status}`}`,
+    };
+  }
+  return { files: res.stdout.split("\0").filter((f) => f !== "") };
 }
 
 function safeRealpath(path: string): string {
@@ -474,9 +509,11 @@ export function runWorkflowCli(
       return cmdAskApproval(rest, deps);
     case "reset":
       return cmdReset(rest, deps);
+    case "verify-diff":
+      return cmdVerifyDiff(rest, deps);
     default:
       return err(
-        `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|sync|review-brief|review-request|triage|ask-approval|reset> [doc] [--flags]`,
+        `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|sync|review-brief|review-request|triage|ask-approval|reset|verify-diff> [doc] [--flags]`,
       );
   }
 }
@@ -541,6 +578,7 @@ commands:
   review-brief <doc> <reviewer>  print the prompt to launch a reviewer with (line 1 ties the run to the round)
   review-request <doc>        register a Codex or casm (--via casm) reviewer assignment; optionally bind prompt SHA-256 (--seal-nonce)
   reset                       archive the workflow dir contents (needs --confirm)
+  verify-diff                 before merge: report which files changed since --base are in an approved plan (report only)
 
 flags:
   --full                      round: a full round (Key Decisions changed)
@@ -555,6 +593,7 @@ flags:
   --plan <P>                  triage: findings to decide in the plan
   --impl <I>                  triage: findings to handle during implementation
   --confirm                   reset: actually move the entries
+  --base <ref>                verify-diff: compare against <ref>...HEAD (default: origin/HEAD)
   --wf-dir <dir>              target another workflow dir
   -h, --help                  print this help and exit 0
 `;
@@ -898,6 +937,104 @@ function cmdStatus(
     `${withNext}\n${implNotes.notice ? `${implNotes.notice}\n` : ""}`,
     warning,
   );
+}
+
+// ---------------------------------------------------------------------------
+// verify-diff
+// ---------------------------------------------------------------------------
+
+export const VERIFY_DIFF_LOG = "verify-diff.log";
+
+/**
+ * The delivery-time check of docs/plans/dw-gate-to-verification.md, in its
+ * report-only stage: each file the branch changed since `--base` is put to
+ * the same decision the write gate makes (`evaluateTarget`), and the result
+ * is printed and summarized in `<wfDir>/verify-diff.log` next to
+ * gate-blocks.log. It never fails on an uncovered file: exit 0 unless the
+ * arguments or git fail, so it cannot block a merge yet.
+ */
+function cmdVerifyDiff(
+  args: string[],
+  deps: RunWorkflowCliDeps,
+): RunWorkflowCliResult {
+  const { flags } = parseArgs(args);
+  const resolvedDir = resolveTargetWfDir(flags, deps);
+  if (resolvedDir.error !== undefined) return err(resolvedDir.error);
+  const { wfDir, warning } = resolvedDir;
+  const base = flags.base ?? "origin/HEAD";
+  if (!BASE_REF_RE.test(base)) {
+    return err(
+      `verify-diff: --base must be a git ref, got ${sanitizeForDisplay(base)}`,
+    );
+  }
+  const wfPaths = resolveWorkflowPaths(wfDir);
+  if (!isWorkflowActive(wfPaths, readWorkflowState(wfPaths.state))) {
+    return ok(
+      "verify-diff: no active workflow in this session; nothing to check.\n",
+      warning,
+    );
+  }
+  const changed = (
+    deps.listChangedFiles ??
+    ((ref: string) => defaultListChangedFiles(deps.cwd, ref))
+  )(base);
+  if ("error" in changed) return err(`verify-diff: ${changed.error}`);
+
+  const twoLayer = existsSync(wfPaths.spec);
+  const docLabel = twoLayer ? "spec.md" : "plan.md";
+  const lines: string[] = [];
+  let covered = 0;
+  let uncovered = 0;
+  let notGated = 0;
+  for (const file of changed.files) {
+    const target = resolve(deps.cwd, file);
+    const label = sanitizeForDisplay(file);
+    const exemption = classifyExemption(target, deps.cwd, wfDir);
+    if (exemption) {
+      notGated++;
+      lines.push(`- ${label} (${exemption})`);
+      continue;
+    }
+    const evaluation = evaluateTarget({
+      projectRoot: deps.cwd,
+      wfDir,
+      target,
+      label: file,
+    });
+    if (evaluation.kind === "allow") {
+      covered++;
+      lines.push(
+        `✓ ${label} (${sanitizeForDisplay(evaluation.owner)}${evaluation.basis === "delegated" ? ", delegated" : ""})`,
+      );
+    } else if (evaluation.kind === "inactive") {
+      notGated++;
+      lines.push(`- ${label} (workflow inactive)`);
+    } else {
+      uncovered++;
+      const why =
+        evaluation.kind === "no-plan-owner"
+          ? "not in any plan-N.md Files section"
+          : `gate closed on ${docLabel}: ${firstUnmetCondition(evaluation.diagnosis)}`;
+      lines.push(`✗ ${label} (${why})`);
+    }
+  }
+  const summary = `verify-diff: base=${base} files=${changed.files.length} covered=${covered} uncovered=${uncovered} not-gated=${notGated}`;
+  appendVerifyDiffLog(
+    wfDir,
+    `${deps.now.toISOString()}\t${summary.replace(/^verify-diff: /, "").replaceAll(" ", "\t")}\n`,
+  );
+  return ok(
+    `${[summary, ...lines].join("\n")}\nreport only: an uncovered file does not block the merge yet.\n`,
+    warning,
+  );
+}
+
+function appendVerifyDiffLog(wfDir: string, line: string): void {
+  try {
+    appendFileSync(resolve(wfDir, VERIFY_DIFF_LOG), line, { mode: 0o600 });
+  } catch {
+    // Best-effort: the report on stdout is the result; the log is for counting.
+  }
 }
 
 // ---------------------------------------------------------------------------
