@@ -89,6 +89,40 @@ export function appendOffPlanLog(
   );
 }
 
+export const GATE_BLOCKS_LOG = "gate-blocks.log";
+
+export interface GateBlock {
+  toolName: string;
+  /** The target as the tool gave it; null when the guard could not tell what a Bash command writes. */
+  target: string | null;
+  /** `deny` when the guard refused the call, `warn` under DOCUMENT_WORKFLOW_WARN_ONLY. */
+  mode: "deny" | "warn";
+  /** `firstUnmetCondition` of the diagnosis, or `unknown-target`. */
+  unmet: string;
+}
+
+/**
+ * Append one line to `<wfDir>/gate-blocks.log` for each write the gate held
+ * back before approval. This is the shadow stage of
+ * docs/plans/dw-gate-to-verification.md: the log shows how often the write
+ * gate fires and on what, so moving it to a delivery-time check can be
+ * judged on what it stopped. Format: ISO8601 \t tool= \t mode= \t
+ * unmet= \t path=<JSON, raw-token:<JSON>, or unknown>.
+ */
+export function appendGateBlockLog(wfDir: string, block: GateBlock): void {
+  const pathField =
+    block.target === null
+      ? "unknown"
+      : UNEXPANDED_TOKEN_REGEX.test(block.target)
+        ? `raw-token:${JSON.stringify(block.target)}`
+        : JSON.stringify(block.target);
+  appendAuditLine(
+    wfDir,
+    GATE_BLOCKS_LOG,
+    `${new Date().toISOString()}\ttool=${block.toolName}\tmode=${block.mode}\tunmet=${block.unmet}\tpath=${pathField}\n`,
+  );
+}
+
 export const DELEGATION_USES_LOG = "delegation-uses.log";
 /** How the user takes a delegation back; kept on every line so it is found where the use is. */
 const DELEGATION_REVOKE =

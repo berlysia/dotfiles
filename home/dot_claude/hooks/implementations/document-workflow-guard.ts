@@ -35,6 +35,7 @@ import { sanitizeForDisplay } from "../lib/sanitize-display.ts";
 import { spellWorktreeTmp } from "../lib/shared-tmp.ts";
 import { collectTempRoots } from "../lib/temp-roots.ts";
 import {
+  appendGateBlockLog,
   appendOffPlanLog,
   DELEGATION_USES_LOG,
   recordDelegatedOffPlanWrite,
@@ -60,6 +61,7 @@ import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
 import {
   classifyExemption,
   evaluateTarget,
+  firstUnmetCondition,
   formatGateDiagnosis,
   implementationPhaseBasis,
   isWorkflowActive,
@@ -350,6 +352,8 @@ const hook = defineHook({
         // Classified as write-like with zero targets means "could not tell
         // what it writes", not "writes nothing" (research.md §10.14).
         let reasonForThisCall = emptyTargetDenyReason;
+        let blockedTarget: string | null = null;
+        let blockedUnmet = "unknown-target";
         if (analysis.targets.length > 0) {
           const evaluations = analysis.targets.map((target) =>
             evaluateTarget({
@@ -391,6 +395,8 @@ const hook = defineHook({
           }
           const blocked = evaluations[blockedIndex];
           if (blocked && isBlocked(blocked)) {
+            blockedTarget = analysis.targets[blockedIndex] ?? null;
+            blockedUnmet = firstUnmetCondition(blocked.diagnosis);
             reasonForThisCall = formatGateDiagnosis(
               blocked.diagnosis,
               sanitizeForDisplay(analysis.targets[blockedIndex] ?? ""),
@@ -399,6 +405,12 @@ const hook = defineHook({
           }
         }
 
+        appendGateBlockLog(wfDir, {
+          toolName: "Bash",
+          target: blockedTarget,
+          mode: warnOnly ? "warn" : "deny",
+          unmet: blockedUnmet,
+        });
         if (warnOnly) {
           console.error(
             `[document-workflow-guard][would-block] Bash: ${command}`,
@@ -472,6 +484,15 @@ const hook = defineHook({
             });
       }
 
+      appendGateBlockLog(wfDir, {
+        toolName: tool_name,
+        target: targetPath,
+        mode: warnOnly ? "warn" : "deny",
+        unmet:
+          evaluation.kind === "deny" || evaluation.kind === "no-plan-owner"
+            ? firstUnmetCondition(evaluation.diagnosis)
+            : "unknown",
+      });
       if (warnOnly) {
         console.error(
           `[document-workflow-guard][would-block] ${tool_name}: ${targetPath}`,

@@ -826,6 +826,21 @@ export function summarizePlans(
  * (`formatGateDiagnosis`); `status` without a target has no verdict to give and
  * uses a neutral header instead.
  */
+/**
+ * The first condition that keeps the gate closed, as a short key for the
+ * gate-blocks log: `research`, a primary-document condition such as
+ * `approvalRecord`, or `plan-n` when the spec passes and no plan-N.md
+ * clears the target. The same order as the diagnosis the guard shows.
+ */
+export function firstUnmetCondition(d: GateDiagnosis): string {
+  if (!d.research.ok) return "research";
+  if (!d.primary.exists) return "document-missing";
+  for (const [key, condition] of Object.entries(d.primary.conditions)) {
+    if (!condition.ok) return key;
+  }
+  return d.note === undefined ? "unknown" : "plan-n";
+}
+
 export function formatGateChecklist(d: GateDiagnosis): string {
   const lines: string[] = [];
   const order: [string, GateCondition][] = [

@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
+  appendGateBlockLog,
   appendOffPlanLog,
+  GATE_BLOCKS_LOG,
   DELEGATION_USES_LOG,
   recordDelegatedOffPlanWrite,
   recordDelegationUse,
@@ -102,5 +104,34 @@ describe("workflow-audit-log: appendOffPlanLog raw-token handling (K9a)", () => 
       first: true,
       written: false,
     });
+  });
+});
+
+describe("workflow-audit-log: appendGateBlockLog", () => {
+  it("records the tool, mode, first unmet condition and path", () => {
+    const wf = realpathSync(mkdtempSync(join(tmpdir(), "audit-log-")));
+    appendGateBlockLog(wf, {
+      toolName: "Write",
+      target: "src/a.ts",
+      mode: "deny",
+      unmet: "approvalRecord",
+    });
+    const content = readFileSync(join(wf, GATE_BLOCKS_LOG), "utf-8");
+    assert.match(
+      content,
+      /\ttool=Write\tmode=deny\tunmet=approvalRecord\tpath="src\/a\.ts"\n$/,
+    );
+  });
+
+  it("marks a Bash command whose targets the guard could not tell as unknown", () => {
+    const wf = realpathSync(mkdtempSync(join(tmpdir(), "audit-log-")));
+    appendGateBlockLog(wf, {
+      toolName: "Bash",
+      target: null,
+      mode: "warn",
+      unmet: "unknown-target",
+    });
+    const content = readFileSync(join(wf, GATE_BLOCKS_LOG), "utf-8");
+    assert.match(content, /mode=warn\tunmet=unknown-target\tpath=unknown\n$/);
   });
 });
