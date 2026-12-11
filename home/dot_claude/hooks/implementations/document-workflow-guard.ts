@@ -90,8 +90,17 @@ const SCHEDULING_TOOLS = new Set(["CronCreate", "ScheduleWakeup"]);
 const SCRATCH_HINT =
   "hint: if this is throwaway work, put it only under the session scratchpad or a fresh `mktemp -d` directory — never in other repositories, $HOME, or dotfiles. Run `mktemp -d` first, then write the printed path literally in the next command: targets are read as literal text, so shell variables are not expanded and `cd` is not followed.";
 
+// A casm worker cannot record an approval (DW-5) and has no person to ask, so
+// the gate's "ask for approval" next step would leave it waiting for nobody.
+const CASM_WORKER_HINT =
+  "note: this session is a casm worker (CASM_SELF is set), where no one can approve. Do not wait for approval or ask for it here: report the blocked target and the unmet condition to the caller, then end the task.";
+
+/** The write gate's denial: the diagnosis, the scratchpad hint, and in a casm worker what to do instead of asking. */
 function withScratchHint(reason: string): string {
-  return `${reason}\n${SCRATCH_HINT}`;
+  const casmWorker = (process.env.CASM_SELF ?? "").trim() !== "";
+  return casmWorker
+    ? `${reason}\n${SCRATCH_HINT}\n${CASM_WORKER_HINT}`
+    : `${reason}\n${SCRATCH_HINT}`;
 }
 
 const ASK_PREFILLED_DENY =

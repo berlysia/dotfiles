@@ -538,6 +538,31 @@ describe("document-workflow-guard.ts hook behavior", () => {
     );
   });
 
+  it("tells a casm worker not to wait for an approval nobody can give", async () => {
+    const repo = createWorkflowRepo(pendingWorkflowRepo());
+    envHelper.set("CLAUDE_TEST_CWD", repo);
+    const write = { file_path: "src/a.ts", content: "const a = 1;" };
+
+    const plain = createPreToolUseContextFor(hook, "Write", write);
+    await invokeRun(hook, plain);
+    plain.assertDeny();
+    ok(
+      !plain.jsonCalls[0].hookSpecificOutput.permissionDecisionReason.includes(
+        "CASM_SELF",
+      ),
+    );
+
+    envHelper.set("CASM_SELF", "worker-1");
+    const worker = createPreToolUseContextFor(hook, "Write", write);
+    await invokeRun(hook, worker);
+    worker.assertDeny();
+    ok(
+      worker.jsonCalls[0].hookSpecificOutput.permissionDecisionReason.includes(
+        "Do not wait for approval or ask for it here",
+      ),
+    );
+  });
+
   it("warn-only mode allows but records would-block log", async () => {
     const repo = createWorkflowRepo(pendingWorkflowRepo());
     envHelper.set("CLAUDE_TEST_CWD", repo);

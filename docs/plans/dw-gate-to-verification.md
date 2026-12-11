@@ -84,5 +84,5 @@ dotfiles が APM で入れている `backnotprop/pstack` の `poteto-mode`（`c3
 - [x] この計画を docs/plans に置く
 - [x] 段階 1: 書き込みゲートの拒否を記録する（wfDir の `gate-blocks.log`）
 - [ ] 段階 1: delivery-policy の merge に DW の検証を報告だけで足す
-- [ ] 拒否の文面を確かめて直す
+- [x] 拒否の文面を確かめて直す（casm worker への書き込みゲートの拒否は、承認を待たずに報告して終えるよう伝える）
 - [ ] 契約ごとに足した理由の失敗とモデルを書く
