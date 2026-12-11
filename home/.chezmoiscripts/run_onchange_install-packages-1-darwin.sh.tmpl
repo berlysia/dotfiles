@@ -44,6 +44,16 @@ if command -v gtimeout >/dev/null 2>&1; then
   fi
 fi
 
+# mise comes from the official installer, not Homebrew: shell init and several
+# scripts call ~/.local/bin/mise, and a Homebrew copy earlier on PATH would be
+# the one chezmoi scripts run.
+if [ -x "$HOME/.local/bin/mise" ]; then
+  echo "mise is already installed"
+else
+  echo "install mise"
+  run_installer https://mise.run
+fi
+
 if command -v starship >/dev/null 2>&1; then
   echo "starship is already installed"
 else

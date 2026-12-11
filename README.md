@@ -38,7 +38,7 @@ GitHub Codespaces ではリポジトリルートの [`install.sh`](install.sh) �
 OS パッケージと `mise` 管理ツール、シェル環境、各種外部ツールを `chezmoi apply` で構成する。
 
 - **OS パッケージ**（[`home/.chezmoidata/packages.yaml`](home/.chezmoidata/packages.yaml)）:
-  - macOS: Homebrew（`bat`, `fd`, `ripgrep`, `jq`, `mise`, `ghq`, `age`, `shellcheck`, 1Password, OrbStack 等）と Starship
+  - macOS: Homebrew（`bat`, `fd`, `ripgrep`, `jq`, `ghq`, `age`, `shellcheck`, 1Password, OrbStack 等）と Starship。`mise` は公式インストーラで入れる
   - Linux: `apt`（`bat`, `fd-find`, `ripgrep`, `jq`, `gh`, `zsh`, `age`, `shellcheck` 等）、公式インストーラ経由の `mise`、Starship
   - Windows: `winget`（Git, VSCode, PowerShell, Windows Terminal Preview, `ripgrep`, `bat`, `fzf`, `jq`, `gh`, `mise` 等）
 - **`mise` 管理ツール**（[`home/dot_config/mise/config.toml`](home/dot_config/mise/config.toml) / [`home/dot_config/mise/conf.d/`](home/dot_config/mise/conf.d/)）:
