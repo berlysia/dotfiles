@@ -1,11 +1,18 @@
 ---
 name: repo-handoff
-description: repository の外（ホームや ~/workspace など）で始めたセッションで作業を頼まれたとき、または「repo を選んで任せて」と頼まれたときに使う。手元のどの repository で進めるかと、Claude Code・Codex・agy のどれに任せるかを選び、起動して結果まで見届ける。今いる repository で進める作業には使わない。
+description: repository の外（ホームや ~/workspace など）で始めたセッションで作業を頼まれたとき、「repo を選んで任せて」と頼まれたとき、または複数の repository にまたがる作業を取りまとめるときに使う。どの repository で進めるかと、Claude Code・Codex・agy のどれに任せるかを選び、起動して結果まで見届ける。今いる repository だけで済む作業には使わない。
 ---
 
 # repo-handoff
 
 頼まれた作業を、合う repository と合う agent に引き継ぐ。選ぶのは自分（LLM）、一覧・下見・起動は `repo-handoff` CLI が受け持つ。引き継いだら自分では作業を進めず、結果を受け取って利用者に返す。
+
+## 0. 引き継ぐか、ここで取りまとめるかを決める
+
+- **1 つの repository で済む作業**: 1〜4 の順に引き継ぐ。引き継いだら自分では作業を進めず、結果を受け取って利用者に返す。
+- **複数の repository にまたがる作業**（横断の調査や比較、同じ変更を複数の repository に入れる、repository の間の取り決めを変える）: このセッションが取りまとめ役になる。下の「複数の repository を取りまとめる」に従う。
+- **利用者がここで進めるよう言った作業**: 引き継がない。
+- どちらか分からないときは、関わりそうな repository を挙げて利用者に聞く。
 
 ## 1. repository を選ぶ
 
@@ -51,6 +58,15 @@ repo-handoff open <path> --agent codex --via print --prompt-file brief.md   # �
 - **codex・agy（casm）**: 出力の先頭に casm spawn の出力（worker の handle を含む）が出る。ターンを終える前に `casm wait <handle>` を仕掛ける。仕掛け方は `casm` スキルの「結果を受け取る」に従う（Claude Code では Bash の `run_in_background: true`）。結果が届いたら要点を利用者に返す。書く作業なら、casm が worker のブランチ `casm/<id>` に commit している。取り込み（PR、merge、ブランチの削除）は `casm` スキルと `delivery-policy` スキルに従い、push と merge の前は利用者に確かめる。
 - 起動に失敗したら、理由と `--via print` の命令を示して利用者に返す。
 
+## 複数の repository を取りまとめる
+
+1. `repo-handoff list` と `show` で関わる repository を洗い出し、利用者に一覧を示す。
+2. 読むだけの横断の作業は、自分で各 repository のファイルを直接読む。量が多ければ repository ごとに `--read-only` で worker を並べる。
+3. 変更は repository ごとに brief を分け、それぞれ `repo-handoff open <path> --agent ...` で起動する。repository の間で決めること（名前、型、手順）は自分で先に決め、すべての brief に同じ文で書く。
+4. 依存の順がある変更（提供する側の後に使う側、など）は、前の結果を受け取ってから次を起動する。順の無いものは並べて起動し、`casm wait <h1> <h2> --any` で先着から受け取る。
+5. 結果を突き合わせ、repository の間の食い違いが無いかを確かめてから、まとめて利用者に返す。取り込みは repository ごとに「4. 見届ける」に従う。
+6. 1 つの claude の link は 1 つの端末を開く。複数の repository を同時に任せるときは casm で起動する。
+
 ## 設定
 
 `~/.config/repo-handoff/config.json`（無ければ既定）:
@@ -61,4 +77,4 @@ repo-handoff open <path> --agent codex --via print --prompt-file brief.md   # �
 
 `roots` の下を `depth` 段までたどり、`.git` ディレクトリを持つものを repository とする。worktree と submodule は本体にまとめ、隠しディレクトリ・`node_modules`・symlink には入らない。
 
-repository の外で始まった Claude Code のセッションには、SessionStart の hook がこのスキルを使うよう 1 行で伝える。止めるには `CLAUDE_HOOKS_DISABLE_REPO_HANDOFF_NOTICE=1` を設定する。
+repository の外で始まった Claude Code のセッションには、SessionStart の hook が引き継ぎと取りまとめの使い分けを 1 行で伝える。止めるには `CLAUDE_HOOKS_DISABLE_REPO_HANDOFF_NOTICE=1` を設定する。
