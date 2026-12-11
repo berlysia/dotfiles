@@ -6,7 +6,7 @@ export const REPO_HANDOFF_NOTICE_DISABLE_ENV =
   "CLAUDE_HOOKS_DISABLE_REPO_HANDOFF_NOTICE";
 
 export const REPO_HANDOFF_NOTICE =
-  "[repo-handoff] このセッションは repository の外で始まった。1 つの repository で済む作業を頼まれたら、repo-handoff スキルで repository と任せる相手を選んで引き継ぐ。複数の repository にまたがる作業と、ここで進めるよう言われた作業は、このセッションで取りまとめる（repository ごとの変更は repo-handoff で並べて任せられる）。";
+  "[repo-handoff] このセッションは repository の外で始まった。1 つの repository で済む作業を頼まれたら、repo-handoff スキルで repository と任せる相手を選び、利用者に確かめてから引き継ぐ。複数の repository にまたがる作業と、ここで進めるよう言われた作業は、このセッションで取りまとめる（repository ごとの変更は repo-handoff で並べて任せられる）。";
 
 /** cwd かその祖先に `.git`（ディレクトリでも worktree のファイルでも）があるか。 */
 export function insideRepository(

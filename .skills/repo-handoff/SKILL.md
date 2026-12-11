@@ -1,6 +1,6 @@
 ---
 name: repo-handoff
-description: repository の外（ホームや ~/workspace など）で始めたセッションで作業を頼まれたとき、「repo を選んで任せて」と頼まれたとき、または複数の repository にまたがる作業を取りまとめるときに使う。どの repository で進めるかと、Claude Code・Codex・agy のどれに任せるかを選び、起動して結果まで見届ける。今いる repository だけで済む作業には使わない。
+description: repository の外（ホームや ~/workspace など）で始めたセッションで作業を頼まれたとき、「repo を選んで任せて」と頼まれたとき、または複数の repository にまたがる作業を取りまとめるときに使う。どの repository で進めるかと、Claude Code・Codex・agy のどれに任せるかを選び、利用者に確かめてから起動し、結果まで見届ける。今いる repository だけで済む作業には使わない。
 ---
 
 # repo-handoff
@@ -9,7 +9,7 @@ description: repository の外（ホームや ~/workspace など）で始めた�
 
 ## 0. 引き継ぐか、ここで取りまとめるかを決める
 
-- **1 つの repository で済む作業**: 1〜4 の順に引き継ぐ。引き継いだら自分では作業を進めず、結果を受け取って利用者に返す。
+- **1 つの repository で済む作業**: 1〜4 の順に引き継ぐ。起動の前には必ず利用者の了承を得る（「3. 確かめてから起動する」）。引き継いだら自分では作業を進めず、結果を受け取って利用者に返す。
 - **複数の repository にまたがる作業**（横断の調査や比較、同じ変更を複数の repository に入れる、repository の間の取り決めを変える）: このセッションが取りまとめ役になる。下の「複数の repository を取りまとめる」に従う。
 - **利用者がここで進めるよう言った作業**: 引き継がない。
 - どちらか分からないときは、関わりそうな repository を挙げて利用者に聞く。
@@ -37,7 +37,16 @@ description: repository の外（ホームや ~/workspace など）で始めた�
 - 調査とレビューは `--read-only` を付ける。macOS の agy は `--read-only` でしか動かない。書く作業を macOS で頼むなら codex にする。
 - モデル名が通らない（casm が終了コード 2 を返す）ときは `--model` を外して既定で起動し、そのことを利用者に伝える。
 
-## 3. 起動する
+## 3. 確かめてから起動する
+
+勝手に起動しない。次の 4 つを短く示し、利用者の了承を得てから `open` を実行する。
+
+- repository（path と、選んだ理由を 1 行）
+- 任せる相手（agent・model・effort、読むだけか書くか）
+- 起動の経路（claude の link、casm、print）
+- 頼む内容の要約（brief の要点を 2〜3 行）
+
+利用者が repository や相手を直したら、それに合わせて示し直す。了承は示した内容にだけ効く。複数の repository を取りまとめるときは、全体の計画（repository ごとの相手と順序）を一度に示し、まとめて了承を得る。
 
 引き継ぎのプロンプトを書く。頼まれた作業の本文、選んだ repository と相手の理由、分かっている前提を入れる。秘密情報は入れない。プロンプトは標準入力か `--prompt-file` で渡す。
 
@@ -62,7 +71,7 @@ repo-handoff open <path> --agent codex --via print --prompt-file brief.md   # �
 
 1. `repo-handoff list` と `show` で関わる repository を洗い出し、利用者に一覧を示す。
 2. 読むだけの横断の作業は、自分で各 repository のファイルを直接読む。量が多ければ repository ごとに `--read-only` で worker を並べる。
-3. 変更は repository ごとに brief を分け、それぞれ `repo-handoff open <path> --agent ...` で起動する。repository の間で決めること（名前、型、手順）は自分で先に決め、すべての brief に同じ文で書く。
+3. 変更は repository ごとに brief を分ける。全体の計画を利用者に示して了承を得てから、それぞれ `repo-handoff open <path> --agent ...` で起動する。repository の間で決めること（名前、型、手順）は自分で先に決め、すべての brief に同じ文で書く。
 4. 依存の順がある変更（提供する側の後に使う側、など）は、前の結果を受け取ってから次を起動する。順の無いものは並べて起動し、`casm wait <h1> <h2> --any` で先着から受け取る。
 5. 結果を突き合わせ、repository の間の食い違いが無いかを確かめてから、まとめて利用者に返す。取り込みは repository ごとに「4. 見届ける」に従う。
 6. 1 つの claude の link は 1 つの端末を開く。複数の repository を同時に任せるときは casm で起動する。
