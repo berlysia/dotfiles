@@ -1,4 +1,6 @@
 import { deepEqual, equal } from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import {
   mkdirSync,
   mkdtempSync,
@@ -504,6 +506,33 @@ describe(
           ["merge-base", "--is-ancestor", "a".repeat(40), "c".repeat(40)],
         );
         equal(report.detections, 0);
+      }
+    });
+
+    test("observe-end tolerates an unrelated directory created beside the workflow tree", (t) => {
+      const fixture = gitObservationFixture();
+      const id = fixture.start();
+      const open = fs.openSync;
+      let created = false;
+      const hook = t.mock.method(
+        fs,
+        "openSync",
+        (...args: Parameters<typeof fs.openSync>) => {
+          if (!created && String(args[0]).endsWith(`/observation-${id}.json`)) {
+            mkdirSync(join(fixture.root, "unrelated"));
+            created = true;
+          }
+          return open(...args);
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        const report = fixture.end(id);
+        equal(created, true);
+        equal(report.targets[0]?.diff, "excluded");
+      } finally {
+        hook.mock.restore();
+        syncBuiltinESMExports();
       }
     });
 

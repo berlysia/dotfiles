@@ -51,13 +51,12 @@ function parts(target: string): string[] {
   return result;
 }
 const identity = (stat: BigIntStats): string => `${stat.dev}:${stat.ino}`;
-const same = (a: BigIntStats, b: BigIntStats): boolean =>
-  a.dev === b.dev &&
-  a.ino === b.ino &&
-  a.mode === b.mode &&
-  a.nlink === b.nlink;
+const sameNode = (a: BigIntStats, b: BigIntStats): boolean =>
+  a.dev === b.dev && a.ino === b.ino && a.mode === b.mode && a.uid === b.uid;
+const sameFile = (a: BigIntStats, b: BigIntStats): boolean =>
+  sameNode(a, b) && a.nlink === b.nlink;
 const stable = (a: BigIntStats, b: BigIntStats): boolean =>
-  same(a, b) &&
+  sameFile(a, b) &&
   a.size === b.size &&
   a.mtimeNs === b.mtimeNs &&
   a.ctimeNs === b.ctimeNs;
@@ -115,12 +114,15 @@ class Boundary {
     for (const entry of this.entries) {
       const named = lstatSync(entry.path, { bigint: true });
       const opened = fstatSync(entry.fd, { bigint: true });
+      // Sibling directories change the link count of shared ancestors like /tmp.
+      // Require a live directory at the same name and descriptor throughout.
       ensure(
         !named.isSymbolicLink() &&
           named.isDirectory() &&
+          named.nlink > 0n &&
           opened.nlink > 0n &&
-          same(entry.stat, opened) &&
-          same(entry.stat, named),
+          sameNode(entry.stat, opened) &&
+          sameNode(entry.stat, named),
       );
     }
   }
@@ -237,7 +239,7 @@ export function createLocal(root: string, target: string, text: string): void {
     }
     const after = fstatSync(fd, { bigint: true });
     ensure(
-      same(before, after) &&
+      sameFile(before, after) &&
         after.size === BigInt(bytes.length) &&
         stable(after, lstatSync(path, { bigint: true })),
     );
