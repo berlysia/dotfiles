@@ -6,6 +6,11 @@ import { loadRedactList } from "../../redact-secrets.ts";
 import { drainInbox } from "../core/inbox.ts";
 import type { RunGit } from "../../run-git.ts";
 import {
+  memoryResult,
+  type MemoryRead,
+  type MemoryReason,
+} from "../../memory-result.ts";
+import {
   activeEntries,
   COMMON_KEY,
   CURRENT_FORMAT,
@@ -32,6 +37,7 @@ import {
 } from "../core/store.ts";
 import {
   loadEffectiveInjection,
+  injectionResults,
   sessionInjectionReferences,
 } from "../core/scene-inject.ts";
 import { recordClaudeInjections } from "./inject-log.ts";
@@ -100,19 +106,44 @@ export function reconcileAtSessionStart(
 
 // SessionStart で Claude の文脈へ渡す学び。store が無い・repo の外なら null。
 // Codex が inbox に置いた依頼はここで取り込む（lock が取れなければ飛ばす）。
-export async function buildSessionLearningsContext(input: {
+export async function buildSessionLearningsContext(
+  input: Parameters<typeof buildSessionLearningsContextDetailed>[0],
+): Promise<string | null> {
+  return (await buildSessionLearningsContextDetailed(input)).text;
+}
+
+export async function buildSessionLearningsContextDetailed(input: {
   cwd: string;
   home: string;
   runGit: RunGit;
   now: Date;
   env?: Readonly<Record<string, string | undefined>>; // 既定は process.env
-}): Promise<string | null> {
+}): Promise<MemoryRead<string | null>> {
+  const stopped = (reason: MemoryReason): MemoryRead<string | null> => ({
+    text: null,
+    results: [
+      memoryResult({
+        source: "learnings",
+        scope: "repo",
+        phase: "session",
+        method: "hook",
+        reason,
+        external: null,
+      }),
+    ],
+  });
   // worker が起動した Claude のセッションには学びを渡さず、reads.log も書かない
-  if (isWorkerSession(input.env ?? process.env)) return null;
+  if (isWorkerSession(input.env ?? process.env)) return stopped("policy");
   const store = defaultStoreDir(input.home);
-  if (!existsSync(join(store, ".git"))) return null;
-  const repoKey = resolveRepoKey(input.cwd, input.runGit);
-  if (repoKey === null) return null;
+  if (!existsSync(join(store, ".git"))) return stopped("no-clone");
+  let gitFailed = false;
+  const repoKey = resolveRepoKey(input.cwd, (args, cwd) => {
+    const result = input.runGit(args, cwd);
+    if (!result.ok) gitFailed = true;
+    return result;
+  });
+  if (repoKey === null)
+    return stopped(gitFailed ? "git-failed" : "unknown-scope");
 
   await drainInbox(store, {
     waitMs: 0,
@@ -204,7 +235,24 @@ export async function buildSessionLearningsContext(input: {
     // 評価の案内（hint）は付けない。開始時は 20 件を超える索引が並び、評価の手間を場面の注入に集めるため
     index: true,
   });
-  if (rendered === null) return null;
+  const matching = [...injection.repo, ...injection.common].filter(
+    (item) =>
+      !injection.ambiguous.has(item.entry.id) &&
+      (item.fileKey === COMMON_KEY ? common.file : repo.file)?.entries.includes(
+        item.entry,
+      ),
+  );
+  const results = injectionResults(injection, {
+    phase: "session",
+    matching,
+    shown: matching.filter((item) =>
+      rendered?.shown.some(
+        (shown) => shown.id === item.entry.id && shown.fileKey === item.fileKey,
+      ),
+    ),
+    allowUrl: true,
+  });
+  if (rendered === null) return { text: null, results };
   appendReadLog(storePaths(store).readsLog, {
     at: input.now,
     reader: "claude",
@@ -223,7 +271,7 @@ export async function buildSessionLearningsContext(input: {
       return ref === undefined ? item : { ...item, ref };
     }),
   });
-  return rendered.text;
+  return { text: rendered.text, results };
 }
 
 export type WorkerSpawnSpec = {

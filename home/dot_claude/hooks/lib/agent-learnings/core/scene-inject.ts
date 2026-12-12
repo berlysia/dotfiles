@@ -11,12 +11,23 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { isSafeSessionId } from "../../session-id.ts";
 import type { RunGit } from "../../run-git.ts";
 import {
+  memoryResult,
+  learningReadFailure,
+  sharedReadReason,
+  type MemoryPhase,
+  type MemoryRead,
+  type MemoryReason,
+  type MemoryResult,
+} from "../../memory-result.ts";
+import {
   COMMON_KEY,
   getExtra,
   isExpired,
   untilStateOf,
   type LearningEntry,
+  type Parsed,
 } from "./learnings-file.ts";
+import { validateBody, validateTitle } from "./entry-text.ts";
 import { recordInjections } from "./metrics-log.ts";
 import { renderSituation } from "./render.ts";
 import { resolveRepoKey } from "../../repo-key.ts";
@@ -50,6 +61,8 @@ import {
   selectInjectable,
   type Candidate,
   type InjectionKind,
+  SESSION_MAX_BYTES,
+  SESSION_MAX_ITEMS,
 } from "./select.ts";
 import { readLearnings } from "./store.ts";
 import type { Situation } from "./triggers.ts";
@@ -75,7 +88,111 @@ export type EffectiveInjection = {
   /** ローカルの repo / common を読めたか（読めないときは共有分だけを出す）。 */
   localRepoReadable: boolean;
   localCommonReadable: boolean;
+  /** 同じ読取で確定した状態だけを保持する。本文や注入記録には渡さない。 */
+  readResults?: readonly MemoryResult[];
 };
+
+const learningResult = (
+  scope: "repo" | "common" | "shared",
+  phase: MemoryPhase,
+  reason: MemoryReason,
+  partial = false,
+): MemoryResult =>
+  memoryResult({
+    source: "learnings",
+    scope,
+    phase,
+    method: "hook",
+    reason,
+    external: scope === "shared" ? true : null,
+    ...(partial ? { partial: true } : {}),
+  });
+
+const localReadResult = (
+  read: Parsed,
+  scope: "repo" | "common",
+): MemoryResult => {
+  if (!read.ok) {
+    return learningResult(scope, "pre", learningReadFailure(read.reason));
+  }
+  return learningResult(
+    scope,
+    "pre",
+    read.value.readOnly
+      ? "invalid-data"
+      : read.value.entries.length === 0
+        ? "no-match"
+        : "ok",
+  );
+};
+
+const scopeOf = (item: EffectiveInjectionEntry): "repo" | "common" | "shared" =>
+  item.reference !== null
+    ? "shared"
+    : item.fileKey === COMMON_KEY
+      ? "common"
+      : "repo";
+
+/** 選択・描画で既に確定した件数から、範囲ごとの取得結果を作る。再読取はしない。 */
+export function injectionResults(
+  injection: EffectiveInjection,
+  input: {
+    phase: MemoryPhase;
+    matching: readonly EffectiveInjectionEntry[];
+    shown: readonly EffectiveInjectionEntry[];
+    unseen?: readonly EffectiveInjectionEntry[];
+    allowUrl: boolean;
+  },
+): MemoryResult[] {
+  const base = injection.readResults ?? [
+    learningResult(
+      "repo",
+      input.phase,
+      injection.localRepoReadable ? "ok" : "store-unreadable",
+    ),
+    learningResult(
+      "common",
+      input.phase,
+      injection.localCommonReadable ? "ok" : "store-unreadable",
+    ),
+    ...([...injection.repo, ...injection.common].some(
+      (item) => item.reference !== null,
+    )
+      ? [learningResult("shared", input.phase, "ok")]
+      : []),
+  ];
+  return base.map((result) => {
+    const scoped = (items: readonly EffectiveInjectionEntry[]) =>
+      items.filter((item) => scopeOf(item) === result.scope);
+    if (result.reason === "invalid-data" && scoped(input.shown).length > 0)
+      return { ...result, phase: input.phase, status: "partial" };
+    if (result.status === "unavailable" || result.status === "suppressed")
+      return { ...result, phase: input.phase };
+    const matching = scoped(input.matching);
+    const shown = scoped(input.shown);
+    const unseen = input.unseen === undefined ? matching : scoped(input.unseen);
+    const invalid = matching.some(
+      ({ entry }) =>
+        !validateTitle(entry.title, { allowUrl: input.allowUrl }).ok ||
+        !validateBody(entry.body, { allowUrl: input.allowUrl }).ok,
+    );
+    const reason: MemoryReason = invalid
+      ? "invalid-data"
+      : matching.length === 0
+        ? "no-match"
+        : shown.length === 0 || shown.length < unseen.length
+          ? input.unseen !== undefined && unseen.length === 0
+            ? "seen"
+            : "limit"
+          : "ok";
+    return learningResult(
+      result.scope as "repo" | "common" | "shared",
+      input.phase,
+      reason,
+      shown.length > 0 && (reason === "invalid-data" || reason === "limit"),
+    );
+  });
+}
 
 const toLocalEntry = (entry: LearningEntry): EffectiveLocalEntry => ({
   id: entry.id,
@@ -115,15 +232,6 @@ const toLearningEntry = (viewEntry: EffectiveViewEntry): LearningEntry => {
   };
 };
 
-const readLocalEntries = (
-  store: string,
-  key: string,
-): readonly EffectiveLocalEntry[] | null => {
-  const read = readLearnings(store, key);
-  if (!read.ok) return null;
-  return read.value.entries.map(toLocalEntry);
-};
-
 // 永続化済みの machine ID を読むだけ（hook では作らない・書かない）。
 // 読めないときは null。同一 origin の判定は machineId が揃ったときだけ行う。
 const readPersistedMachineId = (store: string): string | null => {
@@ -158,8 +266,14 @@ export function loadEffectiveInjection(input: {
   repoKey: string;
   runGit: RunGit;
 }): EffectiveInjection {
-  const localRepo = readLocalEntries(input.store, input.repoKey);
-  const localCommon = readLocalEntries(input.store, COMMON_KEY);
+  const repoRead = readLearnings(input.store, input.repoKey);
+  const commonRead = readLearnings(input.store, COMMON_KEY);
+  const localRepo = repoRead.ok
+    ? repoRead.value.entries.map(toLocalEntry)
+    : null;
+  const localCommon = commonRead.ok
+    ? commonRead.value.entries.map(toLocalEntry)
+    : null;
   const view = loadEffectiveLearnings({
     home: input.home,
     cwd: input.cwd,
@@ -184,6 +298,18 @@ export function loadEffectiveInjection(input: {
     ambiguous: new Set(view.ambiguousIds),
     localRepoReadable: localRepo !== null,
     localCommonReadable: localCommon !== null,
+    readResults: [
+      localReadResult(repoRead, "repo"),
+      ...(commonRead.ok &&
+      !commonRead.value.readOnly &&
+      view.common.length === 0 &&
+      view.suppressed.some((item) => item.reason === "foreign-source")
+        ? [learningResult("common", "pre", "policy")]
+        : [localReadResult(commonRead, "common")]),
+      ...(view.route.kind === "routed"
+        ? [learningResult("shared", "pre", sharedReadReason(view.shared))]
+        : []),
+    ],
   };
 }
 
@@ -213,6 +339,10 @@ function localInjection(store: string, repoKey: string): EffectiveInjection {
     ambiguous: new Set(),
     localRepoReadable: repoRead.ok,
     localCommonReadable: commonRead.ok,
+    readResults: [
+      localReadResult(repoRead, "repo"),
+      localReadResult(commonRead, "common"),
+    ],
   };
 }
 
@@ -346,28 +476,48 @@ function overlapsProtected(cwd: string, protectedPaths: readonly string[]) {
 // 描いた文を返す。null は「何も出さない」で、state・store・git のどれが失敗してもここへ畳む
 // （hook は何も止めない）
 export function injectScene(input: InjectSceneInput): string | null {
+  return injectSceneDetailed(input).text;
+}
+
+export function injectSceneDetailed(
+  input: InjectSceneInput,
+): MemoryRead<string | null> {
+  const phase: MemoryPhase = input.kind === "path" ? "path" : "pre";
+  const stopped = (reason: MemoryReason): MemoryRead<string | null> => ({
+    text: null,
+    results: [learningResult("repo", phase, reason)],
+  });
+  let gitFailed = false;
+  const runGit: RunGit = (args, cwd) => {
+    const result = input.runGit(args, cwd);
+    if (!result.ok) gitFailed = true;
+    return result;
+  };
   try {
     if (!isSafeSessionId(input.sessionId) || !isValidAgentId(input.agent))
-      return null;
-    if (!isAbsolute(input.cwd) || hasControlChars(input.cwd)) return null;
+      return stopped("policy");
+    if (!isAbsolute(input.cwd) || hasControlChars(input.cwd))
+      return stopped("unknown-scope");
     if (
       input.protectedPaths.length > 0 &&
       overlapsProtected(input.cwd, input.protectedPaths)
     )
-      return null;
-    if (!existsSync(join(input.store, ".git"))) return null;
+      return stopped("protected");
+    if (!existsSync(join(input.store, ".git"))) return stopped("no-clone");
 
     const { stateDir, store, sessionId, agent, kind } = input;
     const cache = readCache(stateDir, sessionId);
-    if (cache === null) return null;
+    if (cache === null) return stopped("store-unreadable");
     let repo: Omit<SceneCacheEntry, "cwd"> | null =
       [...cache.entries].reverse().find((e) => e.cwd === input.cwd) ?? null;
     if (repo === null) {
-      if (cache.lineCount >= MAX_CACHE_LINES) return null;
-      repo = resolveRepo(input.cwd, input.runGit);
-      if (repo === null) return null;
+      if (cache.lineCount >= MAX_CACHE_LINES) return stopped("limit");
+      repo = resolveRepo(input.cwd, runGit);
+      if (repo === null)
+        return stopped(gitFailed ? "git-failed" : "unknown-scope");
       const entry = { cwd: input.cwd, ...repo };
-      if (!appendCache(stateDir, sessionId, entry)) return null;
+      if (!appendCache(stateDir, sessionId, entry))
+        return stopped("store-unreadable");
     }
 
     // 有効ビューを使う入口では source identity も再確認する。toplevel だけを
@@ -376,27 +526,70 @@ export function injectScene(input: InjectSceneInput): string | null {
       input.effective &&
       cache.entries.some((entry) => entry.cwd === input.cwd)
     ) {
-      const currentKey = resolveRepoKey(input.cwd, input.runGit);
-      if (currentKey === null) return null;
+      const currentKey = resolveRepoKey(input.cwd, runGit);
+      if (currentKey === null)
+        return stopped(gitFailed ? "git-failed" : "unknown-scope");
       if (currentKey !== repo.repoKey) {
         repo = { ...repo, repoKey: currentKey };
         if (!appendCache(stateDir, sessionId, { cwd: input.cwd, ...repo }))
-          return null;
+          return stopped("store-unreadable");
       }
     }
 
     const situations = input.situations(repo.toplevel);
-    if (situations.length === 0) return null;
+    if (situations.length === 0) return stopped("no-match");
 
     const injection = input.effective
       ? input.effective({ repoKey: repo.repoKey, cwd: input.cwd })
       : localInjection(store, repo.repoKey);
-    if (injection === null) return null;
+    if (injection === null) return stopped("policy");
     const candidates = injectionCandidates(injection, situations, input.now);
-    if (candidates.length === 0) return null;
+    const entriesFor = (items: readonly Candidate[]) =>
+      [...injection.repo, ...injection.common].filter((item) =>
+        items.some(
+          (candidate) =>
+            candidate.entry === item.entry &&
+            candidate.fileKey === item.fileKey &&
+            candidate.ref ===
+              (item.reference === null
+                ? undefined
+                : formatEntryReference(item.reference)),
+        ),
+      );
+    const matching = entriesFor(candidates);
+    const detailed = (
+      text: string | null,
+      shown: readonly EffectiveInjectionEntry[],
+      unseen?: readonly EffectiveInjectionEntry[],
+    ): MemoryRead<string | null> => ({
+      text,
+      results: injectionResults(injection, {
+        phase,
+        matching,
+        shown,
+        ...(unseen === undefined ? {} : { unseen }),
+        allowUrl: false,
+      }),
+    });
+    if (candidates.length === 0) return detailed(null, []);
 
     const injected = readInjected(stateDir, sessionId);
-    if (injected === null) return null;
+    if (injected === null) return stopped("store-unreadable");
+    const blocking: readonly InjectionKind[] =
+      kind === "fail" ? ["fail"] : ["pre", "path"];
+    const already = new Set(
+      injected.records
+        .filter(
+          (record) => record.agent === agent && blocking.includes(record.kind),
+        )
+        .map((record) => record.ref ?? record.id),
+    );
+    const unseen = entriesFor(
+      candidates.filter(
+        (candidate) =>
+          !already.has(candidate.key ?? candidate.ref ?? candidate.entry.id),
+      ),
+    );
     const { selected, remainingBytes } = selectInjectable({
       candidates,
       injected,
@@ -409,7 +602,15 @@ export function injectScene(input: InjectSceneInput): string | null {
       remainingBytes,
       input.hint,
     );
-    if (rendered.text === null) return null;
+    if (rendered.text === null) {
+      // 全体の件数・バイト枠を使い切ったときは、既出より上限を優先する。
+      const remaining =
+        injected.totalCount >= SESSION_MAX_ITEMS ||
+        injected.totalBytes >= SESSION_MAX_BYTES
+          ? matching
+          : unseen;
+      return detailed(null, [], remaining);
+    }
 
     // 文を返す前に記録する。書けなければ出さない（上限と重複抑止が外れるより、出さない方を選ぶ）
     // 同じ ID の候補が複数選ばれた場合は、どちらの参照か決められないので書かない
@@ -444,7 +645,8 @@ export function injectScene(input: InjectSceneInput): string | null {
               bytes: item.bytes,
               ref: referenceText,
             };
-      if (!appendInjected(stateDir, sessionId, record)) return null;
+      if (!appendInjected(stateDir, sessionId, record))
+        return stopped("store-unreadable");
     }
     // 記録は指標で安全の仕組みではない。書けなくても文は返す
     recordInjections(store, {
@@ -457,8 +659,16 @@ export function injectScene(input: InjectSceneInput): string | null {
       }),
       reader: input.reader,
     });
-    return rendered.text;
+    return detailed(
+      rendered.text,
+      entriesFor(
+        selected.filter((candidate) =>
+          rendered.items.some((item) => item.id === candidate.entry.id),
+        ),
+      ),
+      unseen,
+    );
   } catch {
-    return null;
+    return stopped("store-unreadable");
   }
 }

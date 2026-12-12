@@ -157,3 +157,12 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-contract-observation.test.ts > contract XH-2: single completion
   - unit/document-workflow-contract-observation.test.ts > contract XH-2: unsafe targets
   - unit/document-workflow-contract-observation.test.ts > contract XH-2: private records
+- XH-3: 学び、個人記憶、作業場の取得結果に出所と共有範囲を示す。取得不能と該当なしを区別し、承認には使わない。
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: personal index
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: registered paths
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: board data stays untrusted
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: board scope
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: board failures
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: learning sources
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: operation delivery
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: write boundaries

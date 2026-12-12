@@ -148,9 +148,9 @@ export function readEntries(
   }
   const lines = raw.split("\n");
   // 改行で終わっていない最後の行は書きかけとして捨てる
-  lines.pop();
+  const incomplete = lines.pop();
   const entries: Entry[] = [];
-  let skipped = 0;
+  let skipped = incomplete?.trim() ? 1 : 0;
   const cutoff = now.getTime() - ENTRY_TTL_MS;
   for (const line of lines) {
     if (line.trim() === "") continue;
@@ -166,7 +166,11 @@ export function readEntries(
       continue;
     }
     const at = Date.parse(parsed.ts);
-    if (!Number.isFinite(at) || at < cutoff) continue;
+    if (!Number.isFinite(at)) {
+      skipped += 1;
+      continue;
+    }
+    if (at < cutoff) continue;
     entries.push(parsed);
   }
   return { entries, skipped };
@@ -187,10 +191,26 @@ export function boardStamp(
   root: string,
   board: string,
 ): { mtimeMs: number; size: number } | null {
+  return boardStampDetailed(root, board).stamp;
+}
+
+export function boardStampDetailed(
+  root: string,
+  board: string,
+): {
+  stamp: { mtimeMs: number; size: number } | null;
+  unreadable: boolean;
+} {
   try {
     const st = statSync(boardPath(root, board));
-    return { mtimeMs: st.mtimeMs, size: st.size };
-  } catch {
-    return null;
+    return {
+      stamp: { mtimeMs: st.mtimeMs, size: st.size },
+      unreadable: false,
+    };
+  } catch (error) {
+    return {
+      stamp: null,
+      unreadable: (error as NodeJS.ErrnoException).code !== "ENOENT",
+    };
   }
 }
