@@ -177,3 +177,18 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-contract-selection.test.ts > contract XH-5: selected responses
   - unit/document-workflow-contract-selection.test.ts > contract XH-5: launch verification
   - unit/document-workflow-contract-selection.test.ts > contract XH-5: launch recovery
+- XH-6: 共通原則を3つの指示に反映し、判断と操作の証跡を分ける。未観測のケースも集計に含める。
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: tracked blocks
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: preserve modes
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: fixed template
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: render failures
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: marker errors
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: unsafe targets
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: restore originals
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: retain backups
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: concurrent edits
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: CLI defaults
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: shared safeguards
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: harness boundaries
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: evidence boundaries
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: replay accounting
