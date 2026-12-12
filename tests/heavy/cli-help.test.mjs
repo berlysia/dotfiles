@@ -147,6 +147,11 @@ const ROWS = [
   },
   { key: "plamo-translate", expect: "plamo-translate", word: "使い方" },
   {
+    key: "repo-handoff",
+    expect: "repo-handoff",
+    subs: ["list", "show", "note", "clone", "open"],
+  },
+  {
     key: "self-memory",
     expect: "self-memory",
     subs: ["index", "show", "status", "pull", "propose"],
@@ -245,6 +250,10 @@ const PROBES = [
   ...["index", "show", "status", "pull", "propose"].map((sub) => [
     "self-memory",
     [sub, "-h"],
+  ]),
+  ...["list", "show", "note", "clone", "open"].map((sub) => [
+    "repo-handoff",
+    [sub, "--help"],
   ]),
   ...["index", "search", "read", "pull"].map((sub) => [
     "session-recall",
@@ -382,6 +391,10 @@ before(() => {
   link(
     join(REPO, "home/dot_local/share/japanese-check"),
     join(fakeHome, ".local/share/japanese-check"),
+  );
+  link(
+    join(REPO, "home/dot_local/share/repo-handoff"),
+    join(fakeHome, ".local/share/repo-handoff"),
   );
   link(
     join(REPO, "home/dot_local/share/session-recall"),

@@ -78,6 +78,7 @@
 - [x] casm
 - [x] agent-knowledge
 - [x] self-memory
+- [x] repo-handoff
 
 ## External
 

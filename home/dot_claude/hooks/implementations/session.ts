@@ -44,6 +44,7 @@ import {
   readDueIndex,
 } from "../lib/due-notice.ts";
 import { buildDependencyNotice } from "../lib/dependency-notice.ts";
+import { buildRepoHandoffNotice } from "../lib/repo-handoff-notice.ts";
 import {
   resolvePasswdHome,
   type HomeResult,
@@ -691,10 +692,24 @@ const hook = defineHook({
       } catch (error) {
         console.error("knowledge notice failed:", error);
       }
+      // repository の外で始まったセッションには、作業を repo-handoff で引き継ぐよう伝える。
+      // モデルが選ぶための案内なので additionalContext だけに入れる
+      let handoffNotice: string | null = null;
+      if (!isWorkerSession(process.env)) {
+        try {
+          handoffNotice = buildRepoHandoffNotice(
+            context.input.cwd,
+            getHomeDir(),
+            process.env,
+          );
+        } catch (error) {
+          console.error("repo-handoff notice failed:", error);
+        }
+      }
       const additionalContext = mergeAdditionalContext(
         learningsContext,
         feedbackLine,
-        [knowledgeContext, dependencyNotice, dueLine],
+        [knowledgeContext, dependencyNotice, dueLine, handoffNotice],
       );
       return context.json({
         event: "SessionStart",

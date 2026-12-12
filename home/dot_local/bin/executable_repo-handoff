@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# repo-handoff: タスクを渡す repository を選ぶ材料を出し、選んだ repository で agent を起動する。
+# Deployed by chezmoi at ~/.local/bin/repo-handoff; logic lives at
+# ~/.local/share/repo-handoff/main.ts.
+exec bun --config=/dev/null --no-env-file --no-install run --silent "${HOME}/.local/share/repo-handoff/main.ts" "$@"
