@@ -44,6 +44,7 @@ import {
 } from "../home/dot_local/share/delegation/store.ts";
 import {
   buildRoute,
+  chooseConstrainedRoute,
   DESTINATIONS,
   recordRuleOne,
 } from "../home/dot_local/share/delegation/route.ts";
@@ -51,7 +52,12 @@ import {
   foldedAsOf,
   groupsForCell,
 } from "../home/dot_local/share/delegation/aggregate.ts";
-import { destinationDisplay } from "../home/dot_local/share/delegation/destinations.ts";
+import {
+  allowedCandidate,
+  candidateOrder,
+  candidateSpec,
+  destinationDisplay,
+} from "../home/dot_local/share/delegation/destinations.ts";
 import { WEEK_MINS } from "../home/dot_local/share/ai-usage/summary.ts";
 
 const main = new URL(
@@ -371,7 +377,7 @@ function sandbox() {
       child.stderr.on("data", (d) => (stderr += d));
       child.on("close", (status) => resolve({ status, stdout, stderr }));
     });
-  const run = async (args, now = NOW, extraEnv = {}) => {
+  const run = async (args, now = NOW, extraEnv = {}, input = "") => {
     let stdout = "";
     let stderr = "";
     const status = await runCli(args, {
@@ -384,7 +390,7 @@ function sandbox() {
         ...extraEnv,
       },
       cwd: process.cwd(),
-      stdin: Readable.from([]),
+      stdin: Readable.from([input]),
       stdout: {
         write: (s) => {
           stdout += s;
@@ -1606,7 +1612,7 @@ test("route detects Codex, honors explicit Claude and rejects an unknown harness
   }
 });
 
-function routeOut({
+function routeInput({
   harness,
   kind = "impl",
   size = "M",
@@ -1625,7 +1631,7 @@ function routeOut({
     NOWD,
     MINS,
   );
-  return buildRoute({
+  return {
     harness,
     kind,
     size,
@@ -1646,8 +1652,392 @@ function routeOut({
     due: null,
     windowMinsMissing: false,
     usageMissing: false,
-  }).join("\n");
+  };
 }
+
+function routeOut(options) {
+  return buildRoute(routeInput(options)).join("\n");
+}
+
+describe("constrained delegation selection", () => {
+  const capability = (id, overrides = {}) => ({
+    id,
+    via: id === "sonnet" ? "native" : "casm",
+    available: true,
+    readOnly: true,
+    canWrite: false,
+    sendAllowed: true,
+    evidence: true,
+    costMicros: 100,
+    ...overrides,
+  });
+  const select = (candidates, options = {}, operation = "read") =>
+    chooseConstrainedRoute(routeInput(options), {
+      v: 1,
+      operation,
+      candidates,
+    });
+  const availablePace = (weeklyLag, overrides = {}) => ({
+    fiveHour: "under",
+    weekly: "under",
+    weeklyLag,
+    fiveHourResetsAt: iso(nowMs + HOUR),
+    weeklyResetsAt: iso(nowMs + 4 * DAY),
+    ...overrides,
+  });
+  const equalPaces = {
+    claude: availablePace(20),
+    codex: availablePace(20),
+  };
+
+  it("shares model definitions and the existing kind-specific candidate order", () => {
+    assert.deepEqual(candidateOrder("impl"), [
+      "codex-terra",
+      "codex-sol",
+      "codex-luna-max",
+      "sonnet",
+    ]);
+    assert.deepEqual(candidateOrder("review"), [
+      "codex-luna-max",
+      "codex-terra",
+      "sonnet",
+    ]);
+    assert.deepEqual(candidateSpec("sonnet"), {
+      provider: "claude",
+      model: "sonnet",
+      effort: null,
+    });
+    for (const id of Object.keys(DESTINATIONS)) {
+      const spec = candidateSpec(id);
+      assert.equal(spec.model, DESTINATIONS[id].match.model);
+      assert.equal(spec.effort, DESTINATIONS[id].match.effort);
+      assert.equal(spec.provider, DESTINATIONS[id].provider);
+    }
+    assert.equal(
+      allowedCandidate("claude", "impl", "codex-terra", "native"),
+      false,
+    );
+    assert.equal(
+      allowedCandidate("claude", "impl", "codex-terra", "casm"),
+      true,
+    );
+    for (const via of ["native", "casm"])
+      assert.equal(allowedCandidate("codex", "impl", "codex-terra", via), true);
+    assert.equal(
+      allowedCandidate("codex", "review", "sonnet", "native"),
+      false,
+    );
+    assert.equal(
+      allowedCandidate("claude", "review", "codex-sol", "casm"),
+      false,
+    );
+  });
+
+  it("never revives an excluded provider, destination or Claude default", () => {
+    for (const [candidates, excluded] of [
+      [[capability("sonnet")], ["claude"]],
+      [[capability("sonnet")], ["sonnet"]],
+      [[capability("codex-terra")], ["codex-terra"]],
+      [[capability("codex-terra")], ["codex"]],
+    ])
+      assert.deepEqual(select(candidates, { excluded: new Set(excluded) }), {
+        v: 1,
+        status: "no-candidate",
+      });
+    assert.equal(
+      select([capability("sonnet"), capability("codex-terra")], {
+        excluded: new Set(["claude"]),
+      }).id,
+      "codex-terra",
+    );
+  });
+
+  it("filters unavailable, unauthorized and unknown capabilities before ranking", () => {
+    for (const overrides of [
+      { available: false },
+      { available: null },
+      { sendAllowed: false },
+      { sendAllowed: null },
+      { readOnly: false },
+      { readOnly: null },
+      { canWrite: null },
+    ])
+      assert.deepEqual(select([capability("codex-terra", overrides)]), {
+        v: 1,
+        status: "no-candidate",
+      });
+    const result = select(
+      [
+        capability("codex-terra", { costMicros: 0 }),
+        capability("codex-sol", {
+          readOnly: false,
+          canWrite: true,
+          costMicros: 1000,
+        }),
+      ],
+      {},
+      "write",
+    );
+    assert.equal(result.id, "codex-sol");
+    assert.equal(result.costCompared, false);
+  });
+
+  it("requires read-only execution and independent evidence for reviews", () => {
+    for (const evidence of [null, false])
+      assert.deepEqual(
+        select([capability("codex-luna-max", { evidence })], {
+          kind: "review",
+        }),
+        { v: 1, status: "no-candidate" },
+      );
+    assert.deepEqual(
+      select(
+        [capability("codex-luna-max", { readOnly: false, canWrite: true })],
+        { kind: "review" },
+        "write",
+      ),
+      { v: 1, status: "no-candidate" },
+    );
+    assert.equal(
+      select([capability("codex-luna-max")], { kind: "review" }).id,
+      "codex-luna-max",
+    );
+  });
+
+  it("keeps configured routes and filters unsupported default candidates", () => {
+    for (const [candidates, options] of [
+      [[capability("codex-terra", { via: "native" })], { harness: "claude" }],
+      [[capability("sonnet")], { harness: "codex" }],
+      [[capability("sonnet", { via: "casm" })], { harness: "claude" }],
+      [[capability("codex-sol")], { kind: "review" }],
+      [[], {}],
+    ])
+      assert.deepEqual(select(candidates, options), {
+        v: 1,
+        status: "no-candidate",
+      });
+    assert.equal(
+      select([capability("codex-terra", { via: "native" })], {
+        harness: "codex",
+      }).via,
+      "native",
+    );
+  });
+
+  it("uses prices only when every eligible path in the best weekly group is known", () => {
+    const candidates = [
+      capability("codex-terra", { costMicros: 500 }),
+      capability("codex-sol", { costMicros: 10 }),
+      capability("sonnet", { costMicros: 100 }),
+    ];
+    assert.deepEqual(select(candidates, { paceOverride: equalPaces }), {
+      v: 1,
+      status: "selected",
+      id: "codex-sol",
+      via: "casm",
+      provider: "codex",
+      model: "gpt-6.1-sol",
+      effort: "high",
+      costKnown: true,
+      costCompared: true,
+      missingCost: false,
+    });
+    candidates[2].costMicros = null;
+    const missing = select(candidates, { paceOverride: equalPaces });
+    assert.equal(missing.id, "codex-terra");
+    assert.equal(missing.costKnown, true);
+    assert.equal(missing.costCompared, false);
+    assert.equal(missing.missingCost, true);
+    candidates[0].costMicros = null;
+    assert.equal(
+      select(candidates, { paceOverride: equalPaces }).costKnown,
+      false,
+    );
+  });
+
+  it("preserves configured order on equal prices despite shuffled input", () => {
+    const result = select(
+      [
+        capability("sonnet"),
+        capability("codex-luna-max"),
+        capability("codex-sol"),
+        capability("codex-terra"),
+      ],
+      { paceOverride: equalPaces },
+    );
+    assert.equal(result.id, "codex-terra");
+    assert.equal(result.costCompared, true);
+    const research = select(
+      [capability("codex-terra"), capability("codex-luna-max")],
+      { kind: "research", paceOverride: equalPaces },
+    );
+    assert.equal(research.id, "codex-luna-max");
+  });
+
+  it("compares paths of one candidate and keeps native first when any price is missing", () => {
+    const options = { harness: "codex" };
+    const native = capability("codex-terra", {
+      via: "native",
+      costMicros: 200,
+    });
+    const casm = capability("codex-terra", { costMicros: 100 });
+    assert.equal(select([casm, native], options).via, "casm");
+    for (const costMicros of [null, 200]) {
+      const result = select([{ ...casm, costMicros }, native], options);
+      assert.equal(result.via, "native");
+      assert.equal(result.missingCost, costMicros === null);
+      assert.equal(result.costCompared, costMicros !== null);
+    }
+  });
+
+  it("does not let prices or missing costs in a lower weekly group override the best group", () => {
+    for (const costMicros of [0, null]) {
+      const result = select(
+        [
+          capability("codex-terra", { costMicros: 1000 }),
+          capability("sonnet", { costMicros }),
+        ],
+        {
+          paceOverride: {
+            codex: availablePace(20),
+            claude: availablePace(14.99),
+          },
+        },
+      );
+      assert.equal(result.id, "codex-terra");
+      assert.equal(result.costCompared, false);
+      assert.equal(result.missingCost, false);
+    }
+    assert.equal(
+      select(
+        [
+          capability("codex-terra", { costMicros: 1000 }),
+          capability("sonnet", { costMicros: 1 }),
+        ],
+        {
+          paceOverride: { codex: availablePace(20), claude: availablePace(15) },
+        },
+      ).id,
+      "sonnet",
+    );
+  });
+
+  it("prioritizes record quality over prices, including ties between models", () => {
+    const folded = foldedOf([
+      { adopted: 1, discarded: 4 },
+      { ...TERRA, adopted: 5 },
+      { ...SOL, adopted: 5 },
+    ]);
+    const candidates = [
+      capability("codex-terra", { costMicros: 500 }),
+      capability("codex-sol", { costMicros: 0 }),
+    ];
+    const result = select(candidates, { folded });
+    assert.equal(result.id, "codex-terra");
+    assert.equal(result.costCompared, false);
+    assert.equal(result.missingCost, false);
+    const paths = select(
+      [
+        ...candidates,
+        capability("codex-terra", { via: "native", costMicros: 100 }),
+      ],
+      {
+        harness: "codex",
+        folded: foldedOf([
+          { ...LUNA, adopted: 1, discarded: 4 },
+          { ...TERRA, adopted: 5 },
+          { ...SOL, adopted: 5 },
+        ]),
+      },
+    );
+    assert.equal(paths.id, "codex-terra");
+    assert.equal(paths.via, "native");
+    assert.equal(paths.costCompared, true);
+  });
+
+  it("uses the Codex Luna max baseline for a Codex caller", () => {
+    const folded = foldedOf([
+      { adopted: 5 },
+      { ...LUNA, adopted: 1, discarded: 4 },
+      { ...TERRA, adopted: 5 },
+      { ...SOL, adopted: 1, discarded: 4 },
+    ]);
+    const result = select(
+      [
+        capability("codex-terra", { costMicros: 1000 }),
+        capability("codex-sol", { costMicros: 0 }),
+      ],
+      { harness: "codex", folded },
+    );
+    assert.equal(result.id, "codex-terra");
+    assert.equal(result.costCompared, false);
+  });
+
+  it("distinguishes unknown quota from known waiting and selects another eligible provider", () => {
+    const candidates = [capability("codex-terra")];
+    for (const codex of [
+      availablePace(20, { fiveHour: "unknown" }),
+      availablePace(20, { weekly: "unknown" }),
+      availablePace(null),
+    ]) {
+      assert.deepEqual(select(candidates, { paceOverride: { codex } }), {
+        v: 1,
+        status: "wait",
+        reason: "unknown",
+      });
+      assert.equal(
+        select([...candidates, capability("sonnet")], {
+          paceOverride: { codex },
+        }).id,
+        "sonnet",
+      );
+    }
+    for (const codex of [
+      availablePace(20, { fiveHour: "ahead" }),
+      availablePace(20, { fiveHour: "exhausted" }),
+      availablePace(20, { weekly: "exhausted" }),
+      availablePace(null, { fiveHour: "exhausted", weekly: "exhausted" }),
+      availablePace(null, { fiveHour: "unknown", weekly: "exhausted" }),
+    ])
+      assert.deepEqual(select(candidates, { paceOverride: { codex } }), {
+        v: 1,
+        status: "wait",
+        reason: "quota",
+      });
+    assert.equal(
+      select(candidates, {
+        paceOverride: { codex: availablePace(20, { fiveHour: "absent" }) },
+      }).id,
+      "codex-terra",
+    );
+    assert.deepEqual(
+      select([...candidates, capability("sonnet")], {
+        paceOverride: {
+          codex: availablePace(20, { fiveHour: "unknown" }),
+          claude: availablePace(20, { fiveHour: "exhausted" }),
+        },
+      }),
+      { v: 1, status: "wait", reason: "unknown" },
+    );
+  });
+
+  it("does not return a failed path when the caller removes it before reselection", () => {
+    const native = capability("codex-terra", {
+      via: "native",
+      costMicros: 100,
+    });
+    const casm = capability("codex-terra", { costMicros: 200 });
+    assert.equal(select([native, casm], { harness: "codex" }).via, "native");
+    assert.equal(
+      select([{ ...native, available: false }, casm], { harness: "codex" }).via,
+      "casm",
+    );
+    assert.deepEqual(
+      select([{ ...native, available: false }], { harness: "codex" }),
+      { v: 1, status: "no-candidate" },
+    );
+  });
+});
 
 describe("route output: lookahead line and weekly lag", () => {
   it("lookahead still prints but weekly lag chooses the destination", () => {
@@ -3399,6 +3789,116 @@ describe("route --exclude names", () => {
       }
     } finally {
       sb.done();
+    }
+  });
+});
+
+describe("route --constraints CLI", () => {
+  const args = [
+    "route",
+    "--harness",
+    "codex",
+    "--kind",
+    "review",
+    "--size",
+    "L",
+    "--constraints",
+  ];
+  const candidate = {
+    id: "codex-luna-max",
+    via: "native",
+    available: true,
+    readOnly: true,
+    canWrite: false,
+    sendAllowed: true,
+    evidence: true,
+    costMicros: null,
+  };
+  const request = { v: 1, operation: "read", candidates: [candidate] };
+  const run = (sb, input, flags = args) =>
+    sb.run(
+      flags,
+      NOW,
+      {},
+      typeof input === "string" ? input : JSON.stringify(input),
+    );
+  it("returns one selected destination as data, preserving ordinary route output", async (t) => {
+    const sb = sandbox();
+    t.after(sb.done);
+    const normal = await sb.run(args.slice(0, -1));
+    assert.match(normal.stdout, /^delegation route v1\n/u);
+    const result = await run(sb, request);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.equal(result.stdout.trim().split("\n").length, 1);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      v: 1,
+      status: "selected",
+      id: candidate.id,
+      via: "native",
+      provider: "codex",
+      model: DESTINATIONS[candidate.id].match.model,
+      effort: DESTINATIONS[candidate.id].match.effort,
+      costKnown: false,
+      costCompared: false,
+      missingCost: true,
+    });
+  });
+  it("distinguishes no candidate from an unreadable usage window", async (t) => {
+    const sb = sandbox();
+    t.after(sb.done);
+    sb.setUsage(usageOf({ codex: "fail" }));
+    for (const [data, flags] of [
+      [{ ...request, candidates: [] }, args],
+      [{ ...request, candidates: [{ ...candidate, sendAllowed: null }] }, args],
+      [request, [...args, "--exclude=codex"]],
+      [request, [...args, "--exclude", candidate.id]],
+    ]) {
+      const result = await run(sb, data, flags);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        v: 1,
+        status: "no-candidate",
+      });
+    }
+    const blocked = await run(sb, request);
+    assert.equal(blocked.status, 0, blocked.stderr);
+    assert.deepEqual(JSON.parse(blocked.stdout), {
+      v: 1,
+      status: "wait",
+      reason: "unknown",
+    });
+  });
+  it("rejects malformed constraints without echoing inputs or returning a text recommendation", async (t) => {
+    const sb = sandbox();
+    t.after(sb.done);
+    const payload = "sensitive-input";
+    for (const invalid of [
+      "",
+      payload,
+      JSON.stringify(request).padEnd(65537, " "),
+      { ...request, operation: "write" },
+      { ...request, extra: payload },
+      [request],
+      JSON.stringify(request).repeat(2),
+    ]) {
+      const r = await run(sb, invalid);
+      assert.notEqual(r.status, 0);
+      assert.equal(r.stdout, "");
+      assert.ok(!r.stderr.includes(payload));
+    }
+    for (const malformed of [
+      ["route", ...args.slice(3)],
+      [...args, "--constraints"],
+      [...args, "--kind=impl"],
+      [...args, "--other"],
+      [...args, "extra"],
+      [...args.slice(0, -1), "--constraints=false"],
+      ["route", "--kind", "--constraints", "--size", "L", "--harness", "codex"],
+    ]) {
+      const r = await run(sb, request, malformed);
+      assert.notEqual(r.status, 0);
+      assert.equal(r.stdout, "");
     }
   });
 });

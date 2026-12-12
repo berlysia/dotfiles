@@ -195,6 +195,101 @@ function registeredFixture() {
 }
 
 describe("Codex workflow session and review evidence", () => {
+  it("requires a registered launch whenever requests are supplied, including an empty ledger", () => {
+    const f = fixture();
+    const options = {
+      session: f.session,
+      doc: DOC,
+      round: 1,
+      baseline: BASELINE,
+    };
+    assert.equal(collectCodexReviewRuns(options).length, 1);
+    for (const requests of [[], [registeredRequest()]]) {
+      assert.deepEqual(collectCodexReviewRuns({ ...options, requests }), []);
+    }
+  });
+  it("uses plain metadata only to corroborate the registered scope", () => {
+    for (const change of [
+      {},
+      { doc: "/other/plan.md" },
+      { round: 2 },
+      { reviewer: "scope-justification-reviewer" },
+    ]) {
+      const f = registeredFixture();
+      const metadata = { doc: DOC, round: 1, reviewer: REVIEWER, ...change };
+      const call = launch(
+        "call-1",
+        `workflow-review: ${JSON.stringify(metadata)}`,
+      );
+      call.payload.arguments = JSON.stringify({
+        task_name: f.request.taskName,
+        message: `workflow-review: ${JSON.stringify(metadata)}`,
+      });
+      f.put(f.parentPath, [
+        meta(PARENT),
+        call,
+        output(
+          "call-1",
+          JSON.stringify({ task_name: `/root/${f.request.taskName}` }),
+        ),
+      ]);
+      assert.equal(
+        collectCodexReviewRuns({
+          session: f.session,
+          doc: DOC,
+          round: 1,
+          baseline: BASELINE,
+          requests: [f.request],
+        }).length,
+        Object.keys(change).length === 0 ? 1 : 0,
+      );
+    }
+  });
+  it("accepts a separate execution using the same model and rejects conflicting child identities", () => {
+    const f = registeredFixture();
+    const options = {
+      session: f.session,
+      doc: DOC,
+      round: 1,
+      baseline: BASELINE,
+      requests: [f.request],
+    };
+    const metadata = childMeta();
+    metadata.payload.source = {
+      subagent: {
+        thread_spawn: {
+          parent_thread_id: PARENT,
+          agent_path: `/root/${f.request.taskName}`,
+        },
+      },
+    };
+    const parentMeta = meta(PARENT);
+    parentMeta.payload.model = "same-model";
+    metadata.payload.model = "same-model";
+    const call = launch();
+    call.payload.arguments = JSON.stringify({
+      task_name: f.request.taskName,
+      message: "encrypted",
+    });
+    f.put(f.parentPath, [
+      parentMeta,
+      call,
+      output(
+        "call-1",
+        JSON.stringify({ task_name: `/root/${f.request.taskName}` }),
+      ),
+    ]);
+    f.put(f.childPath, [metadata, start(), final(), complete()]);
+    assert.equal(collectCodexReviewRuns(options)[0]?.childSessionId, CHILD);
+    metadata.payload.session_id = PARENT;
+    f.put(f.childPath, [metadata, start(), final(), complete()]);
+    assert.deepEqual(collectCodexReviewRuns(options), []);
+    metadata.payload.id = PARENT;
+    const sameIdPath = join(f.childPath, "..", `rollout-copy-${PARENT}.jsonl`);
+    rmSync(f.childPath);
+    f.put(sameIdPath, [metadata, start(), final(), complete()]);
+    assert.throws(() => collectCodexReviewRuns(options), /ambiguous/);
+  });
   it("links encrypted spawn prompts through a CLI-registered nonce task name", () => {
     const f = registeredFixture();
     const options = {
@@ -486,6 +581,16 @@ describe("Codex workflow session and review evidence", () => {
       },
     ]);
     assert.equal(collect(f, 2)[0]?.callId, "call-2");
+    assert.deepEqual(
+      collectCodexReviewRuns({
+        session: f.session,
+        doc: DOC,
+        round: 2,
+        baseline: BASELINE,
+        requests: [],
+      }),
+      [],
+    );
   });
   it("does not reuse a turn already running when a same-second followup arrived", () => {
     const second = "2026-11-04T07:20:01.500Z";

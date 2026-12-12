@@ -84,6 +84,81 @@ function makeSession(overrides: Record<string, unknown> = {}) {
 }
 
 describe("workflow-casm pure helpers", () => {
+  it("rejects identical or unresolved native identities while keeping casm IDs separate", () => {
+    for (const [sessionId, entry, expected] of [
+      ["codex:native-1", makeSession(), 0],
+      ["codex:casm-11111111-1111-4111-8111-111111111111", makeSession(), 0],
+      [
+        "codex:native-1",
+        makeSession({ handle: "codex:another", aliases: [] }),
+        0,
+      ],
+      ["claude:native-1", makeSession({ model: "same-model" }), 1],
+      ["codex:parent-1", makeSession({ model: "same-model" }), 1],
+      ["native-1", makeSession(), 0],
+      ["11111111-1111-4111-8111-111111111111", makeSession(), 1],
+    ] as const) {
+      const req = makeReq({ session: sessionId });
+      assert.equal(
+        collectCasmReviewRuns({
+          probe: { sessions: [entry], supportsContractV1: true },
+          requests: [req],
+          doc: DOC,
+          round: 1,
+          sessionId,
+          projectRootReal: ROOT,
+        }).length,
+        expected,
+        sessionId,
+      );
+    }
+  });
+  it("requires the registered document, role, round and nonce as well as completed execution evidence", () => {
+    const req = makeReq({ promptSha256: SHA });
+    const valid = makeSession();
+    const badRequests = [
+      makeReq({ doc: "/other/spec.md" }),
+      makeReq({ reviewer: "scope-justification-reviewer" }),
+      makeReq({ round: 2 }),
+      makeReq({ nonce: "d".repeat(32) }),
+      makeReq({ session: "another-session" }),
+    ];
+    for (const request of badRequests) {
+      assert.deepEqual(
+        collectCasmReviewRuns({
+          probe: { sessions: [valid], supportsContractV1: true },
+          requests: [request],
+          doc: DOC,
+          round: 1,
+          sessionId: req.session,
+          projectRootReal: ROOT,
+        }),
+        [],
+      );
+    }
+    for (const entry of [
+      makeSession({ status: "failed" }),
+      makeSession({ finishedAt: null }),
+      makeSession({ finishedAt: BASELINE }),
+      makeSession({ startedAt: FINISHED }),
+      makeSession({ turns: [{ ...valid.turns[0], status: "running" }] }),
+      makeSession({ turns: [{ ...valid.turns[0], finishedAt: null }] }),
+      makeSession({ turns: [{ ...valid.turns[0], finishedAt: BASELINE }] }),
+      makeSession({ result: null }),
+    ]) {
+      assert.deepEqual(
+        collectCasmReviewRuns({
+          probe: { sessions: [entry], supportsContractV1: true },
+          requests: [req],
+          doc: DOC,
+          round: 1,
+          sessionId: req.session,
+          projectRootReal: ROOT,
+        }),
+        [],
+      );
+    }
+  });
   it("exports ledger constants and builds deterministic single-source headers", () => {
     assert.equal(CASM_REQUESTS, "reviewer-requests.casm.jsonl");
     assert.equal(CASM_RUNS, "reviewer-runs.casm.jsonl");
@@ -305,6 +380,34 @@ describe("workflow-casm pure helpers", () => {
       collectCasmReviewRuns({
         probe: {
           sessions: [valid, { ...valid, handle: "codex:native-2" }],
+          supportsContractV1: true,
+        },
+        requests: [req],
+        doc: DOC,
+        round: 1,
+        sessionId: "",
+        projectRootReal: ROOT,
+      }),
+      [],
+    );
+    // A running duplicate must stay in the candidate set until uniqueness is
+    // checked; its missing completion must not make the completed copy unique.
+    assert.deepEqual(
+      collectCasmReviewRuns({
+        probe: {
+          sessions: [
+            valid,
+            makeSession({
+              handle: "codex:running-copy",
+              nativeId: "running-copy",
+              status: "running",
+              finishedAt: null,
+              result: null,
+              turns: [
+                { ...valid.turns[0], status: "running", finishedAt: null },
+              ],
+            }),
+          ],
           supportsContractV1: true,
         },
         requests: [req],

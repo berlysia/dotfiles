@@ -34,10 +34,19 @@ import {
 } from "./pace.ts";
 import {
   DESTINATIONS,
+  IMPLEMENTATION_KINDS,
+  candidateOrder,
+  candidateSpec,
   destinationDisplay,
   type Destination,
   type DestinationName,
 } from "./destinations.ts";
+import {
+  eligibleCandidates,
+  type Candidate,
+  type SelectionRequest,
+  type SelectionResult,
+} from "./selection.ts";
 import type { Folded, ReviewDue, SkipCounts } from "./store.ts";
 import { reviewPromptLine } from "./store.ts";
 
@@ -66,7 +75,7 @@ function baselineStats(
 }
 /** Every destination is a codex row; route reads these fields from it. */
 type Row = Pick<Destination, "match" | "variant" | "label"> & {
-  name: string;
+  name: DestinationName;
   provider?: External;
 };
 
@@ -102,7 +111,6 @@ export type RouteInput = {
   usageMissing: boolean;
 };
 
-const IMPLEMENTATION_KINDS = new Set(["impl", "mechanical"]);
 type Usable = (d: Row) => boolean;
 const anyUsable: Usable = () => true;
 
@@ -114,10 +122,10 @@ function externalOrder(
   kind: string,
   usable: Usable = anyUsable,
 ): Destination[] {
-  const names: DestinationName[] = IMPLEMENTATION_KINDS.has(kind)
-    ? ["codex-terra", "codex-sol", "codex-luna-max"]
-    : ["codex-luna-max", "codex-terra"];
-  return names.map((n) => DESTINATIONS[n]).filter((d) => usable(d));
+  return candidateOrder(kind)
+    .filter((name) => name !== "sonnet")
+    .map((name) => DESTINATIONS[name])
+    .filter((destination) => usable(destination));
 }
 
 type Chosen = {
@@ -275,6 +283,7 @@ function ruleTwo(
   kind: string,
   usable: Usable,
   harness: CallerHarness,
+  sonnetUsable = true,
 ): RuleTwoResult {
   const claude = baselineStats(groups, harness);
   const ordered = externalOrder(kind, usable);
@@ -294,7 +303,8 @@ function ruleTwo(
 
   const candidates: LagCandidate[] = [];
   const sonnet = lagCandidate("sonnet", paces);
-  if (harness === "claude" && sonnet !== null) candidates.push(sonnet);
+  if (harness === "claude" && sonnetUsable && sonnet !== null)
+    candidates.push(sonnet);
   for (const dest of ordered) {
     const candidate = lagCandidate(dest.name, paces);
     if (candidate === null) {
@@ -600,6 +610,135 @@ export function chooseRoute(input: RouteInput): RouteChoice {
     destination:
       pick.destination === null ? null : DESTINATIONS[pick.destination],
   };
+}
+
+/** Costs can break ties only within this already eligible, equally ranked set. */
+function selectConstrainedCandidate(candidates: Candidate[]): SelectionResult {
+  const missingCost = candidates.some(
+    (candidate) => candidate.costMicros === null,
+  );
+  const costCompared = candidates.length > 1 && !missingCost;
+  const ranked = costCompared
+    ? [...candidates].sort((a, b) =>
+        a.costMicros === null || b.costMicros === null
+          ? 0
+          : a.costMicros - b.costMicros,
+      )
+    : candidates;
+  const selected = ranked[0];
+  if (selected === undefined) return { v: 1, status: "no-candidate" };
+  return {
+    v: 1,
+    status: "selected",
+    id: selected.id,
+    via: selected.via,
+    ...candidateSpec(selected.id),
+    costKnown: selected.costMicros !== null,
+    costCompared,
+    missingCost,
+  };
+}
+
+/** Constraint selection suggests a destination; it never authorizes a launch. */
+export function chooseConstrainedRoute(
+  input: RouteInput,
+  request: SelectionRequest,
+): SelectionResult {
+  const harness = input.harness ?? "claude";
+  const order = candidateOrder(input.kind);
+  const candidates = eligibleCandidates(
+    request,
+    harness,
+    input.kind,
+    input.excluded,
+  ).sort(
+    (a, b) =>
+      order.indexOf(a.id) - order.indexOf(b.id) ||
+      Number(a.via === "casm") - Number(b.via === "casm"),
+  );
+  if (candidates.length === 0) return { v: 1, status: "no-candidate" };
+  const paceFor = (candidate: Candidate) =>
+    input.paces[candidateSpec(candidate.id).provider];
+  const availability = (
+    candidate: Candidate,
+  ): "usable" | "unknown" | "quota" => {
+    const pace = paceFor(candidate);
+    if (
+      pace.fiveHour === "ahead" ||
+      pace.fiveHour === "exhausted" ||
+      pace.weekly === "exhausted"
+    )
+      return "quota";
+    if (
+      pace.fiveHour === "unknown" ||
+      pace.weekly === "unknown" ||
+      pace.weeklyLag === null
+    )
+      return "unknown";
+    return "usable";
+  };
+  const usableCandidates = candidates.filter(
+    (candidate) => availability(candidate) === "usable",
+  );
+  if (usableCandidates.length === 0)
+    return {
+      v: 1,
+      status: "wait",
+      reason: candidates.some(
+        (candidate) => availability(candidate) === "unknown",
+      )
+        ? "unknown"
+        : "quota",
+    };
+  const ids = new Set(usableCandidates.map((candidate) => candidate.id));
+  const usable: Usable = (destination) => ids.has(destination.name);
+  const { kind, size, now, folded, paces } = input;
+  const groups = groupsForCell(folded, kind, size, now, DEFAULT_SINCE_DAYS);
+  const recordPick = pickByRecords(
+    groups,
+    kind,
+    (destination) =>
+      usable(destination) && bothUnder(paces[destination.provider]),
+    harness,
+  );
+  if (recordPick !== null)
+    return selectConstrainedCandidate(
+      usableCandidates.filter(
+        (candidate) => candidate.id === recordPick.dest.name,
+      ),
+    );
+  const weekly = ruleTwo(
+    groups,
+    paces,
+    kind,
+    usable,
+    harness,
+    ids.has("sonnet"),
+  );
+  const first = weekly.candidates[0];
+  if (first !== undefined) {
+    const maximum = Math.max(
+      ...weekly.candidates.map((candidate) => candidate.weeklyLag),
+    );
+    const tied = new Set(
+      weekly.candidates
+        .filter((candidate) => candidate.weeklyLag >= maximum - LAG_TIE_POINTS)
+        .map((candidate) => candidate.destination),
+    );
+    return selectConstrainedCandidate(
+      usableCandidates.filter((candidate) => tied.has(candidate.id)),
+    );
+  }
+  // Keep the existing default, but only if that candidate passed every gate.
+  const fallback =
+    harness === "claude"
+      ? usableCandidates.find((candidate) => candidate.id === "sonnet")
+      : usableCandidates.find((candidate) => bothUnder(paceFor(candidate)));
+  return fallback === undefined
+    ? { v: 1, status: "no-candidate" }
+    : selectConstrainedCandidate(
+        usableCandidates.filter((candidate) => candidate.id === fallback.id),
+      );
 }
 
 /** Everything printed is an enum, a number, or a display name: never stored free text. */

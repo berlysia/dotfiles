@@ -139,8 +139,10 @@ it("contract DW-11: a review request is not evidence; the completed reviewer ses
     assert.equal(f.run("sync", "plan.md").status, 0);
     assert.equal(f.read("reviewer-runs.codex.jsonl"), "");
 
-    const launchAt = iso(-60_000);
-    const finishAt = iso(-50_000);
+    // The real CLI just registered this reviewer. Its simulated launch must
+    // follow registration, and completion must be strictly after launch.
+    const launchAt = iso(0);
+    const finishAt = new Date(Date.parse(launchAt) + 1).toISOString();
     f.put(f.rollout, [
       f.meta,
       {

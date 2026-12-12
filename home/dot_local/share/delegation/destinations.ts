@@ -6,12 +6,52 @@
 import type { Effort } from "./schema.ts";
 
 export type DestinationName = "codex-terra" | "codex-sol" | "codex-luna-max";
+export type CandidateId = DestinationName | "sonnet";
+export type Via = "native" | "casm";
+export const IMPLEMENTATION_KINDS: ReadonlySet<string> = new Set([
+  "impl",
+  "mechanical",
+]);
+
+/** Existing preference order; native precedes casm for a single candidate. */
+export function candidateOrder(kind: string): readonly CandidateId[] {
+  return IMPLEMENTATION_KINDS.has(kind)
+    ? ["codex-terra", "codex-sol", "codex-luna-max", "sonnet"]
+    : ["codex-luna-max", "codex-terra", "sonnet"];
+}
+
+export function allowedCandidate(
+  harness: "claude" | "codex",
+  kind: string,
+  id: CandidateId,
+  via: Via,
+): boolean {
+  if (!candidateOrder(kind).includes(id)) return false;
+  if (id === "sonnet") return harness === "claude" && via === "native";
+  return harness === "codex" || via === "casm";
+}
+
+export function candidateSpec(id: CandidateId): {
+  provider: "claude" | "codex";
+  model: string;
+  effort: string | null;
+} {
+  if (id === "sonnet")
+    return { provider: "claude", model: "sonnet", effort: null };
+  const destination = DESTINATIONS[id];
+  return {
+    provider: destination.provider,
+    model: destination.match.model,
+    effort: destination.match.effort,
+  };
+}
+
 export type Destination = {
   name: DestinationName;
   /** Which ai-usage window the destination draws on. */
   provider: "codex";
   /** Records counted for the destination: every field given must equal. */
-  match: { harness: string; model?: string; effort?: string };
+  match: { harness: string; model: string; effort: Effort };
   variant?: Effort;
   effortTrials?: readonly Effort[];
   /** Fixed short name for summaries. */

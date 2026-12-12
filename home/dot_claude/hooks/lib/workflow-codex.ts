@@ -509,6 +509,9 @@ export function collectCodexReviewRuns(options: {
       options.requests ?? [],
       session.sessionId,
     );
+    // sync always supplies requests, including an empty ledger. Plain prompt
+    // metadata can corroborate a registration, but cannot create fresh evidence.
+    if (options.requests !== undefined && registered === null) return false;
     if (
       registered &&
       (epoch(registered.baseline) !== since ||
@@ -551,6 +554,9 @@ export function collectCodexReviewRuns(options: {
     if (
       !childId ||
       !isValidSessionId(childId) ||
+      childId === session.sessionId ||
+      (child.meta.session_id !== undefined &&
+        child.meta.session_id !== childId) ||
       !child.path.endsWith(`-${childId}.jsonl`)
     )
       continue;

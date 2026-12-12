@@ -171,3 +171,9 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-contract-quality.test.ts > contract XH-4: workflow note exclusion
   - unit/document-workflow-contract-quality.test.ts > contract XH-4: missing CLI and partial checks
   - unit/document-workflow-contract-quality.test.ts > contract XH-4: current body and comparison source
+- XH-5: 能力と権限で候補を絞る。起動前に選定先を照合し、起動が不明なら再試行しない。
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: invalid requests
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: required capabilities
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: selected responses
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: launch verification
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: launch recovery

@@ -273,6 +273,10 @@ Codex は起動前の `review-request` と、`sync <doc>` が読む実起動・�
 
 operator guide の共通フロー 5.4 と 6 の詳細である。
 
+選定と独立性の確認は別に行う。読み取り専用の強制や送信先の固定が必要な場合は、model-offloading の「権限や費用を指定して選ぶ場合」に従う。制約付きの結果には下記の通常経路の代替先や試行 effort を適用しない。casm-route v1 はプロジェクトの別候補に切り替わる場合がある。選定した相手に固定できなければ起動しない。
+
+起動結果が不明なら再起動を保留し、登録済みの依頼と実行記録を照合する。同じモデルでも別の実行であることを確認する。自己レビュー、未完了、別の役割や round の記録で不足を埋めない。正式な引き継ぎは既存の round の手順で確認する。必要な証跡が揃わなければ stamp の前で停止する。
+
 - round ごとに、reviewer を起動する前に `delegation route --harness <claude|codex> --kind review --size <S|M|L>` を 1 回引く。規模は文書の最初の `## Reviewer Outputs` より前の行数で、150 行以下が S、400 行以下が M、それより長ければ L である。round を重ねても規模が変わらないように、Reviewer Outputs はカウントしない。
 - **Claude Code**: 推奨が codex なら `reviewer-casm-run.ts` で起動する。
   手順は「casm 経由の独立レビュー（3 起点共通）」に従う。
@@ -298,7 +302,7 @@ Claude の reviewer 定義を使う場合は役割の指示本文を読む。
 
 3. 続けて役割・元オーダー・読む範囲を書き、編集せず独立レビューするよう依頼する。`collaboration.spawn_agent` の `task_name` は登録の返却値を変えず、`model` と `reasoning_effort` は route の推奨から指定する。モデルを指定するときは `fork_turns: "none"` とし、依頼だけで実行できる情報を渡す。返答の最後は `verdict: pass|needs-work|blocker` のいずれか 1 行にする。
 4. 差分レビューの前も `workflow-cli review-request <doc> --reviewer <slug> --target <既存 agent>` を順次実行する。返却の `target` を `collaboration.followup_task` に渡し、`message_prefix` を可能なら依頼の先頭に置く。現 round と文書で登録し直し、前の登録を流用しない。完了を待ち、Reviewer Outputs に結果を記す。
-5. `workflow-cli sync <doc>` → `stamp <doc> --verdict <…> --reviewers a+b` を実行する。sync は登録と親の call・成功 output、子の parent ID・agent path・完了結果を照合する。起動中・失敗・別 session/文書/round の証跡は使わない。平文の metadata 読み取りは旧経路との互換用で、通常は起動前登録を使う。rollout の形式が未知なら診断に従い、手書きで台帳を補わない。
+5. `workflow-cli sync <doc>` → `stamp <doc> --verdict <…> --reviewers a+b` を実行する。sync は登録と親の call・成功 output、子の parent ID・agent path・完了結果を照合する。起動中・失敗・別 session/文書/round の証跡は使わない。新たに記録する実行には起動前登録が必要である。平文の metadata だけでは登録の代わりにならない。過去の台帳と承認は書き換えない。rollout の形式が未知なら診断に従い、手書きで台帳を補わない。
 
 ## Claude Code の native reviewer と記録
 

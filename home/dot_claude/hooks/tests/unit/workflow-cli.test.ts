@@ -1696,6 +1696,180 @@ describe("workflow-cli: Codex scoped reviewer evidence", () => {
     );
   });
 
+  for (const scenario of [
+    "plain-only",
+    "registered",
+    "other-role",
+    "other-round",
+    "unregistered-followup",
+  ] as const) {
+    it(`sync accepts only preregistered matching executions: ${scenario}`, () => {
+      const { wf, deps } = codexApprovalFixture();
+      let taskName = "logic_validator";
+      if (scenario !== "plain-only") {
+        const result = runWorkflowCli(
+          ["review-request", "plan.md", "--reviewer", "logic-validator"],
+          deps,
+        );
+        assert.equal(result.exitCode, 0, result.stderr);
+        taskName = JSON.parse(result.stdout).task_name;
+      }
+      const doc = join(wf, "plan.md");
+      const at = (offset: number) =>
+        new Date(NOW.getTime() + offset).toISOString();
+      const event = (
+        type: string,
+        payload: Record<string, unknown>,
+        offset: number,
+      ) => ({ type, payload, timestamp: at(offset) });
+      const metadata = {
+        doc,
+        round: scenario === "other-round" ? 2 : 1,
+        reviewer:
+          scenario === "other-role"
+            ? "scope-justification-reviewer"
+            : "logic-validator",
+      };
+      const message = `workflow-review: ${JSON.stringify(metadata)}`;
+      const parentRows = [
+        event(
+          "session_meta",
+          {
+            id: deps.sessionId,
+            source: "cli",
+            cwd: deps.cwd,
+            model: "same-model",
+          },
+          0,
+        ),
+        event(
+          "response_item",
+          {
+            type: "function_call",
+            name: "spawn_agent",
+            call_id: "spawn-1",
+            arguments: JSON.stringify({ task_name: taskName, message }),
+          },
+          1000,
+        ),
+        event(
+          "response_item",
+          {
+            type: "function_call_output",
+            call_id: "spawn-1",
+            output: JSON.stringify({ task_name: `/root/${taskName}` }),
+          },
+          1000,
+        ),
+      ];
+      if (scenario === "unregistered-followup")
+        parentRows.push(
+          event(
+            "response_item",
+            {
+              type: "function_call",
+              name: "followup_task",
+              call_id: "followup-1",
+              arguments: JSON.stringify({ target: taskName, message }),
+            },
+            2000,
+          ),
+          event(
+            "response_item",
+            { type: "function_call_output", call_id: "followup-1", output: "" },
+            2000,
+          ),
+        );
+      writeFileSync(
+        deps.codexSession.rolloutPath,
+        `${parentRows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+      );
+      const childId = "22222222-2222-4222-8222-222222222222";
+      const answer = "Checked.\nverdict: pass";
+      const childRows = [
+        event(
+          "session_meta",
+          {
+            id: childId,
+            cwd: deps.cwd,
+            model: "same-model",
+            source: {
+              subagent: {
+                thread_spawn: {
+                  parent_thread_id: deps.sessionId,
+                  agent_path: `/root/${taskName}`,
+                },
+              },
+            },
+          },
+          1000,
+        ),
+        event(
+          "event_msg",
+          {
+            type: "task_started",
+            turn_id: "turn-1",
+            turn_attribution: { initiating_agent_path: "/root" },
+          },
+          3000,
+        ),
+        event(
+          "response_item",
+          {
+            type: "message",
+            role: "assistant",
+            channel: "final",
+            content: [{ type: "output_text", text: answer }],
+            internal_chat_message_metadata_passthrough: { turn_id: "turn-1" },
+          },
+          4000,
+        ),
+        event(
+          "event_msg",
+          {
+            type: "task_complete",
+            turn_id: "turn-1",
+            last_agent_message: answer,
+            started_at: Date.parse(at(3000)) / 1000,
+          },
+          4000,
+        ),
+      ];
+      writeFileSync(
+        join(
+          deps.codexSession.rolloutPath,
+          "..",
+          `rollout-child-${childId}.jsonl`,
+        ),
+        `${childRows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+      );
+      const result = runWorkflowCli(["sync", "plan.md"], deps);
+      assert.equal(result.exitCode, 0, result.stderr);
+      const evidence = readFileSync(
+        join(wf, "reviewer-runs.codex.jsonl"),
+        "utf8",
+      );
+      if (scenario === "registered") {
+        assert.equal(JSON.parse(evidence).callId, "spawn-1");
+        assert.equal(runWorkflowCli(["sync", "plan.md"], deps).exitCode, 0);
+        assert.equal(
+          readFileSync(join(wf, "reviewer-runs.codex.jsonl"), "utf8"),
+          evidence,
+        );
+      } else assert.equal(evidence, "");
+    });
+  }
+
+  it("sync preserves previously collected ledger rows without retroactive registration", () => {
+    const { wf, deps } = codexApprovalFixture();
+    const path = join(wf, "reviewer-runs.codex.jsonl");
+    const evidence = `${JSON.stringify({ session: deps.sessionId, doc: join(wf, "plan.md"), round: 1, reviewer: "logic-validator", at: NOW.toISOString(), callId: "old-call" })}\n`;
+    writeFileSync(path, evidence);
+    const result = runWorkflowCli(["sync", "plan.md"], deps);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(readFileSync(path, "utf8"), evidence);
+  });
+
   it("rejects approval after an edit and ignores pre-request or conditional approval", () => {
     for (const scenario of ["edited", "early", "conditional"]) {
       const { wf, deps, approve } = codexApprovalFixture();
