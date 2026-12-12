@@ -56,6 +56,7 @@ import {
   recordCheck,
   recordDecision,
   verify,
+  verifyCheckedBody,
 } from "../../../../dot_local/share/japanese-check/receipts.ts";
 import {
   HASHED_PROFILE_FIELDS,
@@ -1286,6 +1287,276 @@ describe("japanese-check state directory", () => {
     );
     assert.equal(result.status, 2);
     assert.match(result.stderr, /置き場を使えない（symlink）/u);
+  });
+});
+
+describe("checked body verification", () => {
+  const root = realpathSync(
+    mkdtempSync(join(tmpdir(), "japanese-check-checked-body-")),
+  );
+  after(() => rmSync(root, { recursive: true, force: true }));
+  let number = 0;
+  const complete = { deps: [] };
+
+  function fixture() {
+    const dir = join(root, `case-${++number}`);
+    mkdirSync(dir);
+    const file = join(dir, "body.md");
+    const source = join(dir, "source.md");
+    const content = "本文です。\n";
+    writeFileSync(file, content);
+    writeFileSync(source, "原文です。\n");
+    return { dir, file, source, content, stateDir: join(dir, "state") };
+  }
+
+  function record(
+    f: ReturnType<typeof fixture>,
+    options: {
+      source?: string;
+      candidates?: number;
+      body?: string;
+      dir?: string;
+    } = {},
+  ) {
+    return recordCheck({
+      file: f.file,
+      expectedHash: digest(f.content),
+      body: options.body ?? f.content,
+      comparisonHash:
+        options.source === undefined
+          ? null
+          : digest(readFileSync(options.source, "utf8")),
+      candidates: options.candidates ?? 0,
+      stateDir: f.stateDir,
+      ...complete,
+      ...(options.dir === undefined ? {} : { dir: options.dir }),
+    });
+  }
+
+  async function run(args: string[], f: ReturnType<typeof fixture>) {
+    const output = mock.method(console, "log", () => {});
+    const previousExitCode = process.exitCode;
+    process.exitCode = 0;
+    try {
+      await main(args, { stateDir: f.stateDir, receipts: complete });
+      return {
+        value: JSON.parse(String(output.mock.calls[0]?.arguments[0])),
+        exitCode: process.exitCode,
+      };
+    } finally {
+      process.exitCode = previousExitCode;
+      output.mock.restore();
+    }
+  }
+
+  it("accepts only verify and an optional single distinct source", async () => {
+    const parsed = parseArguments([
+      "verify",
+      "body.md",
+      "--checked-body",
+      "--source",
+      "source.md",
+    ]);
+    assert.equal(parsed.checkedBody, true);
+    assert.equal(parsed.source, "source.md");
+    for (const args of [
+      ["check", "body.md", "--checked-body"],
+      ["review", "body.md", "--checked-body"],
+      ["verify", "body.md", "--source", "source.md"],
+      ["verify", "body.md", "--checked-body", "--checked-body"],
+      ["verify", "body.md", "--checked-body", "--no-record"],
+      ["verify", "body.md", "--checked-body", "--artifact", "body.pdf"],
+      ["verify", "body.md", "--checked-body", "--session", "session"],
+      ["verify", "body.md", "--checked-body", "--brief"],
+      ["verify", "body.md", "--checked-body", "--profile", "caller"],
+      ["verify", "body.md", "--checked-body", "--source", "body.md"],
+      [
+        "verify",
+        "body.md",
+        "--checked-body",
+        "--source",
+        "one.md",
+        "--source",
+        "two.md",
+      ],
+    ])
+      assert.throws(() => parseArguments(args));
+    const f = fixture();
+    const alias = join(f.dir, "alias.md");
+    linkSync(f.file, alias);
+    assert.throws(() =>
+      verifyCheckedBody(f.file, f.stateDir, { ...complete, source: alias }),
+    );
+    await assert.rejects(
+      main(["verify", f.file, "--checked-body", "--source", alias], {
+        stateDir: f.stateDir,
+        receipts: complete,
+      }),
+    );
+    await assert.rejects(
+      main(
+        ["verify", f.file, "--checked-body", "--source", join(f.dir, "absent")],
+        { stateDir: f.stateDir, receipts: complete },
+      ),
+    );
+  });
+
+  it("does not mint a receipt for an unchecked body or lint alone", async () => {
+    const f = fixture();
+    const args = ["verify", f.file, "--checked-body"];
+    assert.deepEqual(await run(args, f), {
+      value: {
+        status: "unconfirmed",
+        reason: "missing",
+        hash: digest(f.content),
+        compared: false,
+      },
+      exitCode: 1,
+    });
+    await run(["lint", f.file], f);
+    assert.equal((await run(args, f)).value.reason, "missing");
+    assert.throws(() => lstatSync(f.stateDir), { code: "ENOENT" });
+  });
+
+  it("confirms a full body check only with the same comparison choice and source", async () => {
+    const f = fixture();
+    const args = ["verify", f.file, "--checked-body"];
+    record(f);
+    assert.deepEqual(await run(args, f), {
+      value: {
+        status: "confirmed",
+        reason: "confirmed",
+        hash: digest(f.content),
+        compared: false,
+      },
+      exitCode: 0,
+    });
+    const compared = [...args, "--source", f.source];
+    assert.equal((await run(compared, f)).value.reason, "comparison-mismatch");
+    record(f, { source: f.source });
+    assert.equal((await run(args, f)).value.reason, "comparison-mismatch");
+    assert.equal((await run(compared, f)).value.status, "confirmed");
+    writeFileSync(f.source, "差し替えた原文です。\n");
+    assert.equal((await run(compared, f)).value.reason, "comparison-mismatch");
+    // The old verify remains ready; the new mode checks the supplied original.
+    assert.equal(verify(f.file, f.stateDir, complete).status, "ready");
+  });
+
+  it("requires candidate review and refuses draft and excluded receipts without exposing reasons", async () => {
+    const f = fixture();
+    record(f, { candidates: 1 });
+    const args = ["verify", f.file, "--checked-body"];
+    assert.equal((await run(args, f)).value.reason, "needs-review");
+    const privateReason = "private review text that must stay in the receipt";
+    recordDecision(
+      f.file,
+      digest(f.content),
+      privateReason,
+      "checked",
+      f.stateDir,
+      complete,
+    );
+    const receiptFile = join(
+      f.stateDir,
+      "receipts",
+      `${digest(realpathSync(f.file))}.json`,
+    );
+    const before = readFileSync(receiptFile, "utf8");
+    const checked = await run(args, f);
+    assert.equal(checked.value.status, "confirmed");
+    assert.deepEqual(Object.keys(checked.value).sort(), [
+      "compared",
+      "hash",
+      "reason",
+      "status",
+    ]);
+    assert.equal(JSON.stringify(checked.value).includes(privateReason), false);
+    assert.equal(readFileSync(receiptFile, "utf8"), before);
+    for (const disposition of ["draft", "excluded"] as const) {
+      recordDecision(
+        f.file,
+        digest(f.content),
+        privateReason,
+        disposition,
+        f.stateDir,
+        complete,
+      );
+      const result = await run(args, f);
+      assert.equal(result.value.reason, disposition);
+      assert.equal(result.exitCode, 1);
+    }
+    const legacy = await run(["verify", f.file], f);
+    assert.equal(legacy.value.status, "excluded");
+    assert.equal(legacy.value.receipt.review, privateReason);
+    assert.equal(legacy.exitCode, 0);
+  });
+
+  it("refuses artifact-only bodies, changed bodies and corrupt receipts", async () => {
+    const f = fixture();
+    record(f, { body: "抽出した別の本文。\n" });
+    assert.equal(
+      verifyCheckedBody(f.file, f.stateDir, complete).reason,
+      "body-mismatch",
+    );
+    record(f);
+    assert.equal(
+      verifyCheckedBody(f.file, f.stateDir, complete).status,
+      "confirmed",
+    );
+    writeFileSync(f.file, "確認後に改稿した本文。\n");
+    assert.equal(
+      verifyCheckedBody(f.file, f.stateDir, complete).reason,
+      "stale",
+    );
+    const receiptFile = join(
+      f.stateDir,
+      "receipts",
+      `${digest(realpathSync(f.file))}.json`,
+    );
+    writeFileSync(receiptFile, "{ corrupt");
+    assert.equal(
+      verifyCheckedBody(f.file, f.stateDir, complete).reason,
+      "corrupt",
+    );
+  });
+
+  it("detects changed or missing checker parts despite an earlier cached version", () => {
+    const f = fixture();
+    const dir = join(f.dir, "checker");
+    cpSync(
+      fileURLToPath(
+        new URL("../../../../dot_local/share/japanese-check/", import.meta.url),
+      ),
+      dir,
+      { recursive: true },
+    );
+    clearCheckerVersionCache();
+    record(f, { dir });
+    const options = { ...complete, dir };
+    assert.equal(
+      verifyCheckedBody(f.file, f.stateDir, options).status,
+      "confirmed",
+    );
+    const profiles = join(dir, "data", "profiles.json");
+    const data = JSON.parse(readFileSync(profiles, "utf8"));
+    data.schema = 999;
+    writeFileSync(profiles, JSON.stringify(data));
+    assert.equal(
+      verifyCheckedBody(f.file, f.stateDir, options).reason,
+      "stale",
+    );
+    rmSync(profiles);
+    assert.equal(
+      verifyCheckedBody(f.file, f.stateDir, options).reason,
+      "checker-incomplete",
+    );
+    assert.equal(
+      verifyCheckedBody(f.file, f.stateDir, {
+        ...options,
+        deps: [{ name: "absent-analyzer", group: "analyzer" }],
+      }).reason,
+      "checker-incomplete",
+    );
   });
 });
 

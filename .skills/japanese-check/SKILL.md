@@ -159,9 +159,12 @@ quipu drift --doc <最終稿の絶対パス>.md --material <資料>.md[,<資料>
 受領証の確かめ（quipu のあと、提出の前）:
 
 ```bash
-japanese-check verify <提出する本文の絶対パス>.md
+japanese-check verify <新規の本文.md> --checked-body
+japanese-check verify <改稿した本文.md> --checked-body --source <原文のコピー.md>
 ```
 
+- 提出直前に `--checked-body` で照合する。改稿では全文の check に使った原文を指定する。終了値 0 かつ `status` が `confirmed` のときだけ、その版の照合が成立する。
+- 差分の検査や編集後の通知だけでは全文の検査を確認できない。旧 CLI、抽出した本文、照合不能時の扱いは [人が読む文書の必須検査](references/human-documents.md) に従う。
 - `verify` は、最後の `check` が記録した本文と、提出する本文が同じかを確かめる。quipu を走らせ直しても受領証は新しくならない。最終稿を直したら、`check` も走らせ直す。
 
 ## 結果の読み方

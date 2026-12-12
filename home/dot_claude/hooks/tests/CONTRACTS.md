@@ -166,3 +166,8 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/document-workflow-contract-memory.test.ts > contract XH-3: learning sources
   - unit/document-workflow-contract-memory.test.ts > contract XH-3: operation delivery
   - unit/document-workflow-contract-memory.test.ts > contract XH-3: write boundaries
+- XH-4: 編集後の部分検査と全文検査を区別し、提出する本文と比較元の版を照合する。
+  - unit/document-workflow-contract-quality.test.ts > contract XH-4: post-edit coverage
+  - unit/document-workflow-contract-quality.test.ts > contract XH-4: workflow note exclusion
+  - unit/document-workflow-contract-quality.test.ts > contract XH-4: missing CLI and partial checks
+  - unit/document-workflow-contract-quality.test.ts > contract XH-4: current body and comparison source
