@@ -1,43 +1,93 @@
 #!/bin/sh
-# herdr-client-ssh: inside a Herdr pane, print the SSH_CONNECTION of the
-# Herdr client the person is using now, or an empty line when that client was
-# started without SSH (for example from Windows Terminal through wsl.exe).
+# herdr-client-ssh: inside a Herdr (or herdr-core) pane, print the
+# SSH_CONNECTION of the client the person is using now, or an empty line when
+# that client was started without SSH (for example from Windows Terminal).
+# With --interop, print the newest live WSL_INTEROP socket of a local client.
 #
-# Why: a pane keeps the environment of the Herdr server, which was fixed when
-# the server started, so its own SSH_CONNECTION says nothing about the client
-# attached now. Herdr publishes no list of attached clients, so this reads
-# the client processes from /proc.
+# Why: a pane keeps the environment of the server, which was fixed when the
+# server started, so its own SSH_CONNECTION and WSL_INTEROP say nothing about
+# the client attached now. Neither herdr nor herdr-core publishes a list of
+# attached clients, so this reads the client processes from /proc.
 #
-# Clients: the processes connected to this pane's client socket (derived from
-# HERDR_SOCKET_PATH as Herdr does), found with `ss -xp`. Without ss, or when
-# it finds none, every herdr process of this user that is not the server and
-# not running inside a pane.
+# Clients:
+# - herdr-core (`HC_TERMINAL_SOCKET` or `HC_TERMINAL_ID`): processes connected
+#   to HC_TERMINAL_SOCKET found with `ss -xp` (falling back to /proc scan),
+#   matching comm `herdr-core` or `hc`, subcommand empty / `connect` / `attach`,
+#   and not inside a pane (no HC_TERMINAL_ID).
+# - legacy herdr (`HERDR_ENV=1`): processes connected to the client socket
+#   derived from HERDR_SOCKET_PATH (`*-client.sock`) found with `ss -xp`
+#   (falling back to /proc scan), matching comm `herdr`, not `server`, and
+#   not inside a pane (no HERDR_ENV=1).
+#
 # More than one client: the one whose terminal saw input last (the atime of
-# its stdin, the IDLE of `w`). When that cannot tell them apart (a client with
-# no terminal, such as `herdr --remote`'s bridge, or the same time) a client
-# over SSH wins, because the Linux op asks in the terminal, which works from
-# anywhere, while an op.exe prompt on a Windows screen nobody watches stalls.
+# its stdin, the IDLE of `w`). When a local client has no terminal (such as
+# Windows `herdr-core connect`), Windows's desktop lock and last-input idle
+# time (`OpenInputDesktop` + `GetLastInputInfo`) are probed through its
+# WSL_INTEROP and compared against remote clients; if Windows is locked or the
+# probe fails, or when a remote pipe client coexists and Windows has been idle
+# longer than HERDR_CLIENT_SSH_WIN_IDLE_MAX_MS (default 15000 ms), SSH wins.
 #
-# Exit 0: printed. Exit 1: not in a Herdr pane, no /proc, or no client found;
-# the caller keeps its own SSH_CONNECTION.
+# Exit 0: printed. Exit 1: not in a Herdr pane, no /proc, or no matching
+# client found. Exit 2: invalid arguments.
 # HERDR_CLIENT_SSH_PROC replaces /proc, for tests.
 set -u
 
+mode=ssh
+case $# in
+  0) ;;
+  1)
+    if [ "$1" = --interop ]; then
+      mode=interop
+    else
+      exit 2
+    fi
+    ;;
+  *) exit 2 ;;
+esac
+
 proc=${HERDR_CLIENT_SSH_PROC:-/proc}
-[ "${HERDR_ENV:-}" = 1 ] || exit 1
+if [ -n "${HC_TERMINAL_SOCKET:-}" ] || [ -n "${HC_TERMINAL_ID:-}" ]; then
+  kind=hc
+elif [ "${HERDR_ENV:-}" = 1 ]; then
+  kind=legacy
+else
+  exit 1
+fi
 [ -d "$proc" ] || exit 1
 
 nul_lines() { tr '\000' '\n' <"$1" 2>/dev/null; }
 
-clients_from_ss() {
-  api=${HERDR_SOCKET_PATH:-}
-  [ -n "$api" ] && command -v ss >/dev/null 2>&1 || return 0
-  case "$api" in
-    *.sock) sock=${api%.sock}-client.sock ;;
-    *) sock=$api-client.sock ;;
+env_value() {
+  nul_lines "$1" | sed -n "s/^$2=//p" | head -n 1
+}
+
+is_hc_client_dir() {
+  dir=$1
+  [ -O "$dir" ] || return 1
+  comm=$(cat "$dir/comm" 2>/dev/null)
+  case "$comm" in
+    herdr-core | hc) ;;
+    *) return 1 ;;
   esac
-  # Server side: local address is the client socket, peer is the client's
-  # inode. Client side: the line whose local inode is that peer.
+  sub=$(
+    nul_lines "$dir/cmdline" | awk '
+      NR == 1 { next }
+      /^-/ { next }
+      { print; exit }
+    '
+  )
+  case "$sub" in
+    '' | connect | attach) ;;
+    *) return 1 ;;
+  esac
+  ! nul_lines "$dir/environ" | grep -q '^HC_TERMINAL_ID='
+}
+
+ss_peer_pids() {
+  sock=$1
+  command -v ss >/dev/null 2>&1 || return 0
+  # Server side: local address is the socket, peer is the client's inode.
+  # Client side: the line whose local inode is that peer.
   ss -xpnH 2>/dev/null | awk -v sock="$sock" '
     $5 == sock && $8 != "0" { peer[$8] = 1; next }
     { line[NR] = $0; inode[NR] = $6 }
@@ -53,7 +103,31 @@ clients_from_ss() {
     }' | sort -u
 }
 
-clients_from_proc() {
+clients_from_ss_hc() {
+  api=${HC_TERMINAL_SOCKET:-}
+  [ -n "$api" ] || return 0
+  for pid in $(ss_peer_pids "$api"); do
+    is_hc_client_dir "$proc/$pid" && printf '%s\n' "$pid"
+  done
+}
+
+clients_from_proc_hc() {
+  for dir in "$proc"/[0-9]*; do
+    is_hc_client_dir "$dir" && printf '%s\n' "${dir##*/}"
+  done
+}
+
+clients_from_ss_legacy() {
+  api=${HERDR_SOCKET_PATH:-}
+  [ -n "$api" ] || return 0
+  case "$api" in
+    *.sock) sock=${api%.sock}-client.sock ;;
+    *) sock=$api-client.sock ;;
+  esac
+  ss_peer_pids "$sock"
+}
+
+clients_from_proc_legacy() {
   for dir in "$proc"/[0-9]*; do
     [ -O "$dir" ] || continue
     [ "$(cat "$dir/comm" 2>/dev/null)" = herdr ] || continue
@@ -63,42 +137,186 @@ clients_from_proc() {
   done
 }
 
-pids=$(clients_from_ss)
-[ -n "$pids" ] || pids=$(clients_from_proc)
+if [ "$kind" = hc ]; then
+  pids=$(clients_from_ss_hc)
+  [ -n "$pids" ] || pids=$(clients_from_proc_hc)
+else
+  pids=$(clients_from_ss_legacy)
+  [ -n "$pids" ] || pids=$(clients_from_proc_legacy)
+fi
 [ -n "$pids" ] || exit 1
 
-# One line per client: <stdin atime or empty> TAB <SSH_CONNECTION or empty>
+interop_is_live() {
+  sock=$1
+  [ -n "$sock" ] && [ -S "$sock" ] || return 1
+  base=${sock##*/}
+  case "$base" in
+    *_interop)
+      relay=${base%_interop}
+      case "$relay" in
+        '' | *[!0-9]*) ;;
+        *) [ -d "$proc/$relay" ] || return 1 ;;
+      esac
+      ;;
+  esac
+  return 0
+}
+
+pick_newest_live_interop() {
+  best_sock=
+  best_mtime=-1
+  while IFS= read -r sock; do
+    interop_is_live "$sock" || continue
+    mtime=$(stat -L -c %Y "$sock" 2>/dev/null)
+    case "$mtime" in
+      '' | *[!0-9]*) mtime=0 ;;
+    esac
+    if [ "$mtime" -gt "$best_mtime" ] || {
+      [ "$mtime" -eq "$best_mtime" ] && [ "$sock" \> "$best_sock" ]
+    }; then
+      best_mtime=$mtime
+      best_sock=$sock
+    fi
+  done
+  [ -n "$best_sock" ] && printf '%s\n' "$best_sock"
+}
+
+if [ "$mode" = interop ]; then
+  candidates=$(
+    for pid in $pids; do
+      dir=$proc/$pid
+      [ -O "$dir" ] || continue
+      conn=$(env_value "$dir/environ" SSH_CONNECTION)
+      [ -z "$conn" ] || continue
+      env_value "$dir/environ" WSL_INTEROP
+    done
+  )
+  chosen=$(printf '%s\n' "$candidates" | pick_newest_live_interop)
+  [ -n "$chosen" ] || exit 1
+  printf '%s\n' "$chosen"
+  exit 0
+fi
+
+win_idle_ms() {
+  local_interop=$1
+  if [ -n "${HERDR_CLIENT_SSH_WIN_IDLE_MS:-}" ]; then
+    raw=$HERDR_CLIENT_SSH_WIN_IDLE_MS
+  elif [ -n "${HERDR_CLIENT_SSH_WIN_IDLE_CMD:-}" ]; then
+    raw=$(env "WSL_INTEROP=$local_interop" sh -c "$HERDR_CLIENT_SSH_WIN_IDLE_CMD" </dev/null 2>/dev/null | head -n 1 | tr -d '\r') || return 1
+  elif [ "$proc" = /proc ] && interop_is_live "$local_interop" && [ -x /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe ]; then
+    ps_cmd='Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class WinInput {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+  [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
+  [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr hDesktop);
+  public static string Probe() {
+    var h = OpenInputDesktop(0, false, 0x0100);
+    if (h == IntPtr.Zero) return "locked";
+    CloseDesktop(h);
+    var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)) };
+    if (!GetLastInputInfo(ref lii)) return "fail";
+    return (unchecked((uint)Environment.TickCount - lii.dwTime)).ToString();
+  }
+}
+"@
+[WinInput]::Probe()'
+    if command -v timeout >/dev/null 2>&1; then
+      raw=$(env "WSL_INTEROP=$local_interop" timeout 3 /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -NonInteractive -Command "$ps_cmd" </dev/null 2>/dev/null | head -n 1 | tr -d '\r') || return 1
+    else
+      raw=$(env "WSL_INTEROP=$local_interop" /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -NonInteractive -Command "$ps_cmd" </dev/null 2>/dev/null | head -n 1 | tr -d '\r') || return 1
+    fi
+  else
+    return 1
+  fi
+  case "$raw" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  printf '%s\n' "$raw"
+}
+
+# One line per client: <stdin atime or empty> TAB <SSH_CONNECTION or empty> TAB <WSL_INTEROP or empty>
 rows=$(
   for pid in $pids; do
     dir=$proc/$pid
     [ -O "$dir" ] || continue
-    conn=$(nul_lines "$dir/environ" | sed -n 's/^SSH_CONNECTION=//p' | head -n 1)
+    conn=$(env_value "$dir/environ" SSH_CONNECTION)
+    interop=$(env_value "$dir/environ" WSL_INTEROP)
     seen=
     case "$(readlink "$dir/fd/0" 2>/dev/null)" in
       '' | socket:* | pipe:* | anon_inode:* | /dev/null) ;;
       *) seen=$(stat -L -c %X "$dir/fd/0" 2>/dev/null) ;;
     esac
-    printf '%s\t%s\n' "$seen" "$conn"
+    printf '%s\t%s\t%s\n' "$seen" "$conn" "$interop"
   done
 )
 [ -n "$rows" ] || exit 1
 
-printf '%s\n' "$rows" | awk -F '\t' '
-  { n++; seen[n] = $1; conn[n] = $2; kinds[$2] = 1
-    if ($1 == "") unknown = 1
-    if ($2 != "" && remote == "") remote = $2 }
-  END {
-    count = 0
-    for (k in kinds) count++
-    if (count == 1) { print conn[1]; exit }
-    if (unknown) { print remote; exit }
-    best = -1
-    for (i = 1; i <= n; i++) if (seen[i] + 0 > best) best = seen[i] + 0
-    pick = ""; ties = 0
-    for (i = 1; i <= n; i++) {
-      if (seen[i] + 0 != best) continue
-      if (ties == 0 || (pick == "" && conn[i] != "")) pick = conn[i]
-      ties++
+decision=$(
+  printf '%s\n' "$rows" | awk -F '\t' '
+    {
+      n++; seen[n] = $1; conn[n] = $2; kinds[$2] = 1
+      if ($1 == "") unknown = 1
+      if ($2 != "" && remote == "") remote = $2
+      if ($2 == "" && $1 == "") local_pipe = 1
     }
-    print pick
+    END {
+      count = 0
+      for (k in kinds) count++
+      if (count == 1) { printf "PRINT\t%s\n", conn[1]; exit }
+      if (unknown && !local_pipe) { printf "PRINT\t%s\n", remote; exit }
+      if (unknown && local_pipe) { printf "PROBE_WIN\t%s\n", remote; exit }
+      best = -1
+      for (i = 1; i <= n; i++) if (seen[i] + 0 > best) best = seen[i] + 0
+      pick = ""; ties = 0
+      for (i = 1; i <= n; i++) {
+        if (seen[i] + 0 != best) continue
+        if (ties == 0 || (pick == "" && conn[i] != "")) pick = conn[i]
+        ties++
+      }
+      printf "PRINT\t%s\n", pick
+    }'
+)
+
+tab=$(printf '\t')
+action=${decision%%"$tab"*}
+fallback_remote=${decision#*"$tab"}
+if [ "$action" = PRINT ]; then
+  printf '%s\n' "$fallback_remote"
+  exit 0
+fi
+
+local_interops=$(
+  printf '%s\n' "$rows" | awk -F '\t' '$1 == "" && $2 == "" && $3 != "" { print $3 }'
+)
+local_interop=$(printf '%s\n' "$local_interops" | pick_newest_live_interop)
+
+if ! idle_ms=$(win_idle_ms "$local_interop"); then
+  printf '%s\n' "$fallback_remote"
+  exit 0
+fi
+
+max_ms=${HERDR_CLIENT_SSH_WIN_IDLE_MAX_MS:-15000}
+now=${HERDR_CLIENT_SSH_NOW:-$(date +%s)}
+win_seen=$((now - idle_ms / 1000))
+
+printf '%s\n' "$rows" | awk -F '\t' -v win_seen="$win_seen" -v idle_ms="$idle_ms" -v max_ms="$max_ms" -v fallback="$fallback_remote" '
+  $2 != "" {
+    if ($1 == "") {
+      remote_pipe = 1
+    } else {
+      t = $1 + 0
+      if (t >= win_seen && t > best_remote_seen) {
+        best_remote_seen = t
+        best_remote_conn = $2
+      }
+    }
+  }
+  END {
+    if (best_remote_conn != "") { print best_remote_conn; exit }
+    if (remote_pipe && (idle_ms + 0) > (max_ms + 0)) { print fallback; exit }
+    print ""
   }'
