@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bun run --silent
 
+import { createHash } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -9,6 +10,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -33,6 +35,13 @@ import {
   resolveDelegationOffer,
 } from "../lib/workflow-gate.ts";
 import { readImplNotes } from "../lib/workflow-impl-notes.ts";
+import { claudeProof } from "../lib/workflow-handoff-claude.ts";
+import {
+  checkHandoff,
+  parseHandoff,
+  stopped,
+  type HandoffRequest,
+} from "../lib/workflow-handoff.ts";
 import { isValidSessionId } from "../lib/workflow-paths.ts";
 import { resolveWorkflowDir } from "../lib/workflow-resolve.ts";
 
@@ -280,6 +289,7 @@ function verifyTranscriptForApproval(
   deps: Required<
     Pick<AgyApprovalRecorderDeps, "currentUid" | "lstat" | "readBoundedFile">
   >,
+  handoffConversationId?: string,
 ): VerifiedTranscript | TranscriptFailure {
   if (
     typeof transcriptPath !== "string" ||
@@ -367,6 +377,20 @@ function verifyTranscriptForApproval(
     };
   }
 
+  if (
+    handoffConversationId !== undefined &&
+    (firstEntry.type !== "USER_INPUT" ||
+      parsedEntries.some(
+        (entry) =>
+          (entry.conversationId !== undefined &&
+            entry.conversationId !== handoffConversationId) ||
+          entry.parentConversationId !== undefined ||
+          entry.inherited === true,
+      ))
+  ) {
+    return { ok: false, reason: "handoff conversation identity is unverified" };
+  }
+
   let latestUserInput: Record<string, unknown> | null = null;
   for (const entry of parsedEntries) {
     if (entry.type === "USER_INPUT") {
@@ -413,6 +437,117 @@ function verifyTranscriptForApproval(
   }
 
   return { ok: true, stepIndex };
+}
+
+/** Handoffs are read-only queries and never consume or issue approvals. */
+function handleAgyHandoff(
+  input: AgyPreInvocationInput,
+  request: HandoffRequest | null,
+  env: Record<string, string | undefined>,
+  deps: Required<
+    Pick<
+      AgyApprovalRecorderDeps,
+      "currentUid" | "lstat" | "readBoundedFile" | "exists"
+    >
+  >,
+): AgyPreInvocationOutput {
+  const finish = (result: ReturnType<typeof stopped>) =>
+    buildInjectStepResult(
+      JSON.stringify({
+        ...result,
+        conversationId:
+          typeof input.conversationId === "string" &&
+          isValidSessionId(input.conversationId)
+            ? input.conversationId
+            : null,
+        requestDigest:
+          typeof input.lastUserInput === "string"
+            ? createHash("sha256").update(input.lastUserInput).digest("hex")
+            : null,
+      }),
+    );
+  const stop = () => finish(stopped("receiver-unverified"));
+  if (
+    request === null ||
+    (env.CASM_SELF ?? "").trim() !== "" ||
+    (env.DOCUMENT_WORKFLOW_DIR ?? "").trim() !== "" ||
+    (input.hookEventName !== undefined &&
+      input.hookEventName !== "PreInvocation") ||
+    typeof input.conversationId !== "string" ||
+    !isValidSessionId(input.conversationId) ||
+    typeof input.lastUserInput !== "string" ||
+    !Array.isArray(input.workspacePaths) ||
+    input.workspacePaths.length !== 1
+  )
+    return stop();
+  const workspace: unknown = input.workspacePaths[0];
+  if (typeof workspace !== "string" || !isAbsolute(workspace)) return stop();
+  let root: string;
+  try {
+    if (!isExistingDirectory(workspace)) return stop();
+    root = realpathSync(workspace);
+    if (
+      input.cwd !== undefined &&
+      (typeof input.cwd !== "string" ||
+        !isAbsolute(input.cwd) ||
+        realpathSync(input.cwd) !== root)
+    )
+      return stop();
+  } catch {
+    return stop();
+  }
+  let transcript: VerifiedTranscript | TranscriptFailure;
+  try {
+    transcript = verifyTranscriptForApproval(
+      input.transcriptPath,
+      input.lastUserInput,
+      deps,
+      input.conversationId,
+    );
+  } catch {
+    return stop();
+  }
+  if (!transcript.ok) return stop();
+
+  try {
+    const hookResolution = resolveWorkflowDir({
+      cwd: root,
+      sessionId: input.conversationId,
+      env,
+    });
+    const sourceResolution = resolveWorkflowDir({
+      cwd: root,
+      sessionId: request.sourceSession,
+      env: {},
+    });
+    let hook: "same" | "different" | "unknown" | "none" = "unknown";
+    if (hookResolution.dir !== null) {
+      if (!deps.exists(hookResolution.dir)) {
+        hook = "none";
+      } else if (sourceResolution.dir !== null) {
+        try {
+          hook =
+            realpathSync(hookResolution.dir) ===
+            realpathSync(sourceResolution.dir)
+              ? "same"
+              : "different";
+        } catch {
+          hook = "unknown";
+        }
+      }
+    }
+    return finish(
+      checkHandoff(
+        root,
+        request,
+        (wfDir, expected) =>
+          claudeProof(root, wfDir, expected) === expected.sourceProof,
+        hook,
+      ),
+    );
+  } catch {
+    return finish(stopped("source-unverified"));
+  }
 }
 
 function readConsumedState(
@@ -492,6 +627,14 @@ export function handleAgyPreInvocation(
 
   if (typeof input.lastUserInput !== "string") {
     return {};
+  }
+  if (/^handoff(?:\s|$)/u.test(input.lastUserInput.trimStart())) {
+    return handleAgyHandoff(
+      input,
+      parseHandoff(input.lastUserInput),
+      env,
+      resolvedDeps,
+    );
   }
   const parsedUtterance = parseApprovalUtteranceWithDelegate(
     input.lastUserInput,

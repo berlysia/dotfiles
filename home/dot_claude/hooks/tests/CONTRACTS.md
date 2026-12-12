@@ -140,3 +140,20 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/agy-approval-hooks.test.ts > contract DW-27: Antigravity PreToolUse guard denies workflow-approve, ledger/transcript/hook writes, approval flips, and scheduled approval prompts
 
 ### Retired
+
+## XH: ハーネス間の引き継ぎ
+
+### Contracts
+
+- XH-1: 同じ作業ツリーで本人が指定した計画の版と元の証跡を照合する。編集の可否と実際の阻止を分け、元の証跡が欠けたら続行しない。
+  - unit/document-workflow-contract-handoff.test.ts > contract XH-1: Codex requires native proof
+  - unit/document-workflow-contract-handoff.test.ts > contract XH-1: Antigravity requires native proof
+- XH-2: 編集試行と同じ対象の差分を照合し、未観測、計画外、承認失効を区別する。拒否や実行失敗で生じなかった差分を検出実績に含めない。
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: nine directions
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: same origin
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: missing Git and event
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: multiple targets
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: expired approval
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: single completion
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: unsafe targets
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: private records

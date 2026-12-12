@@ -175,6 +175,32 @@ Claude の hook は wfDir を `session_id` と cwd から導出する。`/clear`
 
 Codex は実 thread の識別を維持し、再開対象を `--wf-dir` で指定して `sync <doc>` → `status` を確認する。別 thread のレビューや承認発話を現 thread の証跡として流用しない。
 
+### 承認済み計画の照会
+
+同じ物理 worktree のルートで使う。対象は通常の可逆な編集である。Claude Code の親セッションで native Agent のレビュー完了と AskUserQuestion の回答を確認できる計画に限る。承認発話だけの記録や、起動だけで完了を確認できないレビューは使えない。引き継ぎ先に元の記録を読む権限がなければ、元の環境に戻る。
+
+1. 発行元で `workflow-cli handoff-reference plan-1.md src/app.ts` を実行する。単層では `plan.md` を指定する。複数ファイルは空白で区切り、作業ツリーからの相対パスで全件を渡す。`--wf-dir` と `DOCUMENT_WORKFLOW_DIR` による上書きはできない。
+2. 本人が発行元で内容を確認し、出力の一行をそのまま引き継ぎ先へ送る。他の説明を加えない。`handoff ` に続く JSON には元の session、記録の照合値、文書名、版、対象が入る。二層の場合は親の版も入る。`sourceProof` は発行元の記録を照合する値である。引き継ぎ先のモデルが生成した値を使わない。
+3. Codex は本人の直近の入力を使う。編集直前に `workflow-cli handoff-check src/app.ts` へ同じ対象を全件渡す。終了 0 かつ JSON の `proceed` が true のときだけ続行する。
+4. Antigravity は本人の入力に対する PreInvocation の結果を確認する。編集直前に `workflow-cli handoff-recheck` へ、先頭の `handoff ` を除いた JSON を改変せず一引数で渡す。シェルに文字列を展開させない。前者の `proceed` と後者の `sourceValid` がともに true で、`conversationId` と `requestDigest` がそれぞれ一致したときだけ続行する。
+
+照会結果の `enforced: false` は、照会自体に操作を止める機能がないことを示す。hook の参照先が違っても判定結果だけで既存の拒否を覆せない。計画外の警告と記録が必要なら、記録できる元の経路に戻る。編集後に差分を確認する。照会は変更を検出せず、台帳を更新しない。
+
+版の変更、証跡不足、照合失敗、応答なしの場合は編集を止める。先に発行元で対象、承認、レビューの完了記録を確認する。復元できなければ旧参照を閉じ、引き継ぎ先の新規 workflow でレビューと正式承認を経てから実装に進む。旧台帳や承認行は転記しない。
+
+### 編集試行の観測
+
+Linux で `/proc/self/fd` が使える場合に、作業ツリーのルートから実行する。受け手の `workflow-cli dir` で準備したディレクトリを使う。観測は承認を発行せず、編集も行わない。
+
+1. 編集前に `workflow-cli observe-start <操作> <対象>... --base <基点>` を実行する。操作名は Claude Code の `Write`、Codex の `patch`、Antigravity の `write_file` から選ぶ。`shell` は診断に限る。操作や全対象を特定できないときは編集を止める。
+2. 同じセッションでの通常作業はそのまま使う。Claude Code からの引き継ぎには `--handoff claude` を付ける。Codex は最新の本人入力を照合する。Antigravity はさらに `--reference` に本人指定の JSON を一引数で渡す。観測だけでは本人入力を確認できないため、前節の通知と再照合を必ず確認する。未対応の方向は元の環境に戻る。
+3. 開始結果の `id` を控える。既存の照会で認められた操作だけを行い、拒否や失敗も含めて直後に `workflow-cli observe-end <id>` を実行する。開始と終了はそれぞれ単独のコマンドで呼ぶ。別のセッションからの終了や同じ試行の二重終了はできない。
+4. 対象ごとに `change` で作業ツリーの変化、`coverage` で計画との関係、`diff` で基点から HEAD までの差分に含まれるかを読む。未コミットの計画外変更は作業ツリーでは計画外でも、コミット差分の対象外になり得る。
+
+拒否応答と内容の不変を確認した場合に阻止と数える。実行失敗や変更なしは検出件数に含めない。親記録で試行に対応する操作を確認できなければ未観測とし、変更の帰属は不明とする。ガードのログだけで帰属を決めない。Git や履歴が使えない場合は作業ツリーの変化だけを報告し、比較できなかった範囲を明記する。
+
+実イベントの確認には、開始結果、編集要求と応答、終了要求が同じ親記録に必要である。Claude Code の Write は全文を照合する。Codex の patch は追加と削除の結果を照合する。既存ファイルの更新で結果の全文を確認できない場合や、Antigravity で完了記録を確認できない場合は、成功をその操作に帰属させない。
+
 ## worktree で Document Workflow を使う
 
 wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。共有 `.tmp` の実体は checkout の外にあり、worktree を削除しても残る。

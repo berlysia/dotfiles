@@ -133,6 +133,26 @@ import {
   type CodexReviewRequest,
 } from "../lib/workflow-codex.ts";
 import {
+  checkHandoff,
+  parseHandoff,
+  stopped,
+  type HandoffRequest,
+} from "../lib/workflow-handoff.ts";
+import { claudeProof } from "../lib/workflow-handoff-claude.ts";
+import { codexHandoff } from "../lib/workflow-handoff-codex.ts";
+import { isProtectedPath } from "../lib/workflow-files.ts";
+import {
+  summarizeObservation,
+  type Coverage,
+  type ObservationTarget,
+} from "../lib/workflow-observation.ts";
+import {
+  snapshotFile,
+  readLocal,
+  createLocal,
+  observationEvent,
+} from "../lib/workflow-observation-io.ts";
+import {
   countPendingImplNotes,
   readImplNotes,
 } from "../lib/workflow-impl-notes.ts";
@@ -184,6 +204,7 @@ export interface RunWorkflowCliDeps {
   renameEntry?: ((from: string, to: string) => void) | undefined;
   /** Files changed on the branch since `base` (`git diff --name-only base...HEAD`); defaults to running git in `cwd`. */
   listChangedFiles?: ((base: string) => ChangedFiles) | undefined;
+  observationGit?: (args: string[]) => string | null;
 }
 
 export type ChangedFiles = { files: string[] } | { error: string };
@@ -489,6 +510,13 @@ export function runWorkflowCli(
   if (help !== null) return ok(help, null);
   const [command, ...rest] = argv;
   switch (command) {
+    case "observe-start":
+    case "observe-end":
+      return cmdObserve(command === "observe-start", rest, deps);
+    case "handoff-reference":
+    case "handoff-check":
+    case "handoff-recheck":
+      return cmdHandoff(command, rest, deps);
     case "status":
       return cmdStatus(rest, deps);
     case "dir":
@@ -513,7 +541,7 @@ export function runWorkflowCli(
       return cmdVerifyDiff(rest, deps);
     default:
       return err(
-        `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|sync|review-brief|review-request|triage|ask-approval|reset|verify-diff> [doc] [--flags]`,
+        `unknown command: ${command ?? "<none>"}\nusage: workflow-cli <status|dir|round|stamp|sync|review-brief|review-request|triage|ask-approval|reset|verify-diff|handoff-reference|handoff-check|handoff-recheck|observe-start|observe-end> [doc] [--flags]`,
       );
   }
 }
@@ -536,6 +564,116 @@ function err(message: string): RunWorkflowCliResult {
 
 function ok(stdout: string, warning: string | null): RunWorkflowCliResult {
   return { exitCode: 0, stdout, stderr: warning ? `${warning}\n` : "" };
+}
+
+// The caller hands this line to the human. It does not register an approval
+// or change the workflow used by any hook.
+function handoffReference(
+  deps: RunWorkflowCliDeps,
+  args: string[],
+): RunWorkflowCliResult {
+  const [doc, ...targets] = args;
+  if (
+    deps.codexSession ||
+    deps.antigravitySession ||
+    !doc ||
+    !/^plan(?:-[1-9][0-9]*)?\.md$/.test(doc) ||
+    !targets.length
+  ) {
+    return err(
+      "usage in Claude Code: workflow-cli handoff-reference <plan> <target>...",
+    );
+  }
+  const path = join(deps.wfDir, doc);
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4 * 1024 * 1024)
+    return err("handoff: invalid plan");
+  const marker = parseLatestAutoReviewMarker(readFileSync(path, "utf8"));
+  if (marker?.verdict !== "pass") return err("handoff: plan is not stamped");
+  const request = {
+    sourceSession: deps.sessionId,
+    doc,
+    hash: marker.hash,
+    targets,
+    ...(marker.parentSpecHash ? { parentHash: marker.parentSpecHash } : {}),
+  };
+  const sourceProof = claudeProof(deps.cwd, deps.wfDir, request);
+  if (!sourceProof) return err("handoff: source-unverified");
+  const line = `handoff ${JSON.stringify({ ...request, sourceProof })}`;
+  const parsed = parseHandoff(line);
+  if (!parsed) return err("handoff: invalid reference");
+  const result = checkHandoff(deps.cwd, parsed, proofMatches(deps.cwd), "same");
+  return result.proceed
+    ? ok(`${line}\n`, null)
+    : err(`handoff: ${result.reason}`);
+}
+
+function proofMatches(root: string) {
+  return (wfDir: string, request: HandoffRequest) =>
+    claudeProof(root, wfDir, request) === request.sourceProof;
+}
+
+function cmdHandoff(
+  command: "handoff-reference" | "handoff-check" | "handoff-recheck",
+  args: string[],
+  deps: RunWorkflowCliDeps,
+): RunWorkflowCliResult {
+  const json = (success: boolean, value: object) => ({
+    exitCode: success ? 0 : 1,
+    stdout: `${JSON.stringify(value)}\n`,
+    stderr: "",
+  });
+  const fail = (reason: string) =>
+    command === "handoff-recheck"
+      ? json(false, { sourceValid: false })
+      : json(false, stopped(reason));
+  try {
+    if (
+      deps.wfDirSource !== "derived" ||
+      !isValidSessionId(deps.sessionId) ||
+      process.env.DOCUMENT_WORKFLOW_DIR ||
+      process.env.CASM_SELF ||
+      args.some((arg) => arg.startsWith("-")) ||
+      realpathSync(deps.actualCwd ?? deps.cwd) !== realpathSync(deps.cwd)
+    )
+      return fail("invalid-context");
+    if (command === "handoff-reference") return handoffReference(deps, args);
+    if (command === "handoff-recheck") {
+      // This argument is supplied by a model. Only PreInvocation can attest
+      // to the actual user input. Never return a standalone edit decision.
+      if (!deps.antigravitySession || args.length !== 1)
+        return fail("invalid-request");
+      const text = `handoff ${args[0]}`;
+      const request = parseHandoff(text);
+      if (!request) return fail("invalid-request");
+      const result = checkHandoff(
+        deps.cwd,
+        request,
+        proofMatches(deps.cwd),
+        "unknown",
+      );
+      return json(result.proceed, {
+        sourceValid: result.proceed,
+        conversationId: deps.sessionId,
+        requestDigest: createHash("sha256").update(text).digest("hex"),
+      });
+    }
+    const request =
+      deps.codexSession && args.length
+        ? codexHandoff(deps.codexSession, args)
+        : null;
+    if (!request) return fail("receiver-unverified");
+    const result = checkHandoff(
+      deps.cwd,
+      request,
+      proofMatches(deps.cwd),
+      "none",
+    );
+    return json(result.proceed, result);
+  } catch {
+    // Filesystem errors may contain private paths or transcript excerpts.
+    return fail("source-unverified");
+  }
 }
 
 interface ParsedArgs {
@@ -579,6 +717,12 @@ commands:
   review-request <doc>        register a Codex or casm (--via casm) reviewer assignment; optionally bind prompt SHA-256 (--seal-nonce)
   reset                       archive the workflow dir contents (needs --confirm)
   verify-diff                 before merge: report which files changed since --base are in an approved plan (report only)
+  handoff-reference <plan> <target>...  Claude Code: print the handoff line for the user
+  handoff-check <target>...   Codex: verify the latest user handoff and the source, without editing
+  handoff-recheck <json>      Antigravity: recheck only the source of a PreInvocation handoff
+  observe-start <operation> <target>... --base <ref> [--handoff <origin>] [--reference <json>]
+                              record a diagnostic baseline for Write, patch, write_file or shell
+  observe-end <id>            compare the same targets once; never grants permission
 
 flags:
   --full                      round: a full round (Key Decisions changed)
@@ -940,9 +1084,519 @@ function cmdStatus(
 }
 
 // ---------------------------------------------------------------------------
-// verify-diff
+// Read-only gate checks and diagnostic observation records
 // ---------------------------------------------------------------------------
 
+// Observations are diagnostic only. No observation grants permission to edit.
+type Origin = "claude" | "codex" | "antigravity";
+interface ObservationOptions {
+  operation: string;
+  targets: string[];
+  base: string;
+  origin: Origin | null;
+  reference: HandoffRequest | null;
+}
+const digest = (text: string) =>
+  createHash("sha256").update(text).digest("hex");
+const OBS_HASH = /^[a-f0-9]{64}$/;
+const gitObject = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+function observationOptions(args: string[]): ObservationOptions {
+  const [operation, ...rest] = args;
+  const targets: string[] = [];
+  let base, origin, reference;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--base" && !base) base = rest[++i];
+    else if (arg === "--handoff" && !origin) origin = rest[++i];
+    else if (arg === "--reference" && !reference) reference = rest[++i];
+    else if (arg && !arg.startsWith("-")) targets.push(arg);
+    else throw new Error("invalid arguments");
+    if (!rest[i]) throw new Error("missing argument");
+  }
+  if (
+    !operation ||
+    !["Write", "patch", "write_file", "shell"].includes(operation) ||
+    !base ||
+    base.length > 200 ||
+    !BASE_REF_RE.test(base) ||
+    base.includes("..") ||
+    (origin !== undefined &&
+      origin !== "claude" &&
+      origin !== "codex" &&
+      origin !== "antigravity") ||
+    (reference && origin !== "claude")
+  )
+    throw new Error("invalid observation");
+  const parsed = reference ? parseHandoff(`handoff ${reference}`) : null;
+  if (reference && !parsed) throw new Error("invalid reference");
+  return {
+    operation,
+    targets,
+    base,
+    origin: origin ?? null,
+    reference: parsed,
+  };
+}
+
+function observationGit(
+  deps: RunWorkflowCliDeps,
+  args: string[],
+): string | null {
+  if (deps.observationGit) return deps.observationGit(args);
+  if (!existsSync(join(deps.cwd, ".git"))) return null;
+  const r = spawnSync(
+    "git",
+    [
+      "--no-optional-locks",
+      "--literal-pathspecs",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "core.fsmonitor=",
+      ...args,
+    ],
+    { cwd: deps.cwd, encoding: "utf8", timeout: 3000, maxBuffer: 1024 * 1024 },
+  );
+  return r.status === 0 ? r.stdout : null;
+}
+
+function revision(deps: RunWorkflowCliDeps, ref: string) {
+  const value = observationGit(deps, [
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${ref}^{commit}`,
+  ])?.trim();
+  return value && gitObject.test(value) ? value : null;
+}
+
+function gitPosition(deps: RunWorkflowCliDeps, opts: ObservationOptions) {
+  const head = revision(deps, "HEAD");
+  const base = revision(deps, opts.base);
+  const refs = { head, base };
+  if (!head || !base) return { ...refs, index: null };
+  const entries = observationGit(deps, ["ls-files", "-u", "-z"]);
+  const listed = observationGit(deps, [
+    "ls-files",
+    "--cached",
+    "-z",
+    "--",
+    ...opts.targets,
+  ]);
+  const staged = observationGit(deps, [
+    "diff",
+    "--cached",
+    "--no-ext-diff",
+    "--no-renames",
+    "--name-only",
+    "-z",
+    head,
+    "--",
+    ...opts.targets,
+  ]);
+  if (entries !== "" || listed === null || staged === null)
+    return { ...refs, index: null };
+  const tracked = new Set(listed.split("\0"));
+  const changes = new Set(staged.split("\0"));
+  return {
+    ...refs,
+    index: opts.targets.map((target) => ({
+      tracked: tracked.has(target),
+      staged: changes.has(target),
+    })),
+  };
+}
+
+function branchFiles(deps: RunWorkflowCliDeps, base: string) {
+  return (
+    deps.listChangedFiles ??
+    ((ref: string) => defaultListChangedFiles(deps.cwd, ref))
+  )(base);
+}
+
+function gateForFile(root: string, wfDir: string, file: string) {
+  const target = resolve(root, file);
+  const exemption = classifyExemption(target, root, wfDir);
+  return exemption
+    ? { kind: "exempt" as const, exemption }
+    : evaluateTarget({ projectRoot: root, wfDir, target, label: file });
+}
+
+interface ObservationGate {
+  coverage: Coverage;
+  owner: string | null;
+  hash: string | null;
+  parentHash: string | null;
+}
+function observationGates(
+  deps: RunWorkflowCliDeps,
+  opts: ObservationOptions,
+): ObservationGate[] {
+  const blank = (coverage: Coverage): ObservationGate => ({
+    coverage,
+    owner: null,
+    hash: null,
+    parentHash: null,
+  });
+  if (opts.operation === "shell")
+    return opts.targets.map(() => blank("unverified"));
+  if (opts.origin) {
+    const request =
+      opts.origin !== "claude"
+        ? null
+        : deps.codexSession
+          ? codexHandoff(deps.codexSession, opts.targets)
+          : deps.antigravitySession
+            ? opts.reference
+            : null;
+    if (
+      !request ||
+      request.targets.length !== opts.targets.length ||
+      !opts.targets.every((t) => request.targets.includes(t))
+    )
+      return opts.targets.map(() => blank("unverified"));
+    const result = checkHandoff(
+      deps.cwd,
+      request,
+      proofMatches(deps.cwd),
+      "unknown",
+    );
+    return opts.targets.map((target) => {
+      const item = result.targets.find((t) => t.target === target);
+      const coverage: Coverage =
+        item?.reason === "off-plan-record-required"
+          ? "off-plan"
+          : item?.reason.includes("version-mismatch")
+            ? "expired"
+            : item?.proceed && deps.codexSession
+              ? "covered"
+              : "unverified";
+      return {
+        coverage,
+        owner: request.doc,
+        hash: request.hash,
+        parentHash: request.parentHash ?? null,
+      };
+    });
+  }
+  return opts.targets.map((file) => {
+    const gate = gateForFile(deps.cwd, deps.wfDir, file);
+    if (gate.kind === "no-plan-owner")
+      return { ...blank("off-plan"), parentHash: gate.specHash };
+    if (gate.kind !== "allow")
+      return blank(gate.kind === "deny" ? "denied" : gate.kind);
+    const marker = parseLatestAutoReviewMarker(
+      readFileSync(gate.owner, "utf8"),
+    );
+    if (!marker) return blank("unverified");
+    return {
+      coverage: "covered",
+      owner: basename(gate.owner),
+      hash: marker.hash,
+      parentHash: marker.parentSpecHash ?? null,
+    };
+  });
+}
+
+const auditNames = ["gate-blocks.log", "off-plan-writes.log"];
+function auditPosition(dir: string, name: string) {
+  try {
+    const raw = readLocal(dir, name);
+    if (raw === null) return null;
+    const file = lstatSync(join(dir, name));
+    return {
+      size: raw.length,
+      hash: digest(raw),
+      identity: `${file.dev}:${file.ino}`,
+    };
+  } catch {
+    return "unavailable" as const;
+  }
+}
+
+function auditDelta(
+  dir: string,
+  name: string,
+  prior: ReturnType<typeof auditPosition>,
+  root: string,
+  targets: string[],
+) {
+  try {
+    const raw = readLocal(dir, name);
+    if (raw === null) return { status: prior === null ? "missing" : "lost" };
+    const current = auditPosition(dir, name);
+    if (
+      !current ||
+      current === "unavailable" ||
+      prior === "unavailable" ||
+      current.hash !== digest(raw)
+    )
+      return { status: "unavailable" };
+    if (prior && prior.identity !== current.identity)
+      return { status: "replaced" };
+    if (
+      prior &&
+      (raw.length < prior.size ||
+        digest(raw.slice(0, prior.size)) !== prior.hash)
+    )
+      return { status: "truncated" };
+    const lines = raw
+      .slice(prior?.size ?? 0)
+      .split("\n")
+      .filter(Boolean);
+    const matches = targets.map(
+      (target) =>
+        lines.filter((line) =>
+          [target, join(root, target)].some((p) =>
+            line.endsWith(`\tpath=${JSON.stringify(p)}`),
+          ),
+        ).length,
+    );
+    return {
+      status:
+        lines.length === 0
+          ? "unchanged"
+          : lines.length > 1 || !matches.includes(1)
+            ? "ambiguous"
+            : "candidate",
+      matches,
+    };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+function observeBefore(
+  deps: RunWorkflowCliDeps,
+  dir: string,
+  binding: string,
+  opts: ObservationOptions,
+) {
+  const files = opts.targets.map((t) => snapshotFile(deps.cwd, t));
+  if (files.includes("unavailable")) throw new Error("unsafe target");
+  const gates = observationGates(deps, opts);
+  return {
+    nonce: randomBytes(16).toString("hex"),
+    binding,
+    started: deps.now.toISOString(),
+    opts,
+    gates,
+    files,
+    git: gitPosition(deps, opts),
+    logs: auditNames.map((n) => auditPosition(dir, n)),
+  };
+}
+type Attempt = ReturnType<typeof observeBefore>;
+
+function validateObservation(
+  root: string,
+  wfDir: string,
+  opts: ObservationOptions,
+) {
+  const { targets } = opts;
+  if (
+    !Array.isArray(targets) ||
+    !targets.length ||
+    targets.length > 64 ||
+    new Set(targets).size !== targets.length ||
+    typeof opts.base !== "string" ||
+    !BASE_REF_RE.test(opts.base) ||
+    (opts.origin !== null &&
+      !["claude", "codex", "antigravity"].includes(opts.origin)) ||
+    (opts.reference !== null &&
+      !parseHandoff(`handoff ${JSON.stringify(opts.reference)}`)) ||
+    opts.base.includes("..") ||
+    opts.base.length > 200 ||
+    !["Write", "patch", "write_file", "shell"].includes(opts.operation)
+  )
+    throw new Error("invalid operation");
+  for (const target of targets) {
+    if (
+      typeof target !== "string" ||
+      target.length > 4096 ||
+      target.startsWith("-") ||
+      /[\p{Cc}\p{Zl}\p{Zp}\\:]/u.test(target) ||
+      target
+        .split("/")
+        .some(
+          (part) => !part || part === ".." || part === "." || part === ".git",
+        ) ||
+      target.startsWith(".tmp/") ||
+      classifyExemption(resolve(root, target), root, wfDir) ||
+      isProtectedPath(resolve(root, target), root, "file") !== false
+    )
+      throw new Error("unsafe target");
+  }
+}
+
+function observeAfter(
+  deps: RunWorkflowCliDeps,
+  dir: string,
+  id: string,
+  prior: Attempt,
+  harness: Origin,
+) {
+  const { opts } = prior;
+  const files = opts.targets.map((t) => snapshotFile(deps.cwd, t));
+  const gates = observationGates(deps, opts);
+  const git = gitPosition(deps, opts);
+  const comparable =
+    git.index &&
+    prior.git.index &&
+    git.base &&
+    git.base === prior.git.base &&
+    git.head &&
+    prior.git.head &&
+    gitObject.test(prior.git.head) &&
+    (git.head === prior.git.head ||
+      observationGit(deps, [
+        "merge-base",
+        "--is-ancestor",
+        prior.git.head,
+        git.head,
+      ]) === "");
+  const changed = comparable && git.base ? branchFiles(deps, git.base) : null;
+  const included =
+    changed &&
+    "files" in changed &&
+    git.head === revision(deps, "HEAD") &&
+    git.base === revision(deps, opts.base)
+      ? new Set(changed.files)
+      : null;
+  const event = observationEvent({
+    root: deps.cwd,
+    sessionId: deps.sessionId,
+    harness,
+    ...(deps.codexSession
+      ? { rolloutPath: deps.codexSession.rolloutPath }
+      : {}),
+    id,
+    recordHash: id,
+    operation: opts.operation,
+    targets: opts.targets,
+    started: prior.started,
+  });
+  const observations = opts.targets.map((target, i): ObservationTarget => {
+    const initial = prior.gates[i],
+      current = gates[i];
+    if (!initial || !current) throw new Error("incomplete observation");
+    const expired =
+      initial.coverage === "covered" &&
+      current.coverage !== "unverified" &&
+      (current.coverage !== "covered" ||
+        initial.owner !== current.owner ||
+        initial.hash !== current.hash ||
+        initial.parentHash !== current.parentHash);
+    return {
+      target,
+      before: prior.files[i] === undefined ? "unavailable" : prior.files[i],
+      after: files[i] === undefined ? "unavailable" : files[i],
+      initial: initial.coverage,
+      coverage: expired ? "expired" : current.coverage,
+      diff: !included
+        ? "unavailable"
+        : included.has(target)
+          ? "included"
+          : "excluded",
+    };
+  });
+  const summary = summarizeObservation(observations, event);
+  return {
+    ...summary,
+    id,
+    operation: opts.operation,
+    origin: opts.origin ?? harness,
+    harness,
+    targets: summary.targets.map((t, i) => ({
+      ...t,
+      initialGate: prior.gates[i],
+      currentGate: gates[i],
+      indexBefore: prior.git.index?.[i] ?? null,
+      indexAfter: git.index?.[i] ?? null,
+    })),
+    base: git.base,
+    initialBase: prior.git.base,
+    initialHead: prior.git.head,
+    head: git.head,
+    audit: auditNames.map((name, i) => ({
+      name,
+      ...auditDelta(dir, name, prior.logs[i] ?? null, deps.cwd, opts.targets),
+    })),
+  };
+}
+
+function cmdObserve(
+  start: boolean,
+  args: string[],
+  deps: RunWorkflowCliDeps,
+): RunWorkflowCliResult {
+  try {
+    const root = deps.cwd;
+    const resolved = resolveWorkflowDir({
+      cwd: root,
+      sessionId: deps.sessionId,
+      env: {},
+    });
+    if (
+      deps.wfDirSource !== "derived" ||
+      resolved.source !== "derived" ||
+      resolved.dir !== deps.wfDir ||
+      process.env.DOCUMENT_WORKFLOW_DIR ||
+      process.env.CASM_SELF ||
+      realpathSync(root) !== root ||
+      realpathSync(deps.actualCwd ?? root) !== root ||
+      !lstatSync(deps.wfDir).isDirectory()
+    )
+      return err("observe: invalid context");
+    const dir = realpathSync(deps.wfDir);
+    const harness = deps.codexSession
+      ? "codex"
+      : deps.antigravitySession
+        ? "antigravity"
+        : "claude";
+    const stat = statSync(root);
+    const binding = digest(
+      JSON.stringify([root, stat.dev, stat.ino, dir, harness, deps.sessionId]),
+    );
+    if (start) {
+      const opts = observationOptions(args);
+      validateObservation(root, deps.wfDir, opts);
+      const record = observeBefore(deps, dir, binding, opts);
+      const raw = JSON.stringify(record);
+      if (Buffer.byteLength(raw) > 256 * 1024)
+        return err("observe: input too large");
+      const id = digest(raw);
+      createLocal(dir, `observation-${id}.json`, raw);
+      const decision =
+        record.gates.find((g) => g.coverage !== "covered")?.coverage ??
+        "covered";
+      return ok(
+        `${JSON.stringify({ id, recordHash: id, decision, gates: record.gates })}\n`,
+        null,
+      );
+    }
+    const [id] = args;
+    if (!id || args.length !== 1 || !OBS_HASH.test(id))
+      return err("observe-end: invalid id");
+    const raw = readLocal(dir, `observation-${id}.json`, true);
+    if (!raw || digest(raw) !== id)
+      return err("observe-end: missing or changed record");
+    const prior = JSON.parse(raw) as Attempt;
+    if (prior.binding !== binding)
+      return err("observe-end: different session or root");
+    validateObservation(root, deps.wfDir, prior.opts);
+    const report = `${JSON.stringify(observeAfter(deps, dir, id, prior, harness))}\n`;
+    createLocal(dir, `observation-${id}.end.json`, report);
+    return ok(report, null);
+  } catch {
+    return err(
+      "observe: invalid arguments, unsafe target or unavailable observation",
+    );
+  }
+}
+
+// verify-diff
 export const VERIFY_DIFF_LOG = "verify-diff.log";
 
 /**
@@ -974,10 +1628,7 @@ function cmdVerifyDiff(
       warning,
     );
   }
-  const changed = (
-    deps.listChangedFiles ??
-    ((ref: string) => defaultListChangedFiles(deps.cwd, ref))
-  )(base);
+  const changed = branchFiles(deps, base);
   if ("error" in changed) return err(`verify-diff: ${changed.error}`);
 
   const twoLayer = existsSync(wfPaths.spec);
@@ -987,20 +1638,13 @@ function cmdVerifyDiff(
   let uncovered = 0;
   let notGated = 0;
   for (const file of changed.files) {
-    const target = resolve(deps.cwd, file);
     const label = sanitizeForDisplay(file);
-    const exemption = classifyExemption(target, deps.cwd, wfDir);
-    if (exemption) {
+    const evaluation = gateForFile(deps.cwd, wfDir, file);
+    if (evaluation.kind === "exempt") {
       notGated++;
-      lines.push(`- ${label} (${exemption})`);
+      lines.push(`- ${label} (${evaluation.exemption})`);
       continue;
     }
-    const evaluation = evaluateTarget({
-      projectRoot: deps.cwd,
-      wfDir,
-      target,
-      label: file,
-    });
     if (evaluation.kind === "allow") {
       covered++;
       lines.push(
