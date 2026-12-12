@@ -74,7 +74,8 @@ import {
   loadWindowMins,
   paceProvider,
 } from "./pace.ts";
-import { buildRoute, chooseRoute } from "./route.ts";
+import { buildRoute, chooseConstrainedRoute, chooseRoute } from "./route.ts";
+import { parseSelectionRequest, eligibleCandidates } from "./selection.ts";
 import type { RouteInput } from "./route.ts";
 import {
   parseRecordRequest,
@@ -143,6 +144,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     argv: readonly string[],
     collectExclusions = false,
     rejectDuplicateExcludes = false,
+    constrained = false,
   ): ParsedArgs {
     const positionals: string[] = [];
     const flags = new Map<string, string | true>();
@@ -155,6 +157,19 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       }
       const eq = a.indexOf("=");
       const name = eq === -1 ? a.slice(2) : a.slice(2, eq);
+      // A constrained request cannot silently lose a requirement through the
+      // legacy parser's permissive handling of unknown or repeated flags.
+      if (constrained && name === "constraints") {
+        if (eq !== -1 || flags.has(name))
+          return { ok: false, flag: name, reason: "invalid" };
+        flags.set(name, true);
+        continue;
+      }
+      if (
+        constrained &&
+        !["harness", "kind", "size", "session", "exclude"].includes(name)
+      )
+        return { ok: false, flag: name, reason: "invalid" };
       if (collectExclusions && name === "exclude") {
         let value: string | undefined;
         if (eq !== -1) {
@@ -175,6 +190,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         flags.set(name, true);
       } else if (VALUE_FLAGS.has(name)) {
         const strict =
+          constrained ||
           STRICT_FLAGS.has(name) ||
           (rejectDuplicateExcludes &&
             [
@@ -191,7 +207,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         if (eq !== -1) value = a.slice(eq + 1);
         else if (
           i + 1 < argv.length &&
-          (!rejectDuplicateExcludes ||
+          (!(rejectDuplicateExcludes || constrained) ||
             !strict ||
             !argv[i + 1]?.startsWith("--"))
         )
@@ -935,6 +951,16 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   }
 
   async function cmdRoute(args: Args, now: Date): Promise<number> {
+    const constrained = args.flags.has("constraints");
+    if (
+      constrained &&
+      (!args.flags.has("harness") || args.positionals.length > 0)
+    ) {
+      io.stderr.write(
+        "delegation: constrained route requires an explicit harness and named flags only\n",
+      );
+      return 2;
+    }
     const kind = flagString(args, "kind");
     const size = flagString(args, "size");
     const harness =
@@ -958,14 +984,31 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return 1;
     }
     if (session !== undefined && !isToolUseId(session)) return 1;
-    const lines = buildRoute({
+    const excluded = new Set(args.excluded);
+    const input = async (): Promise<RouteInput> => ({
       harness,
       kind,
       size,
       now,
-      excluded: new Set(args.excluded),
+      excluded,
       ...(await routeContext(now, session)),
     });
+    if (constrained) {
+      const text = await readStdinLimited(64 * 1024);
+      const request = text === null ? null : parseSelectionRequest(text);
+      if (!request || (kind === "review" && request.operation !== "read")) {
+        io.stderr.write("delegation: invalid route constraints\n");
+        return 2;
+      }
+      // No eligible destination means no need to probe usage or touch the ledger.
+      const result =
+        eligibleCandidates(request, harness, kind, excluded).length === 0
+          ? { v: 1, status: "no-candidate" }
+          : chooseConstrainedRoute(await input(), request);
+      io.stdout.write(`${JSON.stringify(result)}\n`);
+      return 0;
+    }
+    const lines = buildRoute(await input());
     io.stdout.write(`${lines.join("\n")}\n`);
     return 0;
   }
@@ -1147,6 +1190,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 
 Commands:
   route --kind <k> --size <S|M|L> [--session <id>] [--harness <claude|codex>]   where to delegate
+  route --constraints --harness <claude|codex> --kind <k> --size <S|M|L>   stdin {v:1,operation,candidates} -> selected | wait | no-candidate
   open                         stdin JSON (v:1) -> "<id> <harness> <model> <effort>"
   bind <id> --agent-id <a>
   close (<id> | --agent-id <a>) --reason <r> --duration-ms <n> [--duration-basis <notified|unknown-result>]
@@ -1184,7 +1228,10 @@ size: S M L   verdict: adopted patched redone discarded
 
   async function dispatch(argv: readonly string[]): Promise<number> {
     const [cmd, ...rest] = argv;
-    if (wantsHelp(rest)) {
+    const constrained =
+      cmd === "route" &&
+      rest.some((a) => a === "--constraints" || a.startsWith("--constraints="));
+    if (!constrained && wantsHelp(rest)) {
       io.stdout.write(USAGE);
       return 0;
     }
@@ -1204,8 +1251,17 @@ size: S M L   verdict: adopted patched redone discarded
       const at = nowFromEnv(io.env);
       return cmd === "casm-route" ? cmdCasmRoute(at) : cmdCasmRecord(at);
     }
-    const parsed = parseArgs(rest, cmd === "route", cmd === "amend");
+    const parsed = parseArgs(
+      rest,
+      cmd === "route",
+      cmd === "amend",
+      constrained,
+    );
     if (!parsed.ok) {
+      if (constrained) {
+        io.stderr.write("delegation: invalid constrained route arguments\n");
+        return 2;
+      }
       const detail =
         parsed.reason === "invalid"
           ? `unsupported value: ${JSON.stringify(parsed.value)}`

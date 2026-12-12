@@ -1,11 +1,16 @@
 import { readState, type SessionState, updateState } from "./session.ts";
 import {
-  boardStamp,
+  boardStampDetailed,
   type Entry,
   readEntries,
   type ReadResult,
 } from "./store.ts";
 import { isSafeSessionId } from "../session-id.ts";
+import {
+  memoryResult,
+  type MemoryRead,
+  type MemoryReason,
+} from "../memory-result.ts";
 
 // 同じ作業場で他のセッションが書いた件のうち、まだ出していない件を文面にする（spec の WM-5）。
 // 段階にかかわらず本文を出し、段階 1 以外の件には印を添える。印は守りではなく表示で、
@@ -28,6 +33,8 @@ export type InjectDeps = {
   session: string;
   env: Readonly<Record<string, string | undefined>>;
   now: Date;
+  phase?: "session" | "pre" | "path" | "manual";
+  method?: "hook" | "cli";
   read?: (root: string, board: string, now: Date) => ReadResult;
 };
 
@@ -49,26 +56,78 @@ export function resolveBoard(
 ): string | null {
   const fromEnv = env.AGENT_BOARD?.trim();
   if (fromEnv) return isSafeSessionId(fromEnv) ? fromEnv : null;
-  return state.joined ?? session;
+  const board = state.joined ?? session;
+  return isSafeSessionId(board) ? board : null;
 }
 
 export async function buildInjection(deps: InjectDeps): Promise<string | null> {
+  return (await buildInjectionDetailed(deps, { throwErrors: true })).text;
+}
+
+export async function buildInjectionDetailed(
+  deps: InjectDeps,
+  options: { throwErrors?: boolean } = {},
+): Promise<MemoryRead<string | null>> {
+  const result = (
+    reason: MemoryReason,
+    text: string | null = null,
+    external: boolean | null = null,
+    partial = false,
+  ): MemoryRead<string | null> => ({
+    text,
+    results: [
+      memoryResult({
+        source: "agent-board",
+        scope: "board",
+        phase: deps.phase ?? "pre",
+        method: deps.method ?? "hook",
+        reason,
+        external,
+        partial,
+      }),
+    ],
+  });
+  try {
+    return await injectDetailed(deps, result);
+  } catch (error) {
+    if (options.throwErrors) throw error;
+    return result("store-unreadable");
+  }
+}
+
+async function injectDetailed(
+  deps: InjectDeps,
+  result: (
+    reason: MemoryReason,
+    text?: string | null,
+    external?: boolean | null,
+    partial?: boolean,
+  ) => MemoryRead<string | null>,
+): Promise<MemoryRead<string | null>> {
   const { root, session, now } = deps;
   const peek = readState(root, session);
   const board = resolveBoard(deps.env, peek, session);
-  if (board === null) return null;
-  const stamp = boardStamp(root, board);
-  if (stamp === null) return null;
+  if (board === null) return result("unknown-scope");
+  const { stamp, unreadable } = boardStampDetailed(root, board);
+  if (stamp === null)
+    return result(unreadable ? "store-unreadable" : "no-match");
   const seen = peek.seen[board];
   // 出し切った後にファイルが変わっていなければ、作業場を読まない
   if (seen && seen.mtimeMs === stamp.mtimeMs && seen.size === stamp.size)
-    return null;
+    return result("seen");
 
   const read = deps.read ?? readEntries;
   return updateState(root, session, (state) => {
     const injected = new Set(state.injected);
-    const fresh = read(root, board, now).entries.filter(
-      (e) => e.session !== session && !injected.has(e.id),
+    const { entries, skipped } = read(root, board, now);
+    const others = entries.filter((e) => e.session !== session);
+    // IDs alone cannot distinguish records from different boards. Legacy
+    // receipts have no scope, so only honor them for a previously seen board.
+    const key = (id: string) => JSON.stringify([board, id]);
+    const fresh = others.filter(
+      (e) =>
+        !injected.has(key(e.id)) &&
+        !(Object.hasOwn(state.seen, board) && injected.has(e.id)),
     );
     const byTime = (a: Entry, b: Entry) => Date.parse(a.ts) - Date.parse(b.ts);
     const ordered = [
@@ -77,6 +136,7 @@ export async function buildInjection(deps: InjectDeps): Promise<string | null> {
     ];
 
     const lines: string[] = [];
+    const shown: Entry[] = [];
     let callBytes = 0;
     let sessionFull = false;
     let left = 0;
@@ -103,10 +163,11 @@ export async function buildInjection(deps: InjectDeps): Promise<string | null> {
         continue;
       }
       lines.push(line);
+      shown.push(e);
       callBytes += bytes;
       state.budget.count += 1;
       state.budget.bytes += bytes;
-      injected.add(e.id);
+      injected.add(key(e.id));
     }
 
     state.injected = [...injected].slice(-MAX_INJECTED_IDS);
@@ -116,7 +177,12 @@ export async function buildInjection(deps: InjectDeps): Promise<string | null> {
 
     if (sessionFull && left > 0)
       lines.push(`残り ${left} 件は agent-board show --since で読む`);
-    if (lines.length === 0) return null;
-    return [INJECT_HEADER, ...lines].join("\n");
+    const text = lines.length > 0 ? [INJECT_HEADER, ...lines].join("\n") : null;
+    const external = shown.length > 0 ? shown.some((e) => e.tier !== 1) : null;
+    if (skipped > 0)
+      return result("invalid-data", text, external, entries.length > 0);
+    if (left > 0) return result("limit", text, external, shown.length > 0);
+    if (shown.length > 0) return result("ok", text, external);
+    return result(others.length > 0 ? "seen" : "no-match");
   });
 }

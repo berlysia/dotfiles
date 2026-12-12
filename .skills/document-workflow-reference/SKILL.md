@@ -175,6 +175,32 @@ Claude の hook は wfDir を `session_id` と cwd から導出する。`/clear`
 
 Codex は実 thread の識別を維持し、再開対象を `--wf-dir` で指定して `sync <doc>` → `status` を確認する。別 thread のレビューや承認発話を現 thread の証跡として流用しない。
 
+### 承認済み計画の照会
+
+同じ物理 worktree のルートで使う。対象は通常の可逆な編集である。Claude Code の親セッションで native Agent のレビュー完了と AskUserQuestion の回答を確認できる計画に限る。承認発話だけの記録や、起動だけで完了を確認できないレビューは使えない。引き継ぎ先に元の記録を読む権限がなければ、元の環境に戻る。
+
+1. 発行元で `workflow-cli handoff-reference plan-1.md src/app.ts` を実行する。単層では `plan.md` を指定する。複数ファイルは空白で区切り、作業ツリーからの相対パスで全件を渡す。`--wf-dir` と `DOCUMENT_WORKFLOW_DIR` による上書きはできない。
+2. 本人が発行元で内容を確認し、出力の一行をそのまま引き継ぎ先へ送る。他の説明を加えない。`handoff ` に続く JSON には元の session、記録の照合値、文書名、版、対象が入る。二層の場合は親の版も入る。`sourceProof` は発行元の記録を照合する値である。引き継ぎ先のモデルが生成した値を使わない。
+3. Codex は本人の直近の入力を使う。編集直前に `workflow-cli handoff-check src/app.ts` へ同じ対象を全件渡す。終了 0 かつ JSON の `proceed` が true のときだけ続行する。
+4. Antigravity は本人の入力に対する PreInvocation の結果を確認する。編集直前に `workflow-cli handoff-recheck` へ、先頭の `handoff ` を除いた JSON を改変せず一引数で渡す。シェルに文字列を展開させない。前者の `proceed` と後者の `sourceValid` がともに true で、`conversationId` と `requestDigest` がそれぞれ一致したときだけ続行する。
+
+照会結果の `enforced: false` は、照会自体に操作を止める機能がないことを示す。hook の参照先が違っても判定結果だけで既存の拒否を覆せない。計画外の警告と記録が必要なら、記録できる元の経路に戻る。編集後に差分を確認する。照会は変更を検出せず、台帳を更新しない。
+
+版の変更、証跡不足、照合失敗、応答なしの場合は編集を止める。先に発行元で対象、承認、レビューの完了記録を確認する。復元できなければ旧参照を閉じ、引き継ぎ先の新規 workflow でレビューと正式承認を経てから実装に進む。旧台帳や承認行は転記しない。
+
+### 編集試行の観測
+
+Linux で `/proc/self/fd` が使える場合に、作業ツリーのルートから実行する。受け手の `workflow-cli dir` で準備したディレクトリを使う。観測は承認を発行せず、編集も行わない。
+
+1. 編集前に `workflow-cli observe-start <操作> <対象>... --base <基点>` を実行する。操作名は Claude Code の `Write`、Codex の `patch`、Antigravity の `write_file` から選ぶ。`shell` は診断に限る。操作や全対象を特定できないときは編集を止める。
+2. 同じセッションでの通常作業はそのまま使う。Claude Code からの引き継ぎには `--handoff claude` を付ける。Codex は最新の本人入力を照合する。Antigravity はさらに `--reference` に本人指定の JSON を一引数で渡す。観測だけでは本人入力を確認できないため、前節の通知と再照合を必ず確認する。未対応の方向は元の環境に戻る。
+3. 開始結果の `id` を控える。既存の照会で認められた操作だけを行い、拒否や失敗も含めて直後に `workflow-cli observe-end <id>` を実行する。開始と終了はそれぞれ単独のコマンドで呼ぶ。別のセッションからの終了や同じ試行の二重終了はできない。
+4. 対象ごとに `change` で作業ツリーの変化、`coverage` で計画との関係、`diff` で基点から HEAD までの差分に含まれるかを読む。未コミットの計画外変更は作業ツリーでは計画外でも、コミット差分の対象外になり得る。
+
+拒否応答と内容の不変を確認した場合に阻止と数える。実行失敗や変更なしは検出件数に含めない。親記録で試行に対応する操作を確認できなければ未観測とし、変更の帰属は不明とする。ガードのログだけで帰属を決めない。Git や履歴が使えない場合は作業ツリーの変化だけを報告し、比較できなかった範囲を明記する。
+
+実イベントの確認には、開始結果、編集要求と応答、終了要求が同じ親記録に必要である。Claude Code の Write は全文を照合する。Codex の patch は追加と削除の結果を照合する。既存ファイルの更新で結果の全文を確認できない場合や、Antigravity で完了記録を確認できない場合は、成功をその操作に帰属させない。
+
 ## worktree で Document Workflow を使う
 
 wfDir は開始時の root の `.tmp/sessions/<id 先頭8桁>` にあり、worktree に `cd` しても動かない。Claude は `CLAUDE_PROJECT_DIR`、Codex は `CODEX_THREAD_ID` と一致する rollout の `session_meta.cwd` を root に使う。`## Files` は repo 相対で書けば、worktree の中のファイルにもその worktree の toplevel 基準で一致する。共有 `.tmp` の実体は checkout の外にあり、worktree を削除しても残る。
@@ -247,6 +273,10 @@ Codex は起動前の `review-request` と、`sync <doc>` が読む実起動・�
 
 operator guide の共通フロー 5.4 と 6 の詳細である。
 
+選定と独立性の確認は別に行う。読み取り専用の強制や送信先の固定が必要な場合は、model-offloading の「権限や費用を指定して選ぶ場合」に従う。制約付きの結果には下記の通常経路の代替先や試行 effort を適用しない。casm-route v1 はプロジェクトの別候補に切り替わる場合がある。選定した相手に固定できなければ起動しない。
+
+起動結果が不明なら再起動を保留し、登録済みの依頼と実行記録を照合する。同じモデルでも別の実行であることを確認する。自己レビュー、未完了、別の役割や round の記録で不足を埋めない。正式な引き継ぎは既存の round の手順で確認する。必要な証跡が揃わなければ stamp の前で停止する。
+
 - round ごとに、reviewer を起動する前に `delegation route --harness <claude|codex> --kind review --size <S|M|L>` を 1 回引く。規模は文書の最初の `## Reviewer Outputs` より前の行数で、150 行以下が S、400 行以下が M、それより長ければ L である。round を重ねても規模が変わらないように、Reviewer Outputs はカウントしない。
 - **Claude Code**: 推奨が codex なら `reviewer-casm-run.ts` で起動する。
   手順は「casm 経由の独立レビュー（3 起点共通）」に従う。
@@ -272,7 +302,7 @@ Claude の reviewer 定義を使う場合は役割の指示本文を読む。
 
 3. 続けて役割・元オーダー・読む範囲を書き、編集せず独立レビューするよう依頼する。`collaboration.spawn_agent` の `task_name` は登録の返却値を変えず、`model` と `reasoning_effort` は route の推奨から指定する。モデルを指定するときは `fork_turns: "none"` とし、依頼だけで実行できる情報を渡す。返答の最後は `verdict: pass|needs-work|blocker` のいずれか 1 行にする。
 4. 差分レビューの前も `workflow-cli review-request <doc> --reviewer <slug> --target <既存 agent>` を順次実行する。返却の `target` を `collaboration.followup_task` に渡し、`message_prefix` を可能なら依頼の先頭に置く。現 round と文書で登録し直し、前の登録を流用しない。完了を待ち、Reviewer Outputs に結果を記す。
-5. `workflow-cli sync <doc>` → `stamp <doc> --verdict <…> --reviewers a+b` を実行する。sync は登録と親の call・成功 output、子の parent ID・agent path・完了結果を照合する。起動中・失敗・別 session/文書/round の証跡は使わない。平文の metadata 読み取りは旧経路との互換用で、通常は起動前登録を使う。rollout の形式が未知なら診断に従い、手書きで台帳を補わない。
+5. `workflow-cli sync <doc>` → `stamp <doc> --verdict <…> --reviewers a+b` を実行する。sync は登録と親の call・成功 output、子の parent ID・agent path・完了結果を照合する。起動中・失敗・別 session/文書/round の証跡は使わない。新たに記録する実行には起動前登録が必要である。平文の metadata だけでは登録の代わりにならない。過去の台帳と承認は書き換えない。rollout の形式が未知なら診断に従い、手書きで台帳を補わない。
 
 ## Claude Code の native reviewer と記録
 

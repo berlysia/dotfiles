@@ -140,3 +140,55 @@ DW-19 を除く契約は、hook と CLI を実プロセスでつないだシナ�
   - unit/agy-approval-hooks.test.ts > contract DW-27: Antigravity PreToolUse guard denies workflow-approve, ledger/transcript/hook writes, approval flips, and scheduled approval prompts
 
 ### Retired
+
+## XH: ハーネス間の引き継ぎ
+
+### Contracts
+
+- XH-1: 同じ作業ツリーで本人が指定した計画の版と元の証跡を照合する。編集の可否と実際の阻止を分け、元の証跡が欠けたら続行しない。
+  - unit/document-workflow-contract-handoff.test.ts > contract XH-1: Codex requires native proof
+  - unit/document-workflow-contract-handoff.test.ts > contract XH-1: Antigravity requires native proof
+- XH-2: 編集試行と同じ対象の差分を照合し、未観測、計画外、承認失効を区別する。拒否や実行失敗で生じなかった差分を検出実績に含めない。
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: nine directions
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: same origin
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: missing Git and event
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: multiple targets
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: expired approval
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: single completion
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: unsafe targets
+  - unit/document-workflow-contract-observation.test.ts > contract XH-2: private records
+- XH-3: 学び、個人記憶、作業場の取得結果に出所と共有範囲を示す。取得不能と該当なしを区別し、承認には使わない。
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: personal index
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: registered paths
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: board data stays untrusted
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: board scope
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: board failures
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: learning sources
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: operation delivery
+  - unit/document-workflow-contract-memory.test.ts > contract XH-3: write boundaries
+- XH-4: 編集後の部分検査と全文検査を区別し、提出する本文と比較元の版を照合する。
+  - unit/document-workflow-contract-quality.test.ts > contract XH-4: post-edit coverage
+  - unit/document-workflow-contract-quality.test.ts > contract XH-4: workflow note exclusion
+  - unit/document-workflow-contract-quality.test.ts > contract XH-4: missing CLI and partial checks
+  - unit/document-workflow-contract-quality.test.ts > contract XH-4: current body and comparison source
+- XH-5: 能力と権限で候補を絞る。起動前に選定先を照合し、起動が不明なら再試行しない。
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: invalid requests
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: required capabilities
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: selected responses
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: launch verification
+  - unit/document-workflow-contract-selection.test.ts > contract XH-5: launch recovery
+- XH-6: 共通原則を3つの指示に反映し、判断と操作の証跡を分ける。未観測のケースも集計に含める。
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: tracked blocks
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: preserve modes
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: fixed template
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: render failures
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: marker errors
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: unsafe targets
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: restore originals
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: retain backups
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: concurrent edits
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: CLI defaults
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: shared safeguards
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: harness boundaries
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: evidence boundaries
+  - unit/document-workflow-contract-instructions.test.ts > contract XH-6: replay accounting

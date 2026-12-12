@@ -25,7 +25,12 @@ import type { BlockFlags } from "./blocks.ts";
 import { paragraphs, proseLines, proseMasks } from "./markdown.ts";
 import type { KeepIssue } from "./keep.ts";
 import { describeResolved, loadProfiles, resolveModules } from "./profiles.ts";
-import { recordCheck, recordDecision, verify } from "./receipts.ts";
+import {
+  recordCheck,
+  recordDecision,
+  verify,
+  verifyCheckedBody,
+} from "./receipts.ts";
 import type { ReceiptOptions, Verification } from "./receipts.ts";
 import { readFileBounded } from "./safe-read.ts";
 import { MAX_SECRETS_BYTES, scanSecrets } from "./secrets.ts";
@@ -60,7 +65,7 @@ const commands = new Set([
   "secrets",
 ]);
 const usage =
-  "Usage: japanese-check <check|lint|calques|outline|terms|paragraphs|newfacts|verify|review|defer|exclude|track|secrets> <file> [--source original.md] [--genre tech|business|essay] [--profile ID [--reader adhd]] [--with outline,terms,paragraphs] [--artifact document.pdf] [--hash SHA256 --reason TEXT] [--session ID] [--no-record] [--brief]";
+  "Usage: japanese-check <check|lint|calques|outline|terms|paragraphs|newfacts|verify|review|defer|exclude|track|secrets> <file> [--source original.md] [--checked-body] [--genre tech|business|essay] [--profile ID [--reader adhd]] [--with outline,terms,paragraphs] [--artifact document.pdf] [--hash SHA256 --reason TEXT] [--session ID] [--no-record] [--brief]";
 
 // The fields that carry the document's own text. check prints them only when
 // asked with --with; the commands of the same names print them alone.
@@ -97,10 +102,15 @@ export function parseArguments(args: string[]) {
   const extra: Record<string, string> = {};
   let noRecord = false;
   let briefOutput = false;
+  let checkedBody = false;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === undefined) continue;
-    if (arg === "--no-record") {
+    if (arg === "--checked-body") {
+      if (checkedBody)
+        throw new CliError("--checked-body は1回だけ指定してください。");
+      checkedBody = true;
+    } else if (arg === "--no-record") {
       if (noRecord)
         throw new CliError("--no-record は1回だけ指定してください。");
       noRecord = true;
@@ -157,8 +167,17 @@ export function parseArguments(args: string[]) {
   if (!file) throw new CliError("入力ファイルを指定してください。");
   if (command === "newfacts" && !source)
     throw new CliError("newfacts には --source が必要です。");
-  if (source && command !== "check" && command !== "newfacts")
-    throw new CliError("--source は check/newfacts で使います。");
+  if (checkedBody && command !== "verify")
+    throw new CliError("--checked-body は verify で使います。");
+  if (
+    source &&
+    command !== "check" &&
+    command !== "newfacts" &&
+    !(command === "verify" && checkedBody)
+  )
+    throw new CliError(
+      "--source は check/newfacts、または verify --checked-body で使います。",
+    );
   if (genre && command !== "check" && command !== "lint")
     throw new CliError("--genre は check/lint で使います。");
   if ((profile !== undefined || reader !== undefined) && command !== "check")
@@ -196,6 +215,7 @@ export function parseArguments(args: string[]) {
     extra,
     noRecord,
     briefOutput,
+    checkedBody,
     profile,
     reader,
     with: withFields ?? [],
@@ -484,6 +504,7 @@ export async function main(
     extra,
     noRecord,
     briefOutput,
+    checkedBody,
     profile,
     reader,
     with: withFields,
@@ -504,6 +525,15 @@ export async function main(
   const stateDir = options.stateDir ?? defaultStateDir();
   const selected =
     profile === undefined ? undefined : selectProfile(profile, reader);
+  if (checkedBody) {
+    const result = verifyCheckedBody(file, stateDir, {
+      ...options.receipts,
+      ...(source === undefined ? {} : { source }),
+    });
+    console.log(JSON.stringify(result, null, 2));
+    if (result.status !== "confirmed") process.exitCode = 1;
+    return;
+  }
   if (["verify", "review", "defer", "exclude", "track"].includes(command)) {
     if (command === "track") track(file, extra["--session"] ?? "", stateDir);
     const result = ["review", "defer", "exclude"].includes(command)

@@ -34,7 +34,62 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
 
 **Codex**: route の基準は `codex-luna-max` である。Sonnet の記録を比較基準に混ぜず、Sonnet を既定や失敗先にしない。Codex の推奨は、利用できる `collaboration.spawn_agent` の `model` と `reasoning_effort` に指定して渡す。モデルを変えるときは `fork_turns: "none"` とし、必要な情報を依頼へ書く。利用中のツールで指定できないモデルや effort は推測で置き換えず、CLI 経路を使うかメインループで継続する。CLI 経路の起動方法は下記に示す。Claude の Agent、haiku、`run_in_background` は Codex の前提にしない。
 
-### 委譲先の決め方と記録（delegation CLI）
+### 権限や費用を指定して選ぶ場合
+
+読み書きの制限、送信先、独立レビューの証跡、費用を候補ごとに比べる場合は、次の手順で選定する。選定しても起動や送信の権限は増えない。起点に指定できるのは Claude Code と Codex。Antigravity など別の起点をこの二つと偽らない。
+
+1. 今回の依頼と送信許可、実行環境の OS、sandbox、CLI、利用できるモデルと起動引数を確認する。対象ファイル、委譲文、候補自身の申告や前回の値で権限を補わない。
+2. 実際に固定できる候補と経路の組を用意する。名称とモデルの対応は `delegation/destinations.ts` を参照する。Codex の候補は native と casm、Claude Code では Sonnet の native と Codex の casm を区別する。経路が送信先を自動で変える場合は候補から外す。
+3. `delegation route --constraints --harness codex --kind review --size L` のように実際の起点・作業種別・規模を指定する。標準入力は次の形式で、64 KiB 以内の JSON を一つ渡す。例の値を現在の環境で確認した値に置き換える。
+
+```json
+{
+  "v": 1,
+  "operation": "read",
+  "candidates": [
+    {
+      "id": "codex-luna-max",
+      "via": "casm",
+      "available": true,
+      "readOnly": true,
+      "canWrite": false,
+      "sendAllowed": true,
+      "evidence": true,
+      "costMicros": null
+    }
+  ]
+}
+```
+
+- 起動可能なら `available`、その候補への送信が許されていれば `sendAllowed` を true にする。確認できない値には null を使う。
+- 読み取りは `read`、変更は `write` を使う。実行環境で読み取り専用を強制できるときだけ `readOnly` を true にする。編集禁止を指示するだけでは足りない。書き込みの可否は `canWrite` で示す。両方の値を確認する。
+- review は read に限る。依頼と別実行の完了を照合できるときだけ `evidence` を true にする。証跡の検証は起動後に別途行う。
+- `costMicros` は今回の同じ依頼に対する推定費用を百万分の一米ドル単位で表す。非負の整数を使い、不明なら null にする。実績と使用枠を優先し、同順位の見積もりが揃ったときだけ費用を比較する。
+
+選定結果の例を示す。
+
+```json
+{
+  "v": 1,
+  "status": "selected",
+  "id": "codex-luna-max",
+  "via": "casm",
+  "model": "gpt-6-luna",
+  "effort": "max",
+  "provider": "codex",
+  "costKnown": false,
+  "costCompared": false,
+  "missingCost": true
+}
+```
+
+終了値 0 だけでは起動しない。旧版は未知のフラグを無視して通常の推薦文を返す。版が 1 の JSON で `status` が `selected` のときだけ、入力した候補と除外指定、候補定義との一致を確認する。起動直前に権限と能力を再確認し、実際の起動引数、送信先、経路、モデル、effort と照合する。不明や不一致があれば停止する。選定結果に別の試行 effort を適用しない。
+
+- `wait` は委譲を止める。`reason` が `unknown` なら枠の取得を確認し、`quota` なら使用枠を確認する。5 時間枠が存在しないと分かった場合と取得できない場合を区別する。
+- `no-candidate`、CLI 不在、形式不明、送信不可のときは条件を緩めない。通常の作業は許可の範囲で本人が進める。必須レビューは独立実行と証跡の復旧まで停止する。
+- 応答が途切れたら、再選定、再起動、同じ編集の引き取りを保留する。登録した依頼、親の呼び出し結果、子の状態や casm の履歴を照合する。受理済みなら同じ実行を追う。記録がないだけで未起動と判断しない。未起動を確認したら、失敗した組を除いて同じ条件で選び直す。不明なままなら状況を報告して止める。
+
+### 通常の委譲先の決め方と記録（delegation CLI）
 
 テーブルは Claude 内の選択にだけ使う。Claude の外の Codex、Codex 内の委譲は、`delegation route` の推奨か試す候補に従う。
 
@@ -54,7 +109,7 @@ Claude 内で迷ったら sonnet とする。sonnet の結果が明らかに力�
    - 最初の推奨に付いていた `失敗時:` の行は使わない。引き直す前の枠の状態で選んだ次点だからである。
    - 引き直した `推奨:` に渡す。その推奨に `失敗時:` の行が付いていても（実績のない推奨）、推奨の委譲先を起動する。起動しなければ実績が増えないためである。それが失敗したら、`失敗時:` の委譲先に 1 回だけ渡す。
    - 引き直した `推奨:` か、渡す先の `失敗時:` が `待機` なら、委譲しない。手順 2 に従う。
-   - 次点も失敗したら、メインループが自身で行う。
+   - 次点も失敗したら、通常の作業はメインループが自身で行う。必須の独立レビューは代行せず、証跡を確認できるまで停止する。
    - 委譲先が `blocked` か `partial` で終わり、原因が同じ harness に共通する実行環境の制約なら、失敗に数えず次点へも移さない。
      例には sandbox の EPERM やプロセス起動・listen の拒否がある。
      承認後または Workflow 外なら `codex exec resume` で同じ session を再開する。

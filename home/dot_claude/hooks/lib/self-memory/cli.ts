@@ -1,4 +1,10 @@
 import {
+  memoryJson,
+  memoryResult,
+  type MemoryRead,
+  type MemoryReason,
+} from "../memory-result.ts";
+import {
   renderEntry,
   renderIndex,
   indexLine,
@@ -48,7 +54,7 @@ const err = (stderr: string, exitCode: number): CliResult => ({
 });
 
 const HELP = `usage: self-memory <command> [--help]
-  index                    開始時の索引を出す（clone が無ければ何も出さない）
+  index [--with-status]    開始時の索引。指定時は本文と取得結果を JSON で返す
   show --id <id>           1 件を出す
   show --grep <語>         title・本文に語を含む件の索引（複数語は AND）
   status                   件数・origin との差・開いている PR の数
@@ -76,7 +82,7 @@ const VALUE_FLAGS = new Set([
   "since",
   "origin",
 ]);
-const BOOL_FLAGS = new Set(["via-api", "help"]);
+const BOOL_FLAGS = new Set(["via-api", "help", "with-status"]);
 
 function parseArgs(argv: readonly string[]): Parsed {
   const [command = "", ...rest] = argv;
@@ -122,15 +128,45 @@ const single = (p: Parsed, name: string): string | undefined => {
   return values === undefined ? undefined : values[values.length - 1];
 };
 
-function cmdIndex(deps: CliDeps): CliResult {
+export function readIndexDetailed(
+  deps: CliDeps,
+  method: "hook" | "cli",
+): MemoryRead {
   const cloneDir = deps.cloneDir ?? defaultCloneDir();
   const read = readCommittedEntries(
     { cloneDir, runGit: deps.runGit, now: deps.now },
     deadlineAfter(INDEX_DEADLINE_MS, (deps.now ?? Date.now)()),
   );
-  if (!read.ok) return out("");
-  const text = renderIndex(read.entries);
-  return out(text === null ? "" : `${text}\n`);
+  const result = (
+    reason: MemoryReason,
+    text = "",
+    external: boolean | null = null,
+  ): MemoryRead => ({
+    text,
+    results: [
+      memoryResult({
+        source: "self-memory",
+        scope: "personal",
+        phase: "session",
+        method,
+        reason,
+        external,
+        partial: text !== "",
+      }),
+    ],
+  });
+  if (!read.ok) return result(read.reason);
+  const invalid = read.invalid > 0 || read.skipped > 0;
+  const index = renderIndex(read.entries);
+  if (index === null) return result(invalid ? "invalid-data" : "no-match");
+  // Only the renderer emits a separate omission line. Titles are sanitized
+  // to a single line and every actual entry starts with a bracketed kind.
+  const limited = /^- 他 [0-9]+ 件$/.test(index.split("\n").at(-2) ?? "");
+  return result(
+    invalid ? "invalid-data" : limited ? "limit" : "ok",
+    `${index}\n`,
+    read.entries.some((entry) => entry.origin === "awai"),
+  );
 }
 
 function cmdShow(p: Parsed, deps: CliDeps): CliResult {
@@ -270,13 +306,32 @@ export function runSelfMemoryCli(
   deps: CliDeps = {},
 ): CliResult {
   const p = parseArgs(argv);
+  if (
+    argv
+      .slice(1)
+      .some(
+        (arg) => arg === "--with-status" || arg.startsWith("--with-status="),
+      ) &&
+    (p.command !== "index" || argv.length !== 2 || !p.bools.has("with-status"))
+  )
+    return err("self-memory: use index --with-status alone\n", 2);
   if (["", "help", "--help", "-h"].includes(p.command) || p.bools.has("help"))
     return out(HELP);
   if (p.unknown.length > 0)
     return err(`self-memory: 知らない引数: ${p.unknown.join(" ")}\n`, 2);
   switch (p.command) {
-    case "index":
-      return cmdIndex(deps);
+    case "index": {
+      // Session hooks import this module and call the plain index command.
+      const read = readIndexDetailed(
+        deps,
+        import.meta.main || p.bools.has("with-status") ? "cli" : "hook",
+      );
+      return out(
+        p.bools.has("with-status")
+          ? memoryJson(read.text, read.results)
+          : read.text,
+      );
+    }
     case "show":
       return cmdShow(p, deps);
     case "status":

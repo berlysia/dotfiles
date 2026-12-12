@@ -185,6 +185,14 @@ import { resolveCatalogAlias } from "../lib/agent-collection/catalog-format.ts";
 import { loadCollectionConfig } from "../lib/agent-collection/config.ts";
 import { nodeConfigIo } from "../lib/agent-collection/journal.ts";
 import { recordInjections } from "../lib/agent-learnings/core/metrics-log.ts";
+import {
+  memoryJson,
+  memoryResult,
+  learningReadFailure,
+  sharedReadReason,
+  type MemoryReason,
+  type MemoryResult,
+} from "../lib/memory-result.ts";
 
 import {
   createShareExecution,
@@ -264,7 +272,8 @@ export function detectVotingIdentity(
 
 const USAGE = [
   "usage: agent-learnings <command>",
-  "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]... [--archived] [--expired]",
+  "  show [--cwd DIR] [--reader NAME] [--grep=WORD]... [--id L-…]... [--archived] [--expired] [--with-status]",
+  "       --with-status は本文と取得結果を JSON で返す（--retired と併用不可）",
   "                   --expired は期限切れの学びの id と期限だけを出す（見出しと本文は出さない。他の絞り込みとは同時に使えない）",
   "                   --destination=ID は共有の学びを宛先つきの ID（ID:L-…）で出す（--on とは併用しない）",
   "                   --archived は上限を超えて追い出した学び（archive）を本文つきで出す（--retired とは同時に使えない）",
@@ -339,6 +348,7 @@ interface ShowArgs {
   retired: boolean;
   archived: boolean;
   expired: boolean;
+  withStatus: boolean;
 }
 
 // 不正な値はエージェントの入力そのもの。parseArgs の例外文にも値が入りうるので、
@@ -360,6 +370,7 @@ function parseShowArgs(
         archived: { type: "boolean" },
         destination: { type: "string" },
         expired: { type: "boolean" },
+        "with-status": { type: "boolean" },
       },
       strict: true,
     }));
@@ -382,6 +393,8 @@ function parseShowArgs(
   const retired = values.retired ?? false;
   const archived = values.archived ?? false;
   const expired = values.expired ?? false;
+  if (retired && values["with-status"])
+    return { ok: false, message: "--with-status は --retired と併用しない" };
   if (retired && archived)
     return { ok: false, message: "--archived と --retired は同時に使えない" };
   if (
@@ -438,8 +451,91 @@ function parseShowArgs(
       retired,
       archived,
       expired,
+      withStatus: values["with-status"] ?? false,
     },
   };
+}
+
+function showMemory(
+  show: ShowArgs,
+  scope: "repo" | "common" | "shared",
+  reason: MemoryReason,
+  partial = false,
+): MemoryResult {
+  return memoryResult({
+    source: "learnings",
+    scope,
+    phase:
+      show.on?.kind === "session"
+        ? "session"
+        : show.on?.kind === "cmd"
+          ? "pre"
+          : show.on === undefined
+            ? "manual"
+            : "path",
+    method: "cli",
+    reason,
+    external: scope === "shared" ? true : null,
+    partial,
+  });
+}
+
+function showOutput(
+  show: ShowArgs,
+  result: RunLearningsCliResult,
+  results: readonly MemoryResult[],
+): RunLearningsCliResult {
+  return show.withStatus && result.exitCode === 0
+    ? { ...result, stdout: memoryJson(result.stdout, results), stderr: "" }
+    : result;
+}
+
+function localShowMemory(
+  show: ShowArgs,
+  scope: "repo" | "common",
+  read: ReturnType<typeof readLearnings>,
+  selected: LearningsFile | null,
+  shown: number,
+  policy = false,
+): MemoryResult {
+  if (!read.ok) {
+    return showMemory(show, scope, learningReadFailure(read.reason));
+  }
+  if (read.value.readOnly)
+    return showMemory(show, scope, "invalid-data", shown > 0);
+  const entries = selected?.entries ?? [];
+  const valid = entries.filter(
+    (entry) =>
+      validateTitle(entry.title, { allowUrl: true }).ok &&
+      validateBody(entry.body, { allowUrl: true }).ok,
+  );
+  if (valid.length !== entries.length)
+    return showMemory(show, scope, "invalid-data", shown > 0);
+  if (valid.length > shown) return showMemory(show, scope, "limit", shown > 0);
+  return showMemory(
+    show,
+    scope,
+    shown > 0 ? "ok" : policy ? "policy" : "no-match",
+  );
+}
+
+function sharedShowMemory(
+  show: ShowArgs,
+  view: EffectiveView,
+  matched: number,
+  shown: number,
+): MemoryResult[] {
+  if (view.route.kind !== "routed") return [];
+  const state = sharedReadReason(view.shared);
+  const reason =
+    state !== "ok"
+      ? state
+      : matched > shown
+        ? "limit"
+        : shown > 0
+          ? "ok"
+          : "no-match";
+  return [showMemory(show, "shared", reason, reason === "limit" && shown > 0)];
 }
 
 // 語は見出し・本文・id をつないだ 1 つの文字列に対して照合する。語ごとに別の
@@ -516,11 +612,22 @@ function runShowArchived(
     ...(commonRead.ok ? [] : [commonPath]),
   ];
   if (unreadable.length > 0)
-    return done(0, "", `archive を読めなかった（${unreadable.join(" / ")}）\n`);
+    return showOutput(
+      show,
+      done(0, "", `archive を読めなかった（${unreadable.join(" / ")}）\n`),
+      [
+        localShowMemory(show, "repo", repoRead, null, 0),
+        localShowMemory(show, "common", commonRead, null, 0),
+      ],
+    );
   const total =
     (repoRead.ok ? repoRead.value.entries.length : 0) +
     (commonRead.ok ? commonRead.value.entries.length : 0);
-  if (total === 0) return done(0, "", "archive はまだない\n");
+  if (total === 0)
+    return showOutput(show, done(0, "", "archive はまだない\n"), [
+      localShowMemory(show, "repo", repoRead, null, 0),
+      localShowMemory(show, "common", commonRead, null, 0),
+    ]);
   const repoAll = repoRead.ok ? repoRead.value : emptyFile(repoKey);
   const commonAll = commonRead.ok ? commonRead.value : emptyFile(COMMON_KEY);
   const repo = filterShow(activeEntries(repoAll, now), show);
@@ -544,9 +651,29 @@ function runShowArchived(
       ? [[EXPIRED_HEADING, ...renderExpiredMarks(marks)].join("\n")]
       : []),
   ].filter((part) => part !== "");
-  if (parts.length === 0)
-    return done(0, "", "一致する学びがない（show --archived）\n");
-  return done(0, `${parts.join("\n")}\n`);
+  const results = [
+    localShowMemory(
+      show,
+      "repo",
+      repoRead,
+      repo,
+      rendered?.shown.filter((item) => item.fileKey === repoKey).length ?? 0,
+    ),
+    localShowMemory(
+      show,
+      "common",
+      commonRead,
+      common,
+      rendered?.shown.filter((item) => item.fileKey === COMMON_KEY).length ?? 0,
+    ),
+  ];
+  return showOutput(
+    show,
+    parts.length === 0
+      ? done(0, "", "一致する学びがない（show --archived）\n")
+      : done(0, `${parts.join("\n")}\n`),
+    results,
+  );
 }
 
 // 期限切れの学びは見出しも本文も照合に使わない。--id で名指しされたもの、または絞り込みの無い
@@ -589,10 +716,19 @@ function showView(
   deps: RunLearningsCliDeps,
   show: ShowArgs,
   repoKey: string,
+  reads?: {
+    repo: ReturnType<typeof readLearnings>;
+    common: ReturnType<typeof readLearnings>;
+  },
 ): EffectiveView {
   const store = defaultStoreDir(deps.home);
   const read = (key: string): readonly EffectiveLocalEntry[] | null => {
-    const file = readLearnings(store, key);
+    const file =
+      reads === undefined
+        ? readLearnings(store, key)
+        : key === COMMON_KEY
+          ? reads.common
+          : reads.repo;
     return file.ok ? file.value.entries.map(effectiveLocal) : null;
   };
   const view = loadEffectiveLearnings({
@@ -699,27 +835,47 @@ function runShowShared(
     )
   )
     return fail("宛先が設定にない");
-  const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, deps.runGit);
+  let gitFailed = false;
+  const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, (args, cwd) => {
+    const r = deps.runGit(args, cwd);
+    if (!r.ok) gitFailed = true;
+    return r;
+  });
   if (repoKey === null)
-    return done(0, "", "repo を解決できないので共有を表示しない\n");
+    return showOutput(
+      show,
+      done(0, "", "repo を解決できないので共有を表示しない\n"),
+      [showMemory(show, "repo", gitFailed ? "git-failed" : "unknown-scope")],
+    );
   const view = showView(deps, show, repoKey);
   if (
     view.route.kind !== "routed" ||
     view.route.destination.id !== show.destination
   )
-    return done(
-      0,
-      "",
-      "現在の source から許可された宛先ではないので共有を表示しない\n",
+    return showOutput(
+      show,
+      done(
+        0,
+        "",
+        "現在の source から許可された宛先ではないので共有を表示しない\n",
+      ),
+      [],
     );
   const entries = [...view.repo, ...view.common].filter(
     (item) =>
       item.reference !== null && sharedMatches(item, show, view, repoKey),
   );
   const rendered = renderSharedEntries(entries);
-  return rendered.text === ""
-    ? done(0, "", `一致する共有の学びがない（共有 ${view.shared}）\n`)
-    : done(0, `## 共有の学び（宛先 ${show.destination}）\n${rendered.text}\n`);
+  return showOutput(
+    show,
+    rendered.text === ""
+      ? done(0, "", `一致する共有の学びがない（共有 ${view.shared}）\n`)
+      : done(
+          0,
+          `## 共有の学び（宛先 ${show.destination}）\n${rendered.text}\n`,
+        ),
+    sharedShowMemory(show, view, entries.length, rendered.shown.length),
+  );
 }
 
 const emptyFile = (key: string): LearningsFile => ({
@@ -750,9 +906,10 @@ function runShow(
     show.greps.length === 0 &&
     show.ids.length === 0 &&
     (show.on === undefined || show.on.kind === "session");
+  let resolved = false;
   try {
     const store = defaultStoreDir(deps.home);
-    if (!storeExists(store) && (show.retired || show.archived)) return done(0);
+    if (!storeExists(store) && show.retired) return done(0);
     if (show.retired) {
       const retiredPath = join(store, "retired.md");
       const retiredRead = readLearnings(store, "retired");
@@ -784,16 +941,43 @@ function runShow(
           )
         : done(0, `${rendered}\n`);
     }
-    const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, deps.runGit);
-    if (repoKey === null) return done(0);
+    let gitFailed = false;
+    const repoKey = resolveRepoKey(show.cwd ?? deps.cwd, (args, cwd) => {
+      const r = deps.runGit(args, cwd);
+      if (!r.ok) gitFailed = true;
+      return r;
+    });
+    if (repoKey === null)
+      return showOutput(show, done(0), [
+        showMemory(
+          show,
+          "repo",
+          !gitFailed
+            ? "unknown-scope"
+            : show.withStatus && !storeExists(store)
+              ? "no-clone"
+              : "git-failed",
+        ),
+      ]);
+    resolved = true;
 
-    if (show.archived) return runShowArchived(store, repoKey, show, deps.now);
+    if (show.archived) {
+      if (!storeExists(store))
+        return showOutput(show, done(0), [
+          showMemory(show, "repo", "no-clone"),
+          showMemory(show, "common", "no-clone"),
+        ]);
+      return runShowArchived(store, repoKey, show, deps.now);
+    }
 
     const repoRead = readLearnings(store, repoKey);
     const commonRead = readLearnings(store, COMMON_KEY);
     const repoPath = repoFilePath(store, repoKey);
     const commonPath = commonFilePath(store);
-    const view = showView(deps, show, repoKey);
+    const view = showView(deps, show, repoKey, {
+      repo: repoRead,
+      common: commonRead,
+    });
     for (const id of show.ids) {
       const reference = parseEntryReference(id);
       if (reference === null && view.ambiguousIds.includes(id))
@@ -847,12 +1031,27 @@ function runShow(
         : []),
     ];
     if (show.expired) {
-      return expiredAll.length === 0
-        ? done(0, "", "期限切れの学びはない\n")
-        : done(
-            0,
-            `${[EXPIRED_HEADING, ...renderExpiredMarks(expiredAll)].join("\n")}\n`,
-          );
+      return showOutput(
+        show,
+        expiredAll.length === 0
+          ? done(0, "", "期限切れの学びはない\n")
+          : done(
+              0,
+              `${[EXPIRED_HEADING, ...renderExpiredMarks(expiredAll)].join("\n")}\n`,
+            ),
+        [
+          repoRead.ok &&
+          expiredEntries(localFile(repoRead.value, repoItems), deps.now)
+            .length > 0
+            ? showMemory(show, "repo", "ok")
+            : localShowMemory(show, "repo", repoRead, null, 0),
+          commonRead.ok &&
+          expiredEntries(localFile(commonRead.value, commonItems), deps.now)
+            .length > 0
+            ? showMemory(show, "common", "ok")
+            : localShowMemory(show, "common", commonRead, null, 0),
+        ],
+      );
     }
     const idMarks =
       show.ids.length > 0 ? expiredMarksFor(expiredAll, show) : [];
@@ -872,6 +1071,43 @@ function runShow(
         : filtered
           ? filterShow(effectiveCommon, show)
           : effectiveCommon;
+    const noStore = show.withStatus && !storeExists(store);
+    const localResults = (
+      rendered: ReturnType<typeof renderLearningsDetailed>,
+    ): MemoryResult[] => [
+      noStore && repoRead.ok && !repoRead.value.entries.length
+        ? showMemory(show, "repo", "no-clone")
+        : localShowMemory(
+            show,
+            "repo",
+            repoRead,
+            repo,
+            rendered?.shown.filter((item) => item.fileKey === repoKey).length ??
+              0,
+            repoRead.ok &&
+              filterShow(activeEntries(repoRead.value, deps.now), show).entries
+                .length > (repo?.entries.length ?? 0),
+          ),
+      noStore && commonRead.ok && !commonRead.value.entries.length
+        ? showMemory(show, "common", "no-clone")
+        : localShowMemory(
+            show,
+            "common",
+            commonRead,
+            common,
+            rendered?.shown.filter((item) => item.fileKey === COMMON_KEY)
+              .length ?? 0,
+            commonRead.ok &&
+              filterShow(activeEntries(commonRead.value, deps.now), show)
+                .entries.length > (common?.entries.length ?? 0),
+          ),
+      ...sharedShowMemory(
+        show,
+        view,
+        sharedShown.length,
+        renderedShared.shown.length,
+      ),
+    ];
     let proposalRecords: ReturnType<typeof openVotes>["proposals"] = [];
     const commonProposalCounts = new Map<string, number>();
     if (
@@ -935,12 +1171,16 @@ function runShow(
           ...(repoRead.ok ? [] : [repoPath]),
           ...(commonRead.ok ? [] : [commonPath]),
         ];
-        return done(
-          0,
-          "",
-          unreadable.length > 0
-            ? `学びファイルを読めなかった（${unreadable.join(" / ")}）\n`
-            : `一致する学びがない（全文: ${repoPath} / ${commonPath}）\n`,
+        return showOutput(
+          show,
+          done(
+            0,
+            "",
+            unreadable.length > 0
+              ? `学びファイルを読めなかった（${unreadable.join(" / ")}）\n`
+              : `一致する学びがない（全文: ${repoPath} / ${commonPath}）\n`,
+          ),
+          localResults(null),
         );
       }
     }
@@ -1009,9 +1249,22 @@ function runShow(
         : "",
       countLine ?? "",
     ].filter((part) => part !== "");
-    return done(0, text.length === 0 ? "" : `${text.join("\n")}\n`);
+    return showOutput(
+      show,
+      done(0, text.length === 0 ? "" : `${text.join("\n")}\n`),
+      localResults(rendered),
+    );
   } catch (error) {
-    return done(0, "", `agent-learnings show failed: ${errorMessage(error)}\n`);
+    return showOutput(
+      show,
+      done(0, "", `agent-learnings show failed: ${errorMessage(error)}\n`),
+      resolved
+        ? [
+            showMemory(show, "repo", "store-unreadable"),
+            showMemory(show, "common", "store-unreadable"),
+          ]
+        : [showMemory(show, "repo", "unknown-scope")],
+    );
   }
 }
 
@@ -3520,6 +3773,13 @@ export async function runLearningsCli(
     rest[0] === "-h"
   )
     return done(0, USAGE);
+  if (
+    command !== "show" &&
+    rest.some(
+      (arg) => arg === "--with-status" || arg.startsWith("--with-status="),
+    )
+  )
+    return fail("--with-status は show でだけ使える");
   const humanOnly = isHumanCaller(deps);
   try {
     switch (command) {

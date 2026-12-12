@@ -16,6 +16,21 @@ description: Document Workflow の成果物を調査・計画・レビュー・�
 - Codex のレビューは起動前に `workflow-cli review-request <doc> --reviewer <slug>` で登録し、返却された `task_name` を変えずに `collaboration.spawn_agent` へ渡す。差分の `followup_task` 前も `--target <既存 agent>` を付けて登録する。各登録は順次行い、完了後に `workflow-cli sync <doc>` で証跡を取り込む。詳細は reference スキルの「Codex の native reviewer」に従う。台帳や pass marker を手動で補わない。
 - **Antigravity**: `ANTIGRAVITY_CONVERSATION_ID` から `.tmp/sessions/<8桁>` を自動解決し、`PreInvocation`（`agy-approval-recorder.ts`）と `PreToolUse`（`agy-workflow-guard.ts`）の hook を備える起点である（識別子が無い環境や別ディレクトリ指定時は `--wf-dir <絶対パス>` を明示する）。計画外の変更前は `workflow-cli status <path>` で確認する。独立レビューは `reviewer-casm-run.ts` を使い、対象 `casm` の model と effort は明示指定して `sync <doc>`・`triage`・テスト証跡・`stamp` を順に実行する。正式承認は `workflow-cli ask-approval` 提示後にチャット（CLI・アプリ・`remote-control`）で `承認` / `approve <文書名>`（委任時は `委任` / `--delegate`）を返してもらうか、AI 環境・エージェント祖先・sandbox の外にある人間端末から `workflow-approve`（`via=terminal`）を実行して記録する（任意で同一 checkout の Claude Code / Codex へ引き継ぐこともできる）。
 
+## Claude Code で承認した計画を別のツールから照会する
+
+同じ作業ツリーの通常編集に限る。元の Claude Code で `workflow-cli handoff-reference plan-1.md src/app.ts` を実行する。本人が対象と版を確認し、出力の `handoff ` で始まる一行を引き継ぎ先に送る。モデルが代筆したり、承認台帳をコピーしたりしない。
+
+- Codex は編集直前に `workflow-cli handoff-check src/app.ts` を実行する。終了 0 と `proceed: true` の両方を確認する。
+- Antigravity は PreInvocation の `proceed: true` を確認する。編集直前に `workflow-cli handoff-recheck` の `sourceValid: true` を確認する。会話と入力の一致も必要である。引数と照合方法は reference の「承認済み計画の照会」を参照する。
+
+両経路とも通常編集の停止はモデルの指示に依存する。確認不能なら編集を止め、既存の拒否に従う。元の環境で再確認できなければ、新しい workflow でレビューと承認を取り直す。
+
+## 引き継いだ編集の観測
+
+可逆な編集で事後確認が必要なときは、先に照会を済ませる。実行直前に `workflow-cli observe-start patch src/app.ts --base origin/HEAD --handoff claude` を実行する。これは Claude Code から Codex に引き継ぐ例である。対象は全件を列挙する。観測を開始できないときは編集を保留する。
+
+操作が拒否された場合も、直後に `workflow-cli observe-end <id>` を一度実行する。終了 0 は報告の作成に成功したことだけを示す。事前の照会と既存の拒否を優先する。応答や差分を確認できないときは手動で差分を調べ、元の環境で再検証する。操作名や記録の読み方は reference の「編集試行の観測」を参照する。
+
 ## 共通フロー（8 ステップ）
 
 1. **調査**: 対象コードを深く読み `<wfDir>/research.md` を書く。`docs/plans/` の残タスクに着手または条件確認をするときは、直近更新された並行セッションの有無も確認する。具体的には `.tmp/sessions/*/spec.md` と `plan*.md` を確認し、他セッションのスコープに取り込み済みであれば二重着手せず引き継ぎ先を報告する。

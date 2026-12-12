@@ -40,7 +40,9 @@ export interface CasmLsProbeResult {
 }
 
 interface ValidatedTurn {
+  status: string | null;
   startedAt: string;
+  finishedAt: string | null;
   promptFirstLine: string | null;
   promptSha256: string | null;
 }
@@ -49,6 +51,10 @@ interface ValidatedSession {
   schemaVersion: number;
   handle: string;
   aliases: string[];
+  agent: string | null;
+  nativeId: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
   cwd: string;
   status: string;
   mode: string;
@@ -233,7 +239,9 @@ function validateTurn(raw: unknown): ValidatedTurn | null {
     return null;
   }
   return {
+    status: typeof raw.status === "string" ? raw.status : null,
     startedAt: raw.startedAt,
+    finishedAt: isFiniteDate(raw.finishedAt) ? raw.finishedAt : null,
     promptFirstLine: raw.promptFirstLine,
     promptSha256: raw.promptSha256,
   };
@@ -279,6 +287,10 @@ function validateSession(raw: unknown): ValidatedSession | null {
     schemaVersion: raw.schemaVersion,
     handle: raw.handle,
     aliases,
+    agent: typeof raw.agent === "string" ? raw.agent : null,
+    nativeId: typeof raw.nativeId === "string" ? raw.nativeId : null,
+    startedAt: isFiniteDate(raw.startedAt) ? raw.startedAt : null,
+    finishedAt: isFiniteDate(raw.finishedAt) ? raw.finishedAt : null,
     cwd: raw.cwd,
     status: raw.status,
     mode: raw.mode,
@@ -294,6 +306,18 @@ function extractCasmId(session: ValidatedSession): string {
     if (match?.[1]) return match[1];
   }
   return session.handle;
+}
+
+function isParentSession(entry: ValidatedSession, parent: string): boolean {
+  // A bare workflow ID has no provider namespace. Equal native IDs cannot prove
+  // independence, whereas a casm UUID belongs to a separate identity system.
+  const identity = /^(claude|codex):(.+)$/.exec(parent);
+  if (!identity) return parent !== "" && entry.nativeId === parent;
+  return (
+    entry.handle === parent ||
+    entry.aliases.includes(parent) ||
+    (entry.agent === identity[1] && entry.nativeId === identity[2])
+  );
 }
 
 /** Single validator for casm/codex review answers (shared between runner and sync). */
@@ -363,6 +387,7 @@ export function collectCasmReviewRuns(options: {
     if (matches.length !== 1) continue;
     const entry = matches[0];
     if (entry === undefined) continue;
+    if (isParentSession(entry, options.sessionId)) continue;
     if (entry.status !== "done" || entry.turns.length !== 1) continue;
     if (entry.mode !== "read-only") continue;
     if (entry.board === null || entry.board.access !== "none") continue;
@@ -372,6 +397,13 @@ export function collectCasmReviewRuns(options: {
     const reqMs = Date.parse(req.at);
     const baseMs = Date.parse(req.baseline);
     if (
+      entry.startedAt === null ||
+      entry.finishedAt === null ||
+      turn0.status !== "done" ||
+      turn0.finishedAt === null ||
+      Date.parse(entry.startedAt) > startedMs ||
+      Date.parse(entry.finishedAt) < Date.parse(turn0.finishedAt) ||
+      Date.parse(turn0.finishedAt) < startedMs ||
       !Number.isFinite(startedMs) ||
       !Number.isFinite(reqMs) ||
       !Number.isFinite(baseMs) ||

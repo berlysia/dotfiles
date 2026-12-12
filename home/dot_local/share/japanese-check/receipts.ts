@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -296,6 +296,15 @@ export function verify(
 ): Verification {
   const hash = digest(readFileSync(file));
   const version = checkerVersion(options);
+  return verifyVersion(file, stateDir, hash, version);
+}
+
+function verifyVersion(
+  file: string,
+  stateDir: string,
+  hash: string,
+  version: CheckerVersion,
+): Verification {
   const incomplete: Pick<Verification, "checkerIncomplete" | "checkerMissing"> =
     version.missing.length > 0
       ? { checkerIncomplete: true, checkerMissing: version.missing }
@@ -322,6 +331,70 @@ export function verify(
           ? "needs-review"
           : "ready";
   return { status, hash, receipt, ...incomplete };
+}
+
+export type CheckedBodyReason =
+  | "confirmed"
+  | "missing"
+  | "stale"
+  | "needs-review"
+  | "draft"
+  | "excluded"
+  | "corrupt"
+  | "checker-incomplete"
+  | "body-mismatch"
+  | "comparison-mismatch";
+
+export interface CheckedBodyVerification {
+  status: "confirmed" | "unconfirmed";
+  reason: CheckedBodyReason;
+  hash: string;
+  compared: boolean;
+}
+
+// Only the caller's current body hash leaves this read-only operation. Receipt
+// text, paths, review reasons and the comparison hash stay inside the verifier.
+export function verifyCheckedBody(
+  file: string,
+  stateDir = defaultStateDir(),
+  options: ReceiptOptions & { source?: string } = {},
+): CheckedBodyVerification {
+  if (options.source !== undefined) {
+    const body = statSync(file);
+    const source = statSync(options.source);
+    if (body.dev === source.dev && body.ino === source.ino)
+      throw new Error("原文と最終稿が同じ実体を指しています。");
+  }
+  const hash = digest(readFileSync(file));
+  const comparisonHash =
+    options.source === undefined
+      ? null
+      : digest(readFileSync(options.source, "utf8"));
+  // Re-read the checker parts even if another verification cached their version
+  // earlier in this process. A changed configuration needs a new full check.
+  const current = verifyVersion(
+    file,
+    stateDir,
+    hash,
+    checkerVersion({ ...options, read: readFileBounded }),
+  );
+  const reason: CheckedBodyReason = current.corrupt
+    ? "corrupt"
+    : current.checkerIncomplete
+      ? "checker-incomplete"
+      : current.status !== "ready"
+        ? current.status
+        : current.receipt?.bodyHash !== hash
+          ? "body-mismatch"
+          : current.receipt.comparisonHash !== comparisonHash
+            ? "comparison-mismatch"
+            : "confirmed";
+  return {
+    status: reason === "confirmed" ? "confirmed" : "unconfirmed",
+    reason,
+    hash,
+    compared: options.source !== undefined,
+  };
 }
 
 export function recordCheck(options: RecordCheckOptions): Verification {

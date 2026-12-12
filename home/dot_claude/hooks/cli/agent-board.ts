@@ -38,6 +38,11 @@ import {
   RECORD_MARKER,
 } from "../lib/agent-board/store.ts";
 import { isSafeSessionId } from "../lib/session-id.ts";
+import {
+  memoryJson,
+  memoryResult,
+  type MemoryReason,
+} from "../lib/memory-result.ts";
 
 export type BoardCliDeps = {
   env: Readonly<Record<string, string | undefined>>;
@@ -60,7 +65,7 @@ const USAGE = [
   "  join <id>                  その作業場に結ぶ（自分のセッション id で結びを外す）",
   "  add --kind=<kind> --body=<本文> [--basis=<根拠>]",
   `                             kind: ${KINDS.join(" | ")}`,
-  "  show [--since] [--kind=<kind>]",
+  "  show [--since] [--kind=<kind>] [--with-status]",
   "  digest [--exclude-writer=<id>] [--all]",
   "                             件を JSON で出す（casm 用）。--all が無ければ段階 1 の件だけ",
   "  relay --writer=<id> --agent=<handle> --harness=<claude|codex> [--tainted]",
@@ -420,7 +425,11 @@ async function show(
   parsed: Parsed,
   deps: BoardCliDeps,
 ): Promise<BoardCliResult> {
-  const flagError = checkFlags(parsed, { since: "bool", kind: "value" });
+  const flagError = checkFlags(parsed, {
+    since: "bool",
+    kind: "value",
+    "with-status": "bool",
+  });
   if (flagError || parsed.positional.length > 0)
     return fail(1, flagError ?? "show takes only flags");
   const kindFlag = parsed.flags.get("kind");
@@ -430,33 +439,86 @@ async function show(
   )
     return fail(1, `--kind must be one of ${KINDS.join(", ")}`);
   const since = parsed.flags.get("since") === true;
-  const { entries } = readEntries(root, board, deps.now);
-  let selected = entries;
-  if (since) {
-    const cursor = readState(root, identity.session).since[board];
-    const at = cursor ? entries.findIndex((e) => e.id === cursor) : -1;
-    if (at >= 0) selected = entries.slice(at + 1);
+  const withStatus = parsed.flags.get("with-status") === true;
+  const detailed = (
+    text: string,
+    reason: MemoryReason,
+    external: boolean | null = null,
+    partial = false,
+  ) =>
+    memoryJson(text, [
+      memoryResult({
+        source: "agent-board",
+        scope: "board",
+        phase: "manual",
+        method: "cli",
+        reason,
+        external,
+        partial,
+      }),
+    ]);
+  if (!isSafeId(board))
+    return withStatus
+      ? done(1, detailed("", "unknown-scope"))
+      : fail(1, "invalid board id");
+  try {
+    return await showSelected();
+  } catch (error) {
+    if (!withStatus) throw error;
+    return done(1, detailed("", "store-unreadable"));
   }
-  const lastSeen = selected.at(-1)?.id;
-  if (kindFlag) selected = selected.filter((e) => e.kind === kindFlag);
 
-  if (since && lastSeen)
-    await updateState(root, identity.session, (s) => {
-      s.since[board] = lastSeen;
-    });
+  async function showSelected(): Promise<BoardCliResult> {
+    const { entries, skipped } = readEntries(root, board, deps.now);
+    let selected = entries;
+    let alreadySeen = false;
+    if (since) {
+      const cursor = readState(root, identity.session).since[board];
+      const at = cursor ? entries.findIndex((e) => e.id === cursor) : -1;
+      if (at >= 0) {
+        selected = entries.slice(at + 1);
+        alreadySeen = selected.length === 0;
+      }
+    }
+    const lastSeen = selected.at(-1)?.id;
+    if (kindFlag) selected = selected.filter((e) => e.kind === kindFlag);
 
-  const nonce = pickNonce(
-    selected,
-    deps.nonce ?? (() => randomBytes(8).toString("hex")),
-  );
-  const lines = [
-    ...taintLine(root, identity),
-    `agent-board ${nonce} begin`,
-    DATA_NOTICE,
-    ...selected.map(formatEntry),
-    `agent-board ${nonce} end`,
-  ];
-  return done(0, `${lines.join("\n")}\n`);
+    if (since && lastSeen)
+      await updateState(root, identity.session, (s) => {
+        s.since[board] = lastSeen;
+      });
+
+    const nonce = pickNonce(
+      selected,
+      deps.nonce ?? (() => randomBytes(8).toString("hex")),
+    );
+    const lines = [
+      ...taintLine(root, identity),
+      `agent-board ${nonce} begin`,
+      DATA_NOTICE,
+      ...selected.map(formatEntry),
+      `agent-board ${nonce} end`,
+    ];
+    const text = `${lines.join("\n")}\n`;
+    if (!withStatus) return done(0, text);
+    const reason =
+      skipped > 0
+        ? "invalid-data"
+        : selected.length > 0
+          ? "ok"
+          : alreadySeen
+            ? "seen"
+            : "no-match";
+    return done(
+      0,
+      detailed(
+        text,
+        reason,
+        selected.length > 0 ? selected.some((e) => e.tier !== 1) : null,
+        skipped > 0 && entries.length > 0,
+      ),
+    );
+  }
 }
 
 if (import.meta.main) {
