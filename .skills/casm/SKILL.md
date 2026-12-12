@@ -9,6 +9,8 @@ description: 別のツールの coding agent（Claude Code・Codex・Antigravity
 
 ## 使う前に決めること
 
+新しい worker やスレッドのモデルを選ぶときは `~/.config/casm/routing.md` を読む。通常は `--effort` を省く。単発の依頼で専門性を問わない場合は、`casm-usage claude codex agy` に利用できる候補だけを渡し、返った `agent` を使う。候補がなければ利用状況を確認する。
+
 - **頼む相手**: 自分と違う視点が欲しいとき（レビュー、第二の意見）は別のツールを選ぶ。同じツールで足りるなら、そのツールの subagent を使う。
 - **送ってよい内容**: プロンプトは各 provider に送られる。秘密情報（`.env` の値、鍵、認証情報）と他者の非公開の内容は入れない。
 - **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた agent と OS の組み合わせだけである。Linux は claude・codex・agy、macOS は claude・codex が対象で、macOS の `agy` は `--read-only` だけが動く。CLI の版は照合しない。境界を確かめたときの版は casm の README にある。
@@ -23,7 +25,7 @@ description: 別のツールの coding agent（Claude Code・Codex・Antigravity
 
 ```bash
 casm spawn codex --read-only -- "src/ の設計上の弱点を3つ挙げて。根拠のファイルと行を添えて"   # 完了まで待ち、JSON を1行出す
-casm spawn claude --effort high --background -- "foo() の空配列の扱いを直し、試験を足して"   # 自分の worktree で書く。起動を確かめて戻る
+casm spawn claude --background -- "foo() の空配列の扱いを直し、試験を足して"   # 自分の worktree で書く。起動を確かめて戻る
 casm wait <handle>... [--any] [--timeout <s>]                                       # 複数待つ（--any で先着、期限切れは終了コード 10）
 casm cancel <handle>                                                               # 実行中 worker を停止する（SIGTERM 後 SIGKILL、worktree は保持）
 casm resume codex:<nativeId> -- "その2つ目を詳しく"                                # 同じ worker に1ターン足す（worktree・model・effort・書き込みの扱いは引き継ぐ）
@@ -109,11 +111,13 @@ casm files list <p>                                    # 棚
 - **passkey は人が扱う**: `casm web enroll`（登録の URL を出す）と `casm web revoke` は人だけが打つ。agent からは終了コード 13 で止まる。登録や取り消しが要るときは、利用者に頼む。`casm web passkeys` で登録済みの一覧は読める。
 - **casm を更新する**: casm の更新を手元に反映するとき（hub や web が古いコードで動いている、窓の見た目が古いなど）は、利用者に `casm upgrade` を打ってもらう。pull・`pnpm install`・窓のビルド・古いコードで動く web と hub の再起動を 1 回で行い、hub の再起動で動いているターンは切れない。人だけが打てるコマンドで、agent からは終了コード 13 で止まる。`casm upgrade` が無いと言われたら、`git -C ~/.local/share/casm pull --ff-only && casm upgrade` を案内する。
 - **スレッドの agent の選び方**: 既存の委譲の判断（`model-offloading`）に従う。依存は `--after <thread>` で書き、相手が review_ready か done になってから始まる。
-- **振り分けと記録**: `project.json` に次の 2 つを書く。調整役の `auto` の依頼は delegation の判定で振り分けられ、閉じたスレッドの採否は delegation の台帳に残る。
+- **振り分けと記録**: 調整役が `auto` で頼むと、hub は共通の `~/.config/casm/router` を呼ぶ。プロジェクトで別の振り分け方を使う場合は `project.json` の指定が優先される。次の例は delegation に振り分けと採否の記録を任せる。
   - `"router": {"command": ["delegation", "casm-route"]}`
   - `"recorder": {"command": ["delegation", "casm-record"]}`
 - **記憶**: 読むのは `casm memory read`。書くのは調整役の `@casm` の `memory.propose`（調整役の提案はそのまま入る）か、人の `casm memory write`。
-- **プロジェクトの指示**: 調整役とスレッドは、毎ターンの起動の前に指示の読み元（https の URL か絶対パス）を読み直して受け取る。全プロジェクト共通の読み元は `~/.config/casm/project-instructions.txt`（dotfiles が `docs/projects-common.md` の raw URL を配る）、プロジェクトごとの読み元は人が `casm project instructions <p> -- <読み元>...` で足す（agent からは終了コード 13）。引数なしで今の設定を読める。共通の指示を変えるときは dotfiles の `docs/projects-common.md` を PR で直す。
+- **プロジェクトの指示**: 調整役とスレッドは毎ターン、共通の指示とプロジェクトごとの指示を受け取る。
+  - 共通の読み元は `~/.config/casm/project-instructions.txt` に並ぶ。dotfiles の `docs/projects-common.md` は Claude Projects と共有する。casm のモデル選択は `home/dot_config/casm/routing.md` で管理する。
+  - プロジェクトごとの読み元は、人が `casm project instructions <p> -- <読み元>...` で設定する。読み元には HTTPS の URL か絶対パスを使う。agent が設定すると終了コード 13 で止まる。`casm project instructions <p>` で今の設定を読める。
 - **compact**: 調整役の文脈が長くなると hub が引き継ぎを頼み、新しいセッションに替える。人の操作は要らない。スレッドは替えず、inbox に `長い` と出る。
 - **取り込み**: スレッドのブランチは「書いた結果を取り込む」の節と同じく merge か cherry-pick で取り込む。取り込んだら、人に `casm thread close <p> <thread> --verdict adopted` を頼む。
 

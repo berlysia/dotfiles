@@ -177,3 +177,110 @@ describe("delegation casm-record", () => {
     }
   });
 });
+
+import {
+  chooseAgent,
+  routerAgents,
+  usageWeights,
+} from "../home/dot_local/share/delegation/casm-usage.ts";
+
+describe("casm usage weights", () => {
+  const now = 10000000;
+  const agents = ["claude", "codex", "agy"];
+  function state(usedPercent, left = 50) {
+    return {
+      status: "supported",
+      windows: [
+        {
+          id: "seven_day",
+          usedPercent,
+          durationMs: 100,
+          resetsAt: now + left,
+          sampledAt: now,
+        },
+      ],
+    };
+  }
+  it("shares spare budget by elapsed week, including agy only when allowed", () => {
+    const providers = {
+      claude: state(20),
+      codex: state(30),
+      antigravity: state(40, 10),
+    };
+    assert.deepEqual(usageWeights({ providers }, agents, now), [
+      { agent: "claude", weight: 30 },
+      { agent: "codex", weight: 20 },
+      { agent: "agy", weight: 50 },
+    ]);
+    assert.deepEqual(usageWeights({ providers }, ["codex"], now), [
+      { agent: "codex", weight: 20 },
+    ]);
+  });
+  it("excludes near-full short windows, stale observations, refusals and unknowns", () => {
+    const claude = state(2);
+    claude.windows.push({
+      id: "five_hour",
+      usedPercent: 90,
+      sampledAt: now,
+      resetsAt: now + 1,
+    });
+    const codex = state(3);
+    codex.windows[0].sampledAt = 0;
+    assert.deepEqual(
+      usageWeights(
+        {
+          providers: {
+            claude,
+            codex,
+            antigravity: { ...state(0), refused: true },
+          },
+        },
+        agents,
+        now,
+      ),
+      [],
+    );
+    assert.deepEqual(usageWeights({ providers: {} }, agents, now), []);
+  });
+  it("falls back to remaining budget if all are ahead, never exhausted providers", () => {
+    assert.deepEqual(
+      usageWeights(
+        {
+          providers: {
+            claude: state(75),
+            codex: state(90),
+            antigravity: state(100),
+          },
+        },
+        agents,
+        now,
+      ),
+      [
+        { agent: "claude", weight: 25 },
+        { agent: "codex", weight: 10 },
+      ],
+    );
+  });
+});
+
+it("selects by cumulative spare capacity without a fixed provider preference", () => {
+  const pool = [
+    { agent: "claude", weight: 1 },
+    { agent: "agy", weight: 3 },
+  ];
+  assert.equal(chooseAgent(pool, 0.249), "claude");
+  assert.equal(chooseAgent(pool, 0.25), "agy");
+  assert.equal(chooseAgent([], 0), null);
+});
+
+it("accepts the casm v1 request and only queries measured candidates", () => {
+  assert.deepEqual(
+    routerAgents(request({ agents: ["agy", "opencode", "claude"] })),
+    ["agy", "claude"],
+  );
+  assert.throws(() => routerAgents(request({ v: 2 })), /invalid casm/);
+  assert.throws(
+    () => routerAgents(request({ agents: "claude" })),
+    /invalid casm/,
+  );
+});

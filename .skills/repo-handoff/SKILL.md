@@ -24,15 +24,9 @@ description: repository の外（ホームや ~/workspace など）で始めた�
 
 ## 2. 任せる相手を選ぶ
 
-利用者が相手を指定したらそれに従う。指定が無ければ作業の種類で選ぶ。迷ったら claude より codex か agy を選ぶ。
+利用者が相手を指定したらそれに従う。指定がなければ、専門性が必要な作業は得意分野で選ぶ。どの候補でも同じ品質を見込める作業は、`casm-usage claude codex agy` に利用できる候補だけを渡す。`ai-usage` の結果に応じて選ばれた `agent` に回す。
 
-| 作業                                                       | 相手   | 指定                                                                      |
-| ---------------------------------------------------------- | ------ | ------------------------------------------------------------------------- |
-| ふつうの実装（機能、リファクタ、不具合の修正、性能）       | codex  | `--agent codex --model gpt-6.2-sol --effort high`                         |
-| 難しい実装、実機での検証、壊しにいく試験                   | codex  | `--agent codex --model gpt-6.2-astra --effort high`                       |
-| 設計、全体のレビュー、計画                                 | agy    | `--agent agy --model gemini-4-carbon-high --read-only`                    |
-| 日本語の文章、web の調査、スキルの編集                     | agy    | `--agent agy --model gemini-4-neon-medium`（長文は `gemini-4-neon-high`） |
-| 原因の切り分け、整理と削除、利用者と対話しながら進める作業 | claude | `--agent claude`（既定）                                                  |
+casm で起動する場合は `~/.config/casm/routing.md` を読み、作業に合う `--agent` と `--model` を選ぶ。通常は `--effort` を省く。利用者と対話しながら進める作業は `--agent claude` で端末を開く。
 
 - 調査とレビューは `--read-only` を付ける。macOS の agy は `--read-only` でしか動かない。書く作業を macOS で頼むなら codex にする。
 - モデル名が通らない（casm が終了コード 2 を返す）ときは `--model` を外して既定で起動し、そのことを利用者に伝える。
@@ -52,7 +46,7 @@ description: repository の外（ホームや ~/workspace など）で始めた�
 
 ```bash
 repo-handoff open <path> < brief.md                                   # claude を新しい端末で開く
-repo-handoff open <path> --agent codex --model gpt-6.2-sol --effort high < brief.md
+repo-handoff open <path> --agent codex --model gpt-6.2-sol < brief.md
 repo-handoff open <path> --agent agy --model gemini-4-carbon-high --read-only < brief.md
 repo-handoff open <path> --agent codex --via print --prompt-file brief.md   # 起動せず、手で打つ命令を出す
 ```
