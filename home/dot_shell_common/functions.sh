@@ -29,14 +29,67 @@ extract() {
 # shell startup. The 15 s limit is for a Windows interop that hangs. time_limit.sh
 # is sourced here, the way wsl_ssh_agent.sh does; when no limiting method exists
 # the probe runs without a limit (never treated as "op.exe is broken").
+_ope_in_herdr() {
+	[ "${HERDR_ENV:-}" = 1 ] || [ -n "${HC_TERMINAL_SOCKET:-}" ] || [ -n "${HC_TERMINAL_ID:-}" ]
+}
+
+# Resolves a live interactive WSL_INTEROP socket into _ope_wsl_interop for
+# op.exe without mutating the caller shell's WSL_INTEROP. Same rule as
+# resolveWslInterop in home/dot_local/share/gh-auth/lib/onepassword.ts.
+_ope_resolve_wsl_interop() {
+	_ope_wsl_interop=${WSL_INTEROP:-}
+	{ [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop-late ]; } || return 0
+	if _ope_in_herdr && command -v herdr-client-ssh >/dev/null 2>&1; then
+		_ope_herdr_sock=$(herdr-client-ssh --interop 2>/dev/null)
+		if [ -n "$_ope_herdr_sock" ] && [ -S "$_ope_herdr_sock" ]; then
+			_ope_wsl_interop=$_ope_herdr_sock
+			unset _ope_herdr_sock
+			return 0
+		fi
+		unset _ope_herdr_sock
+	fi
+	if { [ -z "${WSL_DISTRO_NAME:-}" ] || [ -z "$_ope_wsl_interop" ] || [ ! -S "$_ope_wsl_interop" ]; } && [ -d /run/WSL ]; then
+		# shellcheck disable=SC2012 # ls -t gives the newest first; names are read line by line
+		_ope_sock=$(
+			ls -t /run/WSL 2>/dev/null | while IFS= read -r _ope_name; do
+				case "$_ope_name" in *_interop) ;; *) continue ;; esac
+				_ope_pid=${_ope_name%_interop}
+				case "$_ope_pid" in '' | *[!0-9]*) continue ;; esac
+				if [ -S "/run/WSL/$_ope_name" ] && [ -d "/proc/$_ope_pid" ]; then
+					printf '%s\n' "/run/WSL/$_ope_name"
+					break
+				fi
+			done
+		)
+		[ -n "$_ope_sock" ] && _ope_wsl_interop=$_ope_sock
+		unset _ope_sock _ope_name _ope_pid
+	fi
+}
+
+_ope_op_exe() {
+	if [ -n "${_ope_wsl_interop:-}" ]; then
+		env "WSL_INTEROP=$_ope_wsl_interop" op.exe "$@"
+	else
+		op.exe "$@"
+	fi
+}
+
 _ope_probe_exe() {
 	command -v op.exe >/dev/null 2>&1 || return 1
 	# shellcheck source=/dev/null
 	[ -f "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh" ] && . "${SHELL_COMMON:-$HOME/.shell_common}/time_limit.sh"
 	if command -v time_limit_available >/dev/null 2>&1 && time_limit_available; then
-		time_limit "${OPE_OP_PROBE_TIMEOUT:-15}" op.exe --version >/dev/null 2>&1
+		if [ -n "${_ope_wsl_interop:-}" ]; then
+			(
+				WSL_INTEROP=$_ope_wsl_interop
+				export WSL_INTEROP
+				time_limit "${OPE_OP_PROBE_TIMEOUT:-15}" op.exe --version >/dev/null 2>&1
+			)
+		else
+			time_limit "${OPE_OP_PROBE_TIMEOUT:-15}" op.exe --version >/dev/null 2>&1
+		fi
 	else
-		op.exe --version >/dev/null 2>&1
+		_ope_op_exe --version >/dev/null 2>&1
 	fi
 }
 
@@ -47,7 +100,7 @@ _ope_probe_exe() {
 # home/dot_local/share/gh-auth/lib/onepassword.ts.
 _ope_client_ssh() {
 	_ope_ssh=${SSH_CONNECTION:-}
-	[ "${HERDR_ENV:-}" = 1 ] && command -v herdr-client-ssh >/dev/null 2>&1 || return 0
+	_ope_in_herdr && command -v herdr-client-ssh >/dev/null 2>&1 || return 0
 	_ope_herdr=$(herdr-client-ssh 2>/dev/null) && _ope_ssh=$_ope_herdr
 	unset _ope_herdr
 }
@@ -89,6 +142,7 @@ _ope_ssh_from_this_windows() {
 # is not probed, as ope always behaved.
 _ope_select_op() {
 	_ope_auto=0
+	_ope_wsl_interop=
 	case "${OPE_OP:-}" in
 		"")
 			_ope_auto=1
@@ -101,10 +155,10 @@ _ope_select_op() {
 			_ope_client_ssh
 			_ope_who=SSH
 			_ope_exe_ok=1
-			[ "${HERDR_ENV:-}" = 1 ] && _ope_who='Herdr client over SSH'
+			_ope_in_herdr && _ope_who='Herdr client over SSH'
 			if [ -z "$_ope_ssh" ]; then
 				_ope_why='not over SSH'
-				[ "${HERDR_ENV:-}" = 1 ] && _ope_why='Herdr client on this PC'
+				_ope_in_herdr && _ope_why='Herdr client on this PC'
 			elif _ope_ssh_from_this_windows; then
 				_ope_why="$_ope_who from this PC's Windows"
 			else
@@ -117,6 +171,7 @@ _ope_select_op() {
 				_ope_exe_ok=0
 			fi
 			if [ "$_ope_exe_ok" = 1 ]; then
+				command -v op.exe >/dev/null 2>&1 && _ope_resolve_wsl_interop
 				if _ope_probe_exe; then
 					_ope_bin=op.exe
 				else
@@ -135,7 +190,8 @@ _ope_select_op() {
 		op) _ope_bin=op ;;
 		op.exe)
 			_ope_bin=op.exe
-			if ! op.exe --version >/dev/null 2>&1; then
+			command -v op.exe >/dev/null 2>&1 && _ope_resolve_wsl_interop
+			if ! _ope_op_exe --version >/dev/null 2>&1; then
 				echo 'ope: OPE_OP=op.exe but op.exe cannot run here' >&2
 				return 2
 			fi
@@ -160,7 +216,7 @@ _ope_auth_check() {
 # so both CLIs behave identically. Only the CR that Windows adds is removed.
 _ope_inject_for_load() {
 	if [ "$_ope_bin" = op.exe ]; then
-		op.exe inject < "$1" | sed "s/$(printf '\r')\$//"
+		_ope_op_exe inject < "$1" | sed "s/$(printf '\r')\$//"
 	else
 		op inject < "$1"
 	fi
@@ -254,7 +310,7 @@ _ope_run_exe() (
 	for _ope_input in "$_ope_input1" "$_ope_input2"; do
 		[ -n "$_ope_input" ] || continue
 		_ope_n=$((_ope_n + 1))
-		_ope_out=$(printf '%s\n' "$_ope_input" | op.exe inject 2>/dev/null) || {
+		_ope_out=$(printf '%s\n' "$_ope_input" | _ope_op_exe inject 2>/dev/null) || {
 			_ope_status=$?
 			printf 'ope: op.exe inject failed for env file %s\n' "$_ope_n" >&2
 			exit "$_ope_status"

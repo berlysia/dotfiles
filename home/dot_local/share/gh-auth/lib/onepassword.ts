@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { networkInterfaces } from "node:os";
 import type { OAuthTokens } from "./oauth.ts";
 import { hostPlatform } from "./platform.ts";
@@ -57,6 +63,14 @@ export function sshFromThisWindows(
 
 // What herdr-client-ssh prints: the SSH_CONNECTION of the Herdr client in
 // use ("" for a local one), or null when it cannot tell.
+export function inHerdrPane(env: NodeJS.ProcessEnv): boolean {
+  return (
+    env.HERDR_ENV === "1" ||
+    Boolean(env.HC_TERMINAL_SOCKET) ||
+    Boolean(env.HC_TERMINAL_ID)
+  );
+}
+
 export function herdrClientSsh(env: NodeJS.ProcessEnv): string | null {
   const r = spawnSync("herdr-client-ssh", [], {
     env,
@@ -65,6 +79,93 @@ export function herdrClientSsh(env: NodeJS.ProcessEnv): string | null {
     timeout: 5_000,
   });
   return r.status === 0 ? r.stdout.replace(/\r?\n$/, "") : null;
+}
+
+export function herdrClientInterop(env: NodeJS.ProcessEnv): string | null {
+  const r = spawnSync("herdr-client-ssh", ["--interop"], {
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 5_000,
+  });
+  if (r.status !== 0) return null;
+  const sock = r.stdout.replace(/\r?\n$/, "");
+  return sock === "" ? null : sock;
+}
+
+export type WslInteropDeps = {
+  view?: () => HostView;
+  herdrInterop?: (env: NodeJS.ProcessEnv) => string | null;
+  runDir?: string;
+  procDir?: string;
+  isSocket?: (p: string) => boolean;
+};
+
+// Picks a live interactive WSL_INTEROP socket for op.exe. A Herdr pane (or an
+// SSH shell) may carry no WSL_INTEROP or a Session-0 relay socket that cannot
+// reach the 1Password desktop app; preferring the attached local client's
+// socket (then any live /run/WSL/<pid>_interop) lets op.exe reach Windows
+// Hello without mutating the shell's own WSL_INTEROP.
+export function resolveWslInterop(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: WslInteropDeps = {},
+): string | undefined {
+  const view = deps.view ?? hostView;
+  if (!view().wsl) return undefined;
+  const herdrInterop = deps.herdrInterop ?? herdrClientInterop;
+  const runDir = deps.runDir ?? "/run/WSL";
+  const procDir = deps.procDir ?? "/proc";
+  const isSocket =
+    deps.isSocket ??
+    ((p: string) => {
+      try {
+        return statSync(p).isSocket();
+      } catch {
+        return false;
+      }
+    });
+  const isLiveInterop = (sockPath: string): boolean => {
+    if (!sockPath || !isSocket(sockPath)) return false;
+    const base = sockPath.split("/").pop() ?? "";
+    const m = /^(\d+)_interop$/.exec(base);
+    return m ? existsSync(`${procDir}/${m[1]}`) : true;
+  };
+
+  if (inHerdrPane(env)) {
+    const clientSock = herdrInterop(env);
+    if (clientSock) return clientSock;
+  }
+
+  if (
+    env.WSL_DISTRO_NAME &&
+    env.WSL_INTEROP &&
+    isLiveInterop(env.WSL_INTEROP)
+  ) {
+    return undefined;
+  }
+
+  let entries: string[];
+  try {
+    entries = readdirSync(runDir);
+  } catch {
+    return undefined;
+  }
+  const candidates: { path: string; mtimeMs: number; pid: number }[] = [];
+  for (const name of entries) {
+    const m = /^(\d+)_interop$/.exec(name);
+    if (!m) continue;
+    const sockPath = `${runDir}/${name}`;
+    if (!isLiveInterop(sockPath)) continue;
+    let mtimeMs = 0;
+    try {
+      mtimeMs = statSync(sockPath).mtimeMs;
+    } catch {
+      mtimeMs = 0;
+    }
+    candidates.push({ path: sockPath, mtimeMs, pid: Number(m[1]) });
+  }
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || b.pid - a.pid);
+  return candidates[0]?.path;
 }
 
 // The SSH_CONNECTION that decides the choice. A Herdr pane keeps the
@@ -77,7 +178,7 @@ export function clientSshConnection(
   herdr: (env: NodeJS.ProcessEnv) => string | null = herdrClientSsh,
 ): string {
   const own = env.SSH_CONNECTION ?? "";
-  if (env.HERDR_ENV !== "1") return own;
+  if (!inHerdrPane(env)) return own;
   return herdr(env) ?? own;
 }
 
@@ -91,7 +192,7 @@ export function chooseOp(
   view: () => HostView = hostView,
   herdr: (env: NodeJS.ProcessEnv) => string | null = herdrClientSsh,
 ): OpChoice {
-  const inHerdr = env.HERDR_ENV === "1";
+  const inHerdr = inHerdrPane(env);
   const ssh = clientSshConnection(env, herdr);
   const client = ssh.trim().split(/\s+/)[0] ?? "";
   const who = inHerdr ? "Herdr client over SSH" : "SSH";
@@ -188,8 +289,10 @@ export function linuxOpRuns(): boolean {
   return r.status === 0;
 }
 
-export function opExeRuns(): boolean {
+export function opExeRuns(env: NodeJS.ProcessEnv = process.env): boolean {
+  const interop = resolveWslInterop(env);
   const r = spawnSync("op.exe", ["--version"], {
+    env: interop ? { ...env, WSL_INTEROP: interop } : env,
     stdio: "ignore",
     timeout: 15_000,
   });
@@ -216,6 +319,8 @@ export type OnePasswordOptions = {
   // tokens, Connect hosts, stale sessions), so only the 1Password the user
   // signs in to here can answer. Off by default: existing callers are unchanged.
   excludeOpEnv?: boolean;
+  // Overrides the resolved WSL_INTEROP for op.exe (null disables resolution).
+  wslInterop?: string | null;
 };
 
 export type SshKeyItem = {
@@ -299,12 +404,19 @@ exit "$first"
 export class OnePassword {
   readonly command: OpCommand;
   private readonly excludeOpEnv: boolean;
+  private readonly wslInterop: string | undefined;
   private readonly sessionEnv: Record<string, string> = {};
   private account: OpResult<string[]> | undefined;
 
   constructor(command: OpCommand, options: OnePasswordOptions = {}) {
     this.command = command;
     this.excludeOpEnv = options.excludeOpEnv ?? false;
+    this.wslInterop =
+      command !== "op.exe"
+        ? undefined
+        : options.wslInterop === undefined
+          ? resolveWslInterop(process.env)
+          : (options.wslInterop ?? undefined);
   }
 
   // The one place an op environment is built. The signin session is added
@@ -315,7 +427,11 @@ export class OnePassword {
           Object.entries(process.env).filter(([k]) => !k.startsWith("OP_")),
         )
       : { ...process.env };
-    return { ...base, ...this.sessionEnv };
+    return {
+      ...base,
+      ...(this.wslInterop ? { WSL_INTEROP: this.wslInterop } : {}),
+      ...this.sessionEnv,
+    };
   }
 
   private accountArgs(): OpResult<string[]> {
