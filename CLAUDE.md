@@ -17,7 +17,7 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 
 - `apply` 前に設定上の source と再帰的な diff を確認する。worktree 内で実行しても適用元は変わらないため、他の作業途中の変更も配置先へ反映される。
 - マージしただけでは配置先は変わらない。`~/.local/bin` の CLI や `~/.claude` の hook は、本体 checkout の master を更新して `apply` するまで旧バージョンで動作する。新しい挙動を前提とする場合は、先に配置先のバージョンを確認する。
-- `status` と `apply` は同じ `umask` で実行し、配布後のパーミッションも照合する。権限の差分だけでも非対話の `apply` 全体が停止する。
+- `home/.chezmoi.toml.tmpl` で `umask = 0o022` を固定しているため、`000`〜`022` のシェルなら `umask` 指定なしで `status` と `apply` を実行できる。配布後のパーミッションも照合する。
 
 #### ディレクトリ構造
 
