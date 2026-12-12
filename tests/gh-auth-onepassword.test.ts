@@ -5,6 +5,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -14,10 +15,12 @@ import {
   chooseOpCommand,
   clientSshConnection,
   fieldValue,
+  inHerdrPane,
   parseExpiry,
   opNotice,
   opSignInHint,
   resolveOpCommand,
+  resolveWslInterop,
   sshFromThisWindows,
   linuxOpRuns,
   MAX_PASSPHRASE_BYTES,
@@ -1435,4 +1438,150 @@ test("resolveOpCommand and opNotice take another variable name and prefix", () =
   assert.ok(notice.startsWith("keys ssh:"));
   assert.ok(notice.includes("set SSHK_OP=op"));
   assert.ok(opNotice("op", "linux").startsWith("gh-auth: using the Linux op"));
+});
+
+test("inHerdrPane, clientSshConnection, and chooseOp recognize herdr-core env", () => {
+  const remote = "203.0.113.5 50000 10.0.0.2 22";
+  const noView = () => ({ wsl: false, addresses: [] });
+  assert.equal(inHerdrPane({}), false);
+  assert.equal(inHerdrPane({ HERDR_ENV: "1" }), true);
+  assert.equal(
+    inHerdrPane({ HC_TERMINAL_SOCKET: "/run/hc/default.sock" }),
+    true,
+  );
+  assert.equal(inHerdrPane({ HC_TERMINAL_ID: "t1x" }), true);
+
+  assert.deepEqual(
+    chooseOp(
+      { HC_TERMINAL_SOCKET: "/run/hc/default.sock", SSH_CONNECTION: remote },
+      () => true,
+      noView,
+      () => "",
+    ),
+    { command: "op.exe", why: "Herdr client on this PC" },
+  );
+  assert.deepEqual(
+    chooseOp(
+      { HC_TERMINAL_ID: "t1x" },
+      () => true,
+      noView,
+      () => remote,
+    ),
+    { command: "op", why: "Herdr client over SSH from 203.0.113.5" },
+  );
+  assert.equal(
+    clientSshConnection(
+      { HC_TERMINAL_ID: "t1x", SSH_CONNECTION: remote },
+      () => null,
+    ),
+    remote,
+  );
+});
+
+test("resolveWslInterop picks live interactive socket and falls back safely", async (t) => {
+  const root = tempRoot("gh-auth-wsl-interop-");
+  const runDir = path.join(root, "run");
+  const procDir = path.join(root, "proc");
+  fs.mkdirSync(runDir);
+  fs.mkdirSync(procDir);
+  const servers: net.Server[] = [];
+  t.after(() => {
+    for (const s of servers) s.close();
+  });
+  const mkSock = async (name: string, livePid: boolean) => {
+    const sockPath = path.join(runDir, name);
+    const s = net.createServer();
+    servers.push(s);
+    await new Promise<void>((r) => s.listen(sockPath, r));
+    if (livePid) {
+      const pid = name.split("_")[0];
+      fs.mkdirSync(path.join(procDir, pid));
+    }
+    return sockPath;
+  };
+
+  const oldSock = await mkSock("100_interop", true);
+  const newSock = await mkSock("200_interop", true);
+  const deadSock = await mkSock("999_interop", false);
+  fs.utimesSync(oldSock, 1_000, 1_000);
+  fs.utimesSync(newSock, 2_000, 2_000);
+  fs.utimesSync(deadSock, 3_000, 3_000);
+
+  const wsl = () => ({ wsl: true, addresses: [] });
+  const nonWsl = () => ({ wsl: false, addresses: [] });
+
+  assert.equal(
+    resolveWslInterop(
+      { HC_TERMINAL_ID: "t1x" },
+      { view: nonWsl, herdrInterop: () => newSock, runDir, procDir },
+    ),
+    undefined,
+  );
+
+  // Priority 1: Herdr / herdr-core pane prefers herdrInterop result.
+  assert.equal(
+    resolveWslInterop(
+      { HC_TERMINAL_ID: "t1x", WSL_INTEROP: oldSock },
+      { view: wsl, herdrInterop: () => newSock, runDir, procDir },
+    ),
+    newSock,
+  );
+
+  // Priority 2: Working Windows Terminal / wsl.exe interop is kept as-is.
+  assert.equal(
+    resolveWslInterop(
+      { WSL_DISTRO_NAME: "Ubuntu", WSL_INTEROP: oldSock },
+      { view: wsl, herdrInterop: () => null, runDir, procDir },
+    ),
+    undefined,
+  );
+
+  // Priority 3: Dead WSL_INTEROP or missing WSL_DISTRO_NAME picks newest live socket.
+  assert.equal(
+    resolveWslInterop(
+      { WSL_DISTRO_NAME: "Ubuntu", WSL_INTEROP: deadSock },
+      { view: wsl, herdrInterop: () => null, runDir, procDir },
+    ),
+    newSock,
+  );
+  assert.equal(
+    resolveWslInterop(
+      { WSL_INTEROP: oldSock },
+      { view: wsl, herdrInterop: () => null, runDir, procDir },
+    ),
+    newSock,
+  );
+});
+
+test("OnePassword passes wslInterop override to op.exe", () => {
+  const root = tempRoot("gh-auth-op-wsl-interop-");
+  const bin = path.join(root, "bin");
+  fs.mkdirSync(bin);
+  const seenFile = path.join(root, "seen-interop");
+  writeFakeBin(
+    path.join(bin, "op.exe"),
+    `#!/bin/sh
+printf '%s\n' "\${WSL_INTEROP:-}" > "${seenFile}"
+echo '[]'
+`,
+  );
+  const prevPath = process.env.PATH;
+  const prevInterop = process.env.WSL_INTEROP;
+  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  process.env.WSL_INTEROP = "/run/WSL/session0_interop";
+  try {
+    const op = new OnePassword("op.exe", {
+      wslInterop: "/run/WSL/console_interop",
+    });
+    const listed = op.listSshKeys();
+    assert.ok(listed.ok);
+    assert.equal(
+      fs.readFileSync(seenFile, "utf8"),
+      "/run/WSL/console_interop\n",
+    );
+  } finally {
+    process.env.PATH = prevPath;
+    if (prevInterop === undefined) delete process.env.WSL_INTEROP;
+    else process.env.WSL_INTEROP = prevInterop;
+  }
 });

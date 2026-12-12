@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -57,20 +58,39 @@ function fixture(t) {
       fs.symlinkSync(tty, path.join(dir, "fd/0"));
     }
   };
-  const run = (env = {}) => {
-    const r = spawnSync("sh", [script], {
+  const servers = [];
+  t.after(() => {
+    for (const s of servers) s.close();
+  });
+  const socket = async (name) => {
+    const sockPath = path.join(root, name);
+    const server = net.createServer();
+    servers.push(server);
+    await new Promise((r) => server.listen(sockPath, r));
+    return sockPath;
+  };
+  const run = (env = {}, args = []) => {
+    const r = spawnSync("sh", [script, ...args], {
       encoding: "utf8",
       env: {
         PATH: `${bin}:/usr/bin:/bin`,
         HERDR_ENV: "1",
+        HERDR_SOCKET_PATH: "",
+        HC_TERMINAL_SOCKET: "",
+        HC_TERMINAL_ID: "",
         HERDR_CLIENT_SSH_PROC: proc,
+        HERDR_CLIENT_SSH_WIN_IDLE_MS: "",
+        HERDR_CLIENT_SSH_WIN_IDLE_CMD: "",
         ...env,
       },
     });
     return { status: r.status, out: r.stdout, err: r.stderr };
   };
   return {
+    root,
+    proc,
     processOf,
+    socket,
     run,
     ss: (text) => {
       ssOutput = text;
@@ -195,5 +215,249 @@ test("when ss finds no client, every herdr client counts", (t) => {
   assert.equal(
     f.run({ HERDR_SOCKET_PATH: "/h/herdr.sock" }).out,
     `${REMOTE}\n`,
+  );
+});
+
+test("invalid arguments exit 2", (t) => {
+  const f = fixture(t);
+  assert.equal(f.run({}, ["--bogus"]).status, 2);
+  assert.equal(f.run({}, ["--interop", "extra"]).status, 2);
+});
+
+test("herdr-core mode finds connect, attach, and bare hc clients", (t) => {
+  const f = fixture(t);
+  // Excluded: serve, hold, ls, events, and a command running inside a pane.
+  f.processOf(10, {
+    comm: "herdr-core",
+    argv: ["/usr/local/bin/herdr-core", "serve"],
+    env: { SSH_CONNECTION: OTHER },
+    seen: 9_000,
+  });
+  f.processOf(11, {
+    comm: "herdr-core",
+    argv: ["/usr/local/bin/herdr-core", "hold"],
+    env: { SSH_CONNECTION: OTHER },
+    seen: 9_000,
+  });
+  f.processOf(12, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "ls"],
+    env: { SSH_CONNECTION: OTHER },
+    seen: 9_000,
+  });
+  f.processOf(13, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { HC_TERMINAL_ID: "t1x", SSH_CONNECTION: OTHER },
+    seen: 9_000,
+  });
+  f.processOf(14, {
+    comm: "hc",
+    argv: ["hc", "--json"],
+    seen: 1_000,
+  });
+  f.processOf(15, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "attach", "t1x"],
+    env: { SSH_CONNECTION: REMOTE },
+    seen: 2_000,
+  });
+  assert.deepEqual(f.run({ HERDR_ENV: "", HC_TERMINAL_ID: "t1w" }), {
+    status: 0,
+    out: `${REMOTE}\n`,
+    err: "",
+  });
+  assert.deepEqual(
+    f.run({ HERDR_ENV: "", HC_TERMINAL_SOCKET: "/run/hc/default.sock" }),
+    { status: 0, out: `${REMOTE}\n`, err: "" },
+  );
+});
+
+test("herdr-core ss matches HC_TERMINAL_SOCKET directly and filters non-clients", (t) => {
+  const f = fixture(t);
+  f.processOf(10, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { SSH_CONNECTION: REMOTE },
+    seen: null,
+  });
+  f.processOf(11, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { SSH_CONNECTION: OTHER },
+    seen: null,
+  });
+  f.processOf(20, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "serve"],
+  });
+  f.processOf(21, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "ls"],
+    env: { SSH_CONNECTION: OTHER },
+    seen: null,
+  });
+  f.ss(
+    [
+      'u_str ESTAB 0 0 /run/hc/default.sock 101 * 201 users:(("herdr-core",pid=20,fd=5))',
+      'u_str ESTAB 0 0 * 201 * 101 users:(("herdr-core",pid=10,fd=3))',
+      'u_str ESTAB 0 0 /run/hc/default.sock 102 * 202 users:(("herdr-core",pid=20,fd=6))',
+      'u_str ESTAB 0 0 * 202 * 102 users:(("herdr-core",pid=21,fd=3))',
+      'u_str ESTAB 0 0 /run/hc/other.sock 103 * 203 users:(("herdr-core",pid=29,fd=5))',
+      'u_str ESTAB 0 0 * 203 * 103 users:(("herdr-core",pid=11,fd=3))',
+    ].join("\n"),
+  );
+  assert.equal(
+    f.run({
+      HERDR_ENV: "",
+      HC_TERMINAL_SOCKET: "/run/hc/default.sock",
+      HC_TERMINAL_ID: "t1x",
+    }).out,
+    `${REMOTE}\n`,
+  );
+});
+
+test("two pipe connect clients disambiguate using Windows idle time", async (t) => {
+  const f = fixture(t);
+  const localSock = await f.socket("100_interop");
+  const remoteSock = await f.socket("200_interop");
+  f.processOf(100, { comm: "Relay", argv: ["/init"] });
+  f.processOf(200, { comm: "Relay", argv: ["/init"] });
+  f.processOf(10, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { WSL_INTEROP: localSock },
+    seen: null,
+  });
+  f.processOf(11, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { SSH_CONNECTION: REMOTE, WSL_INTEROP: remoteSock },
+    seen: null,
+  });
+  const base = { HERDR_ENV: "", HC_TERMINAL_ID: "t1x" };
+
+  assert.equal(
+    f.run({ ...base, HERDR_CLIENT_SSH_WIN_IDLE_MS: "500" }).out,
+    "\n",
+  );
+  assert.equal(
+    f.run({ ...base, HERDR_CLIENT_SSH_WIN_IDLE_MS: "60000" }).out,
+    `${REMOTE}\n`,
+  );
+  assert.equal(
+    f.run({ ...base, HERDR_CLIENT_SSH_WIN_IDLE_MS: "locked" }).out,
+    `${REMOTE}\n`,
+  );
+
+  // Command probe receives the local client's WSL_INTEROP.
+  const out = path.join(f.root, "seen-interop");
+  assert.equal(
+    f.run({
+      ...base,
+      HERDR_CLIENT_SSH_WIN_IDLE_CMD: `printf '%s\n' "$WSL_INTEROP" > "${out}"; echo 1200`,
+    }).out,
+    "\n",
+  );
+  assert.equal(fs.readFileSync(out, "utf8"), `${localSock}\n`);
+});
+
+test("local pipe client vs remote tty client compares against win_seen", async (t) => {
+  const f = fixture(t);
+  const localSock = await f.socket("100_interop");
+  f.processOf(100, { comm: "Relay", argv: ["/init"] });
+  f.processOf(10, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { WSL_INTEROP: localSock },
+    seen: null,
+  });
+  f.processOf(11, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "attach"],
+    env: { SSH_CONNECTION: REMOTE },
+    seen: 2_000,
+  });
+  const base = {
+    HERDR_ENV: "",
+    HC_TERMINAL_ID: "t1x",
+    HERDR_CLIENT_SSH_NOW: "2010",
+  };
+  // win_seen = 2010 - 5 = 2005 > 2000 -> local wins
+  assert.equal(
+    f.run({ ...base, HERDR_CLIENT_SSH_WIN_IDLE_MS: "5000" }).out,
+    "\n",
+  );
+  // win_seen = 2010 - 10 = 2000 == 2000 -> tie goes to remote
+  assert.equal(
+    f.run({ ...base, HERDR_CLIENT_SSH_WIN_IDLE_MS: "10000" }).out,
+    `${REMOTE}\n`,
+  );
+  // win_seen = 2010 - 20 = 1990 < 2000 -> remote wins
+  assert.equal(
+    f.run({ ...base, HERDR_CLIENT_SSH_WIN_IDLE_MS: "20000" }).out,
+    `${REMOTE}\n`,
+  );
+});
+
+test("--interop returns newest live WSL_INTEROP of a local client", async (t) => {
+  const f = fixture(t);
+  const olderSock = await f.socket("100_interop");
+  const newerSock = await f.socket("101_interop");
+  const deadSock = await f.socket("999_interop"); // no /proc/999
+  const remoteSock = await f.socket("102_interop");
+  fs.utimesSync(olderSock, 1_000, 1_000);
+  fs.utimesSync(newerSock, 2_000, 2_000);
+  fs.utimesSync(remoteSock, 3_000, 3_000);
+  f.processOf(100, { comm: "Relay", argv: ["/init"] });
+  f.processOf(101, { comm: "Relay", argv: ["/init"] });
+  f.processOf(102, { comm: "Relay", argv: ["/init"] });
+  f.processOf(10, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { WSL_INTEROP: olderSock },
+    seen: null,
+  });
+  f.processOf(11, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { WSL_INTEROP: newerSock },
+    seen: null,
+  });
+  f.processOf(12, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { WSL_INTEROP: deadSock },
+    seen: null,
+  });
+  f.processOf(13, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { SSH_CONNECTION: REMOTE, WSL_INTEROP: remoteSock },
+    seen: null,
+  });
+
+  assert.deepEqual(
+    f.run({ HERDR_ENV: "", HC_TERMINAL_ID: "t1x" }, ["--interop"]),
+    { status: 0, out: `${newerSock}\n`, err: "" },
+  );
+
+  // When only remote or dead interop sockets exist, --interop exits 1.
+  const f2 = fixture(t);
+  f2.processOf(12, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { WSL_INTEROP: deadSock },
+    seen: null,
+  });
+  f2.processOf(13, {
+    comm: "herdr-core",
+    argv: ["herdr-core", "connect"],
+    env: { SSH_CONNECTION: REMOTE, WSL_INTEROP: remoteSock },
+    seen: null,
+  });
+  assert.equal(
+    f2.run({ HERDR_ENV: "", HC_TERMINAL_ID: "t1x" }, ["--interop"]).status,
+    1,
   );
 });

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
@@ -58,6 +59,7 @@ esac
 
 const FAKE_EXE = `#!/bin/sh
 echo "op.exe $*" >> "$LOG"
+[ -n "\${FAKE_EXE_INTEROP_LOG:-}" ] && printf '%s\n' "\${WSL_INTEROP:-}" >> "$FAKE_EXE_INTEROP_LOG"
 case "$1" in
   --version)
     [ -n "\${FAKE_EXE_HANG:-}" ] && exec sleep 30
@@ -115,9 +117,10 @@ function setup(files = { ".env": "A=1\n" }, { exe = true } = {}) {
     "op.exe": FAKE_EXE,
     script: FAKE_SCRIPT,
     uname: "#!/bin/sh\necho Linux\n",
-    // Prints FAKE_HERDR_SSH as the attached Herdr client's SSH_CONNECTION.
+    // Prints FAKE_HERDR_SSH as the attached Herdr client's SSH_CONNECTION,
+    // or FAKE_HERDR_INTEROP for --interop.
     "herdr-client-ssh":
-      '#!/bin/sh\necho "herdr-client-ssh" >> "$HERDR_LOG"\n[ "${FAKE_HERDR_STATUS:-0}" = 0 ] || exit "$FAKE_HERDR_STATUS"\nprintf \'%s\\n\' "${FAKE_HERDR_SSH:-}"\n',
+      '#!/bin/sh\necho "herdr-client-ssh" >> "$HERDR_LOG"\nif [ "${1:-}" = --interop ]; then\n  [ -n "${FAKE_HERDR_INTEROP:-}" ] || exit 1\n  printf \'%s\\n\' "$FAKE_HERDR_INTEROP"\n  exit 0\nfi\n[ "${FAKE_HERDR_STATUS:-0}" = 0 ] || exit "$FAKE_HERDR_STATUS"\nprintf \'%s\\n\' "${FAKE_HERDR_SSH:-}"\n',
   };
   if (!exe) delete fakes["op.exe"];
   for (const [name, body] of Object.entries(fakes)) {
@@ -137,6 +140,9 @@ function setup(files = { ".env": "A=1\n" }, { exe = true } = {}) {
     // The automatic choice reads these; a case that needs one sets it in extra.
     SSH_CONNECTION: "",
     HERDR_ENV: "",
+    HC_TERMINAL_SOCKET: "",
+    HC_TERMINAL_ID: "",
+    FAKE_HERDR_INTEROP: "",
     HERDR_LOG: path.join(root, "herdr-log"),
     ...Object.fromEntries(AI_VARS.map((v) => [v, ""])),
     SHELL_COMMON: shellCommon,
@@ -410,6 +416,83 @@ describe(
           },
         );
       });
+
+      test("HC_TERMINAL_SOCKET and HC_TERMINAL_ID also consult herdr-client-ssh", async () => {
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          {
+            HC_TERMINAL_SOCKET: "/run/hc/default.sock",
+            SSH_CONNECTION: remote,
+            FAKE_HERDR_SSH: "",
+          },
+          "opr printenv A",
+          ({ s, shell, stdout, stderr }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.match(
+              stderr,
+              /op\.exe, chosen automatically \(Herdr client on this PC\)/,
+              shell,
+            );
+            assert.equal(s.log(), "op.exe --version\nop.exe inject\n", shell);
+          },
+        );
+        await inEveryShell(
+          { ".env": "A=1\n" },
+          { HC_TERMINAL_ID: "t1x", FAKE_HERDR_SSH: remote },
+          "opr printenv A",
+          ({ s, shell, stdout, stderr }) => {
+            assert.equal(stdout, "1\n", shell);
+            assert.equal(s.log(), opOnly(s), shell);
+            assert.equal(
+              stderr,
+              linuxNotice("Herdr client over SSH from 10.0.0.1"),
+              shell,
+            );
+          },
+        );
+      });
+
+      const isWsl =
+        fs.existsSync("/proc/sys/fs/binfmt_misc/WSLInterop") ||
+        fs.existsSync("/proc/sys/fs/binfmt_misc/WSLInterop-late");
+      test(
+        "passes herdr-client-ssh --interop to op.exe without mutating shell WSL_INTEROP",
+        { skip: !isWsl },
+        async (t) => {
+          const sockDir = fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), "ope-interop-sock-")),
+          );
+          const sockPath = path.join(sockDir, "client.sock");
+          const server = net.createServer();
+          await new Promise((r) => server.listen(sockPath, r));
+          t.after(() => {
+            server.close();
+            fs.rmSync(sockDir, { recursive: true, force: true });
+          });
+          await inEveryShell(
+            { ".env": "A=1\n" },
+            {
+              HC_TERMINAL_ID: "t1x",
+              WSL_INTEROP: "/run/WSL/session0_interop",
+              FAKE_HERDR_SSH: "",
+              FAKE_HERDR_INTEROP: sockPath,
+            },
+            'interop_log="$HOME/exe-interop"; FAKE_EXE_INTEROP_LOG="$interop_log" opr printenv A && printf "SHELL_INTEROP=%s\n" "${WSL_INTEROP:-}"',
+            ({ s, shell, stdout }) => {
+              assert.equal(
+                stdout,
+                "1\nSHELL_INTEROP=/run/WSL/session0_interop\n",
+                shell,
+              );
+              const recorded = fs
+                .readFileSync(path.join(s.root, "home/exe-interop"), "utf8")
+                .trim()
+                .split("\n");
+              assert.deepEqual(recorded, [sockPath, sockPath], shell);
+            },
+          );
+        },
+      );
 
       test("outside Herdr the helper is never started", async () => {
         await inEveryShell(
