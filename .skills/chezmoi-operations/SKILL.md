@@ -10,14 +10,14 @@ description: chezmoi で apply や status を実行するとき、配置対象�
 1. 適用元を確認する。apply は commit ではなく、設定された source（`chezmoi source-path` で確認可能）の現在の作業ツリー全体を配置先へ反映する。未マージの変更を含む別ブランチがないかも確認する。未マージのブランチから配置した内容は、master からの次回 apply で巻き戻る。worktree の内容を試す場合は `--source <worktree>` を付け、対象ファイルを引数で絞る。この指定では run script が実行されないため、mise の導入や settings の統合は別途行う。
 2. `chezmoi diff` で適用される変更を事前に確認する。diff はディレクトリを引数に取っても配下を再帰しないが、apply は再帰する。同じ引数を渡しても事前確認と適用で範囲が異なる場合がある。
 3. `chezmoi status` の 2 列は意味が異なる。1 列目は「前回の apply 後に配置先が外部から変更されたか」を示し、この列に印があると非対話の apply は確認を求めて停止する。2 列目は「apply が何を変更するか」を示す。R の行は apply のたびに実行される run script の一覧であり、未適用の差分ではない。MM は二重差分で、ツールが自身の設定ファイルを書き換えるタイプで発生し、放置すると apply のたびに巻き戻しと再実行を繰り返す。
-4. 通常のマージ後配備は `umask 002 && chezmoi apply --exclude externals` を使う。事前の状態確認でも `status --exclude externals` を付ける。`--exclude externals` は external 取得だけを省き、`.skills` や `mods` の rsync 等を含む run script は通常どおり実行される。`--refresh-externals` は external の更新を取り込む必要があるときだけ使う。
-5. Antigravity の標準サンドボックス（`BypassSandbox: false`）内では `~/.claude` や `~/.config/chezmoi` 等がマウントされない。そのため `chezmoi status` / `diff` が既存ファイルまで偽の `A` 差分として出す。正確な差分確認と `apply` はサンドボックス外で `umask 002` を付けて行う。
+4. 通常のマージ後配備は `chezmoi apply --exclude externals` を使う。事前の状態確認でも `status --exclude externals` を付ける。`--exclude externals` は external 取得だけを省き、`.skills` や `mods` の rsync 等を含む run script は通常どおり実行される。`--refresh-externals` は external の更新を取り込む必要があるときだけ使う。
+5. Antigravity の標準サンドボックス（`BypassSandbox: false`）内では `~/.claude` や `~/.config/chezmoi` 等がマウントされない。そのため `chezmoi status` / `diff` が既存ファイルまで偽の `A` 差分として出す。正確な差分確認と `apply` はサンドボックス外で行う。
 
 ## 権限のずれの防止と修復
 
-1. Claude Code の Bash は umask 022、ユーザーのログインシェルは 002 で動作している。chezmoi は「あるべきモード」を実行プロセスの umask から算出する（ファイルは 0666、ディレクトリは 0777 から umask のビットを落とした値）。Claude から status と apply を実行するときは `umask 002` を先に付ける。022 のままだと、002 で配置したファイルがすべて権限差分として検出される。
-2. chezmoi の設定側に umask を固定しない。ディレクトリは設定値で mkdir した後にプロセスの umask がさらに適用されるため、002 に固定すると 022 のシェルではディレクトリが 755 になって記録とずれる。umask はビットを落とすことしかできないため、設定値がプロセスの umask を含まないと意図通りに機能しない。
-3. external の親ディレクトリは、source にエントリがなくても「暗黙のディレクトリ」として管理され、そのモードは実行時の umask で決まる。git はディレクトリのモードを記録しないため、clone 時の umask の名残が特定環境でのみ問題になる。差分の再現がシェルごとに異なる場合は、この算出元を疑う。
+1. `home/.chezmoi.toml.tmpl` が `umask = 0o022` を固定するため、`000`〜`022` のシェルは `umask` なしで `status` と `apply` を動かせる。ただし `077` など `022` より厳しいプロセス umask 下では、ディレクトリの作成モードが縮小して記録とずれる。
+2. chezmoi の設定側の umask を `0o002` へ緩めない。ディレクトリは設定値で mkdir した後にプロセスの umask がさらに適用されるため、`002` に固定すると `022` のシェルで 755 になり記録の 775 とずれる。設定値がプロセスの umask を含まない（より緩い）と機能しないため、`0o022` を維持する。
+3. external の親ディレクトリは、source にエントリがなくても「暗黙のディレクトリ」として管理され、そのモードは固定 umask の 022 で決まる。git はディレクトリのモードを記録しないため、clone 時の umask の名残が特定環境で問題になることがある。`run_after_fix-git-repo-external-modes.sh.tmpl` が 022 基準へ揃える。
 4. run script の rsync には `--no-perms --executability` を付ける（短い `-E` は古い rsync で意味が異なるため長い形式で書く）。`-a` には `--perms` が含まれ、source が本来持たない情報（ディレクトリのモード、group と other のビット）までコピーしてしまう。git が記録するのは実行可能かどうかの 1 ビットだけである。また、転送元の末尾にスラッシュを付けると `.` 自身が転送対象になり、転送先ルートディレクトリのモードが上書きされる。exclude を付けてもルートのメタデータは保護できない。
 5. 権限だけのずれを修正するときは、手動で chmod するのではなく `chezmoi apply --exclude scripts` を使う。apply からスクリプト実行だけを除外できるため、chezmoi が記録している「最後に書いた状態」と実体を一致させられる。
 6. 同期や配置の結果は、終了コードだけでなく配置後のモードと内容も検証する。終了コードに現れない不整合がありうる。
@@ -34,13 +34,13 @@ description: chezmoi で apply や status を実行するとき、配置対象�
 ## 対象を絞った apply と、run script が作るファイル
 
 1. `chezmoi apply <target>` は対象ファイルだけを配置し、run script は実行しない。引数に管理対象外のパスを 1 つでも混ぜると、他の引数も含めて何も配置せずに終了する。配置先に親ディレクトリがまだない新規ファイルを単体で指定すると、`stat ... no such file or directory` で失敗する。そのファイルのディレクトリごと指定して apply し直すと配置される。
-   - external（例: `~/.local/share/casm`）だけを最新化したい場合は、引数なしの `chezmoi apply --refresh-externals` を避ける。特に本体 checkout に別ブランチの未マージ変更がある場合は厳禁である。先に `umask 002 && chezmoi status --refresh-externals <target>` と `chezmoi source-path` で対象が単体であることを確認する。確認後に `umask 002 && chezmoi apply --refresh-externals <target>` で単体反映する。
+   - external（例: `~/.local/share/casm`）だけを最新化したい場合は、引数なしの `chezmoi apply --refresh-externals` を避ける。特に本体 checkout に別ブランチの未マージ変更がある場合は厳禁である。先に `chezmoi status --refresh-externals <target>` と `chezmoi source-path` で対象が単体であることを確認する。確認後に `chezmoi apply --refresh-externals <target>` で単体反映する。
 2. settings.json のように、run script が複数部品から組み立てて生成するファイルは target 指定では更新されない。該当 script だけをレンダリングして単体実行すると、他の script の副作用を避けられる。複数のソース断片から「配置済みファイルを参照する」生成物は、部分適用後に参照先の実在を確認する。
 3. `run_onchange_` は描画後の内容のハッシュが変わると再実行される。script を修正すると、修正箇所と無関係な処理まで一度は再実行される。apply の序盤で sudo を要する script が失敗すると、後続の反映がすべて停止する。
 4. `create_` は初回のみ作成する属性である。後からテンプレートを変更しても、作成済みの配置先ファイルには反映されない。
 5. `modify_` script は配置先のファイルを入力として受け取り、加工した結果を出力する。実行時にツールが追記した項目は apply をまたいで残るため、一時的な項目は配置先から直接削除する。
 6. 配置後に別ツールが書き換えるファイルを通常ファイルで管理すると、chezmoi は「外部から変更された」とみなして確認を求め、非対話の apply 全体が exit 1 で停止し、run_after script も実行されない。吸収する方法は 3 つある（毎回 repo の内容で上書きする `modify_`、1 つにまとめる symlink、script でのコピー）が、それぞれトレードオフが異なる。もう 1 つの吸収方法は、配置先にだけ増えた行をソースへ取り込んで commit することである。Codex が `~/.codex/rules/default.rules` に許可行を追記して apply が停止した際は、同じ行を `home/dot_codex/rules/default.rules` に追加して commit してから apply し直すことで通過した。ただし Codex が追記するたびに再発するため、根本策は別文書に残す。
-   - Claude Code は `~/.config/git/ignore` に `**/.claude/.cc-writes/` が無いと末尾へ追記する。source の `home/dot_config/git/ignore` にこの行を入れてあるので、通常は差分にならない。それでも `MM` 差分で非対話 `apply` が止まったら、`umask 002 && chezmoi status` と `chezmoi diff ~/.config/git/ignore` で差分を確認する。ユーザー了承後に `chezmoi apply --force --no-tty ~/.config/git/ignore` で単体適用してから全体 `apply` へ進む。全体への `--force` は使わない。
+   - Claude Code は `~/.config/git/ignore` に `**/.claude/.cc-writes/` が無いと末尾へ追記する。source の `home/dot_config/git/ignore` にこの行を入れてあるので、通常は差分にならない。それでも `MM` 差分で非対話 `apply` が止まったら、`chezmoi status` と `chezmoi diff ~/.config/git/ignore` で差分を確認する。ユーザー了承後に `chezmoi apply --force --no-tty ~/.config/git/ignore` で単体適用してから全体 `apply` へ進む。全体への `--force` は使わない。
 7. `has changed since chezmoi last wrote it` で停止するのは、persistent state が記憶している前回の内容と現在のファイルが異なる場合である。2 つのファイルの更新時刻が一致するかは、ユーザーが修正したのかツールが書き換えたのかを切り分ける最初の手がかりになる。
 8. 配置済みファイルと `chezmoi cat` を比較するときは、整形込みの差分をそのまま読まず、`jq -S` などで正規化してから比較する。複数のテンプレートが同じ部品を引数違いで呼ぶ場合、1 行の変更が複数の出力に影響する。
 9. 復旧手順を文書に書くときは、その手順が仕組み上実際に動作するかを検証する。復旧手順は執筆時点で実行されないことが多く、誤りに気づきにくい（`run_onchange` の仕組み上「apply で作り直す」が機能しない案内の例がある）。
