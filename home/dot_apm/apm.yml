@@ -32,11 +32,12 @@ dependencies:
         - explainer
         - explainer-book
         - first-reader
-    - mizchi/skills/apm-usage
-    - mizchi/skills/ast-grep-practice
+    # mizchi/skills merged several skills (its CHANGELOG, 2026-12): apm-usage -> skills,
+    # ast-grep-practice -> github-develop, formal-methods-reconciler / -drift-guard -> formal.
+    - mizchi/skills/skills
+    - mizchi/skills/github-develop
     - mizchi/skills/empirical-prompt-tuning
-    - mizchi/skills/formal-methods-reconciler
-    - mizchi/skills/formal-methods-drift-guard
+    - mizchi/skills/formal
     # Pinned to the commit whose SKILL.md and references/ were read (no scripts; MIT). Both come from the @mizchi/mutator
     # CLI package and name each other, so install them together. The CLI itself is a per-project devDependency (it runs
     # inside the project's Vitest), not a global tool. To update: read the upstream diff, then replace the hash

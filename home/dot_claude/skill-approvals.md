@@ -82,8 +82,8 @@
 
 ## External
 
-- [x] apm-usage
-- [x] ast-grep-practice
+- [x] skills
+- [x] github-develop
 - [x] difit-review
 - [x] doc-coauthoring
 - [x] docx
@@ -91,8 +91,7 @@
 - [x] explainer
 - [x] explainer-book
 - [x] first-reader
-- [x] formal-methods-drift-guard
-- [x] formal-methods-reconciler
+- [x] formal
 - [x] frontend-design
 - [x] pdf
 - [x] pptx
