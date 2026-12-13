@@ -20,6 +20,19 @@ claude.ai の Claude Projects すべてに適用する指示を記載する。
   - 自分で読む場合、本文中の `~/.claude/` は `home/dot_claude/` に読み替える。
     - 例：`~/.claude/rules/workflow.md` → `home/dot_claude/rules/workflow.md`
 
+## 納品
+
+- スレッドが変更した作業は、既定の枝への取り込みと作業枝の削除まで終えて完了とする。PR を出しただけでは終えない。
+  - 取り込みは各リポジトリの規則に従う（dotfiles は merge commit）。
+  - クラウドからの枝の削除はプロキシに拒否される。リポジトリの「Automatically delete head branches」で GitHub に消させる。設定が無いリポジトリでは、残った枝を最後の返事に挙げる。
+
+## casm を呼ぶ
+
+- Claude 以外の agent（Codex・agy など）に任せたい作業は、Projects のスレッドから casm に頼んでよい。
+- クラウドのコンテナには casm と hub が無い。hub を動かしている端末で Remote Control のセッションを始め、casm のスキルに沿って頼ませる。
+  - 頼むのは `casm say <project>` か `casm spawn`、待つのは `casm follow` か `casm wait` である。
+- 結果は Remote Control のセッションから受け取り、スレッドの返事にまとめる。casm 側のカードへの答えと納品の承認は、casm の窓で人がする。
+
 ## この文書の更新
 
 - casm の project にも当てはまる指示は `docs/projects-common.md` へ、Claude Projects だけに当てはまる指示はこの文書へ PR で追加する。
