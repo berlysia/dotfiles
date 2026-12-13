@@ -28,6 +28,47 @@ test_config_template_derives_cloud_dev() {
   assert_contains "$(render_init CODESPACES=false)" 'cloud_dev = ""' "CODESPACES must be exactly true"
 }
 
+test_config_template_asks_only_private() {
+  if [[ -e /etc/cloud-dev || -e /etc/agent-vm ]]; then
+    record "SKIP this host never asks only_private"
+    return 0
+  fi
+  local tmpl="$TMP_BASE/with-terminal.tmpl" question='Is this a private machine' prev out
+  # chezmoi 2.75.0 ignores execute-template --stdinisatty here, so put the terminal into the template.
+  sed 's/stdinIsATTY/true/g' "$SRC/.chezmoi.toml.tmpl" >"$tmpl"
+  init_with() { # previous_only_private ("" for a first init) args...
+    prev="$1"; shift
+    if [[ -n "$prev" ]]; then printf '[data]\nonly_private = %s\n' "$prev" >"$TMP_BASE/private.toml"; else : >"$TMP_BASE/private.toml"; fi
+    env -u CODESPACES chezmoi --config "$TMP_BASE/private.toml" execute-template --source "$SRC" --init "$@" <"$tmpl"
+  }
+  assert_contains "$(init_with '' --promptBool "$question=true")" 'only_private = true' "answering yes makes the machine private"
+  assert_contains "$(init_with true --promptBool "$question=false")" 'only_private = false' "answering no overrides the previous answer"
+  assert_contains "$(init_with '')" 'only_private = false' "an unanswered first init is not private"
+  assert_contains "$(init_with true)" 'only_private = true' "the previous answer is the default"
+  out=$(env CODESPACES=true chezmoi --config "$TMP_BASE/private.toml" execute-template --source "$SRC" --init --promptBool "$question=true" <"$tmpl")
+  assert_contains "$out" 'only_private = false' "cloud machines are never private and are not asked"
+}
+
+# The real init, since execute-template simulates the prompts and never reads stdin.
+test_init_without_terminal_keeps_answers() {
+  local dir="$TMP_BASE/no-tty" prev want status
+  for prev in "" true; do
+    rm -rf "$dir"; mkdir -p "$dir"
+    [[ -z "$prev" ]] || printf '[data]\nonly_private = true\nmac_role = "server"\n' >"$dir/chezmoi.toml"
+    status=0
+    env -u CODESPACES chezmoi init --no-tty --source "$REPO_ROOT" --destination "$dir/home" --cache "$dir/cache" \
+      --persistent-state "$dir/state.boltdb" --config "$dir/chezmoi.toml" --config-path "$dir/chezmoi.toml" \
+      </dev/null >/dev/null 2>&1 || status=$?
+    assert_eq 0 "$status" "init without a terminal succeeds (previous only_private: ${prev:-none})"
+    want="${prev:-false}"
+    [[ ! -e /etc/cloud-dev && ! -e /etc/agent-vm && "${CODESPACES:-}" != true ]] || want=false
+    assert_contains "$(cat "$dir/chezmoi.toml" 2>/dev/null)" "only_private = $want" "init without a terminal takes the default ($want)"
+    if [[ "$(uname)" == Darwin && -n "$prev" ]]; then
+      assert_contains "$(cat "$dir/chezmoi.toml")" 'mac_role = "server"' "init without a terminal keeps mac_role"
+    fi
+  done
+}
+
 test_agent_vm_allowlist_unchanged() {
   local out
   out=$(render .chezmoiignore '{"agent_vm":true}')

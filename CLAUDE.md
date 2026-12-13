@@ -19,6 +19,11 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 - マージしただけでは配置先は変わらない。`~/.local/bin` の CLI や `~/.claude` の hook は、本体 checkout の master を更新して `apply` するまで旧バージョンで動作する。新しい挙動を前提とする場合は、先に配置先のバージョンを確認する。
 - `home/.chezmoi.toml.tmpl` で `umask = 0o022` を固定しているため、`000`〜`022` のシェルなら `umask` 指定なしで `status` と `apply` を実行できる。配布後のパーミッションも照合する。
 
+#### マシンごとの出し分け
+
+- 私用か会社用か（private / work）、Mac の用途、VM かどうかは、`home/.chezmoi.toml.tmpl` の `[data]` にある `only_private`・`mac_role`・`agent_vm`・`cloud_dev` で分ける。意味と決め方は `README.md` の「マシンごとの設定」にある。新しいフラグやホスト名の判定を足す前に、これらで足りるかを確かめる。
+- テンプレートでは `dig "only_private" false .` のように既定値を付けて読む。`chezmoi init` を流し直していない機械には値がないことがある。
+
 #### ディレクトリ構造
 
 - **`.chezmoiroot`**: リポジトリルートの `.chezmoiroot` に `home` と記載している。
