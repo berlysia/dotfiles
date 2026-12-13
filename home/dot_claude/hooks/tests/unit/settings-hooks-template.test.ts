@@ -65,14 +65,10 @@ describe(
           strictEqual(pre.includes("auto-approve"), on);
           strictEqual(pre.includes("home-destruction-guard"), !on);
           deepStrictEqual(
-            perm.filter((n) => n.startsWith("permission-")),
+            perm,
             on ? ["permission-auto-approve", "permission-llm-evaluator"] : [],
           );
-          deepStrictEqual(
-            perm.filter((n) => n.endsWith("-notification")),
-            onlyPrivate ? ["discord-notification", "slack-notification"] : [],
-          );
-          strictEqual("PermissionRequest" in hooks, on || onlyPrivate);
+          strictEqual("PermissionRequest" in hooks, on);
 
           const timeGroup = hooks["PreToolUse"]?.find((g) =>
             g.hooks[0]?.command.startsWith("echo "),
@@ -173,6 +169,35 @@ describe(
         });
       }
     }
+  },
+);
+
+describe(
+  "settings hooks template: registered events match hook triggers",
+  { skip: !hasChezmoi && "chezmoi is not on PATH" },
+  () => {
+    it("registers a cc-hooks-ts hook only for events its trigger declares", async () => {
+      // cc-hooks-ts rejects the input of an undeclared event before run()
+      // starts, so such a registration fails on every call.
+      const registered = [true, false].flatMap((autoApproval) =>
+        Object.entries(render(autoApproval, true)).flatMap(([event, groups]) =>
+          names(groups).map((name) => ({ event, name })),
+        ),
+      );
+      const mismatches = new Set<string>();
+      let checked = 0;
+      for (const { event, name } of registered) {
+        const module: { default?: { trigger?: Record<string, unknown> } } =
+          await import(`../../implementations/${name}.ts`);
+        // Entries without a default export parse stdin themselves.
+        const trigger = module.default?.trigger;
+        if (!trigger) continue;
+        checked += 1;
+        if (!(event in trigger)) mismatches.add(`${event} ${name}`);
+      }
+      ok(checked > 0, "at least one hook exposes its trigger");
+      deepStrictEqual([...mismatches], []);
+    });
   },
 );
 
