@@ -12,6 +12,8 @@
         <string>pnpm dlx @upstash/context7-mcp@{{ output "jq" "-r" ".dependencies[\"@upstash/context7-mcp\"]" (joinPath .chezmoi.workingTree "package.json") | trim }}</string>
         <string>--port</string>
         <string>18102</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
         <string>--logLevel</string>
         <string>info</string>
         <string>--healthEndpoint</string>

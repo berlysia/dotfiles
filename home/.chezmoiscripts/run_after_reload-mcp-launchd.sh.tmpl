@@ -1,7 +1,7 @@
 {{- if and (eq .chezmoi.os "darwin") .mcp.shared_mode -}}
 #!/bin/bash
 # Ensure MCP launchd agents are loaded after chezmoi deploys plist files
-# Runs after every chezmoi apply but skips healthy services
+# Runs after every chezmoi apply but skips healthy services whose plist is unchanged
 
 {{ template "script-path.sh" . }}
 
@@ -29,6 +29,11 @@ wait_unloaded() {
     done
 }
 
+# The checksum of the plist each job was last loaded from. launchd keeps running
+# a job with its old arguments when the plist changes, and health does not show it.
+LOADED_DIR="$HOME/.cache/mcp-launchd"
+mkdir -p "$LOADED_DIR"
+
 changed=0
 i=0
 for label in $MCP_LABELS; do
@@ -47,17 +52,21 @@ for label in $MCP_LABELS; do
         wait_unloaded "$OTHER/$label"
     fi
 
-    # Skip if already healthy
-    if curl -s --max-time 1 "http://localhost:${port}/healthz" >/dev/null 2>&1; then
+    sum=$(shasum -a 256 <"$plist")
+    loaded_sum=$(cat "$LOADED_DIR/$label" 2>/dev/null) || loaded_sum=
+
+    # Skip if already healthy and loaded from this plist
+    if [ "$sum" = "$loaded_sum" ] && curl -s --max-time 1 "http://localhost:${port}/healthz" >/dev/null 2>&1; then
         continue
     fi
 
-    # Not healthy — (re)load
+    # Not healthy, or loaded from another plist — (re)load
     echo "Loading $label on port $port..."
     launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
     wait_unloaded "$DOMAIN/$label"
     if launchctl bootstrap "$DOMAIN" "$plist" 2>&1; then
         echo "  loaded: $label"
+        printf '%s\n' "$sum" >"$LOADED_DIR/$label"
         changed=1
     else
         echo "  FAILED: $label"
