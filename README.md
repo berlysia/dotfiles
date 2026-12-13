@@ -11,8 +11,10 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
    - `sh -c "$(curl -fsLS get.chezmoi.io)" -- -b $HOME/.local/bin`
    - `winget install twpayne.chezmoi`
 2. if you are in PowerShell, `Set-ExecutionPolicy -ExecutionPolicy ByPass -Scope Process`
-3. `~/.local/bin/chezmoi init --apply berlysia` (`chezmoi init --apply berlysia` on Windows)
-   - 初回のシェルでは `~/.local/bin` がまだ `$PATH` に無いため、フルパスで実行する。run script は自分で `~/.local/bin` と Homebrew を `$PATH` に補う（[`home/.chezmoitemplates/script-path.sh`](home/.chezmoitemplates/script-path.sh)）。
+3. 他の作業より先に、今のシェルの `$PATH` を通す（macOS / Linux）。初回のシェルには `~/.local/bin` も Homebrew もまだ無い。
+   - `export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"`
+4. `chezmoi init --apply berlysia`
+   - run script は 3. を忘れても自分で `~/.local/bin` と Homebrew を `$PATH` に補う（[`home/.chezmoitemplates/script-path.sh`](home/.chezmoitemplates/script-path.sh)）。apply が補った場合は最後に `exec "$SHELL" -l` を促すので、開き直してから作業を続ける。
 
 ### 初回の前提
 
