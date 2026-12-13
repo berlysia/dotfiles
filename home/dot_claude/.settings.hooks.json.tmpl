@@ -1,5 +1,4 @@
 {{- $aa := dig "claude_hooks" "auto_approval" true . -}}
-{{- $priv := dig "is_private_machine" false . -}}
 {
   "PreToolUse": [
     {
@@ -292,12 +291,7 @@
         {
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/session.ts"
-        }{{ if dig "is_private_machine" false . }},
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
-          "async": true
-        }{{ end }}
+        }
       ]
     },
     {
@@ -366,17 +360,7 @@
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts Stop",
           "async": true
-        }{{ if dig "is_private_machine" false . }},
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
-          "async": true
-        },
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
-          "async": true
-        }{{ end }}
+        }
       ]
     }
   ],
@@ -460,17 +444,7 @@
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts Notification",
           "async": true
-        }{{ if dig "is_private_machine" false . }},
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
-          "async": true
-        },
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
-          "async": true
-        }{{ end }}
+        }
       ]
     }
   ],

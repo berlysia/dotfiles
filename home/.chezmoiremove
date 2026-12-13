@@ -96,3 +96,12 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .claude/scripts/reviewer-codex-answer.ts
 .claude/rules/debugging.md
 .claude/rules/context-md.md
+.claude/hooks/implementations/discord-notification.ts
+.claude/hooks/implementations/slack-notification.ts
+.claude/hooks/lib/discord-forum.ts
+.claude/hooks/lib/webhook-notification.ts
+.claude/hooks/lib/webhook-sender.ts
+.claude/hooks/tests/unit/discord-forum.test.ts
+.claude/hooks/tests/unit/webhook-notification.test.ts
+.claude/hooks/tests/heavy/webhook-notification.test.ts
+.claude/.discord-forum-threads.json

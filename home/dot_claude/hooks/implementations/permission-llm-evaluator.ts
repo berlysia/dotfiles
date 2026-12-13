@@ -30,8 +30,6 @@ import type {
   LLMEvaluationResult,
   PermissionRequestInput,
 } from "../lib/structured-llm-evaluator.ts";
-import { buildFooter } from "../lib/webhook-notification.ts";
-import { sendWebhookNotifications } from "../lib/webhook-sender.ts";
 
 const SYSTEM_PROMPT = `You are a security evaluation AI for developer tool permission requests.
 
@@ -226,8 +224,8 @@ function parseLLMResponse(responseText: string): LLMEvaluationResult {
  *
  * settingSources is empty because the SDK otherwise loads the user's
  * settings, and the evaluator session would run every user hook: its Stop
- * fires the voice / Discord / Slack notifications once per permission
- * request, which sounds like the main session stopping.
+ * fires the voice notification once per permission request, which
+ * sounds like the main session stopping.
  *
  * The session is a single classification, so it gets no tools, MCP servers
  * or plugins, and every permission prompt is denied (same containment as the
@@ -329,7 +327,7 @@ const hook = defineHook({
   },
   run: async (context) => {
     const input = context.input as unknown as PermissionRequestInput;
-    const { tool_name, tool_input, session_id, cwd } = input;
+    const { tool_name, tool_input, session_id } = input;
 
     // Tools that MUST always reach the user for decision (skip LLM evaluation entirely)
     const USER_DECISION_TOOLS = ["AskUserQuestion", "ExitPlanMode"];
@@ -417,24 +415,10 @@ const hook = defineHook({
     logDecision(tool_name, "deny", decisionReason, session_id, tool_input);
 
     try {
-      const [, footer] = await Promise.all([
-        (async () => {
-          const { config } = await createAudioEngine();
-          await sendSystemNotification(
-            `[LLM] Denied: ${tool_name} - ${result.reason}`,
-            config,
-          );
-        })(),
-        buildFooter(cwd, session_id),
-      ]);
-      await sendWebhookNotifications(
-        {
-          title: "🚨 パーミッション拒否",
-          description: `${tool_name} の実行を自動審査で拒否しました`,
-          severity: "warning",
-          footer,
-        },
-        session_id ?? "",
+      const { config } = await createAudioEngine();
+      await sendSystemNotification(
+        `[LLM] Denied: ${tool_name} - ${result.reason}`,
+        config,
       );
     } catch {
       // Notification failure should not block the response
