@@ -127,7 +127,7 @@ test_linux_script_installs_through_run_installer() {
   assert_contains "$log" "https://mise.run" "mise comes from its installer"
   assert_contains "$log" "installer-ran --yes --bin-dir $TMP_ROOT/home/.local/bin" "starship installs into ~/.local/bin"
   assert_contains "$log" "https://claude.ai/install.sh" "claude comes from its installer"
-  assert_contains "$log" "installer-ran --skip-path" "agy's installer leaves the shell profile alone"
+  assert_contains "$log" "https://antigravity.google/cli/install.sh" "agy comes from its installer"
   assert_not_contains "$log" "installer piped to stdout" "no installer is piped into sh"
   assert_eq "$TMP_ROOT/stubs/batcat" "$(readlink "$TMP_ROOT/home/.local/bin/bat")" "bat links to batcat"
   assert_eq "$TMP_ROOT/stubs/fdfind" "$(readlink "$TMP_ROOT/home/.local/bin/fd")" "fd links to fdfind"
