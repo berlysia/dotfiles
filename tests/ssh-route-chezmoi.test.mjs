@@ -11,7 +11,13 @@ import os from "node:os";
 import path from "node:path";
 import test, { describe } from "node:test";
 import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
-import { fixedSocket } from "../home/dot_local/share/ssh-route/sshk.ts";
+import { pathToFileURL } from "node:url";
+import { linuxShare } from "./lib/ssh-route-seam.mjs";
+
+// The Linux copy: the unit file this test reads is the Linux one.
+const { fixedSocket } = await import(
+  pathToFileURL(path.join(linuxShare(), "sshk.ts")).href
+);
 
 const homeSrc = path.join(import.meta.dirname, "../home");
 const hasChezmoi =
@@ -211,6 +217,7 @@ const SSH_ROUTE_SOURCES = [
   "dot_local/bin/executable_git-sign-route",
   "dot_local/share/ssh-route/sshk.ts",
   "dot_local/share/ssh-route/lib/keys.ts",
+  "dot_local/share/ssh-route/lib/host.ts",
   "dot_local/share/ssh-route/lib/route.sh",
   "dot_local/share/gh-auth/lib/onepassword.ts",
   "dot_config/private_ssh-route/create_private_keys",
@@ -271,6 +278,7 @@ const ROUTE_TARGETS = [
   ".local/bin/git-sign-route",
   ".local/share/ssh-route/sshk.ts",
   ".local/share/ssh-route/lib/keys.ts",
+  ".local/share/ssh-route/lib/host.ts",
   ".local/share/ssh-route/lib/route.sh",
   ".config/ssh-route/keys",
   ".config/systemd/user/ssh-route-agent.service",
@@ -400,7 +408,7 @@ describe("the unit", () => {
       "bash",
       [
         "-c",
-        `. "${path.join(homeSrc, "dot_local/share/ssh-route/lib/route.sh")}"; route_fixed_sock`,
+        `. "${path.join(linuxShare(), "lib/route.sh")}"; route_fixed_sock`,
       ],
       {
         encoding: "utf8",

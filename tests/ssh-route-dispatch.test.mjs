@@ -12,10 +12,12 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { linuxShare } from "./lib/ssh-route-seam.mjs";
 
 const sshRoute = resolve("home/dot_local/bin/executable_git-ssh-route");
 const signRoute = resolve("home/dot_local/bin/executable_git-sign-route");
-const routeLib = resolve("home/dot_local/share/ssh-route/lib/route.sh");
+// The Linux copy: these tests pin the Linux behavior on any host OS.
+const routeLib = join(linuxShare(), "lib/route.sh");
 
 const SIGN_DENIED = "no forwarded agent holds the signing key";
 

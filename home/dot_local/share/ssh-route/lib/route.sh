@@ -2,12 +2,58 @@
 # Shared parts of git-ssh-route and git-sign-route. Deployed at
 # ~/.local/share/ssh-route/lib/route.sh and sourced, never executed.
 
-# The fixed socket is where the SSH key agent for git lives. It is derived
+# The two seam lines below are the only values the tests rewrite
+# (tests/lib/ssh-route-seam.mjs). Neither is read from the environment: a
+# variable that could move OpenSSH elsewhere would void the decision to call it
+# by absolute path on a Mac.
+route_host_os=$(uname -s) # ssh-route-seam
+route_openssh_dir=/usr/bin # ssh-route-seam
+
+# route_openssh NAME: how to call an OpenSSH tool. A Mac gets the absolute
+# path so that a PATH entry (Homebrew, a shim) cannot stand in for the system
+# agent client; elsewhere PATH decides, as before.
+route_openssh() {
+    if [ "$route_host_os" = Darwin ]; then
+        printf '%s\n' "$route_openssh_dir/$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+# route_run_dir: the directory holding the fixed socket and keys ssh's lock on
+# a Mac. Nothing on other systems: they use XDG_RUNTIME_DIR.
+route_run_dir() {
+    [ "$route_host_os" = Darwin ] && [ -n "${HOME:-}" ] || return 0
+    printf '%s\n' "$HOME/.cache/ssh-route/run"
+}
+
+# The fixed socket is where the SSH key agent for git lives. Linux derives it
 # from XDG_RUNTIME_DIR only: no fallback to /tmp, because a world-writable
-# directory would let another user plant a socket we then trust.
+# directory would let another user plant a socket we then trust. A Mac has no
+# XDG_RUNTIME_DIR under launchd, so it uses a private directory under HOME.
 route_fixed_sock() {
+    local run
+    if [ "$route_host_os" = Darwin ]; then
+        run=$(route_run_dir)
+        [ -n "$run" ] && printf '%s\n' "$run/agent.sock"
+        return 0
+    fi
     if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
         printf '%s\n' "$XDG_RUNTIME_DIR/ssh-route/agent.sock"
+    fi
+}
+
+# route_lock_dir: where keys ssh keeps its lock; nothing when it cannot be
+# derived.
+route_lock_dir() {
+    local run
+    if [ "$route_host_os" = Darwin ]; then
+        run=$(route_run_dir)
+        [ -n "$run" ] && printf '%s\n' "$run/sshk"
+        return 0
+    fi
+    if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+        printf '%s\n' "$XDG_RUNTIME_DIR/sshk"
     fi
 }
 
@@ -55,6 +101,9 @@ route_listing=
 route_listing_set=0
 route_is_forwarded_agent() {
     local sock=${SSH_AUTH_SOCK:-} mine other fixed
+    # On a Mac the agent at SSH_AUTH_SOCK is 1Password's, which signs with the
+    # user's approval at the desk; it is never a forwarded agent.
+    [ "$route_host_os" = Darwin ] && return 1
     [ -n "$sock" ] && [ -S "$sock" ] || return 1
     mine=$(route_dev_inode "$sock") || return 1
     fixed=$(route_fixed_sock)
@@ -64,7 +113,7 @@ route_is_forwarded_agent() {
         [ "$(route_dev_inode "$other")" = "$mine" ] && return 1
     done
     route_listing_set=0
-    route_listing=$(route_limit "${SSH_ROUTE_AGENT_TIMEOUT:-2}" ssh-add -L 2>/dev/null)
+    route_listing=$(route_limit "${SSH_ROUTE_AGENT_TIMEOUT:-2}" "$(route_openssh ssh-add)" -L 2>/dev/null)
     case $? in
         0 | 1) route_listing_set=1; return 0 ;;
         *) return 1 ;;
@@ -96,7 +145,7 @@ route_agent_holds_key() {
     if [ "$route_listing_set" -eq 1 ]; then
         listing=$route_listing
     else
-        listing=$(route_limit 2 ssh-add -L 2>/dev/null) || return 1
+        listing=$(route_limit 2 "$(route_openssh ssh-add)" -L 2>/dev/null) || return 1
     fi
     while IFS= read -r line; do
         read -r type body rest <<<"$line"

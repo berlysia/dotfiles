@@ -15,6 +15,7 @@ import {
   resolveOpCommand,
   type SshKeyItem,
 } from "../gh-auth/lib/onepassword.ts";
+import { fixedSocket } from "./lib/host.ts";
 import {
   keyId,
   parseAgentListing,
@@ -61,11 +62,7 @@ function shown(file: string): string {
     : file;
 }
 
-export function fixedSocket(env: NodeJS.ProcessEnv): string | undefined {
-  const dir = env.XDG_RUNTIME_DIR ?? "";
-  // Same derivation as route_fixed_sock: no fallback to /tmp.
-  return dir === "" ? undefined : path.join(dir, "ssh-route", "agent.sock");
-}
+export { fixedSocket };
 
 export function keyListPath(env: NodeJS.ProcessEnv): string {
   const override = env.SSH_ROUTE_KEYS ?? "";

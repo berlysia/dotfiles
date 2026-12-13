@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { linuxShare } from "./lib/ssh-route-seam.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const common = path.join(repo, "home/dot_shell_common");
@@ -38,7 +39,7 @@ for (const shell of ["bash", "zsh"]) {
       "",
     );
     fs.copyFileSync(
-      path.join(repo, "home/dot_local/share/ssh-route/lib/route.sh"),
+      path.join(linuxShare(), "lib/route.sh"),
       path.join(home, ".local/share/ssh-route/lib/route.sh"),
     );
     fs.writeFileSync(
