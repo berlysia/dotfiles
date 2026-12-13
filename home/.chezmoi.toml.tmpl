@@ -15,7 +15,7 @@
 umask = 0o022
 
 [data]
-only_private = {{ has .chezmoi.hostname (list "CITRINE" "BIXBITE") }}
+only_private = {{ has .chezmoi.hostname (list "CITRINE" "BIXBITE" "DRAVITE") }}
 agent_vm = {{ stat "/etc/agent-vm" | not | not }}
 # Cloud development machines (docs/cloud-dev.md): "vm" when cloud-init wrote /etc/cloud-dev,
 # "codespaces" inside GitHub Codespaces, "" everywhere else.

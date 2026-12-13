@@ -48,21 +48,16 @@ packages:
       # apps
       - "1password"
       - "coteditor"
-      - "dropbox"
       - "firefox"
       - "google-chrome"
       - "google-chrome@canary"
       - "raycast"
-      # Standalone Tailscale (not the App Store build), on desktop and server Macs alike: tailnet-ssh
-      # (docs/tailnet-ssh.md) reaches every machine over the tailnet.
-      - "tailscale-app"
       - "vlc"
       # development
       - "1password-cli"
       - "aws-vault-binary"
       - "iterm2"
       - "karabiner-elements"
-      - "orbstack"
       - "visual-studio-code"
       # fonts
       - "font-moralerspace"
@@ -71,6 +66,17 @@ packages:
     # chat apps such as Slack and Discord are not needed there.
     desktop_casks:
       - "slack"
+    # Casks only for private machines (only_private in .chezmoi.toml.tmpl), on desktop and server Macs
+    # alike. The user's line (2026-12-13): what ties into personal accounts or networks, or needs a paid
+    # licence for work use, stays off other machines (a work Mac, for one).
+    private_casks:
+      # Standalone Tailscale (not the App Store build): tailnet-ssh (docs/tailnet-ssh.md) reaches the
+      # private machines over the personal tailnet.
+      - "tailscale-app"
+      # Personal storage.
+      - "dropbox"
+      # Free for personal use only; agent-vm (docs/agent-vm.md) runs on it.
+      - "orbstack"
   linux:
     apt:
       - "age"
