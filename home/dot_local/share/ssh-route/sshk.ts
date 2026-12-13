@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { defaultConfigPath, readConfig } from "../gh-auth/lib/config.ts";
 import { coreLimitIsZero } from "../gh-auth/lib/core-limit.ts";
 import { isHuman } from "../gh-auth/lib/human.ts";
+import { chooseSignIn, type SignIn } from "../gh-auth/lib/sign-in.ts";
 import {
   linuxOpRuns,
   OnePassword,
@@ -15,7 +16,18 @@ import {
   resolveOpCommand,
   type SshKeyItem,
 } from "../gh-auth/lib/onepassword.ts";
-import { fixedSocket, isMacOS, opensshCommand } from "./lib/host.ts";
+import {
+  HOST_PLATFORM,
+  fixedSocket,
+  isMacOS,
+  opensshCommand,
+} from "./lib/host.ts";
+import {
+  ensureRegistered,
+  jobState,
+  restartJob,
+  waitForAgent,
+} from "./lib/launchd.ts";
 import { readHostKeys } from "./lib/hostkeys.ts";
 import {
   keyId,
@@ -87,8 +99,16 @@ export function agentEnv(
   for (const name of Object.keys(env)) {
     if (name.startsWith("OP_")) delete env[name];
   }
+  // The handoff file's path is not the session, but nothing here reads it.
+  delete env.KEYS_OP_SESSION_FILE;
   return env;
 }
+
+// What the message says when no fixed socket can be derived: the Mac one
+// hangs off HOME, the Linux one off XDG_RUNTIME_DIR.
+const NO_SOCKET_REASON = isMacOS
+  ? "HOME is not set (the fixed agent socket lives under $HOME/.cache/ssh-route/run)"
+  : "XDG_RUNTIME_DIR is not set";
 
 function sshAdd(sock: string, args: string[]): Run {
   const r = spawnSync(opensshCommand("ssh-add"), args, {
@@ -127,6 +147,13 @@ const runGit: GitRunner = (args) => {
   });
   return { status: r.status, stdout: (r.stdout ?? "").replace(/\r?\n$/, "") };
 };
+
+// The agent answers when ssh-add -l says "keys" (0) or "no keys" (1); 2 is
+// "cannot reach an agent".
+function agentAnswers(sock: string): boolean {
+  const status = sshAdd(sock, ["-l"]).status;
+  return status === 0 || status === 1;
+}
 
 function clearAgent(sock: string): void {
   sshAdd(sock, ["-D"]);
@@ -300,7 +327,7 @@ async function unlock(env: NodeJS.ProcessEnv, args: string[]): Promise<void> {
     fail(EXIT.notHuman, "refusing: only a human at a terminal loads keys");
   }
   const sock = fixedSocket(env);
-  if (sock === undefined) fail(EXIT.config, "XDG_RUNTIME_DIR is not set");
+  if (sock === undefined) fail(EXIT.config, NO_SOCKET_REASON);
   if (!coreLimitIsZero()) {
     fail(EXIT.config, "core dumps are not disabled; run it through keys ssh");
   }
@@ -344,6 +371,18 @@ async function unlock(env: NodeJS.ProcessEnv, args: string[]): Promise<void> {
     );
   }
 
+  // How op signs in, decided from the launchd domain file (gh-auth's own
+  // rule, not a copy of it). A domain file that cannot be read stops here:
+  // nothing has called launchctl or op yet.
+  let signIn: SignIn = "default";
+  if (isMacOS) {
+    try {
+      signIn = chooseSignIn(HOST_PLATFORM, env);
+    } catch (error) {
+      fail(EXIT.config, (error as Error).message);
+    }
+  }
+
   // The pinned host keys are judged before op is started: a file that is not
   // exactly the three plain github.com lines must not reach ssh-add -H.
   if (isMacOS) {
@@ -356,7 +395,26 @@ async function unlock(env: NodeJS.ProcessEnv, args: string[]): Promise<void> {
     }
   }
 
-  const choice = resolveOpCommand(env, opExeRuns, linuxOpRuns, "SSHK_OP");
+  // The job must be registered and answering before the human spends a
+  // 1Password approval. launchctl gets an environment without any session.
+  if (isMacOS) {
+    const registered = ensureRegistered({ env: agentEnv(sock, process.env) });
+    if (!registered.ok) fail(EXIT.agent, registered.reason);
+    const answering = waitForAgent(() => agentAnswers(sock), {
+      env: process.env,
+    });
+    if (!answering.ok) {
+      fail(EXIT.agent, `${answering.reason} (socket ${sock})`);
+    }
+  }
+
+  const choice = resolveOpCommand(
+    env,
+    opExeRuns,
+    linuxOpRuns,
+    "SSHK_OP",
+    signIn,
+  );
   if (!choice.ok) fail(EXIT.config, choice.reason);
 
   // What the list asks for, before 1Password is opened: a key a stranger added
@@ -384,13 +442,14 @@ async function unlock(env: NodeJS.ProcessEnv, args: string[]): Promise<void> {
   }
 
   process.stderr.write(
-    `${opNotice(choice.value, undefined, { prefix: "keys ssh", variable: "SSHK_OP" }, choice.why)}\n`,
+    `${opNotice(choice.value, undefined, { prefix: "keys ssh", variable: "SSHK_OP" }, choice.why, signIn)}\n`,
   );
   // The Linux op reads OP_* from the environment (service-account token,
   // Connect host, stale session) and would answer for a 1Password other than
   // the one the user signs in to here. op.exe is a Windows process and does not.
   const op = new OnePassword(choice.value, {
     excludeOpEnv: choice.value === "op",
+    terminalSignIn: signIn === "terminal",
   });
   const signedIn = op.ensureSignedIn();
   if (!signedIn.ok) {
@@ -480,14 +539,43 @@ async function unlock(env: NodeJS.ProcessEnv, args: string[]): Promise<void> {
 
 function lock(env: NodeJS.ProcessEnv): void {
   const sock = fixedSocket(env);
-  if (sock === undefined) fail(EXIT.config, "XDG_RUNTIME_DIR is not set");
+  if (sock === undefined) fail(EXIT.config, NO_SOCKET_REASON);
   const r = sshAdd(sock, ["-D"]);
-  // ssh-add exits 2 when it cannot reach an agent: nothing is loaded.
-  if (r.status === 0 || r.status === 2) {
+  if (r.status === 0) {
+    process.stdout.write("keys ssh: all keys removed from the agent\n");
+    return;
+  }
+  // ssh-add exits 2 when it cannot reach an agent. On Linux that means no key
+  // is loaded. On a Mac a running job whose socket does not answer (2, or no
+  // status when the time limit killed ssh-add) may still hold keys, so "gone"
+  // is said only after a restart and an empty answer.
+  if (r.status === 2 && !isMacOS) {
     process.stdout.write(
-      r.status === 0
-        ? "keys ssh: all keys removed from the agent\n"
-        : "keys ssh: the agent is not running; no keys are loaded\n",
+      "keys ssh: the agent is not running; no keys are loaded\n",
+    );
+    return;
+  }
+  if (isMacOS && (r.status === 2 || r.status === null)) {
+    const launchd = { env: agentEnv(sock, process.env) };
+    const state = jobState(launchd);
+    if (!state.ok) fail(EXIT.agent, state.reason);
+    if (state.state === "absent") {
+      process.stdout.write(
+        "keys ssh: the agent is not registered; no keys are loaded\n",
+      );
+      return;
+    }
+    const restarted = restartJob(launchd);
+    if (!restarted.ok) fail(EXIT.agent, restarted.reason);
+    const answering = waitForAgent(() => agentAnswers(sock), {
+      env: process.env,
+    });
+    if (!answering.ok) fail(EXIT.agent, `${answering.reason} (socket ${sock})`);
+    if (sshAdd(sock, ["-l"]).status !== 1) {
+      fail(EXIT.agent, "the restarted agent still holds keys");
+    }
+    process.stdout.write(
+      "keys ssh: the agent was restarted; no keys are loaded\n",
     );
     return;
   }
@@ -531,9 +619,7 @@ function withListedComment(
 function status(env: NodeJS.ProcessEnv): void {
   const sock = fixedSocket(env);
   if (sock === undefined) {
-    process.stdout.write(
-      "keys ssh: agent unknown (XDG_RUNTIME_DIR is not set)\n",
-    );
+    process.stdout.write(`keys ssh: agent unknown (${NO_SOCKET_REASON})\n`);
     return;
   }
   const r = sshAdd(sock, ["-l"]);
@@ -700,7 +786,7 @@ export async function waitMain(
   }
   const sock = fixedSocket(env);
   if (sock === undefined) {
-    process.stderr.write("keys ssh: XDG_RUNTIME_DIR is not set\n");
+    process.stderr.write(`keys ssh: ${NO_SOCKET_REASON}\n`);
     return EXIT.config;
   }
   const override = Number(env.SSHK_WAIT_INTERVAL_MS ?? "");

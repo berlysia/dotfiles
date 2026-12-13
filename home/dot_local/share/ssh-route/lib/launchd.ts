@@ -98,6 +98,21 @@ function bootstrap(job: Job): LaunchdResult {
   };
 }
 
+export type JobState =
+  | { ok: true; state: "registered" | "absent" }
+  | { ok: false; reason: string };
+
+// Whether launchd knows the job; nothing is started or registered.
+export function jobState(options: LaunchdOptions = {}): JobState {
+  const job = jobOf(options);
+  if (!isJob(job))
+    return { ok: false, reason: job.ok ? "unknown" : job.reason };
+  const state = stateOf(job);
+  return typeof state === "string"
+    ? { ok: true, state }
+    : { ok: false, reason: state.failed };
+}
+
 // Registers the job when it is not registered yet.
 export function ensureRegistered(options: LaunchdOptions = {}): LaunchdResult {
   const job = jobOf(options);
