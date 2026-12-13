@@ -16,6 +16,9 @@ fi
 . "$route_lib"
 
 fixed=$(route_fixed_sock)
+# The OpenSSH that runs: an absolute path on a Mac (a PATH lookup could pick up
+# another ssh in front of the system one), plain `ssh` elsewhere.
+ssh_cmd=$(route_openssh ssh)
 
 # run_ssh ARGS...: run ssh and leave its exit code in $status.
 # ssh runs as a child (not exec) because on 255 we add a hint. The key
@@ -23,7 +26,7 @@ fixed=$(route_fixed_sock)
 # `<&0` is required: a background job of a non-interactive shell would
 # otherwise get /dev/null as stdin.
 run_ssh() {
-    ssh "$@" <&0 &
+    "$ssh_cmd" "$@" <&0 &
     child=$!
     for sig in INT TERM HUP; do
         # shellcheck disable=SC2064
@@ -58,11 +61,11 @@ route_mac_held() {
 # shellcheck disable=SC2154 # set by route.sh
 if [ "$route_host_os" = Darwin ]; then
     for arg in "$@"; do
-        [ "$arg" = -G ] && exec ssh "$@"
+        [ "$arg" = -G ] && exec "$ssh_cmd" "$@"
     done
-    resolved=$(route_limit 5 ssh -G "$@" </dev/null 2>/dev/null) || exec ssh "$@"
+    resolved=$(route_limit 5 "$ssh_cmd" -G "$@" </dev/null 2>/dev/null) || exec "$ssh_cmd" "$@"
     target=$(printf '%s\n' "$resolved" | awk '$1 == "hostname" { print tolower($2); exit }')
-    [ "$target" = github.com ] || exec ssh "$@"
+    [ "$target" = github.com ] || exec "$ssh_cmd" "$@"
     if ! route_mac_held; then
         mode=terminal
         bun=$HOME/.local/share/mise/shims/bun
@@ -71,7 +74,7 @@ if [ "$route_host_os" = Darwin ]; then
             [ "$answer" = app ] && mode=app
         fi
         # The 1Password agent answers at the desk: nothing of ours is in the way.
-        [ "$mode" = app ] && exec ssh "$@"
+        [ "$mode" = app ] && exec "$ssh_cmd" "$@"
     fi
     if [ -z "$fixed" ]; then
         echo "ssh-route: HOME is not set; cannot find the fixed agent" >&2

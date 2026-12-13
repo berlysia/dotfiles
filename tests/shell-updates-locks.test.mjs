@@ -285,7 +285,14 @@ test("shell-updates: a server Mac without a key opens no 1Password and prints no
   const home = join(base, "h");
   const f = fetchingFixture(t, "darwin", home);
   // The real dispatcher with a Mac copy of its library; a fake bun says terminal.
-  const share = seamShare(join(base, "share"), { os: "darwin" });
+  // The Mac dispatcher runs the OpenSSH of its seam directory; the fake lives there.
+  const openssh = join(base, "openssh");
+  mkdirSync(openssh);
+  const share = seamShare(join(base, "share"), {
+    os: "darwin",
+    opensshDir: openssh,
+  });
+  symlinkSync("/usr/bin/ssh-add", join(openssh, "ssh-add"));
   mkdirSync(join(home, ".local/share"), { recursive: true });
   symlinkSync(share, join(home, ".local/share/ssh-route"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
@@ -301,10 +308,13 @@ test("shell-updates: a server Mac without a key opens no 1Password and prints no
     { mode: 0o755 },
   );
   // ssh -G answers; the fetch itself is recorded. -F keeps the real ~/.ssh/config out.
-  f.command(
-    "ssh",
-    `case " $* " in *" -G "*) echo "hostname github.com"; exit 0 ;; esac
-printf '%s' "\${SSH_AUTH_SOCK-<unset>}" > "$FAKE_LOG/ssh.sock"; exit 255`,
+  writeFileSync(
+    join(openssh, "ssh"),
+    `#!/bin/sh
+case " $* " in *" -G "*) echo "hostname github.com"; exit 0 ;; esac
+printf '%s' "\${SSH_AUTH_SOCK-<unset>}" > "$FAKE_LOG/ssh.sock"; exit 255
+`,
+    { mode: 0o755 },
   );
   f.env.SSH_AUTH_SOCK = decoy;
   // The worker's own call has no -F; git-ssh-route's ssh -G is the fake above.
