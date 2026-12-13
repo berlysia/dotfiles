@@ -2,6 +2,9 @@
 #!/bin/bash
 # Install Claude Code plugins via claude CLI
 # Hash: {{ .claude_plugins | toJson | sha256sum }}
+# Runs before install-packages-1 (name order), so on a fresh machine claude is not there yet and
+# this skips. The line below changes once claude exists, so the next apply installs the plugins.
+# claude installed: {{ stat (joinPath .chezmoi.homeDir ".local/bin/claude") | not | not }}
 
 {{ template "script-path.sh" . }}
 

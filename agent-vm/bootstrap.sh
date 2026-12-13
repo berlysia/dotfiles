@@ -236,7 +236,8 @@ export PATH="$PATH:$HOME/.local/bin:$HOME/.local/share/mise/shims"
 install_vm_tools
 install_browser_deps
 
-# Claude Code is not managed by chezmoi on any host; the VM installs it the same way as the host (spec K16).
+# The VM installs Claude Code itself with the official installer, the same one the host package scripts use
+# (spec K16), because the VM does not run those scripts.
 # Under pipefail a failed download aborts here, before applied-hash is written, so the next launch retries.
 if ! command -v claude >/dev/null 2>&1; then
   curl -fsSL https://claude.ai/install.sh | bash

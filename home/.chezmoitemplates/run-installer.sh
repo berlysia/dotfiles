@@ -4,7 +4,8 @@
 # file (see record-provisioning-failure.sh for what happens when they do).
 #
 # run_installer URL [INSTALLER_ARG...]
-#   Downloads the installer script at URL to a temp file and runs it with sh. Returns curl's exit
+#   Downloads the installer script at URL to a temp file and runs it with sh, or with the shell named
+#   in RUN_INSTALLER_SHELL for installers documented as `| bash` (RUN_INSTALLER_SHELL=bash run_installer URL). Returns curl's exit
 #   status when the download fails, and the installer's own status otherwise.
 #
 # The download goes to a file instead of a pipe so that an HTTP error page or a response cut off
@@ -19,7 +20,7 @@ run_installer() {
     # An explicit template: a bare `mktemp` is not accepted by every BSD mktemp.
     script="$(mktemp "${TMPDIR:-/tmp}/run-installer.XXXXXX")" || return 1
     if curl -fsSL --proto '=https' --tlsv1.2 -o "$script" "$url"; then
-        sh "$script" "$@" || status=$?
+        "${RUN_INSTALLER_SHELL:-sh}" "$script" "$@" || status=$?
         [ "$status" -eq 0 ] || echo "installer from $url failed (exit $status)" >&2
     else
         status=$?

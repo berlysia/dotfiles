@@ -34,7 +34,13 @@ test("the include comes before the first command", () => {
       .split("\n");
     const shebang = lines.findIndex((l) => l.startsWith("#!"));
     const first = lines.findIndex(
-      (l, i) => i > shebang && l.trim() !== "" && !l.startsWith("#"),
+      // Template-only lines (variable assignments, template comments) render
+      // to nothing, so they may sit before the include.
+      (l, i) =>
+        i > shebang &&
+        l.trim() !== "" &&
+        !l.startsWith("#") &&
+        !/^\{\{-?\s*(\$|\/\*)/.test(l),
     );
     assert.equal(lines[first], INCLUDE, name);
   }
