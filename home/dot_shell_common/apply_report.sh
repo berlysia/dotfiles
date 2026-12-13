@@ -26,12 +26,9 @@ chezmoi() {
 _apply_report_pending="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-apply-report/pending"
 if [ -d "$_apply_report_pending" ] && command -v dotfiles-apply-report >/dev/null 2>&1 &&
   command -v dotfiles-feedback >/dev/null 2>&1; then
-  for _apply_report_item in "$_apply_report_pending"/*; do
-    if [ -d "$_apply_report_item" ]; then
-      (dotfiles-apply-report flush >/dev/null 2>&1 &)
-    fi
-    break
-  done
-  unset _apply_report_item
+  # find instead of a glob: zsh prints an error when a glob matches nothing.
+  if [ -n "$(find "$_apply_report_pending" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
+    (dotfiles-apply-report flush >/dev/null 2>&1 &)
+  fi
 fi
 unset _apply_report_pending
