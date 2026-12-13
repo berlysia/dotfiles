@@ -5,7 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -19,6 +19,7 @@ import {
   parseNameStatusZ,
   selectRelatedTests,
 } from "../scripts/select-related-tests.mjs";
+import { SUITES, suiteFiles } from "../scripts/test-suites.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PRELOAD = "home/dot_claude/hooks/tests/preload-test-env.mjs";
@@ -163,6 +164,8 @@ describe("selectRelatedTests", () => {
     "scripts/run-unit-tests.mjs",
     "scripts/select-related-tests.mjs",
     "scripts/os-only-tests.mjs",
+    "scripts/run-tests.mjs",
+    "scripts/test-suites.mjs",
     PRELOAD,
     "home/dot_claude/hooks/tests/support/git-shim.mjs",
     "package.json",
@@ -537,7 +540,6 @@ test("invalid slow entries and overlapping tables stop before execution", () => 
 test("real tables and the suggested command cover all slow files", () => {
   assert.deepEqual(Object.keys(OS_ONLY), ["tests/wsl-lag-snapshot.test.mjs"]);
   assert.equal(Object.keys(SLOW_ON).length, 10);
-  const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"));
-  for (const file of Object.keys(SLOW_ON))
-    assert.ok(pkg.scripts.test.includes(file), file);
+  const unit = suiteFiles(SUITES.unit, (dir) => readdirSync(join(REPO, dir)));
+  for (const file of Object.keys(SLOW_ON)) assert.ok(unit.includes(file), file);
 });

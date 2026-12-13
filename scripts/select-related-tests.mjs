@@ -18,6 +18,8 @@ const GLOBAL_INPUTS = [
   "scripts/run-unit-tests.mjs",
   "scripts/select-related-tests.mjs",
   "scripts/os-only-tests.mjs",
+  "scripts/run-tests.mjs",
+  "scripts/test-suites.mjs",
   "package.json",
   "bun.lock",
   "bunfig.toml",
