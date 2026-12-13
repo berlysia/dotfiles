@@ -229,6 +229,8 @@ const SSH_ROUTE_SOURCES = [
   ".chezmoitemplates/ssh-route-mode",
   ".chezmoitemplates/gh-auth-launchd-domain",
   "Library/LaunchAgents/com.berlysia.ssh-route.agent.plist.tmpl",
+  ".chezmoiscripts/run_after_enable-ssh-route-launchd.sh.tmpl",
+  ".chezmoiscripts/run_onchange_after_restart-ssh-route-launchd.sh.tmpl",
 ];
 
 function applyFixture(platform, extraData = {}) {
@@ -246,6 +248,11 @@ function applyFixture(platform, extraData = {}) {
   writeFakeBin(
     path.join(bin, "systemctl"),
     '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$HOME/systemctl.log"\nexit 0\n',
+  );
+  // A launchd that logs what it is asked to do; the real one is never reached.
+  writeFakeBin(
+    path.join(bin, "launchctl"),
+    '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$HOME/launchctl.log"\nexit 0\n',
   );
   const config = path.join(root, "chezmoi.json");
   fs.writeFileSync(config, "{}");
@@ -312,6 +319,8 @@ describe("deploying ssh-route", opts, () => {
       assert.equal(result.status, 0, result.stderr);
       for (const target of NOT_YET_DEPLOYED)
         assert.equal(fs.existsSync(path.join(f.dst, target)), false, target);
+      // Nor do the launchd scripts run.
+      assert.equal(fs.existsSync(path.join(f.dst, "launchctl.log")), false);
     });
   }
 

@@ -1,0 +1,23 @@
+{{ if eq (includeTemplate "ssh-route-mode" .) "mac-server" -}}
+#!/bin/bash
+# Register the launchd job that runs the ssh-agent git authenticates with on a
+# server Mac. The agent starts empty, so registering it exposes no key.
+# Failures warn and exit 0 so the remaining run_after_ scripts still run.
+{{ template "script-path.sh" . }}
+
+set -uo pipefail
+label=com.berlysia.ssh-route.agent
+domain="user/$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$HOME/Library/Logs"
+if [ ! -f "$plist" ]; then
+    echo "[ssh-route] WARNING: $plist does not exist; run chezmoi apply again" >&2
+    exit 0
+fi
+if ! launchctl print "$domain/$label" >/dev/null 2>&1; then
+    if ! launchctl bootstrap "$domain" "$plist"; then
+        echo "[ssh-route] WARNING: could not bootstrap $label; run chezmoi apply again" >&2
+    fi
+fi
+exit 0
+{{ end -}}

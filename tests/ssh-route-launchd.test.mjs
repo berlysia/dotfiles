@@ -341,3 +341,121 @@ describe(
     });
   },
 );
+
+// The two chezmoi scripts that register and restart the job. launchctl is a
+// fake that keeps "registered" as a file, so the real launchd is never called.
+const ENABLE = ".chezmoiscripts/run_after_enable-ssh-route-launchd.sh.tmpl";
+const RESTART =
+  ".chezmoiscripts/run_onchange_after_restart-ssh-route-launchd.sh.tmpl";
+
+const FAKE_LAUNCHCTL = `#!/bin/sh
+echo "$*" >> "$HOME/launchctl.log"
+case "$1" in
+  print) [ -e "$HOME/registered" ] && exit 0; exit 113 ;;
+  bootstrap) [ -n "$FAKE_BOOTSTRAP_EXIT" ] && exit "$FAKE_BOOTSTRAP_EXIT"; : > "$HOME/registered"; exit 0 ;;
+  bootout) rm -f "$HOME/registered"; exit 0 ;;
+esac
+exit 64
+`;
+
+function runScript(
+  t,
+  template,
+  { registered = false, plist = true, env = {} } = {},
+) {
+  const rendered = render(
+    fs.readFileSync(path.join(homeSrc, template), "utf8"),
+    "darwin",
+    SERVER,
+  );
+  assert.equal(rendered.status, 0, rendered.stderr);
+  const root = fs.realpathSync(fs.mkdtempSync("/tmp/ss-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bin = path.join(root, "bin");
+  const home = path.join(root, "h");
+  fs.mkdirSync(bin);
+  fs.mkdirSync(path.join(home, "Library/LaunchAgents"), { recursive: true });
+  fs.writeFileSync(path.join(bin, "launchctl"), FAKE_LAUNCHCTL, {
+    mode: 0o755,
+  });
+  fs.writeFileSync(path.join(bin, "sleep"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  if (plist)
+    fs.writeFileSync(
+      path.join(home, `Library/LaunchAgents/${LABEL}.plist`),
+      "x",
+    );
+  if (registered) fs.writeFileSync(path.join(home, "registered"), "");
+  const r = spawnSync("bash", ["-c", rendered.stdout], {
+    encoding: "utf8",
+    timeout: 10_000,
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, ...env },
+  });
+  const log = path.join(home, "launchctl.log");
+  const calls = fs.existsSync(log)
+    ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean)
+    : [];
+  return {
+    r,
+    calls,
+    bootstraps: calls.filter((c) => c.startsWith("bootstrap")),
+  };
+}
+
+describe("ssh-route-launchd scripts", chezmoiOpts, () => {
+  test("ssh-route-launchd: the enable and restart scripts act only on a server Mac", (t) => {
+    const missing = runScript(t, ENABLE);
+    assert.equal(missing.r.status, 0, missing.r.stderr);
+    assert.equal(missing.bootstraps.length, 1, missing.calls.join("\n"));
+    assert.match(
+      missing.bootstraps[0],
+      /^bootstrap user\/\d+ \S+ssh-route\.agent\.plist$/,
+    );
+
+    const there = runScript(t, ENABLE, { registered: true });
+    assert.equal(there.r.status, 0, there.r.stderr);
+    assert.equal(there.bootstraps.length, 0);
+
+    const failing = runScript(t, ENABLE, { env: { FAKE_BOOTSTRAP_EXIT: "5" } });
+    assert.equal(failing.r.status, 0, "a failed bootstrap only warns");
+    assert.match(failing.r.stderr, /WARNING/);
+
+    const noPlist = runScript(t, ENABLE, { plist: false });
+    assert.equal(noPlist.r.status, 0);
+    assert.equal(noPlist.bootstraps.length, 0);
+
+    for (const template of [ENABLE, RESTART]) {
+      for (const [platform, extra] of [
+        ["wsl", {}],
+        ["linux", SERVER],
+        ["darwin", { is_private_machine: true, mac_role: "desktop" }],
+        ["darwin", {}],
+      ]) {
+        const r = render(
+          fs.readFileSync(path.join(homeSrc, template), "utf8"),
+          platform,
+          extra,
+        );
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(r.stdout.trim(), "", `${template} ${platform}`);
+      }
+    }
+  });
+
+  test("ssh-route-launchd: the restart script reloads a registered job and says the keys are gone", (t) => {
+    const there = runScript(t, RESTART, { registered: true });
+    assert.equal(there.r.status, 0, there.r.stderr);
+    assert.ok(
+      there.calls.some((c) => c.startsWith("bootout")),
+      there.calls.join("\n"),
+    );
+    assert.equal(there.bootstraps.length, 1);
+    assert.match(there.r.stdout, /keys ssh unlock/);
+
+    const none = runScript(t, RESTART);
+    assert.equal(none.r.status, 0, none.r.stderr);
+    assert.equal(none.bootstraps.length, 0);
+    assert.doesNotMatch(none.r.stdout, /keys ssh unlock/);
+  });
+});
