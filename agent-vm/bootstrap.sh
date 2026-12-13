@@ -24,8 +24,8 @@ readonly GBM_DEB_LIBDIR=usr/lib/aarch64-linux-gnu
 readonly APT_OPTS=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3)
 # The MCP servers the VM keeps (spec K4). Claude also keeps the browser servers, configured by vm-claude-browser.jq;
 # Codex does not (its playwright entry is an unpinned @latest).
-readonly VM_CLAUDE_MCP_KEEP="readability context7 excalidraw playwright chrome-devtools"
-readonly VM_CODEX_MCP_KEEP="readability context7 excalidraw"
+readonly VM_CLAUDE_MCP_KEEP="excalidraw playwright chrome-devtools"
+readonly VM_CODEX_MCP_KEEP="excalidraw"
 readonly VM_BROWSER_MCP="playwright chrome-devtools"
 # Codex only. The name is the contract with vm-codex-config.tmpl, which reads it with `env`.
 readonly VM_MCP_KEEP=$VM_CODEX_MCP_KEEP

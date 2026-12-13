@@ -29,7 +29,7 @@ disable-model-invocation: true
 | 対象                       | 消す前に確かめること                                                                    | 消し方                                                                    | 戻し方                                                            |
 | -------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | シミュレータのランタイム   | `Duplicate of` と出るものは使われていない。`Ready` のものは、iOS の開発を近くするか聞く | `xcrun simctl runtime delete <UUID>`。消した後に一覧を取り直す            | `xcodebuild -downloadPlatform iOS`                                |
-| dotfiles の `node_modules` | 更新のたびに古い版が `.bun` に残る。LaunchAgent の MCP サーバーが参照している           | ユーザーに、削除と `bun install --frozen-lockfile` を続けて実行してもらう | 同左                                                              |
+| dotfiles の `node_modules` | 更新のたびに古い版が `.bun` に残る                                                      | ユーザーに、削除と `bun install --frozen-lockfile` を続けて実行してもらう | 同左                                                              |
 | 各 repo の `node_modules`  | lockfile があり、dev server などが動いていない                                          | ユーザーに `! /bin/rm -rf <path>/node_modules` を実行してもらう           | その repo のパッケージマネージャーで、lockfile を固定して install |
 
 ランタイムを消すと、それまで一覧に出ていなかった別の版が現れることがある。選んでもらった版と違うので、消す前にもう一度聞く。

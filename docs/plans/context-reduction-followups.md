@@ -12,7 +12,6 @@
 
 ## 残件
 
-- drawio の launchd job は darwin 環境で検証できないため除外していない。対象の plist は `home/Library/LaunchAgents/com.berlysia.mcp-drawio.plist.tmpl`、再読み込みスクリプトは `home/.chezmoiscripts/run_after_reload-mcp-launchd.sh.tmpl` である。テンプレートから drawio 定義を除外したため、この job は darwin の shared-mode でも使用されない。darwin で shared-mode の drawio を使用していなければ削除する。
 - SessionStart hook が出力するコンテキストは約 3.2k 文字（約 1.2k トークン）であり、他の hook と合わせても約 2k トークンである。以前ここに記載していた約 9.2k トークンは測定誤りだった。削減効果が小さいため着手しない。
 - `sdk-cli`（remote-control の橋渡し）経由で起動した際に増加する約 22〜29k トークンの大半は dotfiles の外にある。内訳は claude-code-remote の MCP ツール（alwaysLoad）と SDK モードの組み込みツールである。dotfiles 側で削減できる要素は見つかっていない。
 - `delivery-policy` を、読んでから実行する gate の対象にするかは未決定である。対象にする場合は ADR-0061 の K4 の改訂が必要である。現在は、CLI が終了コード 13、31、32、33 の結果行の前にスキルを読む案内を出力している。

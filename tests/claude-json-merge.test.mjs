@@ -19,15 +19,13 @@ const scriptTemplate = join(
 const managedServers = [
   "agent-knowledge",
   "chrome-devtools",
-  "context7",
   "excalidraw",
   "playwright",
-  "readability",
 ];
 
 // macOS chezmoi has no kernel.osrelease, and the template reads it on linux,
 // so pin it instead of inheriting whatever the host reports.
-function render(os, sharedMode, osrelease = "") {
+function render(os, osrelease = "") {
   const result = spawnSync(
     "chezmoi",
     [
@@ -37,7 +35,6 @@ function render(os, sharedMode, osrelease = "") {
       "--override-data",
       JSON.stringify({
         chezmoi: { os, kernel: { osrelease } },
-        mcp: { shared_mode: sharedMode },
       }),
     ],
     { input: readFileSync(scriptTemplate, "utf8"), encoding: "utf8" },
@@ -78,18 +75,11 @@ function runScript(script, existing) {
   }
 }
 
-const variants = [
-  ["darwin", true],
-  ["darwin", false],
-  ["linux", false],
-];
-const rendered = new Map(
-  variants.map(([os, shared]) => [`${os}/${shared}`, render(os, shared)]),
-);
+const rendered = new Map(["darwin", "linux"].map((os) => [os, render(os)]));
 
-for (const [os, shared] of variants) {
-  test(`template on ${os} (shared_mode=${shared}) defines exactly the managed servers`, () => {
-    const script = rendered.get(`${os}/${shared}`);
+for (const os of rendered.keys()) {
+  test(`template on ${os} defines exactly the managed servers`, () => {
+    const script = rendered.get(os);
     const body = script.slice(
       script.indexOf("TEMPLATE_CONTENT=$(cat << EOF"),
       script.indexOf("\nEOF\n"),
@@ -101,9 +91,9 @@ for (const [os, shared] of variants) {
   });
 }
 
-const script = rendered.get("linux/false");
+const script = rendered.get("linux");
 
-test("merge drops drawio, keeps user servers, and is idempotent", () => {
+test("merge drops retired servers, keeps user servers, and is idempotent", () => {
   const stale = { type: "stdio", command: "bunx", args: ["@drawio/mcp@1"] };
   const { config, afterFirst, afterSecond, secondStdout } = runScript(script, {
     mcpServers: {
@@ -111,6 +101,7 @@ test("merge drops drawio, keeps user servers, and is idempotent", () => {
       excalidraw: { type: "http", url: "old" },
       "chrome-devtools": { command: "old" },
       context7: { type: "sse", url: "old" },
+      readability: { type: "sse", url: "old" },
       foo: { command: "foo" },
     },
     projects: { "/x": { keep: true } },
@@ -130,10 +121,10 @@ test("preferredNotifChannel is ghostty only on WSL", () => {
     /"preferredNotifChannel": ("[a-z_]+")/.exec(text)?.[1];
   assert.equal(channel(script), '"terminal_bell"');
   assert.equal(
-    channel(render("linux", false, "6.6.87.2-microsoft-standard-WSL2")),
+    channel(render("linux", "6.6.87.2-microsoft-standard-WSL2")),
     '"ghostty"',
   );
-  assert.equal(channel(rendered.get("darwin/false")), '"terminal_bell"');
+  assert.equal(channel(rendered.get("darwin")), '"terminal_bell"');
 });
 
 test("merge creates the managed servers when mcpServers is missing", () => {

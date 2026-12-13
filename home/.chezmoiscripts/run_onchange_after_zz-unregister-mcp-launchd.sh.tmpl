@@ -1,0 +1,24 @@
+{{ if eq .chezmoi.os "darwin" -}}
+#!/bin/bash
+# Stops the shared MCP servers that CLIs replaced. .chezmoiremove deletes their
+# plists, but launchd keeps a registered job running until it is booted out.
+# Looks in both domains: which one held the jobs depended on the Mac's role.
+{{ template "script-path.sh" . }}
+
+set -uo pipefail
+
+failed=0
+for label in com.berlysia.mcp-readability com.berlysia.mcp-context7 com.berlysia.mcp-drawio; do
+  for domain in "user/$(id -u)" "gui/$(id -u)"; do
+    launchctl print "$domain/$label" >/dev/null 2>&1 || continue
+    if launchctl bootout "$domain/$label"; then
+      echo "[mcp-launchd] stopped $label"
+    else
+      echo "[mcp-launchd] could not stop $label; run: launchctl bootout $domain/$label" >&2
+      failed=1
+    fi
+  done
+done
+# A failed run_onchange script runs again on the next apply.
+exit "$failed"
+{{ end -}}

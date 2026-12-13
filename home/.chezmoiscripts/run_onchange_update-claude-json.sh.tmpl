@@ -3,8 +3,6 @@
 # shellcheck disable=SC2088 # tilde used in human-readable echo messages, not paths
 # Update ~/.claude.json by merging chezmoi template changes
 # package.json hash: {{ output "cat" (joinPath .chezmoi.workingTree "package.json") | sha256sum }}
-# hooks package.json hash: {{ output "cat" (joinPath .chezmoi.workingTree "home/dot_claude/package.json") | sha256sum }}
-# mcp config hash: {{ output "cat" (joinPath .chezmoi.sourceDir ".chezmoidata/mcp.toml") | sha256sum }}
 # script hash: {{ include ".chezmoiscripts/run_onchange_update-claude-json.sh.tmpl" | sha256sum }}
 
 {{ template "script-path.sh" . }}
@@ -15,42 +13,15 @@ TARGET_FILE="$HOME/.claude.json"
 TEMP_FILE=$(mktemp)
 BACKUP_FILE="${TARGET_FILE}.backup.$(date +%Y%m%d_%H%M%S)"
 PACKAGE_JSON="{{ .chezmoi.workingTree }}/package.json"
-HOOKS_PACKAGE_JSON="{{ .chezmoi.workingTree }}/home/dot_claude/package.json"
 
-# Read versions from package.json (root or hook workspace)
-READABILITY_VER=$(jq -r '.dependencies["@mizchi/readability"] // empty' "$HOOKS_PACKAGE_JSON")
+# Read versions from the root package.json
 CHROME_DEVTOOLS_VER=$(jq -r '.dependencies["chrome-devtools-mcp"] // empty' "$PACKAGE_JSON")
 PLAYWRIGHT_VER=$(jq -r '.dependencies["@playwright/mcp"] // empty' "$PACKAGE_JSON")
-CONTEXT7_VER=$(jq -r '.dependencies["@upstash/context7-mcp"] // empty' "$PACKAGE_JSON")
 
 # Generate new content from versions
-# MCP shared mode: {{ .mcp.shared_mode }}
 TEMPLATE_CONTENT=$(cat << EOF
 {
   "mcpServers": {
-{{- if and (eq .chezmoi.os "darwin") .mcp.shared_mode }}
-    "readability": {
-      "type": "sse",
-      "url": "http://localhost:18101/sse"
-    },
-    "context7": {
-      "type": "sse",
-      "url": "http://localhost:18102/sse"
-    },
-{{- else }}
-    "readability": {
-      "type": "stdio",
-      "command": "bunx",
-      "args": ["@mizchi/readability@${READABILITY_VER}", "--mcp"],
-      "env": {}
-    },
-    "context7": {
-      "type": "stdio",
-      "command": "bunx",
-      "args": ["@upstash/context7-mcp@${CONTEXT7_VER}"],
-      "env": {}
-    },
-{{- end }}
     "chrome-devtools": {
       "command": "bunx",
       "args": ["chrome-devtools-mcp@${CHROME_DEVTOOLS_VER}"]
@@ -111,13 +82,13 @@ cp "$TARGET_FILE" "$BACKUP_FILE"
 
 # Merge JSONs using jq
 # Strategy:
-# - mcpServers: merge objects (template values take precedence for existing keys)
+# - mcpServers: merge objects (template values take precedence for existing keys), dropping retired servers
 # - preferredNotifChannel: use template value
 # - defaultMode: use template value
 # - All other fields: preserve existing values
 jq --slurpfile template <(echo "$TEMPLATE_CONTENT") '
     . * $template[0] |
-    .mcpServers = (((.mcpServers // {}) | del(.vibe_kanban, .drawio)) + ($template[0].mcpServers // {})) |
+    .mcpServers = (((.mcpServers // {}) | del(.vibe_kanban, .drawio, .readability, .context7)) + ($template[0].mcpServers // {})) |
     .installMethod = $template[0].installMethod |
     .preferredNotifChannel = $template[0].preferredNotifChannel |
     .defaultMode = $template[0].defaultMode
