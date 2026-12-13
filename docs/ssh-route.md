@@ -168,6 +168,63 @@ WSL の導入スクリプトは、固定ソケットに鍵がロードされて�
 - `agent-vm` が呼び出す `op` の選択は本設定の対象外である。
 - 自動選択の対象外として、`PATH` 先頭の別 `op.exe` や `SSH_CONNECTION` を引き継がない tmux ペインがある（Herdr のペインは対象）。
 
+## サーバとして使う私用の Mac
+
+この節の内容は、配置を切り替える変更を適用した後に有効になる。それまでは、どの Mac でも使えない。
+
+対象は、chezmoi のデータで `is_private_machine` が `true`、`mac_role` が `server` の Mac である。GitHub への SSH 認証だけを、launchd で動く `ssh-agent` に向ける。GUI にログインしていなくても、SSH の端末から使える。決定の内容は `docs/decisions/0107-ssh-route-mac-server.md` を参照する。
+
+### WSL との違い
+
+| 項目             | WSL                                     | サーバとして使う私用の Mac                           |
+| ---------------- | --------------------------------------- | ---------------------------------------------------- |
+| 固定ソケット     | `$XDG_RUNTIME_DIR/ssh-route/agent.sock` | `~/.cache/ssh-route/run/agent.sock`                  |
+| agent の起動     | systemd の `ssh-route-agent`            | launchd の `user/<uid>/com.berlysia.ssh-route.agent` |
+| 対象の接続先     | すべて                                  | `github.com` だけ                                    |
+| 鍵の用途         | 制限なし                                | `github.com` への接続だけ                            |
+| 転送エージェント | 一覧の鍵を持っていれば優先する          | 使わない                                             |
+| commit の署名    | `git-sign-route` が振り分ける           | 変更しない。画面の前で 1Password が署名する          |
+
+### 使い方
+
+1. `~/.config/ssh-route/keys` に、GitHub の認証用の公開鍵を書く。形式は「鍵の一覧」と同じである。
+2. `keys ssh unlock` を実行する。gh の資格情報も一緒に開くときは `keys unlock` を使う。SSH の端末では、1Password のパスワードをその端末で入力する。
+3. 使い終わったら `keys ssh lock` を実行する。実行しなくても、期限が来れば鍵は消える。期限はスリープ中も進む。
+
+`keys ssh unlock` は、agent が launchd に登録されていなければ登録し、応答を待ってから 1Password を開く。再起動した後も、SSH でつないで `keys ssh unlock` を実行すればよい。
+
+鍵を載せた後、`keys ssh unlock` は agent に署名を求める。agent が `agent refused operation` で拒めば、GitHub 以外には使えない状態になっている。署名できた場合と、ほかの理由で失敗した場合は、すべての鍵を消して終了コード 4 で止まる。確認の途中で `Ctrl+C` を押したときと SSH が切れたときも、鍵を消す。
+
+### 鍵がないとき
+
+`git-ssh-route` は、gh-auth がサインイン方法を決めるのと同じ規則で、画面の前で使っているかを判定する。
+
+- 画面の前で使っていると判定した場合は、1Password の agent に任せる。今までどおり、画面で承認する。
+- それ以外の場合は、画面に承認を出さずに失敗する。固定ソケットの agent が鍵を持っていないことと、`keys ssh unlock` を、stderr の 1 行で案内する。
+
+鍵が載っているのに GitHub への接続が拒まれるときは、GitHub がホスト鍵を替えた可能性がある。次の手順で確かめる。
+
+### GitHub のホスト鍵を更新する
+
+鍵の用途の制限には、`home/dot_local/share/ssh-route/github_known_hosts` に固定した 3 種類のホスト鍵を使う。`keys ssh unlock` は、このファイルに `github.com` の 3 行以外が書かれていると、終了コード 2 で止まる。
+
+1. 公開されているホスト鍵を取得する。
+
+   ```bash
+   curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > /tmp/github_known_hosts
+   ```
+
+2. `ssh-keygen -lf /tmp/github_known_hosts` で指紋を表示し、GitHub Docs の「GitHub's SSH key fingerprints」に書かれた値と照合する。
+3. 3 種類とも一致した場合だけ、repo のファイルと、`tests/ssh-route-hostkeys.test.ts` にある指紋を書き換える。
+4. レビューを経て `chezmoi apply` を実行し、`keys ssh unlock` をやり直す。
+
+### 制約
+
+- `ssh.github.com` の 443 番ポートを使う接続は対象にしない。引数と環境を変えずに `ssh` を実行する。
+- `apm install -g` は `git-ssh-route` を経由しない。導入スクリプトが `SSH_AUTH_SOCK` を固定ソケットに向けるのは、鍵が載っているときだけである。`~/.ssh/config` に `IdentityAgent` があると、そちらが優先され、1Password の承認が要る。
+- 載せた鍵は GitHub でしか使えないため、`apm.yml` には GitHub 以外の SSH の取得先を書かない。
+- SSH だけでつないでいるときに commit へ署名する手段は用意していない。
+
 ## 切り戻し手順
 
 必ず先に `gitconfig` を戻してからファイルを削除する。順序が逆になると次回 `apply` まで WSL の `git` 通信が停止する。

@@ -1,0 +1,32 @@
+{{ if eq (includeTemplate "ssh-route-mode" .) "mac-server" -}}
+#!/bin/bash
+# Load a changed plist into the registered job. launchd reads the plist at
+# bootstrap only, so kickstart would keep the old one running.
+# plist.tmpl: {{ include "Library/LaunchAgents/com.berlysia.ssh-route.agent.plist.tmpl" | sha256sum }}
+{{ template "script-path.sh" . }}
+
+set -uo pipefail
+label=com.berlysia.ssh-route.agent
+domain="user/$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$HOME/Library/Logs"
+# Nothing registered yet: the enable script registers it with the new plist.
+launchctl print "$domain/$label" >/dev/null 2>&1 || exit 0
+if ! launchctl bootout "$domain/$label"; then
+    echo "[ssh-route] WARNING: could not bootout $label; run chezmoi apply again" >&2
+    exit 0
+fi
+# bootout returns before the job has exited; bootstrapping a label that is
+# still unloading fails.
+waited=0
+while launchctl print "$domain/$label" >/dev/null 2>&1 && [ "$waited" -lt 35 ]; do
+    sleep 1
+    waited=$((waited + 1))
+done
+if ! launchctl bootstrap "$domain" "$plist"; then
+    echo "[ssh-route] WARNING: could not bootstrap $label; run chezmoi apply again" >&2
+    exit 0
+fi
+echo "[ssh-route] the agent restarted and holds no key; run: keys ssh unlock"
+exit 0
+{{ end -}}

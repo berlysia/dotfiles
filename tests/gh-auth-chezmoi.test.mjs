@@ -965,3 +965,60 @@ test(
     }
   },
 );
+
+// A source path as chezmoi names its target: attribute prefixes dropped,
+// dot_ turned into a dot, the .tmpl suffix removed.
+function targetOf(relative) {
+  return relative
+    .split("/")
+    .map((segment) => {
+      let name = segment.replace(/\.tmpl$/, "");
+      for (;;) {
+        const next = name.replace(/^(executable_|private_|create_)/, "");
+        if (next === name) break;
+        name = next;
+      }
+      return name.replace(/^dot_/, ".");
+    })
+    .join("/");
+}
+
+function filesUnder(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(file) : [file];
+  });
+}
+
+test("gh-auth-chezmoi: the ssh-route plist and every deployed ssh-route file are denied to Edit", () => {
+  const permissions = JSON.parse(
+    fs.readFileSync(
+      path.join(homeSrc, "dot_claude/.settings.permissions.json"),
+      "utf8",
+    ),
+  );
+  const patterns = permissions.deny
+    .filter((entry) => entry.startsWith("Edit(") && entry.endsWith(")"))
+    .map((entry) => entry.slice(5, -1));
+  const denied = (target) =>
+    patterns.some((pattern) =>
+      pattern.endsWith("/**")
+        ? target.startsWith(pattern.slice(0, -2))
+        : pattern === target,
+    );
+  const sources = [
+    ...filesUnder(path.join(homeSrc, "dot_local/share/ssh-route")),
+    ...filesUnder(path.join(homeSrc, "dot_config/private_ssh-route")),
+    path.join(homeSrc, "dot_local/bin/executable_git-ssh-route"),
+    path.join(homeSrc, "dot_local/bin/executable_git-sign-route"),
+    path.join(homeSrc, "dot_config/systemd/user/ssh-route-agent.service"),
+    path.join(
+      homeSrc,
+      "Library/LaunchAgents/com.berlysia.ssh-route.agent.plist.tmpl",
+    ),
+  ];
+  for (const source of sources) {
+    const target = `~/${targetOf(path.relative(homeSrc, source))}`;
+    assert.ok(denied(target), `${target} is not denied to Edit`);
+  }
+});

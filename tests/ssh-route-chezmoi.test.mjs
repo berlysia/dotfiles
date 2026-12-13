@@ -11,7 +11,13 @@ import os from "node:os";
 import path from "node:path";
 import test, { describe } from "node:test";
 import { writeFakeBin } from "../home/dot_claude/hooks/tests/support/fake-bin.ts";
-import { fixedSocket } from "../home/dot_local/share/ssh-route/sshk.ts";
+import { pathToFileURL } from "node:url";
+import { linuxShare } from "./lib/ssh-route-seam.mjs";
+
+// The Linux copy: the unit file this test reads is the Linux one.
+const { fixedSocket } = await import(
+  pathToFileURL(path.join(linuxShare(), "sshk.ts")).href
+);
 
 const homeSrc = path.join(import.meta.dirname, "../home");
 const hasChezmoi =
@@ -39,7 +45,7 @@ function isolatedEnv(root, home, extraPath = "") {
   };
 }
 
-function platformData(platform, home) {
+function platformData(platform, home, extra = {}) {
   const chezmoi = { os: platform, homeDir: home };
   if (platform === "wsl") {
     chezmoi.os = "linux";
@@ -47,7 +53,7 @@ function platformData(platform, home) {
   } else if (platform === "linux") {
     chezmoi.kernel = { osrelease: LINUX };
   }
-  return { chezmoi, user: USER };
+  return { chezmoi, user: USER, ...extra };
 }
 
 // Renders one template of the real source tree. `home` plays the destination:
@@ -211,15 +217,24 @@ const SSH_ROUTE_SOURCES = [
   "dot_local/bin/executable_git-sign-route",
   "dot_local/share/ssh-route/sshk.ts",
   "dot_local/share/ssh-route/lib/keys.ts",
+  "dot_local/share/ssh-route/lib/host.ts",
+  "dot_local/share/ssh-route/sign-in-mode.ts",
   "dot_local/share/ssh-route/lib/route.sh",
   "dot_local/share/gh-auth/lib/onepassword.ts",
   "dot_config/private_ssh-route/create_private_keys",
   "dot_config/systemd/user/ssh-route-agent.service",
   "dot_shell_common/ssh_route_status.sh",
   ".chezmoiscripts/run_after_enable-ssh-route-agent.sh.tmpl",
+  // Files for the Mac server, not deployed anywhere yet.
+  "dot_local/share/ssh-route/github_known_hosts",
+  ".chezmoitemplates/ssh-route-mode",
+  ".chezmoitemplates/gh-auth-launchd-domain",
+  "Library/LaunchAgents/com.berlysia.ssh-route.agent.plist.tmpl",
+  ".chezmoiscripts/run_after_enable-ssh-route-launchd.sh.tmpl",
+  ".chezmoiscripts/run_onchange_after_restart-ssh-route-launchd.sh.tmpl",
 ];
 
-function applyFixture(platform) {
+function applyFixture(platform, extraData = {}) {
   const root = makeRoot("ssh-route-apply-");
   const src = path.join(root, "src");
   const dst = path.join(root, "dst");
@@ -235,6 +250,11 @@ function applyFixture(platform) {
     path.join(bin, "systemctl"),
     '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$HOME/systemctl.log"\nexit 0\n',
   );
+  // A launchd that logs what it is asked to do; the real one is never reached.
+  writeFakeBin(
+    path.join(bin, "launchctl"),
+    '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$HOME/launchctl.log"\nexit 0\n',
+  );
   const config = path.join(root, "chezmoi.json");
   fs.writeFileSync(config, "{}");
   const apply = () =>
@@ -249,7 +269,7 @@ function applyFixture(platform) {
         "--config",
         config,
         "--override-data",
-        JSON.stringify(platformData(platform, dst)),
+        JSON.stringify(platformData(platform, dst, extraData)),
       ],
       {
         encoding: "utf8",
@@ -271,13 +291,41 @@ const ROUTE_TARGETS = [
   ".local/bin/git-sign-route",
   ".local/share/ssh-route/sshk.ts",
   ".local/share/ssh-route/lib/keys.ts",
+  ".local/share/ssh-route/lib/host.ts",
+  ".local/share/ssh-route/sign-in-mode.ts",
   ".local/share/ssh-route/lib/route.sh",
   ".config/ssh-route/keys",
   ".config/systemd/user/ssh-route-agent.service",
   ".shell_common/ssh_route_status.sh",
 ];
 
+// Files that exist for the Mac server and reach no machine until the plan that
+// switches the destination on.
+const NOT_YET_DEPLOYED = [
+  ".local/share/ssh-route/github_known_hosts",
+  "Library/LaunchAgents/com.berlysia.ssh-route.agent.plist",
+];
+
 describe("deploying ssh-route", opts, () => {
+  const MAC_SERVER = { is_private_machine: true, mac_role: "server" };
+  for (const [platform, data] of [
+    ["wsl", {}],
+    ["linux", {}],
+    ["darwin", MAC_SERVER],
+    ["windows", {}],
+  ]) {
+    test(`the new ssh-route files are deployed to no platform yet: ${platform}`, (t) => {
+      const f = applyFixture(platform, data);
+      t.after(f.cleanup);
+      const result = f.apply();
+      assert.equal(result.status, 0, result.stderr);
+      for (const target of NOT_YET_DEPLOYED)
+        assert.equal(fs.existsSync(path.join(f.dst, target)), false, target);
+      // Nor do the launchd scripts run.
+      assert.equal(fs.existsSync(path.join(f.dst, "launchctl.log")), false);
+    });
+  }
+
   for (const platform of ["linux", "darwin", "windows"]) {
     test(`a ${platform} host gets none of it`, (t) => {
       const f = applyFixture(platform);
@@ -400,7 +448,7 @@ describe("the unit", () => {
       "bash",
       [
         "-c",
-        `. "${path.join(homeSrc, "dot_local/share/ssh-route/lib/route.sh")}"; route_fixed_sock`,
+        `. "${path.join(linuxShare(), "lib/route.sh")}"; route_fixed_sock`,
       ],
       {
         encoding: "utf8",

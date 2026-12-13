@@ -45,6 +45,14 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 .shell_common/ssh_route_status.sh
 
 
+# ssh-route on a Mac server: the plist, its scripts and the pinned GitHub host keys are not
+# deployed to any machine yet. The plan that turns the Mac side on replaces
+# these lines with a condition on the ssh-route-mode template.
+Library/LaunchAgents/com.berlysia.ssh-route.agent.plist
+.local/share/ssh-route/github_known_hosts
+.chezmoiscripts/enable-ssh-route-launchd.sh
+.chezmoiscripts/restart-ssh-route-launchd.sh
+
 # wsl-lag-snapshot (reads Windows counters through powershell.exe): WSL only.
 
 .local/bin/wsl-lag-snapshot

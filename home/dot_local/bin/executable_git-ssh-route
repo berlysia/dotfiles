@@ -3,7 +3,9 @@
 # fixed agent socket and nothing else. Deployed at ~/.local/bin/git-ssh-route.
 set -uo pipefail
 
-route_lib=${SSH_ROUTE_LIB:-$HOME/.local/share/ssh-route/lib/route.sh}
+# HOME only: a variable that could point at another script would replace the
+# whole library, and the OS and OpenSSH decisions in it.
+route_lib=$HOME/.local/share/ssh-route/lib/route.sh
 if [ ! -r "$route_lib" ]; then
     # Failing loudly: silently falling back to the caller's agent would route
     # authentication to a different place than the user configured.
@@ -14,6 +16,79 @@ fi
 . "$route_lib"
 
 fixed=$(route_fixed_sock)
+# The OpenSSH that runs: an absolute path on a Mac (a PATH lookup could pick up
+# another ssh in front of the system one), plain `ssh` elsewhere.
+ssh_cmd=$(route_openssh ssh)
+
+# run_ssh ARGS...: run ssh and leave its exit code in $status.
+# ssh runs as a child (not exec) because on 255 we add a hint. The key
+# presence is not checked beforehand: keys on disk may authenticate fine.
+# `<&0` is required: a background job of a non-interactive shell would
+# otherwise get /dev/null as stdin.
+run_ssh() {
+    "$ssh_cmd" "$@" <&0 &
+    child=$!
+    for sig in INT TERM HUP; do
+        # shellcheck disable=SC2064
+        trap "kill -$sig $child 2>/dev/null" "$sig"
+    done
+    wait "$child"
+    status=$?
+    while kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
+
+    if [ "$status" -gt 128 ] && [ "$status" -le 192 ]; then
+        # bash reports a signal death as 128+n, indistinguishable from an exit
+        # code of that value; ssh's own codes are far below 128, and re-raising
+        # the signal keeps the shell's view of the pipeline correct.
+        sig=$((status - 128))
+        trap - INT TERM HUP
+        kill -s "$sig" $$
+        exit "$status"
+    fi
+}
+
+# ---- a server Mac ----
+# Only github.com goes to the fixed agent, and only when it can answer for the
+# person: every other host, and a desk that has 1Password in front of it, keeps
+# the arguments and the environment it came with.
+
+# route_mac_held: true when the fixed agent holds a key.
+route_mac_held() {
+    [ -n "$fixed" ] && [ -S "$fixed" ] || return 1
+    SSH_AUTH_SOCK=$fixed route_limit 2 "$(route_openssh ssh-add)" -l >/dev/null 2>&1
+}
+
+# shellcheck disable=SC2154 # set by route.sh
+if [ "$route_host_os" = Darwin ]; then
+    for arg in "$@"; do
+        [ "$arg" = -G ] && exec "$ssh_cmd" "$@"
+    done
+    resolved=$(route_limit 5 "$ssh_cmd" -G "$@" </dev/null 2>/dev/null) || exec "$ssh_cmd" "$@"
+    target=$(printf '%s\n' "$resolved" | awk '$1 == "hostname" { print tolower($2); exit }')
+    [ "$target" = github.com ] || exec "$ssh_cmd" "$@"
+    if ! route_mac_held; then
+        mode=terminal
+        bun=$HOME/.local/share/mise/shims/bun
+        if [ -x "$bun" ]; then
+            answer=$(route_limit 10 "$bun" --config=/dev/null --no-env-file --no-install run --silent "$HOME/.local/share/ssh-route/sign-in-mode.ts" 2>/dev/null </dev/null) || answer=
+            [ "$answer" = app ] && mode=app
+        fi
+        # The 1Password agent answers at the desk: nothing of ours is in the way.
+        [ "$mode" = app ] && exec "$ssh_cmd" "$@"
+    fi
+    if [ -z "$fixed" ]; then
+        echo "ssh-route: HOME is not set; cannot find the fixed agent" >&2
+        exit 1
+    fi
+    export SSH_AUTH_SOCK=$fixed
+    # -o options on the command line come before the configuration, so a
+    # user's IdentityAgent (1Password) or AddKeysToAgent cannot take over.
+    run_ssh -o IdentityAgent=SSH_AUTH_SOCK -o AddKeysToAgent=no "$@"
+    if [ "$status" -eq 255 ] && ! route_mac_held; then
+        echo "ssh-route: the fixed agent holds no key (or is not reachable); if the connection needs one, run: keys ssh unlock" >&2
+    fi
+    exit "$status"
+fi
 
 # Over SSH, an agent forwarded from the machine the user sits at may hold the
 # key for the remote: then it is used as it is. Decided before SSH_AUTH_SOCK is
@@ -36,29 +111,7 @@ else
     unset SSH_AUTH_SOCK
 fi
 
-# ssh runs as a child (not exec) because on 255 we add a hint. The key
-# presence is not checked beforehand: keys on disk may authenticate fine.
-# `<&0` is required: a background job of a non-interactive shell would
-# otherwise get /dev/null as stdin.
-ssh "$@" <&0 &
-child=$!
-for sig in INT TERM HUP; do
-    # shellcheck disable=SC2064
-    trap "kill -$sig $child 2>/dev/null" "$sig"
-done
-wait "$child"
-status=$?
-while kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
-
-if [ "$status" -gt 128 ] && [ "$status" -le 192 ]; then
-    # bash reports a signal death as 128+n, indistinguishable from an exit
-    # code of that value; ssh's own codes are far below 128, and re-raising
-    # the signal keeps the shell's view of the pipeline correct.
-    sig=$((status - 128))
-    trap - INT TERM HUP
-    kill -s "$sig" $$
-    exit "$status"
-fi
+run_ssh "$@"
 
 # The hint is about the fixed agent; with a forwarded agent it would mislead.
 if [ "$status" -eq 255 ] && [ "$use_forwarded" -eq 0 ]; then

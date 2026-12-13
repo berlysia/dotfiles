@@ -69,14 +69,24 @@ if [ "$sub" = status ]; then
     exit 0
 fi
 
-# Without XDG_RUNTIME_DIR there is no fixed socket and nothing to lock: the
+# The lock directory follows the platform (route.sh): a Mac has no
+# XDG_RUNTIME_DIR. Not being able to read route.sh is a configuration error,
+# not a reason to guess a path.
+# shellcheck source=/dev/null
+. "$share/lib/route.sh" 2>/dev/null || {
+    echo "keys ssh: cannot read $share/lib/route.sh; run chezmoi apply" >&2
+    exit 2
+}
+
+# Without a lock directory there is no fixed socket and nothing to lock: the
 # TypeScript side reports it (after the terminal check for unlock).
-if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+lock_dir=$(route_lock_dir)
+if [ -z "$lock_dir" ]; then
     exec bun --config=/dev/null --no-env-file --no-install run --silent "$share/sshk.ts" "$sub" "$@"
 fi
 
-lock_dir="$XDG_RUNTIME_DIR/sshk"
-if ! mkdir -p "$lock_dir" || ! chmod 700 "$lock_dir"; then
+# umask 077 so that the parents of the lock directory are private too.
+if ! (umask 077 && mkdir -p "$lock_dir") || ! chmod 700 "$lock_dir"; then
     echo "keys ssh: cannot create $lock_dir" >&2
     exit 2
 fi

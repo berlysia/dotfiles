@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { linuxShare, seamCommon } from "./lib/ssh-route-seam.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const common = path.join(repo, "home/dot_shell_common");
@@ -18,6 +19,8 @@ for (const shell of ["bash", "zsh"]) {
       }
       fs.rmSync(root, { recursive: true, force: true });
     });
+    // This test describes the Linux branch; a Mac host must not pick the Mac one.
+    const linuxCommon = seamCommon(path.join(root, "lc"), { os: "linux" });
     const home = path.join(root, "h");
     const bin = path.join(root, "bin");
     const runtime = path.join(root, "r");
@@ -38,7 +41,7 @@ for (const shell of ["bash", "zsh"]) {
       "",
     );
     fs.copyFileSync(
-      path.join(repo, "home/dot_local/share/ssh-route/lib/route.sh"),
+      path.join(linuxShare(), "lib/route.sh"),
       path.join(home, ".local/share/ssh-route/lib/route.sh"),
     );
     fs.writeFileSync(
@@ -63,7 +66,7 @@ for (const shell of ["bash", "zsh"]) {
       XDG_RUNTIME_DIR: runtime,
       SSH_AUTH_SOCK: "/x",
     };
-    const script = `. "${common}/time_limit.sh"; . "${common}/prompt/auth_status.sh"; __prompt_auth_status; printf '%s %s %s %s %s\\n' "$PROMPT_AUTH_GH_MINE" "$PROMPT_AUTH_GH_ORG" "$PROMPT_AUTH_GH_PAT" "$PROMPT_AUTH_SSH" "$SSH_AUTH_SOCK"; __prompt_auth_status; __prompt_auth_status ' keys gh unlock mine'; wc -l < "$HOME/calls"`;
+    const script = `. "${linuxCommon}/time_limit.sh"; . "${linuxCommon}/prompt/auth_status.sh"; __prompt_auth_status; printf '%s %s %s %s %s\\n' "$PROMPT_AUTH_GH_MINE" "$PROMPT_AUTH_GH_ORG" "$PROMPT_AUTH_GH_PAT" "$PROMPT_AUTH_SSH" "$SSH_AUTH_SOCK"; __prompt_auth_status; __prompt_auth_status ' keys gh unlock mine'; wc -l < "$HOME/calls"`;
     const run = spawnSync(shell, ["-c", script], { env, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /ok off ok off \/x\n\s*2/);
@@ -75,12 +78,12 @@ for (const shell of ["bash", "zsh"]) {
       shell,
       [
         "-c",
-        `. "${common}/time_limit.sh"; . "${common}/prompt/auth_status.sh"; __prompt_auth_status; echo "$PROMPT_AUTH_GH_MINE $PROMPT_AUTH_GH_ORG $PROMPT_AUTH_GH_PAT"`,
+        `. "${linuxCommon}/time_limit.sh"; . "${linuxCommon}/prompt/auth_status.sh"; __prompt_auth_status; echo "$PROMPT_AUTH_GH_MINE $PROMPT_AUTH_GH_ORG $PROMPT_AUTH_GH_PAT"`,
       ],
       { env, encoding: "utf8" },
     );
     assert.equal(again.stdout.trim(), "off warn warn");
-    const probe = ` . "${common}/time_limit.sh"; . "${common}/prompt/auth_status.sh"; false; __prompt_auth_status; echo "$?/$PROMPT_AUTH_GH_MINE/$PROMPT_AUTH_GH_ORG/$PROMPT_AUTH_GH_PAT/$PROMPT_AUTH_SSH"`;
+    const probe = ` . "${linuxCommon}/time_limit.sh"; . "${linuxCommon}/prompt/auth_status.sh"; false; __prompt_auth_status; echo "$?/$PROMPT_AUTH_GH_MINE/$PROMPT_AUTH_GH_ORG/$PROMPT_AUTH_GH_PAT/$PROMPT_AUTH_SSH"`;
     const check = (extra = {}) =>
       spawnSync(shell, ["-c", probe], {
         env: { ...env, ...extra },
@@ -278,3 +281,102 @@ for (const [shell, line, refreshes] of [
     else assert.doesNotMatch(plain, /mine✓/);
   });
 }
+
+test("prompt-auth-status: a server Mac asks the fixed agent by HOME", (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync("/tmp/pam-"));
+  const pids = [];
+  t.after(() => {
+    for (const pid of pids) {
+      try {
+        process.kill(pid);
+      } catch {}
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const macCommon = seamCommon(path.join(root, "mc"), { os: "darwin" });
+  const home = path.join(root, "h");
+  const bin = path.join(root, "bin");
+  const run = path.join(home, ".cache/ssh-route/run");
+  const ghConfig = path.join(home, ".config", "gh-auth");
+  for (const dir of [
+    bin,
+    run,
+    ghConfig,
+    path.join(home, ".local/share/ssh-route/lib"),
+  ])
+    fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(ghConfig, "config.json"),
+    '{"promptOnShellStart":true}',
+  );
+  fs.copyFileSync(
+    path.join(linuxShare(), "lib/route.sh"),
+    path.join(home, ".local/share/ssh-route/lib/route.sh"),
+  );
+  const env = {
+    HOME: home,
+    PATH: `${bin}:/usr/bin:/bin`,
+    SSH_AUTH_SOCK: "/x",
+    // A Mac has no runtime directory; one that is set must not be used.
+    XDG_RUNTIME_DIR: path.join(root, "elsewhere"),
+  };
+  const probe = `. "${macCommon}/time_limit.sh"; . "${macCommon}/prompt/auth_status.sh"; __prompt_auth_status; echo "$PROMPT_AUTH_SSH"`;
+  const check = () =>
+    spawnSync("bash", ["-c", probe], { env, encoding: "utf8" }).stdout.trim();
+  assert.equal(check(), "warn", "no agent");
+  const sock = path.join(run, "agent.sock");
+  const agent = spawnSync("/usr/bin/ssh-agent", ["-a", sock], {
+    encoding: "utf8",
+  });
+  pids.push(Number(/SSH_AGENT_PID=(\d+)/.exec(agent.stdout)?.[1]));
+  assert.ok(pids[0], agent.stderr);
+  assert.equal(check(), "off", "empty agent");
+  const key = path.join(root, "key");
+  assert.equal(
+    spawnSync("/usr/bin/ssh-keygen", [
+      "-q",
+      "-t",
+      "ed25519",
+      "-N",
+      "",
+      "-f",
+      key,
+    ]).status,
+    0,
+  );
+  assert.equal(
+    spawnSync("/usr/bin/ssh-add", [key], {
+      env: { ...env, SSH_AUTH_SOCK: sock },
+    }).status,
+    0,
+  );
+  assert.equal(check(), "ok", "agent with a key");
+});
+
+test("prompt-auth-status: the host OS is asked once per shell, not per prompt", (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync("/tmp/pau-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, "h");
+  const bin = path.join(root, "bin");
+  fs.mkdirSync(bin);
+  fs.mkdirSync(home);
+  // The original file, unrewritten: uname is a fake that counts its calls.
+  fs.writeFileSync(
+    path.join(bin, "uname"),
+    '#!/bin/sh\necho x >> "$HOME/uname-calls"\necho Darwin\n',
+    { mode: 0o755 },
+  );
+  const script = `. "${common}/time_limit.sh"; . "${common}/prompt/auth_status.sh"; __prompt_auth_status; __prompt_auth_status; __prompt_auth_status; echo done`;
+  const r = spawnSync("bash", ["-c", script], {
+    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+    encoding: "utf8",
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(
+    fs
+      .readFileSync(path.join(home, "uname-calls"), "utf8")
+      .split("\n")
+      .filter(Boolean).length,
+    1,
+  );
+});

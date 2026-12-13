@@ -1,11 +1,12 @@
-import { execFile, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { defaultConfigPath, readConfig } from "../gh-auth/lib/config.ts";
 import { coreLimitIsZero } from "../gh-auth/lib/core-limit.ts";
 import { isHuman } from "../gh-auth/lib/human.ts";
+import { chooseSignIn, type SignIn } from "../gh-auth/lib/sign-in.ts";
 import {
   linuxOpRuns,
   OnePassword,
@@ -15,6 +16,19 @@ import {
   resolveOpCommand,
   type SshKeyItem,
 } from "../gh-auth/lib/onepassword.ts";
+import {
+  HOST_PLATFORM,
+  fixedSocket,
+  isMacOS,
+  opensshCommand,
+} from "./lib/host.ts";
+import {
+  ensureRegistered,
+  jobState,
+  restartJob,
+  waitForAgent,
+} from "./lib/launchd.ts";
+import { readHostKeys } from "./lib/hostkeys.ts";
 import {
   keyId,
   parseAgentListing,
@@ -61,11 +75,7 @@ function shown(file: string): string {
     : file;
 }
 
-export function fixedSocket(env: NodeJS.ProcessEnv): string | undefined {
-  const dir = env.XDG_RUNTIME_DIR ?? "";
-  // Same derivation as route_fixed_sock: no fallback to /tmp.
-  return dir === "" ? undefined : path.join(dir, "ssh-route", "agent.sock");
-}
+export { fixedSocket };
 
 export function keyListPath(env: NodeJS.ProcessEnv): string {
   const override = env.SSH_ROUTE_KEYS ?? "";
@@ -89,11 +99,19 @@ export function agentEnv(
   for (const name of Object.keys(env)) {
     if (name.startsWith("OP_")) delete env[name];
   }
+  // The handoff file's path is not the session, but nothing here reads it.
+  delete env.KEYS_OP_SESSION_FILE;
   return env;
 }
 
+// What the message says when no fixed socket can be derived: the Mac one
+// hangs off HOME, the Linux one off XDG_RUNTIME_DIR.
+const NO_SOCKET_REASON = isMacOS
+  ? "HOME is not set (the fixed agent socket lives under $HOME/.cache/ssh-route/run)"
+  : "XDG_RUNTIME_DIR is not set";
+
 function sshAdd(sock: string, args: string[]): Run {
-  const r = spawnSync("ssh-add", args, {
+  const r = spawnSync(opensshCommand("ssh-add"), args, {
     env: agentEnv(sock, process.env),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -103,7 +121,7 @@ function sshAdd(sock: string, args: string[]): Run {
 }
 
 function fingerprintLine(key: PublicKey, comment: string): string | null {
-  const r = spawnSync("ssh-keygen", ["-lf", "-"], {
+  const r = spawnSync(opensshCommand("ssh-keygen"), ["-lf", "-"], {
     input: `${keyId(key)}${comment === "" ? "" : ` ${comment}`}\n`,
     encoding: "utf8",
     stdio: ["pipe", "pipe", "ignore"],
@@ -129,6 +147,13 @@ const runGit: GitRunner = (args) => {
   });
   return { status: r.status, stdout: (r.stdout ?? "").replace(/\r?\n$/, "") };
 };
+
+// The agent answers when ssh-add -l says "keys" (0) or "no keys" (1); 2 is
+// "cannot reach an agent".
+function agentAnswers(sock: string): boolean {
+  const status = sshAdd(sock, ["-l"]).status;
+  return status === 0 || status === 1;
+}
 
 function clearAgent(sock: string): void {
   sshAdd(sock, ["-D"]);
@@ -177,7 +202,116 @@ export function sameKeySet(
   return left.size === right.size && [...left].every((k) => right.has(k));
 }
 
-function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
+// What ssh-agent says when a destination-constrained key is asked to sign
+// outside its destination. Only this wording proves the constraint took
+// effect: another failure (a key the agent does not hold fails with "No
+// private key found") says nothing about it. docs/ssh-route.md quotes it.
+export const AGENT_REFUSED = "agent refused operation";
+
+// The destination constraint on a Mac: the key may be used for github.com,
+// verified against the pinned host keys, and for nothing else. The agent runs
+// for a user who is often not at the machine, so a key it will sign with for
+// any peer would be usable by whoever can reach the socket.
+const GITHUB_HOST = "github.com";
+const HOST_KEYS_FILE = path.join(import.meta.dirname, "github_known_hosts");
+
+function loadArgs(seconds: number): string[] {
+  return isMacOS
+    ? [
+        "-q",
+        "-t",
+        String(seconds),
+        "-H",
+        HOST_KEYS_FILE,
+        "-h",
+        GITHUB_HOST,
+        "-",
+      ]
+    : ["-q", "-t", String(seconds), "-"];
+}
+
+// Probe files that exist right now; a signal handler removes them too.
+const probeFiles = new Set<string>();
+
+type AsyncRun = { status: number | null; stderr: string };
+
+// Why not spawnSync: a signal handler runs only when the event loop turns,
+// and a synchronous child would let an interrupt wait out the whole probe.
+function runAsync(
+  file: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  input: string,
+): Promise<AsyncRun> {
+  return new Promise((resolve) => {
+    const child = spawn(file, args, { env, stdio: ["pipe", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const timer = setTimeout(() => child.kill("SIGKILL"), SSH_ADD_TIMEOUT_MS);
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve({ status: null, stderr });
+    });
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status, stderr });
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+type ProbeResult = { ok: true } | { ok: false; reason: string };
+
+// Asks the agent to sign with each held key. A constrained key must refuse;
+// a signature, a timeout, any other message or a key the agent no longer
+// holds all mean the constraint is not proven. The public keys come from the
+// listing that was just compared with the key list, written next to the
+// socket (a private directory) and removed again whatever happens.
+async function probeConstraints(
+  sock: string,
+  keys: readonly PublicKey[],
+): Promise<ProbeResult> {
+  try {
+    for (const [index, key] of keys.entries()) {
+      const file = path.join(
+        path.dirname(sock),
+        `probe-${process.pid}-${index}.pub`,
+      );
+      writeFileSync(file, `${keyId(key)}\n`, { mode: 0o600, flag: "wx" });
+      probeFiles.add(file);
+      const r = await runAsync(
+        opensshCommand("ssh-keygen"),
+        ["-Y", "sign", "-n", "ssh-route-probe", "-f", file],
+        agentEnv(sock, process.env),
+        "keys ssh probe\n",
+      );
+      if (r.status === 0) {
+        return {
+          ok: false,
+          reason: "a loaded key can sign: the constraint is not in effect",
+        };
+      }
+      if (!r.stderr.includes(AGENT_REFUSED)) {
+        return {
+          ok: false,
+          reason: `the signing probe ended without the agent's refusal (${r.status === null ? "no exit status" : `exit ${r.status}`})`,
+        };
+      }
+    }
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `the signing probe could not run: ${(error as Error).message}`,
+    };
+  } finally {
+    for (const file of probeFiles) rmSync(file, { force: true });
+    probeFiles.clear();
+  }
+}
+
+async function unlock(env: NodeJS.ProcessEnv, args: string[]): Promise<void> {
   // Argument errors come before every other check: nothing is read, loaded or
   // started (no op) for a call that is malformed.
   let lifetimeOverride: number | undefined;
@@ -193,7 +327,7 @@ function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
     fail(EXIT.notHuman, "refusing: only a human at a terminal loads keys");
   }
   const sock = fixedSocket(env);
-  if (sock === undefined) fail(EXIT.config, "XDG_RUNTIME_DIR is not set");
+  if (sock === undefined) fail(EXIT.config, NO_SOCKET_REASON);
   if (!coreLimitIsZero()) {
     fail(EXIT.config, "core dumps are not disabled; run it through keys ssh");
   }
@@ -237,7 +371,50 @@ function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
     );
   }
 
-  const choice = resolveOpCommand(env, opExeRuns, linuxOpRuns, "SSHK_OP");
+  // How op signs in, decided from the launchd domain file (gh-auth's own
+  // rule, not a copy of it). A domain file that cannot be read stops here:
+  // nothing has called launchctl or op yet.
+  let signIn: SignIn = "default";
+  if (isMacOS) {
+    try {
+      signIn = chooseSignIn(HOST_PLATFORM, env);
+    } catch (error) {
+      fail(EXIT.config, (error as Error).message);
+    }
+  }
+
+  // The pinned host keys are judged before op is started: a file that is not
+  // exactly the three plain github.com lines must not reach ssh-add -H.
+  if (isMacOS) {
+    const hostKeys = readHostKeys(HOST_KEYS_FILE);
+    if (!hostKeys.ok) {
+      fail(
+        EXIT.config,
+        `${hostKeys.reason}; restore it as described in docs/ssh-route.md (updating the pinned GitHub host keys)`,
+      );
+    }
+  }
+
+  // The job must be registered and answering before the human spends a
+  // 1Password approval. launchctl gets an environment without any session.
+  if (isMacOS) {
+    const registered = ensureRegistered({ env: agentEnv(sock, process.env) });
+    if (!registered.ok) fail(EXIT.agent, registered.reason);
+    const answering = waitForAgent(() => agentAnswers(sock), {
+      env: process.env,
+    });
+    if (!answering.ok) {
+      fail(EXIT.agent, `${answering.reason} (socket ${sock})`);
+    }
+  }
+
+  const choice = resolveOpCommand(
+    env,
+    opExeRuns,
+    linuxOpRuns,
+    "SSHK_OP",
+    signIn,
+  );
   if (!choice.ok) fail(EXIT.config, choice.reason);
 
   // What the list asks for, before 1Password is opened: a key a stranger added
@@ -258,18 +435,21 @@ function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
   if (sshAdd(sock, ["-l"]).status === 2) {
     fail(
       EXIT.agent,
-      `the key agent at ${sock} is not running; run: systemctl --user start ssh-route-agent`,
+      isMacOS
+        ? `the key agent at ${sock} is not running; run chezmoi apply to register its launchd job`
+        : `the key agent at ${sock} is not running; run: systemctl --user start ssh-route-agent`,
     );
   }
 
   process.stderr.write(
-    `${opNotice(choice.value, undefined, { prefix: "keys ssh", variable: "SSHK_OP" }, choice.why)}\n`,
+    `${opNotice(choice.value, undefined, { prefix: "keys ssh", variable: "SSHK_OP" }, choice.why, signIn)}\n`,
   );
   // The Linux op reads OP_* from the environment (service-account token,
   // Connect host, stale session) and would answer for a 1Password other than
   // the one the user signs in to here. op.exe is a Windows process and does not.
   const op = new OnePassword(choice.value, {
     excludeOpEnv: choice.value === "op",
+    terminalSignIn: signIn === "terminal",
   });
   const signedIn = op.ensureSignedIn();
   if (!signedIn.ok) {
@@ -281,13 +461,34 @@ function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
   if (!matched.ok) fail(EXIT.agent, matched.reason);
 
   clearAgent(sock);
+  // From the first load until the probe has passed, an interrupt must leave
+  // no key behind: a key whose constraint is not proven is not kept. A
+  // handler runs when the event loop turns, which the probe's awaits do; a
+  // signal that arrives during an earlier synchronous step is handled there.
+  const leave = (code: number) => () => {
+    clearAgent(sock);
+    for (const file of probeFiles) rmSync(file, { force: true });
+    process.stderr.write(
+      "keys ssh: interrupted; removed every key from the agent\n",
+    );
+    process.exit(code);
+  };
+  // SIGHUP too: a Mac server is used over SSH, and the connection can drop.
+  const interrupts = [
+    ["SIGHUP", leave(129)],
+    ["SIGINT", leave(130)],
+    ["SIGTERM", leave(143)],
+  ] as const;
+  if (isMacOS) {
+    for (const [signal, handler] of interrupts) process.on(signal, handler);
+  }
   for (const item of matched.items) {
     // The private key goes from op's stdout to ssh-add's stdin through pipes
     // the bash inside pipePrivateKey builds; this process never holds it. -q
     // keeps ssh-add from printing the key's own comment on stderr.
     const loaded = op.pipePrivateKey(item.vaultId, item.id, {
-      file: "ssh-add",
-      args: ["-q", "-t", String(seconds), "-"],
+      file: opensshCommand("ssh-add"),
+      args: loadArgs(seconds),
       env: { SSH_AUTH_SOCK: sock },
       unsetEnv: ASK_ENV,
     });
@@ -316,6 +517,14 @@ function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
       "the agent does not hold exactly the listed keys after loading; removed them all",
     );
   }
+  if (isMacOS) {
+    const probe = await probeConstraints(sock, heldKeys);
+    if (!probe.ok) {
+      clearAgent(sock);
+      fail(EXIT.agent, `${probe.reason}; removed every key from the agent`);
+    }
+    for (const [signal, handler] of interrupts) process.off(signal, handler);
+  }
   const shownKeys = sshAdd(sock, ["-l"]);
   process.stdout.write(
     `keys ssh: ${heldKeys.length} key(s) loaded for ${lifetimeMinutes} minutes:\n`,
@@ -330,14 +539,43 @@ function unlock(env: NodeJS.ProcessEnv, args: string[]): void {
 
 function lock(env: NodeJS.ProcessEnv): void {
   const sock = fixedSocket(env);
-  if (sock === undefined) fail(EXIT.config, "XDG_RUNTIME_DIR is not set");
+  if (sock === undefined) fail(EXIT.config, NO_SOCKET_REASON);
   const r = sshAdd(sock, ["-D"]);
-  // ssh-add exits 2 when it cannot reach an agent: nothing is loaded.
-  if (r.status === 0 || r.status === 2) {
+  if (r.status === 0) {
+    process.stdout.write("keys ssh: all keys removed from the agent\n");
+    return;
+  }
+  // ssh-add exits 2 when it cannot reach an agent. On Linux that means no key
+  // is loaded. On a Mac a running job whose socket does not answer (2, or no
+  // status when the time limit killed ssh-add) may still hold keys, so "gone"
+  // is said only after a restart and an empty answer.
+  if (r.status === 2 && !isMacOS) {
     process.stdout.write(
-      r.status === 0
-        ? "keys ssh: all keys removed from the agent\n"
-        : "keys ssh: the agent is not running; no keys are loaded\n",
+      "keys ssh: the agent is not running; no keys are loaded\n",
+    );
+    return;
+  }
+  if (isMacOS && (r.status === 2 || r.status === null)) {
+    const launchd = { env: agentEnv(sock, process.env) };
+    const state = jobState(launchd);
+    if (!state.ok) fail(EXIT.agent, state.reason);
+    if (state.state === "absent") {
+      process.stdout.write(
+        "keys ssh: the agent is not registered; no keys are loaded\n",
+      );
+      return;
+    }
+    const restarted = restartJob(launchd);
+    if (!restarted.ok) fail(EXIT.agent, restarted.reason);
+    const answering = waitForAgent(() => agentAnswers(sock), {
+      env: process.env,
+    });
+    if (!answering.ok) fail(EXIT.agent, `${answering.reason} (socket ${sock})`);
+    if (sshAdd(sock, ["-l"]).status !== 1) {
+      fail(EXIT.agent, "the restarted agent still holds keys");
+    }
+    process.stdout.write(
+      "keys ssh: the agent was restarted; no keys are loaded\n",
     );
     return;
   }
@@ -381,9 +619,7 @@ function withListedComment(
 function status(env: NodeJS.ProcessEnv): void {
   const sock = fixedSocket(env);
   if (sock === undefined) {
-    process.stdout.write(
-      "keys ssh: agent unknown (XDG_RUNTIME_DIR is not set)\n",
-    );
+    process.stdout.write(`keys ssh: agent unknown (${NO_SOCKET_REASON})\n`);
     return;
   }
   const r = sshAdd(sock, ["-l"]);
@@ -467,7 +703,7 @@ export function probeAgent(
 ): Promise<WaitProbe> {
   return new Promise((resolve) => {
     const child = execFile(
-      "ssh-add",
+      opensshCommand("ssh-add"),
       ["-l"],
       {
         env: agentEnv(sock, env),
@@ -550,7 +786,7 @@ export async function waitMain(
   }
   const sock = fixedSocket(env);
   if (sock === undefined) {
-    process.stderr.write("keys ssh: XDG_RUNTIME_DIR is not set\n");
+    process.stderr.write(`keys ssh: ${NO_SOCKET_REASON}\n`);
     return EXIT.config;
   }
   const override = Number(env.SSHK_WAIT_INTERVAL_MS ?? "");
@@ -575,7 +811,10 @@ export async function waitMain(
   }
 }
 
-export function main(argv: string[], env: NodeJS.ProcessEnv): void {
+export function main(
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+): void | Promise<void> {
   switch (argv[0]) {
     case "unlock":
       return unlock(env, argv.slice(1));
@@ -597,5 +836,5 @@ if (import.meta.main) {
   if (argv[0] === "wait") {
     process.exit(await waitMain(argv.slice(1), process.env));
   }
-  main(argv, process.env);
+  await main(argv, process.env);
 }

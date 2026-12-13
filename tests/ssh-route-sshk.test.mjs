@@ -9,19 +9,22 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import {
-  parseWaitArgs,
-  probeAgent,
-  waitForKey,
-} from "../home/dot_local/share/ssh-route/sshk.ts";
+import { pathToFileURL } from "node:url";
+import { linuxShare } from "./lib/ssh-route-seam.mjs";
+
+// The Linux copy of the ssh-route sources: these tests pin the Linux behavior
+// whatever the host OS is (see tests/lib/ssh-route-seam.mjs).
+const linuxRoute = linuxShare();
+const { parseWaitArgs, probeAgent, waitForKey } = await import(
+  pathToFileURL(path.join(linuxRoute, "sshk.ts")).href
+);
 
 const repo = path.join(import.meta.dirname, "..");
-const entry = path.join(repo, "home/dot_local/share/ssh-route/keys-ssh.sh");
+const entry = path.join(linuxRoute, "keys-ssh.sh");
 const gitSshRoute = path.join(
   repo,
   "home/dot_local/bin/executable_git-ssh-route",
 );
-const routeLib = path.join(repo, "home/dot_local/share/ssh-route/lib/route.sh");
 const shareSrc = path.join(repo, "home/dot_local/share");
 const which = (cmd) =>
   spawnSync("sh", ["-c", `command -v ${cmd}`], {
@@ -173,10 +176,7 @@ function setup(t) {
     mode: 0o700,
   });
   fs.mkdirSync(path.join(ctx.home, ".local/share"), { recursive: true });
-  fs.symlinkSync(
-    path.join(shareSrc, "ssh-route"),
-    path.join(ctx.home, ".local/share/ssh-route"),
-  );
+  fs.symlinkSync(linuxRoute, path.join(ctx.home, ".local/share/ssh-route"));
   fs.symlinkSync(
     path.join(shareSrc, "gh-auth"),
     path.join(ctx.home, ".local/share/gh-auth"),
@@ -1133,7 +1133,6 @@ describe("with git-ssh-route", concurrency, () => {
     const r = spawnSync("bash", [gitSshRoute, "host"], {
       env: {
         ...ctx.env,
-        SSH_ROUTE_LIB: routeLib,
         SSH_CONNECTION: undefined,
         FAKE_SSH_EXIT: String(exit),
       },

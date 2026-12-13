@@ -7,10 +7,11 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
+import { terminal } from "./terminal-fixture.mjs";
+import { seamCommon } from "./lib/ssh-route-seam.mjs";
 
 const repo = path.join(import.meta.dirname, "..");
 const shellCommon = path.join(repo, "home/dot_shell_common");
-const script = path.join(shellCommon, "ssh_route_status.sh");
 const shareSrc = path.join(repo, "home/dot_local/share/ssh-route");
 const has = (cmd) => spawnSync("sh", ["-c", `command -v ${cmd}`]).status === 0;
 // ssh-route is deployed on WSL only, and `script -qec` is the util-linux form.
@@ -21,12 +22,23 @@ const usable =
   ["ssh-agent", "ssh-add", "ssh-keygen"].every((name) =>
     fs.existsSync(`/usr/bin/${name}`),
   );
+// The Mac branch runs on a copy whose seam line says Darwin, so a Linux CI host
+// checks it too; only a terminal, OpenSSH and a way to cut off a query are needed.
+const usableMac =
+  has("script") &&
+  (has("timeout") || has("perl")) &&
+  ["ssh-agent", "ssh-add", "ssh-keygen"].every((name) =>
+    fs.existsSync(`/usr/bin/${name}`),
+  );
+const macOpts = {
+  skip: !usableMac && "needs script, perl or timeout, OpenSSH",
+};
 const opts = { skip: !usable && "needs Linux, script, timeout and OpenSSH" };
 
 const NO_KEY = "ssh-route: agent=no-key (unlock: keys ssh unlock)\n";
 
 // A short root under /tmp: unix socket paths are limited to about 100 bytes.
-function setup(t, { prompt = true } = {}) {
+function setup(t, { prompt = true, mac = false, deployed = true } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync("/tmp/srs-"));
   const agents = [];
   t.after(() => {
@@ -41,9 +53,17 @@ function setup(t, { prompt = true } = {}) {
   });
   const home = path.join(root, "h");
   const xdg = path.join(root, "x");
-  fs.mkdirSync(path.join(xdg, "ssh-route"), { recursive: true, mode: 0o700 });
+  // A Mac keeps the fixed socket under HOME and has no XDG_RUNTIME_DIR.
+  const runDir = mac
+    ? path.join(home, ".cache/ssh-route/run")
+    : path.join(xdg, "ssh-route");
+  fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(home, ".local/share"), { recursive: true });
-  fs.symlinkSync(shareSrc, path.join(home, ".local/share/ssh-route"));
+  if (deployed)
+    fs.symlinkSync(shareSrc, path.join(home, ".local/share/ssh-route"));
+  const common = mac
+    ? seamCommon(path.join(root, "common"), { os: "darwin" })
+    : shellCommon;
   fs.mkdirSync(path.join(home, ".config/ssh-route"), { recursive: true });
   if (prompt !== null) {
     fs.mkdirSync(path.join(home, ".config/gh-auth"), { recursive: true });
@@ -54,12 +74,13 @@ function setup(t, { prompt = true } = {}) {
   }
   const ctx = {
     root,
-    fixedSock: path.join(xdg, "ssh-route", "agent.sock"),
+    fixedSock: path.join(runDir, "agent.sock"),
+    script: path.join(common, "ssh_route_status.sh"),
     env: {
       PATH: "/usr/bin:/bin",
       HOME: home,
-      XDG_RUNTIME_DIR: xdg,
-      SHELL_COMMON: shellCommon,
+      ...(mac ? {} : { XDG_RUNTIME_DIR: xdg }),
+      SHELL_COMMON: common,
     },
   };
   ctx.startAgent = (sock) => {
@@ -96,10 +117,8 @@ function setup(t, { prompt = true } = {}) {
 function source(ctx, { extraEnv = {}, tty = true } = {}) {
   const stderr = path.join(ctx.root, "stderr");
   const after = path.join(ctx.root, "sock-after");
-  const command = `. "${script}" 2>"${stderr}"; printf %s "\${SSH_AUTH_SOCK-<unset>}" >"${after}"`;
-  const [cmd, args] = tty
-    ? ["script", ["-qec", command, "/dev/null"]]
-    : ["sh", ["-c", command]];
+  const command = `. "${ctx.script}" 2>"${stderr}"; printf %s "\${SSH_AUTH_SOCK-<unset>}" >"${after}"`;
+  const [cmd, args] = tty ? terminal(command) : ["sh", ["-c", command]];
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const child = spawn(cmd, args, {
@@ -216,4 +235,60 @@ test("over SSH, a forwarded agent decides by the key list", opts, async (t) => {
     (await source(ctx, { extraEnv: { SSH_AUTH_SOCK: forwarded } })).stderr,
     NO_KEY,
   );
+});
+
+// ---- a server Mac ----
+
+const MAC_STOPPED = "ssh-route: agent=stopped (unlock: keys ssh unlock)\n";
+
+test(
+  "ssh-route-shell: a server Mac reports the fixed agent by HOME",
+  macOpts,
+  async (t) => {
+    const empty = setup(t, { mac: true });
+    empty.startAgent(empty.fixedSock);
+    assert.equal((await source(empty)).stderr, NO_KEY);
+
+    const held = setup(t, { mac: true });
+    held.loadKey(held.startAgent(held.fixedSock), "k1");
+    assert.equal((await source(held)).stderr, "");
+
+    const none = setup(t, { mac: true });
+    const stopped = (await source(none)).stderr;
+    assert.equal(stopped, MAC_STOPPED);
+    assert.ok(!stopped.includes("systemctl"));
+  },
+);
+
+test(
+  "ssh-route-shell: a Mac asks no forwarded agent and stays silent when ssh-route is not deployed",
+  macOpts,
+  async (t) => {
+    // Over SSH a forwarded agent that holds a listed key would silence a Linux
+    // shell; git on a Mac never uses it, so the notice stays.
+    const ctx = setup(t, { mac: true });
+    ctx.startAgent(ctx.fixedSock);
+    const forwarded = ctx.startAgent(path.join(ctx.root, "fwd.sock"));
+    ctx.listKey(ctx.loadKey(forwarded, "k1"));
+    const over = await source(ctx, {
+      extraEnv: {
+        SSH_CONNECTION: "1.2.3.4 1 5.6.7.8 22",
+        SSH_AUTH_SOCK: forwarded,
+      },
+    });
+    assert.equal(over.stderr, NO_KEY);
+
+    const other = setup(t, { mac: true, deployed: false });
+    assert.equal((await source(other)).stderr, "");
+  },
+);
+
+test("ssh-route-shell: a Mac ignores XDG_RUNTIME_DIR", macOpts, async (t) => {
+  const ctx = setup(t, { mac: true });
+  ctx.startAgent(ctx.fixedSock);
+  // XDG_RUNTIME_DIR must not stand in for the fixed socket on a Mac.
+  const r = await source(ctx, {
+    extraEnv: { XDG_RUNTIME_DIR: path.join(ctx.root, "elsewhere") },
+  });
+  assert.equal(r.stderr, NO_KEY);
 });

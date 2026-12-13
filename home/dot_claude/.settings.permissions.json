@@ -381,6 +381,7 @@
     "Edit(~/.config/ssh-route/**)",
     "Edit(~/.config/systemd/user/ssh-route-agent.service)",
     "Edit(~/.config/systemd/user/ssh-route-agent.service.d/**)",
+    "Edit(~/Library/LaunchAgents/com.berlysia.ssh-route.agent.plist)",
     "Read(~/.local/share/Trash/**)",
     "Read(//**/.Trash-*/**)"
   ],

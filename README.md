@@ -60,7 +60,7 @@ GitHub Codespaces ではリポジトリルートの [`install.sh`](install.sh) �
 - [`home/dot_shell_common/README.md`](home/dot_shell_common/README.md) — zsh / bash 共通レイヤー、PATH 優先順位、`safe-chain`、起動時チェック
 - [`WINDOWS.md`](WINDOWS.md) — Windows + WSL の SSH Agent と Windows Terminal Preview 通知（OSC 777）
 - [`docs/tailnet-ssh.md`](docs/tailnet-ssh.md) — Tailscale 経由の SSH と端末ローカル鍵管理
-- [`docs/ssh-route.md`](docs/ssh-route.md) — WSL の git における SSH 認証と署名の振り分け
+- [`docs/ssh-route.md`](docs/ssh-route.md) — git の SSH 認証の振り分け（WSL と、サーバとして使う私用の Mac）、WSL での署名の振り分け
 - [`docs/codex-config.md`](docs/codex-config.md) — `~/.codex/config.toml` の 3 層合成
 - [`docs/agent-vm.md`](docs/agent-vm.md) — macOS で OrbStack の隔離マシン上に Claude / Codex を動かす `agent-vm`
 - [`docs/cloud-dev.md`](docs/cloud-dev.md) — Oracle Cloud VM と GitHub Codespaces での利用

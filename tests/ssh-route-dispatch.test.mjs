@@ -9,13 +9,16 @@ import {
   existsSync,
   symlinkSync,
   chmodSync,
+  copyFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { linuxShare } from "./lib/ssh-route-seam.mjs";
 
 const sshRoute = resolve("home/dot_local/bin/executable_git-ssh-route");
 const signRoute = resolve("home/dot_local/bin/executable_git-sign-route");
-const routeLib = resolve("home/dot_local/share/ssh-route/lib/route.sh");
+// The Linux copy: these tests pin the Linux behavior on any host OS.
+const routeLib = join(linuxShare(), "lib/route.sh");
 
 const SIGN_DENIED = "no forwarded agent holds the signing key";
 
@@ -44,6 +47,10 @@ function fixture(t) {
     mkdirSync(dir, { recursive: true });
   }
   mkdirSync(join(f.xdg, "ssh-route"), { mode: 0o700 });
+  // git-ssh-route reads route.sh from HOME only (no SSH_ROUTE_LIB).
+  f.homeRouteLib = join(f.home, ".local/share/ssh-route/lib/route.sh");
+  mkdirSync(join(f.home, ".local/share/ssh-route/lib"), { recursive: true });
+  copyFileSync(routeLib, f.homeRouteLib);
   f.fixedSock = join(f.xdg, "ssh-route", "agent.sock");
 
   // Fakes record what they received: args NUL-separated, plus the agent socket.
@@ -97,7 +104,9 @@ exit ${exitCode}
       XDG_RUNTIME_DIR: f.xdg,
       PATH: `${f.bin}:/usr/bin:/bin`,
       FAKE_LOG: f.log,
-      SSH_ROUTE_LIB: routeLib,
+      // git-sign-route can still be pointed at another route.sh; git-ssh-route
+      // reads it from HOME only.
+      ...(script === signRoute ? { SSH_ROUTE_LIB: routeLib } : {}),
       ...extraEnv,
     };
     for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
@@ -525,14 +534,24 @@ test("sign: a dead socket file is refused", (t) => {
 test("both scripts fail loudly when route.sh cannot be read", (t) => {
   const f = fixture(t);
   const missing = join(f.root, "no-such-route.sh");
-  for (const script of [sshRoute, signRoute]) {
-    const r = f.run(script, ["x"], { SSH_ROUTE_LIB: missing });
-    assert.equal(r.status, 1);
-    assert.ok(
-      r.stderr.includes(`ssh-route: cannot read ${missing}; run chezmoi apply`),
-      r.stderr,
-    );
-  }
+  // git-sign-route can still be pointed elsewhere; git-ssh-route reads HOME only.
+  const sign = f.run(signRoute, ["x"], { SSH_ROUTE_LIB: missing });
+  assert.equal(sign.status, 1);
+  assert.ok(
+    sign.stderr.includes(
+      `ssh-route: cannot read ${missing}; run chezmoi apply`,
+    ),
+    sign.stderr,
+  );
+  rmSync(f.homeRouteLib);
+  const ssh = f.run(sshRoute, ["x"]);
+  assert.equal(ssh.status, 1);
+  assert.ok(
+    ssh.stderr.includes(
+      `ssh-route: cannot read ${f.homeRouteLib}; run chezmoi apply`,
+    ),
+    ssh.stderr,
+  );
 });
 
 test("end to end: git commit -S through git-sign-route verifies", (t) => {
