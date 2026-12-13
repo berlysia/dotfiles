@@ -42,7 +42,9 @@ Commands on PATH after deployment
   Remote         rc-sync, claude-rc-launch (configured remote-control services;
                  claude-rc-launch is the service entry point)
   Dotfiles       dotfiles doctor (requires the deployed shell configuration)
-                 dotfiles-sync-doctor, dotfiles-feedback
+                 dotfiles-sync-doctor, dotfiles-feedback,
+                 dotfiles-apply-report (human shells route chezmoi apply/update/init
+                 through it; failures go to dotfiles-feedback)
   VM and SSH     agent-vm (macOS host with OrbStack)
                  agent-vm-node-modules (inside agent VM)
                  dotfiles tailnet-ssh <command> (macOS/Linux with configured Tailscale/SSH;
