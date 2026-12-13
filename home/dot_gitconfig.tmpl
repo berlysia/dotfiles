@@ -1,8 +1,8 @@
-{{- /* core.sshCommand switches to git-ssh-route only on WSL and only once the dispatcher and its
+{{- /* core.sshCommand switches to git-ssh-route only where ssh-route runs (WSL or a server Mac) and only once the dispatcher and its
        library are deployed: the first apply deploys them, the second one switches git over, so a
        half-deployed machine never has git pointing at a missing script. */ -}}
 {{- $sshRoute := false -}}
-{{- if eq (includeTemplate "is-wsl" .) "true" -}}
+{{- if has (includeTemplate "ssh-route-mode" .) (list "wsl" "mac-server") -}}
 {{-   $bin := stat (joinPath .chezmoi.homeDir ".local" "bin" "git-ssh-route") -}}
 {{-   $lib := stat (joinPath .chezmoi.homeDir ".local" "share" "ssh-route" "lib" "route.sh") -}}
 {{-   if and $bin $lib -}}

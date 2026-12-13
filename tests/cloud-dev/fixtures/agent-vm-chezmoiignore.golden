@@ -35,23 +35,28 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 .chezmoiscripts/restart-gh-auth-launchd.sh
 
 
-# ssh-route (git authenticates through a Linux ssh-agent): WSL only.
+# ssh-route: where it runs is ssh-route-mode's decision alone ("wsl", "mac-server" or
+# "none"). The directories are held back only for "none"; for the other values the files that
+# belong to the other side are held back one by one, because a directory ignore would also hide
+# the files that this side deploys into the same directory.
+
 
 .local/bin/git-ssh-route
-.local/bin/git-sign-route
 .local/share/ssh-route
 .config/ssh-route
-.config/systemd/user/ssh-route-agent.service
 .shell_common/ssh_route_status.sh
 
 
-# ssh-route on a Mac server: the plist, its scripts and the pinned GitHub host keys are not
-# deployed to any machine yet. The plan that turns the Mac side on replaces
-# these lines with a condition on the ssh-route-mode template.
+.local/bin/git-sign-route
+.config/systemd/user/ssh-route-agent.service
+
+
 Library/LaunchAgents/com.berlysia.ssh-route.agent.plist
 .local/share/ssh-route/github_known_hosts
+.config/ssh-route/ssh_config
 .chezmoiscripts/enable-ssh-route-launchd.sh
 .chezmoiscripts/restart-ssh-route-launchd.sh
+
 
 # wsl-lag-snapshot (reads Windows counters through powershell.exe): WSL only.
 

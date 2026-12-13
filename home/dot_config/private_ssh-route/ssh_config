@@ -1,0 +1,11 @@
+# Included from the ssh config of the user (see docs/ssh-route.md): a direct `ssh`
+# to github.com uses the fixed agent of ssh-route while that agent holds a key, so
+# the 1Password approval screen stays out of non-interactive use.
+#
+# The check runs from the login shell of the user (zsh, fish, ...), so it is one
+# /bin/bash command with the home directory passed as an argument; the only ssh
+# token is %d, the home directory registered with the OS. It prints nothing, and
+# no route.sh, no socket, no answer within 2 seconds or no key all mean "no".
+Match host github.com exec "/bin/bash -c 'exec >/dev/null 2>&1; export HOME=$1; . \"$1/.local/share/ssh-route/lib/route.sh\" || exit 1; sock=$(route_fixed_sock) || exit 1; [ -n \"$sock\" ] && [ -S \"$sock\" ] || exit 1; SSH_AUTH_SOCK=$sock route_limit 2 \"$(route_openssh ssh-add)\" -l' _ %d"
+  IdentityAgent %d/.cache/ssh-route/run/agent.sock
+  AddKeysToAgent no

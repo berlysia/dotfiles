@@ -19,5 +19,10 @@ if ! launchctl print "$domain/$label" >/dev/null 2>&1; then
         echo "[ssh-route] WARNING: could not bootstrap $label; run chezmoi apply again" >&2
     fi
 fi
+# The gitconfig switches to git-ssh-route only once the dispatcher is deployed,
+# and the agent holds no key until the user loads one, so the order matters.
+if ! grep -Eq '^[[:space:]]*sshCommand = ".*/git-ssh-route"$' "$HOME/.gitconfig" 2>/dev/null; then
+    echo "[ssh-route] next: keys ssh unlock, then ~/.local/bin/git-ssh-route -T git@github.com, then chezmoi apply once more to switch git"
+fi
 exit 0
 {{ end -}}

@@ -1,0 +1,86 @@
+{{ if and (eq .chezmoi.os "darwin") (eq (includeTemplate "ssh-route-mode" .) "none") -}}
+#!/bin/bash
+# Take ssh-route off a Mac that is no longer a server. A path in .chezmoiignore is
+# never removed from the destination, and a .chezmoiremove entry for a file that is
+# still in the source is an error, so a script does it.
+# Failures warn and exit 0 so the remaining run_after_ scripts still run, and any
+# warning leaves the plist in place: the next apply starts over.
+{{ template "script-path.sh" . }}
+
+set -uo pipefail
+if [ -z "${HOME:-}" ]; then
+    echo "[ssh-route] WARNING: HOME is not set; nothing was removed" >&2
+    exit 0
+fi
+label=com.berlysia.ssh-route.agent
+domain="user/$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+# A Mac that was never a server has no plist: nothing to do, and launchctl is not called.
+[ -f "$plist" ] || exit 0
+# git would lose its ssh command, and every connection with it.
+if grep -Eq '^[[:space:]]*sshCommand = ".*/git-ssh-route"$' "$HOME/.gitconfig" 2>/dev/null; then
+    echo "[ssh-route] WARNING: $HOME/.gitconfig still points git at git-ssh-route; nothing was removed" >&2
+    exit 0
+fi
+# Not registered is the state after a restart without a login to the GUI, and is
+# not an error: there is nothing to take out.
+if launchctl print "$domain/$label" >/dev/null 2>&1; then
+    if ! launchctl bootout "$domain/$label"; then
+        echo "[ssh-route] WARNING: could not bootout $label; nothing was removed, run chezmoi apply again" >&2
+        exit 0
+    fi
+    # bootout returns before the job has exited, and the agent still holds the socket.
+    waited=0
+    while launchctl print "$domain/$label" >/dev/null 2>&1 && [ "$waited" -lt 35 ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if launchctl print "$domain/$label" >/dev/null 2>&1; then
+        echo "[ssh-route] WARNING: $label is still loaded; nothing was removed, run chezmoi apply again" >&2
+        exit 0
+    fi
+fi
+
+# Every path is one fixed name under $HOME (never a pattern and never rm -r), so an
+# unexpected file next to them survives. The list is the ssh-route files that a
+# server Mac deploys; keys is the user's own and stays.
+files=(
+    "$HOME/.local/bin/git-ssh-route"
+    "$HOME/.local/share/ssh-route/keys-ssh.sh"
+    "$HOME/.local/share/ssh-route/sshk.ts"
+    "$HOME/.local/share/ssh-route/sign-in-mode.ts"
+    "$HOME/.local/share/ssh-route/github_known_hosts"
+    "$HOME/.local/share/ssh-route/lib/host.ts"
+    "$HOME/.local/share/ssh-route/lib/hostkeys.ts"
+    "$HOME/.local/share/ssh-route/lib/keys.ts"
+    "$HOME/.local/share/ssh-route/lib/launchd.ts"
+    "$HOME/.local/share/ssh-route/lib/route.sh"
+    "$HOME/.config/ssh-route/ssh_config"
+    "$HOME/.shell_common/ssh_route_status.sh"
+    "$HOME/.cache/ssh-route/run/agent.sock"
+)
+failed=0
+for file in "${files[@]}"; do
+    if [ -e "$file" ] || [ -L "$file" ]; then
+        rm -f -- "$file" || failed=1
+    fi
+done
+# Directories go only while empty, deepest first.
+for dir in \
+    "$HOME/.local/share/ssh-route/lib" \
+    "$HOME/.local/share/ssh-route" \
+    "$HOME/.config/ssh-route" \
+    "$HOME/.cache/ssh-route/run/sshk" \
+    "$HOME/.cache/ssh-route/run" \
+    "$HOME/.cache/ssh-route"; do
+    [ -d "$dir" ] && rmdir -- "$dir" 2>/dev/null
+done
+if [ "$failed" -ne 0 ]; then
+    echo "[ssh-route] WARNING: some files could not be removed; run chezmoi apply again" >&2
+    exit 0
+fi
+# Last, so that a failure above is retried by the next apply.
+rm -f -- "$plist" || echo "[ssh-route] WARNING: could not remove $plist" >&2
+echo "[ssh-route] removed the job and the files; $HOME/.config/ssh-route/keys and the log were left"
+exit 0
+{{ end -}}
