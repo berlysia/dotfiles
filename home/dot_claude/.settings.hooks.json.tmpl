@@ -527,11 +527,11 @@
         }
       ]
     }
-  ]{{ if or $aa $priv }},
+  ]{{ if $aa }},
   "PermissionRequest": [
     {
       "matcher": "",
-      "hooks": [{{ if $aa }}
+      "hooks": [
         {
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/permission-auto-approve.ts"
@@ -539,17 +539,7 @@
         {
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/permission-llm-evaluator.ts"
-        }{{ end }}{{ if and $aa $priv }},{{ end }}{{ if $priv }}
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
-          "async": true
-        },
-        {
-          "type": "command",
-          "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/slack-notification.ts",
-          "async": true
-        }{{ end }}
+        }
       ]
     }
   ]{{ end }}
