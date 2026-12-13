@@ -1,7 +1,8 @@
 {{- /* casm hub (stage 5): private Macs only. Disabled until the user picks the one machine
-       that runs the hub: launchctl enable gui/$(id -u)/com.berlysia.casm-hub, then
-       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist
-       (docs/plans/casm-project.md). */ -}}
+       that runs the hub: launchctl enable <domain>/$(id -u)/com.berlysia.casm-hub, then
+       launchctl bootstrap <domain>/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist
+       (docs/plans/casm-project.md). <domain> is what gh-auth-launchd-domain gives: "user" on a
+       private server Mac, where the gui domain is missing while nobody is logged in at the screen. */ -}}
 {{- if and (eq .chezmoi.os "darwin") (dig "is_private_machine" false .) -}}
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,6 +25,10 @@
         <key>HOME</key>
         <string>{{ .chezmoi.homeDir | html }}</string>
     </dict>
+{{- if eq (includeTemplate "gh-auth-launchd-domain" .) "user" }}
+    <key>LimitLoadToSessionType</key>
+    <string>Background</string>
+{{- end }}
     <key>KeepAlive</key>
     <dict>
         <key>SuccessfulExit</key>

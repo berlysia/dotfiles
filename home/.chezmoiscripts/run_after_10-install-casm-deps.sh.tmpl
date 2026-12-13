@@ -92,7 +92,7 @@ if [ "$previous" != "$sha" ]; then
             fi
             ;;
         Darwin)
-            domain="gui/$(id -u)"
+            domain="{{ includeTemplate "gh-auth-launchd-domain" . }}/$(id -u)"
             if launchctl print "$domain/com.berlysia.casm-web" >/dev/null 2>&1; then
                 if launchctl kickstart -k "$domain/com.berlysia.casm-web"; then
                     log "Restarted casm web on ${sha:0:7}" SUCCESS

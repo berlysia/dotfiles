@@ -182,3 +182,30 @@ for (const [name, data, deployed] of [
     },
   );
 }
+
+for (const [mac_role, domain] of [
+  ["server", "user"],
+  ["desktop", "gui"],
+]) {
+  test(
+    `casm launch agents on a private ${mac_role} Mac belong to the ${domain} domain`,
+    opts,
+    () => {
+      const data = {
+        chezmoi: { os: "darwin", homeDir: "/Users/u" },
+        is_private_machine: true,
+        mac_role,
+      };
+      for (const plist of PLISTS) {
+        const background =
+          /<key>LimitLoadToSessionType<\/key>\s*<string>Background<\/string>/;
+        assert.equal(background.test(render(plist, data)), domain === "user");
+      }
+      const script = render(
+        ".chezmoiscripts/run_after_10-install-casm-deps.sh.tmpl",
+        data,
+      );
+      assert.ok(script.includes(`domain="${domain}/$(id -u)"`), script);
+    },
+  );
+}
