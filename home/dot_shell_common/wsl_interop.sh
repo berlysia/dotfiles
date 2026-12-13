@@ -15,9 +15,9 @@ wsl_restore_interop() {
     # shellcheck disable=SC2012 # ls -t gives the newest first; names are read line by line
     _wri_sock=$(
       ls -t "$_wri_run" 2>/dev/null | while IFS= read -r _wri_name; do
-        case "$_wri_name" in *_interop) ;; *) continue ;; esac
+        case "$_wri_name" in (*_interop) ;; (*) continue ;; esac
         _wri_pid=${_wri_name%_interop}
-        case "$_wri_pid" in '' | *[!0-9]*) continue ;; esac
+        case "$_wri_pid" in ('' | *[!0-9]*) continue ;; esac
         if [ -S "$_wri_run/$_wri_name" ] && [ -d "/proc/$_wri_pid" ]; then
           printf '%s\n' "$_wri_run/$_wri_name"
           break

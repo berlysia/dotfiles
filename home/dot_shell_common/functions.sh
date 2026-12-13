@@ -52,9 +52,9 @@ _ope_resolve_wsl_interop() {
 		# shellcheck disable=SC2012 # ls -t gives the newest first; names are read line by line
 		_ope_sock=$(
 			ls -t /run/WSL 2>/dev/null | while IFS= read -r _ope_name; do
-				case "$_ope_name" in *_interop) ;; *) continue ;; esac
+				case "$_ope_name" in (*_interop) ;; (*) continue ;; esac
 				_ope_pid=${_ope_name%_interop}
-				case "$_ope_pid" in '' | *[!0-9]*) continue ;; esac
+				case "$_ope_pid" in ('' | *[!0-9]*) continue ;; esac
 				if [ -S "/run/WSL/$_ope_name" ] && [ -d "/proc/$_ope_pid" ]; then
 					printf '%s\n' "/run/WSL/$_ope_name"
 					break
