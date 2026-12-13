@@ -106,3 +106,4 @@ packages:
       - "GitHub.cli"
       - "Microsoft.PowerToys"
       - "jdx.mise"
+      - "Herdr.HerdrCore"
