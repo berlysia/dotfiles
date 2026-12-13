@@ -19,6 +19,7 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
 - **macOS**: Xcode 本体は不要で、Command Line Tools で足りる。`chezmoi init` の `git` や Homebrew のインストーラが導入を求めたら、ダイアログでは「Xcode を入手」ではなく「インストール」を選ぶ。
   - 例外として、bottle が無い環境（Intel Mac など）では `terminal-notifier` と `mas` がソースからビルドになり、Xcode 本体を要求する。
 - **SSH 鍵**: private の external（`private-skills`、`quipu`、`casm`、`self-memory`）は `git@github.com:` で clone する（[`home/.chezmoiexternal.toml.tmpl`](home/.chezmoiexternal.toml.tmpl)）。GitHub に登録した鍵が使える状態（`ssh -T git@github.com` が通る）にしてから apply する。鍵が無いと、これらの展開が失敗する。
+  - macOS で 1Password の鍵を使う場合は、1Password アプリの設定 →「開発者」→「SSH エージェントを使用」をオンにしてから新しいシェルを開く。このスイッチはアプリ内に保存され、chezmoi では管理できない。`SSH_AUTH_SOCK` を agent に向ける設定は [`home/dot_shell_common/darwin.sh`](home/dot_shell_common/darwin.sh) が配る。
 
 chezmoi のソースルートは [`.chezmoiroot`](.chezmoiroot) により [`home/`](home/) 配下へ置いている。
 GitHub Codespaces ではリポジトリルートの [`install.sh`](install.sh) から自動的にセットアップされる（詳細は [`docs/cloud-dev.md`](docs/cloud-dev.md)）。
