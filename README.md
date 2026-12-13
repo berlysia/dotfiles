@@ -22,7 +22,7 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
 
 ### 初回の前提
 
-- **macOS**: `chezmoi init` が用途（`desktop` / `server`）を 1 回だけ聞く。`server` では `packages.yaml` の `desktop_casks`（Slack などのチャットアプリ）を入れない。CLI とブラウザはどちらにも入る。既存の Mac は `chezmoi init` を流し直すまで `desktop` として扱う。
+- **macOS**: `chezmoi init` が用途（`desktop` / `server`）を init のたびに聞く（前回の答えが既定値）。`server` では `packages.yaml` の `desktop_casks`（Slack などのチャットアプリ）を入れない。CLI とブラウザはどちらにも入る。既存の Mac は `chezmoi init` を流し直すまで `desktop` として扱う。
 - **私用の機械**: `.chezmoi.toml.tmpl` の `only_private` に挙げたホスト名の機械だけを私用として扱う。新しい私用の機械はホスト名をこの一覧に足す。macOS では私用の機械にだけ `packages.yaml` の `private_casks`（Tailscale のスタンドアロン版 `tailscale-app`、Dropbox、OrbStack）を入れる。tailnet への参加（アプリでのサインイン）は手作業で行う（[`docs/tailnet-ssh.md`](docs/tailnet-ssh.md)）。
 - **macOS**: Xcode 本体は不要で、Command Line Tools で足りる。`chezmoi init` の `git` や Homebrew のインストーラが導入を求めたら、ダイアログでは「Xcode を入手」ではなく「インストール」を選ぶ。
   - 例外として、bottle が無い環境（Intel Mac など）では `terminal-notifier` と `mas` がソースからビルドになり、Xcode 本体を要求する。
