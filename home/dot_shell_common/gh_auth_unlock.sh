@@ -24,16 +24,24 @@ if [ -r "$_gh_auth_config" ] &&
   (
     _gh_auth_start_hint() {
       case "$(uname -s)" in
-        Linux) printf 'systemctl --user start %s' "$1" ;;
+        Linux) printf ' (systemctl --user start %s)' "$1" ;;
         Darwin)
           case "$1" in
             ghtkn-agent.service) _kind=ghtkn ;;
             gh-org-agent.service) _kind=org ;;
             gh-pat-agent.service) _kind=pat ;;
           esac
-          printf 'launchctl kickstart -k gui/%s/com.berlysia.gh-auth.%s-agent' "$(id -u)" "$_kind"
+          _domain=
+          [ ! -r "$HOME/.config/gh-auth/launchd-domain" ] || _domain=$(cat "$HOME/.config/gh-auth/launchd-domain")
+          case "$_domain" in
+            # The unlock named at the end of the line registers the job itself.
+            user) return 0 ;;
+            gui) ;;
+            *) printf ' (chezmoi apply)'; return 0 ;;
+          esac
+          printf ' (launchctl kickstart -k gui/%s/com.berlysia.gh-auth.%s-agent)' "$(id -u)" "$_kind"
           ;;
-        *) printf '%s' 'agent service control is not supported on this OS' ;;
+        *) printf '%s' ' (agent service control is not supported on this OS)' ;;
       esac
     }
     _status=$(bun --config=/dev/null --no-env-file --no-install run --silent "$HOME/.local/share/gh-auth/shell-status.ts" 2>/dev/null)
@@ -46,7 +54,7 @@ if [ -r "$_gh_auth_config" ] &&
         _mine_unlock=1
         ;;
       *ghtkn=stopped*)
-        _notice="mine=stopped ($(_gh_auth_start_hint ghtkn-agent.service))"
+        _notice="mine=stopped$(_gh_auth_start_hint ghtkn-agent.service)"
         _mine_unlock=1
         ;;
     esac
@@ -56,7 +64,7 @@ if [ -r "$_gh_auth_config" ] &&
         _org_unlock=1
         ;;
       *org=stopped*)
-        _notice="${_notice}${_notice:+ }org=stopped ($(_gh_auth_start_hint gh-org-agent.service))"
+        _notice="${_notice}${_notice:+ }org=stopped$(_gh_auth_start_hint gh-org-agent.service)"
         _org_unlock=1
         ;;
       *org=no-answer*)
@@ -70,7 +78,7 @@ if [ -r "$_gh_auth_config" ] &&
         _mine_unlock=1
         ;;
       *pat=stopped*)
-        _notice="${_notice}${_notice:+ }pat=stopped ($(_gh_auth_start_hint gh-pat-agent.service))"
+        _notice="${_notice}${_notice:+ }pat=stopped$(_gh_auth_start_hint gh-pat-agent.service)"
         _mine_unlock=1
         ;;
       *pat=no-answer*)

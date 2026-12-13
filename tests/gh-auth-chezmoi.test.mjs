@@ -13,6 +13,7 @@ const repoIgnore = path.join(import.meta.dirname, "../home/.chezmoiignore");
 // Every target this work adds. When a later task adds a target, add it here.
 const TARGETS = [
   ".config/gh-auth/config.json",
+  ".config/gh-auth/launchd-domain",
   ".config/gh-auth/orgs.json",
   ".config/ghtkn/ghtkn.yaml",
   ".config/mise/conf.d/gh-auth.toml",
@@ -41,6 +42,8 @@ const VM_SHELL_FILES = new Set([
   ".shell_common/gh_auth_unlock.sh",
   ".shell_common/keyring_health.sh",
 ]);
+const darwinOnly = (target) =>
+  target.startsWith("Library/") || target === ".config/gh-auth/launchd-domain";
 
 const hasChezmoi =
   spawnSync("chezmoi", ["--version"], { stdio: "ignore" }).status === 0;
@@ -126,7 +129,7 @@ test(
       chezmoi: { os: "linux", kernel: { osrelease: "6.1.0" } },
     });
     for (const target of TARGETS)
-      assert.equal(got.has(target), !target.startsWith("Library/"), target);
+      assert.equal(got.has(target), !darwinOnly(target), target);
   },
 );
 
@@ -184,7 +187,14 @@ test("home/.chezmoiremove lists the three deleted wrappers", () => {
 
 // Renders a template from a copy of the needed sources, with config.json's
 // lifetime replaced, so N's single home is what the units and the restart hash read.
-function render(template, minutes = 450, platform = "linux", changedFile) {
+function render(
+  template,
+  minutes = 450,
+  platform = "linux",
+  changedFile,
+  data = {},
+  failure,
+) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "gh-auth-render-")),
   );
@@ -194,6 +204,7 @@ function render(template, minutes = 450, platform = "linux", changedFile) {
       template,
       // Every run script includes this partial.
       ".chezmoitemplates/script-path.sh",
+      ".chezmoitemplates/gh-auth-launchd-domain",
       "dot_config/mise/conf.d/gh-auth.toml",
       "dot_config/systemd/user/ghtkn-agent.service.tmpl",
       "dot_config/systemd/user/gh-org-agent.service.tmpl",
@@ -234,7 +245,10 @@ function render(template, minutes = 450, platform = "linux", changedFile) {
         "--config",
         chezmoiConfig,
         "--override-data",
-        JSON.stringify({ chezmoi: { os: platform, homeDir: "/home/test" } }),
+        JSON.stringify({
+          chezmoi: { os: platform, homeDir: "/home/test" },
+          ...data,
+        }),
       ],
       {
         input: fs.readFileSync(path.join(src, template), "utf8"),
@@ -242,6 +256,11 @@ function render(template, minutes = 450, platform = "linux", changedFile) {
         env: { PATH: process.env.PATH, HOME: root },
       },
     );
+    if (failure) {
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.match(result.stderr, failure);
+      return "";
+    }
     assert.equal(result.status, 0, result.stderr);
     return result.stdout;
   } finally {
@@ -320,7 +339,10 @@ function isolatedApply(t, platform, agentVm = false, restart = false) {
   fs.copyFileSync(repoIgnore, path.join(src, ".chezmoiignore"));
   copyIgnoreTemplates(src);
   for (const script of restart
-    ? ["run_onchange_after_restart-gh-auth-launchd.sh.tmpl"]
+    ? [
+        "run_after_reload-gh-auth-launchd.sh.tmpl",
+        "run_onchange_after_restart-gh-auth-launchd.sh.tmpl",
+      ]
     : []) {
     fs.mkdirSync(path.join(src, ".chezmoiscripts"), { recursive: true });
     fs.copyFileSync(
@@ -337,31 +359,39 @@ function isolatedApply(t, platform, agentVm = false, restart = false) {
   );
   writeFakeBin(
     path.join(bin, "launchctl"),
-    // Every job starts loaded; bootout unloads it and bootstrap loads it
-    // again, so the restart script's wait for the unload ends at once.
+    // Every gui job starts loaded; the jobs of each domain are files, so a
+    // bootout ends the scripts' wait at once.
     `#!/bin/sh
 printf '%s\\n' "$*" >> "$HOME/launchctl.log"
 case "$1" in
-print) [ -e "$HOME/unloaded-\${2##*/}" ] && exit 113; exit 0 ;;
-bootout) : > "$HOME/unloaded-\${2##*/}" ;;
-bootstrap) label=\${3##*/}; rm -f "$HOME/unloaded-\${label%.plist}" ;;
+print) [ -e "$HOME/jobs/$2" ] || exit 113 ;;
+bootout) rm "$HOME/jobs/$2" ;;
+bootstrap) label=\${3##*/}; mkdir -p "$HOME/jobs/$2"; : > "$HOME/jobs/$2/\${label%.plist}" ;;
 esac
 exit 0
 `,
   );
   // Even an accidental Linux service call stays inside the fixture.
   writeFakeBin(path.join(bin, "systemctl"), "#!/bin/sh\nexit 99\n");
+  const guiJobs = path.join(dst, `jobs/gui/${process.getuid()}`);
+  fs.mkdirSync(guiJobs, { recursive: true });
+  for (const kind of ["ghtkn", "org", "pat"])
+    fs.writeFileSync(
+      path.join(guiJobs, `com.berlysia.gh-auth.${kind}-agent`),
+      "",
+    );
   const config = path.join(root, "chezmoi.json");
   fs.writeFileSync(config, "{}");
   const env = {
     PATH: `${bin}:${process.env.PATH}`,
     HOME: dst,
+    TMPDIR: root,
     XDG_CONFIG_HOME: path.join(root, "config"),
     XDG_STATE_HOME: path.join(root, "state"),
     XDG_CACHE_HOME: path.join(root, "cache"),
     XDG_DATA_HOME: path.join(root, "data"),
   };
-  const apply = () => {
+  const apply = (data = {}) => {
     const result = spawnSync(
       "chezmoi",
       [
@@ -376,9 +406,10 @@ exit 0
         JSON.stringify({
           chezmoi: { os: platform, homeDir: dst },
           agent_vm: agentVm,
+          ...data,
         }),
       ],
-      { env, encoding: "utf8", timeout: 1000 },
+      { env, encoding: "utf8", timeout: 5000 },
     );
     assert.equal(result.status, 0, result.stderr);
   };
@@ -416,7 +447,7 @@ for (const [platform, agentVm] of [
               ? false
               : platform === "darwin"
                 ? !target.startsWith(".config/systemd/")
-                : !target.startsWith("Library/");
+                : !darwinOnly(target);
           assert.equal(
             fs.existsSync(path.join(f.dst, target)),
             expected,
@@ -482,6 +513,200 @@ describe("onchange apply", processChecks, () => {
   });
 });
 
+describe(
+  "a private server Mac moves the jobs between domains",
+  processChecks,
+  () => {
+    let f;
+    const cleanups = [];
+    before(() => {
+      f = isolatedApply(
+        { after: (fn) => cleanups.push(fn) },
+        "darwin",
+        false,
+        true,
+      );
+    });
+    after(() => {
+      for (const cleanup of cleanups) cleanup();
+    });
+    const uid = process.getuid();
+    const take = () => {
+      const log = path.join(f.dst, "launchctl.log");
+      const lines = fs.readFileSync(log, "utf8").trim().split("\n");
+      fs.writeFileSync(log, "");
+      return lines;
+    };
+    const jobs = (domain) => {
+      const dir = path.join(f.dst, `jobs/${domain}/${uid}`);
+      return fs.existsSync(dir) ? fs.readdirSync(dir).length : 0;
+    };
+    const value = () =>
+      fs.readFileSync(
+        path.join(f.dst, ".config/gh-auth/launchd-domain"),
+        "utf8",
+      );
+    const changes = (lines) =>
+      lines.filter((line) => !line.startsWith("print "));
+    // Every job of the old domain is gone before its new one starts.
+    const assertMoved = (lines, from, to) => {
+      for (const kind of ["ghtkn", "org", "pat"]) {
+        const label = `com.berlysia.gh-auth.${kind}-agent`;
+        const out = lines.indexOf(`bootout ${from}/${uid}/${label}`);
+        const gone = lines.indexOf(`print ${from}/${uid}/${label}`, out);
+        const start = lines.findIndex(
+          (line) =>
+            line.startsWith(`bootstrap ${to}/${uid} `) && line.includes(label),
+        );
+        assert.ok(out >= 0 && out < gone && gone < start, lines.join("\n"));
+      }
+      assert.equal(
+        lines.some((line) => line.startsWith(`bootstrap ${from}/`)),
+        false,
+      );
+      assert.deepEqual([jobs(from), jobs(to)], [0, 3]);
+    };
+    test("true: gui jobs leave, then user jobs start", () => {
+      f.apply({ is_private_machine: true, mac_role: "server" });
+      assert.equal(value(), "user\n");
+      assertMoved(take(), "gui", "user");
+    });
+    test("true again: nothing changes", () => {
+      f.apply({ is_private_machine: true, mac_role: "server" });
+      assert.deepEqual(changes(take()), []);
+    });
+    test("back to false: user jobs leave, then gui jobs start", () => {
+      f.apply({ is_private_machine: false, mac_role: "server" });
+      assert.equal(value(), "gui\n");
+      assertMoved(take(), "user", "gui");
+    });
+    test("unset is the same as false", () => {
+      f.apply();
+      assert.equal(value(), "gui\n");
+      assert.deepEqual(changes(take()), []);
+    });
+  },
+);
+
+// Runs the rendered reload script against a launchctl that answers by rule.
+function runReload(t, data, rules) {
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "gh-launchd-rules-")),
+  );
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bin = path.join(root, "bin");
+  fs.mkdirSync(bin);
+  fs.mkdirSync(path.join(root, "Library/LaunchAgents"), { recursive: true });
+  fs.writeFileSync(
+    path.join(
+      root,
+      "Library/LaunchAgents/com.berlysia.gh-auth.org-agent.plist",
+    ),
+    "fixture",
+  );
+  writeFakeBin(path.join(bin, "sleep"), "#!/bin/sh\nexit 0\n");
+  writeFakeBin(
+    path.join(bin, "launchctl"),
+    `#!/bin/sh\necho "$*" >> "$HOME/log"\ncase "$*" in\n${rules}\n*) exit 64 ;;\nesac\n`,
+  );
+  const script = render(
+    ".chezmoiscripts/run_after_reload-gh-auth-launchd.sh.tmpl",
+    450,
+    "darwin",
+    undefined,
+    data,
+  );
+  const result = spawnSync("bash", ["-c", script], {
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const calls = fs
+    .readFileSync(path.join(root, "log"), "utf8")
+    .trim()
+    .split("\n");
+  return { stderr: result.stderr, calls };
+}
+
+for (const [from, data] of [
+  ["gui", { is_private_machine: true, mac_role: "server" }],
+  ["user", { is_private_machine: false, mac_role: "server" }],
+]) {
+  test(
+    `darwin reload starts nothing while the ${from} job stays or is unclear`,
+    { skip: !hasChezmoi },
+    (t) => {
+      for (const rc of [0, 1]) {
+        const r = runReload(
+          t,
+          data,
+          `"print ${from}/"*) exit ${rc} ;;\n"bootout ${from}/"*) exit 0 ;;`,
+        );
+        assert.equal(
+          r.calls.some((line) => line.startsWith("bootstrap ")),
+          false,
+        );
+        assert.match(r.stderr, /WARNING.*org-agent.*chezmoi apply/);
+      }
+    },
+  );
+}
+
+test(
+  "darwin reload without a GUI session says how to register the gui job",
+  { skip: !hasChezmoi },
+  (t) => {
+    const r = runReload(
+      t,
+      {},
+      `"print user/"*) exit 113 ;;\n"print gui/"*) exit 125 ;;\n"bootstrap gui/"*) exit 125 ;;`,
+    );
+    assert.match(r.stderr, /no GUI session.*log in/);
+  },
+);
+
+for (const [data, domain] of [
+  [{ is_private_machine: true, mac_role: "server" }, "user"],
+  [{ is_private_machine: true, mac_role: "desktop" }, "gui"],
+  [{ is_private_machine: true }, "gui"],
+  [{ is_private_machine: false, mac_role: "server" }, "gui"],
+  [{ mac_role: "server" }, "gui"],
+]) {
+  test(
+    `${JSON.stringify(data)} runs the agents in ${domain}`,
+    { skip: !hasChezmoi },
+    () => {
+      const template = "dot_config/gh-auth/launchd-domain.tmpl";
+      const value = render(template, 450, "darwin", undefined, data);
+      assert.equal(value.trim(), domain);
+    },
+  );
+}
+
+for (const bad of ["yes", "true", 1, null]) {
+  test(
+    `is_private_machine = ${JSON.stringify(bad)} stops every launchd template`,
+    { skip: !hasChezmoi },
+    () => {
+      for (const template of [
+        "dot_config/gh-auth/launchd-domain.tmpl",
+        "Library/LaunchAgents/com.berlysia.gh-auth.org-agent.plist.tmpl",
+        ".chezmoiscripts/run_after_reload-gh-auth-launchd.sh.tmpl",
+        darwinRestart,
+      ])
+        render(
+          template,
+          450,
+          "darwin",
+          undefined,
+          { is_private_machine: bad },
+          /is_private_machine must be true or false/,
+        );
+    },
+  );
+}
+
 test("darwin reload only bootstraps missing jobs", processChecks, (t) => {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "gh-launchd-reload-")),
@@ -503,7 +728,7 @@ test("darwin reload only bootstraps missing jobs", processChecks, (t) => {
     `#!/bin/sh
 echo "$*" >> "$HOME/log"
 if [ "$1" = print ]; then
-  case "$2" in */com.berlysia.gh-auth.org-agent) exit 1 ;; *) exit 0 ;; esac
+  case "$2" in user/* | */com.berlysia.gh-auth.org-agent) exit 113 ;; *) exit 0 ;; esac
 fi
 [ "$1" = bootstrap ]
 `,
@@ -596,6 +821,29 @@ for (const kind of ["ghtkn", "org", "pat"]) {
         assert.equal(lint.status, 0, lint.stderr + lint.stdout);
       }
       assert.equal(render(template, 450, "linux"), "");
+      assert.equal("LimitLoadToSessionType" in plist, false);
+      const withData = (data) =>
+        render(template, 450, "darwin", undefined, data);
+      assert.equal(
+        withData({ is_private_machine: false, mac_role: "server" }),
+        xml,
+      );
+      // The one added key is the whole difference on a private Mac.
+      const added =
+        "    <key>LimitLoadToSessionType</key>\n    <string>Background</string>\n";
+      const privateXml = withData({
+        is_private_machine: true,
+        mac_role: "server",
+      });
+      assert.ok(privateXml.includes(added));
+      assert.equal(privateXml.replace(added, ""), xml);
+      assert.equal(
+        render(template, 450, "linux", undefined, {
+          is_private_machine: true,
+          mac_role: "server",
+        }),
+        "",
+      );
     },
   );
 }

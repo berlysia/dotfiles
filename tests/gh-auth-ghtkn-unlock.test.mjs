@@ -65,6 +65,11 @@ fi
         ok: false,
         reason: "ghtkn-agent.service did not answer locked after the restart",
       });
+      fs.mkdirSync(path.join(root, ".config/gh-auth"), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, ".config/gh-auth/launchd-domain"),
+        "gui\n",
+      );
       assert.equal(restartAgentUnit(env, "darwin").ok, false);
       fs.rmSync(path.join(root, "restart-fails"));
       fs.rmSync(path.join(root, "unlocked"));

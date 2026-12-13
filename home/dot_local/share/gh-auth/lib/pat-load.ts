@@ -9,10 +9,12 @@ import { formatIsoLocal } from "./local-time.ts";
 import type { OnePassword, OpResult } from "./onepassword.ts";
 import { readRuntimeCap, runtimeCapHint } from "./runtime-cap.ts";
 import {
+  agentName,
   hostPlatform,
   restartAgent,
   runCommand,
   type CommandRunner,
+  type LaunchdDomain,
 } from "./platform.ts";
 
 type PatReader = Pick<OnePassword, "readPat">;
@@ -23,6 +25,7 @@ export type PatLoadResult =
 export type PatLoadRunner = {
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
+  domain?: LaunchdDomain | undefined;
   get: () => Promise<AgentReply>;
   read: (op: PatReader, vault: string, item: string) => OpResult<HeldToken>;
   command: CommandRunner;
@@ -33,7 +36,6 @@ export type PatLoadRunner = {
   sleep: (ms: number) => Promise<void>;
 };
 
-const UNIT = "gh-pat-agent.service";
 const REPLACE_PAT =
   "create a new public_repo PAT on GitHub and update its 1Password item";
 const RETRY = "run keys gh unlock mine again in a terminal";
@@ -90,11 +92,18 @@ export async function loadPat(
         REPLACE_PAT,
       );
     }
-    stage = `could not restart ${UNIT}`;
-    const options = { platform, env: run.env, run: run.command };
+    const options = {
+      platform,
+      env: run.env,
+      run: run.command,
+      domain: run.domain,
+    };
+    stage = "the launchd domain could not be read";
+    const name = agentName("pat", options);
+    stage = `could not restart ${name}`;
     const restart = restartAgent("pat", options, 30_000);
     if (!restart.ok) return skipped(restart.reason);
-    stage = `could not show ${UNIT}`;
+    stage = `could not show ${name}`;
     const cap = readRuntimeCap(
       "pat",
       config.agentLifetimeMinutes,

@@ -3,11 +3,13 @@
 // can lift it; reading it after the restart and right before unlocking
 // catches both.
 import {
+  agentName,
   agentTarget,
   agentUnit,
   hostPlatform,
   runCommand,
   serviceCommand,
+  serviceDomain,
   type AgentKind,
   type ServiceOptions,
 } from "./platform.ts";
@@ -114,7 +116,7 @@ export function runtimeCapHint(
   options: ServiceOptions = {},
 ): string {
   if ((options.platform ?? hostPlatform) === "darwin")
-    return `inspect 'launchctl print ${agentTarget(kind, options.uid)}' and reload the expected plist with chezmoi apply`;
+    return `inspect 'launchctl print ${agentTarget(kind, serviceDomain(options), options.uid)}' and reload the expected plist with chezmoi apply`;
   const unit = agentUnit(kind);
   return `remove drop-ins under ~/.config/systemd/user/${unit}.d/ and run 'systemctl --user revert ${unit}' then 'chezmoi apply'`;
 }
@@ -127,7 +129,9 @@ export function readRuntimeCap(
 ): RuntimeCapResult {
   const darwin = (options.platform ?? hostPlatform) === "darwin";
   let result: RuntimeCapResult;
+  let hint = "";
   try {
+    if (darwin) hint = `; ${runtimeCapHint(kind, options)}`;
     const command = serviceCommand(kind, "cap", options);
     const show = (options.run ?? runCommand)(
       command.file,
@@ -139,7 +143,7 @@ export function readRuntimeCap(
       show.status !== 0 || show.timedOut
         ? {
             ok: false,
-            reason: `could not ${darwin ? "print" : "show"} ${agentUnit(kind)}${show.timedOut ? " (timed out)" : ""}`,
+            reason: `could not ${darwin ? "print" : "show"} ${agentName(kind, options)}${show.timedOut ? " (timed out)" : ""}`,
           }
         : darwin
           ? checkLaunchdCap(show.stdout, kind, options.env)
@@ -147,12 +151,7 @@ export function readRuntimeCap(
   } catch (error) {
     result = { ok: false, reason: (error as Error).message };
   }
-  return !result.ok && darwin
-    ? {
-        ok: false,
-        reason: `${result.reason}; ${runtimeCapHint(kind, options)}`,
-      }
-    : result;
+  return result.ok ? result : { ok: false, reason: `${result.reason}${hint}` };
 }
 
 export function checkRuntimeCap(

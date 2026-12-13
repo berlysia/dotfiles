@@ -260,6 +260,7 @@ for (const failure of [
   test(`darwin ${failure}: only a verified job receives the PAT`, async () => {
     const f = fixture();
     f.runner.platform = "darwin";
+    f.runner.domain = "gui";
     const bun = "/home/test/.local/share/mise/shims/bun";
     const lifetime = "/home/test/.local/share/gh-auth/lifetime.ts";
     f.runner.command = (file, args) => {

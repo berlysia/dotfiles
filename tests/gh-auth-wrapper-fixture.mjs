@@ -98,6 +98,7 @@ export async function setup() {
   copyFileSync(SOURCE_WRAPPER, wrapper);
   chmodSync(wrapper, 0o755);
 
+  writeFileSync(join(configHome, "gh-auth/launchd-domain"), "gui\n");
   writeFileSync(
     join(configHome, "gh-auth/config.json"),
     JSON.stringify({

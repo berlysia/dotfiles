@@ -89,6 +89,7 @@ test("platform restarts and checks the same gui job; print failures include an i
   const calls: string[][] = [];
   const options = {
     platform: "darwin" as const,
+    domain: "gui" as const,
     env: { HOME: "/home/test" },
     uid: 501,
     run: (file: string, args: string[]) => {

@@ -68,6 +68,13 @@ K1 の split の読み取りの項と、「決定しないこと」の最初の 
 - 監督は、上限が来るか launchd から SIGTERM を受けたら、自身の process group 全体に SIGTERM を送り、10 秒後も残っていれば SIGKILL を送る。子を別の group に移さないため、監督が先に停止しても launchd が group の残りを停止する。
 - plist は core dump を無効にし（`Core = 0`）、`AbandonProcessGroup` を書かず、`ExitTimeOut` を監督の猶予より長くする。`ExitTimeOut` が短いと、`bootout` で監督だけが停止し、SIGTERM を無視する子が残る。
 - 寿命の上限の確認は、起こし直した job の引数（bun、`lifetime.ts`、kind）を `launchctl print` で読んで行う。読めない、違う、のどちらでもトークンを渡さない。
+- 私用で、主にサーバとして使う Mac（chezmoi の `is_private_machine` が true、`mac_role` が `server`）では、3 つの agent を launchd の `user/<uid>` に登録する。それ以外の Mac では、従来どおり `gui/<uid>` に登録する。`gui/<uid>` は GUI にログインするまで存在せず、再起動後に SSH だけで使うと agent を起動できないためである。
+- 登録先は、template がこの 2 つから決めた 1 つの値を使う。TypeScript とシェルは、配置された `~/.config/gh-auth/launchd-domain` を読む。読めない、または `gui` と `user` のどちらでもないときは、既定に切り替えずに停止し、トークンを渡さない。
+- `user/<uid>` では、`keys unlock` と `chezmoi apply` が未登録の agent を登録する。起動時の自動登録は前提にしない。
+- 登録先を移すときは、前の登録を外して消えたことを確かめてから、新しい側に登録する。消えなければ新しい側を起動しない。同じ socket を使う agent が 2 つ並ぶと、トークンを持ったまま接続できない agent が残るためである。`keys lock` は、値によらず両方の登録先を見る。
+- `user/<uid>` で使う Mac では、1Password の承認を、Mac を直接使っているときは 1Password アプリに、SSH 経由のときは端末に求める。端末に求めるときは、gh-auth が呼ぶ `op` にだけ `OP_BIOMETRIC_UNLOCK_ENABLED=false` を渡し、`op account add` で加えたアカウントでサインインする。
+- 直接使っているとみなすのは、画面がロックされておらず、直近 60 秒以内にキーボードかマウスの入力があり、次のどちらかを満たすときに限る。Herdr の pane の中では、sshd の下にない Herdr のクライアントがある。それ以外では、GUI セッションの中にいて `SSH_CONNECTION` がない。判定できないときは端末に求める。端末のパスワード入力にはどちらからでも答えられるが、アプリの画面には SSH から答えられないためである。入力の有無まで見るのは、Herdr には両方のクライアントが同時につながっていることがあるためである。
+- `user/<uid>` の agent は、GUI からログアウトした後も、寿命の上限までトークンを持ち続けることがある。早く閉じるには `keys lock` を使う。ログアウト時に実際に残るかは未確認である。
 - 実行時 dir は、Linux が `$XDG_RUNTIME_DIR/gh-auth`、macOS が `~/.cache/gh-auth/run` である。
 - 実行時 dir は、mode 0700 で自身が持つ dir のときだけ使う。
 - ghtkn の unlock で passphrase を書く前に ghtkn の pid を 1 つに特定し、特定できなければ書かない。
@@ -96,6 +103,14 @@ K1 の split の読み取りの項と、「決定しないこと」の最初の 
 - 新しいマシンや apply の直後は、orgs.json の `orgs` を書くまで gh が 113 で停止する。書けば次の呼び出しから振り分けに使われ、agent の再起動は不要である。
 
 ## Amendments
+
+### 2026-12-13: サーバとして使う私用の Mac の agent を GUI ログインなしで使えるようにした
+
+再起動後に SSH だけで使うと `keys unlock` が失敗したため、K8 に launchd の登録先と `op` のサインイン方法を追加した。適用先を私用でサーバとして使う Mac に限ること、承認を SSH 経由なら端末に、直接なら GUI に求めることは、ユーザーの判断である。次の点は、2026-12-13 の時点で実機では未確認である。
+
+- この変更を配置した状態での、再起動から `keys unlock` までの動作
+- `user/<uid>` の ghtkn の agent がトークンを更新するときの TLS の検証
+- `LimitLoadToSessionType` が `Background` の plist が、ログイン時に自動で登録されるか
 
 ### 2026-11-10: agent が開くのを待つ手段を足した
 
