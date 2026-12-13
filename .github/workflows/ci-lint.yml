@@ -120,7 +120,11 @@ jobs:
       - name: Test lint-shell.sh
         run: bash tests/lint-shell/run.sh
 
-      - name: Run shellcheck
+      # LINT_SHELL_BASH32=docker also parses every file with the pinned bash 3.2 image, the bash
+      # that macOS runs for /bin/bash and /bin/sh.
+      - name: Run shellcheck and the bash 3.2 parse check
+        env:
+          LINT_SHELL_BASH32: docker
         run: ./scripts/lint-shell.sh
 
   # The two checks that install tools with mise. The shiori step writes MISE_GLOBAL_CONFIG_FILE to

@@ -9,6 +9,9 @@
 #   scripts/lint-shell.sh <path>...  check only these paths (relative to the repository
 #                                    root); each path is classified like a discovered file
 #
+# LINT_SHELL_BASH32 (auto, docker, off or a binary) also parses every file with bash 3.2; see
+# resolve_bash32 below.
+#
 # Exit codes: 0 all passed / 1 findings / 2 a required tool is missing or does not match
 # the pin (nothing was checked).
 #
@@ -155,6 +158,53 @@ resolve_shellcheck() {
 
 resolve_shellcheck
 
+# bash 3.2 parse check. macOS runs /bin/bash and every #!/bin/sh script with bash 3.2, which
+# rejects some syntax that newer bash, dash, zsh and shellcheck accept: a case pattern's bare `)`
+# inside a multi-line $( ) ends the substitution there. LINT_SHELL_BASH32 picks the parser:
+#   unset or auto  /bin/bash when it is 3.2 (macOS), otherwise skip the check
+#   docker         the bash 3.2 image pinned below (CI)
+#   off            skip the check
+#   <path>         a bash 3.2 binary
+readonly BASH32_IMAGE="bash:3.2@sha256:c96e207d53f6a1cd1758e53319fb534940b0715547f0db50b498e36db743015a"
+BASH32_MODE=off
+BASH32_BIN=
+# shellcheck disable=SC2016 # expanded by the probed bash
+is_bash32() {
+  [[ "$("$1" -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"' 2>/dev/null)" == 3.2 ]]
+}
+resolve_bash32() {
+  local want=${LINT_SHELL_BASH32:-auto}
+  case "$want" in
+    off) ;;
+    auto)
+      if [[ -x /bin/bash ]] && is_bash32 /bin/bash; then
+        BASH32_MODE=native
+        BASH32_BIN=/bin/bash
+      fi
+      ;;
+    docker)
+      if ! command -v docker >/dev/null 2>&1; then
+        echo -e "${RED}LINT_SHELL_BASH32=docker needs docker, which was not found${NC}"
+        exit 2
+      fi
+      BASH32_MODE=docker
+      ;;
+    *)
+      if [[ ! -x "$want" ]] || ! is_bash32 "$want"; then
+        echo -e "${RED}LINT_SHELL_BASH32=${want} is not a bash 3.2 binary${NC}"
+        exit 2
+      fi
+      BASH32_MODE=native
+      BASH32_BIN=$want
+      ;;
+  esac
+}
+resolve_bash32
+
+# Files for the bash 3.2 parse check, as "<label><TAB><path>" lines. A rendered template is
+# checked at its rendered path and reported under its source path.
+PARSE_LIST=()
+
 if [[ ${#TEMPLATE_FILES[@]} -gt 0 ]] && ! command -v chezmoi >/dev/null 2>&1; then
   echo -e "${RED}chezmoi is required to lint .sh.tmpl files but was not found${NC}"
   echo "Install chezmoi (https://www.chezmoi.io/install/) and re-run."
@@ -170,6 +220,7 @@ if [[ ${#SHELL_FILES[@]} -gt 0 ]]; then
   for file in "${SHELL_FILES[@]}"; do
     echo "Checking: $file"
     "$SHELLCHECK" -- "$file" || FAILED=1
+    PARSE_LIST+=("$file	$file")
   done
 fi
 
@@ -177,6 +228,7 @@ if [[ ${#SCRIPT_FILES[@]} -gt 0 ]]; then
   for file in "${SCRIPT_FILES[@]}"; do
     echo "Checking (shebang-detected): $file"
     "$SHELLCHECK" -- "$file" || FAILED=1
+    PARSE_LIST+=("$file	$file")
   done
 fi
 
@@ -233,6 +285,7 @@ if [[ ${#TEMPLATE_FILES[@]} -gt 0 ]]; then
       # --shell=bash forces shell detection for templates that may render
       # without a shebang on certain OS branches.
       out=$("$SHELLCHECK" --shell=bash -- "$rendered" 2>&1) || FAILED=1
+      PARSE_LIST+=("$repl	$rendered")
       if [[ -n "$out" ]]; then
         while IFS= read -r line; do
           relabelled=${line//"$rendered"/$repl}
@@ -247,11 +300,40 @@ if [[ ${#TEMPLATE_FILES[@]} -gt 0 ]]; then
   done
 fi
 
+# parse_all: reads "<label><TAB><path>" lines and runs `bash -n` on each path with the bash
+# given as $0, printing failures under the label. Exits 1 when any path fails.
+# It runs as a bash -c script under bash 3.2 itself, so it must stay bash 3.2 syntax.
+# shellcheck disable=SC2016 # expanded by the bash 3.2 that runs it
+readonly PARSE_ALL='rc=0
+while IFS="	" read -r label path; do
+  if ! out=$("$0" -n "$path" 2>&1); then
+    rc=1
+    printf "%s\n" "${out//"$path"/$label}"
+  fi
+done
+exit $rc'
+
+if [[ $BASH32_MODE != off && ${#PARSE_LIST[@]} -gt 0 ]]; then
+  echo ""
+  echo "Parsing ${#PARSE_LIST[@]} file(s) with bash 3.2 (${BASH32_MODE})..."
+  if [[ $BASH32_MODE == native ]]; then
+    printf '%s\n' "${PARSE_LIST[@]}" | "$BASH32_BIN" -c "$PARSE_ALL" "$BASH32_BIN" || FAILED=1
+  else
+    # The repository is mounted at the same path, and so is the render dir when it exists.
+    MOUNTS=(-v "${PWD}:${PWD}:ro")
+    if [[ -n "${TMPDIR_RENDER:-}" ]]; then
+      MOUNTS+=(-v "${TMPDIR_RENDER}:${TMPDIR_RENDER}:ro")
+    fi
+    printf '%s\n' "${PARSE_LIST[@]}" |
+      docker run --rm -i "${MOUNTS[@]}" -w "$PWD" "$BASH32_IMAGE" bash -c "$PARSE_ALL" bash || FAILED=1
+  fi
+fi
+
 echo ""
 if [[ $FAILED -eq 0 ]]; then
-  echo -e "${GREEN}✓ All shell scripts passed shellcheck${NC}"
+  echo -e "${GREEN}✓ All shell scripts passed shellcheck and the bash 3.2 parse check (when enabled)${NC}"
   exit 0
 else
-  echo -e "${RED}✗ Some shell scripts failed shellcheck${NC}"
+  echo -e "${RED}✗ Some shell scripts failed shellcheck or the bash 3.2 parse check${NC}"
   exit 1
 fi

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# A stand-in for bash 3.2 in lint-shell.sh tests. It reports version 3.2 to the probe, fails
+# `-n` on files holding the marker BASH32_BAD, and runs any other -c script with the real bash.
+case "$1" in
+  -n)
+    if grep -q BASH32_BAD "$2"; then
+      printf '%s: line 1: syntax error near unexpected token `;;'"'"'\n' "$2" >&2
+      exit 2
+    fi
+    ;;
+  -c)
+    case "$2" in
+      *BASH_VERSINFO*) echo 3.2 ;;
+      *) exec bash "$@" ;;
+    esac
+    ;;
+esac

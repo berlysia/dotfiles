@@ -46,6 +46,7 @@ run_lint() {
     STUB_LOG="$root/log" STUB_INSTALL_DIR="$TEST_DIR/stubs/install" \
     STUB_SHELLCHECK_RC="${STUB_SHELLCHECK_RC:-0}" STUB_SHELLCHECK_VERSION="${STUB_SHELLCHECK_VERSION:-0.11.0}" \
     STUB_MISE_WHERE_FAIL="${STUB_MISE_WHERE_FAIL:-}" STUB_CHEZMOI_FAIL_ON="${STUB_CHEZMOI_FAIL_ON:-}" \
+    LINT_SHELL_BASH32="${LINT_SHELL_BASH32:-off}" \
     bash "$root/scripts/lint-shell.sh" "$@" 2>&1) || RC=$?
 }
 log_of() { cat "$1/log" 2>/dev/null || true; }
@@ -149,6 +150,35 @@ test_render_dir_is_removed() {
   run_lint "$r"
   assert_contains "$OUT" "Checking (rendered: darwin)" "a render happened"
   assert_eq 0 "$(find "$r/.tmp-render" -mindepth 1 | wc -l | tr -d ' ')" "the render directory is removed on exit"
+}
+BASH32_STUB="$TEST_DIR/stubs/bash32/bash32"
+test_bash32_parse_failure_exits_1() {
+  local r; r=$(make_fixture)
+  printf '#!/bin/sh\n# BASH32_BAD\n' >"$r/b.sh"
+  LINT_SHELL_BASH32="$BASH32_STUB" run_lint "$r"
+  assert_eq 1 "$RC" "a file bash 3.2 cannot parse exits 1"
+  assert_contains "$OUT" "Parsing 4 file(s) with bash 3.2 (native)" "every discovered file is parsed"
+  assert_contains "$OUT" "./b.sh: line 1: syntax error" "the failing file is named"
+}
+test_bash32_template_failure_names_source() {
+  local r; r=$(make_fixture)
+  printf '#!/bin/sh\necho BASH32_BAD\n' >"$r/home/x.sh.tmpl"
+  LINT_SHELL_BASH32="$BASH32_STUB" run_lint "$r"
+  assert_eq 1 "$RC" "a rendered template bash 3.2 cannot parse exits 1"
+  assert_contains "$OUT" "./home/x.sh.tmpl (rendered: darwin): line 1: syntax error" "the source path and target are named"
+}
+test_bash32_off_skips() {
+  local r; r=$(make_fixture)
+  printf '#!/bin/sh\n# BASH32_BAD\n' >"$r/b.sh"
+  LINT_SHELL_BASH32=off run_lint "$r"
+  assert_eq 0 "$RC" "off skips the parse check"
+  assert_not_contains "$OUT" "with bash 3.2" "no parse line"
+}
+test_bash32_not_32_exits_2() {
+  local r; r=$(make_fixture)
+  LINT_SHELL_BASH32=/usr/bin/true run_lint "$r"
+  assert_eq 2 "$RC" "a binary that is not bash 3.2 exits 2"
+  assert_not_contains "$(log_of "$r")" "shellcheck [" "no file was checked"
 }
 
 count=0
