@@ -1,6 +1,6 @@
 ---
 name: disk-cleanup
-description: macOS のディスク空き容量が不足しているときに、削除可能な対象を探して削除する。容量が足りない、ディスクを空けたい、と依頼されたときに使う。特定のファイルを 1 つ削除するだけの依頼や、repo 内の生成物の整理には使わない。
+description: macOS のディスク空き容量が不足しているときに、削除可能な対象を探して削除する。容量が足りない、ディスクを空けたい、一時的に大きく空けたい、と依頼されたときに使う。特定のファイルを 1 つ削除するだけの依頼や、repo 内の生成物の整理には使わない。
 disable-model-invocation: true
 ---
 
@@ -18,6 +18,22 @@ disable-model-invocation: true
 3. 候補を下のテーブルで分類し、削除する対象を AskUserQuestion でユーザーに選んでもらう。再ダウンロードが必要なものと、作業内容が失われうるものは別の質問に分ける
 4. 選ばれた対象を削除し、再度 `df` で測定する。空き容量の増加には数分かかることがある
 
+## 一時的に大きく空けるとき
+
+「もっと大きく」「一時的に」と頼まれたら、あとで入れ直せるものまで候補を広げる。手順は上と同じで、次の 3 つを加える。
+
+1. **先に大物を見る**: `~` の外にもある。`xcrun simctl runtime list` と、`/System/Volumes/Data/System/Library/AssetsV2` の `du -xhd1` を確認する。シミュレータのランタイムは 1 つで約 8GB ある
+2. **実際に空く量で並べる**: `bun ~/.claude/skills/disk-cleanup/scripts/reclaimable.ts <dir>...` が、ディレクトリごとに `du` の値と、消して空く量を出す。`node_modules` は `find ~/workspace ~/worktrees ~/.local/share/chezmoi -name node_modules -type d -prune` で集める。クローンの共有先も一緒に消すと、表示より多く空く
+3. **戻し方を添えて選んでもらう**: 質問の選択肢ごとに、空く量、消している間に使えなくなるもの、戻すコマンドを書く
+
+| 対象                       | 消す前に確かめること                                                                    | 消し方                                                                    | 戻し方                                                            |
+| -------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| シミュレータのランタイム   | `Duplicate of` と出るものは使われていない。`Ready` のものは、iOS の開発を近くするか聞く | `xcrun simctl runtime delete <UUID>`。消した後に一覧を取り直す            | `xcodebuild -downloadPlatform iOS`                                |
+| dotfiles の `node_modules` | 更新のたびに古い版が `.bun` に残る。LaunchAgent の MCP サーバーが参照している           | ユーザーに、削除と `bun install --frozen-lockfile` を続けて実行してもらう | 同左                                                              |
+| 各 repo の `node_modules`  | lockfile があり、dev server などが動いていない                                          | ユーザーに `! /bin/rm -rf <path>/node_modules` を実行してもらう           | その repo のパッケージマネージャーで、lockfile を固定して install |
+
+ランタイムを消すと、それまで一覧に出ていなかった別の版が現れることがある。選んでもらった版と違うので、消す前にもう一度聞く。
+
 ## 候補と消し方
 
 | 対象                                                                          | 削除前の確認事項                                          | 削除方法                                                                                                         |
@@ -30,7 +46,7 @@ disable-model-invocation: true
 | Xcode                                                                         | 上の方針                                                  | iOS DeviceSupport と DerivedData を `rm -rf`、`xcrun simctl delete unavailable`                                  |
 | パッケージのキャッシュ                                                        | なし                                                      | `~/.npm/_npx` と `~/Library/Caches/mise/npm` を `rm -rf`、`bun pm cache rm`、`pnpm store prune`、`mise prune -y` |
 | docker                                                                        | `docker system df -v` の UNIQUE SIZE                      | `docker builder prune -af`                                                                                       |
-| しばらく触っていない repo の `node_modules`                                   | 最後のコミットの日付                                      | ユーザーに `! rm -rf <path>/node_modules` を実行してもらう                                                       |
+| しばらく触っていない repo の `node_modules`                                   | 最後のコミットの日付                                      | ユーザーに `! /bin/rm -rf <path>/node_modules` を実行してもらう                                                  |
 | macOS のゴミ箱（`~/.Trash`）                                                  | `ls -A ~/.Trash` の一覧をユーザーに示す                   | `osascript -e 'tell application "Finder" to empty trash'`                                                        |
 | gomi のゴミ箱（`~/.local/share/Trash`）                                       | `gomi --prune=0d --dry-run=text` の一覧                   | `gomi --prune=0d -f`。ほかの対象をすべて削除した後に行う                                                         |
 
@@ -42,7 +58,7 @@ disable-model-invocation: true
 
 ## 表示どおりには空かないもの
 
-`du` の値と、削除後に実際に増える空き容量は一致しないことが多い。見積もりには `du` を使わず、削除後の `df` で確認する。
+`du` の値と、削除後に実際に増える空き容量は一致しないことが多い。見積もりには `du` ではなく `scripts/reclaimable.ts` を使い、結果は削除後の `df` で確認する。
 
 - **APFS のクローン**: bun と pnpm は macOS で `node_modules` をクローンとして作成する。共有先が残っていれば、削除しても空き容量は増えない。2 repo の `node_modules` 約 1.4GB を削除して、空き容量が変わらなかった事例がある
 - **ハードリンク**: Linux の bun は、キャッシュから `node_modules` へハードリンクを張る。リンク数が 1 のファイルだけが、削除により空き容量が増える分である。`find <dir> -type f -links 1 -printf '%s\n'` の合計で見積もる
