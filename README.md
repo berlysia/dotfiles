@@ -33,6 +33,10 @@ GitHub Codespaces ではリポジトリルートの [`install.sh`](install.sh) �
 
 - `~/.local/bin` と `~/.local/.bin` が `$PATH` に追加される（[`home/dot_shell_common/path.sh`](home/dot_shell_common/path.sh)）。
 - 配置後の自作 CLI や管理スクリプトの一覧は `dotfiles tools` で確認できる。
+- 配置後の人のシェルでは、`chezmoi apply`・`update`・`init` の失敗を `dotfiles-feedback` に自動で送る（[`home/dot_shell_common/apply_report.sh`](home/dot_shell_common/apply_report.sh)）。
+  - 送るのは stderr の末尾である。送れない間は手元に溜め、`dotfiles-feedback` が使えるようになった後の最初のシェルで送る。
+  - 初回の apply も記録するには、`chezmoi init berlysia` の後に次のコマンドで apply する。
+    - `bash ~/.local/share/chezmoi/home/dot_local/bin/executable_dotfiles-apply-report run apply`
 
 主要な仕組みごとの詳細手順は次のドキュメントを参照する。
 

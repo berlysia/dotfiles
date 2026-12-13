@@ -1,0 +1,339 @@
+#!/bin/bash
+# dotfiles-apply-report: run chezmoi with its stderr recorded, and send failures to dotfiles-feedback.
+#
+#   dotfiles-apply-report run [CHEZMOI_ARG...]   run chezmoi, report a failure, then flush
+#   dotfiles-apply-report flush                  send saved reports when dotfiles-feedback works
+#   dotfiles-apply-report pending                print how many reports wait to be sent
+#
+# The human shells' `chezmoi` function (home/dot_shell_common/apply_report.sh) routes
+# apply/update/init here. On the first install, before anything is deployed, run this file from the
+# source checkout with bash (README). Reports are sent without asking (user's choice, 2026-12-13).
+#
+# Only stderr is recorded: stdin and stdout stay on the terminal, so chezmoi's prompts still work.
+# A report is kept under the state directory until dotfiles-feedback accepts it, because on a first
+# install bun, ~/.claude/hooks and gh do not exist yet. The same failure is not sent twice within a day.
+#
+# Must run on macOS's bash 3.2: no associative arrays, mapfile, ${var,,} or `wait -n`.
+
+set -u
+
+STATE_DIR="${DOTFILES_APPLY_REPORT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-apply-report}"
+LOG_DIR="$STATE_DIR/logs"
+PENDING_DIR="$STATE_DIR/pending"
+SENT_DIR="$STATE_DIR/sent"
+KEEP_LOGS=10
+TAIL_LINES=80
+TAIL_BYTES=5000
+RESEND_MINUTES=1440
+
+note() { printf 'dotfiles-apply-report: %s\n' "$*" >&2; }
+
+# Replace the home directory with ~ so reports do not carry the account name.
+mask_home() {
+    if [ -n "${HOME:-}" ] && [ "$HOME" != / ]; then
+        awk -v h="$HOME" '{ while ((i = index($0, h)) > 0) $0 = substr($0, 1, i - 1) "~" substr($0, i + length(h)); print }'
+    else
+        cat
+    fi
+}
+
+find_chezmoi() {
+    if [ -n "${DOTFILES_APPLY_REPORT_CHEZMOI:-}" ]; then
+        printf '%s\n' "$DOTFILES_APPLY_REPORT_CHEZMOI"
+        return 0
+    fi
+    command -v chezmoi 2>/dev/null
+}
+
+# First argument that is not a flag: chezmoi's subcommand.
+subcommand_of() {
+    local a
+    for a in "$@"; do
+        case "$a" in
+            -*) ;;
+            *) printf '%s\n' "$a"; return 0 ;;
+        esac
+    done
+    printf '\n'
+}
+
+# Lines worth calling errors when chezmoi itself exits 0 (run scripts that warn and continue).
+error_lines() {
+    grep -E -i '(^chezmoi: |(^|[^a-z])(error|fatal|failed|failure)([^a-z]|$)|エラー|失敗)' "$1" 2>/dev/null
+}
+
+working_tree() {
+    local chezmoi="$1" src
+    src="$("$chezmoi" source-path 2>/dev/null)" || return 1
+    [ -n "$src" ] || return 1
+    git -C "$src" rev-parse --show-toplevel 2>/dev/null
+}
+
+checksum() { cksum | awk '{ print $1 }'; }
+
+# Log names start with a UTC timestamp, so glob order is oldest first.
+prune_logs() {
+    local total=0 n=0 f
+    for f in "$LOG_DIR"/*.log; do
+        [ -f "$f" ] && total=$((total + 1))
+    done
+    for f in "$LOG_DIR"/*.log; do
+        [ -f "$f" ] || continue
+        [ $((total - n)) -le "$KEEP_LOGS" ] && break
+        rm -f "$f"
+        n=$((n + 1))
+    done
+    return 0
+}
+
+# check_shell_syntax OUT_FILE: parse the deployed shell start-up files without running them.
+check_shell_syntax() {
+    local out="$1" f
+    : >"$out"
+    if command -v bash >/dev/null 2>&1; then
+        for f in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME"/.shell_common/*.sh; do
+            [ -f "$f" ] || continue
+            bash -n "$f" >>"$out" 2>&1 || true
+        done
+    fi
+    if command -v zsh >/dev/null 2>&1; then
+        for f in "$HOME/.zshenv" "$HOME/.zshrc" "$HOME"/.zsh/*.zsh "$HOME"/.shell_common/*.sh; do
+            [ -f "$f" ] || continue
+            # bash_env.sh is read only by bash (BASH_ENV).
+            case "$f" in */bash_env.sh) continue ;; esac
+            zsh -n "$f" >>"$out" 2>&1 || true
+        done
+    fi
+    [ -s "$out" ]
+}
+
+# save_report STAGE SIGNATURE TITLE TARGET BODY_FILE
+save_report() {
+    local stage="$1" sig="$2" title="$3" target="$4" body="$5" dir
+    mkdir -p "$PENDING_DIR" || return 1
+    dir="$PENDING_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$sig"
+    mkdir -p "$dir" || return 1
+    printf '%s\n' "$stage" >"$dir/stage"
+    printf '%s\n' "$sig" >"$dir/signature"
+    printf '%s\n' "$title" >"$dir/title"
+    printf '%s\n' "$target" >"$dir/target"
+    cp "$body" "$dir/body"
+}
+
+# Title fragment: printable ASCII only, so a byte-based cut cannot split a character.
+title_fragment() {
+    LC_ALL=C tr -cd '\040-\176' | sed -e 's/^chezmoi: //' | cut -c1-56
+}
+
+# build_report STAGE RC ARGS_TEXT LOG_FILE DETAIL_FILE -> saves one pending report
+build_report() {
+    local stage="$1" rc="$2" args="$3" log="$4" detail="$5" chezmoi="$6"
+    local body sig first target script title version tree commit
+    body="$(mktemp "${TMPDIR:-/tmp}/apply-report.XXXXXX")" || return 1
+
+    first="$(head -n 1 "$detail")"
+    target="chezmoi apply"
+    script="$(grep -o -E 'run_[A-Za-z0-9_.-]+' "$detail" | head -n 1)"
+    [ -n "$script" ] && target="home/.chezmoiscripts/$script"
+    [ "$stage" = shell ] && target="$(printf '%s\n' "$first" | grep -o -E '\.?(shell_common|zsh)/[A-Za-z0-9_./-]+|\.(zshrc|zshenv|bashrc|bash_profile)' | head -n 1)"
+    [ -n "$target" ] || target="shell start-up files"
+
+    case "$stage" in
+        failed) title="chezmoi $args failed: $(printf '%s\n' "$first" | title_fragment)" ;;
+        warned) title="chezmoi $args warned: $(printf '%s\n' "$first" | title_fragment)" ;;
+        shell) title="shell start-up syntax error: $(printf '%s\n' "$first" | mask_home | title_fragment)" ;;
+    esac
+    title="$(printf '%s' "$title" | cut -c1-80)"
+
+    # Signature: the stage and the error lines with digits dropped, so timings and pids do not split it.
+    sig="$(
+        {
+            printf '%s\n' "$stage"
+            mask_home <"$detail" | tr -d '0-9'
+        } | checksum
+    )"
+
+    version="$("$chezmoi" --version 2>/dev/null | head -n 1)"
+    tree="$(working_tree "$chezmoi")"
+    commit=""
+    [ -n "$tree" ] && commit="$(git -C "$tree" rev-parse --short HEAD 2>/dev/null)"
+
+    {
+        echo "## 観察"
+        echo ""
+        echo "自動報告（dotfiles-apply-report）。"
+        echo ""
+        echo "- コマンド: \`chezmoi $args\`"
+        case "$stage" in
+            failed) echo "- 終了コード: $rc" ;;
+            warned) echo "- 終了コード: 0（stderr にエラーらしい行がある）" ;;
+            shell) echo "- apply は成功したが、配置したシェルの起動ファイルの構文検査（bash -n / zsh -n）が失敗した" ;;
+        esac
+        echo "- OS: $(uname -sm 2>/dev/null)"
+        [ -n "$version" ] && echo "- $version"
+        [ -n "$commit" ] && echo "- dotfiles の commit: $commit"
+        echo ""
+        echo "### エラーらしい行"
+        echo ""
+        echo '```'
+        mask_home <"$detail" | head -n 40
+        echo '```'
+        if [ "$stage" != shell ] && [ -s "$log" ]; then
+            echo ""
+            echo "### stderr の末尾（$TAIL_LINES 行まで）"
+            echo ""
+            echo '```'
+            tail -n "$TAIL_LINES" "$log" | mask_home | tail -c "$TAIL_BYTES"
+            echo '```'
+        fi
+        echo ""
+        echo "## 困ること"
+        echo ""
+        case "$stage" in
+            shell) echo "新しいシェルの起動時にエラーが出るか、設定の一部が読み込まれない。" ;;
+            *) echo "apply が途中で止まるか、一部の配置や導入が済んでいない。" ;;
+        esac
+        echo ""
+        echo "## 提案"
+        echo ""
+        echo "原因を調べ、同じ環境で再発しないように直す。手元の環境だけの問題なら、その旨を記録して閉じる。"
+    } >"$body"
+
+    save_report "$stage" "$sig" "$title" "$target" "$body"
+    local status=$?
+    rm -f "$body"
+    return "$status"
+}
+
+# A failure is sent again after a day if it is still there. Error lines from an apply that
+# succeeded are sent once only, so a noisy but harmless line does not open an issue every day.
+recently_sent() {
+    [ -f "$SENT_DIR/$1.once" ] && return 0
+    [ -f "$SENT_DIR/$1" ] || return 1
+    [ -n "$(find "$SENT_DIR/$1" -mmin "-$RESEND_MINUTES" 2>/dev/null)" ]
+}
+
+cmd_flush() {
+    local feedback chezmoi tree dir sig stage sent=0 kept=0
+    [ -d "$PENDING_DIR" ] || return 0
+    feedback="${DOTFILES_APPLY_REPORT_FEEDBACK:-$(command -v dotfiles-feedback 2>/dev/null)}"
+    chezmoi="$(find_chezmoi)"
+    tree=""
+    [ -n "$chezmoi" ] && tree="$(working_tree "$chezmoi")"
+    mkdir -p "$SENT_DIR" || return 1
+    for dir in "$PENDING_DIR"/*/; do
+        [ -d "$dir" ] || continue
+        dir="${dir%/}"
+        sig="$(cat "$dir/signature" 2>/dev/null)"
+        stage="$(cat "$dir/stage" 2>/dev/null)"
+        if [ -n "$sig" ] && recently_sent "$sig"; then
+            rm -rf "$dir"
+            continue
+        fi
+        # dotfiles-feedback picks the destination from the cwd's origin, so send from the checkout.
+        if [ -z "$feedback" ] || [ -z "$tree" ]; then
+            kept=$((kept + 1))
+            continue
+        fi
+        if (cd "$tree" && "$feedback" send \
+            "--title=$(cat "$dir/title")" \
+            "--target=$(cat "$dir/target")" \
+            --kind=bug <"$dir/body" >/dev/null); then
+            if [ -n "$sig" ]; then
+                case "$stage" in
+                    warned) touch "$SENT_DIR/$sig.once" ;;
+                    *) touch "$SENT_DIR/$sig" ;;
+                esac
+            fi
+            rm -rf "$dir"
+            sent=$((sent + 1))
+        else
+            kept=$((kept + 1))
+        fi
+    done
+    [ "$sent" -gt 0 ] && note "エラーを $sent 件 dotfiles-feedback に送った"
+    if [ "$kept" -gt 0 ]; then
+        note "エラーの報告 $kept 件を $PENDING_DIR に保存した（dotfiles-feedback が使えるようになったら送る）"
+    fi
+    return 0
+}
+
+cmd_pending() {
+    local n=0 dir
+    for dir in "$PENDING_DIR"/*/; do
+        [ -d "$dir" ] && n=$((n + 1))
+    done
+    printf '%s\n' "$n"
+}
+
+cmd_run() {
+    local chezmoi sub log fifo tee_pid rc detail args waited
+    chezmoi="$(find_chezmoi)"
+    if [ -z "$chezmoi" ]; then
+        note "chezmoi が見つからない（PATH に ~/.local/bin があるか確認する）"
+        return 127
+    fi
+    sub="$(subcommand_of "$@")"
+    case "$sub" in
+        apply | update | init) ;;
+        *) exec "$chezmoi" "$@" ;;
+    esac
+
+    if ! mkdir -p "$LOG_DIR" 2>/dev/null; then
+        exec "$chezmoi" "$@"
+    fi
+    log="$LOG_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+    fifo="$STATE_DIR/stderr.$$.fifo"
+    rm -f "$fifo"
+    if ! mkfifo "$fifo" 2>/dev/null; then
+        exec "$chezmoi" "$@"
+    fi
+    tee "$log" <"$fifo" >&2 &
+    tee_pid=$!
+    "$chezmoi" "$@" 2>"$fifo"
+    rc=$?
+    # A daemon that a run script started may still hold the pipe open. Wait a little, then go on
+    # without killing tee: the daemon would get SIGPIPE on its next write to stderr.
+    waited=0
+    while kill -0 "$tee_pid" 2>/dev/null && [ "$waited" -lt 30 ]; do
+        sleep 0.1
+        waited=$((waited + 1))
+    done
+    kill -0 "$tee_pid" 2>/dev/null || wait "$tee_pid" 2>/dev/null
+    rm -f "$fifo"
+
+    args="$(printf '%s ' "$@" | mask_home | sed -e 's/ $//')"
+    detail="$(mktemp "${TMPDIR:-/tmp}/apply-detail.XXXXXX")" || return "$rc"
+    if [ "$rc" -ne 0 ]; then
+        error_lines "$log" >"$detail"
+        [ -s "$detail" ] || tail -n 5 "$log" >"$detail"
+        [ -s "$detail" ] || echo "(stderr は空)" >"$detail"
+        build_report failed "$rc" "$args" "$log" "$detail" "$chezmoi"
+    elif error_lines "$log" >"$detail"; then
+        build_report warned 0 "$args" "$log" "$detail" "$chezmoi"
+    fi
+    if [ "$rc" -eq 0 ] && check_shell_syntax "$detail"; then
+        build_report shell 0 "$args" "$log" "$detail" "$chezmoi"
+    fi
+    rm -f "$detail"
+    prune_logs
+    cmd_flush
+    return "$rc"
+}
+
+case "${1:-}" in
+    run)
+        shift
+        [ "${1:-}" = -- ] && shift
+        cmd_run "$@"
+        ;;
+    flush) cmd_flush ;;
+    pending) cmd_pending ;;
+    -h | --help | help | "")
+        sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+        ;;
+    *)
+        note "unknown command: $1"
+        exit 2
+        ;;
+esac

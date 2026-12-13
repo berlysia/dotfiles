@@ -42,3 +42,6 @@ esac
 
 # shellcheck source=/dev/null
 [ -f "$SHELL_COMMON/ssh_route_status.sh" ] && . "$SHELL_COMMON/ssh_route_status.sh"
+
+# shellcheck source=/dev/null
+[ -f "$SHELL_COMMON/apply_report.sh" ] && . "$SHELL_COMMON/apply_report.sh"
