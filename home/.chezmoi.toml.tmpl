@@ -20,6 +20,11 @@ agent_vm = {{ stat "/etc/agent-vm" | not | not }}
 # Cloud development machines (docs/cloud-dev.md): "vm" when cloud-init wrote /etc/cloud-dev,
 # "codespaces" inside GitHub Codespaces, "" everywhere else.
 cloud_dev = {{ if stat "/etc/cloud-dev" }}"vm"{{ else if eq (env "CODESPACES") "true" }}"codespaces"{{ else }}""{{ end }}
+{{- if eq .chezmoi.os "darwin" }}
+# How this Mac is used, asked once by `chezmoi init`: "server" skips packages.darwin.desktop_casks.
+# A Mac whose config predates the question reads as "desktop" (the darwin installer uses dig).
+mac_role = {{ promptChoiceOnce . "mac_role" "How is this Mac used" (list "desktop" "server") "desktop" | quote }}
+{{- end }}
 
 [onepassword]
 prompt = false

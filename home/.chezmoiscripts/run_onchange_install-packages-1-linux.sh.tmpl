@@ -45,4 +45,15 @@ else
   run_installer https://starship.rs/install.sh --yes --bin-dir ~/.local/bin
 fi
 
+# herdr-core (hc), the terminal multiplexer for agent sessions: the official installer is the only
+# published route for macOS and Linux (no Homebrew formula or mise backend). Not `hc`: that short
+# name is too generic to prove herdr-core is there.
+if command -v herdr-core >/dev/null 2>&1 || [ -x "$HOME/.local/bin/herdr-core" ]; then
+  echo "herdr-core is already installed"
+else
+  echo "install herdr-core"
+  run_installer https://releases.herdr.dev/core/install.sh ||
+    echo "herdr-core was not installed; run: curl -fsSL https://releases.herdr.dev/core/install.sh | sh" >&2
+fi
+
 {{ end -}}
