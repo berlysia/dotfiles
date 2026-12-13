@@ -121,6 +121,16 @@ describe("ssh-route-mac", () => {
         path.join(shareSrc, "gh-auth"),
         path.join(home, ".local/share/gh-auth"),
       );
+      // launchd finds a job by user id, not by HOME: with the real launchctl,
+      // lock would restart this user's live agent and drop its keys.
+      const bin = path.join(ctx.root, "b");
+      const calls = path.join(ctx.root, "launchctl.log");
+      fs.mkdirSync(bin);
+      fs.writeFileSync(
+        path.join(bin, "launchctl"),
+        `#!/bin/sh\necho "$*" >> "${calls}"\nexit 113\n`,
+        { mode: 0o755 },
+      );
       const r = spawnSync(
         "bash",
         [path.join(home, ".local/share/ssh-route/keys-ssh.sh"), "lock"],
@@ -128,7 +138,7 @@ describe("ssh-route-mac", () => {
           encoding: "utf8",
           timeout: 20_000,
           env: {
-            PATH: `${path.dirname(realBun)}:/usr/bin:/bin`,
+            PATH: `${bin}:${path.dirname(realBun)}:/usr/bin:/bin`,
             HOME: home,
             XDG_RUNTIME_DIR: xdg,
           },
@@ -139,6 +149,7 @@ describe("ssh-route-mac", () => {
       assert.ok(fs.statSync(lockDir).isDirectory(), r.stderr);
       assert.equal(fs.statSync(lockDir).mode & 0o777, 0o700);
       assert.deepEqual(fs.readdirSync(xdg), []);
+      assert.match(fs.readFileSync(calls, "utf8"), /^print user\/\d+\//);
     },
   );
 
