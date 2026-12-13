@@ -19,7 +19,7 @@
 set -uo pipefail
 
 missing=()
-for dir in private-skills quipu casm{{ if dig "only_private" false . }} self-memory{{ end }}; do
+for dir in private-skills quipu casm{{ if dig "is_private_machine" false . }} self-memory{{ end }}; do
     [ -d "$HOME/.local/share/$dir/.git" ] || missing+=("$dir")
 done
 [ "${#missing[@]}" -gt 0 ] || exit 0

@@ -6,7 +6,7 @@
 #
 # Hash は「スクリプトが実際に消費する入力」を宣言する。第 3 項は下の
 # HOOKS_CONTENT でランタイム描画される結果であり、ソースのバイト列ではない。
-# include のままだと chezmoi データ (only_private 等) が変わってもハッシュが
+# include のままだと chezmoi データ (is_private_machine 等) が変わってもハッシュが
 # 動かず、再実行されないまま settings.json が古い状態で残る。
 #
 # 制約: .settings.hooks.json.tmpl に副作用を持つ template function

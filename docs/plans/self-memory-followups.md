@@ -23,7 +23,7 @@ awai は awai で利用者についての記憶を持つ。self-memory とは次
 
 ## 実機で確かめること
 
-- `chezmoi apply` の後、`only_private` の端末に `~/.local/share/self-memory` が clone されること。
+- `chezmoi apply` の後、`is_private_machine` の端末に `~/.local/share/self-memory` が clone されること。
 - 新しいセッションで Claude・Antigravity の開始時に索引が出ること、Codex が `self-memory index` を実行すること。
 - `agent-learnings status` に `repeats (14d)` の行が出ること。
 - 生活の事情の語の一覧の誤検知と見逃し: 初回の提案の候補を一覧に当て、当たった件を利用者に見せて確かめる。

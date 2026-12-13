@@ -24,16 +24,17 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
 
 マシンによって変わる値は [`home/.chezmoi.toml.tmpl`](home/.chezmoi.toml.tmpl) の `[data]` だけで決める。「私用か」「サーバか」「VM か」で動作を分けるときは、新しい判定を作らずにここの値を使う。
 
-| 値             | 意味                                                        | 決め方                         |
-| -------------- | ----------------------------------------------------------- | ------------------------------ |
-| `only_private` | 私用の機械なら `true`。会社の機械などは `false`             | `chezmoi init` が聞く          |
-| `mac_role`     | Mac の用途（`desktop` / `server`）                          | macOS で `chezmoi init` が聞く |
-| `agent_vm`     | `agent-vm` の中なら `true`                                  | 自動                           |
-| `cloud_dev`    | クラウドの開発機の種類（`vm` / `codespaces`、それ以外は空） | 自動                           |
+| 値                   | 意味                                                        | 決め方                         |
+| -------------------- | ----------------------------------------------------------- | ------------------------------ |
+| `is_private_machine` | 私用の機械なら `true`。会社の機械などは `false`             | `chezmoi init` が聞く          |
+| `mac_role`           | Mac の用途（`desktop` / `server`）                          | macOS で `chezmoi init` が聞く |
+| `agent_vm`           | `agent-vm` の中なら `true`                                  | 自動                           |
+| `cloud_dev`          | クラウドの開発機の種類（`vm` / `codespaces`、それ以外は空） | 自動                           |
 
-- 質問は `chezmoi init` のたびに出る。前回の答えが既定値で、変えるときは `chezmoi init` を流し直す。初回の既定値は `only_private` が `false`、`mac_role` が `desktop` である。VM とクラウドの開発機では `only_private` を聞かず `false` にする。
+- 質問は `chezmoi init` のたびに出る。前回の答えが既定値で、変えるときは `chezmoi init` を流し直す。初回の既定値は `is_private_machine` が `false`、`mac_role` が `desktop` である。VM とクラウドの開発機では `is_private_machine` を聞かず `false` にする。
+- `is_private_machine` の旧名は `only_private` である。旧名のままの私用の機械では `apply` が止まるので、`chezmoi init` を流し直す。旧名の値が質問の既定値になる。
 - 今の値は `chezmoi data`、使っている場所は `git grep <値の名前> -- home` で分かる。
-- `only_private` が `true` の macOS には、`packages.yaml` の `private_casks`（Tailscale のスタンドアロン版 `tailscale-app`、Dropbox、OrbStack）も入る。tailnet への参加（アプリでのサインイン）は手作業で行う（[`docs/tailnet-ssh.md`](docs/tailnet-ssh.md)）。
+- `is_private_machine` が `true` の macOS には、`packages.yaml` の `private_casks`（Tailscale のスタンドアロン版 `tailscale-app`、Dropbox、OrbStack）も入る。tailnet への参加（アプリでのサインイン）は手作業で行う（[`docs/tailnet-ssh.md`](docs/tailnet-ssh.md)）。
 - `mac_role` が `server` の Mac には、`packages.yaml` の `desktop_casks`（Slack などのチャットアプリ）を入れない。CLI とブラウザはどちらにも入る。
 
 ### 初回の前提

@@ -2,7 +2,7 @@
        that runs the hub: launchctl enable gui/$(id -u)/com.berlysia.casm-hub, then
        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist
        (docs/plans/casm-project.md). */ -}}
-{{- if and (eq .chezmoi.os "darwin") (dig "only_private" false .) -}}
+{{- if and (eq .chezmoi.os "darwin") (dig "is_private_machine" false .) -}}
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

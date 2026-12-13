@@ -21,8 +21,8 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
 
 #### マシンごとの出し分け
 
-- 私用か会社用か（private / work）、Mac の用途、VM かどうかは、`home/.chezmoi.toml.tmpl` の `[data]` にある `only_private`・`mac_role`・`agent_vm`・`cloud_dev` で分ける。意味と決め方は `README.md` の「マシンごとの設定」にある。新しいフラグやホスト名の判定を足す前に、これらで足りるかを確かめる。
-- テンプレートでは `dig "only_private" false .` のように既定値を付けて読む。`chezmoi init` を流し直していない機械には値がないことがある。
+- 私用か会社用か（private / work）、Mac の用途、VM かどうかは、`home/.chezmoi.toml.tmpl` の `[data]` にある `is_private_machine`・`mac_role`・`agent_vm`・`cloud_dev` で分ける。意味と決め方は `README.md` の「マシンごとの設定」にある。新しいフラグやホスト名の判定を足す前に、これらで足りるかを確かめる。
+- テンプレートでは `dig "is_private_machine" false .` のように既定値を付けて読む。`chezmoi init` を流し直していない機械には値がないことがある。
 
 #### ディレクトリ構造
 

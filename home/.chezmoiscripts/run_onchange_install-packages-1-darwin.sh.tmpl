@@ -6,7 +6,7 @@
 # packages.yaml casks hash: {{ .packages.darwin.casks | toJson | sha256sum }}
 {{- $desktop := ne (dig "mac_role" "desktop" .) "server" }}
 # packages.yaml desktop casks hash: {{ .packages.darwin.desktop_casks | toJson | sha256sum }} (installed: {{ $desktop }})
-{{- $private := dig "only_private" false . }}
+{{- $private := dig "is_private_machine" false . }}
 # packages.yaml private casks hash: {{ .packages.darwin.private_casks | toJson | sha256sum }} (installed: {{ $private }})
 
 {{ template "script-path.sh" . }}

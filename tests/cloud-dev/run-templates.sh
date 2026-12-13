@@ -28,25 +28,41 @@ test_config_template_derives_cloud_dev() {
   assert_contains "$(render_init CODESPACES=false)" 'cloud_dev = ""' "CODESPACES must be exactly true"
 }
 
-test_config_template_asks_only_private() {
+test_config_template_asks_is_private_machine() {
   if [[ -e /etc/cloud-dev || -e /etc/agent-vm ]]; then
-    record "SKIP this host never asks only_private"
+    record "SKIP this host never asks is_private_machine"
     return 0
   fi
   local tmpl="$TMP_BASE/with-terminal.tmpl" question='Is this a private machine' prev out
   # chezmoi 2.75.0 ignores execute-template --stdinisatty here, so put the terminal into the template.
   sed 's/stdinIsATTY/true/g' "$SRC/.chezmoi.toml.tmpl" >"$tmpl"
-  init_with() { # previous_only_private ("" for a first init) args...
+  init_with() { # previous_is_private_machine ("" for a first init) args...
     prev="$1"; shift
-    if [[ -n "$prev" ]]; then printf '[data]\nonly_private = %s\n' "$prev" >"$TMP_BASE/private.toml"; else : >"$TMP_BASE/private.toml"; fi
+    if [[ -n "$prev" ]]; then printf '[data]\nis_private_machine = %s\n' "$prev" >"$TMP_BASE/private.toml"; else : >"$TMP_BASE/private.toml"; fi
     env -u CODESPACES chezmoi --config "$TMP_BASE/private.toml" execute-template --source "$SRC" --init "$@" <"$tmpl"
   }
-  assert_contains "$(init_with '' --promptBool "$question=true")" 'only_private = true' "answering yes makes the machine private"
-  assert_contains "$(init_with true --promptBool "$question=false")" 'only_private = false' "answering no overrides the previous answer"
-  assert_contains "$(init_with '')" 'only_private = false' "an unanswered first init is not private"
-  assert_contains "$(init_with true)" 'only_private = true' "the previous answer is the default"
+  assert_contains "$(init_with '' --promptBool "$question=true")" 'is_private_machine = true' "answering yes makes the machine private"
+  assert_contains "$(init_with true --promptBool "$question=false")" 'is_private_machine = false' "answering no overrides the previous answer"
+  assert_contains "$(init_with '')" 'is_private_machine = false' "an unanswered first init is not private"
+  assert_contains "$(init_with true)" 'is_private_machine = true' "the previous answer is the default"
   out=$(env CODESPACES=true chezmoi --config "$TMP_BASE/private.toml" execute-template --source "$SRC" --init --promptBool "$question=true" <"$tmpl")
-  assert_contains "$out" 'only_private = false' "cloud machines are never private and are not asked"
+  assert_contains "$out" 'is_private_machine = false' "cloud machines are never private and are not asked"
+}
+
+test_former_only_private_name() {
+  local cfg="$TMP_BASE/former.toml" out status=0
+  printf '[data]\nonly_private = true\n' >"$cfg"
+  if [[ ! -e /etc/cloud-dev && ! -e /etc/agent-vm ]]; then
+    out=$(env -u CODESPACES chezmoi --config "$cfg" execute-template --source "$SRC" --init <"$SRC/.chezmoi.toml.tmpl")
+    assert_contains "$out" 'is_private_machine = true' "init carries the former only_private over"
+  fi
+  out=$(chezmoi --config "$cfg" execute-template --source "$SRC" <"$SRC/.chezmoiignore" 2>&1) || status=$?
+  assert_eq 1 "$status" "apply stops on a private machine that has only the former name"
+  assert_contains "$out" 'chezmoi init' "the stop names the recovery command"
+  printf '[data]\nonly_private = false\n' >"$cfg"
+  status=0
+  chezmoi --config "$cfg" execute-template --source "$SRC" <"$SRC/.chezmoiignore" >/dev/null 2>&1 || status=$?
+  assert_eq 0 "$status" "other machines are not stopped"
 }
 
 # The real init, since execute-template simulates the prompts and never reads stdin.
@@ -54,15 +70,15 @@ test_init_without_terminal_keeps_answers() {
   local dir="$TMP_BASE/no-tty" prev want status
   for prev in "" true; do
     rm -rf "$dir"; mkdir -p "$dir"
-    [[ -z "$prev" ]] || printf '[data]\nonly_private = true\nmac_role = "server"\n' >"$dir/chezmoi.toml"
+    [[ -z "$prev" ]] || printf '[data]\nis_private_machine = true\nmac_role = "server"\n' >"$dir/chezmoi.toml"
     status=0
     env -u CODESPACES chezmoi init --no-tty --source "$REPO_ROOT" --destination "$dir/home" --cache "$dir/cache" \
       --persistent-state "$dir/state.boltdb" --config "$dir/chezmoi.toml" --config-path "$dir/chezmoi.toml" \
       </dev/null >/dev/null 2>&1 || status=$?
-    assert_eq 0 "$status" "init without a terminal succeeds (previous only_private: ${prev:-none})"
+    assert_eq 0 "$status" "init without a terminal succeeds (previous is_private_machine: ${prev:-none})"
     want="${prev:-false}"
     [[ ! -e /etc/cloud-dev && ! -e /etc/agent-vm && "${CODESPACES:-}" != true ]] || want=false
-    assert_contains "$(cat "$dir/chezmoi.toml" 2>/dev/null)" "only_private = $want" "init without a terminal takes the default ($want)"
+    assert_contains "$(cat "$dir/chezmoi.toml" 2>/dev/null)" "is_private_machine = $want" "init without a terminal takes the default ($want)"
     if [[ "$(uname)" == Darwin && -n "$prev" ]]; then
       assert_contains "$(cat "$dir/chezmoi.toml")" 'mac_role = "server"' "init without a terminal keeps mac_role"
     fi
@@ -164,9 +180,9 @@ test_codespaces_allowlist_has_no_op_templates() {
 
 test_self_memory_external_only_on_private_hosts() {
   local priv pub
-  priv=$(render .chezmoiexternal.toml.tmpl '{"only_private":true}')
-  pub=$(render .chezmoiexternal.toml.tmpl '{"only_private":false}')
-  assert_contains "$priv" '[".local/share/self-memory"]' "only_private clones self-memory"
+  priv=$(render .chezmoiexternal.toml.tmpl '{"is_private_machine":true}')
+  pub=$(render .chezmoiexternal.toml.tmpl '{"is_private_machine":false}')
+  assert_contains "$priv" '[".local/share/self-memory"]' "is_private_machine clones self-memory"
   assert_contains "$priv" 'git@github.com:berlysia/self-memory.git' "self-memory uses the ssh URL"
   assert_not_contains "$pub" 'self-memory' "other hosts do not clone self-memory"
 }

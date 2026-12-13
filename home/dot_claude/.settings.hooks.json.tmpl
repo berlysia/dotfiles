@@ -1,5 +1,5 @@
 {{- $aa := dig "claude_hooks" "auto_approval" true . -}}
-{{- $priv := dig "only_private" false . -}}
+{{- $priv := dig "is_private_machine" false . -}}
 {
   "PreToolUse": [
     {
@@ -292,7 +292,7 @@
         {
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/session.ts"
-        }{{ if dig "only_private" false . }},
+        }{{ if dig "is_private_machine" false . }},
         {
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
@@ -366,7 +366,7 @@
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts Stop",
           "async": true
-        }{{ if dig "only_private" false . }},
+        }{{ if dig "is_private_machine" false . }},
         {
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",
@@ -460,7 +460,7 @@
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/speak-notification.ts Notification",
           "async": true
-        }{{ if dig "only_private" false . }},
+        }{{ if dig "is_private_machine" false . }},
         {
           "type": "command",
           "command": "bun --config=/dev/null --no-env-file --no-install {{ .chezmoi.homeDir }}/.claude/hooks/implementations/discord-notification.ts",

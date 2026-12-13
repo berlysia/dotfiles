@@ -19,14 +19,15 @@ umask = 0o022
 {{- $cloudDev := "" }}
 {{- if stat "/etc/cloud-dev" }}{{ $cloudDev = "vm" }}{{ else if eq (env "CODESPACES") "true" }}{{ $cloudDev = "codespaces" }}{{ end }}
 # Per-machine values. Templates read them with dig and a default; README.md lists what each one changes.
-# only_private: true on the user's own machines, false on others (a work Mac, for one). Asked on every
+# is_private_machine: true on the user's own machines, false on others (a work Mac, for one). Asked on every
 # `chezmoi init` with the previous answer as the default. Without a terminal the default is taken by
 # skipping the prompt (stdinIsATTY): prompt functions fail with EOF there instead of using it.
 # Not a list of host names: each new machine would need a commit before its first init.
 # VMs and cloud machines are never private, so they are not asked.
-{{- $private := and (not $agentVm) (eq $cloudDev "") (dig "only_private" false .) }}
+# only_private is the former name: its value is the first default (.chezmoiignore stops apply until init runs).
+{{- $private := and (not $agentVm) (eq $cloudDev "") (dig "is_private_machine" (dig "only_private" false .) .) }}
 {{- if and stdinIsATTY (not $agentVm) (eq $cloudDev "") }}{{ $private = promptBool "Is this a private machine" $private }}{{ end }}
-only_private = {{ $private }}
+is_private_machine = {{ $private }}
 agent_vm = {{ $agentVm }}
 # Cloud development machines (docs/cloud-dev.md): "vm" when cloud-init wrote /etc/cloud-dev,
 # "codespaces" inside GitHub Codespaces, "" everywhere else.
