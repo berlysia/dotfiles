@@ -35,7 +35,7 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
 - `is_private_machine` の旧名は `only_private` である。旧名のままの私用の機械では `apply` が止まるので、`chezmoi init` を流し直す。旧名の値が質問の既定値になる。
 - 今の値は `chezmoi data`、使っている場所は `git grep <値の名前> -- home` で分かる。
 - `is_private_machine` が `true` の macOS には、`packages.yaml` の `private_casks`（Tailscale のスタンドアロン版 `tailscale-app`、Dropbox、OrbStack）も入る。tailnet への参加（アプリでのサインイン）は手作業で行う（[`docs/tailnet-ssh.md`](docs/tailnet-ssh.md)）。
-- `is_private_machine` が `true` で `mac_role` が `server` の Mac では、gh-auth の agent が GUI ログインなしで動く。1Password の承認は、Mac を直接使っていればアプリに、SSH 経由なら端末に出る。端末で承認するには、Mac ごとに 1 回 `OP_BIOMETRIC_UNLOCK_ENABLED=false op account add` を実行する。アプリで承認するには、1Password の設定で CLI 連携をオンにする（[ADR-0077](docs/decisions/0077-gh-auth-token-reach.md) の K8）。
+- `is_private_machine` が `true` で `mac_role` が `server` の Mac では、gh-auth の agent と共有の MCP サーバーが GUI ログインなしで動く。1Password の承認は、Mac を直接使っていればアプリに、SSH 経由なら端末に出る。端末で承認するには、Mac ごとに 1 回 `OP_BIOMETRIC_UNLOCK_ENABLED=false op account add` を実行する。アプリで承認するには、1Password の設定で CLI 連携をオンにする（[ADR-0077](docs/decisions/0077-gh-auth-token-reach.md) の K8）。
 - `mac_role` が `server` の Mac には、`packages.yaml` の `desktop_casks`（Slack などのチャットアプリ）を入れない。CLI とブラウザはどちらにも入る。
 
 ### 初回の前提

@@ -1,4 +1,4 @@
-{{- /* The launchd domain of the gh-auth agents: "user" on private Macs whose mac_role is "server"
+{{- /* The launchd domain of the gh-auth agents and the shared MCP servers: "user" on private Macs whose mac_role is "server"
        (used over SSH, often with nobody logged in at the screen), "gui" elsewhere (ADR-0077 K8).
        Why a wrong type fails: a quoted "false" is truthy in a plain `if` and would move the agents. */ -}}
 {{- $private := dig "is_private_machine" false . -}}
