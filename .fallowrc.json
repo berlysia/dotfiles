@@ -7,9 +7,7 @@
   "ignoreDependencies": [
     "@mizchi/lsmcp",
     "@playwright/mcp",
-    "@upstash/context7-mcp",
     "chrome-devtools-mcp",
-    "supergateway",
     "tree-sitter-bash"
   ]
 }

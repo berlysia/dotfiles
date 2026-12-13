@@ -1,8 +1,6 @@
 {{ if ne .chezmoi.os "windows" -}}
 #!/bin/bash
 # Installs the chezmoi source tree's own node_modules from bun.lock.
-# Consumers include the MCP launchd agents, which run
-# node_modules/.bin/supergateway from this tree.
 #
 # Placement (do not move or rename without updating
 # scripts/smoke-provisioning-invariants.sh):
@@ -10,8 +8,7 @@
 #   one pinned by the ~/.config/mise/config.toml that this same apply deployed.
 #   The old ASCII-phase script ran before that file was written and failed on
 #   a lockfile the previous bun could not parse, which aborted every apply.
-#   Sorting ahead of run_after_reload-mcp-launchd keeps supergateway current
-#   before the agents reload. See docs/decisions/0017-provisioning-after-deploy.md.
+#   See docs/decisions/0017-provisioning-after-deploy.md.
 #
 # Runs on every apply: a satisfied `bun install --frozen-lockfile` takes about
 # 10-90ms and is itself the accurate check of whether node_modules matches

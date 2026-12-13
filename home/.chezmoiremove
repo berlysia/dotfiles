@@ -105,3 +105,7 @@ Library/LaunchAgents/com.berlysia.distill-insights.plist
 .claude/hooks/tests/unit/webhook-notification.test.ts
 .claude/hooks/tests/heavy/webhook-notification.test.ts
 .claude/.discord-forum-threads.json
+Library/LaunchAgents/com.berlysia.mcp-readability.plist
+Library/LaunchAgents/com.berlysia.mcp-context7.plist
+Library/LaunchAgents/com.berlysia.mcp-drawio.plist
+.cache/mcp-launchd

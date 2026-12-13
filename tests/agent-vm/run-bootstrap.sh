@@ -328,7 +328,7 @@ test_golden_with_an_empty_browsers_mount_keeps_browser_mcp_through_seal() {
   mkdir -p "$TMP_ROOT/golden-browsers"; export AGENT_VM_BROWSERS_ROOT="$TMP_ROOT/golden-browsers"
   bash "$BOOTSTRAP" 1 v1:abc "$SRC" >/dev/null 2>&1
   bash "$SEAL" >/dev/null 2>&1
-  assert_eq '["chrome-devtools","context7","excalidraw","playwright","readability"]' "$(jq -c '.mcpServers | keys' "$HOME/.claude.json")" \
+  assert_eq '["chrome-devtools","excalidraw","playwright"]' "$(jq -c '.mcpServers | keys' "$HOME/.claude.json")" \
     "an empty browsers mount keeps the browser MCP servers, also after the seal"
 }
 test_seal_empties_machine_id_and_drops_random_seed() {
@@ -382,7 +382,7 @@ test_bootstrap_filters_after_apply_and_before_recording() {
   setup_vm_env; place_generated_configs
   bash "$BOOTSTRAP" 1 v1:abc "$SRC" >/dev/null 2>&1
   assert_not_contains "$(cat "$HOME/.claude/settings.json")" "speak-notification" "settings filtered after apply"
-  assert_eq '["context7","excalidraw","readability"]' "$(jq -c '.mcpServers | keys' "$HOME/.claude.json")" "Claude MCP filtered after apply"
+  assert_eq '["excalidraw"]' "$(jq -c '.mcpServers | keys' "$HOME/.claude.json")" "Claude MCP filtered after apply"
   assert_eq '{"id":"keep-me"}' "$(jq -c '.oauthAccount' "$HOME/.claude.json")" "Claude login state survives"
   assert_not_contains "$(cat "$HOME/.codex/config.toml")" "playwright" "codex MCP filtered after apply"
   assert_eq 600 "$(stat -c %a "$HOME/.claude.json")" ".claude.json keeps mode 600"
@@ -392,13 +392,13 @@ test_bootstrap_filters_after_apply_and_before_recording() {
 test_claude_keeps_browser_mcp_but_codex_does_not() {
   setup_vm_env; place_generated_configs; mkdir -p "$TMP_ROOT/browsers"; export AGENT_VM_BROWSERS_ROOT="$TMP_ROOT/browsers"
   bash "$BOOTSTRAP" 1 v1:abc "$SRC" >/dev/null 2>&1
-  assert_eq '["chrome-devtools","context7","excalidraw","playwright","readability"]' "$(jq -c '.mcpServers | keys' "$HOME/.claude.json")" "Claude keeps the browser MCP servers"
+  assert_eq '["chrome-devtools","excalidraw","playwright"]' "$(jq -c '.mcpServers | keys' "$HOME/.claude.json")" "Claude keeps the browser MCP servers"
   assert_not_contains "$(cat "$HOME/.codex/config.toml")" "playwright" "Codex still drops playwright"
 }
 test_browser_mcp_dropped_on_a_machine_without_the_mount() {
   setup_vm_env; place_generated_configs; export AGENT_VM_BROWSERS_ROOT="$TMP_ROOT/no-such-mount"
   bash "$BOOTSTRAP" 1 v1:abc "$SRC" >/dev/null 2>&1
-  assert_eq '["context7","excalidraw","readability"]' "$(jq -c '.mcpServers | keys' "$HOME/.claude.json")" "no mount: browser MCP servers are dropped"
+  assert_eq '["excalidraw"]' "$(jq -c '.mcpServers | keys' "$HOME/.claude.json")" "no mount: browser MCP servers are dropped"
 }
 test_browser_apt_list_is_exact() {
   # What bootstrap actually asks dpkg about on a machine with the mount, so the test sees behaviour, not source text.

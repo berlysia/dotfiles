@@ -49,9 +49,7 @@
       "Bash(apm list *)",
       "Bash(apm deps *)",
       "Bash(apm --help)",
-      "Bash(apm --version)",
-      "mcp__readability__read_url_content_as_markdown",
-      "mcp__context7__resolve-library-id"
+      "Bash(apm --version)"
     ],
     "deny": [
       "Edit(~/.claude/settings*.json)",

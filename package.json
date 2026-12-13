@@ -42,9 +42,7 @@
   },
   "dependencies": {
     "@playwright/mcp": "0.0.86",
-    "@upstash/context7-mcp": "4.9.2",
-    "chrome-devtools-mcp": "1.15.0",
-    "supergateway": "4.4.0"
+    "chrome-devtools-mcp": "1.15.0"
   },
   "devDependencies": {
     "@mizchi/lsmcp": "0.10.0",
