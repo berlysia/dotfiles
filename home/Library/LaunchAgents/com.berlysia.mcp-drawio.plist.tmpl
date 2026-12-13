@@ -12,6 +12,8 @@
         <string>pnpm dlx @drawio/mcp@{{ output "jq" "-r" ".dependencies[\"@drawio/mcp\"]" (joinPath .chezmoi.workingTree "package.json") | trim }}</string>
         <string>--port</string>
         <string>18103</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
         <string>--logLevel</string>
         <string>info</string>
         <string>--healthEndpoint</string>

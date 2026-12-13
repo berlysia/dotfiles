@@ -12,6 +12,8 @@
         <string>pnpm dlx @mizchi/readability@{{ output "jq" "-r" ".dependencies[\"@mizchi/readability\"]" (joinPath .chezmoi.workingTree "home/dot_claude/package.json") | trim }} --mcp</string>
         <string>--port</string>
         <string>18101</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
         <string>--logLevel</string>
         <string>info</string>
         <string>--healthEndpoint</string>

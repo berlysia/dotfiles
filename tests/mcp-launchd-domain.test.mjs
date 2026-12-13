@@ -52,7 +52,7 @@ function render(root, template, data) {
 
 // launchctl keeps each loaded job as a file. curl reports a port healthy while
 // either domain has its job loaded, as a job left in the wrong domain would be.
-function reload(t, data, loadedIn) {
+function reload(t, data, loadedIn, { again = false, editPlist } = {}) {
   const root = tempDir(t);
   const bin = path.join(root, "bin");
   fs.mkdirSync(bin);
@@ -98,17 +98,32 @@ esac`,
     ".chezmoiscripts/run_after_reload-mcp-launchd.sh.tmpl",
     data,
   );
-  const result = spawnSync("bash", ["-c", script], {
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root },
-    encoding: "utf8",
-    timeout: 5000,
-  });
-  assert.equal(result.status, 0, result.stderr);
+  const run = () => {
+    const result = spawnSync("bash", ["-c", script], {
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const log = path.join(root, "log");
+    const calls = fs.readFileSync(log, "utf8").split("\n");
+    fs.rmSync(log);
+    return calls
+      .filter((call) => call.startsWith("bootstrap "))
+      .map((call) => path.basename(call, ".plist"));
+  };
+  const first = run();
+  if (editPlist)
+    fs.writeFileSync(
+      path.join(root, `Library/LaunchAgents/${editPlist}.plist`),
+      "edited",
+    );
+  const second = again ? run() : undefined;
   const jobs = (domain) => {
     const dir = path.join(root, `jobs/${domain}/${uid}`);
     return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
   };
-  return { gui: jobs("gui"), user: jobs("user") };
+  return { gui: jobs("gui"), user: jobs("user"), first, second };
 }
 
 for (const [name, data, domain, other] of [
@@ -129,6 +144,19 @@ for (const [name, data, domain, other] of [
 }
 
 test(
+  "healthy jobs are loaded once when nothing is recorded, then only when their plist changes",
+  { skip: !hasChezmoi },
+  (t) => {
+    const { first, second } = reload(t, SERVER, "user", {
+      again: true,
+      editPlist: LABELS[1],
+    });
+    assert.deepEqual(first, LABELS);
+    assert.deepEqual(second, [LABELS[1]]);
+  },
+);
+
+test(
   "the MCP plists are limited to a Background session only on a server Mac",
   { skip: !hasChezmoi || spawnSync("jq", ["--version"]).status !== 0 },
   (t) => {
@@ -139,6 +167,28 @@ test(
         /<key>LimitLoadToSessionType<\/key>\s*<string>Background<\/string>/;
       assert.match(render(root, template, SERVER), background);
       assert.doesNotMatch(render(root, template, DESKTOP), background);
+    }
+  },
+);
+
+test(
+  "the MCP servers accept connections from this machine only",
+  { skip: !hasChezmoi || spawnSync("jq", ["--version"]).status !== 0 },
+  (t) => {
+    // Without --host supergateway listens on every interface, and these
+    // servers ask for no key.
+    const root = tempDir(t);
+    for (const label of LABELS) {
+      const plist = render(
+        root,
+        `Library/LaunchAgents/${label}.plist.tmpl`,
+        SERVER,
+      );
+      assert.match(
+        plist,
+        /<string>--host<\/string>\s*<string>127\.0\.0\.1<\/string>/,
+        label,
+      );
     }
   },
 );
