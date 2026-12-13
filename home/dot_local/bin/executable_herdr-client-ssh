@@ -247,8 +247,8 @@ rows=$(
     interop=$(env_value "$dir/environ" WSL_INTEROP)
     seen=
     case "$(readlink "$dir/fd/0" 2>/dev/null)" in
-      '' | socket:* | pipe:* | anon_inode:* | /dev/null) ;;
-      *) seen=$(stat -L -c %X "$dir/fd/0" 2>/dev/null) ;;
+      ('' | socket:* | pipe:* | anon_inode:* | /dev/null) ;;
+      (*) seen=$(stat -L -c %X "$dir/fd/0" 2>/dev/null) ;;
     esac
     printf '%s\t%s\t%s\n' "$seen" "$conn" "$interop"
   done
