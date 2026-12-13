@@ -22,15 +22,12 @@ const setOrUnset = (key: string, value: string, flag: Flag): string =>
 // execute-template has no data override, so the data is rewritten in the template itself.
 function render(
   autoApproval: Flag,
-  onlyPrivate: boolean,
 ): Record<string, { matcher?: string; hooks: { command: string }[] }[]> {
-  const prefix =
-    setOrUnset(
-      "claude_hooks",
-      `(dict "auto_approval" ${autoApproval})`,
-      autoApproval,
-    ) +
-    setOrUnset("is_private_machine", "true", onlyPrivate ? true : "missing");
+  const prefix = setOrUnset(
+    "claude_hooks",
+    `(dict "auto_approval" ${autoApproval})`,
+    autoApproval,
+  );
   const result = spawnSync("chezmoi", ["execute-template", "--with-stdin"], {
     input: prefix + readFileSync(TMPL, "utf8"),
     encoding: "utf8",
@@ -55,119 +52,113 @@ describe(
   { skip: !hasChezmoi && "chezmoi is not on PATH" },
   () => {
     for (const autoApproval of [true, false, "missing"] as const) {
-      for (const onlyPrivate of [true, false]) {
-        it(`auto_approval=${autoApproval} is_private_machine=${onlyPrivate}`, () => {
-          const hooks = render(autoApproval, onlyPrivate);
-          const pre = names(hooks["PreToolUse"]);
-          const perm = names(hooks["PermissionRequest"]);
-          const on = autoApproval !== false;
+      it(`auto_approval=${autoApproval}`, () => {
+        const hooks = render(autoApproval);
+        const pre = names(hooks["PreToolUse"]);
+        const perm = names(hooks["PermissionRequest"]);
+        const on = autoApproval !== false;
 
-          strictEqual(pre.includes("auto-approve"), on);
-          strictEqual(pre.includes("home-destruction-guard"), !on);
-          deepStrictEqual(
-            perm,
-            on ? ["permission-auto-approve", "permission-llm-evaluator"] : [],
-          );
-          strictEqual("PermissionRequest" in hooks, on);
+        strictEqual(pre.includes("auto-approve"), on);
+        strictEqual(pre.includes("home-destruction-guard"), !on);
+        deepStrictEqual(
+          perm,
+          on ? ["permission-auto-approve", "permission-llm-evaluator"] : [],
+        );
+        strictEqual("PermissionRequest" in hooks, on);
 
-          const timeGroup = hooks["PreToolUse"]?.find((g) =>
-            g.hooks[0]?.command.startsWith("echo "),
-          );
-          ok(timeGroup, "the Current time hook stays registered");
-          strictEqual(timeGroup.hooks.length, on ? 2 : 1);
+        const timeGroup = hooks["PreToolUse"]?.find((g) =>
+          g.hooks[0]?.command.startsWith("echo "),
+        );
+        ok(timeGroup, "the Current time hook stays registered");
+        strictEqual(timeGroup.hooks.length, on ? 2 : 1);
 
-          // 常に登録する（is_private_machine / auto_approval の条件の外）。終了を待たせない
-          const sessionEnd = hooks["SessionEnd"] ?? [];
-          deepStrictEqual(names(sessionEnd), ["learnings-session-end"]);
+        // 常に登録する（auto_approval の条件の外）。終了を待たせない
+        const sessionEnd = hooks["SessionEnd"] ?? [];
+        deepStrictEqual(names(sessionEnd), ["learnings-session-end"]);
+        strictEqual(
+          (sessionEnd[0]?.hooks[0] as { async?: boolean }).async,
+          true,
+        );
+
+        // compaction-testament は同期で compact を待たせ、learnings は待たせない
+        const preCompact = hooks["PreCompact"] ?? [];
+        deepStrictEqual(names(preCompact), [
+          "compaction-testament",
+          "learnings-session-end",
+        ]);
+        strictEqual(
+          (preCompact[0]?.hooks[1] as { async?: boolean }).async,
+          true,
+        );
+        // ほかのイベント（PostToolUse など毎回走るもの）には登録しない
+        deepStrictEqual(
+          Object.keys(hooks).filter((event) =>
+            names(hooks[event] ?? []).includes("learnings-session-end"),
+          ),
+          ["SessionEnd", "PreCompact"],
+        );
+
+        // The fail-closed guards share one run-guard process
+        // (pretool-guards); home-destruction-guard joins only while
+        // auto-approve is off.
+        const guardGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
+          names([g]).includes("pretool-guards"),
+        );
+        strictEqual(guardGroups.length, 1);
+        const guardHook = guardGroups[0]?.hooks[0];
+        ok(guardHook);
+        strictEqual(guardGroups[0]?.hooks.length, 1);
+        ok(guardHook.command.includes("/run-guard.sh "), guardHook.command);
+        ok(guardHook.command.endsWith("|| exit 2"));
+        deepStrictEqual(
+          names(guardGroups),
+          on
+            ? ["pretool-guards", "document-workflow-guard", "deny-node-modules"]
+            : [
+                "pretool-guards",
+                "document-workflow-guard",
+                "deny-node-modules",
+                "home-destruction-guard",
+              ],
+        );
+        for (const guard of [
+          "document-workflow-guard",
+          "deny-node-modules",
+          "home-destruction-guard",
+        ]) {
           strictEqual(
-            (sessionEnd[0]?.hooks[0] as { async?: boolean }).async,
-            true,
+            pre.filter((n) => n === guard).length,
+            guard === "home-destruction-guard" && on ? 0 : 1,
+            `${guard} is registered once`,
           );
+        }
 
-          // compaction-testament は同期で compact を待たせ、learnings は待たせない
-          const preCompact = hooks["PreCompact"] ?? [];
-          deepStrictEqual(names(preCompact), [
-            "compaction-testament",
-            "learnings-session-end",
-          ]);
-          strictEqual(
-            (preCompact[0]?.hooks[1] as { async?: boolean }).async,
-            true,
-          );
-          // ほかのイベント（PostToolUse など毎回走るもの）には登録しない
-          deepStrictEqual(
-            Object.keys(hooks).filter((event) =>
-              names(hooks[event] ?? []).includes("learnings-session-end"),
-            ),
-            ["SessionEnd", "PreCompact"],
-          );
-
-          // The fail-closed guards share one run-guard process
-          // (pretool-guards); home-destruction-guard joins only while
-          // auto-approve is off.
-          const guardGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
-            names([g]).includes("pretool-guards"),
-          );
-          strictEqual(guardGroups.length, 1);
-          const guardHook = guardGroups[0]?.hooks[0];
-          ok(guardHook);
-          strictEqual(guardGroups[0]?.hooks.length, 1);
-          ok(guardHook.command.includes("/run-guard.sh "), guardHook.command);
-          ok(guardHook.command.endsWith("|| exit 2"));
-          deepStrictEqual(
-            names(guardGroups),
-            on
-              ? [
-                  "pretool-guards",
-                  "document-workflow-guard",
-                  "deny-node-modules",
-                ]
-              : [
-                  "pretool-guards",
-                  "document-workflow-guard",
-                  "deny-node-modules",
-                  "home-destruction-guard",
-                ],
-          );
-          for (const guard of [
-            "document-workflow-guard",
-            "deny-node-modules",
-            "home-destruction-guard",
-          ]) {
-            strictEqual(
-              pre.filter((n) => n === guard).length,
-              guard === "home-destruction-guard" && on ? 0 : 1,
-              `${guard} is registered once`,
-            );
-          }
-
-          // pretool-advisory（block-mise-direct-exec などをまとめた fail-open の
-          // hook）は auto_approval / is_private_machine に関係なく常に有効
-          const advisoryGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
-            names([g]).includes("pretool-advisory"),
-          );
-          strictEqual(advisoryGroups.length, 1);
-          strictEqual(advisoryGroups[0]?.matcher, "");
-          strictEqual(advisoryGroups[0]?.hooks.length, 1);
-          const advisoryHook = advisoryGroups[0]?.hooks[0] as
-            | { command: string; timeout?: number }
-            | undefined;
-          ok(advisoryHook);
-          ok(
-            /\/\.claude\/hooks\/implementations\/pretool-advisory\.ts$/.test(
-              advisoryHook.command,
-            ),
+        // pretool-advisory（block-mise-direct-exec などをまとめた fail-open の
+        // hook）は auto_approval に関係なく常に有効
+        const advisoryGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
+          names([g]).includes("pretool-advisory"),
+        );
+        strictEqual(advisoryGroups.length, 1);
+        strictEqual(advisoryGroups[0]?.matcher, "");
+        strictEqual(advisoryGroups[0]?.hooks.length, 1);
+        const advisoryHook = advisoryGroups[0]?.hooks[0] as
+          | { command: string; timeout?: number }
+          | undefined;
+        ok(advisoryHook);
+        ok(
+          /\/\.claude\/hooks\/implementations\/pretool-advisory\.ts$/.test(
             advisoryHook.command,
-          );
-          ok(!advisoryHook.command.includes("run-guard.sh"));
-          ok(!advisoryHook.command.includes("|| exit 2"));
-          strictEqual(advisoryHook.timeout, 10);
-          // まとめた hook は PreToolUse に個別に登録しない（二重に動くため）
-          for (const sub of SUB_HOOKS) {
-            ok(!pre.includes(sub.name), `${sub.name} is registered directly`);
-          }
-        });
-      }
+          ),
+          advisoryHook.command,
+        );
+        ok(!advisoryHook.command.includes("run-guard.sh"));
+        ok(!advisoryHook.command.includes("|| exit 2"));
+        strictEqual(advisoryHook.timeout, 10);
+        // まとめた hook は PreToolUse に個別に登録しない（二重に動くため）
+        for (const sub of SUB_HOOKS) {
+          ok(!pre.includes(sub.name), `${sub.name} is registered directly`);
+        }
+      });
     }
   },
 );
@@ -180,7 +171,7 @@ describe(
       // cc-hooks-ts rejects the input of an undeclared event before run()
       // starts, so such a registration fails on every call.
       const registered = [true, false].flatMap((autoApproval) =>
-        Object.entries(render(autoApproval, true)).flatMap(([event, groups]) =>
+        Object.entries(render(autoApproval)).flatMap(([event, groups]) =>
           names(groups).map((name) => ({ event, name })),
         ),
       );
@@ -206,7 +197,7 @@ describe(
   { skip: !hasChezmoi && "chezmoi is not on PATH" },
   () => {
     it("E04: worktree events map to their entries with timeout 240 and the canonical command", () => {
-      const hooks = render(true, false) as unknown as Record<
+      const hooks = render(true) as unknown as Record<
         string,
         { hooks: { command: string; timeout?: number }[] }[]
       >;
@@ -239,7 +230,7 @@ describe(
   { skip: !hasChezmoi && "chezmoi is not on PATH" },
   () => {
     it("registers the dependency notice with a five-second timeout", () => {
-      const hooks = render(true, false) as unknown as Record<
+      const hooks = render(true) as unknown as Record<
         string,
         { hooks: { command: string; timeout?: number }[] }[]
       >;
@@ -264,26 +255,24 @@ describe(
   "settings hooks template: StopFailure",
   { skip: !hasChezmoi && "chezmoi is not on PATH" },
   () => {
-    for (const onlyPrivate of [true, false]) {
-      it(`StopFailure notifies through speak-notification only (is_private_machine=${onlyPrivate})`, () => {
-        const hooks = render(true, onlyPrivate) as unknown as Record<
-          string,
-          { matcher?: string; hooks: { command: string; async?: boolean }[] }[]
-        >;
-        const groups = hooks["StopFailure"] ?? [];
-        strictEqual(groups.length, 1);
-        strictEqual(groups[0]?.matcher, "");
-        strictEqual(groups[0]?.hooks.length, 1);
-        const entry = groups[0]?.hooks[0];
-        ok(
-          /\/\.claude\/hooks\/implementations\/speak-notification\.ts StopFailure$/.test(
-            entry?.command ?? "",
-          ),
-          entry?.command,
-        );
-        strictEqual(entry?.async, true);
-      });
-    }
+    it(`StopFailure notifies through speak-notification only`, () => {
+      const hooks = render(true) as unknown as Record<
+        string,
+        { matcher?: string; hooks: { command: string; async?: boolean }[] }[]
+      >;
+      const groups = hooks["StopFailure"] ?? [];
+      strictEqual(groups.length, 1);
+      strictEqual(groups[0]?.matcher, "");
+      strictEqual(groups[0]?.hooks.length, 1);
+      const entry = groups[0]?.hooks[0];
+      ok(
+        /\/\.claude\/hooks\/implementations\/speak-notification\.ts StopFailure$/.test(
+          entry?.command ?? "",
+        ),
+        entry?.command,
+      );
+      strictEqual(entry?.async, true);
+    });
   },
 );
 
@@ -293,7 +282,7 @@ describe(
   () => {
     for (const autoApproval of [true, false] as const) {
       it(`PreToolUse(AskUserQuestion) and UserPromptSubmit run the same fail-open command (auto_approval=${autoApproval})`, () => {
-        const hooks = render(autoApproval, false) as unknown as Record<
+        const hooks = render(autoApproval) as unknown as Record<
           string,
           {
             matcher?: string;
@@ -330,7 +319,7 @@ describe(
     }
 
     it("leaves the guard and the approval recorder wired as before", () => {
-      const hooks = render(true, false);
+      const hooks = render(true);
       ok(names(hooks["PreToolUse"]).includes("document-workflow-guard"));
       const guard = hooks["PreToolUse"]?.find((g) =>
         g.hooks.some((h) => h.command.includes("document-workflow-guard")),

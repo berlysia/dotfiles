@@ -20,7 +20,7 @@ describe("純関数の単体挙動", () => {
   it("referencedNames は正準参照から名前を抽出する", () => {
     assert.deepStrictEqual(
       [...referencedNames(`"bun ${CANON}"`)],
-      ["discord-notification"],
+      ["quality-loop"],
     );
   });
 
@@ -141,32 +141,29 @@ describe("変異テスト: 検出すべき変異", () => {
 
   it("接頭辞破壊 (hooks→hook) を assert 3 が捕捉する", () => {
     const m = mutate(
-      "/.claude/hooks/implementations/discord-notification.ts",
-      "/.claude/hook/implementations/discord-notification.ts",
+      "/.claude/hooks/implementations/quality-loop.ts",
+      "/.claude/hook/implementations/quality-loop.ts",
     );
     assert.strictEqual(nonCanonicalRefs(m).length, 1);
   });
 
   it("語の破壊 (implementations→implementation) を assert 3 が捕捉する", () => {
     const m = mutate(
-      "/.claude/hooks/implementations/discord-notification.ts",
-      "/.claude/hooks/implementation/discord-notification.ts",
+      "/.claude/hooks/implementations/quality-loop.ts",
+      "/.claude/hooks/implementation/quality-loop.ts",
     );
     assert.strictEqual(nonCanonicalRefs(m).length, 1);
   });
 
   it("相対パス化を assert 3 が捕捉する", () => {
-    const m = mutate(
-      CANON,
-      ".claude/hooks/implementations/discord-notification.ts",
-    );
+    const m = mutate(CANON, ".claude/hooks/implementations/quality-loop.ts");
     assert.strictEqual(nonCanonicalRefs(m).length, 1);
   });
 
   it("chezmoi 変数名の破壊 (homeDir→homedir) を assert 3 が捕捉する", () => {
     const m = mutate(
       CANON,
-      "{{ .chezmoi.homedir }}/.claude/hooks/implementations/discord-notification.ts",
+      "{{ .chezmoi.homedir }}/.claude/hooks/implementations/quality-loop.ts",
     );
     assert.strictEqual(nonCanonicalRefs(m).length, 1);
   });

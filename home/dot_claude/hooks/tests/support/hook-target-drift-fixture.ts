@@ -93,7 +93,7 @@ export function nonCanonicalRefs(raw: string): string[] {
 export const raw = [TMPL_REL, CODEX_TMPL_REL, AGY_TMPL_REL]
   .map((rel) => readFileSync(`${REPO_ROOT}${rel}`, "utf-8"))
   .join("\n");
-export const CANON = `${PREFIX}discord-notification.ts`;
+export const CANON = `${PREFIX}quality-loop.ts`;
 
 export const mutate = (from: string, to: string): string => {
   const i = raw.indexOf(from);
