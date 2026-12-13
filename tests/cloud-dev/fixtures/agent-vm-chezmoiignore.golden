@@ -29,6 +29,7 @@ install-packages-*-windows.ps1
 
 
 
+.config/gh-auth/launchd-domain
 Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 .chezmoiscripts/reload-gh-auth-launchd.sh
 .chezmoiscripts/restart-gh-auth-launchd.sh
