@@ -15,8 +15,9 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$level] $1"
 }
 
-# Check if claude CLI is available
-if ! command -v claude &> /dev/null; then
+# Check if claude CLI is available. type -P: the claude() wrapper function that BASH_ENV may load
+# from dot_shell_common/functions.sh must not count as the CLI.
+if ! type -P claude &> /dev/null; then
     log "claude CLI not found. Skipping plugin installation." "WARNING"
     exit 0
 fi

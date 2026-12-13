@@ -132,6 +132,14 @@ test_linux_script_installs_through_run_installer() {
   assert_eq "$TMP_ROOT/stubs/batcat" "$(readlink "$TMP_ROOT/home/.local/bin/bat")" "bat links to batcat"
   assert_eq "$TMP_ROOT/stubs/fdfind" "$(readlink "$TMP_ROOT/home/.local/bin/fd")" "fd links to fdfind"
 }
+test_linux_script_ignores_a_claude_shell_function() {
+  linux_script_is_testable || { record "PASS (skipped: needs chezmoi on Linux)"; return 0; }
+  setup_linux_env
+  # dot_shell_common/functions.sh defines claude() and reaches run scripts through BASH_ENV.
+  printf 'claude() { :; }\n' >"$TMP_ROOT/bash_env.sh"
+  BASH_ENV="$TMP_ROOT/bash_env.sh" run_linux_script >/dev/null || true
+  assert_contains "$(cat "$STUB_LOG")" "https://claude.ai/install.sh" "a claude() function does not count as installed claude"
+}
 test_linux_script_stops_when_an_installer_download_fails() {
   linux_script_is_testable || { record "PASS (skipped: needs chezmoi on Linux)"; return 0; }
   setup_linux_env
