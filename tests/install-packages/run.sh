@@ -52,8 +52,8 @@ printf "echo \"installer-ran \$*\" >>%q\nexit %q\n" "$STUB_LOG" "${STUB_INSTALLE
 setup_path() {
   local tool
   mkdir -p "$TMP_ROOT/tools" "$TMP_ROOT/tmp"
-  # sh mktemp rm ln: used by the code under test. The rest: used by this file's own helpers and assertions.
-  for tool in sh mktemp rm ln readlink cat find wc tr mkdir chmod; do ln -s "$(command -v "$tool")" "$TMP_ROOT/tools/$tool"; done
+  # sh bash mktemp rm ln: used by the code under test (bash runs installers documented as `| bash`). The rest: used by this file's own helpers and assertions.
+  for tool in sh bash mktemp rm ln readlink cat find wc tr mkdir chmod; do ln -s "$(command -v "$tool")" "$TMP_ROOT/tools/$tool"; done
   export PATH="$TMP_ROOT/stubs:$TMP_ROOT/tools" TMPDIR="$TMP_ROOT/tmp"
   write_curl_stub
 }
@@ -126,6 +126,8 @@ test_linux_script_installs_through_run_installer() {
   assert_eq 0 "$status" "the linux script exits 0 on a machine with nothing installed"
   assert_contains "$log" "https://mise.run" "mise comes from its installer"
   assert_contains "$log" "installer-ran --yes --bin-dir $TMP_ROOT/home/.local/bin" "starship installs into ~/.local/bin"
+  assert_contains "$log" "https://claude.ai/install.sh" "claude comes from its installer"
+  assert_contains "$log" "installer-ran --skip-path" "agy's installer leaves the shell profile alone"
   assert_not_contains "$log" "installer piped to stdout" "no installer is piped into sh"
   assert_eq "$TMP_ROOT/stubs/batcat" "$(readlink "$TMP_ROOT/home/.local/bin/bat")" "bat links to batcat"
   assert_eq "$TMP_ROOT/stubs/fdfind" "$(readlink "$TMP_ROOT/home/.local/bin/fd")" "fd links to fdfind"

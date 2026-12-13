@@ -56,4 +56,26 @@ else
     echo "herdr-core was not installed; run: curl -fsSL https://releases.herdr.dev/core/install.sh | sh" >&2
 fi
 
+# Coding agent CLIs. Their configuration, hooks and skills come from this repository, but the
+# binaries were left to the user, so a new machine had none of them. Both publish only an official
+# installer for macOS and Linux, documented as `| bash`. The checks also look in ~/.local/bin, where
+# both install, because a fresh shell may not have it on PATH yet.
+if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then
+  echo "claude is already installed"
+else
+  echo "install claude"
+  RUN_INSTALLER_SHELL=bash run_installer https://claude.ai/install.sh ||
+    echo "claude was not installed; run: curl -fsSL https://claude.ai/install.sh | bash" >&2
+fi
+
+# --skip-path: the installer would otherwise append to the shell profile, which chezmoi manages
+# (dot_shell_common/path.sh already puts ~/.local/bin on PATH).
+if command -v agy >/dev/null 2>&1 || [ -x "$HOME/.local/bin/agy" ]; then
+  echo "agy is already installed"
+else
+  echo "install agy"
+  RUN_INSTALLER_SHELL=bash run_installer https://antigravity.google/cli/install.sh --skip-path ||
+    echo "agy was not installed; run: curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-path" >&2
+fi
+
 {{ end -}}

@@ -62,6 +62,7 @@ OS パッケージと `mise` 管理ツール、シェル環境、各種外部ツ
   - ランタイム・パッケージマネージャ: `bun`, `node`, `npm`, `pnpm`, `yarn`, `deno`, `python`, `uv`（ホスト専用設定に `go`, `rust`）
   - CLI・開発/セキュリティツール: `direnv`, `fzf`, `gh`, `gitleaks`, `safe-chain`（`~/.safe-chain/shims` を自動生成）, `apm`, `yq`, `shfmt`, `hyperfine`, `duckdb`, `ast-grep`, `gomi`, `claude-recall` 等
   - AI CLI: `codex`, `gemini-api-cli` 等
+- **coding agent CLI**: `claude`（Claude Code）と `agy`（Antigravity CLI）は、macOS と Linux のパッケージ導入スクリプトが公式インストーラで `~/.local/bin` に入れる（未導入のときだけ）。Windows では入れない。
 - **シェル環境**: zsh / bash 共通設定、カスタムプロンプト（`USE_STARSHIP=1` で Starship へ切替可能）、[`home/dot_local/bin/`](home/dot_local/bin/) 配下の自作 CLI 群
 - **WSL 専用**: `wsl2-ssh-agent`（[`home/.chezmoiexternal.toml.tmpl`](home/.chezmoiexternal.toml.tmpl)）、`wsl-notify-send`（[`home/.chezmoiscripts/run_onchange_install-wsl-notify-send.sh.tmpl`](home/.chezmoiscripts/run_onchange_install-wsl-notify-send.sh.tmpl)）、`ssh-route`
 - **補助ランタイム**: Claude hooks 依存、グローバル `textlint`、`japanese-check`、`formal-check`（Z3 / TLA+）などの依存を `run_after_10-*` スクリプトで導入する（詳細は [`CLAUDE.md`](CLAUDE.md)）
