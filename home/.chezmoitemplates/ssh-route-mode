@@ -1,0 +1,11 @@
+{{- /* Where ssh-route runs: "wsl" (the Linux ssh-agent behind the Windows desk), "mac-server" (a private Mac
+       whose launchd domain is "user"), or "none". The Mac test is gh-auth-launchd-domain's, so that the two
+       cannot disagree about which Macs are servers; that template is only called on a Mac, because it fails
+       on a malformed is_private_machine and a Linux host must not break on a value it never uses. */ -}}
+{{- if eq (includeTemplate "is-wsl" .) "true" -}}
+wsl
+{{- else if and (eq .chezmoi.os "darwin") (eq (includeTemplate "gh-auth-launchd-domain" .) "user") -}}
+mac-server
+{{- else -}}
+none
+{{- end -}}

@@ -1,0 +1,51 @@
+{{- if eq (includeTemplate "ssh-route-mode" .) "mac-server" -}}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.berlysia.ssh-route.agent</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>umask 077
+run="$HOME/.cache/ssh-route/run"
+mkdir -p "$run" || exit 1
+if [ -L "$run" ]; then exit 1; fi
+[ -d "$run" ] || exit 1
+[ -O "$run" ] || exit 1
+chmod 700 "$run" || exit 1
+rm -f "$run/agent.sock" || exit 1
+exec /usr/bin/ssh-agent -D -a "$run/agent.sock"</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>{{ .chezmoi.homeDir | html }}</string>
+        <key>PATH</key>
+        <string>/usr/bin:/bin</string>
+    </dict>
+    <key>HardResourceLimits</key>
+    <dict>
+        <key>Core</key>
+        <integer>0</integer>
+    </dict>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>Core</key>
+        <integer>0</integer>
+    </dict>
+    <key>LimitLoadToSessionType</key>
+    <string>Background</string>
+    <key>KeepAlive</key>
+    <true/>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>{{ .chezmoi.homeDir | html }}/Library/Logs/ssh-route-agent.log</string>
+    <key>StandardErrorPath</key>
+    <string>{{ .chezmoi.homeDir | html }}/Library/Logs/ssh-route-agent.log</string>
+</dict>
+</plist>
+{{- end -}}

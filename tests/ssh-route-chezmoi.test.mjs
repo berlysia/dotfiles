@@ -45,7 +45,7 @@ function isolatedEnv(root, home, extraPath = "") {
   };
 }
 
-function platformData(platform, home) {
+function platformData(platform, home, extra = {}) {
   const chezmoi = { os: platform, homeDir: home };
   if (platform === "wsl") {
     chezmoi.os = "linux";
@@ -53,7 +53,7 @@ function platformData(platform, home) {
   } else if (platform === "linux") {
     chezmoi.kernel = { osrelease: LINUX };
   }
-  return { chezmoi, user: USER };
+  return { chezmoi, user: USER, ...extra };
 }
 
 // Renders one template of the real source tree. `home` plays the destination:
@@ -224,9 +224,14 @@ const SSH_ROUTE_SOURCES = [
   "dot_config/systemd/user/ssh-route-agent.service",
   "dot_shell_common/ssh_route_status.sh",
   ".chezmoiscripts/run_after_enable-ssh-route-agent.sh.tmpl",
+  // Files for the Mac server, not deployed anywhere yet.
+  "dot_local/share/ssh-route/github_known_hosts",
+  ".chezmoitemplates/ssh-route-mode",
+  ".chezmoitemplates/gh-auth-launchd-domain",
+  "Library/LaunchAgents/com.berlysia.ssh-route.agent.plist.tmpl",
 ];
 
-function applyFixture(platform) {
+function applyFixture(platform, extraData = {}) {
   const root = makeRoot("ssh-route-apply-");
   const src = path.join(root, "src");
   const dst = path.join(root, "dst");
@@ -256,7 +261,7 @@ function applyFixture(platform) {
         "--config",
         config,
         "--override-data",
-        JSON.stringify(platformData(platform, dst)),
+        JSON.stringify(platformData(platform, dst, extraData)),
       ],
       {
         encoding: "utf8",
@@ -285,7 +290,31 @@ const ROUTE_TARGETS = [
   ".shell_common/ssh_route_status.sh",
 ];
 
+// Files that exist for the Mac server and reach no machine until the plan that
+// switches the destination on.
+const NOT_YET_DEPLOYED = [
+  ".local/share/ssh-route/github_known_hosts",
+  "Library/LaunchAgents/com.berlysia.ssh-route.agent.plist",
+];
+
 describe("deploying ssh-route", opts, () => {
+  const MAC_SERVER = { is_private_machine: true, mac_role: "server" };
+  for (const [platform, data] of [
+    ["wsl", {}],
+    ["linux", {}],
+    ["darwin", MAC_SERVER],
+    ["windows", {}],
+  ]) {
+    test(`the new ssh-route files are deployed to no platform yet: ${platform}`, (t) => {
+      const f = applyFixture(platform, data);
+      t.after(f.cleanup);
+      const result = f.apply();
+      assert.equal(result.status, 0, result.stderr);
+      for (const target of NOT_YET_DEPLOYED)
+        assert.equal(fs.existsSync(path.join(f.dst, target)), false, target);
+    });
+  }
+
   for (const platform of ["linux", "darwin", "windows"]) {
     test(`a ${platform} host gets none of it`, (t) => {
       const f = applyFixture(platform);
