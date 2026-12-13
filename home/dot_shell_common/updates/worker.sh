@@ -2,6 +2,9 @@
 # shellcheck shell=sh
 # shellcheck disable=SC3067
 trap '' HUP
+# A server Mac authenticates git through git-ssh-route (ADR-0107). The seam line
+# is the only value tests rewrite; no variable can choose the OS.
+_ssh_route_os=$(uname -s) # ssh-route-seam
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/shell-updates
 [ ! -L "$cache" ] || exit 0
 if [ -e "$cache" ] && [ ! -O "$cache" ]; then exit 0; fi
@@ -81,7 +84,13 @@ for name do
       ;;
     dotfiles)
       if [ -n "$have_time_limit" ]; then
-        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' time_limit -k "$(seconds 5)" "$(seconds 60)" chezmoi git fetch -- --quiet >/dev/null 2>&1 || :
+        ssh_command=ssh
+        if [ "$_ssh_route_os" = Darwin ] && [ -x "$HOME/.local/bin/git-ssh-route" ]; then
+          # git runs GIT_SSH_COMMAND through a shell: quote the path as one word.
+          quoted=$(printf '%s' "$HOME/.local/bin/git-ssh-route" | sed "s/'/'\\\\''/g")
+          ssh_command="'$quoted'"
+        fi
+        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$ssh_command -o BatchMode=yes -o ConnectTimeout=10" time_limit -k "$(seconds 5)" "$(seconds 60)" chezmoi git fetch -- --quiet >/dev/null 2>&1 || :
         chezmoi source-path > "$cache/dotfiles.dir"
       fi
       ;;

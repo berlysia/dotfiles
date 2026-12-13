@@ -25,7 +25,6 @@ const gitSshRoute = path.join(
   repo,
   "home/dot_local/bin/executable_git-ssh-route",
 );
-const routeLib = path.join(linuxRoute, "lib/route.sh");
 const shareSrc = path.join(repo, "home/dot_local/share");
 const which = (cmd) =>
   spawnSync("sh", ["-c", `command -v ${cmd}`], {
@@ -1134,7 +1133,6 @@ describe("with git-ssh-route", concurrency, () => {
     const r = spawnSync("bash", [gitSshRoute, "host"], {
       env: {
         ...ctx.env,
-        SSH_ROUTE_LIB: routeLib,
         SSH_CONNECTION: undefined,
         FAKE_SSH_EXIT: String(exit),
       },

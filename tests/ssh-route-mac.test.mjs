@@ -237,6 +237,9 @@ describe("ssh-route-mac", () => {
         "route_host_os=$(uname -s) # ssh-route-seam",
         "route_openssh_dir=/usr/bin # ssh-route-seam",
       ],
+      "../../../dot_shell_common/updates/worker.sh": [
+        "_ssh_route_os=$(uname -s) # ssh-route-seam",
+      ],
       "lib/host.ts": [
         "export const HOST_PLATFORM: NodeJS.Platform = process.platform; // ssh-route-seam",
         'export const OPENSSH_DIR = "/usr/bin"; // ssh-route-seam',
@@ -261,6 +264,11 @@ describe("ssh-route-mac", () => {
           .join("\n");
       assert.equal(code("lib/route.sh").match(/uname/g).length, 1);
       assert.equal(code("lib/host.ts").match(/process\.platform/g).length, 1);
+      assert.equal(
+        code("../../../dot_shell_common/updates/worker.sh").match(/uname/g)
+          .length,
+        1,
+      );
     });
 
     test("ssh-route-mac: the copy helper refuses a different number of seam lines", () => {
@@ -287,5 +295,300 @@ describe("ssh-route-mac", () => {
         ),
       );
     });
+  });
+});
+
+// ---- git-ssh-route on a Mac ----
+
+const gitSshRoute = path.resolve(
+  import.meta.dirname,
+  "../home/dot_local/bin/executable_git-ssh-route",
+);
+
+// A fake ssh: -G answers from FAKE_G_*; other calls are recorded (arguments
+// NUL-separated, plus the agent socket the call saw) and exit with FAKE_EXIT.
+// Every ssh call is logged, so a call that must not happen shows.
+const FAKE_SSH = `#!/bin/bash
+printf '%s\\n' "$*" >> "$FAKE_LOG/ssh.all"
+for a in "$@"; do
+  if [ "$a" = -G ]; then
+    [ -n "\${FAKE_G_FAIL:-}" ] && exit 255
+    [ -n "\${FAKE_G_HOSTNAME:-}" ] && { echo "hostname $FAKE_G_HOSTNAME"; exit 0; }
+    exec /usr/bin/ssh "$@"
+  fi
+done
+printf '%s\\0' "$@" > "$FAKE_LOG/ssh.args"
+printf '%s' "\${SSH_AUTH_SOCK-<unset>}" > "$FAKE_LOG/ssh.sock"
+exit "\${FAKE_EXIT:-0}"
+`;
+// A fake bun: prints the sign-in mode it is told to, and logs that it ran.
+const FAKE_BUN = `#!/bin/bash
+echo run >> "$FAKE_LOG/bun.log"
+[ -n "\${FAKE_BUN_FAIL:-}" ] && exit 1
+printf '%s\\n' "\${FAKE_MODE:-terminal}"
+`;
+// A fake timeout: expires the calls named by FAKE_TIMEOUT_ON (-G, sign-in).
+const FAKE_TIMEOUT = `#!/bin/bash
+shift
+case "$*" in
+  *" -G "*|"ssh -G"*) [ "\${FAKE_TIMEOUT_ON:-}" = g ] && exit 124 ;;
+  *sign-in-mode*) [ "\${FAKE_TIMEOUT_ON:-}" = mode ] && exit 124 ;;
+esac
+exec "$@"
+`;
+
+function gitFixture(t, { bun = true } = {}) {
+  const ctx = scratch(t);
+  const root = ctx.root;
+  const f = {
+    ...ctx,
+    home: path.join(root, "h"),
+    bin: path.join(root, "b"),
+    log: path.join(root, "l"),
+    cfg: path.join(root, "ssh_config"),
+  };
+  for (const dir of [f.home, f.bin, f.log]) fs.mkdirSync(dir);
+  const share = seamShare(path.join(root, "share"), { os: "darwin" });
+  fs.mkdirSync(path.join(f.home, ".local/share"), { recursive: true });
+  fs.symlinkSync(share, path.join(f.home, ".local/share/ssh-route"));
+  const shims = path.join(f.home, ".local/share/mise/shims");
+  if (bun) {
+    fs.mkdirSync(shims, { recursive: true });
+    fs.writeFileSync(path.join(shims, "bun"), FAKE_BUN, { mode: 0o755 });
+  }
+  fs.writeFileSync(path.join(f.bin, "ssh"), FAKE_SSH, { mode: 0o755 });
+  fs.writeFileSync(path.join(f.bin, "timeout"), FAKE_TIMEOUT, { mode: 0o755 });
+  // OpenSSH reads the real home's config unless told otherwise: every ssh
+  // call, including `ssh -G` inside git-ssh-route, gets this one with -F.
+  fs.writeFileSync(
+    f.cfg,
+    'Host *\n  IdentityAgent "/nonexistent/other.sock"\n  AddKeysToAgent yes\n',
+  );
+  f.run = (args, env = {}) => {
+    const full = {
+      HOME: f.home,
+      PATH: `${f.bin}:/usr/bin:/bin`,
+      FAKE_LOG: f.log,
+      FAKE_G_HOSTNAME: "github.com",
+      ...env,
+    };
+    for (const k of Object.keys(full))
+      if (full[k] === undefined) delete full[k];
+    return spawnSync("bash", [gitSshRoute, "-F", f.cfg, ...args], {
+      env: full,
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+  };
+  f.fixedSock = path.join(f.home, ".cache/ssh-route/run/agent.sock");
+  f.startFixed = (withKey) => {
+    fs.mkdirSync(path.dirname(f.fixedSock), { recursive: true, mode: 0o700 });
+    f.startAgent(f.fixedSock);
+    if (withKey) {
+      const key = path.join(root, "k");
+      assert.equal(
+        spawnSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-t",
+          "ed25519",
+          "-N",
+          "",
+          "-f",
+          key,
+        ]).status,
+        0,
+      );
+      assert.equal(
+        spawnSync("/usr/bin/ssh-add", [key], {
+          env: { SSH_AUTH_SOCK: f.fixedSock },
+        }).status,
+        0,
+      );
+    }
+  };
+  f.sshArgs = () =>
+    fs.existsSync(path.join(f.log, "ssh.args"))
+      ? fs
+          .readFileSync(path.join(f.log, "ssh.args"), "utf8")
+          .split("\0")
+          .slice(0, -1)
+      : null;
+  f.sshSock = () =>
+    fs.existsSync(path.join(f.log, "ssh.sock"))
+      ? fs.readFileSync(path.join(f.log, "ssh.sock"), "utf8")
+      : null;
+  f.bunRuns = () =>
+    fs.existsSync(path.join(f.log, "bun.log"))
+      ? fs
+          .readFileSync(path.join(f.log, "bun.log"), "utf8")
+          .split("\n")
+          .filter(Boolean).length
+      : 0;
+  return f;
+}
+
+const ORIGINAL = "/nonexistent/original.sock";
+const gitHost = [
+  "-o",
+  "BatchMode=yes",
+  "git@github.com",
+  "git-upload-pack 'x/y'",
+];
+
+describe("git-ssh-route on a Mac", needsAgent, () => {
+  test("ssh-route-mac: only github.com uses the fixed agent", (t) => {
+    for (const host of ["github.com", "GITHUB.COM"]) {
+      const f = gitFixture(t);
+      f.startFixed(true);
+      const r = f.run(gitHost, {
+        FAKE_G_HOSTNAME: host,
+        SSH_AUTH_SOCK: ORIGINAL,
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(f.sshSock(), f.fixedSock);
+      const args = f.sshArgs();
+      assert.ok(args.includes("IdentityAgent=SSH_AUTH_SOCK"), args.join("|"));
+      assert.ok(args.includes("AddKeysToAgent=no"), args.join("|"));
+      assert.deepEqual(args.slice(-4), gitHost);
+      assert.equal(f.bunRuns(), 0, "a held key needs no sign-in decision");
+    }
+    for (const [name, env, extra] of [
+      ["another host", { FAKE_G_HOSTNAME: "gitlab.example" }, []],
+      ["ssh.github.com", { FAKE_G_HOSTNAME: "ssh.github.com" }, []],
+      ["ssh -G fails", { FAKE_G_FAIL: "1" }, []],
+      ["ssh -G times out", { FAKE_TIMEOUT_ON: "g" }, []],
+    ]) {
+      const f = gitFixture(t);
+      f.startFixed(true);
+      const r = f.run([...extra, ...gitHost], {
+        ...env,
+        SSH_AUTH_SOCK: ORIGINAL,
+      });
+      assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+      assert.deepEqual(f.sshArgs(), ["-F", f.cfg, ...gitHost], name);
+      assert.equal(f.sshSock(), ORIGINAL, name);
+    }
+    const f = gitFixture(t);
+    f.startFixed(true);
+    const withG = f.run(["-G", ...gitHost], { SSH_AUTH_SOCK: ORIGINAL });
+    assert.equal(withG.status, 0, withG.stderr);
+    const calls = fs
+      .readFileSync(path.join(f.log, "ssh.all"), "utf8")
+      .split("\n")
+      .filter(Boolean);
+    assert.equal(
+      calls.length,
+      1,
+      "-G goes straight through, without an ssh -G of its own",
+    );
+  });
+
+  test("ssh-route-mac: the route library comes from HOME only", (t) => {
+    const f = gitFixture(t);
+    f.startFixed(true);
+    const marker = path.join(f.root, "sourced");
+    const evil = path.join(f.root, "evil.sh");
+    fs.writeFileSync(evil, `touch ${marker}\n`);
+    const r = f.run(gitHost, { SSH_ROUTE_LIB: evil });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.existsSync(marker), false);
+  });
+
+  test("ssh-route-mac: IdentityAgent and AddKeysToAgent are overridden", (t) => {
+    const f = gitFixture(t);
+    f.startFixed(true);
+    const r = f.run(gitHost);
+    assert.equal(r.status, 0, r.stderr);
+    // The real ssh resolves what the recorded arguments mean under the test's
+    // own configuration (-F), which sets both to something else.
+    const resolved = spawnSync("/usr/bin/ssh", ["-G", ...f.sshArgs()], {
+      encoding: "utf8",
+    });
+    assert.equal(resolved.status, 0, resolved.stderr);
+    const value = (name) =>
+      resolved.stdout
+        .split("\n")
+        .find((l) => l.startsWith(`${name} `))
+        ?.slice(name.length + 1);
+    // ssh takes the agent from the environment, which names the fixed socket.
+    assert.equal(value("identityagent"), "SSH_AUTH_SOCK");
+    assert.equal(f.sshSock(), f.fixedSock);
+    assert.equal(value("addkeystoagent"), "false");
+  });
+
+  describe("without a key", () => {
+    const emptyKinds = [
+      ["an empty agent", (f) => f.startFixed(false)],
+      ["no socket", () => {}],
+    ];
+    for (const [kind, prepare] of emptyKinds) {
+      test(`ssh-route-mac: without a key (${kind}) the desk keeps 1Password and SSH fails with a hint`, (t) => {
+        // The desk keeps 1Password: arguments and environment stay as they were.
+        const app = gitFixture(t);
+        prepare(app);
+        const a = app.run(gitHost, {
+          FAKE_MODE: "app",
+          FAKE_EXIT: "255",
+          SSH_AUTH_SOCK: ORIGINAL,
+        });
+        assert.equal(a.status, 255);
+        assert.deepEqual(app.sshArgs(), ["-F", app.cfg, ...gitHost]);
+        assert.equal(app.sshSock(), ORIGINAL);
+        assert.equal(a.stderr, "");
+
+        // A terminal: the fixed socket, and one hint line after a 255.
+        const term = gitFixture(t);
+        prepare(term);
+        const b = term.run(gitHost, {
+          FAKE_MODE: "terminal",
+          FAKE_EXIT: "255",
+          SSH_AUTH_SOCK: ORIGINAL,
+        });
+        assert.equal(b.status, 255);
+        assert.equal(term.sshSock(), term.fixedSock);
+        const lines = b.stderr.split("\n").filter(Boolean);
+        assert.equal(lines.length, 1, b.stderr);
+        assert.match(lines[0], /keys ssh unlock/);
+        assert.doesNotMatch(lines[0], /systemctl/);
+
+        for (const code of ["0", "1"]) {
+          const quiet = gitFixture(t);
+          prepare(quiet);
+          const r = quiet.run(gitHost, {
+            FAKE_MODE: "terminal",
+            FAKE_EXIT: code,
+          });
+          assert.equal(r.status, Number(code));
+          assert.equal(r.stderr, "", `exit ${code}`);
+        }
+
+        // Anything but a clear "app" counts as a terminal.
+        for (const [name, env, opts] of [
+          ["another word", { FAKE_MODE: "maybe" }, {}],
+          ["bun fails", { FAKE_BUN_FAIL: "1" }, {}],
+          ["the decision times out", { FAKE_TIMEOUT_ON: "mode" }, {}],
+          ["bun is missing", {}, { bun: false }],
+        ]) {
+          const f = gitFixture(t, opts);
+          prepare(f);
+          const r = f.run(gitHost, {
+            ...env,
+            FAKE_EXIT: "255",
+            SSH_AUTH_SOCK: ORIGINAL,
+          });
+          assert.equal(r.status, 255, name);
+          assert.equal(f.sshSock(), f.fixedSock, name);
+          assert.equal(r.stderr.split("\n").filter(Boolean).length, 1, name);
+        }
+      });
+    }
+  });
+
+  test("ssh-route-mac: a network failure with a key gives no hint", (t) => {
+    const f = gitFixture(t);
+    f.startFixed(true);
+    const r = f.run(gitHost, { FAKE_EXIT: "255" });
+    assert.equal(r.status, 255);
+    assert.equal(r.stderr, "");
   });
 });

@@ -28,6 +28,14 @@ const SEAMS = {
         `route_openssh_dir=${opensshDir} # ssh-route-seam`,
     },
   ],
+  // Outside ssh-route: keyed by the path under home/.
+  "dot_shell_common/updates/worker.sh": [
+    {
+      original: "_ssh_route_os=$(uname -s) # ssh-route-seam",
+      rewrite: ({ os }) =>
+        `_ssh_route_os=${os === "darwin" ? "Darwin" : "Linux"} # ssh-route-seam`,
+    },
+  ],
   "lib/host.ts": [
     {
       original:
@@ -128,4 +136,25 @@ export function linuxShare() {
     shared = seamShare(root, { os: "linux" });
   }
   return shared;
+}
+
+const homeSrc = path.join(repo, "home");
+
+// One file outside ssh-route/ (keyed by its path under home/) copied with its
+// seam lines rewritten; keeps the file mode. `dest` is the new file's path.
+export function seamFile(
+  rel,
+  dest,
+  { os = "linux", opensshDir = "/usr/bin" } = {},
+) {
+  const src = path.join(homeSrc, rel);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(
+    dest,
+    rewriteSeams(rel, fs.readFileSync(src, "utf8"), { os, opensshDir }),
+    {
+      mode: fs.statSync(src).mode & 0o777,
+    },
+  );
+  return dest;
 }
