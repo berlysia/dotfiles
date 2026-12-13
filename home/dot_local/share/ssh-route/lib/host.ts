@@ -10,6 +10,13 @@ export const OPENSSH_DIR = "/usr/bin"; // ssh-route-seam
 
 export const isMacOS = HOST_PLATFORM === "darwin";
 
+// How to start an OpenSSH tool. A Mac gets the absolute path so that a PATH
+// entry (Homebrew, a shim) cannot stand in for the system client; elsewhere
+// PATH decides, as before.
+export function opensshCommand(name: string): string {
+  return isMacOS ? path.join(OPENSSH_DIR, name) : name;
+}
+
 // The fixed socket mirrors route_fixed_sock in route.sh. On a Mac it hangs off
 // HOME, not XDG_RUNTIME_DIR, which launchd does not set; an empty HOME yields
 // no socket instead of a path relative to the current directory.
