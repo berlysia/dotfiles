@@ -1,8 +1,10 @@
-# WSL の git における SSH 認証と署名（ssh-route）
+# git の SSH 認証と署名の振り分け（ssh-route）
 
 WSL の `git` では、SSH 認証を Linux の `ssh-agent`（固定ソケット）で行い、コミット署名のみ人間が承認するエージェントへ振り分ける。認証鍵は `keys ssh unlock` で 1Password から期限付きでロードし、署名鍵は Linux の `ssh-agent` に載せない。設計判断の経緯は `docs/decisions/0083-ssh-route.md` を参照する。
 
-本文書は運用および切り戻しの手順を記載する。振り分け対象は WSL の `gitconfig` のみであり、macOS・Windows・非 WSL Linux の設定は変更しない。
+サーバとして使う私用の Mac では、GitHub への SSH 認証だけを、launchd で動く `ssh-agent` へ向ける。違いと手順は「サーバとして使う私用の Mac」の節に記載する。それ以外の節は WSL について述べる。
+
+本文書は運用および切り戻しの手順を記載する。ほかの Mac・Windows・非 WSL Linux の設定は変更しない。
 
 ## 仕組みの要点
 
@@ -35,7 +37,7 @@ WSL では `ssh-add -L` が Windows 側エージェントの鍵一覧を出力�
 
 ## `keys ssh` の使い方
 
-`keys ssh` は人間が実行するコマンドであり、`keys gh` と同じ操作体系で設計している。本体は `~/.local/share/ssh-route/keys-ssh.sh` にあり、`~/.local/bin/keys` が `bash` で起動する。ssh-route を配布していないホスト（WSL 以外）では、`keys ssh` は終了コード 2 で停止する。
+`keys ssh` は人間が実行するコマンドであり、`keys gh` と同じ操作体系で設計している。本体は `~/.local/share/ssh-route/keys-ssh.sh` にあり、`~/.local/bin/keys` が `bash` で起動する。ssh-route を配布していないホスト（WSL とサーバとして使う私用の Mac 以外）では、`keys ssh` は終了コード 2 で停止する。
 
 - `keys ssh unlock [--lifetime <分>]`: 一覧の鍵を 1Password から固定ソケットへロードする（人間操作が必要）。
 - `keys ssh lock`: 固定ソケットの鍵をすべて削除する（人間操作不要）。
@@ -170,8 +172,6 @@ WSL の導入スクリプトは、固定ソケットに鍵がロードされて�
 
 ## サーバとして使う私用の Mac
 
-この節の内容は、配置を切り替える変更を適用した後に有効になる。それまでは、どの Mac でも使えない。
-
 対象は、chezmoi のデータで `is_private_machine` が `true`、`mac_role` が `server` の Mac である。GitHub への SSH 認証だけを、launchd で動く `ssh-agent` に向ける。GUI にログインしていなくても、SSH の端末から使える。決定の内容は `docs/decisions/0107-ssh-route-mac-server.md` を参照する。
 
 ### WSL との違い
@@ -185,15 +185,36 @@ WSL の導入スクリプトは、固定ソケットに鍵がロードされて�
 | 転送エージェント | 一覧の鍵を持っていれば優先する          | 使わない                                             |
 | commit の署名    | `git-sign-route` が振り分ける           | 変更しない。画面の前で 1Password が署名する          |
 
+### 初回設定
+
+1. `chezmoi apply` を実行する。agent が launchd に登録され、スクリプトが配置される。`git` の接続方法はまだ変わらない。
+2. `~/.config/ssh-route/keys` に、GitHub の認証用の公開鍵を書く。形式は「鍵の一覧」と同じである。画面にログインして 1Password のアプリを起動した状態なら、Mac の端末で `ssh-add -L` を実行すると公開鍵を確かめられる。
+3. `keys ssh unlock` を実行する。
+4. `~/.local/bin/git-ssh-route -T git@github.com` を実行する。画面の承認なしで、GitHub が利用者名を返せば成功である。GitHub はシェルを提供しないため、成功しても終了コードは 1 になる。
+5. もう一度 `chezmoi apply` を実行する。`core.sshCommand` が `git-ssh-route` になり、`git` が固定ソケットの agent を使い始める。
+
+手順 4 が失敗したら、手順 5 へ進まず「対象の Mac を元に戻す」に従う。
+
 ### 使い方
 
-1. `~/.config/ssh-route/keys` に、GitHub の認証用の公開鍵を書く。形式は「鍵の一覧」と同じである。
-2. `keys ssh unlock` を実行する。gh の資格情報も一緒に開くときは `keys unlock` を使う。SSH の端末では、1Password のパスワードをその端末で入力する。
-3. 使い終わったら `keys ssh lock` を実行する。実行しなくても、期限が来れば鍵は消える。期限はスリープ中も進む。
+1. `keys ssh unlock` を実行する。gh の資格情報も一緒に開くときは `keys unlock` を使う。SSH の端末では、1Password のパスワードをその端末で入力する。
+2. 使い終わったら `keys ssh lock` を実行する。実行しなくても、期限が来れば鍵は消える。期限はスリープ中も進む。
 
 `keys ssh unlock` は、agent が launchd に登録されていなければ登録し、応答を待ってから 1Password を開く。再起動した後も、SSH でつないで `keys ssh unlock` を実行すればよい。
 
 鍵を載せた後、`keys ssh unlock` は agent に署名を求める。agent が `agent refused operation` で拒めば、GitHub 以外には使えない状態になっている。署名できた場合と、ほかの理由で失敗した場合は、すべての鍵を消して終了コード 4 で止まる。確認の途中で `Ctrl+C` を押したときと SSH が切れたときも、鍵を消す。
+
+### 直接の `ssh` でも使う
+
+`ssh git@github.com` のように `git` を通さない接続は、標準では対象にしない。対象にするには、`~/.ssh/config` に次の 1 行を書く。
+
+```
+Include ~/.config/ssh-route/ssh_config
+```
+
+この行は、`IdentityAgent` を書いたどの行よりも前に置く。`ssh` は、同じ設定が複数あると最初の値を使うためである。`tailnet-ssh` の管理ブロックがある場合は、その直後に置く。ブロックの中に書くと、次の同期で消える。
+
+`github.com` への接続で、固定ソケットの agent に鍵があるときだけ効く。鍵がなければ、今の設定のまま接続する。`ssh -G github.com | grep -i identityagent` で、使われる agent を確かめられる。やめるときは、この行を消す。
 
 ### 鍵がないとき
 
@@ -221,11 +242,25 @@ WSL の導入スクリプトは、固定ソケットに鍵がロードされて�
 ### 制約
 
 - `ssh.github.com` の 443 番ポートを使う接続は対象にしない。引数と環境を変えずに `ssh` を実行する。
-- `apm install -g` は `git-ssh-route` を経由しない。導入スクリプトが `SSH_AUTH_SOCK` を固定ソケットに向けるのは、鍵が載っているときだけである。`~/.ssh/config` に `IdentityAgent` があると、そちらが優先され、1Password の承認が要る。
+- `apm install -g` は `git-ssh-route` を経由しない。導入スクリプトが `SSH_AUTH_SOCK` を固定ソケットに向けるのは、鍵が載っているときだけである。`~/.ssh/config` に `IdentityAgent` があると、そちらが優先され、1Password の承認が要る。「直接の `ssh` でも使う」の `Include` を書けば、鍵があるときは承認なしで通る。
 - 載せた鍵は GitHub でしか使えないため、`apm.yml` には GitHub 以外の SSH の取得先を書かない。
 - SSH だけでつないでいるときに commit へ署名する手段は用意していない。
 
-## 切り戻し手順
+### 対象の Mac を元に戻す
+
+動かないときは、`git -c core.sshCommand=ssh <コマンド>` で、切り替える前と同じ経路を使える。元に戻すときは、次の手順に従う。
+
+1. `home/.chezmoitemplates/ssh-route-mode` を、macOS で `none` を返すように変える。この仕組みを入れた変更の取り消しは使わない。片付けのスクリプトも一緒に消え、agent とファイルが残るためである。
+2. `chezmoi apply` を実行する。`core.sshCommand` が `ssh` に戻り、agent が止まり、配置したファイルが消える。
+3. `git config --global --includes --get core.sshCommand` が `ssh` を返すことを確かめる。
+
+`mac_role` を `desktop` に変えて `chezmoi init` と `chezmoi apply` を実行しても、同じように片付く。この場合は、gh の資格情報を扱う gh-auth も、画面へのログインを前提とする動かし方に変わる。
+
+片付けの後も、`~/.config/ssh-route/keys` と `~/Library/Logs/ssh-route-agent.log` は残る。`~/.ssh/config` に書いた `Include` の行も残るが、`ssh` はないファイルを無視するので、接続には影響しない。
+
+agent を止められなかったときと、`core.sshCommand` がまだ `git-ssh-route` を指しているときは、警告を出してファイルを消さない。原因を直してから `chezmoi apply` をやり直す。
+
+## WSL の切り戻し手順
 
 必ず先に `gitconfig` を戻してからファイルを削除する。順序が逆になると次回 `apply` まで WSL の `git` 通信が停止する。
 
