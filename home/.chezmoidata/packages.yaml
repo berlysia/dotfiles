@@ -53,6 +53,9 @@ packages:
       - "google-chrome"
       - "google-chrome@canary"
       - "raycast"
+      # Standalone Tailscale (not the App Store build), on desktop and server Macs alike: tailnet-ssh
+      # (docs/tailnet-ssh.md) reaches every machine over the tailnet.
+      - "tailscale-app"
       - "vlc"
       # development
       - "1password-cli"

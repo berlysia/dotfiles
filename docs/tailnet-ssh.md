@@ -127,6 +127,7 @@ dotfiles tailnet-ssh register-key /path/to/request.json
 ## 新しい端末の追加
 
 1. 新端末で Tailscale、SSH サーバー、Node、dotfiles をセットアップする。
+   - macOS では `chezmoi apply` が Tailscale のスタンドアロン版（Homebrew cask `tailscale-app`）を desktop・server のどちらにも入れる。apply の後に Tailscale を開いてサインインし、tailnet に参加する。
 2. 新端末のローカルターミナルで `keygen` を実行する。
 3. `keygen` の出力に `name` と `host` を追加して依頼ファイルを作成し、配布元端末へ渡す。
 4. 配布元端末で `register-key` を実行し、内容を確認して書き込む（「一覧へ鍵を登録する」参照）。
