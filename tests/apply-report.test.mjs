@@ -310,3 +310,54 @@ describe("chezmoi shell function", () => {
     assert.deepEqual(calls(), ["args: diff", "args: apply"]);
   });
 });
+
+describe("flush at shell start-up", () => {
+  const shells = [
+    ["sh", []],
+    ["bash", ["--norc"]],
+    ["zsh", ["-f"]],
+  ];
+
+  function start(shell, flags) {
+    fs.writeFileSync(
+      path.join(bin, "dotfiles-apply-report"),
+      `#!/bin/sh\necho "report $*" >>"$FAKE_LOG"\n`,
+      { mode: 0o755 },
+    );
+    return spawnSync(shell, [...flags, "-c", `. "${shellFunction}"; echo ok`], {
+      env: env({ XDG_STATE_HOME: path.join(dir, "xdg") }),
+      encoding: "utf8",
+    });
+  }
+
+  for (const [shell, flags] of shells) {
+    const skip = spawnSync(shell, ["-c", ":"]).error
+      ? `${shell} is not installed`
+      : false;
+
+    it(`${shell} prints nothing when no report is pending`, { skip }, () => {
+      fs.mkdirSync(path.join(dir, "xdg/dotfiles-apply-report/pending"), {
+        recursive: true,
+      });
+      const r = start(shell, flags);
+      assert.equal(r.stderr, "");
+      assert.equal(r.stdout, "ok\n");
+      assert.equal(fs.existsSync(chezmoiLog), false);
+    });
+
+    it(`${shell} flushes once when reports are pending`, { skip }, async () => {
+      for (const id of ["a", "b"])
+        fs.mkdirSync(path.join(dir, "xdg/dotfiles-apply-report/pending", id), {
+          recursive: true,
+        });
+      const r = start(shell, flags);
+      assert.equal(r.stderr, "");
+      // The flush runs in the background, so it may finish after the shell has exited.
+      const log = () =>
+        fs.existsSync(chezmoiLog) ? fs.readFileSync(chezmoiLog, "utf8") : "";
+      for (let i = 0; i < 100 && log() === ""; i++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(log(), "report flush\n");
+    });
+  }
+});
