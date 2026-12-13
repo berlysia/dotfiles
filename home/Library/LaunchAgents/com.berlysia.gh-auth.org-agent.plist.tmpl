@@ -28,6 +28,10 @@
         <key>Core</key>
         <integer>0</integer>
     </dict>
+{{- if eq (includeTemplate "gh-auth-launchd-domain" .) "user" }}
+    <key>LimitLoadToSessionType</key>
+    <string>Background</string>
+{{- end }}
     <key>ExitTimeOut</key>
     <integer>30</integer>
     <key>KeepAlive</key>

@@ -16,11 +16,17 @@ export type CommandRunner = (
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
 ) => CommandResult;
+// Where launchd runs the agents on macOS. chezmoi renders the one value from
+// is_private_machine and mac_role; TypeScript and shell only read it.
+export type LaunchdDomain = "gui" | "user";
 export type ServiceOptions = {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   uid?: number;
   run?: CommandRunner;
+  domain?: LaunchdDomain | undefined;
+  now?: () => number;
+  sleep?: (ms: number) => void;
 };
 
 export const runCommand: CommandRunner = (file, args, timeout, env) => {
@@ -37,9 +43,56 @@ export function agentUnit(kind: AgentKind): string {
   return kind === "ghtkn" ? "ghtkn-agent.service" : `gh-${kind}-agent.service`;
 }
 
-export function agentTarget(kind: AgentKind, uid = process.getuid?.()): string {
+function agentLabel(kind: AgentKind): string {
+  return `com.berlysia.gh-auth.${kind}-agent`;
+}
+
+// Why no fallback to "gui" for a missing or odd value: the agents may be
+// running in the other domain, and a second set would share their sockets.
+export function readLaunchdDomain(
+  env: NodeJS.ProcessEnv = process.env,
+): LaunchdDomain {
+  if (!env.HOME) throw new Error("HOME is not set");
+  const file = path.join(env.HOME, ".config/gh-auth/launchd-domain");
+  let value: string;
+  try {
+    value = readFileSync(file, "utf8").replace(/\n$/, "");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+    throw new Error(`cannot read ${file}: ${code}; run chezmoi apply`);
+  }
+  if (value !== "gui" && value !== "user")
+    throw new Error(`${file} must hold gui or user; run chezmoi apply`);
+  return value;
+}
+
+export function inUserDomain(
+  platform: NodeJS.Platform = hostPlatform,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return platform === "darwin" && readLaunchdDomain(env) === "user";
+}
+
+/** The name messages use; throws when the launchd domain cannot be read. */
+export function agentName(
+  kind: AgentKind,
+  options: ServiceOptions = {},
+): string {
+  if ((options.platform ?? hostPlatform) !== "darwin") return agentUnit(kind);
+  return serviceDomain(options) === "user" ? agentLabel(kind) : agentUnit(kind);
+}
+
+export function serviceDomain(options: ServiceOptions): LaunchdDomain {
+  return options.domain ?? readLaunchdDomain(options.env ?? process.env);
+}
+
+export function agentTarget(
+  kind: AgentKind,
+  domain: LaunchdDomain,
+  uid = process.getuid?.(),
+): string {
   if (uid === undefined) throw new Error("cannot determine uid for launchd");
-  return `gui/${uid}/com.berlysia.gh-auth.${kind}-agent`;
+  return `${domain}/${uid}/${agentLabel(kind)}`;
 }
 
 export function serviceCommand(
@@ -48,14 +101,14 @@ export function serviceCommand(
   options: ServiceOptions = {},
 ): { file: string; args: string[] } {
   const platform = options.platform ?? hostPlatform;
-  if (platform === "darwin")
+  if (platform === "darwin") {
+    const target = agentTarget(kind, serviceDomain(options), options.uid);
     return {
       file: "launchctl",
       args:
-        action === "restart"
-          ? ["kickstart", "-k", agentTarget(kind, options.uid)]
-          : ["print", agentTarget(kind, options.uid)],
+        action === "restart" ? ["kickstart", "-k", target] : ["print", target],
     };
+  }
   if (platform !== "linux") throw new Error(`unsupported OS: ${platform}`);
   const args =
     action === "restart"
@@ -73,12 +126,90 @@ export function serviceCommand(
   return { file: "systemctl", args: ["--user", ...args, agentUnit(kind)] };
 }
 
+type RestartResult = { ok: true } | { ok: false; reason: string };
+
+// launchctl's exit codes: no such job, and no such domain (no GUI session).
+const ABSENT = new Set([113, 125]);
+// Covers the plist's ExitTimeOut of 30 s.
+const UNLOAD_TIMEOUT_MS = 35_000;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// Why not kickstart alone: after a reboot without a GUI login nobody has
+// registered the jobs. Why the gui job must be gone first: org and pat replace
+// the socket file without asking, which would strand a token in the old agent.
+function restartInUserDomain(
+  kind: AgentKind,
+  options: ServiceOptions,
+  timeoutMs: number,
+): RestartResult {
+  const env = options.env ?? process.env;
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? sleepSync;
+  const label = agentLabel(kind);
+  const old = agentTarget(kind, "gui", options.uid);
+  const target = agentTarget(kind, "user", options.uid);
+  const launchctl = (...args: string[]) =>
+    (options.run ?? runCommand)("launchctl", args, timeoutMs, env);
+  const exit = (result: CommandResult) =>
+    result.timedOut ? "timed out" : `launchctl exit ${result.status}`;
+  const failed = (what: string, result: CommandResult): RestartResult => ({
+    ok: false,
+    reason: `could not ${what} (${exit(result)})`,
+  });
+  const absent = (result: CommandResult) =>
+    !result.timedOut && result.status !== null && ABSENT.has(result.status);
+  const present = (result: CommandResult) =>
+    !result.timedOut && result.status === 0;
+
+  let left = launchctl("print", old);
+  if (present(left)) {
+    const deadline = now() + UNLOAD_TIMEOUT_MS;
+    launchctl("bootout", old);
+    left = launchctl("print", old);
+    while (present(left)) {
+      if (now() >= deadline)
+        return {
+          ok: false,
+          reason: `${old} is still loaded; run chezmoi apply, then try again`,
+        };
+      sleep(200);
+      left = launchctl("print", old);
+    }
+  }
+  if (!absent(left)) return failed(`check ${old}`, left);
+
+  let current = launchctl("print", target);
+  if (absent(current)) {
+    if (!env.HOME) return { ok: false, reason: "HOME is not set" };
+    const started = launchctl(
+      "bootstrap",
+      path.dirname(target),
+      path.join(env.HOME, "Library/LaunchAgents", `${label}.plist`),
+    );
+    if (present(started)) return { ok: true };
+    // chezmoi apply may have registered it in between.
+    current = launchctl("print", target);
+    if (!present(current)) return failed(`bootstrap ${label}`, started);
+  }
+  if (!present(current)) return failed(`check ${label}`, current);
+  const kicked = launchctl("kickstart", "-k", target);
+  return present(kicked) ? { ok: true } : failed(`restart ${label}`, kicked);
+}
+
 export function restartAgent(
   kind: AgentKind,
   options: ServiceOptions = {},
   timeoutMs = 5_000,
-): { ok: true } | { ok: false; reason: string } {
+): RestartResult {
   try {
+    if (
+      (options.platform ?? hostPlatform) === "darwin" &&
+      serviceDomain(options) === "user"
+    )
+      return restartInUserDomain(kind, options, timeoutMs);
     const command = serviceCommand(kind, "restart", options);
     const result = (options.run ?? runCommand)(
       command.file,
@@ -107,6 +238,24 @@ export function agentServiceHint(
   if (platform === "linux")
     return `systemctl --user ${action} ${kind === "pat" ? agentUnit(kind) : agentUnit(kind).replace(/\.service$/, "")}`;
   return `unsupported OS: ${platform}`;
+}
+
+/** What to run, in order, when an agent is stopped or does not answer. */
+export function agentRecovery(
+  kind: AgentKind,
+  action: "start" | "restart",
+  unlock: string,
+  platform: NodeJS.Platform = hostPlatform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  try {
+    // The unlock registers and restarts the job itself; kickstart alone fails
+    // on a job nobody has registered since the reboot.
+    if (inUserDomain(platform, env)) return unlock;
+  } catch {
+    return `chezmoi apply, then ${unlock}`;
+  }
+  return `${agentServiceHint(kind, action, platform)}, then ${unlock}`;
 }
 
 export function runtimeDir(

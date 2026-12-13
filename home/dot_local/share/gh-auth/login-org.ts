@@ -10,6 +10,8 @@ import {
   sameTokens,
 } from "./lib/onepassword.ts";
 import { pollDeviceToken, requestDeviceCode } from "./lib/oauth.ts";
+import { hostPlatform } from "./lib/platform.ts";
+import { chooseSignIn, type SignIn } from "./lib/sign-in.ts";
 import { clearMarker, writeMarker } from "./lib/pending-marker.ts";
 
 // Exit codes: 0 stored and read back, 2 config, 4 GitHub sign-in failed,
@@ -28,16 +30,30 @@ if (!coreLimitIsZero())
 
 const config = readConfig();
 if (!config.ok) fail(2, config.reason);
+let signIn: SignIn;
+try {
+  signIn = chooseSignIn(hostPlatform);
+} catch (error) {
+  fail(2, (error as Error).message);
+}
 const { vault, orgOauthItem } = config.config.onePassword;
 if (vault === "")
   fail(2, "set onePassword.vault in ~/.config/gh-auth/config.json first");
 
-const opChoice = resolveOpCommand(process.env, opExeRuns);
+const opChoice = resolveOpCommand(
+  process.env,
+  opExeRuns,
+  undefined,
+  undefined,
+  signIn,
+);
 if (!opChoice.ok) fail(7, opChoice.reason);
 process.stderr.write(
-  `${opNotice(opChoice.value, undefined, undefined, opChoice.why)}\n`,
+  `${opNotice(opChoice.value, undefined, undefined, opChoice.why, signIn)}\n`,
 );
-const op = new OnePassword(opChoice.value);
+const op = new OnePassword(opChoice.value, {
+  terminalSignIn: signIn === "terminal",
+});
 const signedIn = op.ensureSignedIn();
 if (!signedIn.ok) fail(7, signedIn.reason);
 

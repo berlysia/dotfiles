@@ -71,6 +71,7 @@ function setup({ prompt = true, pat = "token" } = {}) {
   );
   config.promptOnShellStart = prompt;
   fs.mkdirSync(path.join(home, ".config/gh-auth"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".config/gh-auth/launchd-domain"), "gui\n");
   fs.writeFileSync(
     path.join(home, ".config/gh-auth/config.json"),
     JSON.stringify(config, null, 2),
@@ -216,6 +217,31 @@ test(
     }
     assert.doesNotMatch(r.stderr, /systemctl/);
     assert.deepEqual(ctx.calls(), []);
+  },
+);
+
+test(
+  "Darwin in the user domain points at keys gh unlock; a bad value at chezmoi apply",
+  opts,
+  async () => {
+    for (const [value, expected] of [
+      ["user\n", /gh-auth: mine=stopped org=stopped pat=stopped \(unlock:/],
+      ["typo\n", /mine=stopped \(chezmoi apply\)/],
+    ]) {
+      const ctx = setup({ pat: "stopped" });
+      fs.writeFileSync(
+        path.join(ctx.env.PATH.split(":")[0], "uname"),
+        "#!/bin/sh\necho Darwin\n",
+      );
+      fs.writeFileSync(
+        path.join(ctx.env.HOME, ".config/gh-auth/launchd-domain"),
+        value,
+      );
+      const r = await source(ctx, { ghtkn: "stopped" });
+      assert.equal(r.status, 0);
+      assert.match(r.stderr, expected);
+      assert.doesNotMatch(r.stderr, /launchctl|systemctl/);
+    }
   },
 );
 

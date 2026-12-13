@@ -190,6 +190,7 @@ function setup({
     defaultPatItem: "",
     ghtknPassphraseItem: "",
   };
+  fs.writeFileSync(path.join(home, ".config/gh-auth/launchd-domain"), "gui\n");
   fs.writeFileSync(
     path.join(home, ".config/gh-auth/config.json"),
     JSON.stringify(config),

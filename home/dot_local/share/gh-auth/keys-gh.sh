@@ -102,8 +102,16 @@ esac
 mkdir -p "$lock_dir" && chmod 700 "$lock_dir" || exit 4
 flock_helper="$share/lib/flock.pl"
 
+launchd_running() {
+    local output
+    output=$(launchctl print "$1" 2>/dev/null) || return 1
+    printf '%s\n' "$output" | grep -Eq '^[[:space:]]*state = running[[:space:]]*$'
+}
+
+# Why lock looks at both launchd domains instead of the configured one: a job
+# left in the other domain by a failed move still holds its token.
 agent_service() {
-    local action="$1" kind="$2" label output
+    local action="$1" kind="$2" label rc=0 domain
     shift 2
     case "$gh_auth_os" in
     Linux)
@@ -113,13 +121,16 @@ agent_service() {
         esac
         ;;
     Darwin)
-        label="gui/$(id -u)/com.berlysia.gh-auth.$kind-agent"
+        label="$(id -u)/com.berlysia.gh-auth.$kind-agent"
         case "$action" in
-        active)
-            output=$(launchctl print "$label" 2>/dev/null) || return 1
-            printf '%s\n' "$output" | grep -Eq '^[[:space:]]*state = running[[:space:]]*$'
+        active) launchd_running "gui/$label" || launchd_running "user/$label" ;;
+        restart)
+            for domain in gui user; do
+                launchd_running "$domain/$label" || continue
+                "$@" launchctl kickstart -k "$domain/$label" || rc=$?
+            done
+            return "$rc"
             ;;
-        restart) "$@" launchctl kickstart -k "$label" ;;
         esac
         ;;
     esac

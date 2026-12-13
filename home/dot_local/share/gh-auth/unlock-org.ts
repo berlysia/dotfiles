@@ -22,6 +22,7 @@ import {
 import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
 import { readRuntimeCap, runtimeCapHint } from "./lib/runtime-cap.ts";
 import { hostPlatform, restartAgent } from "./lib/platform.ts";
+import { chooseSignIn, type SignIn } from "./lib/sign-in.ts";
 
 // Exit codes:
 //   0 the org agent holds the tokens (or already did)
@@ -55,6 +56,12 @@ export async function main(
 
   const config = readConfig();
   if (!config.ok) fail(2, config.reason);
+  let signIn: SignIn;
+  try {
+    signIn = chooseSignIn(platform);
+  } catch (error) {
+    fail(2, (error as Error).message);
+  }
   const { agentLifetimeMinutes } = config.config;
   const { vault, orgOauthItem } = config.config.onePassword;
   if (vault === "" || orgOauthItem === "") {
@@ -72,12 +79,20 @@ export async function main(
   }
   if (pending) fail(6, markerLine(pending));
 
-  const opChoice = resolveOpCommand(process.env, opExeRuns);
+  const opChoice = resolveOpCommand(
+    process.env,
+    opExeRuns,
+    undefined,
+    undefined,
+    signIn,
+  );
   if (!opChoice.ok) fail(10, opChoice.reason);
   process.stderr.write(
-    `${opNotice(opChoice.value, platform, undefined, opChoice.why)}\n`,
+    `${opNotice(opChoice.value, platform, undefined, opChoice.why, signIn)}\n`,
   );
-  const op = new OnePassword(opChoice.value);
+  const op = new OnePassword(opChoice.value, {
+    terminalSignIn: signIn === "terminal",
+  });
   const signedIn = op.ensureSignedIn();
   if (!signedIn.ok)
     fail(10, `${signedIn.reason}; ${opGuidance(op.command, platform)}`);

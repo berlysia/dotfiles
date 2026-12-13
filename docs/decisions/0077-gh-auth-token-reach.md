@@ -68,6 +68,7 @@ K1 の split の読み取りの項と、「決定しないこと」の最初の 
 - 監督は、上限が来るか launchd から SIGTERM を受けたら、自身の process group 全体に SIGTERM を送り、10 秒後も残っていれば SIGKILL を送る。子を別の group に移さないため、監督が先に停止しても launchd が group の残りを停止する。
 - plist は core dump を無効にし（`Core = 0`）、`AbandonProcessGroup` を書かず、`ExitTimeOut` を監督の猶予より長くする。`ExitTimeOut` が短いと、`bootout` で監督だけが停止し、SIGTERM を無視する子が残る。
 - 寿命の上限の確認は、起こし直した job の引数（bun、`lifetime.ts`、kind）を `launchctl print` で読んで行う。読めない、違う、のどちらでもトークンを渡さない。
+- 私用で、主にサーバとして使う Mac（chezmoi の `is_private_machine` が true、`mac_role` が `server`）では、agent を launchd の `user/<uid>` に登録する。それ以外の Mac では `gui/<uid>` に登録する。`gui/<uid>` は GUI にログインするまで存在せず、再起動後に SSH だけで使うと agent を起動できないためである（2026-12-13 に追加）。`user/<uid>` で使う Mac では、1Password の承認を、Mac を直接使っているときはアプリに、SSH 経由のときと判定できないときは端末に求める。アプリの画面には SSH から答えられないためである。
 - 実行時 dir は、Linux が `$XDG_RUNTIME_DIR/gh-auth`、macOS が `~/.cache/gh-auth/run` である。
 - 実行時 dir は、mode 0700 で自身が持つ dir のときだけ使う。
 - ghtkn の unlock で passphrase を書く前に ghtkn の pid を 1 つに特定し、特定できなければ書かない。

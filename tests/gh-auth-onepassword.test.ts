@@ -431,6 +431,7 @@ function setup(orgOauthItem = "") {
   );
   config.onePassword = { vault: "vault1", orgOauthItem, defaultPatItem: "" };
   fs.mkdirSync(path.join(home, ".config/gh-auth"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".config/gh-auth/launchd-domain"), "gui\n");
   fs.writeFileSync(
     path.join(home, ".config/gh-auth/config.json"),
     JSON.stringify(config),

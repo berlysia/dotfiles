@@ -3,15 +3,44 @@
 {{ template "script-path.sh" . }}
 
 set -uo pipefail
-domain="gui/$(id -u)"
+domain_kind={{ includeTemplate "gh-auth-launchd-domain" . }}
+case "$domain_kind" in user) other_kind=gui ;; *) other_kind=user ;; esac
+domain="$domain_kind/$(id -u)"
+other="$other_kind/$(id -u)"
 mkdir -p "$HOME/Library/Logs"
+
+# Why not bootstrap first and clean up later: both jobs use the same sockets,
+# so the old one would keep its token with nothing able to reach or lock it.
+leave_other_domain() {
+    local rc waited=0
+    while :; do
+        launchctl print "$other/$1" >/dev/null 2>&1
+        rc=$?
+        # 113: no such job. 125: no such domain (no GUI session).
+        case "$rc" in 113 | 125) return 0 ;; 0) ;; *) return 1 ;; esac
+        [ "$waited" -lt 35 ] || return 1
+        [ "$waited" -gt 0 ] || launchctl bootout "$other/$1"
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
 for kind in ghtkn org pat; do
     label="com.berlysia.gh-auth.$kind-agent"
     plist="$HOME/Library/LaunchAgents/$label.plist"
     [ -f "$plist" ] || continue
+    if ! leave_other_domain "$label"; then
+        echo "[gh-auth] WARNING: $other/$label is still loaded or cannot be checked; not starting it in $domain; run chezmoi apply again" >&2
+        continue
+    fi
     if ! launchctl print "$domain/$label" >/dev/null 2>&1; then
         if ! launchctl bootstrap "$domain" "$plist"; then
-            echo "[gh-auth] WARNING: could not bootstrap $label; run chezmoi apply again" >&2
+            launchctl print "$domain" >/dev/null 2>&1
+            if [ "$?" -eq 125 ] && [ "$domain_kind" = gui ]; then
+                echo "[gh-auth] WARNING: could not bootstrap $label: no GUI session; log in on the Mac's screen, then run chezmoi apply again" >&2
+            else
+                echo "[gh-auth] WARNING: could not bootstrap $label; run chezmoi apply again" >&2
+            fi
         fi
     fi
 done

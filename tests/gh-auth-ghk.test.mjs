@@ -44,14 +44,20 @@ fi
           const result = await runGhk(ctx, ["lock", target], { tty: false });
           assert.equal(result.status, 0, result.out);
           if (target === "org") {
-            const label = `gui/${process.getuid()}/com.berlysia.gh-auth.org-agent`;
-            const calls = [`launchctl print ${label}`];
-            if (state === "running") {
-              calls.push(`launchctl kickstart -k ${label}`);
-            } else {
+            const kicks = ctx
+              .log()
+              .filter((line) => line.startsWith("launchctl kickstart"));
+            assert.deepEqual(
+              kicks,
+              state === "running"
+                ? ["gui", "user"].map(
+                    (domain) =>
+                      `launchctl kickstart -k ${domain}/${process.getuid()}/com.berlysia.gh-auth.org-agent`,
+                  )
+                : [],
+            );
+            if (state !== "running")
               assert.match(result.out, /keys gh lock org: already closed/);
-            }
-            assert.deepEqual(ctx.log(), calls);
             assert.equal(
               fs.statSync(path.join(ctx.env.HOME, ".cache/gh-auth/run")).mode &
                 0o777,
@@ -62,16 +68,60 @@ fi
           const kickstarts = ctx
             .log()
             .filter((line) => line.startsWith("launchctl kickstart"));
-          assert.equal(kickstarts.length, state === "running" ? 1 : 0);
+          assert.equal(kickstarts.length, state === "running" ? 2 : 0);
           if (state === "running") {
-            assert.match(
-              kickstarts[0],
-              new RegExp(
-                `kickstart -k gui/\\d+/com\\.berlysia\\.gh-auth\\.pat-agent$`,
-              ),
-            );
+            for (const [i, domain] of ["gui", "user"].entries())
+              assert.match(
+                kickstarts[i],
+                new RegExp(
+                  `kickstart -k ${domain}/\\d+/com\\.berlysia\\.gh-auth\\.pat-agent$`,
+                ),
+              );
           } else assert.match(result.out, /pat already closed/);
         });
+      },
+    );
+  }
+}
+// The value never decides what lock looks at: a job left behind in the other
+// domain by a failed move still holds its token.
+for (const only of ["gui", "user"]) {
+  for (const value of ["gui\n", "user\n", "typo\n"]) {
+    test(
+      `Darwin lock closes a job only in ${only} with the value ${JSON.stringify(value)}`,
+      opts,
+      async (t) => {
+        const ctx = setup(t);
+        const bin = path.join(ctx.root, "bin");
+        fs.writeFileSync(
+          path.join(ctx.env.HOME, ".config/gh-auth/launchd-domain"),
+          value,
+        );
+        writeFakeBin(path.join(bin, "uname"), "#!/bin/sh\necho Darwin\n");
+        writeFakeBin(
+          path.join(bin, "launchctl"),
+          `#!/bin/sh
+echo "launchctl $*" >> "$FAKE_STATE/log"
+case "$*" in
+"print ${only}/"*) echo "state = running" ;;
+"kickstart -k ${only}/"*) exit "\${FAKE_KICK_EXIT:-0}" ;;
+*) exit 113 ;;
+esac
+`,
+        );
+        const result = await runGhk(ctx, ["lock", "org"], { tty: false });
+        assert.equal(result.status, 0, result.out);
+        assert.deepEqual(
+          ctx.log().filter((line) => line.startsWith("launchctl kickstart")),
+          [
+            `launchctl kickstart -k ${only}/${process.getuid()}/com.berlysia.gh-auth.org-agent`,
+          ],
+        );
+        const failed = await runGhk(ctx, ["lock", "mine"], {
+          tty: false,
+          extraEnv: { FAKE_KICK_EXIT: "3" },
+        });
+        assert.equal(failed.status, 3, failed.out);
       },
     );
   }

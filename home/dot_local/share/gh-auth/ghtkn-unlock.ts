@@ -21,10 +21,12 @@ import {
   type AgentResetResult,
 } from "./lib/pty-unlock.ts";
 import {
+  agentName,
   hostPlatform,
   restartAgent,
   scriptMissingHint,
 } from "./lib/platform.ts";
+import { chooseSignIn, type SignIn } from "./lib/sign-in.ts";
 import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
 import { readRuntimeCap, runtimeCapHint } from "./lib/runtime-cap.ts";
 
@@ -71,13 +73,14 @@ export function restartAgentUnit(
 export async function waitForLockedAgent(
   env: NodeJS.ProcessEnv = process.env,
   timeoutMs = 5_000,
+  name = UNIT,
 ): Promise<AgentResetResult> {
   const deadline = Date.now() + timeoutMs;
   while (readAgentState(env) !== "locked") {
     if (Date.now() >= deadline)
       return {
         ok: false,
-        reason: `${UNIT} did not answer locked after the restart`,
+        reason: `${name} did not answer locked after the restart`,
       };
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
   }
@@ -89,7 +92,9 @@ export async function resetGhtknAgent(
   platform: NodeJS.Platform = hostPlatform,
 ): Promise<AgentResetResult> {
   const restart = restartAgentUnit(env, platform);
-  return restart.ok ? waitForLockedAgent(env) : restart;
+  return restart.ok
+    ? waitForLockedAgent(env, undefined, agentName("ghtkn", { env, platform }))
+    : restart;
 }
 
 function fail(code: number, message: string): never {
@@ -136,6 +141,16 @@ export async function main(
   const parsed = readConfig();
   if (!parsed.ok) fail(2, parsed.reason);
   const config = parsed.config;
+  let signIn: SignIn;
+  let name: string;
+  try {
+    signIn = chooseSignIn(platform);
+    name = agentName("ghtkn", { platform });
+  } catch (error) {
+    fail(2, (error as Error).message);
+  }
+  const resolveOp = () =>
+    resolveOpCommand(process.env, opExeRuns, undefined, undefined, signIn);
   let op: OnePassword | undefined;
   let signInAttempted = false;
   let signedIn = false;
@@ -151,15 +166,17 @@ export async function main(
         readPat(vault, item) {
           if (!signInAttempted) {
             signInAttempted = true;
-            const choice = resolveOpCommand(process.env, opExeRuns);
+            const choice = resolveOp();
             if (!choice.ok) {
               signInReason = `1Password could not be opened: ${choice.reason}`;
               return { ok: false, reason: signInReason };
             }
             process.stderr.write(
-              `${opNotice(choice.value, undefined, undefined, choice.why)}\n`,
+              `${opNotice(choice.value, undefined, undefined, choice.why, signIn)}\n`,
             );
-            op = new OnePassword(choice.value);
+            op = new OnePassword(choice.value, {
+              terminalSignIn: signIn === "terminal",
+            });
             const result = op.ensureSignedIn();
             signedIn = result.ok;
             if (!result.ok)
@@ -208,7 +225,7 @@ export async function main(
   }
 
   // 6. The restarted agent must answer, locked, before 1Password is opened.
-  const locked = await waitForLockedAgent();
+  const locked = await waitForLockedAgent(process.env, undefined, name);
   if (!locked.ok) fail(4, locked.reason);
 
   // 7. Decide whether the passphrase comes from 1Password or from the keyboard.
@@ -229,20 +246,24 @@ export async function main(
   const ghtknPath = commandPath("ghtkn");
   if (ghtknPath === null) return typeByHand("ghtkn is not on PATH");
 
-  const opChoice = resolveOpCommand(process.env, opExeRuns);
+  const opChoice = resolveOp();
   if (!opChoice.ok) fail(2, opChoice.reason);
   process.stderr.write(
-    `${opNotice(opChoice.value, platform, undefined, opChoice.why)}\n`,
+    `${opNotice(opChoice.value, platform, undefined, opChoice.why, signIn)}\n`,
   );
-  op = new OnePassword(opChoice.value);
+  op = new OnePassword(opChoice.value, {
+    terminalSignIn: signIn === "terminal",
+  });
   const opHint = opSignInHint(op.command, platform);
   signInAttempted = true;
-  const signIn = op.ensureSignedIn();
-  signedIn = signIn.ok;
-  if (!signIn.ok) {
-    signInReason = signIn.reason.startsWith("1Password could not be opened")
-      ? signIn.reason
-      : `1Password could not be opened: ${signIn.reason}`;
+  const signInResult = op.ensureSignedIn();
+  signedIn = signInResult.ok;
+  if (!signInResult.ok) {
+    signInReason = signInResult.reason.startsWith(
+      "1Password could not be opened",
+    )
+      ? signInResult.reason
+      : `1Password could not be opened: ${signInResult.reason}`;
     return typeByHand(`${signInReason} (${opHint})`);
   }
   const secret = op.readPassphrase(vault, ghtknPassphraseItem);

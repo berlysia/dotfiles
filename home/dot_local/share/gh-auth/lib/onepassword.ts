@@ -9,6 +9,7 @@ import {
 import { networkInterfaces } from "node:os";
 import type { OAuthTokens } from "./oauth.ts";
 import { hostPlatform } from "./platform.ts";
+import type { SignIn } from "./sign-in.ts";
 import { defaultOrgsPath, readOnePasswordAccount } from "./orgs.ts";
 
 // Opens 1Password with the Windows op.exe (approved by Windows Hello through
@@ -225,8 +226,19 @@ export function resolveOpCommand(
   opExeRuns: () => boolean,
   opRuns: () => boolean = linuxOpRuns,
   variable = "GH_AUTH_OP",
+  signIn: SignIn = "default",
 ): OpResult<OpCommand> {
   const wanted = env[variable] ?? "";
+  // Why not ask chooseOp here too: it starts op.exe and asks Herdr for the
+  // client, and neither can change the answer when only op is usable.
+  if (signIn !== "default") {
+    if (wanted === "") return { ok: true, value: "op" };
+    if (wanted !== "op")
+      return { ok: false, reason: `${variable} must be "op" on this machine` };
+    return opRuns()
+      ? { ok: true, value: "op", why: `${variable}=op` }
+      : { ok: false, reason: `${variable}=op but op cannot run here` };
+  }
   if (wanted === "") {
     const choice = chooseOp(env, opExeRuns);
     return { ok: true, value: choice.command, why: choice.why };
@@ -264,8 +276,11 @@ export function opNotice(
     variable: "GH_AUTH_OP",
   },
   why?: string,
+  signIn: SignIn = "default",
 ): string {
   const because = why ? ` (${why})` : "";
+  if (signIn === "app")
+    return `${names.prefix}: using op${because}: approve in the 1Password app on this Mac, or type the master password here if its CLI integration is off`;
   return command === "op.exe"
     ? `${names.prefix}: using op.exe${because}: waiting for 1Password approval on Windows (Windows Hello); set ${names.variable}=op to use the Linux op instead`
     : `${names.prefix}: using ${opName(platform)}${because}: 1Password master password in this terminal`;
@@ -321,6 +336,10 @@ export type OnePasswordOptions = {
   excludeOpEnv?: boolean;
   // Overrides the resolved WSL_INTEROP for op.exe (null disables resolution).
   wslInterop?: string | null;
+  // Sign in with an account added by `op account add`, never through the
+  // desktop app, whose approval needs a GUI session. Why not decide from
+  // SSH_CONNECTION: a Herdr server started over SSH reports a local client.
+  terminalSignIn?: boolean;
 };
 
 export type SshKeyItem = {
@@ -339,6 +358,9 @@ export type KeyReceiver = {
   env?: Readonly<Record<string, string>>;
   unsetEnv?: readonly string[];
 };
+
+const NO_ACCOUNT =
+  "1Password could not be opened: op has no account on this machine; run OP_BIOMETRIC_UNLOCK_ENABLED=false op account add";
 
 const OP_ID = /^[A-Za-z0-9_-]+$/;
 
@@ -405,12 +427,14 @@ export class OnePassword {
   readonly command: OpCommand;
   private readonly excludeOpEnv: boolean;
   private readonly wslInterop: string | undefined;
+  private readonly terminalSignIn: boolean;
   private readonly sessionEnv: Record<string, string> = {};
   private account: OpResult<string[]> | undefined;
 
   constructor(command: OpCommand, options: OnePasswordOptions = {}) {
     this.command = command;
     this.excludeOpEnv = options.excludeOpEnv ?? false;
+    this.terminalSignIn = options.terminalSignIn ?? false;
     this.wslInterop =
       command !== "op.exe"
         ? undefined
@@ -430,6 +454,7 @@ export class OnePassword {
     return {
       ...base,
       ...(this.wslInterop ? { WSL_INTEROP: this.wslInterop } : {}),
+      ...(this.terminalSignIn ? { OP_BIOMETRIC_UNLOCK_ENABLED: "false" } : {}),
       ...this.sessionEnv,
     };
   }
@@ -451,13 +476,7 @@ export class OnePassword {
     if (configured.value !== undefined) {
       return { ok: true, value: ["--account", configured.value] };
     }
-    const result = spawnSync("op", ["account", "list", "--format", "json"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 15_000,
-      maxBuffer: 1 << 20,
-      env: this.opEnv(),
-    });
+    const result = this.listAccounts();
     if (result.status !== 0) return failed("op account list failed");
     let accounts: { url?: string }[];
     try {
@@ -477,12 +496,35 @@ export class OnePassword {
     ) {
       return failed("op account list returned invalid accounts");
     }
+    if (accounts.length === 0 && this.terminalSignIn)
+      return { ok: false, reason: NO_ACCOUNT };
     const selected =
       accounts.find((entry) => entry.url === "my.1password.com") ??
       (accounts.length === 1 ? accounts[0] : undefined);
     return selected?.url
       ? { ok: true, value: ["--account", selected.url] }
       : failed("could not select a 1Password account");
+  }
+
+  private listAccounts() {
+    return spawnSync("op", ["account", "list", "--format", "json"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+      maxBuffer: 1 << 20,
+      env: this.opEnv(),
+    });
+  }
+
+  private hasNoAccount(): boolean {
+    const listed = this.listAccounts();
+    if (listed.status !== 0) return false;
+    try {
+      const accounts: unknown = JSON.parse(listed.stdout);
+      return Array.isArray(accounts) && accounts.length === 0;
+    } catch {
+      return false;
+    }
   }
 
   private run(args: string[], input?: string): OpResult<string> {
@@ -543,7 +585,17 @@ export class OnePassword {
       timeout: 300_000,
       env: this.opEnv(),
     });
-    if (r.status !== 0) return { ok: false, reason: "op signin failed" };
+    if (r.status !== 0) {
+      // A configured account skips the list in selectAccount, so an empty one
+      // is first seen here.
+      return {
+        ok: false,
+        reason:
+          this.terminalSignIn && this.hasNoAccount()
+            ? NO_ACCOUNT
+            : "op signin failed",
+      };
+    }
     const m = /export (OP_SESSION_[A-Za-z0-9_]+)="([^"]+)"/.exec(r.stdout);
     const [, name, session] = m ?? [];
     if (!name || !session) {

@@ -12,7 +12,7 @@
 {{ template "script-path.sh" . }}
 
 set -uo pipefail
-domain="gui/$(id -u)"
+domain="{{ includeTemplate "gh-auth-launchd-domain" . }}/$(id -u)"
 mkdir -p "$HOME/Library/Logs"
 for kind in ghtkn org pat; do
     label="com.berlysia.gh-auth.$kind-agent"
