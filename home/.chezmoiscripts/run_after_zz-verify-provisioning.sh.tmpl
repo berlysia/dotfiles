@@ -19,6 +19,8 @@
 # The recovery commands below are fixed strings for the same reason, rather
 # than the recover= field read back from the marker.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 failed=0

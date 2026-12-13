@@ -23,6 +23,8 @@
 #   The one exception is being unable to write MARKER_FILE, which is reported
 #   immediately because the deferral channel itself failed.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() {

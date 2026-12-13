@@ -19,6 +19,8 @@
 #
 # The symlink switch uses node's fs.renameSync, not `mv -T`, which macOS mv
 # lacks. node is already required for the build.
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] [${2:-INFO}] $1"; }

@@ -6,6 +6,8 @@
 # keep starting the Go build. Runs once (run_onchange_ with fixed content); a
 # failure only warns, because the next `mise reshim` after any install also
 # drops the shim.
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 tool="go:github.com/syou6162/git-sequential-stage"
 if ! command -v mise >/dev/null 2>&1; then

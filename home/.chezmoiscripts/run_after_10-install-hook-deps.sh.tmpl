@@ -26,6 +26,8 @@
 # whether the tree matches package.json. A separate guard is a proxy that can
 # drift from reality, which is the defect class this script exists to end.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() {

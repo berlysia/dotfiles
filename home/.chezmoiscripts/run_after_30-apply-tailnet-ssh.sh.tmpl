@@ -1,5 +1,7 @@
 {{- if or (eq .chezmoi.os "darwin") (eq .chezmoi.os "linux") -}}
 #!/bin/sh
+{{ template "script-path.sh" . }}
+
 set -eu
 
 # The inventory is local-only. Receivers keep their own private keys and do not need 1Password CLI.

@@ -9,6 +9,8 @@
 # lifetime.ts: {{ include "dot_local/share/gh-auth/lifetime.ts" | sha256sum }}
 # agent.ts: {{ include "dot_local/share/gh-auth/agent.ts" | sha256sum }}
 # agent-client.ts: {{ include "dot_local/share/gh-auth/lib/agent-client.ts" | sha256sum }}
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 domain="gui/$(id -u)"
 mkdir -p "$HOME/Library/Logs"

@@ -7,6 +7,8 @@
 # mcp config hash: {{ output "cat" (joinPath .chezmoi.sourceDir ".chezmoidata/mcp.toml") | sha256sum }}
 # script hash: {{ include ".chezmoiscripts/run_onchange_update-claude-json.sh.tmpl" | sha256sum }}
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 TARGET_FILE="$HOME/.claude.json"

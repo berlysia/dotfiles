@@ -26,6 +26,8 @@
 # Exit code: 0 even when the install fails, so the remaining run_after_ scripts
 # still run. The failure is recorded in MARKER_FILE and
 # run_after_zz-verify-provisioning turns it into a non-zero apply at the end.
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] [${2:-INFO}] $1"; }

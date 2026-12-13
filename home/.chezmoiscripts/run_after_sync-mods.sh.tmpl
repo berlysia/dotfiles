@@ -3,6 +3,8 @@
 # Sync repo-root mods/ to ~/.claude/mods/. Which folders count as mods, and where they go, are
 # defined once in .chezmoitemplates/claude-mod-names and claude-mods-dir; settings.json's
 # env.CLAUDE_CODE_PLUGIN_DIRS is generated from the same two templates.
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 MODS_SOURCE="{{ .chezmoi.workingTree }}/mods"

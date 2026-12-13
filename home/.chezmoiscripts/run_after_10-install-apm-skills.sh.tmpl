@@ -38,6 +38,8 @@
 # (ADR-0018 R21), apm then exits 1, and a marker would stop every bootstrap at
 # the verifier.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() {

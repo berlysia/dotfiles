@@ -5,6 +5,8 @@
 # packages.yaml brews hash: {{ .packages.darwin.brews | toJson | sha256sum }}
 # packages.yaml casks hash: {{ .packages.darwin.casks | toJson | sha256sum }}
 
+{{ template "script-path.sh" . }}
+
 {{ template "run-installer.sh" . }}
 
 xcode-select --install || :

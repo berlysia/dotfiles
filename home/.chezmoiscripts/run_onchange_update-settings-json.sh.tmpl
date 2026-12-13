@@ -23,6 +23,8 @@
 # exit 0 でハッシュが記録されても、失敗が続く間は次の apply でも再実行される (K2 の趣旨)。
 # 復旧した apply が marker を消すと Hash は marker 無しの値に戻る。
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 TARGET_FILE="$HOME/.claude/settings.json"
