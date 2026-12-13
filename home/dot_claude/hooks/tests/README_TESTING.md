@@ -14,9 +14,11 @@ Claude Code の TypeScript Hook 実装のテストスイートである。`node:
 
 ## node:test のスイート（unit / perf / heavy）
 
-- `bun run test`: `home/dot_claude/hooks/tests/unit/*.test.ts` と、リポジトリ直下の `tests/` の unit に残る `*.test.mjs` を並列実行する。completion gate が実行するのはこのスイートのみである。pre-commit はステージ済みファイルに関連するものだけを `scripts/select-related-tests.mjs` で選んで実行する。関連テストがない、OS 条件ですべて除外される、上限（既定 10 本）を超える、`package.json` など全体入力が変更された、のいずれかに該当する場合は実行せず案内を出して終了コード 0 で終了する。全体は CI の `Tests (unit)` で実行し、`FORCE_HOOK_TESTS=1` を指定すれば pre-commit でも全体を実行できる。経過時間をアサートするテストと `git` を起動するテストはここには置かない。配置と配線は `home/dot_claude/hooks/tests/unit/test-layout.test.ts` が検査し、`git` 起動は git shim が監視する。
+どのテストをどのスイートで実行するかは `scripts/test-suites.mjs` に定義する。スイートは対象ディレクトリ直下のテストをすべて含むため、テストの追加時に一覧を編集する必要はない。この規則から外すファイルだけを、理由とともに同ファイルへ記載する。
+
+- `bun run test`: `home/dot_claude/hooks/tests/unit/*.test.ts` と、リポジトリ直下の `tests/*.test.mjs`・`tests/*.test.ts` を並列実行する。completion gate が実行するのはこのスイートのみである。pre-commit はステージ済みファイルに関連するものだけを `scripts/select-related-tests.mjs` で選んで実行する。関連テストがない、OS 条件ですべて除外される、上限（既定 10 本）を超える、`package.json` など全体入力が変更された、のいずれかに該当する場合は実行せず案内を出して終了コード 0 で終了する。全体は CI の `Tests (unit)` で実行し、`FORCE_HOOK_TESTS=1` を指定すれば pre-commit でも全体を実行できる。経過時間をアサートするテストと `git` を起動するテストはここには置かない。配置と配線は `home/dot_claude/hooks/tests/unit/test-layout.test.ts` が検査し、`git` 起動は git shim が監視する。
 - `bun run test:perf`: `home/dot_claude/hooks/tests/perf/*.test.ts` をファイルごとに直列実行する。ReDoS などの線形時間ガードや経過時間上限のアサーションを配置する。CI（`ci-typescript.yml`）と `bun run check` で実行する。
-- `bun run test:heavy`: `home/dot_claude/hooks/tests/heavy/*.test.ts` と `tests/heavy/*.test.mjs` を直列実行する。CI と `bun run check` で実行する。pre-commit 自体の起動は `tests/heavy/pre-commit-unit-tests.test.mjs` で検証する。pre-commit は `.chezmoiremove` 周辺を変更した際のみ `tests/heavy/chezmoiremove-coverage.test.mjs` を直接実行する。
+- `bun run test:heavy`: `home/dot_claude/hooks/tests/heavy/*.test.ts` と `tests/heavy/*.test.mjs` に、`scripts/test-suites.mjs` で個別に指定したファイルを加えて直列実行する。CI と `bun run check` で実行する。pre-commit 自体の起動は `tests/heavy/pre-commit-unit-tests.test.mjs` で検証する。pre-commit は `.chezmoiremove` 周辺を変更した際のみ `tests/heavy/chezmoiremove-coverage.test.mjs` を直接実行する。
 - hook を編集したセッションでは、`chezmoi apply` の前に `bun run test:heavy` も実行する。`apply` により `~/.claude/hooks/` へ配布され、CI を通る前に実環境で使われるためである。
 - unit・perf・heavy は互いに import しない。共有 helper は `home/dot_claude/hooks/tests/support/`（リポジトリ直下の `tests/` では `tests/lib/`）に配置する。`support/` には helper 生成関数と定数のみを置き、トップレベルの `let` や `after`・`afterEach`・`beforeEach` 登録は置かない（`test-layout` が検査する）。unit が import する support は import 時・呼び出し時ともに `git` を起動しないこと。
 - テストプロセスでは `bash-parser` の解析予算を 10 秒へ緩和している（`preload-test-env.mjs`）。本番の 100 ms で計測するテストは `home/dot_claude/hooks/tests/perf/parse-budget.test.ts` に配置する。
@@ -66,7 +68,7 @@ shim がカバーしない範囲は以下のとおりである：
 - pre-commit が `tests/heavy/chezmoiremove-coverage.test.mjs` を直接実行する場合（`CLAUDE_TEST_FORBID_GIT=''` を付与して実行）
 - 絶対パスの `git`、PATH を差し替えた `git`、絞った PATH の `git`。PATH を差し替える helper は `home/dot_claude/hooks/tests/support/fake-git.ts`（`createBlockingGit`、現在は `heavy` のみ使用）。絞った PATH で hook を起動する unit は `unit/run-guard.test.ts`（`/usr/bin:/bin`）。unit 内で絶対パスの `git` を起動する箇所は見つかっていない。
 
-shim を無効化する場合は `CLAUDE_TEST_FORBID_GIT= bun run test` のように空値を指定する。`test:perf` と `test:heavy` のスクリプトは呼び出し元からの伝播を防ぐため空値代入を含めている。プロセスが強制終了された場合、shim の一時ディレクトリ（`os.tmpdir()` 配下の 0700 の `claude-git-shim-*`）が残ることがあるが、手動削除して問題ない。
+shim を無効化して実行する場合は、`CLAUDE_TEST_FORBID_GIT= node scripts/run-unit-tests.mjs <file>` のようにファイルを指定する。`bun run test` は、呼び出し元の値にかかわらず `1` を設定する。`perf` と `heavy` では、呼び出し元からの伝播を防ぐため `scripts/test-suites.mjs` が空値を設定する。プロセスが強制終了された場合、shim の一時ディレクトリ（`os.tmpdir()` 配下の 0700 の `claude-git-shim-*`）が残ることがあるが、手動削除して問題ない。
 
 ## 再計測の手順
 
@@ -75,7 +77,7 @@ shim を無効化する場合は `CLAUDE_TEST_FORBID_GIT= bun run test` のよ�
 1. `uptime` と `nproc` を記録し、別セッションが重い処理（`bun run test` 等）を実行していないことを確認する。
 2. 無負荷状態で `bun run test` の起動から終了までの実時間を計測する。
 3. `yes > /dev/null` を `nproc` の 6 倍の本数バックグラウンド起動し、その負荷下で `bun run test` の実時間を 3 回計測する。各回ごとに `yes` を停止し、残存が 0 本であることを確認する。
-4. 同一負荷・同一ファイル一覧・同一環境（`CLAUDE_TEST_FORBID_GIT=1`）で junit レポートを出力し、1 件あたり 5 秒以上のテストを抽出する（`node --test --test-reporter=junit --test-reporter-destination=<file>` を `package.json` の `test` と同一引数で実行し、`testcase` の `time` を確認）。
+4. 同一負荷・同一ファイル一覧・同一環境（`CLAUDE_TEST_FORBID_GIT=1`）で junit レポートを出力し、1 件あたり 5 秒以上のテストを抽出する（`bun run test --test-reporter=junit --test-reporter-destination=<file>` を実行し、`testcase` の `time` を確認）。
 5. 3 回の最大値が 60 秒以下、かつ `unit` に 5 秒以上のテストが 0 件であれば合格とする。5 秒以上のテストが残る場合は上記の規則 (b) に従い `heavy` へ移動して再計測する。
 
 ## 計測の記録

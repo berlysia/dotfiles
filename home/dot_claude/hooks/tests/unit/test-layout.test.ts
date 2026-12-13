@@ -152,25 +152,14 @@ function packageScriptProblems(pkg: {
 }): string[] {
   const problems: string[] = [];
   const { scripts } = pkg;
-  const want: Array<[string, readonly string[]]> = [
-    ["test", ["tests/unit/*.test.ts"]],
-    ["test:perf", ["tests/perf/*.test.ts"]],
-    ["test:heavy", ["tests/heavy/*.test.ts", "tests/heavy/*.test.mjs"]],
-  ];
-  for (const [name, globs] of want) {
-    for (const glob of globs) {
-      if (!scripts[name]?.includes(glob)) problems.push(`${name}: ${glob}`);
-    }
-  }
-  // Only `test` turns the git shim on; the others clear it so a value leaked
-  // from the caller cannot reach them.
-  if (!/(^|\s)CLAUDE_TEST_FORBID_GIT=1\s/.test(scripts["test"] ?? "")) {
-    problems.push("test: CLAUDE_TEST_FORBID_GIT=1");
-  }
-  for (const name of ["test:perf", "test:heavy"]) {
-    if (!/(^|\s)CLAUDE_TEST_FORBID_GIT=\s/.test(scripts[name] ?? "")) {
-      problems.push(`${name}: empty CLAUDE_TEST_FORBID_GIT=`);
-    }
+  // What each suite holds is checked by tests/test-suites.test.mjs.
+  for (const [name, suite] of [
+    ["test", "unit"],
+    ["test:perf", "perf"],
+    ["test:heavy", "heavy"],
+  ] as const) {
+    const command = `node scripts/run-tests.mjs ${suite}`;
+    if (scripts[name] !== command) problems.push(`${name}: ${command}`);
   }
   const steps = (scripts["check"] ?? "").split("&&").map((s) => s.trim());
   const order = [
@@ -299,30 +288,10 @@ describe("heavy suite wiring (spec K5)", () => {
       },
     };
     ok(packageScriptProblems(swapped).length > 0);
-    const shimInHeavy = {
-      scripts: {
-        ...pkg.scripts,
-        "test:heavy": (pkg.scripts["test:heavy"] ?? "").replace(
-          "CLAUDE_TEST_FORBID_GIT=",
-          "CLAUDE_TEST_FORBID_GIT=1",
-        ),
-      },
+    const wrongSuite = {
+      scripts: { ...pkg.scripts, "test:heavy": "node scripts/run-tests.mjs" },
     };
-    ok(packageScriptProblems(shimInHeavy).length > 0);
-    const shimMissing = {
-      scripts: {
-        ...pkg.scripts,
-        test: (pkg.scripts["test"] ?? "").replace(
-          "CLAUDE_TEST_FORBID_GIT=1 ",
-          "",
-        ),
-      },
-    };
-    ok(packageScriptProblems(shimMissing).length > 0);
-    const noGlob = {
-      scripts: { ...pkg.scripts, "test:heavy": "node --test" },
-    };
-    ok(packageScriptProblems(noGlob).length > 0);
+    ok(packageScriptProblems(wrongSuite).length > 0);
   });
 
   it("runs the three suites in CI and watches tests/heavy in the pull_request path list", () => {

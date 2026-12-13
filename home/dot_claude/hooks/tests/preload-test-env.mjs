@@ -1,5 +1,5 @@
 // Preloaded via `node --import` before every test file's own module graph
-// loads (see package.json "test" script). `node --test` runs each matched
+// loads (see scripts/run-tests.mjs). `node --test` runs each matched
 // file in its own child process, and `--import` re-runs for each of those
 // child processes, so this sets a fresh, isolated CLAUDE_LOGS_DIR per file.
 //

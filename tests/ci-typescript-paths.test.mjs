@@ -6,6 +6,8 @@ const required = [
   "scripts/run-unit-tests.mjs",
   "scripts/select-related-tests.mjs",
   "scripts/os-only-tests.mjs",
+  "scripts/run-tests.mjs",
+  "scripts/test-suites.mjs",
   "home/dot_claude/hooks/tests/**/*.mjs",
   "package.json",
   "bun.lock",
