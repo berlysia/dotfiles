@@ -26,6 +26,10 @@
     </dict>
     <key>WorkingDirectory</key>
     <string>{{ .chezmoi.workingTree }}</string>
+{{- if eq (includeTemplate "gh-auth-launchd-domain" .) "user" }}
+    <key>LimitLoadToSessionType</key>
+    <string>Background</string>
+{{- end }}
     <key>KeepAlive</key>
     <true/>
     <key>RunAtLoad</key>

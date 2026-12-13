@@ -8,10 +8,26 @@
 set -euo pipefail
 
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
-DOMAIN="gui/$(id -u)"
+# The same domain as the gh-auth agents: "user" on a private server Mac, where
+# nobody may be logged in at the screen and the gui domain does not exist.
+DOMAIN_KIND={{ includeTemplate "gh-auth-launchd-domain" . }}
+case "$DOMAIN_KIND" in user) OTHER_KIND=gui ;; *) OTHER_KIND=user ;; esac
+DOMAIN="$DOMAIN_KIND/$(id -u)"
+OTHER="$OTHER_KIND/$(id -u)"
 
 MCP_LABELS="com.berlysia.mcp-readability com.berlysia.mcp-context7 com.berlysia.mcp-drawio"
 MCP_PORTS="18101 18102 18103"
+
+# bootout returns before the job has exited; bootstrapping a label that is
+# still unloading fails, which left all three jobs unloaded after a full apply
+# on 2026-11-10. Wait up to 20 s for the unload.
+wait_unloaded() {
+    local waited=0
+    while launchctl print "$1" >/dev/null 2>&1 && [ "$waited" -lt 20 ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
 
 changed=0
 i=0
@@ -24,6 +40,13 @@ for label in $MCP_LABELS; do
         continue
     fi
 
+    # A job left in the other domain keeps the port, and its health check
+    # passes, so move it before looking at health.
+    if launchctl print "$OTHER/$label" >/dev/null 2>&1; then
+        launchctl bootout "$OTHER/$label" 2>/dev/null || true
+        wait_unloaded "$OTHER/$label"
+    fi
+
     # Skip if already healthy
     if curl -s --max-time 1 "http://localhost:${port}/healthz" >/dev/null 2>&1; then
         continue
@@ -32,14 +55,7 @@ for label in $MCP_LABELS; do
     # Not healthy — (re)load
     echo "Loading $label on port $port..."
     launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
-    # bootout returns before the job has exited; bootstrapping a label that
-    # is still unloading fails, which left all three jobs unloaded after a
-    # full apply on 2026-11-10. Wait up to 20 s for the unload.
-    waited=0
-    while launchctl print "$DOMAIN/$label" >/dev/null 2>&1 && [ "$waited" -lt 20 ]; do
-        sleep 1
-        waited=$((waited + 1))
-    done
+    wait_unloaded "$DOMAIN/$label"
     if launchctl bootstrap "$DOMAIN" "$plist" 2>&1; then
         echo "  loaded: $label"
         changed=1
