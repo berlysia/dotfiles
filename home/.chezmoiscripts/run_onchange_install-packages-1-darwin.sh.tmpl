@@ -4,6 +4,8 @@
 # packages.yaml taps hash: {{ .packages.darwin.taps | toJson | sha256sum }}
 # packages.yaml brews hash: {{ .packages.darwin.brews | toJson | sha256sum }}
 # packages.yaml casks hash: {{ .packages.darwin.casks | toJson | sha256sum }}
+{{- $desktop := ne (dig "mac_role" "desktop" .) "server" }}
+# packages.yaml desktop casks hash: {{ .packages.darwin.desktop_casks | toJson | sha256sum }} (installed: {{ $desktop }})
 
 {{ template "script-path.sh" . }}
 
@@ -38,6 +40,11 @@ brew {{ . | quote }}{{ if eq (len (splitList "/" .)) 3 }}, trusted: true{{ end }
 {{ end -}}
 {{ range .packages.darwin.casks -}}
 cask {{ . | quote }}{{ if eq (len (splitList "/" .)) 3 }}, trusted: true{{ end }}
+{{ end -}}
+{{ if $desktop -}}
+{{ range .packages.darwin.desktop_casks -}}
+cask {{ . | quote }}{{ if eq (len (splitList "/" .)) 3 }}, trusted: true{{ end }}
+{{ end -}}
 {{ end -}}
 EOF
 
