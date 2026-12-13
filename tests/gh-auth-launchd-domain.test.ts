@@ -538,7 +538,13 @@ for (const [name, domain, session, bootstrap, job, status, integration] of [
     let registered = domain === "gui\n";
     const biometric = new Set<string | undefined>();
     const result = await callMain(() => unlockOrg("darwin"), {
-      env: { HOME: home, XDG_STATE_HOME: home, GH_AUTH_OP: "op" },
+      // XDG_RUNTIME_DIR: the agent client follows the OS the test runs on.
+      env: {
+        HOME: home,
+        XDG_STATE_HOME: home,
+        XDG_RUNTIME_DIR: home,
+        GH_AUTH_OP: "op",
+      },
       run(
         file: string,
         args: string[],
