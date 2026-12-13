@@ -1,0 +1,70 @@
+{{ if and (eq .chezmoi.os "darwin") (eq (dig "cloud_dev" "" .) "") -}}
+#!/bin/bash
+# Checks for a usable SSH agent before chezmoi clones the private externals
+# (private-skills, quipu, casm, self-memory) over git@github.com.
+#
+# Those externals are applied before run_onchange_install-packages-1-darwin
+# installs 1Password, so on a fresh Mac they failed to clone and the user only
+# found out after apply. This runs in the run_before_ band, ahead of every
+# external, and acts only while one of them is still missing: once they are
+# cloned it stays silent, and a Mac that uses a key file instead of 1Password
+# passes as soon as ssh-add lists an identity.
+#
+# On a terminal it waits for the user to turn on the agent (1Password >
+# Settings > Developer > Use the SSH agent); without one it only warns. It
+# never fails the apply: the clone failure that follows names the external.
+
+{{ template "script-path.sh" . }}
+
+set -uo pipefail
+
+missing=()
+for dir in private-skills quipu casm{{ if dig "only_private" false . }} self-memory{{ end }}; do
+    [ -d "$HOME/.local/share/$dir/.git" ] || missing+=("$dir")
+done
+[ "${#missing[@]}" -gt 0 ] || exit 0
+
+onepassword_sock="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+
+# git in the externals uses this process's SSH_AUTH_SOCK, the launchd socket, not
+# 1Password's. dot_shell_common/darwin.sh installs a LaunchAgent that links the
+# launchd socket to 1Password's at login, but on a fresh Mac it has not run yet,
+# so make the same link now.
+link_onepassword() {
+    [ -S "$onepassword_sock" ] || return 0
+    [ -n "${SSH_AUTH_SOCK:-}" ] || return 0
+    [ "$SSH_AUTH_SOCK" = "$onepassword_sock" ] && return 0
+    [ "$(readlink "$SSH_AUTH_SOCK" 2>/dev/null)" = "$onepassword_sock" ] && return 0
+    case "$SSH_AUTH_SOCK" in
+        /private/tmp/com.apple.launchd.*) ln -sf "$onepassword_sock" "$SSH_AUTH_SOCK" ;;
+    esac
+}
+
+# ssh-add -l exits 0 only when the agent is reachable and holds a key.
+agent_ready() {
+    link_onepassword
+    ssh-add -l >/dev/null 2>&1
+}
+
+agent_ready && exit 0
+
+echo "[ssh-agent] No SSH agent with a key, and these externals are not cloned yet: ${missing[*]}" >&2
+echo "[ssh-agent] They are cloned over SSH from GitHub in this apply." >&2
+echo "[ssh-agent] Install 1Password, sign in, and turn on Settings > Developer > Use the SSH agent" >&2
+echo "[ssh-agent] (or add a key registered on GitHub with ssh-add)." >&2
+
+if [ ! -t 0 ]; then
+    echo "[ssh-agent] No terminal to wait on; continuing. Run chezmoi apply again once the agent is on." >&2
+    exit 0
+fi
+
+while ! agent_ready; do
+    printf '[ssh-agent] Press Enter after turning it on, or type s and Enter to continue without it: ' >&2
+    read -r answer || break
+    [ "$answer" = s ] && break
+done
+if agent_ready; then
+    echo "[ssh-agent] Agent found." >&2
+fi
+exit 0
+{{ end -}}

@@ -5,6 +5,8 @@
 # so mise upgrade never updates them. This script runs on every
 # chezmoi apply but only does work when REFRESH_INTERVAL_DAYS has elapsed.
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 REFRESH_INTERVAL_DAYS=7

@@ -192,6 +192,8 @@ function render(template, minutes = 450, platform = "linux", changedFile) {
     const src = path.join(root, "src");
     for (const rel of [
       template,
+      // Every run script includes this partial.
+      ".chezmoitemplates/script-path.sh",
       "dot_config/mise/conf.d/gh-auth.toml",
       "dot_config/systemd/user/ghtkn-agent.service.tmpl",
       "dot_config/systemd/user/gh-org-agent.service.tmpl",

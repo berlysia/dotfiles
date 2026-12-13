@@ -31,6 +31,8 @@
 # --ignore-scripts: z3-solver needs no lifecycle script (its wasm ships in the
 # package), and a verifier has no business running one at install time.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() {

@@ -6,6 +6,8 @@
 #   3. Run fallow for dead code detection
 # Runs at most once every 7 days.
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 INTERVAL_DAYS=7

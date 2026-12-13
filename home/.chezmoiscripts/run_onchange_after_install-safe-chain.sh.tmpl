@@ -4,6 +4,8 @@
 # Binary is managed by mise (github:AikidoSec/safe-chain)
 # mise config hash: {{ include "dot_config/mise/config.toml" | sha256sum }}
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 # Activate mise to ensure safe-chain is in PATH

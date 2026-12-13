@@ -3,6 +3,8 @@
 
 # No external dependencies - runs only when script content changes
 
+{{ template "script-path.sh" . }}
+
 mkdir -p ~/.local/bin
 mkdir -p ~/.local/share/zsh-completions
 mkdir -p ~/.local/share/zsh-functions

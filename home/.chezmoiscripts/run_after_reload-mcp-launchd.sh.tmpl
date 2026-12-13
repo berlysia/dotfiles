@@ -3,6 +3,8 @@
 # Ensure MCP launchd agents are loaded after chezmoi deploys plist files
 # Runs after every chezmoi apply but skips healthy services
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"

@@ -4,6 +4,8 @@
 # enabled on WSL. daemon-reload and enable --now are idempotent. The agent
 # starts empty, so enabling it exposes no key. Failures exit 0 so the remaining
 # run_after_ scripts still run.
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 unit=ssh-route-agent.service
 if ! systemctl --user show-environment >/dev/null 2>&1; then

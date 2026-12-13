@@ -7,6 +7,8 @@
 # must be trusted in Claude Code first, and a restart would drop live remote
 # sessions. Failures exit 0 so the remaining run_after_ scripts still run
 # (ADR-0017 R1).
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "[claude-rc/codex-rc] WARNING: no systemd user instance; Remote Control servers cannot be managed" >&2

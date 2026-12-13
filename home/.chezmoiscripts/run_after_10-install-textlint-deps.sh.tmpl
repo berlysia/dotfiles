@@ -28,6 +28,8 @@
 # --ignore-scripts: no package in this tree needs a lifecycle script today,
 # and a text linter has no business running one at install time.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() {

@@ -25,6 +25,8 @@
 # Exit code is 0 even when the install fails so the remaining run_after_
 # scripts still run. Unable to write the marker is reported immediately.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() {

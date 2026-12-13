@@ -205,6 +205,7 @@ describe("gitconfig switches to the dispatchers", opts, () => {
 const SSH_ROUTE_SOURCES = [
   ".chezmoiignore",
   ".chezmoitemplates/is-wsl",
+  ".chezmoitemplates/script-path.sh",
   "dot_local/share/ssh-route/keys-ssh.sh",
   "dot_local/bin/executable_git-ssh-route",
   "dot_local/bin/executable_git-sign-route",

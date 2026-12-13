@@ -1,5 +1,7 @@
 {{ if eq .chezmoi.os "linux" -}}
 #!/bin/bash
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 old="$HOME/.config/claude-rc/projects"
 new="$HOME/.config/rc/claude-projects"

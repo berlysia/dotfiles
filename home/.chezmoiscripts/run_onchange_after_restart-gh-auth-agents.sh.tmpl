@@ -10,6 +10,8 @@
 # gh-pat-agent.service.tmpl: {{ include "dot_config/systemd/user/gh-pat-agent.service.tmpl" | sha256sum }}
 # agent.ts: {{ include "dot_local/share/gh-auth/agent.ts" | sha256sum }}
 # agent-client.ts: {{ include "dot_local/share/gh-auth/lib/agent-client.ts" | sha256sum }}
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 units=(ghtkn-agent.service gh-org-agent.service gh-pat-agent.service)
 for unit in "${units[@]}"; do
