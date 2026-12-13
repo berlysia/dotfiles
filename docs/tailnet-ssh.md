@@ -129,7 +129,7 @@ dotfiles tailnet-ssh register-key /path/to/request.json
 macOS と Linux（WSL を含む）の端末は、新端末で `enroll` を 1 回実行して追加する。機械の間でファイルを運ぶ必要はない。受け渡しは 1Password の一覧と Tailscale が担う。
 
 1. 新端末で Tailscale、SSH サーバー、Node、1Password CLI（`op`）、dotfiles をセットアップし、`op` にサインインする。
-   - macOS では、私用の機械（`only_private`）に `chezmoi apply` が Tailscale のスタンドアロン版（Homebrew cask `tailscale-app`）を入れる。apply の後に Tailscale を開いてサインインし、tailnet に参加する。
+   - macOS では、私用の機械（`is_private_machine`）に `chezmoi apply` が Tailscale のスタンドアロン版（Homebrew cask `tailscale-app`）を入れる。apply の後に Tailscale を開いてサインインし、tailnet に参加する。
    - macOS では「一般 → 共有 → リモートログイン」で対象ユーザーの接続を許可する。WSL では WSL 内の Tailscale と OpenSSH サーバーを起動する。
 2. 新端末のローカルターミナルで `enroll` を実行する。
 3. 配布元端末で `trust-hosts` と `plan` を実行する。`enroll` が表示した指紋が追加鍵に含まれることを確認してから、表示された `sync --approve` を実行する。

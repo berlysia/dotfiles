@@ -5,7 +5,7 @@ description: 利用者が自分への接し方・取り組んでいる活動・�
 
 # self-memory
 
-利用者についての事実を、private リポジトリ `berlysia/self-memory` に 1 件ずつ置く。clone は `~/.local/share/self-memory` にあり、`only_private` の端末にだけ配る。開始時の hook（Claude・Antigravity）と Codex の `AGENTS.md` の指示が、`self-memory index` の索引を文脈へ入れる。
+利用者についての事実を、private リポジトリ `berlysia/self-memory` に 1 件ずつ置く。clone は `~/.local/share/self-memory` にあり、`is_private_machine` の端末にだけ配る。開始時の hook（Claude・Antigravity）と Codex の `AGENTS.md` の指示が、`self-memory index` の索引を文脈へ入れる。
 
 ## 取得経路と結果
 

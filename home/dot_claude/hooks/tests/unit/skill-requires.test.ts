@@ -400,7 +400,7 @@ describe(
         "utf8",
       );
       const prefix =
-        '{{ $_ := set . "claude_hooks" (dict "auto_approval" true) }}{{ $_ := unset . "only_private" }}';
+        '{{ $_ := set . "claude_hooks" (dict "auto_approval" true) }}{{ $_ := unset . "is_private_machine" }}';
       const result = spawnSync(
         "chezmoi",
         ["execute-template", "--with-stdin"],

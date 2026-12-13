@@ -15,17 +15,31 @@
 umask = 0o022
 
 [data]
-only_private = {{ has .chezmoi.hostname (list "CITRINE" "BIXBITE" "DRAVITE") }}
-agent_vm = {{ stat "/etc/agent-vm" | not | not }}
+{{- $agentVm := stat "/etc/agent-vm" | not | not }}
+{{- $cloudDev := "" }}
+{{- if stat "/etc/cloud-dev" }}{{ $cloudDev = "vm" }}{{ else if eq (env "CODESPACES") "true" }}{{ $cloudDev = "codespaces" }}{{ end }}
+# Per-machine values. Templates read them with dig and a default; README.md lists what each one changes.
+# is_private_machine: true on the user's own machines, false on others (a work Mac, for one). Asked on every
+# `chezmoi init` with the previous answer as the default. Without a terminal the default is taken by
+# skipping the prompt (stdinIsATTY): prompt functions fail with EOF there instead of using it.
+# Not a list of host names: each new machine would need a commit before its first init.
+# VMs and cloud machines are never private, so they are not asked.
+# only_private is the former name: its value is the first default (.chezmoiignore stops apply until init runs).
+{{- $private := and (not $agentVm) (eq $cloudDev "") (dig "is_private_machine" (dig "only_private" false .) .) }}
+{{- if and stdinIsATTY (not $agentVm) (eq $cloudDev "") }}{{ $private = promptBool "Is this a private machine" $private }}{{ end }}
+is_private_machine = {{ $private }}
+agent_vm = {{ $agentVm }}
 # Cloud development machines (docs/cloud-dev.md): "vm" when cloud-init wrote /etc/cloud-dev,
 # "codespaces" inside GitHub Codespaces, "" everywhere else.
-cloud_dev = {{ if stat "/etc/cloud-dev" }}"vm"{{ else if eq (env "CODESPACES") "true" }}"codespaces"{{ else }}""{{ end }}
+cloud_dev = {{ $cloudDev | quote }}
 {{- if eq .chezmoi.os "darwin" }}
 # How this Mac is used, asked on every `chezmoi init` with the previous answer as the default (the
 # user wants to be able to change it; a *Once prompt never asks again). "server" skips
 # packages.darwin.desktop_casks. A Mac whose config predates the question reads as "desktop"
 # (the darwin installer uses dig). Without a terminal the default is taken.
-mac_role = {{ promptChoice "How is this Mac used" (list "desktop" "server") (dig "mac_role" "desktop" .) | quote }}
+{{- $macRole := dig "mac_role" "desktop" . }}
+{{- if stdinIsATTY }}{{ $macRole = promptChoice "How is this Mac used" (list "desktop" "server") $macRole }}{{ end }}
+mac_role = {{ $macRole | quote }}
 {{- end }}
 
 [onepassword]

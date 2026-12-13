@@ -29,7 +29,8 @@ function render(
       "claude_hooks",
       `(dict "auto_approval" ${autoApproval})`,
       autoApproval,
-    ) + setOrUnset("only_private", "true", onlyPrivate ? true : "missing");
+    ) +
+    setOrUnset("is_private_machine", "true", onlyPrivate ? true : "missing");
   const result = spawnSync("chezmoi", ["execute-template", "--with-stdin"], {
     input: prefix + readFileSync(TMPL, "utf8"),
     encoding: "utf8",
@@ -55,7 +56,7 @@ describe(
   () => {
     for (const autoApproval of [true, false, "missing"] as const) {
       for (const onlyPrivate of [true, false]) {
-        it(`auto_approval=${autoApproval} only_private=${onlyPrivate}`, () => {
+        it(`auto_approval=${autoApproval} is_private_machine=${onlyPrivate}`, () => {
           const hooks = render(autoApproval, onlyPrivate);
           const pre = names(hooks["PreToolUse"]);
           const perm = names(hooks["PermissionRequest"]);
@@ -79,7 +80,7 @@ describe(
           ok(timeGroup, "the Current time hook stays registered");
           strictEqual(timeGroup.hooks.length, on ? 2 : 1);
 
-          // 常に登録する（only_private / auto_approval の条件の外）。終了を待たせない
+          // 常に登録する（is_private_machine / auto_approval の条件の外）。終了を待たせない
           const sessionEnd = hooks["SessionEnd"] ?? [];
           deepStrictEqual(names(sessionEnd), ["learnings-session-end"]);
           strictEqual(
@@ -145,7 +146,7 @@ describe(
           }
 
           // pretool-advisory（block-mise-direct-exec などをまとめた fail-open の
-          // hook）は auto_approval / only_private に関係なく常に有効
+          // hook）は auto_approval / is_private_machine に関係なく常に有効
           const advisoryGroups = (hooks["PreToolUse"] ?? []).filter((g) =>
             names([g]).includes("pretool-advisory"),
           );
@@ -239,7 +240,7 @@ describe(
   { skip: !hasChezmoi && "chezmoi is not on PATH" },
   () => {
     for (const onlyPrivate of [true, false]) {
-      it(`StopFailure notifies through speak-notification only (only_private=${onlyPrivate})`, () => {
+      it(`StopFailure notifies through speak-notification only (is_private_machine=${onlyPrivate})`, () => {
         const hooks = render(true, onlyPrivate) as unknown as Record<
           string,
           { matcher?: string; hooks: { command: string; async?: boolean }[] }[]

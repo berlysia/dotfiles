@@ -63,10 +63,14 @@ function render(file, data) {
 
 const linux = { os: "linux", kernel: { osrelease: "6.1.0-generic" } };
 for (const [name, data, deployed] of [
-  ["private Linux", { chezmoi: linux, only_private: true }, true],
-  ["other Linux", { chezmoi: linux, only_private: false }, false],
+  ["private Linux", { chezmoi: linux, is_private_machine: true }, true],
+  ["other Linux", { chezmoi: linux, is_private_machine: false }, false],
   ["Linux without the flag", { chezmoi: linux }, false],
-  ["private macOS", { chezmoi: { os: "darwin" }, only_private: true }, false],
+  [
+    "private macOS",
+    { chezmoi: { os: "darwin" }, is_private_machine: true },
+    false,
+  ],
 ]) {
   test(
     `casm units on ${name}: ${deployed ? "deployed" : "ignored"}`,
@@ -140,17 +144,23 @@ const PLISTS = ["web", "hub"].map(
 for (const [name, data, deployed] of [
   [
     "private macOS",
-    { chezmoi: { os: "darwin", homeDir: "/Users/u" }, only_private: true },
+    {
+      chezmoi: { os: "darwin", homeDir: "/Users/u" },
+      is_private_machine: true,
+    },
     true,
   ],
   [
     "other macOS",
-    { chezmoi: { os: "darwin", homeDir: "/Users/u" }, only_private: false },
+    {
+      chezmoi: { os: "darwin", homeDir: "/Users/u" },
+      is_private_machine: false,
+    },
     false,
   ],
   [
     "private Linux",
-    { chezmoi: { ...linux, homeDir: "/home/u" }, only_private: true },
+    { chezmoi: { ...linux, homeDir: "/home/u" }, is_private_machine: true },
     false,
   ],
 ]) {

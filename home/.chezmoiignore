@@ -1,3 +1,8 @@
+{{- /* A private machine whose config still has the former name only_private would read as not private, and apply
+       would remove its private files without a word. Stop until `chezmoi init` writes the new name. */}}
+{{- if and (dig "only_private" false .) (not (hasKey . "is_private_machine")) }}
+{{-   fail "only_private was renamed to is_private_machine: run `chezmoi init`, then apply again" }}
+{{- end -}}
 *.md
 
 # Skill auto-approve checklist: read from the source tree by
@@ -98,7 +103,7 @@ Library/LaunchAgents/com.berlysia.gh-auth.*-agent.plist
 {{ end }}
 
 # casm web and hub units: private Linux machines only (one of them runs the hub; stage 5).
-{{ if or (ne .chezmoi.os "linux") (not (dig "only_private" false .)) }}
+{{ if or (ne .chezmoi.os "linux") (not (dig "is_private_machine" false .)) }}
 .config/systemd/user/casm-web.service
 .config/systemd/user/casm-hub.service
 {{ end }}
