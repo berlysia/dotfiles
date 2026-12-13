@@ -20,6 +20,8 @@
 # incomplete. A failed `mise install` is a warning so that the remaining
 # run_after_ scripts still run; the next apply retries it.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() {

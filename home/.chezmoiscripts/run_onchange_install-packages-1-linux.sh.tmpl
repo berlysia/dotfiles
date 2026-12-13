@@ -3,6 +3,8 @@
 
 # packages.yaml hash: {{ .packages.linux.apt | toJson | sha256sum }}
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 {{ template "run-installer.sh" . }}

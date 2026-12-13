@@ -18,6 +18,8 @@
 # If the marker itself cannot be written, a WARNING is logged and the apply
 # still continues (no ADR-0017 R11 style abort).
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 log() {

@@ -19,6 +19,8 @@
 # The recovery commands below are fixed strings for the same reason, rather
 # than the recover= field read back from the marker.
 
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 
 failed=0
@@ -112,6 +114,14 @@ if [ -d "$quipu_base/quipu-active" ]; then
             done < <(find "$skills_dir/$entry" -type f \( -path "$skills_dir/$entry/SKILL.md" -o -path "$skills_dir/$entry/references/*.md" \) -print)
         done
     done
+fi
+
+# Not a failure: script-path.sh found directories that the shell which started apply does not have
+# on PATH (a fresh machine, or Homebrew installed during this apply). New login shells get them from
+# dot_shell_common; the current one keeps its PATH until it is replaced.
+if [ -n "$SCRIPT_PATH_ADDED" ]; then
+    echo "[path] This shell does not have these on PATH: ${SCRIPT_PATH_ADDED//:/ }" >&2
+    echo "[path] Open a new shell to use the installed tools: exec \"\$SHELL\" -l" >&2
 fi
 
 exit "$failed"

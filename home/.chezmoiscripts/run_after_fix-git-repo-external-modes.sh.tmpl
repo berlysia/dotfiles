@@ -14,6 +14,8 @@
 # and the next apply stops with "has changed since chezmoi last wrote it?".
 # This runs after every apply, so the apply that clones also leaves 755 behind.
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 for rel in{{ range $dirs }} {{ . | quote }}{{ end }}; do

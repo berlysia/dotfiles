@@ -3,6 +3,8 @@
 # Install Claude Code plugins via claude CLI
 # Hash: {{ .claude_plugins | toJson | sha256sum }}
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 log() {

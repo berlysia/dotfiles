@@ -4,6 +4,8 @@
 # to newly started services (e.g., antigravity-cli-daemon). Running daemons are
 # intentionally NOT restarted here so active sessions stay connected.
 # environment.d hash: {{ include "dot_config/environment.d/zz-dotfiles.conf.tmpl" | sha256sum }}
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "[environment.d] NOTE: no systemd user instance; skipping daemon-reload" >&2

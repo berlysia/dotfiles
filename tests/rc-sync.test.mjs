@@ -343,7 +343,15 @@ test("migration preserves contents, conflicts, and failures", (t) => {
   // OS checks the same script instead of an empty one.
   const rendered = spawnSync(
     "chezmoi",
-    ["execute-template", "--override-data", '{"chezmoi":{"os":"linux"}}'],
+    // --source: the script includes .chezmoitemplates/script-path.sh, which
+    // only this checkout's source tree is sure to have.
+    [
+      "execute-template",
+      "--source",
+      join(root, "home"),
+      "--override-data",
+      '{"chezmoi":{"os":"linux"}}',
+    ],
     {
       input: readFileSync(template, "utf8"),
       encoding: "utf8",

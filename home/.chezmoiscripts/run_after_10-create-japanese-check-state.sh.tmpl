@@ -1,5 +1,7 @@
 {{ if ne .chezmoi.os "windows" -}}
 #!/bin/sh
+{{ template "script-path.sh" . }}
+
 set -eu
 
 # chezmoi passes on the PATH of the shell that ran `apply`, so under

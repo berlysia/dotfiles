@@ -2,6 +2,8 @@
 #!/bin/bash
 # Sync .skills to ~/.claude/skills and ~/.codex/skills
 
+{{ template "script-path.sh" . }}
+
 set -euo pipefail
 
 SKILLS_SOURCE="{{ .chezmoi.workingTree }}/.skills"

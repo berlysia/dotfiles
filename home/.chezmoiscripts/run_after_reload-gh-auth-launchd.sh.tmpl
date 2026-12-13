@@ -1,5 +1,7 @@
 {{ if eq .chezmoi.os "darwin" -}}
 #!/bin/bash
+{{ template "script-path.sh" . }}
+
 set -uo pipefail
 domain="gui/$(id -u)"
 mkdir -p "$HOME/Library/Logs"
