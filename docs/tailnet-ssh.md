@@ -22,7 +22,7 @@ dotfiles tailnet-ssh sync --approve <表示されたハッシュ>
 
 確認ハッシュは登録内容・取得公開鍵・端末設定・`known_hosts`・ヘルパー内容に対応する。反映時に再読み込みした内容が異なる場合は書き込まず新しい `plan` の確認を要求する。各受信端末でも書き込み直前に設定ハッシュを比較する。配布途中で一部端末に変更や障害が発生した場合はそこで中止する（反映済み端末の自動ロールバックは行わない）。
 
-SSH 接続には既存の `known_hosts` を使用し、未知または変更されたホスト鍵は自動承認しない。エージェント転送と SSH 転送設定は無効にし、登録済みの接続元鍵を明示指定する。受信側で管理する公開鍵は Tailscale の IPv4・IPv6 アドレス範囲からの接続に制限する。
+SSH 接続には既存の `known_hosts` を使用し、未知または変更されたホスト鍵は接続時に自動承認しない。未知のホスト鍵は `trust-hosts` が Tailscale の認証を根拠に登録する（「ホスト鍵を Tailscale で確かめる」参照）。エージェント転送と SSH 転送設定は無効にし、登録済みの接続元鍵を明示指定する。受信側で管理する公開鍵は Tailscale の IPv4・IPv6 アドレス範囲からの接続に制限する。
 
 本機構は、1Password 一覧の編集権限者と、ヘルパー・端末上の同一ユーザー権限を信頼する前提である。指紋登録や確認ハッシュは独立した電子署名ではなく変更照合・確認のための仕組みであり、同一ユーザー権限の奪取や改ざん済みヘルパー実行までは防御しない。`authorized_keys` の管理ブロック外にある既存鍵は保持するため、既存の許可鍵は別途管理する。
 
@@ -83,7 +83,7 @@ op item edit 'Tailnet SSH inventory' --template /path/to/inventory-fields.json
 
 ## 一覧へ鍵を登録する
 
-`register-key` は依頼ファイルを読み込み、1Password の一覧へ公開鍵セクションと接続先セクションを追加する。1Password を参照できる配布元端末で、事前に `op` へサインインした状態で実行する。
+`register-key` は依頼ファイルを読み込み、1Password の一覧へ公開鍵セクションと接続先セクションを追加する。新しい macOS・Linux の端末は `enroll` が同じ処理を行うので、この節の手順は接続元専用の端末と手作業の追加で使う。1Password を参照できる端末で、事前に `op` へサインインした状態で実行する。
 
 依頼ファイルは拡張子 `.json` の JSON ファイルとする（それ以外のファイル名は開かずに停止するため、誤って秘密鍵パスを渡しても中身は読まない）。
 
@@ -126,40 +126,66 @@ dotfiles tailnet-ssh register-key /path/to/request.json
 
 ## 新しい端末の追加
 
-1. 新端末で Tailscale、SSH サーバー、Node、dotfiles をセットアップする。
+macOS と Linux（WSL を含む）の端末は、新端末で `enroll` を 1 回実行して追加する。機械の間でファイルを運ぶ必要はない。受け渡しは 1Password の一覧と Tailscale が担う。
+
+1. 新端末で Tailscale、SSH サーバー、Node、1Password CLI（`op`）、dotfiles をセットアップし、`op` にサインインする。
    - macOS では、私用の機械（`only_private`）に `chezmoi apply` が Tailscale のスタンドアロン版（Homebrew cask `tailscale-app`）を入れる。apply の後に Tailscale を開いてサインインし、tailnet に参加する。
-2. 新端末のローカルターミナルで `keygen` を実行する。
-3. `keygen` の出力に `name` と `host` を追加して依頼ファイルを作成し、配布元端末へ渡す。
-4. 配布元端末で `register-key` を実行し、内容を確認して書き込む（「一覧へ鍵を登録する」参照）。
-5. 既存配布元端末で初期設定 JSON を生成し、信頼できる経路で新端末へ渡す。
-6. 新端末のローカルターミナルで `import` を実行する。
-7. 配布元端末で新端末の SSH ホスト鍵をコンソール等の独立経路で照合し、`known_hosts` へ登録する。
-8. 配布元端末で `plan` を確認し、追加鍵に今回の指紋があることを確認してから確認ハッシュ指定で `sync` する。
-9. 新端末で接続先の SSH ホスト鍵を登録し、`check` を実行する。
-10. 依頼ファイルを削除する。
+   - macOS では「一般 → 共有 → リモートログイン」で対象ユーザーの接続を許可する。WSL では WSL 内の Tailscale と OpenSSH サーバーを起動する。
+2. 新端末のローカルターミナルで `enroll` を実行する。
+3. 配布元端末で `trust-hosts` と `plan` を実行する。`enroll` が表示した指紋が追加鍵に含まれることを確認してから、表示された `sync --approve` を実行する。
+4. 新端末で `check` を実行する。
+
+```sh
+# 新端末
+dotfiles tailnet-ssh enroll [<別名>]
+# 配布元端末
+dotfiles tailnet-ssh trust-hosts
+dotfiles tailnet-ssh plan
+dotfiles tailnet-ssh sync --approve <表示されたハッシュ>
+# 新端末
+dotfiles tailnet-ssh check
+```
+
+`enroll` は次を順に行い、最後に配布元と新端末で実行するコマンドを表示する。別名を省略すると OS ホスト名を小文字にした名前を使う。
+
+1. 鍵を生成し、指紋を表示する（`keygen` と同じく秘密鍵は端末から出さない）。
+2. `register-key` と同じ検証と確認を経て、公開鍵セクションと接続先セクションを一覧へ書き込む。接続先の `hostname` は Tailscale の MagicDNS 名、`user` は実行ユーザー、`platform` と `localHostname` はこの端末の値を使う。
+3. 一覧から自端末の設定を作って `import` する（`bootstrap` と `import` を合わせた処理）。
+4. 他の登録端末のホスト鍵を Tailscale 経由で `known_hosts` へ登録する（`trust-hosts` と同じ処理）。
+
+途中で止まったときは、同じコマンドを再実行すれば止まった箇所から続く。
+
+- 書き込みの前に止まった場合は、生成済みの鍵（`~/.config/tailnet-ssh/enroll-key.pub` が指す鍵）を使い回す。
+- 公開鍵セクションだけが一覧にあり、その秘密鍵がこの端末にある場合は、接続先セクションだけを追加する。
+- 登録済みの場合は登録を飛ばし、取り込みとホスト鍵の登録だけを行う。
+
+配布元の `plan` で新端末のホスト鍵が未登録のために接続に失敗した場合は、`trust-hosts` の実行を促す。`sync` を終えるまで、新端末へは他の端末から接続できない。Tailscale に参加しただけで SSH 許可を得たり一覧へ自動追加されたりはしない。
+
+### ホスト鍵を Tailscale で確かめる
+
+`trust-hosts` は、1Password の一覧にある端末のうち `known_hosts` に無いものについて、`tailscale status` がその MagicDNS 名を割り当てている相手を 1 つに特定し、その Tailscale アドレスへ `ssh-keyscan` して得た Ed25519 ホスト鍵を登録する。Tailscale は相手をノード鍵で認証しているので、そのアドレスに応答するのはその端末だけである。この照合は tailnet の制御サーバーとノード承認を信頼する前提に立つ（Tailnet Lock を有効にすると、制御サーバーが偽のノードを足すことも防げる）。
+
+`known_hosts` に既にある鍵は置き換えない。ホスト鍵が変わった端末への接続は従来どおり失敗するので、その場合はローカルで確認してから古い行を消す。相手が見つからない、Tailscale のアドレスでない、SSH が応答しない端末は登録せずに一覧にして失敗する。
+
+### 手作業で追加する
+
+`op` を使えない端末では、従来の手順で追加する。
+
+1. 新端末で `keygen` を実行する。秘密鍵・公開鍵をその端末に生成し、公開鍵と指紋の JSON のみを出力する。
+2. 出力に `name` と `host` を追加して依頼ファイルを作り、`op` を使える端末で `register-key` を実行する（「一覧へ鍵を登録する」参照）。
+3. `op` を使える端末で `bootstrap <別名>` を実行し、出力を新端末へ渡して `import` する。
+4. 配布元端末で `trust-hosts`・`plan`・`sync --approve` を実行する。
+5. 新端末で他の端末のホスト鍵を登録し、`check` を実行する。`trust-hosts` は一覧を `op` で読むため、`op` の無い端末では `ssh-keyscan -t ed25519 <MagicDNS 名> >> ~/.ssh/known_hosts` を端末ごとに実行する。
+6. 依頼ファイルと設定 JSON を削除する。
 
 ```sh
 dotfiles tailnet-ssh keygen
-```
-
-`keygen` は秘密鍵・公開鍵をその端末に生成し、標準出力へ公開鍵と指紋の JSON のみを出力する。秘密鍵の保存先は公開鍵の SHA256 値に対応するため、更新時も既存鍵を上書きしない。`keygen` 単体では選択済みの接続元鍵や許可鍵を変更しない。
-
-初期設定の生成は 1Password の登録情報のみで行うため、新端末への SSH 接続は不要である。
-
-```sh
 umask 077
 dotfiles tailnet-ssh bootstrap <登録した端末の別名> > /path/to/private-settings.json
-```
-
-新端末へ渡した後、新端末で実行する：
-
-```sh
 dotfiles tailnet-ssh import < /path/to/private-settings.json
 ```
 
-この JSON は現行鍵と一覧に明示された更新中旧鍵を許可する。初期登録完了まで `sync` で新端末へ接続できない。Tailscale に参加しただけで SSH 許可を得たり一覧へ自動追加されたりはしない。
-
-macOS では「一般 → 共有 → リモートログイン」で対象ユーザーの接続を許可する。WSL では WSL 内の Tailscale と OpenSSH サーバーを起動する。Tailscale 用 SSH は macOS・WSL ともに端末内の鍵ファイルを使用し、Windows の 1Password SSH Agent や `wsl2-ssh-agent` には依存しない（それらは別用途の既存設定として保持する）。WSL 停止中は接続できない。
+設定 JSON は現行鍵と一覧に明示された更新中旧鍵を許可する。Tailscale 用 SSH は macOS・WSL ともに端末内の鍵ファイルを使用し、Windows の 1Password SSH Agent や `wsl2-ssh-agent` には依存しない（それらは別用途の既存設定として保持する）。WSL 停止中は接続できない。
 
 ## スマホなど接続元専用の端末を追加する
 

@@ -18,7 +18,7 @@ import {
   type ExecFileSyncOptionsWithStringEncoding,
 } from "node:child_process";
 import { createHash, ECDH, randomBytes } from "node:crypto";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -101,6 +101,9 @@ export interface RegisterKeyRequest {
   publicKey: string;
   keyFingerprint: string;
   host?: RegisterKeyHost;
+  // Set by enroll when the key section is already in the inventory and only
+  // the host section is missing, as after an interrupted registration.
+  existingKey?: true;
 }
 
 export interface RegisterKeySection {
@@ -119,6 +122,7 @@ export interface RegisterKeyOptions {
   stdoutIsTTY?: boolean;
   readConfirmation?: () => string;
   writeOutput?: (text: string) => void;
+  existingKey?: boolean;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -1097,8 +1101,18 @@ export function buildRegisterKeyEdit(
     .digest("hex")
     .slice(0, 32);
 
-  const sections: RegisterKeySection[] = [
-    {
+  if (request.existingKey) {
+    const registered = parseInventoryItem(original).keys.find(
+      (entry) => entry.name === request.name,
+    );
+    if (!request.host || registered?.key.publicKey !== request.publicKey)
+      throw new Error(
+        `Key ${request.name} must already be registered with the same public key to add only its host`,
+      );
+  }
+  const sections: RegisterKeySection[] = [];
+  if (!request.existingKey)
+    sections.push({
       label: `Key ${request.name} ${suffix}`,
       values: {
         type: "key",
@@ -1106,8 +1120,7 @@ export function buildRegisterKeyEdit(
         publicKey: request.publicKey,
         keyFingerprint: request.keyFingerprint,
       },
-    },
-  ];
+    });
   if (request.host) {
     sections.push({
       label: `Host ${request.host.name} ${suffix}`,
@@ -1151,8 +1164,8 @@ export function buildRegisterKeyEdit(
   }
 
   const assignments: string[] = [];
-  for (const [index, section] of sections.entries()) {
-    const kind = index === 0 ? "key" : "host";
+  for (const section of sections) {
+    const kind = section.values.type === "key" ? "key" : "host";
     const sectionId = uniqueInventoryId(
       `register-key-${kind}-${suffix}`,
       usedIds,
@@ -1364,6 +1377,346 @@ export function bootstrapClientFrom1Password(
   });
 }
 
+// Tailscale authenticates every peer by its node key, so an address that
+// `tailscale status` attributes to a peer reaches that peer and nothing else.
+// trust-hosts relies on this to record SSH host keys without a second channel.
+interface TailscaleNode {
+  dnsName: string;
+  addresses: string[];
+}
+interface TailscaleStatus {
+  self: TailscaleNode;
+  peers: TailscaleNode[];
+}
+const MAC_TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+function tailscaleNode(value: unknown): TailscaleNode {
+  const node = record(value);
+  return {
+    dnsName:
+      typeof node.DNSName === "string"
+        ? node.DNSName.replace(/\.$/, "").toLowerCase()
+        : "",
+    addresses: isArray(node.TailscaleIPs)
+      ? node.TailscaleIPs.filter(
+          (address): address is string => typeof address === "string",
+        )
+      : [],
+  };
+}
+
+export function readTailscaleStatus(
+  run: CommandRunner = execFileSync,
+  platform: NodeJS.Platform = process.platform,
+): TailscaleStatus {
+  const args = ["status", "--json"];
+  const options = { encoding: "utf8" as const, timeout: 15_000 };
+  let output: string;
+  try {
+    output = run("tailscale", args, options);
+  } catch (error) {
+    // The standalone macOS app does not put its CLI on PATH.
+    if (platform !== "darwin" || !existsSync(MAC_TAILSCALE))
+      throw new Error(
+        "Could not run `tailscale status --json`; install Tailscale and sign in to the tailnet",
+        { cause: error },
+      );
+    output = run(MAC_TAILSCALE, args, options);
+  }
+  const status = record(JSON.parse(output));
+  if (status.BackendState !== "Running")
+    throw new Error(
+      "Tailscale is not connected; sign in to the tailnet and try again",
+    );
+  const self = tailscaleNode(status.Self);
+  if (!self.dnsName)
+    throw new Error("Tailscale reports no MagicDNS name for this computer");
+  return {
+    self,
+    peers: Object.values(record(status.Peer ?? {})).map(tailscaleNode),
+  };
+}
+
+function tailscaleAddress(address: string): boolean {
+  const v4 = /^100\.(\d+)\.\d+\.\d+$/.exec(address);
+  if (v4) {
+    const second = Number(v4[1]);
+    return second >= 64 && second <= 127;
+  }
+  return address.toLowerCase().startsWith("fd7a:115c:a1e0:");
+}
+
+function nodesFor(target: string, nodes: TailscaleNode[]): TailscaleNode[] {
+  const wanted = target.toLowerCase().replace(/\.$/, "");
+  return nodes.filter(
+    (node) =>
+      node.dnsName === wanted ||
+      node.dnsName.split(".")[0] === wanted ||
+      node.addresses.includes(wanted),
+  );
+}
+
+function knownHostsPath(home: string): string {
+  return join(home, ".ssh", "known_hosts");
+}
+
+function knownHost(home: string, host: string, run: CommandRunner): boolean {
+  const path = knownHostsPath(home);
+  regularFile(path);
+  if (!existsSync(path)) return false;
+  try {
+    return (
+      run("ssh-keygen", ["-F", host, "-f", path], {
+        encoding: "utf8",
+        timeout: 10_000,
+      }).trim() !== ""
+    );
+  } catch {
+    // ssh-keygen -F exits 1 when the host is absent.
+    return false;
+  }
+}
+
+// Records the SSH host key of every listed host that known_hosts lacks. A key
+// that is already present is never replaced, so a changed host key still
+// stops later connections.
+export function trustHosts(
+  home: string,
+  hosts: Host[],
+  run: CommandRunner = execFileSync,
+  writeOutput: (text: string) => void = (text) => console.log(text),
+  status: TailscaleStatus = readTailscaleStatus(run),
+): void {
+  const failures: string[] = [];
+  for (const host of hosts) {
+    if (nodesFor(host.hostname, [status.self]).length) continue;
+    if (knownHost(home, host.hostname, run)) {
+      writeOutput(`tailnet-ssh: host key of ${host.name} is already known`);
+      continue;
+    }
+    const peers = nodesFor(host.hostname, status.peers);
+    const peer = peers[0];
+    if (peers.length !== 1 || !peer) {
+      failures.push(
+        `${host.name}: ${peers.length ? "several" : "no"} tailnet peers match ${host.hostname}`,
+      );
+      continue;
+    }
+    const address =
+      peer.addresses.find((value) => value.includes(".")) ?? peer.addresses[0];
+    if (!address || !tailscaleAddress(address)) {
+      failures.push(`${host.name}: no Tailscale address for ${host.hostname}`);
+      continue;
+    }
+    let scanned: string;
+    try {
+      scanned = run("ssh-keyscan", ["-T", "10", "-t", "ed25519", address], {
+        encoding: "utf8",
+        timeout: 30_000,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      scanned = "";
+    }
+    const keys = scanned
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter(
+        (words) =>
+          words.length >= 3 &&
+          words[0] === address &&
+          words[1] === "ssh-ed25519",
+      )
+      .map((words) => authorizedPublicKey(`${words[1]} ${words[2]}`));
+    const hostKey = keys[0];
+    if (keys.length !== 1 || !hostKey) {
+      failures.push(
+        `${host.name}: no SSH server answered at ${address} (is it online with SSH enabled?)`,
+      );
+      continue;
+    }
+    privateDirectory(join(home, ".ssh"));
+    const path = knownHostsPath(home);
+    const current = readOptional(path);
+    writeFileSync(
+      path,
+      `${current && !current.endsWith("\n") ? "\n" : ""}${host.hostname} ${hostKey}\n`,
+      { flag: "a", mode: 0o600 },
+    );
+    writeOutput(
+      `tailnet-ssh: trusted host key of ${host.name} via Tailscale (${address}): ${fingerprint(hostKey)}`,
+    );
+  }
+  if (failures.length)
+    throw new Error(
+      `Could not record host keys:\n  ${failures.join("\n  ")}\nRun dotfiles tailnet-ssh trust-hosts again once these machines are reachable`,
+    );
+}
+
+export interface EnrollOptions extends RegisterKeyOptions {
+  platform?: NodeJS.Platform;
+  localHostname?: string;
+  user?: string;
+}
+
+function pendingKeyPath(home: string): string {
+  return join(home, ".config", "tailnet-ssh", "enroll-key.pub");
+}
+
+// Reuse the key from an enrollment that stopped before registering, so a rerun
+// does not leave a trail of unregistered keys.
+function pendingKey(home: string): string | undefined {
+  const path = pendingKeyPath(home);
+  const text = readOptional(path).trim();
+  if (!text) return undefined;
+  try {
+    const key = publicKey(text);
+    verifyLocalKey(home, key);
+    return key;
+  } catch {
+    return undefined;
+  }
+}
+
+export function defaultMachineName(localHostname: string): string {
+  return normalizeHostname(localHostname).split(".")[0] ?? "";
+}
+
+// Runs every step a new macOS or Linux machine can do by itself: generate its
+// key, register it through 1Password, import its settings, and record the
+// other machines' host keys. Rerunning resumes where an earlier run stopped.
+export function enroll(
+  home: string,
+  name: string | undefined,
+  run: CommandRunner = execFileSync,
+  options: EnrollOptions = {},
+): Machine {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "darwin" && platform !== "linux")
+    throw new Error(
+      "enroll supports macOS and Linux; on Windows follow the source-only steps in docs/tailnet-ssh.md",
+    );
+  const writeOutput =
+    options.writeOutput ?? ((text: string) => console.log(text));
+  const localHostname = options.localHostname ?? hostname();
+  const status = readTailscaleStatus(run, platform);
+  let inventory = loadInventory(run);
+  const isLocal = (machine: Machine) =>
+    machine.platform === platform &&
+    normalizeHostname(machine.localHostname) ===
+      normalizeHostname(localHostname);
+  let machine = inventory.machines.find(isLocal);
+  if (machine) {
+    if (name !== undefined && machine.name !== name)
+      throw new Error(
+        `This computer is already registered as ${machine.name}; run enroll without a name or with ${machine.name}`,
+      );
+    writeOutput(
+      `tailnet-ssh: already registered as ${machine.name}; skipping registration`,
+    );
+  } else {
+    const alias = token(name ?? defaultMachineName(localHostname), "name");
+    // A key section without its host section is what an interrupted earlier
+    // registration leaves; add only the host when this computer holds the key.
+    const registered = inventory.keys.find((entry) => entry.name === alias);
+    let key: string | undefined;
+    if (registered) {
+      const owner = inventory.machines.find((entry) => entry.keyName === alias);
+      if (owner)
+        throw new Error(
+          `Key ${alias} already belongs to ${owner.name} (${owner.localHostname}); choose another name`,
+        );
+      try {
+        verifyLocalKey(home, registered.key.publicKey);
+      } catch (error) {
+        throw new Error(
+          `Key ${alias} is in 1Password but its private key is not on this computer; choose another name or delete that key section`,
+          { cause: error },
+        );
+      }
+      key = registered.key.publicKey;
+      writeOutput(
+        `tailnet-ssh: key ${alias} is already registered; adding only its host`,
+      );
+    } else key = pendingKey(home);
+    if (!key) {
+      key = generateLocalKey(home, run).publicKey;
+      privateDirectory(join(home, ".config", "tailnet-ssh"));
+      writePrivate(pendingKeyPath(home), `${key}\n`);
+    }
+    writeOutput(
+      `tailnet-ssh: this computer's key is ${fingerprint(key)}; the plan on the distributing machine must list it`,
+    );
+    registerKey(
+      JSON.stringify({
+        name: alias,
+        publicKey: key,
+        host: {
+          name: alias,
+          hostname: status.self.dnsName,
+          user: options.user ?? userInfo().username,
+          platform,
+          localHostname,
+        },
+      }),
+      home,
+      run,
+      { ...options, existingKey: registered !== undefined },
+    );
+    inventory = loadInventory(run);
+    machine = inventory.machines.find(
+      (entry) => entry.name === alias && isLocal(entry),
+    );
+    if (!machine)
+      throw new Error(
+        `Registration of ${alias} is not in the inventory; check 1Password and run enroll again`,
+      );
+    rmSync(pendingKeyPath(home), { force: true });
+  }
+  try {
+    verifyLocalKey(home, machine.key.publicKey);
+  } catch (error) {
+    throw new Error(
+      `${machine.name} is registered with a key that is not on this computer; rotate its key as in docs/tailnet-ssh.md`,
+      { cause: error },
+    );
+  }
+  importSettings(home, settingsFor(inventory, machine, true));
+  writeOutput(`tailnet-ssh: imported the settings for ${machine.name}`);
+  let trustError: unknown;
+  try {
+    trustHosts(
+      home,
+      inventory.machines.filter((entry) => entry !== machine),
+      run,
+      writeOutput,
+      status,
+    );
+  } catch (error) {
+    trustError = error;
+  }
+  writeOutput(
+    [
+      "",
+      "Next steps:",
+      ...(platform === "darwin"
+        ? [
+            "  0. On this Mac, turn on System Settings > General > Sharing > Remote Login for this user.",
+          ]
+        : []),
+      "  1. On the machine that runs sync:",
+      "       dotfiles tailnet-ssh trust-hosts",
+      "       dotfiles tailnet-ssh plan",
+      `     Check that the plan adds ${fingerprint(machine.key.publicKey)}, then run the sync command it prints.`,
+      "  2. Back on this computer:",
+      ...(trustError ? ["       dotfiles tailnet-ssh trust-hosts"] : []),
+      "       dotfiles tailnet-ssh check",
+    ].join("\n"),
+  );
+  if (trustError) throw trustError;
+  return machine;
+}
+
 function sshArgs(
   home: string,
   machine: Host,
@@ -1487,6 +1840,19 @@ function verifyLocalKey(expected) {
 }
 `;
 
+function withHostKeyHint<T>(machine: Host, action: () => T): T {
+  try {
+    return action();
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    if (!/host key/i.test(detail)) throw error;
+    throw new Error(
+      `${detail.trim()}\nIf ${machine.name} is new, record its host key with dotfiles tailnet-ssh trust-hosts`,
+      { cause: error },
+    );
+  }
+}
+
 function createPlan(
   home: string,
   inventory: Inventory,
@@ -1502,15 +1868,17 @@ function createPlan(
       machine === local
         ? readSnapshot(home)
         : parseSnapshot(
-            run(
-              "ssh",
-              [
-                ...sshArgs(home, machine, identity, probeKey, legacyAgent),
-                nodeCommand(
-                  `${snapshotReader}${remoteKeyVerifier}verifyLocalKey(${JSON.stringify(machine.key.publicKey)});process.stdout.write(JSON.stringify(snapshot));`,
-                ),
-              ],
-              { encoding: "utf8", timeout: 30_000 },
+            withHostKeyHint(machine, () =>
+              run(
+                "ssh",
+                [
+                  ...sshArgs(home, machine, identity, probeKey, legacyAgent),
+                  nodeCommand(
+                    `${snapshotReader}${remoteKeyVerifier}verifyLocalKey(${JSON.stringify(machine.key.publicKey)});process.stdout.write(JSON.stringify(snapshot));`,
+                  ),
+                ],
+                { encoding: "utf8", timeout: 30_000 },
+              ),
             ),
           );
     const client = publicKey(before.clientPublicKey.trim());
@@ -2118,7 +2486,10 @@ export function registerKey(
   run: CommandRunner = execFileSync,
   options: RegisterKeyOptions = {},
 ): void {
-  const request = validateRegisterKeyRequestText(requestText);
+  const request: RegisterKeyRequest = {
+    ...validateRegisterKeyRequestText(requestText),
+    ...(options.existingKey ? { existingKey: true as const } : {}),
+  };
   const stdinIsTTY = options.stdinIsTTY ?? process.stdin.isTTY === true;
   const stdoutIsTTY = options.stdoutIsTTY ?? process.stdout.isTTY === true;
   const writeOutput =
@@ -2373,6 +2744,8 @@ Commands:
   plan                           show the planned sync from 1Password
   sync --approve <plan hash>     apply the planned sync
   check                          check connections to the configured hosts
+  enroll [name]                  add this computer: key, 1Password registration, import, host keys
+  trust-hosts                    record missing host keys of registered machines via Tailscale
   register-key <request.json>    validate and register a public key
   -h, --help                     print this help and exit 0
 `;
@@ -2458,9 +2831,17 @@ function main() {
     );
   } else if (command === "check") {
     checkConnections(home);
+  } else if (command === "enroll") {
+    if (process.argv.length > 4)
+      throw new Error("Usage: dotfiles tailnet-ssh enroll [name]");
+    enroll(home, process.argv[3]);
+  } else if (command === "trust-hosts") {
+    if (process.argv.length !== 3)
+      throw new Error("Usage: dotfiles tailnet-ssh trust-hosts");
+    trustHosts(home, loadInventory(execFileSync).machines);
   } else {
     throw new Error(
-      "Usage: dotfiles tailnet-ssh [keygen|apply|import|register-key <request.json>|bootstrap <machine>|bootstrap-client <key>|inventory-template|plan|sync --approve <hash>|check]",
+      "Usage: dotfiles tailnet-ssh [keygen|apply|import|register-key <request.json>|bootstrap <machine>|bootstrap-client <key>|inventory-template|plan|sync --approve <hash>|check|enroll [name]|trust-hosts]",
     );
   }
 }
