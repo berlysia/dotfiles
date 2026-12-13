@@ -929,9 +929,11 @@ l6_textlint="${l6_home}/.config/textlint"
 l6_bun="${l6_dir}/bun-stub"
 l6_chezmoi="${l6_dir}/chezmoi-only"
 l6_log="${l6_dir}/ran.log"
-mkdir -p "${l6_src}/home/.chezmoiscripts" "${l6_src}/home/dot_config/textlint" \
-  "${l6_home}/.config" "$l6_bun" "$l6_chezmoi"
+mkdir -p "${l6_src}/home/.chezmoiscripts" "${l6_src}/home/.chezmoitemplates" \
+  "${l6_src}/home/dot_config/textlint" "${l6_home}/.config" "$l6_bun" "$l6_chezmoi"
 printf 'home\n' > "${l6_src}/.chezmoiroot"
+# Every run script includes this partial (it puts ~/.local/bin and chezmoi's directory on PATH).
+cp "${REPO_ROOT}/home/.chezmoitemplates/script-path.sh" "${l6_src}/home/.chezmoitemplates/script-path.sh"
 cp "${SCRIPTS_DIR}/run_after_10-install-textlint-deps.sh.tmpl" \
   "${l6_src}/home/.chezmoiscripts/run_after_10-install-textlint-deps.sh.tmpl"
 printf '{"name":"l6"}\n' > "${l6_src}/home/dot_config/textlint/package.json"
