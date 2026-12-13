@@ -108,6 +108,9 @@
     "Bash(git rebase *)",
     "Bash(git cherry-pick *)",
     "Bash(git rm *)",
+    "Bash(ctx7 docs *)",
+    "Bash(ctx7 library *)",
+    "Bash(readability http*)",
     "Bash(gh pr list *)",
     "Bash(gh pr view *)",
     "Bash(gh pr diff *)",
@@ -386,6 +389,8 @@
     "Read(//**/.Trash-*/**)"
   ],
   "ask": [
+    "Bash(readability * -o*)",
+    "Bash(readability * --out*)",
     "Edit(~/.gitconfig*)",
     "Edit(~/.config/git/**)",
     "Edit(~/.local/share/chezmoi/home/*dot_gitconfig*)",

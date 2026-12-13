@@ -52,6 +52,8 @@ yarn = "4.19.0"
 # Weekly downloads hover around aube's 1000/week threshold, so installs fail intermittently.
 # The package and its author are known, so the low-download gate is explicitly approved.
 "npm:@mizchi/readability" = { version = "0.7.7", allow_low_downloads = true }
+# Context7's own CLI, used in place of its MCP server. Pinned because agents run it without a prompt.
+"npm:ctx7" = "0.13.3"
 # Follow Codex releases immediately, without the default seven-day delay.
 "npm:@openai/codex" = { version = "latest", minimum_release_age = "0s" }
 # Per-machine dev server proxy for agent-vm (docs/agent-vm.md, section 3 "VM でブラウザを使う"); it starts nothing until `portless run` is used.
