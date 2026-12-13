@@ -6,6 +6,8 @@
 # packages.yaml casks hash: {{ .packages.darwin.casks | toJson | sha256sum }}
 {{- $desktop := ne (dig "mac_role" "desktop" .) "server" }}
 # packages.yaml desktop casks hash: {{ .packages.darwin.desktop_casks | toJson | sha256sum }} (installed: {{ $desktop }})
+{{- $private := dig "only_private" false . }}
+# packages.yaml private casks hash: {{ .packages.darwin.private_casks | toJson | sha256sum }} (installed: {{ $private }})
 
 {{ template "script-path.sh" . }}
 
@@ -43,6 +45,11 @@ cask {{ . | quote }}{{ if eq (len (splitList "/" .)) 3 }}, trusted: true{{ end }
 {{ end -}}
 {{ if $desktop -}}
 {{ range .packages.darwin.desktop_casks -}}
+cask {{ . | quote }}{{ if eq (len (splitList "/" .)) 3 }}, trusted: true{{ end }}
+{{ end -}}
+{{ end -}}
+{{ if $private -}}
+{{ range .packages.darwin.private_casks -}}
 cask {{ . | quote }}{{ if eq (len (splitList "/" .)) 3 }}, trusted: true{{ end }}
 {{ end -}}
 {{ end -}}
