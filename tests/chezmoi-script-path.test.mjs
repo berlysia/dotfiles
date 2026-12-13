@@ -66,7 +66,11 @@ function pathAfter(startPath, home) {
     );
     const run = spawnSync("/bin/sh", ["-c", rendered.stdout], {
       encoding: "utf8",
-      env: { PATH: startPath, HOME: home },
+      env: {
+        PATH: startPath,
+        HOME: home,
+        CHEZMOI_EXECUTABLE: path.join(chezmoiDir, "chezmoi"),
+      },
     });
     assert.equal(run.status, 0, run.stderr);
     const [pathLine, added] = run.stdout.split("\n");
