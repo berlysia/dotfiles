@@ -44,6 +44,9 @@ esac
 [ -f "$SHELL_COMMON/ssh_route_status.sh" ] && . "$SHELL_COMMON/ssh_route_status.sh"
 
 # shellcheck source=/dev/null
+[ -f "$SHELL_COMMON/mcp_launchd.sh" ] && . "$SHELL_COMMON/mcp_launchd.sh"
+
+# shellcheck source=/dev/null
 [ -f "$SHELL_COMMON/macos_updates.sh" ] && . "$SHELL_COMMON/macos_updates.sh"
 
 # shellcheck source=/dev/null
