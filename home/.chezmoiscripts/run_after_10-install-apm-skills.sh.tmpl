@@ -156,7 +156,8 @@ else
 fi
 
 log "Installing APM skills (apm install -g)..."
-{{ if eq (includeTemplate "is-wsl" .) "true" -}}
+{{ $sshRoute := includeTemplate "ssh-route-mode" . -}}
+{{ if or (eq $sshRoute "wsl") (eq $sshRoute "mac-server") -}}
 # WSL: apm runs git with its own GIT_SSH_COMMAND (`ssh -o BatchMode=yes`),
 # which replaces core.sshCommand, so git-ssh-route never runs and ssh asks
 # whatever SSH_AUTH_SOCK points at. That is the bridge to the Windows
@@ -165,12 +166,28 @@ log "Installing APM skills (apm install -g)..."
 # key, point this one command at it: the agent git authenticates with anyway.
 # Without a key the environment stays as it is (a forwarded agent may still
 # work), and a failure names `keys ssh unlock`.
-route_sock="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/ssh-route/agent.sock}"
 route_holds_key=0
+{{ if eq $sshRoute "wsl" -}}
+route_sock="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/ssh-route/agent.sock}"
 if [ -n "$route_sock" ] && command -v ssh-add &> /dev/null && command -v timeout &> /dev/null &&
     SSH_AUTH_SOCK="$route_sock" timeout 2 ssh-add -l &> /dev/null; then
     route_holds_key=1
 fi
+{{ else -}}
+# A server Mac (same reason, with the same hint): the fixed socket lives under
+# HOME and a Mac has no `timeout`, so the deployed route.sh decides both where
+# the socket is and how a query is cut off. Read in subshells so that none of
+# its functions reach this script. Without it nothing changes.
+route_lib="$HOME/.local/share/ssh-route/lib/route.sh"
+route_sock=""
+if [ -r "$route_lib" ]; then
+    route_sock=$(. "$route_lib" 2> /dev/null && route_fixed_sock) || route_sock=""
+fi
+if [ -n "$route_sock" ] &&
+    ( . "$route_lib" && SSH_AUTH_SOCK="$route_sock" route_limit 2 "$(route_openssh ssh-add)" -l ) &> /dev/null; then
+    route_holds_key=1
+fi
+{{ end -}}
 if [ "$route_holds_key" = "1" ]; then
     SSH_AUTH_SOCK="$route_sock" apm install -g 2>&1
     install_rc=$?

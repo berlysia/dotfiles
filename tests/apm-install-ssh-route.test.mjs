@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { seamShare } from "./lib/ssh-route-seam.mjs";
 
 const homeSrc = path.join(import.meta.dirname, "../home");
 const template = path.join(
@@ -21,6 +22,17 @@ const usable =
   ["ssh-agent", "ssh-add", "ssh-keygen"].every((name) =>
     fs.existsSync(`/usr/bin/${name}`),
   );
+// The server Mac branch needs no Mac: the rendered script is run on any host
+// with a route.sh whose seam line says Darwin, and route_limit needs timeout or perl.
+const usableMac =
+  has("chezmoi") &&
+  (has("timeout") || has("perl")) &&
+  ["ssh-agent", "ssh-add", "ssh-keygen"].every((name) =>
+    fs.existsSync(`/usr/bin/${name}`),
+  );
+const macOpts = {
+  skip: !usableMac && "needs chezmoi, timeout or perl, OpenSSH",
+};
 const opts = { skip: !usable && "needs Linux, chezmoi, timeout and OpenSSH" };
 
 const KERNEL = {
@@ -40,7 +52,7 @@ exit "\${FAKE_APM_FAIL:-0}"
 `;
 
 // A short root under /tmp: unix socket paths are limited to about 100 bytes.
-function setup(t, platform) {
+function setup(t, platform, { routeLib = true } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync("/tmp/ais-"));
   const agents = [];
   t.after(() => {
@@ -58,14 +70,24 @@ function setup(t, platform) {
   const bin = path.join(root, "b");
   fs.mkdirSync(path.join(home, ".apm"), { recursive: true });
   fs.mkdirSync(path.join(home, ".claude"));
-  fs.mkdirSync(path.join(xdg, "ssh-route"), { recursive: true, mode: 0o700 });
+  const mac = platform === "mac";
+  // A Mac keeps the fixed socket under HOME and has no runtime directory.
+  const runDir = mac
+    ? path.join(home, ".cache/ssh-route/run")
+    : path.join(xdg, "ssh-route");
+  fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(bin);
+  if (mac && routeLib) {
+    const share = seamShare(path.join(root, "share"), { os: "darwin" });
+    fs.mkdirSync(path.join(home, ".local/share"), { recursive: true });
+    fs.symlinkSync(share, path.join(home, ".local/share/ssh-route"));
+  }
   fs.writeFileSync(path.join(home, ".apm/apm.yml"), "dependencies: {}\n");
   fs.writeFileSync(path.join(bin, "apm"), FAKE_APM, { mode: 0o755 });
   const env = {
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: home,
-    XDG_RUNTIME_DIR: xdg,
+    ...(mac ? {} : { XDG_RUNTIME_DIR: xdg }),
     XDG_CONFIG_HOME: path.join(root, "config"),
     SSH_AUTH_SOCK: BRIDGE,
   };
@@ -82,10 +104,11 @@ function setup(t, platform) {
       "--override-data",
       JSON.stringify({
         chezmoi: {
-          os: "linux",
+          os: mac ? "darwin" : "linux",
           homeDir: home,
-          kernel: { osrelease: KERNEL[platform] },
+          kernel: { osrelease: KERNEL[platform] ?? KERNEL.linux },
         },
+        ...(mac ? { is_private_machine: true, mac_role: "server" } : {}),
       }),
     ],
     {
@@ -97,7 +120,7 @@ function setup(t, platform) {
   assert.equal(rendered.status, 0, rendered.stderr);
   const script = path.join(root, "install.sh");
   fs.writeFileSync(script, rendered.stdout);
-  const fixedSock = path.join(xdg, "ssh-route", "agent.sock");
+  const fixedSock = path.join(runDir, "agent.sock");
   return {
     fixedSock,
     marker: path.join(home, ".claude/.apm-skills-install-failed"),
@@ -189,4 +212,63 @@ test("outside WSL the fixed socket is never used", opts, (t) => {
   const r = ctx.run({ FAKE_APM_FAIL: "1" });
   assert.equal(r.apmSock, BRIDGE);
   assert.ok(!r.out.includes("keys ssh"), r.out);
+});
+
+test(
+  "apm-install-ssh-route: a server Mac gives apm the fixed agent while it holds a key",
+  macOpts,
+  (t) => {
+    const held = setup(t, "mac");
+    held.startAgent();
+    held.loadKey();
+    const r = held.run();
+    assert.equal(r.apmSock, held.fixedSock);
+    assert.ok(!r.out.includes(HINT), r.out);
+
+    // No key, or no route.sh to ask: the environment stays as it was.
+    const empty = setup(t, "mac");
+    empty.startAgent();
+    assert.equal(empty.run().apmSock, BRIDGE);
+    const missing = setup(t, "mac", { routeLib: false });
+    missing.startAgent();
+    missing.loadKey();
+    assert.equal(missing.run().apmSock, BRIDGE);
+
+    // A failure without a key names the way out, as on WSL.
+    const failed = setup(t, "mac");
+    const out = failed.run({ FAKE_APM_FAIL: "1" });
+    assert.equal(out.apmSock, BRIDGE);
+    assert.ok(out.out.includes(HINT), out.out);
+  },
+);
+
+// The apm dependencies are cloned through ssh-route's pinned GitHub host keys, so
+// every source has to be GitHub. Entries are `- owner/repo[/path][#ref]` or
+// `- git: owner/repo`; a URL or scp-style source must name github.com.
+function nonGithubSources(yml) {
+  const bad = [];
+  for (const line of yml.split("\n")) {
+    const m = /^ {4}- (?:git: )?(\S.*?)\s*$/.exec(line);
+    if (!m || m[1].startsWith("#")) continue;
+    const source = m[1];
+    const short = /^[\w.-]+\/[\w.-]+(\/[\w./-]*)?(#[\w.-]+)?$/.test(source);
+    const url = /^(?:https:\/\/|git@|ssh:\/\/git@)github\.com[/:]/.test(source);
+    if (!short && !url) bad.push(source);
+  }
+  return bad;
+}
+
+test("apm-install-ssh-route: every apm dependency is a GitHub source", () => {
+  const yml = fs.readFileSync(path.join(homeSrc, "dot_apm/apm.yml"), "utf8");
+  assert.deepEqual(nonGithubSources(yml), []);
+  // The check does see the entries, and does reject another host.
+  assert.ok(/^ {4}- git: /m.test(yml));
+  assert.deepEqual(
+    nonGithubSources(`${yml}    - git: git@gitlab.example:team/skills.git\n`),
+    ["git@gitlab.example:team/skills.git"],
+  );
+  assert.deepEqual(
+    nonGithubSources(`${yml}    - git: https://gitlab.example/a/b\n`),
+    ["https://gitlab.example/a/b"],
+  );
 });

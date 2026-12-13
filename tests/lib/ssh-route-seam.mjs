@@ -36,6 +36,20 @@ const SEAMS = {
         `_ssh_route_os=${os === "darwin" ? "Darwin" : "Linux"} # ssh-route-seam`,
     },
   ],
+  "dot_shell_common/ssh_route_status.sh": [
+    {
+      original: "_ssh_route_os=$(uname -s) # ssh-route-seam",
+      rewrite: ({ os }) =>
+        `_ssh_route_os=${os === "darwin" ? "Darwin" : "Linux"} # ssh-route-seam`,
+    },
+  ],
+  "dot_shell_common/prompt/auth_status.sh": [
+    {
+      original: "_PROMPT_AUTH_OS=$(uname -s) # ssh-route-seam",
+      rewrite: ({ os }) =>
+        `_PROMPT_AUTH_OS=${os === "darwin" ? "Darwin" : "Linux"} # ssh-route-seam`,
+    },
+  ],
   "lib/host.ts": [
     {
       original:
@@ -156,5 +170,18 @@ export function seamFile(
       mode: fs.statSync(src).mode & 0o777,
     },
   );
+  return dest;
+}
+
+// A copy of home/dot_shell_common at <dest> with the seam lines of the files
+// in it set for `os`. Returns <dest>. `dest` is a directory the caller removes.
+export function seamCommon(dest, { os = "linux" } = {}) {
+  const from = path.join(homeSrc, "dot_shell_common");
+  fs.cpSync(from, dest, { recursive: true });
+  for (const rel of Object.keys(SEAMS)) {
+    const prefix = "dot_shell_common/";
+    if (!rel.startsWith(prefix)) continue;
+    seamFile(rel, path.join(dest, rel.slice(prefix.length)), { os });
+  }
   return dest;
 }

@@ -40,10 +40,26 @@ link_onepassword() {
     esac
 }
 
+{{ if eq (includeTemplate "ssh-route-mode" .) "mac-server" -}}
+# A server Mac authenticates git through the fixed agent of ssh-route, so a key
+# held there is an agent with a key as well. The deployed route.sh says where it
+# is and how to bound the query (a Mac has no `timeout`); read in subshells so its
+# functions stay out of this script. Without route.sh the answer is no.
+fixed_agent_ready() {
+    local route_lib="$HOME/.local/share/ssh-route/lib/route.sh" sock
+    [ -r "$route_lib" ] || return 1
+    sock=$(. "$route_lib" 2>/dev/null && route_fixed_sock) || return 1
+    [ -n "$sock" ] || return 1
+    ( . "$route_lib" && SSH_AUTH_SOCK="$sock" route_limit 2 "$(route_openssh ssh-add)" -l ) >/dev/null 2>&1
+}
+{{ else -}}
+fixed_agent_ready() { return 1; }
+{{ end -}}
+
 # ssh-add -l exits 0 only when the agent is reachable and holds a key.
 agent_ready() {
     link_onepassword
-    ssh-add -l >/dev/null 2>&1
+    ssh-add -l >/dev/null 2>&1 || fixed_agent_ready
 }
 
 agent_ready && exit 0
