@@ -52,7 +52,7 @@ function pathAfter(startPath, home) {
       "chezmoi",
       ["execute-template", "--source", homeSrc, "--config", config],
       {
-        input: `${INCLUDE}\nprintf '%s' "$PATH"\n`,
+        input: `${INCLUDE}\nprintf '%s\\n%s' "$PATH" "$SCRIPT_PATH_ADDED"\n`,
         encoding: "utf8",
         env: { PATH: process.env.PATH, HOME: root },
       },
@@ -69,7 +69,8 @@ function pathAfter(startPath, home) {
       env: { PATH: startPath, HOME: home },
     });
     assert.equal(run.status, 0, run.stderr);
-    return { entries: run.stdout.split(":"), chezmoiDir };
+    const [pathLine, added] = run.stdout.split("\n");
+    return { entries: pathLine.split(":"), added, chezmoiDir };
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -103,3 +104,49 @@ test(
     assert.equal(new Set(entries).size, entries.length);
   },
 );
+
+test(
+  "SCRIPT_PATH_ADDED names only the existing directories it had to add",
+  { skip: !hasChezmoi && "needs chezmoi" },
+  () => {
+    const home = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "script-path-home-")),
+    );
+    try {
+      fs.mkdirSync(path.join(home, ".local/bin"), { recursive: true });
+      const { added, chezmoiDir } = pathAfter(
+        `${chezmoiDir_()}:/usr/bin:/bin`,
+        home,
+      );
+      const parts = added.split(":");
+      assert.ok(parts.includes(path.join(home, ".local/bin")), added);
+      assert.ok(!parts.includes(chezmoiDir), added);
+      assert.ok(
+        !parts.includes("/opt/homebrew/bin") ||
+          fs.existsSync("/opt/homebrew/bin"),
+        added,
+      );
+      const none = pathAfter(
+        [
+          chezmoiDir,
+          path.join(home, ".local/bin"),
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          "/usr/bin",
+        ].join(":"),
+        home,
+      );
+      assert.equal(none.added, "");
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+function chezmoiDir_() {
+  return path.dirname(
+    spawnSync("chezmoi", ["execute-template", "{{ .chezmoi.executable }}"], {
+      encoding: "utf8",
+    }).stdout,
+  );
+}

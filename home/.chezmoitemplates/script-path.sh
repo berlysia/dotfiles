@@ -10,11 +10,18 @@
 # the user edited PATH and ran apply again. This appends the directories that are missing and never
 # reorders the ones the user already has, so their order still decides which copy wins.
 # The directory of the running chezmoi comes first: it is the binary that rendered this script.
+# SCRIPT_PATH_ADDED lists the existing directories that the shell running apply lacked, separated
+# by ":"; run_after_zz-verify-provisioning tells the user to open a new shell when it is not empty,
+# because apply cannot change the PATH of the shell it returns to.
+SCRIPT_PATH_ADDED=
 for script_path_dir in {{ dir .chezmoi.executable | quote }} "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
     case ":$PATH:" in
         *":$script_path_dir:"*) ;;
-        *) PATH="$PATH:$script_path_dir" ;;
+        *)
+            PATH="$PATH:$script_path_dir"
+            [ -d "$script_path_dir" ] && SCRIPT_PATH_ADDED="$SCRIPT_PATH_ADDED${SCRIPT_PATH_ADDED:+:}$script_path_dir"
+            ;;
     esac
 done
 unset script_path_dir
-export PATH
+export PATH SCRIPT_PATH_ADDED
