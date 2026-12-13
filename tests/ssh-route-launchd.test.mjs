@@ -361,7 +361,7 @@ exit 64
 function runScript(
   t,
   template,
-  { registered = false, plist = true, env = {} } = {},
+  { registered = false, plist = true, env = {}, gitconfig = null } = {},
 ) {
   const rendered = render(
     fs.readFileSync(path.join(homeSrc, template), "utf8"),
@@ -387,6 +387,8 @@ function runScript(
       "x",
     );
   if (registered) fs.writeFileSync(path.join(home, "registered"), "");
+  if (gitconfig !== null)
+    fs.writeFileSync(path.join(home, ".gitconfig"), gitconfig);
   const r = spawnSync("bash", ["-c", rendered.stdout], {
     encoding: "utf8",
     timeout: 10_000,
@@ -457,5 +459,23 @@ describe("ssh-route-launchd scripts", chezmoiOpts, () => {
     assert.equal(none.r.status, 0, none.r.stderr);
     assert.equal(none.bootstraps.length, 0);
     assert.doesNotMatch(none.r.stdout, /keys ssh unlock/);
+  });
+
+  test("ssh-route-launchd: the enable script says what to do next until git uses the dispatcher", (t) => {
+    const line = /^\[ssh-route\] next: keys ssh unlock, .*apply once more/m;
+    for (const [name, gitconfig] of [
+      ["plain ssh", '[core]\n  sshCommand = "ssh"\n'],
+      ["no gitconfig", null],
+    ]) {
+      const { r } = runScript(t, ENABLE, { gitconfig });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trim().split("\n").length, 1, name);
+      assert.match(r.stdout, line, name);
+    }
+    const done = runScript(t, ENABLE, {
+      gitconfig:
+        '[core]\n  sshCommand = "/Users/test/.local/bin/git-ssh-route"\n',
+    });
+    assert.equal(done.r.stdout, "");
   });
 });
