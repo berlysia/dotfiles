@@ -13,15 +13,17 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
 2. if you are in PowerShell, `Set-ExecutionPolicy -ExecutionPolicy ByPass -Scope Process`
 3. 他の作業より先に、今のシェルの `$PATH` を通す（macOS / Linux）。初回のシェルには `~/.local/bin` も Homebrew もまだ無い。
    - `export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"`
-4. `chezmoi init --apply berlysia`
+4. 続けて SSH エージェントを使える状態にする（macOS / Linux）。private の external（`private-skills`、`quipu`、`casm`、`self-memory`）は apply の早い段階で `git@github.com:` から clone する（[`home/.chezmoiexternal.toml.tmpl`](home/.chezmoiexternal.toml.tmpl)）。
+   - macOS で 1Password の鍵を使う場合は、1Password を公式サイトから入れてサインインし、設定 →「開発者」→「SSH エージェントを使用」をオンにする。apply が Homebrew で 1Password を入れるのは external の clone より後なので、ここで先に入れる。このスイッチはアプリ内に保存され、chezmoi では管理できない。
+   - 鍵ファイルを使う場合は、GitHub に登録した鍵を `ssh-add` する。
+   - 忘れても、macOS では apply の冒頭（[`run_before_20-check-ssh-agent-darwin`](home/.chezmoiscripts/run_before_20-check-ssh-agent-darwin.sh.tmpl)）が、未 clone の external があって agent に鍵が無いときに止まり、オンにするまで待つ。1Password の agent を見つけたら、clone に使う `SSH_AUTH_SOCK` をそこへつなぐ（ログイン後は [`home/dot_shell_common/darwin.sh`](home/dot_shell_common/darwin.sh) の LaunchAgent が同じことをする）。
+5. `chezmoi init --apply berlysia`
    - run script は 3. を忘れても自分で `~/.local/bin` と Homebrew を `$PATH` に補う（[`home/.chezmoitemplates/script-path.sh`](home/.chezmoitemplates/script-path.sh)）。apply が補った場合は最後に `exec "$SHELL" -l` を促すので、開き直してから作業を続ける。
 
 ### 初回の前提
 
 - **macOS**: Xcode 本体は不要で、Command Line Tools で足りる。`chezmoi init` の `git` や Homebrew のインストーラが導入を求めたら、ダイアログでは「Xcode を入手」ではなく「インストール」を選ぶ。
   - 例外として、bottle が無い環境（Intel Mac など）では `terminal-notifier` と `mas` がソースからビルドになり、Xcode 本体を要求する。
-- **SSH 鍵**: private の external（`private-skills`、`quipu`、`casm`、`self-memory`）は `git@github.com:` で clone する（[`home/.chezmoiexternal.toml.tmpl`](home/.chezmoiexternal.toml.tmpl)）。GitHub に登録した鍵が使える状態（`ssh -T git@github.com` が通る）にしてから apply する。鍵が無いと、これらの展開が失敗する。
-  - macOS で 1Password の鍵を使う場合は、1Password アプリの設定 →「開発者」→「SSH エージェントを使用」をオンにしてから新しいシェルを開く。このスイッチはアプリ内に保存され、chezmoi では管理できない。`SSH_AUTH_SOCK` を agent に向ける設定は [`home/dot_shell_common/darwin.sh`](home/dot_shell_common/darwin.sh) が配る。
 
 chezmoi のソースルートは [`.chezmoiroot`](.chezmoiroot) により [`home/`](home/) 配下へ置いている。
 GitHub Codespaces ではリポジトリルートの [`install.sh`](install.sh) から自動的にセットアップされる（詳細は [`docs/cloud-dev.md`](docs/cloud-dev.md)）。
