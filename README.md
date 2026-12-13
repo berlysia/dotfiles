@@ -11,7 +11,14 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
    - `sh -c "$(curl -fsLS get.chezmoi.io)" -- -b $HOME/.local/bin`
    - `winget install twpayne.chezmoi`
 2. if you are in PowerShell, `Set-ExecutionPolicy -ExecutionPolicy ByPass -Scope Process`
-3. `chezmoi init --apply berlysia`
+3. `~/.local/bin/chezmoi init --apply berlysia` (`chezmoi init --apply berlysia` on Windows)
+   - 初回のシェルでは `~/.local/bin` がまだ `$PATH` に無いため、フルパスで実行する。run script は自分で `~/.local/bin` と Homebrew を `$PATH` に補う（[`home/.chezmoitemplates/script-path.sh`](home/.chezmoitemplates/script-path.sh)）。
+
+### 初回の前提
+
+- **macOS**: Xcode 本体は不要で、Command Line Tools で足りる。`chezmoi init` の `git` や Homebrew のインストーラが導入を求めたら、ダイアログでは「Xcode を入手」ではなく「インストール」を選ぶ。
+  - 例外として、bottle が無い環境（Intel Mac など）では `terminal-notifier` と `mas` がソースからビルドになり、Xcode 本体を要求する。
+- **SSH 鍵**: private の external（`private-skills`、`quipu`、`casm`、`self-memory`）は `git@github.com:` で clone する（[`home/.chezmoiexternal.toml.tmpl`](home/.chezmoiexternal.toml.tmpl)）。GitHub に登録した鍵が使える状態（`ssh -T git@github.com` が通る）にしてから apply する。鍵が無いと、これらの展開が失敗する。
 
 chezmoi のソースルートは [`.chezmoiroot`](.chezmoiroot) により [`home/`](home/) 配下へ置いている。
 GitHub Codespaces ではリポジトリルートの [`install.sh`](install.sh) から自動的にセットアップされる（詳細は [`docs/cloud-dev.md`](docs/cloud-dev.md)）。

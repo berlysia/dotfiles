@@ -9,7 +9,10 @@
 
 {{ template "run-installer.sh" . }}
 
-xcode-select --install || :
+# No `xcode-select --install` here: the Homebrew installer below installs the Command Line Tools by
+# itself without a dialog, and they are all these packages need while bottles exist (README).
+# The call used to open the GUI prompt, which offers "Get Xcode" next to "Install" and made a
+# fresh Mac look as if it needed the full Xcode first.
 
 if brew --version; then
   echo "brew already installed"
