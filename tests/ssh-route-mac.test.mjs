@@ -3,7 +3,7 @@
 // on a Linux CI host too. HOME, XDG and PATH are isolated; the only agent is
 // one this test starts on a short /tmp socket and stops again.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
@@ -363,3 +363,143 @@ describe(
     });
   },
 );
+
+// ---- the ssh_config snippet for a direct ssh ----
+
+const snippetSource = path.resolve(
+  import.meta.dirname,
+  "../home/dot_config/private_ssh-route/ssh_config",
+);
+const OTHER = "/nonexistent/other-agent.sock";
+
+// A home with the Mac copy of the sources, the snippet with %d replaced by it
+// (ssh expands %d from the user database, which a test cannot change), and a
+// config that reads the snippet before a different IdentityAgent.
+function snippetFixture(t, { routeLib = true } = {}) {
+  const ctx = scratch(t);
+  const home = path.join(ctx.root, "h");
+  const run = path.join(home, ".cache/ssh-route/run");
+  fs.mkdirSync(run, { recursive: true, mode: 0o700 });
+  if (routeLib) {
+    fs.mkdirSync(path.join(home, ".local/share"), { recursive: true });
+    fs.symlinkSync(macShare(ctx), path.join(home, ".local/share/ssh-route"));
+  }
+  const snippet = path.join(ctx.root, "snippet");
+  fs.writeFileSync(
+    snippet,
+    fs.readFileSync(snippetSource, "utf8").replaceAll("%d", home),
+  );
+  const config = path.join(ctx.root, "config");
+  fs.writeFileSync(
+    config,
+    `Include ${snippet}\nHost *\n  IdentityAgent ${OTHER}\n`,
+  );
+  const sock = path.join(run, "agent.sock");
+  return {
+    ...ctx,
+    home,
+    sock,
+    loadKey() {
+      const key = path.join(ctx.root, "k");
+      assert.equal(
+        spawnSync("/usr/bin/ssh-keygen", [
+          "-q",
+          "-t",
+          "ed25519",
+          "-N",
+          "",
+          "-f",
+          key,
+        ]).status,
+        0,
+      );
+      assert.equal(
+        spawnSync("/usr/bin/ssh-add", [key], { env: { SSH_AUTH_SOCK: sock } })
+          .status,
+        0,
+      );
+    },
+    // The IdentityAgent that `ssh -G host` settles on, and how long it took.
+    identityAgent(host) {
+      const start = performance.now();
+      const r = spawnSync("/usr/bin/ssh", ["-T", "-F", config, "-G", host], {
+        encoding: "utf8",
+        env: { PATH: "/usr/bin:/bin", HOME: home },
+        timeout: 15_000,
+      });
+      assert.equal(r.status, 0, r.stderr);
+      // The check prints nothing, whatever it finds.
+      assert.equal(r.stderr, "", host);
+      for (const line of r.stdout.split("\n").filter(Boolean))
+        // `ssh -G` prints lower-case keys, and one mixed-case key of its own.
+        assert.match(
+          line,
+          /^([a-z0-9]+|canonicalizePermittedcnames)( |$)/,
+          `stray output: ${line}`,
+        );
+      const value = r.stdout
+        .split("\n")
+        .find((line) => line.startsWith("identityagent "))
+        ?.slice("identityagent ".length);
+      return { value, ms: performance.now() - start };
+    },
+  };
+}
+
+describe("the ssh_config snippet", needsAgent, () => {
+  test("ssh-route-mac: the ssh_config snippet applies to github.com only while a key is held", (t) => {
+    const held = snippetFixture(t);
+    held.startAgent(held.sock);
+    held.loadKey();
+    assert.equal(held.identityAgent("github.com").value, held.sock);
+    // Other hosts, and the other name of GitHub, keep what comes after.
+    assert.equal(held.identityAgent("example.com").value, OTHER);
+    assert.equal(held.identityAgent("ssh.github.com").value, OTHER);
+
+    const empty = snippetFixture(t);
+    empty.startAgent(empty.sock);
+    assert.equal(empty.identityAgent("github.com").value, OTHER);
+
+    const none = snippetFixture(t);
+    assert.equal(none.identityAgent("github.com").value, OTHER);
+
+    // A key is there but route.sh is not: no.
+    const noLib = snippetFixture(t, { routeLib: false });
+    noLib.startAgent(noLib.sock);
+    noLib.loadKey();
+    assert.equal(noLib.identityAgent("github.com").value, OTHER);
+  });
+
+  test("ssh-route-mac: an agent that never answers does not hold ssh up", (t) => {
+    const f = snippetFixture(t);
+    // A listener that accepts connections and never answers.
+    const server = spawn(
+      "perl",
+      [
+        "-e",
+        "use IO::Socket::UNIX; my $s = IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 5) or die; my @c; while (my $c = $s->accept) { push @c, $c }",
+        f.sock,
+      ],
+      { stdio: "ignore" },
+    );
+    t.after(() => server.kill("SIGKILL"));
+    for (let i = 0; i < 100 && !fs.existsSync(f.sock); i += 1)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    assert.ok(fs.existsSync(f.sock), "the listener did not start");
+    const r = f.identityAgent("github.com");
+    assert.equal(r.value, OTHER);
+    assert.ok(r.ms < 4000, `took ${r.ms} ms`);
+  });
+
+  test("ssh-route-mac: the snippet names the home directory by %d only", () => {
+    const text = fs.readFileSync(snippetSource, "utf8");
+    const code = text
+      .split("\n")
+      .filter((line) => !line.startsWith("#"))
+      .join("\n");
+    assert.match(code, /%d/);
+    assert.doesNotMatch(code, /~|\$HOME/);
+    // Only %d is an ssh token: any other percent sign would be expanded by ssh.
+    assert.equal(code.match(/%[^d]/g), null);
+  });
+});
