@@ -68,14 +68,14 @@ else
     echo "claude was not installed; run: curl -fsSL https://claude.ai/install.sh | bash" >&2
 fi
 
-# --skip-path: the installer would otherwise append to the shell profile, which chezmoi manages
-# (dot_shell_common/path.sh already puts ~/.local/bin on PATH).
+# No arguments: the installer script accepts only --dir and --help and rejects anything else. It
+# installs to ~/.local/bin by default, which dot_shell_common/path.sh already puts on PATH.
 if command -v agy >/dev/null 2>&1 || [ -x "$HOME/.local/bin/agy" ]; then
   echo "agy is already installed"
 else
   echo "install agy"
-  RUN_INSTALLER_SHELL=bash run_installer https://antigravity.google/cli/install.sh --skip-path ||
-    echo "agy was not installed; run: curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-path" >&2
+  RUN_INSTALLER_SHELL=bash run_installer https://antigravity.google/cli/install.sh ||
+    echo "agy was not installed; run: curl -fsSL https://antigravity.google/cli/install.sh | bash" >&2
 fi
 
 {{ end -}}
