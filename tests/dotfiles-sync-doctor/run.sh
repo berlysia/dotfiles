@@ -695,13 +695,15 @@ require_chezmoi() {
 }
 # make_hook_env <name> [stub-behaviour]: renders the config from the template into a throwaway HOME. The stub at
 # $HOME/.local/bin/dotfiles-sync-doctor records its call and then behaves as asked: exit-N | term | noexec | none.
+# --init: the template calls promptChoiceOnce (mac_role), which chezmoi defines only for init, as
+# `chezmoi init` does when it renders this file for real.
 make_hook_env() {
   HK="$TMP_BASE/$1"
   HKHOME="$HK/home"
   HK_LOG="$HK/stub.log"
   mkdir -p "$HKHOME/.local/bin" "$HK/src"
   HK_CFG="$HK/chezmoi.toml"
-  HOME="$HKHOME" "$CHEZMOI_REAL" execute-template <"$REPO_ROOT/home/.chezmoi.toml.tmpl" >"$HK_CFG"
+  HOME="$HKHOME" "$CHEZMOI_REAL" execute-template --init <"$REPO_ROOT/home/.chezmoi.toml.tmpl" >"$HK_CFG"
   case "${2:-none}" in
   none) ;;
   exit-* | term | noexec)
