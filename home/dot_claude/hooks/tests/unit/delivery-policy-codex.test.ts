@@ -126,6 +126,14 @@ afterEach(() => {
 });
 
 describe("Codex delivery-policy answer recording", () => {
+  it("sync records merge-checks-optional", () => {
+    const f = fixture();
+    const scope = "merge-checks-optional";
+    f.put([meta(SESSION), user(`delivery-policy ${REPO} ${scope} ${ask(f)}`)]);
+    assert.deepEqual(sync(f), { kind: "recorded", scope });
+    assert.equal(readLedger(f.home).latest.get(REPO)?.scope, scope);
+  });
+
   it("records each exact scope once from the parent's real user message", () => {
     for (const scope of [
       "commit",

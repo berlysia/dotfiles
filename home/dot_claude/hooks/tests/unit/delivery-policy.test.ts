@@ -242,7 +242,7 @@ describe("question", () => {
     );
     assert.ok(
       reach.question.includes(
-        "必須の check がない repo では merge せず人間に戻す",
+        "方法が via-pr のとき、必須の check がない repo では merge せず人間に戻す",
       ),
     );
     assert.deepEqual(
@@ -251,8 +251,19 @@ describe("question", () => {
     );
     assert.deepEqual(
       method.options.map((o) => o.label),
-      ["via-pr", "no-pr", "local"],
+      ["via-pr", "via-pr-checks-optional", "no-pr", "local"],
     );
+  });
+
+  it("via-pr-checks-optional says it merges unchecked, stops on a failure, and how to require CI", () => {
+    const [, method] = build();
+    const text =
+      method?.options.find((o) => o.label === "via-pr-checks-optional")
+        ?.description ?? "";
+    assert.match(text, /何も検査せずに merge/);
+    assert.match(text, /CI が起動しなかった PR/);
+    assert.match(text, /失敗していれば止まる/);
+    assert.match(text, /必須 check を設定/);
   });
 
   it("the way-to-merge question says CI does not run before a direct push, that rules stop it, and that it matters only for merge", () => {
@@ -291,10 +302,18 @@ describe("question", () => {
 });
 
 describe("scope values", () => {
-  it("has the six scopes, and push and direct are valid ledger lines while land is not", () => {
+  it("has the seven scopes, and push and direct are valid ledger lines while land is not", () => {
     assert.deepEqual(
       [...SCOPES],
-      ["commit", "push", "pr", "merge", "direct", "local"],
+      [
+        "commit",
+        "push",
+        "pr",
+        "merge",
+        "merge-checks-optional",
+        "direct",
+        "local",
+      ],
     );
     const ledger = ledgerOf(LINE("push"), LINE("direct"));
     assert.deepEqual(ledger.invalid, []);
@@ -326,6 +345,14 @@ describe("scope values", () => {
     for (const scope of ["direct", "push"]) {
       const d = decideLedger(ledgerOf(LINE(scope)), REPO);
       assert.equal(d.kind === "stop" && d.code, 20, scope);
+    }
+  });
+
+  it("scopeFromAnswers maps merge + via-pr-checks-optional to merge-checks-optional", () => {
+    const method = "via-pr-checks-optional";
+    assert.equal(scopeFromAnswers("merge", method), "merge-checks-optional");
+    for (const reach of ["commit", "push", "pr"]) {
+      assert.equal(scopeFromAnswers(reach, method), reach);
     }
   });
 
@@ -509,6 +536,77 @@ describe("decideMerge table", () => {
   it("zero required contexts is 30", () => {
     const d = decideMerge(passingState({ requiredContexts: [] }));
     assert.equal(d.kind === "stop" && d.code, 30);
+  });
+
+  describe("merge-checks-optional", () => {
+    const run = (
+      conclusion: string | null,
+      status = conclusion === null ? "IN_PROGRESS" : "COMPLETED",
+    ): CheckRun => ({ name: "ci", status, conclusion, appId: 1 });
+    const decide = (
+      overrides: Partial<MergeState>,
+      mergeStateStatus = "CLEAN",
+    ) => {
+      const base = passingState({
+        ledger: ledgerOf(LINE("merge-checks-optional")),
+        requiredContexts: [],
+        checkRuns: [],
+        elapsedMs: 60_000,
+        ...overrides,
+      });
+      const d = decideMerge({ ...base, pr: { ...base.pr, mergeStateStatus } });
+      return d.kind === "stop" ? d.code : d.kind;
+    };
+
+    it("merge-checks-optional waits 30 seconds when none is required", () => {
+      for (const checkRuns of [[], [run("SUCCESS")]]) {
+        assert.equal(decide({ checkRuns, elapsedMs: undefined }), "wait");
+        assert.equal(decide({ checkRuns, elapsedMs: 29_999 }), "wait");
+        assert.equal(decide({ checkRuns, elapsedMs: 30_000 }), "merge");
+      }
+    });
+
+    it("merge-checks-optional judges the reported checks when none is required", () => {
+      for (const status of ["CLEAN", "UNSTABLE"]) {
+        assert.equal(decide({ checkRuns: [run(null)] }, status), "wait");
+        assert.equal(decide({ checkRuns: [run("FAILURE")] }, status), 30);
+        assert.equal(
+          decide({ checkRuns: [run(null), run("FAILURE")] }, status),
+          30,
+        );
+      }
+      assert.equal(decide({ checkRuns: [run("CANCELLED")] }), 30);
+      assert.equal(decide({ checkRuns: [run("SKIPPED")] }), "merge");
+    });
+
+    it("counts a commit status whoever created it", () => {
+      const status = (state: string) => ({
+        statusContexts: [{ context: "deploy", state, creatorType: "User" }],
+      });
+      assert.equal(decide(status("PENDING")), "wait");
+      assert.equal(decide(status("FAILURE")), 30);
+      assert.equal(decide(status("SUCCESS")), "merge");
+    });
+
+    it("judges a required check like merge, without the 30 seconds", () => {
+      const requiredContexts = [{ context: "ci" }];
+      const elapsedMs = 0;
+      assert.equal(
+        decide({ requiredContexts, elapsedMs, checkRuns: [run("SUCCESS")] }),
+        "merge",
+      );
+      assert.equal(
+        decide({ requiredContexts, elapsedMs, checkRuns: [run("FAILURE")] }),
+        33,
+      );
+      assert.equal(decide({ requiredContexts }), "wait");
+    });
+
+    it("keeps the other gates: a protected path is confirm, BLOCKED is 30, another author is 30", () => {
+      assert.equal(decide({ files: PROTECTED_FILES }), "confirm");
+      assert.equal(decide({}, "BLOCKED"), 30);
+      assert.equal(decide({ viewer: "someone-else" }), 30);
+    });
   });
 
   it("stops on conflicts before waiting for required checks", () => {

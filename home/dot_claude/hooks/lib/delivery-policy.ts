@@ -26,12 +26,20 @@ import {
 } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
-export type Scope = "commit" | "push" | "pr" | "merge" | "direct" | "local";
+export type Scope =
+  | "commit"
+  | "push"
+  | "pr"
+  | "merge"
+  | "merge-checks-optional"
+  | "direct"
+  | "local";
 export const SCOPES: readonly Scope[] = [
   "commit",
   "push",
   "pr",
   "merge",
+  "merge-checks-optional",
   "direct",
   "local",
 ];
@@ -512,13 +520,19 @@ const DELIVERY_POLICY_HEADER = "Delivery";
 const DELIVERY_POLICY_METHOD_HEADER = "Merge 方法";
 const MERGE_WARNING =
   "merge を選ぶと、この repo では agent が自分の PR を、確認なしで default branch に merge する";
-const NO_CHECK_NOTE = "必須の check がない repo では merge せず人間に戻す";
+const NO_CHECK_NOTE =
+  "方法が via-pr のとき、必須の check がない repo では merge せず人間に戻す";
 
 /** The reach question's answers; `merge` is refined by the method question. */
 export const REACH_LABELS = ["commit", "push", "pr", "merge"] as const;
 export type ReachLabel = (typeof REACH_LABELS)[number];
 /** The method question's answers; they matter only when the reach is `merge`. */
-export const METHOD_LABELS = ["via-pr", "no-pr", "local"] as const;
+export const METHOD_LABELS = [
+  "via-pr",
+  "via-pr-checks-optional",
+  "no-pr",
+  "local",
+] as const;
 export type MethodLabel = (typeof METHOD_LABELS)[number];
 
 export interface DeliveryPolicyQuestion {
@@ -535,9 +549,14 @@ const REACH_DESCRIPTIONS: Record<ReachLabel, string> = {
   merge: "merge まで進める。方法は次の質問で選ぶ",
 };
 
+/** Also the description of the `merge-checks-optional` scope in Codex. */
+export const CHECKS_OPTIONAL_DESCRIPTION =
+  "必須 check がなくても、PR を作って agent が merge する。付いている check が失敗していれば止まる。CI のない repo や CI が起動しなかった PR では、何も検査せずに merge する。CI の成功を必ず確かめたい repo では、必須 check を設定して必須 check を待つ方（via-pr）を選ぶ";
+
 const METHOD_DESCRIPTIONS: Record<MethodLabel, string> = {
   "via-pr":
     "PR を作り、CI が通ったら agent が merge する。到達点が merge のときだけ効く",
+  "via-pr-checks-optional": `${CHECKS_OPTIONAL_DESCRIPTION}。到達点が merge のときだけ効く`,
   "no-pr":
     "PR を作らず default branch へ直接 push する（direct）。merge 前に CI で確認できない。PR や必須 check のルールがある branch では停止して人間に戻す。到達点が merge の場合のみ有効",
   local:
@@ -548,11 +567,16 @@ const MERGE_DESCRIPTION_ORG_EXCLUDED =
   "この org では PR の merge と direct は使えない（deliveryPolicyOrgs に無い）。次の質問で local だけ選べる";
 
 /**
- * Whether a recorded scope pushes into the default branch (`merge`, `direct`):
- * those are offered only where `mergeAllowedFor` holds.
+ * Whether a recorded scope changes the default branch on GitHub (the two merge
+ * scopes and `direct`): those are offered only where `mergeAllowedFor` holds.
  */
 export function scopeNeedsMergeAllowed(scope: Scope): boolean {
-  return scope === "merge" || scope === "direct";
+  return scopeMergesPr(scope) || scope === "direct";
+}
+
+/** The scopes under which `delivery-policy merge` may merge a PR. */
+function scopeMergesPr(scope: Scope | undefined): boolean {
+  return scope === "merge" || scope === "merge-checks-optional";
 }
 
 /**
@@ -596,7 +620,7 @@ export function buildDeliveryPolicyQuestion(
 
 /**
  * The single scope two answers stand for, or null when either is not a label
- * of its own question. Only `merge` + `no-pr` is `direct`; the method does not
+ * of its own question. The method refines only the reach `merge`; it does not
  * widen any other reach.
  */
 export function scopeFromAnswers(
@@ -610,6 +634,9 @@ export function scopeFromAnswers(
     !(METHOD_LABELS as readonly string[]).includes(method)
   ) {
     return null;
+  }
+  if (reach === "merge" && method === "via-pr-checks-optional") {
+    return "merge-checks-optional";
   }
   if (reach === "merge" && method === "no-pr") return "direct";
   if (reach === "merge" && method === "local") return "local";
@@ -1649,6 +1676,11 @@ export interface MergeState {
   requiredContexts: readonly RequiredContext[];
   checkRuns: readonly CheckRun[];
   statusContexts: readonly StatusContext[];
+  /**
+   * Milliseconds since the `merge` call started. Absent counts as 0, so a
+   * caller that forgets it waits instead of merging early.
+   */
+  elapsedMs?: number;
 }
 
 export type StopCode = 20 | 30 | 33 | 40;
@@ -1688,7 +1720,7 @@ export function decideLedger(
     return stop(40, "ledger has invalid lines");
   }
   const scope = ledger.latest.get(repo.nameWithOwner)?.scope;
-  if (scope !== "merge") {
+  if (!scopeMergesPr(scope)) {
     return stop(20, `scope is ${scope ?? "unrecorded"}, not merge`);
   }
   return { kind: "merge" };
@@ -1729,6 +1761,56 @@ function judgeRequiredChecks(
   }
   const pending = outcomes.find((o) => o.outcome === "pending");
   if (pending) return { kind: "wait", reason: pending.reason };
+  return { kind: "passed" };
+}
+
+/**
+ * How long a PR with no required check waits before it may be merged. Right
+ * after a push no check is registered yet, which reads the same as a repo
+ * without CI; the first workflow run was registered within 4 s in 29 of 29 PRs.
+ */
+export const UNREQUIRED_CHECKS_SETTLE_MS = 30_000;
+
+/**
+ * Stands in for judgeRequiredChecks under `merge-checks-optional` when nothing
+ * is required. Reads the checks themselves, not mergeStateStatus: that value
+ * is not known to leave CLEAN while an optional check still runs. Every commit
+ * status counts whoever created it, since here a status can only hold a merge
+ * back. The settle wait applies even when a check is reported, because a fast
+ * one can appear before the others are registered.
+ */
+function judgeReportedChecks(
+  state: Pick<MergeState, "checkRuns" | "statusContexts" | "elapsedMs">,
+): CheckVerdict {
+  const reported = [
+    ...state.checkRuns.map((run) => ({
+      name: run.name,
+      outcome: classifyCheckRun(run),
+    })),
+    ...state.statusContexts.map((status) => ({
+      name: status.context,
+      outcome: classifyStatusState(status.state),
+    })),
+  ];
+  const failed = reported.find((r) => r.outcome === "fail");
+  if (failed) {
+    // Not 33: that code starts the procedure for a failed required check.
+    return {
+      kind: "stop",
+      code: 30,
+      reason: `check ${failed.name} failed (no check is required)`,
+    };
+  }
+  const pending = reported.find((r) => r.outcome === "pending");
+  if (pending) {
+    return { kind: "wait", reason: `check ${pending.name} is not finished` };
+  }
+  if ((state.elapsedMs ?? 0) < UNREQUIRED_CHECKS_SETTLE_MS) {
+    return {
+      kind: "wait",
+      reason: `no check is required; waiting ${UNREQUIRED_CHECKS_SETTLE_MS / 1000}s for checks to be registered`,
+    };
+  }
   return { kind: "passed" };
 }
 
@@ -1786,7 +1868,13 @@ export function decideMerge(state: MergeState): MergeDecision {
     );
   }
 
-  const verdict = judgeRequiredChecks(state);
+  const checksOptional =
+    state.ledger.latest.get(repo.nameWithOwner)?.scope ===
+    "merge-checks-optional";
+  const verdict =
+    checksOptional && state.requiredContexts.length === 0
+      ? judgeReportedChecks(state)
+      : judgeRequiredChecks(state);
   if (verdict.kind !== "passed") return verdict;
 
   if (pr.mergeStateStatus === "UNKNOWN") {

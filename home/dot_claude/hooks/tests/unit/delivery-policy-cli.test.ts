@@ -290,7 +290,7 @@ describe("delivery-policy CLI", () => {
 
   const run = (...args: string[]) => runDeliveryPolicyCli(args, deps());
   const record = (
-    scope: "commit" | "pr" | "merge",
+    scope: "commit" | "pr" | "merge" | "merge-checks-optional",
     at = "2026-10-22T00:00:00.000Z",
   ) => appendLedger(home, { repo: "berlysia/dotfiles", scope, at });
   const mergeCalls = () =>
@@ -1570,6 +1570,74 @@ describe("delivery-policy CLI", () => {
     world.shas = [SHA_A, SHA_B];
     assert.equal(await run("merge", "5"), 11);
     assert.equal(mergeCalls().length, 0);
+  });
+
+  describe("no required check", () => {
+    const runWithoutRules = (command = "merge") => {
+      const noRules: typeof gh = async (args, options) => {
+        const answer = await gh(args, options);
+        return (args[1] ?? "").includes("/rules/branches/") ? ok("[]") : answer;
+      };
+      return runDeliveryPolicyCli([command, "5"], { ...deps(), gh: noRules });
+    };
+
+    it("merge-checks-optional waits 30 seconds, then merges a PR without checks once", async () => {
+      record("merge-checks-optional");
+      world.checkRuns = [];
+      const start = mono;
+      assert.equal(await runWithoutRules(), 0);
+      assert.equal(mono - start, 30_000);
+      assert.match(out, /delivery-policy: waiting: no check is required/);
+      assert.equal(mergeCalls().length, 1);
+    });
+
+    it("a check registered during the 30 seconds is waited for", async () => {
+      record("merge-checks-optional");
+      world.checkRuns = [];
+      const check = { name: "ci", status: "IN_PROGRESS", conclusion: null };
+      sleepHook = () => {
+        if (sleeps === 1) world.checkRuns = [check];
+        if (sleeps === 4) {
+          world.checkRuns = [
+            { ...check, status: "COMPLETED", conclusion: "SUCCESS" },
+          ];
+        }
+      };
+      assert.equal(await runWithoutRules(), 0);
+      assert.equal(sleeps, 4);
+      assert.equal(mergeCalls().length, 1);
+    });
+
+    it("a scope narrowed to merge while waiting is 30 without a merge", async () => {
+      record("merge-checks-optional");
+      world.checkRuns = [];
+      sleepHook = () => record("merge");
+      assert.equal(await runWithoutRules(), 30);
+      assert.match(lastLine() ?? "", /no required checks are configured/);
+      assert.equal(mergeCalls().length, 0);
+    });
+
+    it("checks that cannot be read are 40, not taken as none", async () => {
+      record("merge-checks-optional");
+      world.failOn = "checkSuites";
+      assert.equal(await runWithoutRules(), 40);
+      assert.equal(mergeCalls().length, 0);
+    });
+
+    it("a protected path is 31 and never merged", async () => {
+      record("merge-checks-optional");
+      world.files = [".github/workflows/ci.yml"];
+      assert.equal(await runWithoutRules(), 31);
+      assert.equal(mergeCalls().length, 0);
+    });
+
+    it("stays 30 for the scope merge and for wait", async () => {
+      record("merge");
+      assert.equal(await runWithoutRules(), 30);
+      record("merge-checks-optional");
+      assert.equal(await runWithoutRules("wait"), 30);
+      assert.equal(mergeCalls().length, 0);
+    });
   });
 
   it("a scope narrowed to pr while waiting stops the merge with 20", async () => {

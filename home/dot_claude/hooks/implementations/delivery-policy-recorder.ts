@@ -125,7 +125,7 @@ export async function recordDeliveryPolicyAnswer(
     return {
       kind: "skip",
       reason:
-        "答えが選択肢（到達点は commit / push / pr / merge、方法は via-pr / no-pr / local）の外だった",
+        "答えが選択肢（到達点は commit / push / pr / merge、方法は via-pr / via-pr-checks-optional / no-pr / local）の外だった",
     };
   }
   if (deps.home === null) {

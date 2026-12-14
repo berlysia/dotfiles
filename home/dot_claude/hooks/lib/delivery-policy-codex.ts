@@ -17,6 +17,7 @@ import { join } from "node:path";
 import {
   appendLedgerUnderLock,
   isScope,
+  SCOPES,
   ledgerDir,
   parseLedger,
   readLedgerSnapshot,
@@ -387,14 +388,7 @@ function scopeForAnswer(
   request: PendingRequest,
 ): Scope | null {
   const answer = message.text.replace(/\r?\n$/, "");
-  for (const scope of [
-    "commit",
-    "push",
-    "pr",
-    "merge",
-    "direct",
-    "local",
-  ] as const) {
+  for (const scope of SCOPES) {
     if (answer === `delivery-policy ${request.repo} ${scope} ${request.nonce}`)
       return scope;
   }
