@@ -200,12 +200,47 @@ test(
   },
 );
 
-test("an agent already unlocked is left alone", opts, async () => {
+test("an agent already unlocked is restarted and unlocked", opts, async () => {
   const ctx = setup({ agent: "unlocked" });
   const r = await run(ctx);
   assert.equal(r.status, 0, r.out);
-  assert.deepEqual(ctx.log(), []);
+  assert.deepEqual(ctx.log(), [
+    "restart ghtkn-agent.service",
+    "unlock --enable-refresh",
+  ]);
 });
+
+test("an unlocked agent is renewed with the 1Password value", opts, () =>
+  flow({ agent: "unlocked" }, async (ctx) => {
+    const r = await runAsync(ctx);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(ctx.itemGets().length, 1);
+    assert.deepEqual(ctx.log(), [
+      "restart ghtkn-agent.service",
+      "unlock --enable-refresh",
+    ]);
+  }),
+);
+
+for (const [name, extraEnv] of [
+  [
+    "a failed sign-in",
+    { FAKE_OP_REQUIRE_SIGNIN: "1", FAKE_OP_SIGNIN_FAIL: "1" },
+  ],
+  ["an unreadable passphrase", { FAKE_OP_FAIL: "1" }],
+])
+  test(`${name} leaves an unlocked agent open and exits 12`, opts, () =>
+    flow({ agent: "unlocked" }, async (ctx) => {
+      const r = await runAsync(ctx, { extraEnv });
+      assert.equal(r.status, 12, r.out);
+      assert.match(r.out, /not renewed/);
+      assert.deepEqual(ctx.log(), []);
+      assert.equal(
+        fs.readFileSync(path.join(ctx.state, "agent"), "utf8").trim(),
+        "unlocked",
+      );
+    }),
+  );
 
 test("no terminal is refused with 5", opts, async () => {
   const ctx = setup();
@@ -225,53 +260,51 @@ test(
   },
 );
 
-test(
-  "a second call waits for the first and then does nothing",
-  opts,
-  async () => {
-    const ctx = setup();
-    ctx.prepareProcess();
-    const [cmd, args] = argv(true);
-    const start = () =>
-      new Promise((resolve) => {
-        const child = spawn(cmd, args, {
-          env: { ...ctx.env, FAKE_UNLOCK_HOLD: "1" },
-          stdio: "ignore",
-        });
-        child.on("exit", (code) => resolve(code));
+test("a second call waits for the first and then renews", opts, async () => {
+  const ctx = setup();
+  ctx.prepareProcess();
+  const [cmd, args] = argv(true);
+  const start = () =>
+    new Promise((resolve) => {
+      const child = spawn(cmd, args, {
+        env: { ...ctx.env, FAKE_UNLOCK_HOLD: "1" },
+        stdio: "ignore",
       });
-    const first = start();
-    const waitFor = async (ready) => {
-      const deadline = Date.now() + 5000;
-      while (!ready()) {
-        assert.ok(Date.now() < deadline, "lock barrier was not reached");
-        await new Promise((resolve) => setTimeout(resolve, 2));
-      }
-    };
-    let second;
-    try {
-      await waitFor(() => ctx.log().includes("unlock --enable-refresh"));
-      second = start();
-      await waitFor(
-        () =>
-          fs
-            .readFileSync(path.join(ctx.state, "flock-enter"), "utf8")
-            .trim()
-            .split("\n").length === 2,
-      );
-      assert.equal(
-        fs.readFileSync(path.join(ctx.state, "agent"), "utf8").trim(),
-        "locked",
-      );
-    } finally {
-      fs.writeFileSync(path.join(ctx.state, "unlock-release"), "");
+      child.on("exit", (code) => resolve(code));
+    });
+  const first = start();
+  const waitFor = async (ready) => {
+    const deadline = Date.now() + 5000;
+    while (!ready()) {
+      assert.ok(Date.now() < deadline, "lock barrier was not reached");
+      await new Promise((resolve) => setTimeout(resolve, 2));
     }
-    assert.ok(second, "the second unlock was started");
-    const codes = await Promise.all([first, second]);
-    assert.deepEqual(codes, [0, 0]);
-    assert.deepEqual(ctx.log(), [
-      "restart ghtkn-agent.service",
-      "unlock --enable-refresh",
-    ]);
-  },
-);
+  };
+  let second;
+  try {
+    await waitFor(() => ctx.log().includes("unlock --enable-refresh"));
+    second = start();
+    await waitFor(
+      () =>
+        fs
+          .readFileSync(path.join(ctx.state, "flock-enter"), "utf8")
+          .trim()
+          .split("\n").length === 2,
+    );
+    assert.equal(
+      fs.readFileSync(path.join(ctx.state, "agent"), "utf8").trim(),
+      "locked",
+    );
+  } finally {
+    fs.writeFileSync(path.join(ctx.state, "unlock-release"), "");
+  }
+  assert.ok(second, "the second unlock was started");
+  const codes = await Promise.all([first, second]);
+  assert.deepEqual(codes, [0, 0]);
+  assert.deepEqual(ctx.log(), [
+    "restart ghtkn-agent.service",
+    "unlock --enable-refresh",
+    "restart ghtkn-agent.service",
+    "unlock --enable-refresh",
+  ]);
+});

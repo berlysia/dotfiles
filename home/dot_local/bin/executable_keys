@@ -26,11 +26,12 @@ Usage: keys gh <args>
   gh       Run the gh-auth body with <args> as is (try `keys gh --help`).
   ssh      Run the ssh-route body with <args> as is (try `keys ssh --help`).
            Exits 2 when ssh-route is not set up on this host.
-  unlock   Run the ssh stage, then the gh stage. --lifetime goes to the ssh
-           stage only (range 1-1440, checked there). The gh stage runs even
-           when the ssh stage fails, except when it exits 64 (usage) or 128
-           and above (interrupted). Exits with the first failure; the last
-           line is the summary.
+  unlock   Run the ssh stage, then the gh stage. Keys and tokens already open
+           are loaded again, so every lifetime starts over. --lifetime
+           goes to the ssh stage only (range 1-1440, checked there). The gh
+           stage runs even when the ssh stage fails, except when it exits 64
+           (usage) or 128 and above (interrupted). Exits with the first
+           failure; the last line is the summary.
   lock     Lock ssh, then gh. Both always run; exits with the first failure.
   status   Show ssh, then gh. Always exits 0.
 The ssh stage is skipped on hosts where ssh-route is not set up.

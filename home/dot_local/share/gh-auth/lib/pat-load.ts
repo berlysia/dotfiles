@@ -19,7 +19,7 @@ import {
 
 type PatReader = Pick<OnePassword, "readPat">;
 export type PatLoadResult =
-  | { ok: true; loaded: boolean; warning?: string }
+  | { ok: true; warning?: string }
   | { ok: false; reason: string; next: string };
 
 export type PatLoadRunner = {
@@ -56,14 +56,13 @@ export async function loadPat(
   run: PatLoadRunner = runner,
   platform: NodeJS.Platform = run.platform,
 ): Promise<PatLoadResult> {
-  let stage = "the pat agent could not be queried";
+  let stage = "the PAT could not be read";
   const skipped = (reason: string, next = RETRY): PatLoadResult => ({
     ok: false,
     reason,
     next,
   });
   try {
-    if ((await run.get()).kind === "token") return { ok: true, loaded: false };
     const { vault, defaultPatItem } = config.onePassword;
     if (vault === "" || defaultPatItem === "") {
       return skipped(
@@ -71,7 +70,8 @@ export async function loadPat(
         "set onePassword.vault and defaultPatItem in ~/.config/gh-auth/config.json, then run keys gh unlock mine",
       );
     }
-    stage = "the PAT could not be read";
+    // Why not return when the agent already holds the PAT: its lifetime counts
+    // from its start, so only a restart renews it.
     const pat = run.read(op, vault, defaultPatItem);
     if (!pat.ok) {
       if (pat.reason.startsWith("1Password could not be opened"))
@@ -128,11 +128,10 @@ export async function loadPat(
     if (Date.parse(pat.value.expiresAt) - run.now() <= 14 * 86_400_000) {
       return {
         ok: true,
-        loaded: true,
         warning: `the default PAT expires at ${formatIsoLocal(pat.value.expiresAt)}; ${REPLACE_PAT}`,
       };
     }
-    return { ok: true, loaded: true };
+    return { ok: true };
   } catch (error) {
     const timedOut =
       error instanceof Error && "code" in error && error.code === "ETIMEDOUT";

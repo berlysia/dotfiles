@@ -13,7 +13,6 @@ load average が 10 を超えるマシンで `npm test` を全件実行すると
 - `tests/shell-updates-signals.test.mjs`: `concurrent workers reclaim a dead lock only once` と `worker signals and lock hand-off` が fixture の `calls` ファイル不在（ENOENT）で失敗した。2026-11-24、裏で Codex を 4 本実行していた最中の pre-commit で発生した。単体で 3 回実行すると 3 回とも成功した
 - gh-auth の時間計測テスト: `a silent org agent gets guidance after 0.5 s`（546 ms）と `all three agents open: no output, quickly`（112 ms）が、2026-11-24 の同じ負荷下の pre-commit で失敗し、再実行で成功した
 - `tests/delegation-cli.test.mjs`: `a FIFO definition exits 1 silently without hanging` が 1,007 ms で失敗した。2026-11-24 の全件実行で発生し、単体で 3 回実行すると 3 回とも成功した
-- `tests/ai-usage-muse.test.mjs`: `replies are validated: schema, size, dates, and far-off reset times` が 6,455 ms で失敗した。2026-11-24 の pre-commit で発生し、単体で 2 回実行すると 2 回とも成功した
 - `tests/usage-line-statusline.test.mjs`: `spawnSync bun` が `timeout: 1000` を超えて ETIMEDOUT になった。失敗したのは `statusline.ts alone (hooks missing) prints nothing and exits 0` である。2026-10-30、裏で Codex を実行していた最中の全件実行で発生した。単体で 3 回実行すると 11 件とも成功した
 
 completion-gate はこの失敗によって停止をブロックする。

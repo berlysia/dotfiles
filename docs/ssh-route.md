@@ -44,7 +44,7 @@ WSL では `ssh-add -L` が Windows 側エージェントの鍵一覧を出力�
 - `keys ssh status`: エージェントの稼働状態とロード済み鍵を表示する（人間操作不要）。
 - `keys ssh wait [--timeout <分>]`: 固定ソケットにいずれかの鍵がロードされるまで待機する（人間操作不要）。
 
-SSH 鍵と gh の資格情報を一度に開く場合は `keys unlock [--lifetime <分>]` を使う。ssh-route の無いホストでは ssh を飛ばし、gh だけを開く。`keys lock` と `keys status` も同じ順で両方を扱う。`keys ssh unlock` を実行してから `keys gh unlock` を実行し、`--lifetime` は `keys ssh` にだけ渡す。`keys ssh` が失敗しても `keys gh` は実行する。ただし `keys ssh` が引数不正（64）または中断（128 以上）で終わった場合は `keys gh` を実行しない。終了コードは最初に失敗したものとし、最後の行に `keys: ssh ok; gh exit 4` の形で結果を要約する。
+SSH 鍵と gh の資格情報を一度に開く場合は `keys unlock [--lifetime <分>]` を使う。ssh-route の無いホストでは ssh を飛ばし、gh だけを開く。すでに開いている鍵とトークンも入れ直すため、実行するたびにすべての期限が延びる。`keys lock` と `keys status` も同じ順で両方を扱う。`keys ssh unlock` を実行してから `keys gh unlock` を実行し、`--lifetime` は `keys ssh` にだけ渡す。`keys ssh` が失敗しても `keys gh` は実行する。ただし `keys ssh` が引数不正（64）または中断（128 以上）で終わった場合は `keys gh` を実行しない。終了コードは最初に失敗したものとし、最後の行に `keys: ssh ok; gh exit 4` の形で結果を要約する。
 
 `op`（Linux と macOS の `op signin`）のサインインは `keys unlock` 1 回につき 1 回で済む。各段は別プロセスのため、最初にサインインした段がセッションを `keys` の実行中だけ存在する一時ディレクトリ（0700、Linux では `XDG_RUNTIME_DIR` 配下）のファイルへ書き、後の段はそれを使う。`keys` の終了時（`Ctrl+C` を含む）にディレクトリを削除する。`keys gh unlock` を単独で実行した場合も、mine と org で同じように引き継ぐ。`op.exe`（Windows Hello）はセッションを発行しないため対象外である。
 

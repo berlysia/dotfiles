@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import {
@@ -968,11 +968,21 @@ test("the text row shows the week, the check time, and the wait", () => {
   );
 });
 
+// Why not spawnSync: it stops the event loop, so the 5 s timers of the tests
+// running concurrently expire although their children have already finished.
 function runMain(box, args = ["muse"]) {
-  return spawnSync(process.execPath, [main, ...args], {
-    encoding: "utf8",
-    timeout: 10_000,
-    env: { ...box.env, CLAUDE_ACCESS_TOKEN: "" },
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [main, ...args],
+      {
+        encoding: "utf8",
+        timeout: 10_000,
+        env: { ...box.env, CLAUDE_ACCESS_TOKEN: "" },
+      },
+      (error, stdout, stderr) =>
+        resolve({ status: error ? error.code : 0, stdout, stderr }),
+    );
   });
 }
 const museRows = (box) => {
@@ -989,7 +999,7 @@ const museRows = (box) => {
   }
 };
 
-test("ai-usage muse prints the reply once, records one observation, and stays quiet until the next send", (t) => {
+test("ai-usage muse prints the reply once, records one observation, and stays quiet until the next send", async (t) => {
   const box = sandbox(t);
   const now = Date.now();
   writeQuery(
@@ -1010,7 +1020,7 @@ test("ai-usage muse prints the reply once, records one observation, and stays qu
     }),
   );
   setSteps(box, { inbox: { stdout: envelope({ text }) }, ack: {} });
-  const first = runMain(box);
+  const first = await runMain(box);
   assert.equal(first.status, 0, first.stderr);
   assert.match(
     compactUsage(first.stdout),
@@ -1019,14 +1029,14 @@ test("ai-usage muse prints the reply once, records one observation, and stays qu
   assert.deepEqual(museRows(box), [{ id: "seven_day", used_percent: 9 }]);
   const launched = keys(box).length;
 
-  const second = runMain(box);
+  const second = await runMain(box);
   assert.equal(second.status, 0, second.stderr);
   assert.equal(second.stdout, first.stdout);
   assert.equal(keys(box).length, launched);
   assert.equal(museRows(box).length, 1);
 });
 
-test("a warning for three unanswered queries keeps the exit code at 0", (t) => {
+test("a warning for three unanswered queries keeps the exit code at 0", async (t) => {
   const box = sandbox(t);
   const now = Date.now();
   writeQuery(
@@ -1038,7 +1048,7 @@ test("a warning for three unanswered queries keeps the exit code at 0", (t) => {
       polledAt: now,
     }),
   );
-  const result = runMain(box);
+  const result = await runMain(box);
   assert.equal(result.status, 0, result.stderr);
   assert.match(
     result.stdout,
@@ -1048,10 +1058,10 @@ test("a warning for three unanswered queries keeps the exit code at 0", (t) => {
     box,
     queryState({ unanswered: 2, attemptedAt: now - HOUR, polledAt: now }),
   );
-  assert.doesNotMatch(runMain(box).stdout, /warning/);
+  assert.doesNotMatch((await runMain(box)).stdout, /warning/);
 });
 
-test("messages from others never reach stdout, stderr or the history database", (t) => {
+test("messages from others never reach stdout, stderr or the history database", async (t) => {
   const box = sandbox(t);
   const now = Date.now();
   writeQuery(
@@ -1066,25 +1076,25 @@ test("messages from others never reach stdout, stderr or the history database", 
       }),
     },
   });
-  const result = runMain(box);
+  const result = await runMain(box);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!`${result.stdout}${result.stderr}`.includes(MARK));
   assert.ok(!readFileSync(box.dbPath).includes(MARK));
 });
 
-test("without the client ai-usage says not configured and exits 0", (t) => {
+test("without the client ai-usage says not configured and exits 0", async (t) => {
   const box = sandbox(t);
   box.env.AI_USAGE_TORIFUNE_CLIENT = join(box.root, "missing.ts");
-  const result = runMain(box);
+  const result = await runMain(box);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, "Muse  not configured\n");
   assert.deepEqual(keys(box), []);
 });
 
-test("a failing client shows on the muse row and exits 1", (t) => {
+test("a failing client shows on the muse row and exits 1", async (t) => {
   const box = sandbox(t);
   setSteps(box, { "session create": { code: 3, stderr: MARK } });
-  const result = runMain(box);
+  const result = await runMain(box);
   assert.equal(result.status, 1);
   assert.match(
     result.stdout,
