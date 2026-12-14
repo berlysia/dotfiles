@@ -127,8 +127,7 @@ jobs:
           LINT_SHELL_BASH32: docker
         run: ./scripts/lint-shell.sh
 
-  # The two checks that install tools with mise. The shiori step writes MISE_GLOBAL_CONFIG_FILE to
-  # GITHUB_ENV, which changes every later mise step of the job, so it runs last.
+  # Two short checks share one job, because every job is billed in whole minutes.
   mise-checks:
     name: GitHub Actions and shiori annotations
     if: github.event_name != 'push'
@@ -211,48 +210,11 @@ jobs:
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
           exit 0
 
-      # CI does not read the dotfiles mise config, so allow_low_downloads is absent and mise's
-      # low-download gate refuses shiori; shiori needs node >= 22. Reading the full dotfiles
-      # config would also run its other settings, so only these two lines are copied into a
-      # minimal config. config.toml can be edited by a PR, so only a bare x.y.z reaches that
-      # file: any other line form fails the job before anything is installed.
-      - name: Write a minimal mise config from the pinned shiori and node versions
-        env:
-          MISE_CONFIG: home/dot_config/mise/config.toml
-        run: |
-          shiori_re='^"npm:@berlysia/shiori" = \{ version = "([0-9]+\.[0-9]+\.[0-9]+)", allow_low_downloads = true \}$'
-          node_re='^node = "([0-9]+\.[0-9]+\.[0-9]+)"$'
-          shiori_version=""
-          node_version=""
-          while IFS= read -r line || [[ -n "$line" ]]; do
-            if [[ -z "$shiori_version" && "$line" =~ $shiori_re ]]; then
-              shiori_version="${BASH_REMATCH[1]}"
-            elif [[ -z "$node_version" && "$line" =~ $node_re ]]; then
-              node_version="${BASH_REMATCH[1]}"
-            fi
-          done < "$MISE_CONFIG"
-          if [[ -z "$shiori_version" ]]; then
-            echo "::error file=${MISE_CONFIG}::the shiori line must read exactly: \"npm:@berlysia/shiori\" = { version = \"x.y.z\", allow_low_downloads = true }. Fix that line, or update the shiori_re regex in .github/workflows/ci-lint.yml"
-            exit 1
-          fi
-          if [[ -z "$node_version" ]]; then
-            echo "::error file=${MISE_CONFIG}::the node line must read exactly: node = \"x.y.z\". Fix that line, or update the node_re regex in .github/workflows/ci-lint.yml"
-            exit 1
-          fi
-          {
-            echo '[tools]'
-            echo "node = \"${node_version}\""
-            echo "\"npm:@berlysia/shiori\" = { version = \"${shiori_version}\", allow_low_downloads = true }"
-          } > "$RUNNER_TEMP/mise-shiori.toml"
-          echo "MISE_GLOBAL_CONFIG_FILE=${RUNNER_TEMP}/mise-shiori.toml" >> "$GITHUB_ENV"
-
-      - name: Install mise and the pinned shiori (a failure here is setup, not annotations)
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-        with:
-          version: 2026.12.7
-          install: true
-          cache: false
-          github_token: ${{ github.token }}
+      # shiori comes from the root bun.lock, so its transitive dependencies are the committed ones.
+      # Why not mise: without a lockfile it resolves them anew on every run, and a fresh upstream
+      # release can fail this job.
+      - name: Setup Node.js with bun
+        uses: ./.github/actions/setup-node-bun
 
       - name: Check shiori annotations
-        run: mise exec -- shiori check --fail-on missing-in-registry,unused-in-source -f summary
+        run: ./node_modules/.bin/shiori check --fail-on missing-in-registry,unused-in-source -f summary
