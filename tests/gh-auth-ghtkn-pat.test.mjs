@@ -11,7 +11,11 @@ describe(
   { concurrency: 1 },
   () => {
     const rows = [
-      { name: "already unlocked", init: { agent: "unlocked" } },
+      {
+        name: "already unlocked",
+        init: { agent: "unlocked", patOpen: true },
+        items: ["item-pp", "pat-item"],
+      },
       {
         name: "1Password passphrase",
         env: { FAKE_UNLOCK_MODE: "accept" },
@@ -60,40 +64,37 @@ describe(
         }),
       );
 
-    test("an open PAT requires neither op nor a restart", opts, () =>
-      flow({ pat: true, patOpen: true, agent: "unlocked" }, async (ctx) => {
-        const result = await runAsync(ctx);
-        assert.equal(result.status, 0, result.out);
-        assert.deepEqual(ctx.opCalls(), []);
-        assert.deepEqual(ctx.log(), []);
-        assert.deepEqual(ctx.patRequests, [{ op: "get", kind: "pat" }]);
-      }),
-    );
-
-    for (const agent of ["unlocked", "locked"])
-      test(`failed sign-in is not retried (${agent})`, opts, () =>
-        flow({ pat: true, agent }, async (ctx) => {
-          const result = await runAsync(ctx, {
-            extraEnv: { FAKE_OP_REQUIRE_SIGNIN: "1", FAKE_OP_SIGNIN_FAIL: "1" },
-          });
-          assert.equal(result.status, 0, result.out);
-          assert.equal(
-            ctx.opCalls().filter((args) => args[0] === "signin").length,
-            1,
-          );
-          assert.match(
-            result.out,
-            /keys gh unlock mine: the pat agent was not loaded \(1Password could not be opened: op signin failed\);/,
-          );
-          assert.equal(
-            ctx.patRequests.some((request) => request.op === "load"),
-            false,
-          );
-          assert.equal(
-            ctx.log().includes("restart gh-pat-agent.service"),
-            false,
-          );
-        }),
+    for (const manual of [true, false])
+      test(
+        `failed sign-in is not retried (${manual ? "--manual" : "1Password"})`,
+        opts,
+        () =>
+          flow({ pat: true }, async (ctx) => {
+            const result = await runAsync(ctx, {
+              args: manual ? ["--manual"] : [],
+              extraEnv: {
+                FAKE_OP_REQUIRE_SIGNIN: "1",
+                FAKE_OP_SIGNIN_FAIL: "1",
+              },
+            });
+            assert.equal(result.status, 0, result.out);
+            assert.equal(
+              ctx.opCalls().filter((args) => args[0] === "signin").length,
+              1,
+            );
+            assert.match(
+              result.out,
+              /keys gh unlock mine: the pat agent was not loaded \(1Password could not be opened: op signin failed\);/,
+            );
+            assert.equal(
+              ctx.patRequests.some((request) => request.op === "load"),
+              false,
+            );
+            assert.equal(
+              ctx.log().includes("restart gh-pat-agent.service"),
+              false,
+            );
+          }),
       );
 
     test("ghtkn exit 6 never queries or loads the PAT", opts, () =>

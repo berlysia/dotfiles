@@ -12,6 +12,8 @@ usage() {
     cat <<'USAGE'
 Usage: keys gh <subcommand> [args]
   unlock [mine|org] [--manual]  Unlock your repos (mine), company orgs (org), or both.
+                                Agents already open are restarted, so the
+                                lifetime always starts again.
                                 mine unlocks ghtkn and loads the PAT from 1Password.
                                 The ghtkn passphrase comes from 1Password; --manual
                                 types it instead (mine only). If no GitHub
@@ -28,8 +30,8 @@ Usage: keys gh <subcommand> [args]
                                 terminal). Lists them and asks before stopping.
   revoke-old                    Not available yet (plan-3).
 GH_AUTH_OP=op or op.exe picks the 1Password CLI (default: op.exe in WSL, op over SSH).
-Exit codes: 0 ok, 2 config, 3 lifetime cap, 4 agent, 5 not a human, 6-8 see the
-unlock message, 9 another keys gh holds the lock, 10 cannot check the App token,
+Exit codes: 0 ok, 2 config, 3 lifetime cap, 4 agent, 5 not a human, 6-8 and 12
+see the unlock message, 9 another keys gh holds the lock, 10 cannot check the App token,
 11 device flow failed, 64 usage; wait: 10 timeout, 130 SIGINT, 143 SIGTERM.
 unlock without a target tries both and exits
 with the first failure; its last line says which stage failed.

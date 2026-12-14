@@ -25,7 +25,7 @@ import { hostPlatform, restartAgent } from "./lib/platform.ts";
 import { chooseSignIn, type SignIn } from "./lib/sign-in.ts";
 
 // Exit codes:
-//   0 the org agent holds the tokens (or already did)
+//   0 the org agent was restarted and holds the tokens
 //   2 config unreadable          3 lifetime cap check failed (nothing handed over)
 //   4 refresh token rejected (sign in again with keys gh login-org)
 //   5 not a human                6 a refresh is pending (see the printed line)
@@ -71,12 +71,10 @@ export async function main(
     );
   }
 
+  // Why not stop when the agent already holds the tokens: its lifetime counts
+  // from its start, so only a restart renews it. A failure before that
+  // restart leaves an open agent running.
   const pending = readMarker();
-  const current = await getToken("org");
-  if (current.kind === "token") {
-    if (pending) process.stderr.write(`${markerLine(pending)}\n`);
-    process.exit(0);
-  }
   if (pending) fail(6, markerLine(pending));
 
   const opChoice = resolveOpCommand(

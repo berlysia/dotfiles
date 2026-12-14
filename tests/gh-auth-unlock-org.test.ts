@@ -217,8 +217,18 @@ describe(
       }
     });
 
+    it("1Password failing leaves an agent that holds a token open", async (t) => {
+      const ctx = await setup(t, { accessMs: 459 * MIN });
+      await startAgentDirectly(ctx);
+      await loadToken("org", held(ACCESS_OLD), ctx.sock);
+      const r = await unlock(ctx, { FAKE_OP_FAIL: "get" });
+      assert.equal(r.status, 10, r.out);
+      assert.equal((await getToken("org", ctx.sock)).kind, "token");
+      assert.deepEqual(events(ctx), []);
+    });
+
     describe("a refresh-pending marker", () => {
-      it("with an agent already holding the token prints the marker line and exits 0", async (t) => {
+      it("with an agent already holding the token exits 6 and leaves it open", async (t) => {
         const ctx = await setup(t, { accessMs: 459 * MIN });
         await startAgentDirectly(ctx);
         assert.deepEqual(await loadToken("org", held(ACCESS_OLD), ctx.sock), {
@@ -226,7 +236,8 @@ describe(
         });
         writeMarker(MARKER_EVENT, "gh-auth-login-org", ctx.marker);
         const r = await unlock(ctx);
-        assert.equal(r.status, 0, r.out);
+        assert.equal(r.status, 6, r.out);
+        assert.equal((await getToken("org", ctx.sock)).kind, "token");
         assert.match(r.out, /the org token in 1Password may be stale/);
         // The marker was written under the old command name; it is shown renamed.
         assert.match(r.out, /run: keys gh login-org$/m);

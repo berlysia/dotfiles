@@ -31,11 +31,12 @@ import { lifetimeNote, readStopTime } from "./lib/local-time.ts";
 import { readRuntimeCap, runtimeCapHint } from "./lib/runtime-cap.ts";
 
 // Exit codes:
-//   0 unlocked (or already was)   2 config unreadable
+//   0 unlocked (renewed if it already was)   2 config unreadable
 //   3 lifetime cap check failed   4 agent restart failed or not answering
 //   5 not a human                 6 ghtkn did not accept the 1Password value
 //   7 typing through the pty timed out   8 core dumps not disabled
 //   9 ghtkn not identified; passphrase not written   10 ghtkn did not stop
+//   12 1Password gave no passphrase; the agent was open and stays open, not renewed
 // When the passphrase is typed by hand (the terminal flow), ghtkn's own exit
 // code is passed through, so a 6 or 7 there is ghtkn's and not ours. The only
 // caller today (gh_auth_unlock.sh) does not branch on the exit code.
@@ -137,7 +138,7 @@ export async function main(
     fail(8, `core dumps are not disabled; run it through ${CMD.unlockMine}`);
   }
 
-  // 3. Config. 4. Skip the ghtkn unlock when already unlocked.
+  // 3. Config.
   const parsed = readConfig();
   if (!parsed.ok) fail(2, parsed.reason);
   const config = parsed.config;
@@ -200,7 +201,34 @@ export async function main(
     process.exit(0);
   }
 
+  // 4. Why not stop when the agent is already unlocked: its lifetime counts from
+  // its start, so only a restart renews it. The restart also closes it, so an
+  // open agent is restarted only once the passphrase is at hand.
+  const wasUnlocked = readAgentState() === "unlocked";
+
+  // 5. Restart, then read the cap the running unit really has. The restarted
+  // agent must answer, locked, before anything is typed.
+  let closed = false;
+  async function closeOnce(): Promise<void> {
+    if (closed) return;
+    closed = true;
+    const restart = restartAgentUnit(process.env, platform);
+    if (!restart.ok) fail(4, restart.reason);
+    const cap = readRuntimeCap("ghtkn", config.agentLifetimeMinutes, {
+      platform,
+    });
+    if (!cap.ok) {
+      fail(
+        3,
+        `${cap.reason}; not unlocking${platform === "darwin" ? "" : `. Recovery: ${runtimeCapHint("ghtkn", { platform })}`}`,
+      );
+    }
+    const locked = await waitForLockedAgent(process.env, undefined, name);
+    if (!locked.ok) fail(4, locked.reason);
+  }
+
   async function typeByHand(reason: string): Promise<never> {
+    await closeOnce();
     note(`${reason}; type the passphrase`);
     const unlock = spawnSync("ghtkn", ["agent", "unlock", "--enable-refresh"], {
       stdio: "inherit",
@@ -209,24 +237,20 @@ export async function main(
     process.exit(unlock.status ?? 1);
   }
 
-  if (readAgentState() === "unlocked") return unlocked();
-
-  // 5. Restart, then read the cap the running unit really has.
-  const restart = restartAgentUnit(process.env, platform);
-  if (!restart.ok) fail(4, restart.reason);
-  const cap = readRuntimeCap("ghtkn", config.agentLifetimeMinutes, {
-    platform,
-  });
-  if (!cap.ok) {
-    fail(
-      3,
-      `${cap.reason}; not unlocking${platform === "darwin" ? "" : `. Recovery: ${runtimeCapHint("ghtkn", { platform })}`}`,
-    );
+  // Typing by hand closes an open agent first, and ^C at the prompt would then
+  // leave it closed; keep it and let the human choose --manual.
+  function withoutPassphrase(reason: string): Promise<never> {
+    if (wasUnlocked)
+      fail(
+        12,
+        `${reason}; the ghtkn agent stays open but was not renewed; try again or run '${CMD.unlockMineManual}'`,
+      );
+    return typeByHand(reason);
   }
 
-  // 6. The restarted agent must answer, locked, before 1Password is opened.
-  const locked = await waitForLockedAgent(process.env, undefined, name);
-  if (!locked.ok) fail(4, locked.reason);
+  // 6. A locked agent has nothing to lose: check it before 1Password asks for
+  // an approval.
+  if (!wasUnlocked) await closeOnce();
 
   // 7. Decide whether the passphrase comes from 1Password or from the keyboard.
   const { vault, ghtknPassphraseItem } = config.onePassword;
@@ -264,16 +288,17 @@ export async function main(
     )
       ? signInResult.reason
       : `1Password could not be opened: ${signInResult.reason}`;
-    return typeByHand(`${signInReason} (${opHint})`);
+    return withoutPassphrase(`${signInReason} (${opHint})`);
   }
   const secret = op.readPassphrase(vault, ghtknPassphraseItem);
   if (!secret.ok) {
-    return typeByHand(
+    return withoutPassphrase(
       `the passphrase could not be read from 1Password (check the item and its password field; ${opHint})`,
     );
   }
 
   // 8. Type it through the pseudo-terminal, once.
+  await closeOnce();
   const result = await unlockThroughPty({
     ghtknPath,
     passphrase: secret.value,

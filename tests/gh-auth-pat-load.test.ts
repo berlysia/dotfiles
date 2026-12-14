@@ -71,27 +71,21 @@ function fixture(state: AgentReply["kind"] = "closed", days = 30) {
   return { calls, held, runner };
 }
 
-test("an open pat agent does not read 1Password or restart", async () => {
-  const f = fixture("token");
-  assert.deepEqual(await loadPat(reader, config, f.runner), {
-    ok: true,
-    loaded: false,
-  });
-  assert.deepEqual(f.calls, ["get"]);
+test("read, restart, cap check and load in order, without asking first", async () => {
+  const f = fixture();
+  assert.deepEqual(await loadPat(reader, config, f.runner), { ok: true });
+  assert.deepEqual(f.calls, ["read", "restart", "show", "get", "load"]);
 });
 
-for (const state of ["closed", "stopped", "no-answer"] as const) {
-  test(`${state}: read, restart, cap check and load in order`, async () => {
+for (const state of ["token", "stopped", "no-answer"] as const) {
+  test(`${state} right after the restart: waits until closed`, async () => {
     const f = fixture(state);
-    assert.deepEqual(await loadPat(reader, config, f.runner), {
-      ok: true,
-      loaded: true,
-    });
+    assert.deepEqual(await loadPat(reader, config, f.runner), { ok: true });
     assert.deepEqual(f.calls, [
-      "get",
       "read",
       "restart",
       "show",
+      "get",
       "get",
       "load",
     ]);
@@ -104,7 +98,7 @@ for (const days of [3, 14, 15]) {
     const result = await loadPat(reader, config, f.runner);
     assert.equal(result.ok, true);
     if (!result.ok) throw new Error(result.reason);
-    assert.equal(result.loaded, true);
+    assert.ok(f.calls.includes("load"));
     if (days <= 14) {
       assert.match(
         result.warning ?? "",
@@ -122,7 +116,7 @@ test("an expired PAT is not handed over and explains replacement", async () => {
   if (result.ok) throw new Error("unexpected success");
   assert.match(result.reason, /the PAT expired at/);
   assert.match(result.next, /create a new public_repo PAT/);
-  assert.deepEqual(f.calls, ["get", "read"]);
+  assert.deepEqual(f.calls, ["read"]);
 });
 
 for (const key of ["vault", "defaultPatItem"] as const) {
@@ -136,7 +130,7 @@ for (const key of ["vault", "defaultPatItem"] as const) {
     assert.equal(result.ok, false);
     if (result.ok) throw new Error("unexpected success");
     assert.match(result.reason, new RegExp(key));
-    assert.deepEqual(f.calls, ["get"]);
+    assert.deepEqual(f.calls, []);
   });
 }
 
@@ -155,7 +149,7 @@ for (const reason of [
       result.reason,
       reason.includes("exit 1") ? /PAT could not be read/ : /timed out/,
     );
-    assert.deepEqual(f.calls, ["get"]);
+    assert.deepEqual(f.calls, []);
   });
 }
 
@@ -218,7 +212,7 @@ test("a restarted agent can take a moment to become ready", async () => {
     f.calls.push("sleep");
   };
   assert.equal((await loadPat(reader, config, f.runner)).ok, true);
-  assert.equal(f.calls.filter((c) => c === "sleep").length, 1);
+  assert.equal(f.calls.filter((c) => c === "sleep").length, 2);
 });
 
 test("an agent which never becomes ready is bounded", async () => {

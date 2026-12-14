@@ -17,6 +17,8 @@ import {
   handedOver,
   startAgentDirectly,
   ACCESS_OLD,
+  ACCESS_NEW,
+  held,
   MIN,
   shareSrc,
   bunPath,
@@ -105,6 +107,20 @@ it("restarts the agent before loading it", async (t) => {
   assert.equal(org.kind === "token" && org.token, ACCESS_OLD);
 });
 
+it("renews an agent that still holds a valid token", async (t) => {
+  const ctx = await setup(t, { accessMs: 459 * MIN });
+  const oldPid = await startAgentDirectly(ctx);
+  assert.deepEqual(await loadToken("org", held(ACCESS_OLD), ctx.sock), {
+    ok: true,
+  });
+  const r = await unlock(ctx, { PROCESS_TEST: "1" });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
+  assert.throws(() => process.kill(oldPid, 0), "the old agent is gone");
+  const { org } = await handedOver(ctx);
+  assert.equal(org.kind === "token" && org.token, ACCESS_NEW);
+});
+
 it("SIGTERM after the refresh and before the read-back keeps the marker", async (t) => {
   const ctx = await setup(t, { accessMs: 459 * MIN });
   const { done } = startUnlock(ctx, { FAKE_OP_EDIT_SLEEP_MS: "30000" });
@@ -131,7 +147,7 @@ it("SIGTERM after the refresh and before the read-back keeps the marker", async 
   assert.deepEqual(events(ctx), []);
 });
 
-it("two at once: the second waits for the lock and does not restart again", async (t) => {
+it("two at once: the second waits for the lock, then renews", async (t) => {
   const ctx = await setup(t, { accessMs: 461 * MIN });
   const waitFor = async (ready: () => boolean) => {
     const deadline = Date.now() + 5000;
@@ -163,9 +179,11 @@ it("two at once: the second waits for the lock and does not restart again", asyn
     [0, 0],
     results.map((r) => r.out).join("\n---\n"),
   );
-  // Only the run that took the lock read 1Password and restarted the agent.
-  assert.deepEqual(events(ctx), ["restart gh-org-agent.service"]);
-  assert.equal(itemCalls(ctx, "get", "oauthItem").length, 1);
+  assert.deepEqual(events(ctx), [
+    "restart gh-org-agent.service",
+    "restart gh-org-agent.service",
+  ]);
+  assert.equal(itemCalls(ctx, "get", "oauthItem").length, 2);
 });
 
 it("started without the wrapper's ulimit it refuses with 8", async (t) => {
