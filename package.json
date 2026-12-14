@@ -45,6 +45,7 @@
     "chrome-devtools-mcp": "1.15.0"
   },
   "devDependencies": {
+    "@berlysia/shiori": "0.3.0",
     "@mizchi/lsmcp": "0.10.0",
     "@types/node": "26.6.11",
     "fallow": "3.52.0",

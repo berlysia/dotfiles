@@ -8,9 +8,9 @@ dotfiles の `ja-check-keep` 注記は shiori の台帳（`.config/shiori/regist
 
 shiori#9 が修正されたバージョンが公開されたら、以下を実施する。
 
-1. `home/dot_config/mise/config.toml` の shiori バージョンを更新する。
+1. ルートの `package.json` の `@berlysia/shiori` を更新し、`bun install` で `bun.lock` も更新する。
 2. リポジトリルートで `shiori check` を実行し、候補が本物の注記のみになったことを確認する（記述例が候補に出なければよい）。
-3. 台帳にない候補でも失敗するように、`.github/workflows/ci-shiori.yml` の check 条件を変更する。shiori の新バージョンで候補を失敗させるオプションを確認してから記述する。
+3. 台帳にない候補でも失敗するように、`.github/workflows/ci-lint.yml` の check 条件を変更する。shiori の新バージョンで候補を失敗させるオプションを確認してから記述する。
 4. ADR-0048 の Amendments に、ref のない注記も失敗させるようにした旨を追記し、このファイルを削除する。
 
 - 対象: dotfiles
