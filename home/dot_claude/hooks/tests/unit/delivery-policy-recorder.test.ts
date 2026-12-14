@@ -145,7 +145,7 @@ describe("delivery-policy-recorder", () => {
     it("an org that is not declared does not record merge typed in as Other", async () => {
       repoView = ORG_VIEW;
       declare([]);
-      for (const method of ["via-pr", "no-pr"]) {
+      for (const method of ["via-pr", "via-pr-checks-optional", "no-pr"]) {
         const { output } = await fire(orgAnswer(false, "merge", method));
         assert.match(output?.systemMessage ?? "", /記録していない/);
         assert.match(output?.systemMessage ?? "", /deliveryPolicyOrgs/);
@@ -180,6 +180,7 @@ describe("delivery-policy-recorder", () => {
       ["pr", "no-pr", "pr"],
       ["merge", "no-pr", "direct"],
       ["merge", "via-pr", "merge"],
+      ["merge", "via-pr-checks-optional", "merge-checks-optional"],
       ["merge", "local", "local"],
     ];
     for (const [reach, method, scope] of pairs) {
@@ -199,7 +200,15 @@ describe("delivery-policy-recorder", () => {
     const lines = ledgerLines().map((l) => JSON.parse(l));
     assert.deepEqual(
       lines.map((l) => l.scope),
-      ["commit", "push", "pr", "direct", "merge", "local"],
+      [
+        "commit",
+        "push",
+        "pr",
+        "direct",
+        "merge",
+        "merge-checks-optional",
+        "local",
+      ],
     );
     assert.deepEqual(lines[4], {
       v: 1,

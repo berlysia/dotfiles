@@ -33,6 +33,7 @@ import {
 } from "node:fs";
 import {
   buildDeliveryPolicyQuestion,
+  CHECKS_OPTIONAL_DESCRIPTION,
   buildLandPushLine,
   type ChangedFile,
   type CheckRun,
@@ -253,7 +254,10 @@ const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | integ
                      branch; pushes nothing, prints the git push to start (32)
   integrate <sha> [<branch>]  fast-forward a local integration branch
   merge <PR number>  merge the PR once every required check is green; a PR
-                     touching a protected path is never merged here (31)
+                     touching a protected path is never merged here (31).
+                     With no required check it stops (30), unless the scope is
+                     merge-checks-optional: then it waits 30 s and for every
+                     reported check, and merges if none failed
   wait <PR number>   wait for every required check, merge nothing, read no ledger
   wait-unlock        wait up to 1440 minutes for gh authentication to open
 
@@ -264,7 +268,8 @@ exit codes:
   11  head changed while waiting; run it once more, no more than once
   12  wait budget used up; hand back to the human
   13  gh authentication closed; wait for unlock before retrying
-  20  recorded scope is not merge (land: not direct); run ask
+  20  recorded scope is not merge or merge-checks-optional (land: not
+      direct); run ask
       sync: no matching user reply yet; show ask's reply template to the user
   30  a merge condition is not met; hand back to the human
   31  protected path, all checks passed: start the printed gh pr merge (before
@@ -808,7 +813,7 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
           nonce: request.nonce,
           reply: `delivery-policy ${resolved.repo.nameWithOwner} <scope> ${request.nonce}`,
           scopes: [
-            // Outside deliveryPolicyOrgs, merge and direct would only stop
+            // Outside deliveryPolicyOrgs, the merges and direct would only stop
             // with 30, so they are not offered (sync refuses them too).
             ...(questions[0]?.options ?? []).flatMap((option) =>
               option.label !== "merge"
@@ -819,6 +824,10 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
                         label: "merge",
                         description:
                           "PR を作り、CI が通ったら agent が確認なしで merge する",
+                      },
+                      {
+                        label: "merge-checks-optional",
+                        description: CHECKS_OPTIONAL_DESCRIPTION,
                       },
                     ]
                   : [],
@@ -838,7 +847,7 @@ async function runAsk(deps: DeliveryPolicyCliDeps): Promise<number> {
                 "push も PR もせず、作業をローカルの統合先へ fast-forward して止まる。push は人が後で行う",
             },
           ],
-          instruction: `Show the repo, scopes and reply template to the user. Present this formal approval in chat, not request_user_input; use request_user_input only for requirements, preferences or how to proceed. Ask for the exact one-line reply with <scope> replaced by ${mergeAllowed ? "commit, push, pr, merge, direct or local" : "commit, push, pr or local (this org is not in deliveryPolicyOrgs)"}. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.`,
+          instruction: `Show the repo, scopes and reply template to the user. Present this formal approval in chat, not request_user_input; use request_user_input only for requirements, preferences or how to proceed. Ask for the exact one-line reply with <scope> replaced by ${mergeAllowed ? "commit, push, pr, merge, merge-checks-optional, direct or local" : "commit, push, pr or local (this org is not in deliveryPolicyOrgs)"}. Run delivery-policy sync after their reply, then delivery-policy show. This request is not a recorded answer. Do not write the reply for the user.`,
         })}\n`,
       );
       return 0;
@@ -1530,6 +1539,7 @@ async function runLoop(
                   requiredContexts,
                   checkRuns,
                   statusContexts,
+                  elapsedMs: deps.monotonic() - startedAt,
                 },
               }
             : {
