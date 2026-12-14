@@ -71,11 +71,6 @@ ast-grep = "latest"
 # 0.35.0 was under a week old when pinned; an exact version is not filtered by minimum_release_age,
 # so taking it early was deliberate.
 apm = "0.39.3"
-# The source repo is private, so take the public npm package instead of github:.
-# It is our own package with a handful of weekly downloads, so the low-download gate is explicitly approved.
-# 0.3.0 was under a week old when pinned (it reads Markdown comments); an exact version is not filtered
-# by minimum_release_age, so taking it early was deliberate.
-"npm:@berlysia/shiori" = { version = "0.3.0", allow_low_downloads = true }
 
 # Tools AI agents reach for (article: ai-agent-first dotfiles)
 yq = "4.54.3"
