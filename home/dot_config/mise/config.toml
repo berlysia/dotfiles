@@ -94,4 +94,6 @@ hyperfine = "2.0.0"
 # .chezmoiexternal.toml.tmpl reads .version from it and fails the apply if the two disagree. Renovate
 # updates both in one PR (customManagers in renovate.json).
 "github:babarot/claude-recall" = { version = "v1.16.1", bin = "recall" }
-cloudflare-cf = "0.15.0"
+# 1.1.0 was under a week old when pinned; an exact version is not filtered by minimum_release_age,
+# so taking it early was deliberate.
+cloudflare-cf = "1.1.0"
