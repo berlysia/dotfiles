@@ -12,6 +12,7 @@ description: GitHub の PR を更新・マージするとき、required check �
 3. 集約役の `status-check` がある場合は、そのワークフローの集約対象も読む。個別ジョブが成功しても集約結果が pending なら待機する。paths や実行条件による `skipped` と、実行前の `cancelled` を区別し、未実行を一律に成功とみなさない。
 4. push 直後はチェックが未登録のことがあるため、登録を確認してから `~/.local/bin/delivery-policy wait <PR 番号>` を Bash の `run_in_background: true` で起動して待機する。台帳は読まず、merge も行わない。
    - 終了コードの扱い: `0` は必須チェック成功（または merge 済み）、`10` は同一コマンドの再起動、`11` は head 変化（もう 1 回だけ起動し直す）、`33` は delivery-policy の必須 check 失敗時手順、`12`・`30`・`40`（および `30` の残りの理由）はユーザーへ戻す。
+   - 必須チェックが 1 件もない repo では、`wait` は必ず `30` を返す。台帳の範囲が `merge-checks-optional` なら `wait` を挟まず、`delivery-policy` スキルに従って `delivery-policy merge` を直接起動する。
    - 完了通知が届くまで出力ファイルを読まず、`gh run watch` や `gh pr checks --watch` も自身で起動しない。
    - チェック未登録による即時終了や待機時間切れを成功とせず、待機終了時に head SHA と必須チェックの保留・失敗を再確認する。`BLOCKED` や `base branch policy prohibits the merge` のみで原因を断定しない。
 5. マージ許可があり CI 待ちの状態であれば auto-merge を使用できる。確認済みの SHA を `--match-head-commit` に渡し、確認後に head が変化した場合は再確認する。エラーメッセージが勧める `--admin` で保護を迂回しない。
