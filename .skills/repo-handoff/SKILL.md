@@ -26,7 +26,9 @@ description: repository の外（ホームや ~/workspace など）で始めた�
 
 利用者が相手を指定したらそれに従う。指定がなければ、専門性が必要な作業は得意分野で選ぶ。どの候補でも同じ品質を見込める作業は、`casm-usage claude codex agy` に利用できる候補だけを渡す。`ai-usage` の結果に応じて選ばれた `agent` に回す。
 
-casm で起動する場合は `~/.config/casm/routing.md` を読み、作業に合う `--agent` と `--model` を選ぶ。通常は `--effort` を省く。利用者と対話しながら進める作業は `--agent claude` で端末を開く。
+利用者が引き継いだ相手と対話で続ける場合は、起動の経路を `task-handoff` スキルの「対話の引き継ぎ先を選ぶ」で決める。Herdr の pane で動いていれば `hc run --bg --cwd <path> --name <端末名> <agent>` で Herdr に起動し、`open` は使わない。Herdr の外では、動いている場所に合う経路を挙げて利用者に聞く。
+
+casm で起動する場合は `~/.config/casm/routing.md` を読み、作業に合う `--agent` と `--model` を選ぶ。通常は `--effort` を省く。利用者と対話しながら進める作業は、Herdr の外なら `--agent claude` で端末を開く。
 
 - 調査とレビューは `--read-only` を付ける。macOS の agy は `--read-only` でしか動かない。書く作業を macOS で頼むなら codex にする。
 - モデル名が通らない（casm が終了コード 2 を返す）ときは `--model` を外して既定で起動し、そのことを利用者に伝える。

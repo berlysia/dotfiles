@@ -1,12 +1,29 @@
 ---
 name: task-handoff
-description: Identify current session's task list and generate commands to start a new Claude session sharing the same tasks. Use when "handing off", "continuing later", "resuming tasks", or preparing work for next session.
+description: Identify current session's task list and generate commands to start a new Claude session sharing the same tasks, and choose where a conversation handed to another agent or model runs (Herdr or elsewhere). Use when "handing off", "continuing later", "resuming tasks", "hand this conversation to another model", or preparing work for next session.
 context: inherit
 ---
 
 # Task Handoff
 
 現在のセッションのタスクリストを特定し、次のClaudeセッションで同じタスクを引き継ぐためのコマンドを生成する。
+
+## 対話の引き継ぎ先を選ぶ
+
+利用者が新しい相手と直接話し続ける引き継ぎ（「続きを任せたい」「この会話を別のモデルに渡して」）では、先に引き継ぎ先の端末を決める。作業を任せて結果だけ受け取る依頼は対話の引き継ぎではないため、`casm` スキルに従う。利用者が起動方法を指定したら、その指定に従う。
+
+1. 動いている場所を確かめる。環境変数 `HERDR_ENV=1`・`HC_TERMINAL_ID`・`HC_TERMINAL_SOCKET` のどれかがあれば、Herdr（herdr-core）の pane で動いている。
+2. **Herdr の pane で動いているとき**は、Herdr に新しい端末を起動して引き継ぐ。利用者には聞かない。
+   - 起動は `hc run --bg --name <端末名> [--cwd <dir>] <agent> ...` で行う。agent とモデルは利用者の指定に従う。
+   - hc の端末は既定で起動元の agent の配下に置かれ、起動元と一緒に止まる。元のセッションを終える場合は `--no-parent` を付ける。
+   - 起動後、`hc ls` で端末が動いていることを確かめ、`hc read <端末名> --lines 40` で指定のモデルで起動したことを確かめる。
+   - 端末名と、接続方法（`hc attach <端末名>`、離れるときは Ctrl+\）を利用者に伝える。
+3. **Herdr の外で動いているとき**は、動いている場所に合う出し先を挙げ、どれにするかを利用者に聞く。候補は次のとおり。
+   - 画面のある端末: claude なら新しい端末を開く link（`repo-handoff open`）。同じ Claude で続けるなら下の経路 A・B も使える。
+   - SSH 先など画面の無い端末で `hc` が入っているとき: Herdr に起動し、利用者が `hc attach` でつなぐ。
+   - どちらでもないとき: 利用者が手で打つ起動コマンドを示す。
+
+Claude のタスクリストを同じ Claude の次のセッションへ渡す場合は、以下の手順を続ける。
 
 ## 前提
 

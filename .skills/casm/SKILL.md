@@ -1,6 +1,6 @@
 ---
 name: casm
-description: 別のツールの coding agent（Claude Code・Codex・Antigravity の agy、Claude Code のクラウドセッション）を worker として起動し、実装・調査・レビュー・第二の意見・独立した並行作業を頼むとき、または起動済みの worker を再開・待機・確認・取り込みするとき、casm のプロジェクト（調整役とスレッド、カード、記憶）を使うときに使う。同じツールの subagent で足りる作業や、人との対話が要る作業には使わない。
+description: 別のツールの coding agent（Claude Code・Codex・Antigravity の agy、Claude Code のクラウドセッション）を worker として起動し、実装・調査・レビュー・第二の意見・独立した並行作業を頼むとき、または起動済みの worker を再開・待機・確認・取り込みするとき、casm のプロジェクト（調整役とスレッド、カード、記憶）を使うときに使う。同じツールの subagent で足りる作業や、人との対話が要る作業（会話を別の agent に引き継いで利用者が話し続ける場合は task-handoff の「対話の引き継ぎ先を選ぶ」）には使わない。
 ---
 
 # casm
@@ -11,6 +11,7 @@ description: 別のツールの coding agent（Claude Code・Codex・Antigravity
 
 新しい worker やスレッドのモデルを選ぶときは `~/.config/casm/routing.md` を読む。通常は `--effort` を省く。単発の依頼で専門性を問わない場合は、`casm-usage claude codex agy` に利用できる候補だけを渡し、返った `agent` を使う。候補がなければ利用状況を確認する。
 
+- **対話の引き継ぎ**: 利用者が後から新しい相手と話す引き継ぎには casm を使わない。`task-handoff` スキルの「対話の引き継ぎ先を選ぶ」に従う（Herdr の pane で動いていれば Herdr に起動する）。casm は、実装・調査・レビューを任せて結果を受け取るときに使う。
 - **頼む相手**: 自分と違う視点が欲しいとき（レビュー、第二の意見）は別のツールを選ぶ。同じツールで足りるなら、そのツールの subagent を使う。
 - **送ってよい内容**: プロンプトは各 provider に送られる。秘密情報（`.env` の値、鍵、認証情報）と他者の非公開の内容は入れない。
 - **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた agent と OS の組み合わせだけである。Linux は claude・codex・agy、macOS は claude・codex が対象で、macOS の `agy` は `--read-only` だけが動く。CLI の版は照合しない。境界を確かめたときの版は casm の README にある。
