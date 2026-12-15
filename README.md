@@ -32,13 +32,13 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
 
 マシンによって変わる値は [`home/.chezmoi.toml.tmpl`](home/.chezmoi.toml.tmpl) の `[data]` だけで決める。新しい判定を作らず、既存の値を使う。
 
-| 値                   | 意味                                                        | 決め方                         |
-| -------------------- | ----------------------------------------------------------- | ------------------------------ |
-| `is_private_machine` | 私用の機械なら `true`。会社の機械などは `false`             | `chezmoi init` が聞く          |
-| `mac_role`           | Mac の用途（`desktop` / `server`）                          | macOS で `chezmoi init` が聞く |
+| 値                        | 意味                                                           | 決め方                                |
+| ------------------------- | -------------------------------------------------------------- | ------------------------------------- |
+| `is_private_machine`      | 私用の機械なら `true`。会社の機械などは `false`                | `chezmoi init` が聞く                 |
+| `mac_role`                | Mac の用途（`desktop` / `server`）                             | macOS で `chezmoi init` が聞く        |
 | `casm_hub_max_concurrent` | casm の hub が同時に動かすスレッドの数（`0` は casm の既定値） | 私用の macOS で `chezmoi init` が聞く |
-| `agent_vm`           | `agent-vm` の中なら `true`                                  | 自動                           |
-| `cloud_dev`          | クラウドの開発機の種類（`vm` / `codespaces`、それ以外は空） | 自動                           |
+| `agent_vm`                | `agent-vm` の中なら `true`                                     | 自動                                  |
+| `cloud_dev`               | クラウドの開発機の種類（`vm` / `codespaces`、それ以外は空）    | 自動                                  |
 
 - 質問は `chezmoi init` のたびに出る（初回既定値は `is_private_machine` が `false`、`mac_role` が `desktop`）。VM とクラウドの開発機では `is_private_machine` を聞かず `false` にする。
 - 旧名 `only_private` のままの私用機では `apply` が止まるため、`chezmoi init` を流し直す。確認は `chezmoi data`、参照箇所は `git grep <値の名前> -- home` を使う。
