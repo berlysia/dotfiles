@@ -17,6 +17,11 @@
         <string>{{ .chezmoi.homeDir | html }}/.local/bin/casm</string>
         <string>hub</string>
         <string>run</string>
+{{- $hubSlots := dig "casm_hub_max_concurrent" 0 . | int }}
+{{- if gt $hubSlots 0 }}
+        <string>--max-concurrent</string>
+        <string>{{ $hubSlots }}</string>
+{{- end }}
     </array>
     <key>EnvironmentVariables</key>
     <dict>
