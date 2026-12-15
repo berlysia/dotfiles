@@ -111,3 +111,4 @@ Library/LaunchAgents/com.berlysia.mcp-drawio.plist
 .cache/mcp-launchd
 .claude/hooks/tests/unit/README.md
 .zsh/README.md
+.config/emacs/init.el

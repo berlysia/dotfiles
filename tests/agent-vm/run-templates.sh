@@ -117,7 +117,7 @@ test_node_modules_helper_is_vm_only() {
 test_host_still_manages_host_only_targets() {
   local out; out=$(managed_as "$HOST_LINUX")
   assert_contains "$out" ".chezmoiscripts/gc.sh" "hosts keep host-only scripts"
-  assert_contains "$out" ".config/emacs" "hosts keep host-only files"
+  assert_contains "$out" ".emacs.d/init.el" "hosts keep host-only files"
 }
 test_vm_removes_the_old_codex_merge_script() {
   local dst="$TMP_BASE/dst-remove"
