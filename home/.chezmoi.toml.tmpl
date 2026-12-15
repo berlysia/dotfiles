@@ -74,3 +74,15 @@ echo "dotfiles-sync-doctor: preflight ended with status $rc; continuing without 
 exit 0
 ''',
 ]
+{{- if ne .chezmoi.os "windows" }}
+
+# Every .sh run script goes through chezmoi-tty-guard, which puts the terminal settings back when a
+# script leaves them changed and logs which script did (see that file). The command is /bin/sh, not
+# the guard: chezmoi fails a script whose interpreter does not exist, and the guard is not deployed
+# before the first apply, so the script then runs directly. The guard path is absolute because `~`
+# does not expand inside quotes and a PATH lookup would put any `chezmoi-tty-guard` in front of
+# every script.
+[interpreters.sh]
+command = "/bin/sh"
+args = ['-c', 'g="{{ .chezmoi.homeDir }}/.local/bin/chezmoi-tty-guard"; if [ -x "$g" ]; then exec "$g" run "${CHEZMOI_SOURCE_FILE:-$1}" -- "$1"; fi; exec "$1"', 'chezmoi-script']
+{{- end }}

@@ -5,10 +5,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { FAKE_STTY, INITIAL_TTY_FLAGS } from "./lib/fake-stty.mjs";
 
 const script = path.join(
   import.meta.dirname,
   "../home/dot_local/bin/executable_dotfiles-apply-report",
+);
+const guardScript = path.join(
+  import.meta.dirname,
+  "../home/dot_local/bin/executable_chezmoi-tty-guard",
 );
 const shellFunction = path.join(
   import.meta.dirname,
@@ -24,6 +29,7 @@ esac
 echo "args: $*" >>"$FAKE_LOG"
 echo "stdout line"
 [ -n "\${FAKE_CHEZMOI_STDERR-}" ] && printf '%s\\n' "$FAKE_CHEZMOI_STDERR" >&2
+[ -n "\${FAKE_CHEZMOI_SH-}" ] && sh -c "$FAKE_CHEZMOI_SH"
 exit "\${FAKE_CHEZMOI_RC:-0}"
 `;
 
@@ -111,6 +117,73 @@ function sent() {
 function pending() {
   return Number(run(["pending"]).stdout.trim());
 }
+
+describe("dotfiles-apply-report run with chezmoi-tty-guard", () => {
+  let ttyState;
+  let ttyEnv;
+  beforeEach(() => {
+    ttyState = path.join(dir, "tty-state");
+    fs.writeFileSync(ttyState, `${INITIAL_TTY_FLAGS}\n`);
+    fs.writeFileSync(path.join(dir, "tty"), "");
+    fs.writeFileSync(path.join(bin, "fake-stty"), FAKE_STTY, { mode: 0o755 });
+    fs.copyFileSync(guardScript, path.join(bin, "chezmoi-tty-guard"));
+    fs.chmodSync(path.join(bin, "chezmoi-tty-guard"), 0o755);
+    ttyEnv = {
+      FAKE_STTY_STATE: ttyState,
+      FAKE_STTY_CALLS: path.join(dir, "stty-calls"),
+      CHEZMOI_TTY_GUARD_TEST: "1",
+      CHEZMOI_TTY_GUARD_STTY: path.join(bin, "fake-stty"),
+      CHEZMOI_TTY_GUARD_TTY: path.join(dir, "tty"),
+    };
+  });
+  const ttyLog = () => path.join(state, "tty-changes.log");
+  const notices = (stderr) =>
+    stderr.split("\n").filter((l) => l.includes("端末の設定を戻した"));
+
+  it("tells the user when a script changed the terminal settings", () => {
+    const r = run(["run", "apply"], {
+      ...ttyEnv,
+      FAKE_CHEZMOI_RC: "4",
+      FAKE_CHEZMOI_SH: '"$CHEZMOI_TTY_GUARD_STTY" -onlcr',
+    });
+    assert.equal(r.status, 4);
+    assert.equal(fs.readFileSync(ttyState, "utf8").trim(), INITIAL_TTY_FLAGS);
+    const lines = r.stderr.trimEnd().split("\n");
+    assert.match(lines.at(-1), /端末の設定を戻した/);
+    assert.ok(lines.at(-1).includes("tty-changes.log"), lines.at(-1));
+    assert.equal(
+      fs.readFileSync(ttyLog(), "utf8").split("\n").filter(Boolean).length,
+      1,
+    );
+  });
+
+  it("notifies once when the inner guard already restored, and does not report a guard line as a failure", () => {
+    const r = run(["run", "apply"], {
+      ...ttyEnv,
+      FAKE_CHEZMOI_SH:
+        "chezmoi-tty-guard run .chezmoiscripts/run_after_error-x.sh -- sh -c '\"$CHEZMOI_TTY_GUARD_STTY\" -onlcr'",
+    });
+    assert.equal(r.status, 0);
+    assert.equal(notices(r.stderr).length, 1);
+    const entries = fs
+      .readFileSync(ttyLog(), "utf8")
+      .split("\n")
+      .filter(Boolean);
+    assert.equal(entries.length, 1);
+    assert.equal(
+      entries[0].split("\t")[1],
+      ".chezmoiscripts/run_after_error-x.sh",
+    );
+    assert.deepEqual(sent(), []);
+    assert.equal(pending(), 0);
+  });
+
+  it("stays quiet when nothing changed the terminal settings", () => {
+    const r = run(["run", "apply"], ttyEnv);
+    assert.equal(r.status, 0);
+    assert.deepEqual(notices(r.stderr), []);
+  });
+});
 
 describe("dotfiles-apply-report run", () => {
   it("passes chezmoi's exit status and stderr through and sends nothing on a clean apply", () => {

@@ -58,8 +58,19 @@ subcommand_of() {
 }
 
 # Lines worth calling errors when chezmoi itself exits 0 (run scripts that warn and continue).
+# chezmoi-tty-guard's notices are left out: the guard restored the terminal, and its label is a
+# script name that may contain "error".
 error_lines() {
-    grep -E -i '(^chezmoi: |(^|[^a-z])(error|fatal|failed|failure)([^a-z]|$)|エラー|失敗)' "$1" 2>/dev/null
+    grep -v '^chezmoi-tty-guard:' "$1" 2>/dev/null |
+        grep -E -i '(^chezmoi: |(^|[^a-z])(error|fatal|failed|failure)([^a-z]|$)|エラー|失敗)'
+}
+
+count_lines() {
+    if [ -f "$1" ]; then
+        wc -l <"$1" | tr -d ' '
+    else
+        echo 0
+    fi
 }
 
 working_tree() {
@@ -267,7 +278,7 @@ cmd_pending() {
 }
 
 cmd_run() {
-    local chezmoi sub log fifo tee_pid rc detail args waited
+    local chezmoi sub log fifo tee_pid rc detail args waited guard tty_before
     chezmoi="$(find_chezmoi)"
     if [ -z "$chezmoi" ]; then
         note "chezmoi が見つからない（PATH に ~/.local/bin があるか確認する）"
@@ -290,7 +301,16 @@ cmd_run() {
     fi
     tee "$log" <"$fifo" >&2 &
     tee_pid=$!
-    "$chezmoi" "$@" 2>"$fifo"
+    # chezmoi-tty-guard puts the terminal settings back if anything in the apply left them changed;
+    # the per-script guards started from chezmoi's config log to the same file.
+    export CHEZMOI_TTY_GUARD_LOG="$STATE_DIR/tty-changes.log"
+    tty_before="$(count_lines "$CHEZMOI_TTY_GUARD_LOG")"
+    guard="$(command -v chezmoi-tty-guard 2>/dev/null)" || guard=""
+    if [ -n "$guard" ]; then
+        "$guard" run "chezmoi $sub" -- "$chezmoi" "$@" 2>"$fifo"
+    else
+        "$chezmoi" "$@" 2>"$fifo"
+    fi
     rc=$?
     # A daemon that a run script started may still hold the pipe open. Wait a little, then go on
     # without killing tee: the daemon would get SIGPIPE on its next write to stderr.
@@ -318,6 +338,9 @@ cmd_run() {
     rm -f "$detail"
     prune_logs
     cmd_flush
+    if [ "$(count_lines "$CHEZMOI_TTY_GUARD_LOG")" -gt "$tty_before" ]; then
+        note "端末の設定を戻した。記録: $(printf '%s\n' "$CHEZMOI_TTY_GUARD_LOG" | mask_home)"
+    fi
     return "$rc"
 }
 

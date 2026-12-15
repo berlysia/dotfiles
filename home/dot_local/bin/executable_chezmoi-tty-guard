@@ -1,0 +1,119 @@
+#!/bin/bash
+# chezmoi-tty-guard: run a command, and put the terminal settings back if it left them changed.
+#
+#   chezmoi-tty-guard run <label> -- <cmd> [args...]
+#
+# chezmoi runs every .sh run script through this ([interpreters.sh] in home/.chezmoi.toml.tmpl) with
+# the script's source name as the label, and dotfiles-apply-report wraps the whole apply with it.
+# A command that leaves the terminal raw (opost/onlcr off) makes each later line start where the
+# previous one ended, and `clear` does not undo that. When the flag words of `stty -a` differ after
+# the command, the `stty -g` value saved before it is restored, and the label with the words the
+# command left goes to stderr and to the log (CHEZMOI_TTY_GUARD_LOG), so the script can be found.
+# pendin is ignored: chezmoi sets it on every run while it queries the terminal's colours.
+# Control-character settings alone (intr = ^X) are neither detected nor restored; raw mode always
+# changes flags too.
+#
+# The exit status is the command's, or 128+n after this process got SIGINT, SIGTERM or SIGHUP (it
+# waits for the command and restores first). Without a terminal to open (CI, agents) it only runs
+# the command.
+#
+# The call form `run <label> -- <cmd...>` is fixed: each machine's chezmoi config keeps it until its
+# next `chezmoi init`. Add a new subcommand rather than changing this one.
+# To retire this, drop [interpreters.sh] from the config template and run `chezmoi init` on each
+# machine, then delete this file. Deleting the file first is also safe: the config runs a script
+# directly when this file is not executable.
+#
+# Must run on macOS's bash 3.2.
+
+set -u
+
+usage() {
+    echo "usage: chezmoi-tty-guard run <label> -- <cmd> [args...]" >&2
+    exit 2
+}
+
+[ "${1:-}" = run ] || usage
+shift
+[ $# -ge 2 ] || usage
+label=$1
+shift
+[ "$1" = -- ] || usage
+shift
+[ $# -ge 1 ] || usage
+
+stty_cmd="stty"
+tty_path=/dev/tty
+# Test seams only: the guard sits on every run script's path, so a variable left in a shell must not
+# swap the stty it runs.
+if [ "${CHEZMOI_TTY_GUARD_TEST:-}" = 1 ]; then
+    stty_cmd=${CHEZMOI_TTY_GUARD_STTY:-stty}
+    tty_path=${CHEZMOI_TTY_GUARD_TTY:-/dev/tty}
+fi
+log=${CHEZMOI_TTY_GUARD_LOG:-${DOTFILES_APPLY_REPORT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles-apply-report}/tty-changes.log}
+
+# Open the terminal itself, not test for the file: without a controlling terminal /dev/tty exists
+# but opening it fails.
+if ! { exec 3<"$tty_path"; } 2>/dev/null; then
+    exec "$@"
+fi
+if ! saved=$("$stty_cmd" -g <&3 2>/dev/null) || [ -z "$saved" ]; then
+    exec 3<&-
+    exec "$@"
+fi
+
+# The flag words of `stty -a`, sorted, one per line. Lines with `=` (control characters), the speed
+# and size line, and pendin are left out.
+flag_words() {
+    "$stty_cmd" -a <&3 2>/dev/null |
+        grep -v -e '=' -e 'speed' -e 'rows' |
+        tr -s ' \t' '\n' |
+        grep -E '^-?[a-z][a-z0-9]*$' |
+        grep -v -x -e pendin -e -pendin |
+        LC_ALL=C sort -u
+}
+
+before=$(flag_words)
+
+# Trapped, not ignored: an ignored signal would stay ignored in the command too.
+caught=0
+trap 'caught=130' INT
+trap 'caught=143' TERM
+trap 'caught=129' HUP
+
+"$@" 3<&-
+rc=$?
+
+# A command that leaves another process group in the foreground would make this a background job,
+# and setting the terminal would then stop it with SIGTTOU.
+trap '' TTOU TTIN
+
+after=$(flag_words)
+if [ "$before" != "$after" ]; then
+    changed=""
+    for word in $after; do
+        case "
+$before
+" in
+            *"
+$word
+"*) ;;
+            *) changed="${changed:+$changed }$word" ;;
+        esac
+    done
+    safe_label=$(printf '%s' "$label" | LC_ALL=C tr '[:cntrl:]' '?')
+    if "$stty_cmd" "$saved" <&3 2>/dev/null; then
+        result=restored
+    else
+        result="could not restore; run: stty sane"
+    fi
+    printf 'chezmoi-tty-guard: %s changed terminal settings (%s); %s\n' "$safe_label" "$changed" "$result" >&2
+    (
+        umask 077
+        mkdir -p "$(dirname "$log")" &&
+            printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$safe_label" "$changed" >>"$log"
+    ) 2>/dev/null || true
+fi
+exec 3<&-
+
+[ "$caught" -ne 0 ] && exit "$caught"
+exit "$rc"
