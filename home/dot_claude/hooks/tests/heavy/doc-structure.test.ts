@@ -72,7 +72,11 @@ const ADR_HEADING_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
 const ADR_SESSION_PATH_EXCEPTIONS: ReadonlySet<string> = new Set<string>([
   "0099-document-workflow-casm-integration.md",
 ]);
-const ADR_MISSING_PATH_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
+// 0013 names `docs/adr-rule-mapping.md` in its Decision ("do not update ...");
+// that mapping doc was later retired, and rewriting Decision is forbidden by ADR-F3.
+const ADR_MISSING_PATH_EXCEPTIONS: ReadonlySet<string> = new Set<string>([
+  "0013-workflow-dir-session-derivation.md",
+]);
 const ADR_SOURCE_LINE_REF_EXCEPTIONS: ReadonlySet<string> = new Set<string>([]);
 
 // ADRs numbered at or above this follow the structure rules (f)-(m) that need a

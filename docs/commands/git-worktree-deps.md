@@ -1,46 +1,52 @@
 # git-worktree-deps
 
-Prepare the dependencies of a git worktree
+作成した Git worktree でテストや lint をすぐ実行できるよう依存関係を準備するコマンドである。`git-worktree-create` と Claude Code の `WorktreeCreate` hook の双方から呼ばれ、同一条件で処理する。
 
-## 概要
-
-`git-worktree-deps` は、作成した worktree でテストや lint を実行できるよう依存関係を準備する。`git-worktree-create` と Claude Code の `WorktreeCreate` hook の双方から呼ばれるため、どちらの経路で作成しても同一条件でインストールされる。
-
-agent-vm のマシン内では VM ローカルの `node_modules` を attach してからインストールする。ホスト側ではインストール後に稼働中のマシンへ sync を要求する。attach に失敗した場合はインストールを実行しない。
-
-パッケージマネージャーの判定と実行コマンドは [git-worktree-create](./git-worktree-create.md) の「依存のインストール」と同一である。
+agent-vm のマシン内では VM ローカルの `node_modules` を `attach` してからインストールし、`attach` 失敗時は実行しない。ホスト側ではインストール後に稼働中マシンへ `node-modules-sync` を要求する（詳細は `docs/decisions/0022-agent-vm-node-modules.md`）。
 
 ## 使用方法
 
 ```bash
 git-worktree-deps [--no-install] [--source new|local|remote] [--timeout <秒>] <worktree>
+git-worktree-deps --help
 ```
 
-- `--no-install`: パッケージマネージャーの実行のみ省略し、実行すべきコマンドを表示する（attach と sync は実行する）。
-- `--source`: コードの出どころを指定する。`new`（省略時）と `local` はインストールを実行する。`remote` は `origin/<branch>` から取り込んだコードであり `package.json` のスクリプトを確認していないため、インストールせずコマンドのみ表示する。
-- `--timeout`: 本 CLI 開始時点からの経過秒数でインストールを打ち切る。attach に要した時間は持ち時間から差し引く。`timeout` または `gtimeout` が必要であり、いずれも存在しない場合はインストールしない。
+- `--no-install`: パッケージマネージャーの実行のみ省き、実行すべきコマンドを表示する（`attach` と `sync` は実行する）。
+- `--source`: コードの出どころを指定する。`new`（省略時）と `local` はインストールする。`remote` は `origin/<branch>` から初取得したコードであり `package.json` のスクリプトを確認していないため、実行せずコマンドのみ表示する。
+- `--timeout`: 本 CLI 開始からの経過秒数でインストールを打ち切る（`attach` の所要時間を差し引く）。`timeout` または `gtimeout` がなければ実行しない。
 
-インストールの失敗・タイムアウト時は警告を出力して終了コード 0 で終了する（worktree 自体は利用可能なため）。引数の誤りのみ終了コード 1 とする。
+インストールの失敗やタイムアウト時は警告を出して終了コード 0 で終わる（worktree 自体は使えるため）。引数の誤りのみ終了コード 1 とする。
+
+## パッケージマネージャーの判定とコマンド
+
+worktree ルートの `package.json` のみを対象とし、workspace 外の独立パッケージは扱わない。`package.json` がなければ何もしない。
+
+1. `packageManager` フィールドの先頭一致（`pnpm@` / `bun@` / `npm@` / `yarn@`）があればその PM を採用する。
+2. 該当しない場合は lockfile を数える。対象は `pnpm-lock.yaml`、`bun.lock`、`bun.lockb`、`package-lock.json`、`npm-shrinkwrap.json`、`yarn.lock` である。
+3. lockfile を持つ PM が 1 つなら採用し、2 つ以上なら警告して実行しない。0 個なら何も出力しない。
+4. 採用した PM 自身の lockfile がない場合は lockfile を書かないよう実行せず、`<pm> install` を案内する。
+
+| PM   | 実行コマンド                     | 自動実行 |
+| ---- | -------------------------------- | -------- |
+| pnpm | `pnpm install --frozen-lockfile` | 実行する |
+| bun  | `bun install --frozen-lockfile`  | 実行する |
+| npm  | `npm ci`                         | 実行する |
+| yarn | `yarn install`                   | 提示のみ |
+
+yarn を自動実行しないのは、lockfile 固定フラグが v1 と v2 以降で異なり、v2 以降の既定（PnP）は `node_modules` 外へ生成するためである。PM 実行ファイルは worktree 移動前に絶対パスへ解決し、stdin は `/dev/null` に閉じる。
 
 ## 途中で中断したインストール
 
-インストールが失敗またはタイムアウトで終了した場合、`node_modules` の中身を削除する。不完全な `node_modules` が残ると依存解決済みと誤認されるためである。
+インストールが失敗またはタイムアウトした場合、開始前に `node_modules` が存在しないか空だったときのみ中身を削除する。`node_modules` ディレクトリ自体は VM のマウント先のため残す。開始前から中身があった場合と symlink には触れない。
 
-- 削除するのは、インストール前に `node_modules` が存在しないか空だった場合のみとする。
-- インストール前から中身が存在した場合は削除せず警告のみ出力する。
-- symlink の `node_modules` には触れない。
-- `node_modules` ディレクトリ自体は残す（VM ではマウント先であるため）。
-
-削除処理中は `node_modules/.git-worktree-deps-incomplete` を配置し、完了後に削除する。このファイルが残存している場合は削除処理が途中停止していることを示すため、次回案内で未インストール扱いとして本 CLI の再実行を促す。再実行時は中身を再削除したうえでインストールする。
+削除処理中は `node_modules/.git-worktree-deps-incomplete` を置き、完了後に消す。このファイルが残っている場合は途中停止とみなし、再実行時に中身を再削除してからインストールする。
 
 ## Claude Code の worktree
 
-`WorktreeCreate` hook は、新規作成した worktree に対して `--source new --timeout <残り時間>` で呼び出す。名前が `agent-` または `wf_` で始まる worktree と再利用した worktree には `--no-install` を指定する（理由とタイムアウト計算は ADR-0033 の Amendments を参照）。
-
-インストールしなかった worktree には、依存関係が未導入である旨を hook の案内（`[deps]`）で通知する。セッションには `SessionStart` で、subagent には `SubagentStart` で届く。
+`WorktreeCreate` hook は新規 worktree に `--source new --timeout <残り時間>` で呼び出す。名前が `agent-` または `wf_` で始まる worktree と再利用 worktree には `--no-install` を渡す。理由と計算方法は `docs/decisions/0033-claude-worktrees-under-git-dir.md` を参照する。未導入の worktree には `SessionStart` と `SubagentStart` で `[deps]` 案内が届く。
 
 ## 実装
 
-- スクリプト配置先: `~/.local/bin/git-worktree-deps`
+- 配置先: `~/.local/bin/git-worktree-deps`
 - ソースコード: `home/dot_local/bin/executable_git-worktree-deps`
 - テスト: `tests/git-worktree-deps/run.sh`

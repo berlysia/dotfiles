@@ -109,3 +109,5 @@ Library/LaunchAgents/com.berlysia.mcp-readability.plist
 Library/LaunchAgents/com.berlysia.mcp-context7.plist
 Library/LaunchAgents/com.berlysia.mcp-drawio.plist
 .cache/mcp-launchd
+.claude/hooks/tests/unit/README.md
+.zsh/README.md
