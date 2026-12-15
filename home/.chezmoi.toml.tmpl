@@ -44,8 +44,8 @@ mac_role = {{ $macRole | quote }}
 # How many threads the casm hub runs at once on this Mac (its --max-concurrent). 0 passes nothing,
 # so casm's own default applies. A per-machine value because the right number follows the cores
 # and memory of the machine, which the repository cannot know.
-{{- $hubSlots := dig "casm_hub_max_concurrent" 0 . | int }}
-{{- if stdinIsATTY }}{{ $hubSlots = promptInt "How many threads may the casm hub run at once (0 = casm default)" $hubSlots }}{{ end }}
+{{- $hubSlots := dig "casm_hub_max_concurrent" 0 . | int64 }}
+{{- if stdinIsATTY }}{{ $hubSlots = promptInt "How many threads may the casm hub run at once (0 keeps the casm default)" $hubSlots }}{{ end }}
 casm_hub_max_concurrent = {{ $hubSlots }}
 {{- end }}
 {{- end }}
