@@ -1,8 +1,14 @@
+;; 置き場所は ~/.emacs.d/init.el にする。
+;; ~/.emacs.d があると Emacs は ~/.config/emacs を読まない。~/.emacs.d は初回起動で
+;; Emacs 自身が作るため、XDG の置き場所では設定が読まれない機械が出る。
+
 ;; バックアップファイル (~) まとめる
-(setq backup-directory-alist '(("." . "~/.config/emacs/backups")))
+(setq backup-directory-alist `(("." . ,(locate-user-emacs-file "backups/"))))
 
 ;; 自動保存ファイル (#) まとめる
-(setq auto-save-file-name-transforms '((".*" "~/.config/emacs/auto-save/" t)))
+(let ((dir (locate-user-emacs-file "auto-save/")))
+  (make-directory dir t)
+  (setq auto-save-file-name-transforms `((".*" ,dir t))))
 
 ;; ロックファイル (.#) を作らない
 (setq create-lockfiles nil)
