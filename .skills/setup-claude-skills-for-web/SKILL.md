@@ -108,7 +108,7 @@ Tell user:
 - Skills are now available via `/skill-name` commands
 - Skills auto-update on Claude Code startup
 - List installed skills with descriptions
-- Mention documentation at https://github.com/berlysia/dotfiles/blob/master/docs/external-usage.md
+- Mention documentation at https://github.com/berlysia/dotfiles/blob/master/README.md#using-skills-in-remote--web-projects
 
 ## Available Skills
 
