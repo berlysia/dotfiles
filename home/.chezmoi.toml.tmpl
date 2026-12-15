@@ -40,6 +40,14 @@ cloud_dev = {{ $cloudDev | quote }}
 {{- $macRole := dig "mac_role" "desktop" . }}
 {{- if stdinIsATTY }}{{ $macRole = promptChoice "How is this Mac used" (list "desktop" "server") $macRole }}{{ end }}
 mac_role = {{ $macRole | quote }}
+{{- if $private }}
+# How many threads the casm hub runs at once on this Mac (its --max-concurrent). 0 passes nothing,
+# so casm's own default applies. A per-machine value because the right number follows the cores
+# and memory of the machine, which the repository cannot know.
+{{- $hubSlots := dig "casm_hub_max_concurrent" 0 . | int }}
+{{- if stdinIsATTY }}{{ $hubSlots = promptInt "How many threads may the casm hub run at once (0 = casm default)" $hubSlots }}{{ end }}
+casm_hub_max_concurrent = {{ $hubSlots }}
+{{- end }}
 {{- end }}
 
 [onepassword]

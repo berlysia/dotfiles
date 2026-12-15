@@ -36,6 +36,7 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
 | -------------------- | ----------------------------------------------------------- | ------------------------------ |
 | `is_private_machine` | 私用の機械なら `true`。会社の機械などは `false`             | `chezmoi init` が聞く          |
 | `mac_role`           | Mac の用途（`desktop` / `server`）                          | macOS で `chezmoi init` が聞く |
+| `casm_hub_max_concurrent` | casm の hub が同時に動かすスレッドの数（`0` は casm の既定値） | 私用の macOS で `chezmoi init` が聞く |
 | `agent_vm`           | `agent-vm` の中なら `true`                                  | 自動                           |
 | `cloud_dev`          | クラウドの開発機の種類（`vm` / `codespaces`、それ以外は空） | 自動                           |
 
