@@ -7,19 +7,26 @@ depends on [chezmoi](https://github.com/twpayne/chezmoi) (`>= 2.73.2`, pinned in
 
 ## How to use (for me)
 
-1. [install chezmoi](https://www.chezmoi.io/install/)
-   - `sh -c "$(curl -fsLS get.chezmoi.io)" -- -b $HOME/.local/bin`
-   - `winget install twpayne.chezmoi`
-2. PowerShell では `Set-ExecutionPolicy -ExecutionPolicy ByPass -Scope Process` を実行する。
-3. 今のシェルの `$PATH` を通す（macOS と Linux）。
-   - `export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"`
-4. SSH エージェントを有効にする（macOS と Linux）。private の external（`private-skills`、`quipu`、`casm`、`self-memory`）は apply 序盤に `git@github.com:` から clone する（[`home/.chezmoiexternal.toml.tmpl`](home/.chezmoiexternal.toml.tmpl)）。
+### macOS / Linux
+
+1. SSH エージェントを有効にする。private の external（`private-skills`、`quipu`、`casm`、`self-memory`）は apply 序盤に `git@github.com:` から clone する（[`home/.chezmoiexternal.toml.tmpl`](home/.chezmoiexternal.toml.tmpl)）。
    - macOS で 1Password の鍵を使う場合は、公式サイトから 1Password を導入してサインインする。設定から「開発者」の「SSH エージェントを使用」をオンにする（鍵ファイルなら `ssh-add`）。
-   - 忘れても apply 冒頭の [`home/.chezmoiscripts/run_before_20-check-ssh-agent-darwin.sh.tmpl`](home/.chezmoiscripts/run_before_20-check-ssh-agent-darwin.sh.tmpl) がオンになるまで待機し、`SSH_AUTH_SOCK` をつなぐ。
-5. `chezmoi init --apply berlysia`
+   - 忘れても macOS では apply 冒頭の [`home/.chezmoiscripts/run_before_20-check-ssh-agent-darwin.sh.tmpl`](home/.chezmoiscripts/run_before_20-check-ssh-agent-darwin.sh.tmpl) がオンになるまで待機し、`SSH_AUTH_SOCK` をつなぐ。
+2. [chezmoi](https://www.chezmoi.io/install/) の導入と初回 apply をまとめて実行し、完了後に新しいログインシェルへ切り替える。
+
+   ```sh
+   sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin" init --apply berlysia && exec "$SHELL" -l
+   ```
+
+   - 事前の `export PATH=...` は不要である。apply 中は [`home/.chezmoitemplates/script-path.sh`](home/.chezmoitemplates/script-path.sh) が `$PATH` を補う。完了後は `exec "$SHELL" -l` で配置済みの設定を読み込む。
    - macOS は Command Line Tools で足り、Xcode 本体は不要である（ダイアログでは「インストール」を選ぶ）。
-   - 3. を忘れても [`home/.chezmoitemplates/script-path.sh`](home/.chezmoitemplates/script-path.sh) が `$PATH` を補い、最後に `exec "$SHELL" -l` を促す。
    - GitHub Codespaces では [`install.sh`](install.sh) から自動でセットアップされる（[`docs/cloud-dev.md`](docs/cloud-dev.md)）。
+
+### Windows
+
+1. `winget install twpayne.chezmoi`
+2. PowerShell で `Set-ExecutionPolicy -ExecutionPolicy ByPass -Scope Process` を実行する。
+3. `chezmoi init --apply berlysia`
 
 ### マシンごとの設定
 
