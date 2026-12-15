@@ -12,7 +12,7 @@ description: Use when creating a new TypeScript project, to choose its tooling (
 - **TypeScript**: TypeScript 7 (native). `npm install -D typescript` installs the Go-based native compiler; the command remains `tsc`.
   - Programmatic-API-dependent tools (typescript-eslint, Vue/Svelte/Astro/MDX, Angular template checking, etc.) need the JS implementation until 7.1's API ships. Bridge with `npm install -D typescript@npm:@typescript/typescript6` (exposes `tsc6`) and keep it alongside 7.
 - **Package manager**: `pnpm`
-  - Must use `minimalReleaseAge` with value means 1 week in minutes at least
+  - Must use `minimumReleaseAge` with value means 1 week in minutes at least
 - **Linting**: `oxlint`
 - **Formatting**: `oxfmt`
 - **Bundling**: `tsdown` (when distributing a library)
