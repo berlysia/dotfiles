@@ -13,6 +13,33 @@
 ;; ロックファイル (.#) を作らない
 (setq create-lockfiles nil)
 
+;; --- 開いただけの既存の文書を書き換えない ---
+
+;; 改行や } の入力で、すでにある行の字下げを直さない（新しい行は字下げする）。
+;; 他人の流儀の文書でも、編集した行以外が差分に出ないようにする。
+(setq-default electric-indent-inhibit t)
+
+;; 保存時に末尾の改行を足さない。末尾に改行の無いファイルはそのまま保つ。
+(setq require-final-newline nil
+      mode-require-final-newline nil)
+
+;; .editorconfig があればそれに従う（Emacs 30 から標準で入っている）。
+(when (require 'editorconfig nil t)
+  (editorconfig-mode 1))
+
+;; 字下げにタブを使うかは、開いたファイルの既存の行に合わせる。
+;; major mode・ファイル内の指定・.editorconfig が決めていればそちらを優先する。
+(defun my/follow-file-indent-style ()
+  (unless (local-variable-p 'indent-tabs-mode)
+    (save-excursion
+      (goto-char (point-min))
+      (let ((tabs 0) (spaces 0) (limit (min (point-max) 100000)))
+        (while (re-search-forward "^\\(\t\\)\\|^  " limit t)
+          (if (match-beginning 1) (setq tabs (1+ tabs)) (setq spaces (1+ spaces))))
+        (cond ((> tabs spaces) (setq-local indent-tabs-mode t))
+              ((> spaces tabs) (setq-local indent-tabs-mode nil)))))))
+(add-hook 'find-file-hook #'my/follow-file-indent-style)
+
 ;; --- その他便利設定 ---
 
 ;; 起動画面を表示しない
