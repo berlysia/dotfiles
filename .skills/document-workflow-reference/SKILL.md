@@ -346,6 +346,15 @@ Claude Code では `stamp` が casm の実行を取り込むため、別途 `syn
 - **完了照合・旧版対処・タイムアウト**: runner と `sync` は共通の `validateReviewAnswer` で `verdict:` を判定する。`cwd`・`mode`・`board`・1 ターン完了・nonce・SHA-256 の不一致は失敗にする。旧版 `casm` 検知時は `chezmoi apply --refresh-externals` を案内して止め、Claude・Codex では native 経路へ戻せる。`casm wait` が終了コード 10 なら再 spawn せず同じ handle を再 `wait` する。Claude の長時間実行は `run_in_background` を使い、中断時は `casm ls --json` 後に `sync <doc>` で回収する。
 - **delegation 記録と承認移管**: ID は `CODEX_THREAD_ID`・`CLAUDE_CODE_SESSION_ID`・`ANTIGRAVITY_CONVERSATION_ID` の順で解決する。有効時は `delegation open/close` を記録し、`capture.ts` は重複除外する。未設定は `no session id`、不正形式は `invalid session id` を stderr に出して完走し、`session === ""` の行を残す。移管先の Claude（`DOCUMENT_WORKFLOW_DIR=<wfDir>`）や Codex（`--wf-dir` + `sync`）では `stamp` が `""` 行を取り込む。
 
+## 段の役割と環境ごとの割り当て
+
+DW の段は 4 つの役割に分かれる。草稿（調査と計画の初版）、仕上げ（注釈反復・トリアージ・承認の準備）、実装、検証（独立レビューと納品前の `verify-diff`）である。役割は環境によらず同じで、担うモデルは環境ごとに決める。計画は `docs/plans/dw-role-assignment.md` にある。
+
+- **casm の外、casm を使える**: 草稿・仕上げ・実装は今どおりメインループと `model-offloading` の規則で担う。検証は「casm 経由の独立レビュー」で別ベンダーへ回す。
+- **casm の外、casm を使えない**: 検証は別モデルの subagent で担う。Claude Code では Agent にメインループと別の `model` を指定し、Codex では `spawn_agent` に別の `model` と `fork_turns: "none"` を指定する。同じモデルしか使えなければ、文脈を渡さない subagent で担う。
+- **casm の worker の中**: 承認を記録できないので、DW が要る作業は受けない。casm 側の割り当ては `~/.config/casm/routing.md` の「Document Workflow を伴う作業」にある。
+- 検証の独立性は、実装者と比べて `vendor`（別ベンダー）、`model`（同じベンダーの別モデル）、`context`（同じモデルで文脈だけ別）のどれかになる。`Reviewer Outputs` には、`executor:` 行の次に `- independence: <vendor|model|context>` を記す。
+
 ## Antigravity 単独承認経路（PreInvocation / workflow-approve）
 
 Antigravity 起点では、`~/.gemini/config/hooks.json` のライフサイクル hook と人間端末用バイナリ `~/.local/bin/workflow-approve` の 2 経路で単独承認できる。
