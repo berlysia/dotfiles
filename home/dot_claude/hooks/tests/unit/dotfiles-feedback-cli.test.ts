@@ -955,6 +955,18 @@ it("flush --retry keeps a VM item with unknown source held without publishing", 
   deepStrictEqual(await fs.readdir(join(f.root, "pending")), []);
   ok(f.out.join("").includes("送らずに保留した"));
 });
+it("status counts a lone source-unknown item once, as held without naming a version cause", async (t) => {
+  const f = await fixture(t);
+  const { key } = await seedVmFailed(f, "m1", vmBytes(1), "invalid");
+  strictEqual(await runCli(["flush", "--retry", key], f.deps), 0);
+  f.out.length = 0;
+  strictEqual(await runCli(["status"], f.deps), 0);
+  const text = f.out.join("");
+  ok(text.includes("保留: 1 件"), text);
+  ok(text.includes("保留の理由: 宛先不明 1 件、方針 0 件"), text);
+  ok(text.includes("古い版 0 件"), text);
+  ok(!text.includes("新しい版"), text);
+});
 it("flush --retry keeps a source-unknown VM item byte-for-byte in held", async (t) => {
   const f = await fixture(t);
   await runCli(["status"], f.deps);

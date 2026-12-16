@@ -607,7 +607,8 @@ const status: Command = async (args, deps) => {
     counts.failedVmUnsupported > 0
       ? `失敗: ${counts.failed} 件（うち CLI を更新すれば取り込める ${counts.failedVmUnsupported} 件: dotfiles-feedback list で id を見て flush --retry <id>、不要なら drop <id>）`
       : `失敗: ${counts.failed} 件`,
-    `新しい版で停止している: ${counts.held} 件`,
+    // 理由の内訳は holdLines の行に任せる。ここで理由を名乗ると、宛先不明の件まで版の問題に見える。
+    `保留: ${counts.held} 件`,
     ...holdLines(await spool.listLocal(deps.now())),
   ];
   // 宛先ごとの件数。legacy root は上の行に出しているので繰り返さない。
