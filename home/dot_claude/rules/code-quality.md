@@ -120,3 +120,9 @@ How to measure and record:
 - A test that cannot fit the unit caps belongs in the heavy tier, not in the unit suite
 - When excluding tests to meet a time cap, record them in `SLOW_ON` with measurements and report the excluded count on every run. Do not put them in the OS-incompatibility table
 - When a scope exceeds its target or a cap, report it with the measured times and propose how to bring it back (run fewer tests at that stage, split long files so they run in parallel, call functions instead of launching processes, replace real waits with fake clocks or shorter injected timeouts, move to a heavier tier or CI). Do not raise the lines on your own
+
+Loading the host on purpose (reproducing contention or a timeout under load):
+
+- First try to reproduce it with a fake clock or a shorter injected timeout. Put real load on the host only when that does not reproduce it
+- Start at most as many load processes as the host has cores, for at most 60 s, and check afterwards that none of the processes you started are left
+- Do not load the host while other checks or measurements are known to be running. When you cannot tell, report that you loaded the host and when
