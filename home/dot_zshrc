@@ -18,6 +18,9 @@ function zsh-profiler() {
 }
 
 setopt IGNOREEOF
+# Treat `# ...` typed at the prompt as a comment, as bash does, instead of
+# passing `#` and the words after it to the command.
+setopt interactive_comments
 
 autoload -Uz colors
 colors
