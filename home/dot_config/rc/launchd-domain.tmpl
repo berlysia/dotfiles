@@ -1,1 +1,3 @@
-{{ includeTemplate "gh-auth-launchd-domain" . }}
+{{- /* Read by rc-sync on macOS. An empty render is not deployed, so other systems get no file. */ -}}
+{{- if eq .chezmoi.os "darwin" }}{{ includeTemplate "gh-auth-launchd-domain" . }}
+{{ end -}}

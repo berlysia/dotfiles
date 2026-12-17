@@ -469,12 +469,13 @@ test(
   (t) => {
     const f = fixture(t);
     const template = readFileSync(domainTemplate, "utf8");
-    for (const [isPrivate, expected] of [
-      [true, "user"],
-      [false, "gui"],
+    for (const [os, isPrivate, expected] of [
+      ["darwin", true, "user\n"],
+      ["darwin", false, "gui\n"],
+      ["linux", true, ""], // chezmoi deploys no file for an empty render
     ]) {
       const data = JSON.stringify({
-        chezmoi: { os: "darwin" },
+        chezmoi: { os },
         is_private_machine: isPrivate,
         mac_role: "server",
       });
@@ -488,7 +489,7 @@ test(
         },
       );
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout.trim(), expected);
+      assert.equal(r.stdout, expected);
     }
   },
 );
