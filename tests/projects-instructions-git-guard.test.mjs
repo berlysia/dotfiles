@@ -96,6 +96,28 @@ describe("run", () => {
     assert.equal(run(input("git reset --hard"), { env: { HOME: home } }), null);
   });
 
+  it("runs as the global hook only outside Projects sessions, with its own record", () => {
+    const local = { HOME: home };
+    assert.equal(
+      decision(run(input("git clean -fd"), { env: local, everywhere: true })),
+      "deny",
+    );
+    assert.equal(
+      decision(run(input("git clean -fd"), { env: local, everywhere: true })),
+      "ask",
+    );
+    assert.equal(
+      run(input("git clean -fd"), { env: env(), everywhere: true }),
+      null,
+      "the plugin handles Projects sessions",
+    );
+    assert.equal(
+      decision(run(input("git clean -fd"), { env: env() })),
+      "deny",
+      "the plugin's record is separate",
+    );
+  });
+
   it("remembers a denial per session", () => {
     assert.equal(
       decision(run(input("git reset --hard"), { env: env() })),

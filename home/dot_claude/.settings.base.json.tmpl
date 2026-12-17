@@ -19,6 +19,15 @@
     "figure-docs": "user-invocable-only"
   },
   "skipAutoPermissionPrompt": true,
+  {{- if dig "is_private_machine" false . }}
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "Organization: berlysia, an individual developer. Primary use: software development on personal projects",
+      "Source control: the berlysia account on GitHub (github.com/berlysia) and every repository under it, public and private, including dotfiles, casm, awai, self-memory and private-skills. Pushing work branches and opening pull requests in them is routine"
+    ]
+  },
+  {{- end }}
   "env": {
     "YOMIYASU_STATE_DIR": "~/.local/state/yomiyasu",
     "CLAUDE_VOICE_ENABLED": "false",
