@@ -178,6 +178,20 @@ describe("dotfiles-apply-report run with chezmoi-tty-guard", () => {
     assert.equal(pending(), 0);
   });
 
+  it("starts a new chain whatever the caller's environment holds", () => {
+    const stale = path.join(dir, "stale-chain");
+    const r = run(["run", "apply"], {
+      ...ttyEnv,
+      CHEZMOI_TTY_GUARD_CHAIN: stale,
+      FAKE_CHEZMOI_SH:
+        'echo "chain=$CHEZMOI_TTY_GUARD_CHAIN"; test -f "$CHEZMOI_TTY_GUARD_CHAIN" && echo readable',
+    });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /^chain=\/.+$/m);
+    assert.match(r.stdout, /^readable$/m);
+    assert.equal(r.stdout.includes(stale), false);
+  });
+
   it("stays quiet when nothing changed the terminal settings", () => {
     const r = run(["run", "apply"], ttyEnv);
     assert.equal(r.status, 0);
