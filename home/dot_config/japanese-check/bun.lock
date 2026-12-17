@@ -5,23 +5,23 @@
     "": {
       "name": "@berlysia-dotfiles/japanese-check",
       "dependencies": {
-        "lindera": "7.3.0",
+        "lindera": "7.4.0",
       },
     },
   },
   "packages": {
-    "lindera": ["lindera@7.3.0", "", { "optionalDependencies": { "lindera-darwin-arm64": "7.3.0", "lindera-darwin-x64": "7.3.0", "lindera-linux-arm64-gnu": "7.3.0", "lindera-linux-x64-gnu": "7.3.0", "lindera-win32-arm64-msvc": "7.3.0", "lindera-win32-x64-msvc": "7.3.0" } }, "sha512-Lr3L3z1pZbjKJYWcKL0syJVzlDTulnIpHtP5atLlwuJJK1OXZRZAh0wnnFkPwL5m9PB4ZVRG6lxbRJXXHgFIzw=="],
+    "lindera": ["lindera@7.4.0", "", { "optionalDependencies": { "lindera-darwin-arm64": "7.4.0", "lindera-darwin-x64": "7.4.0", "lindera-linux-arm64-gnu": "7.4.0", "lindera-linux-x64-gnu": "7.4.0", "lindera-win32-arm64-msvc": "7.4.0", "lindera-win32-x64-msvc": "7.4.0" } }, "sha512-uBK90Q4S2LG6DDfeF6UgBAzC8VF0yLtr3Buxg5tc9O2SybT2wMEK22IsvlXWe/g6i2B7mVk1vS5n83w7qKt8xQ=="],
 
-    "lindera-darwin-arm64": ["lindera-darwin-arm64@7.3.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-WJjGP1NgAkR2JQoIoC0LihfjPHLy5VOmzwHJSYzjYwQQTrkf0/0aLEjaQhGrr14Qb8SAW8VkLfeVcKjgxLjmeA=="],
+    "lindera-darwin-arm64": ["lindera-darwin-arm64@7.4.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-CHIVWJu6SX/K68sBOd6nkWvLx0rG+3TQU0dRgW8HEOonvGD4gNrwmFScr3dhKUALO5Se7RLDaMav07Ae0EZwsA=="],
 
-    "lindera-darwin-x64": ["lindera-darwin-x64@7.3.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-C+5SGIYTN8SpdJH6EB43iPwlO8VBK+dzou5AnPnCKwovSr/E7q+8FE7HC9gOLmpqmMYsrt1kotzetXt8K6QmkQ=="],
+    "lindera-darwin-x64": ["lindera-darwin-x64@7.4.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-P+vQTDWN0PbQZ2cWqcrUsj2CUV+2UQr0WUXaTQAp1pz8n6mOgYS4Pupa4vuWfAIMkbUIxBJSn9AI5bqbfp74PA=="],
 
-    "lindera-linux-arm64-gnu": ["lindera-linux-arm64-gnu@7.3.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-yXqhaZlFH6qXA1B2RDmLONhmTg8fBbp7dEfqQwBqEC4VQAONrhlUKi3Xp5YRZceipdnnJJq4PSXJiCm1xooF4A=="],
+    "lindera-linux-arm64-gnu": ["lindera-linux-arm64-gnu@7.4.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-FVAfH9yDHknGSELCVJecFLOohRGURJoRMBlBgNeKuNy2TVTBPHyNab1fddz5mY24ifAxTDkuF8UtZUyxT4Dv0Q=="],
 
-    "lindera-linux-x64-gnu": ["lindera-linux-x64-gnu@7.3.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-UvG8I1qu77B5+Zlc98TBBX0U6+iXvJK+KegVJy4epw0/ELGRShFn7uJjcGucixekQGxyMiqI/AuMBPUZ/f7UEQ=="],
+    "lindera-linux-x64-gnu": ["lindera-linux-x64-gnu@7.4.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-/Gj39TS67lBy9cycPsbY4qB7FZPPpYaazkrgTm8NQXRjC5DP1Y39j5htssv7ABqN/rLRbledVrpzjTJ6l8N1GA=="],
 
-    "lindera-win32-arm64-msvc": ["lindera-win32-arm64-msvc@7.3.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-wQQO6RSLFbNhAhM3/zQZ9UD3XUl+O4ES0nFSch2qQqNC9ZBLTUohIUuzoL3B4efFL+Lo+Jcz0zUool2wtbE5kQ=="],
+    "lindera-win32-arm64-msvc": ["lindera-win32-arm64-msvc@7.4.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-0WUzZKiXBxhdgZ6tGEi8weYlTPEkxUd4a5i6JoshnNV4FcqaclYL/O3oHP2t5GKBadr+n661tMRtVmL39oHyug=="],
 
-    "lindera-win32-x64-msvc": ["lindera-win32-x64-msvc@7.3.0", "", { "os": "win32", "cpu": "x64" }, "sha512-buTtwz96ZfJGcTVBm9Luyr8mmWeeo0ygKcyNrlpvd8BkqCQwJuh9w7fgYE7PRfbRPxfca5H8cRTZ9Ou9B1V6Jw=="],
+    "lindera-win32-x64-msvc": ["lindera-win32-x64-msvc@7.4.0", "", { "os": "win32", "cpu": "x64" }, "sha512-Mu7DaGLWGCsNV7n34D/GsP0YIfo3NjEIdawU6DHX9WcLpeNzh8qlcFMSW5DZthP2YW7PCO8q8+Tc5DRwuN0wsQ=="],
   }
 }
