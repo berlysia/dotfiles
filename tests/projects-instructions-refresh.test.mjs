@@ -1,14 +1,32 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
 import {
   FETCH_INTERVAL_MS,
+  ruleImports,
   run,
   shouldInject,
 } from "../plugins/projects-instructions/hooks/refresh.mjs";
+
+describe("ruleImports", () => {
+  it("lists each rule an `@` line loads, once, mapped to the chezmoi source", () => {
+    const rules = ruleImports(
+      "- `@~/.claude/rules/workflow.md` — a\n- `@~/.claude/rules/code-quality.md`\n" +
+        "see `@~/.claude/rules/workflow.md` again; `~/.claude/rules/adr.md` has no @",
+    );
+    assert.deepEqual(
+      rules.map((rule) => rule.name),
+      ["~/.claude/rules/workflow.md", "~/.claude/rules/code-quality.md"],
+    );
+    assert.match(
+      rules[0].url,
+      /\/master\/home\/dot_claude\/rules\/workflow\.md$/,
+    );
+  });
+});
 
 describe("shouldInject", () => {
   it("always adds the text on startup, clear and compact", () => {
@@ -86,6 +104,47 @@ describe("run", () => {
     calls = 0;
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  it("writes the global CLAUDE.md and its rules for a cloud thread and names them, and not for the coordinator", async () => {
+    const globalFetcher = async (url) => {
+      calls += 1;
+      if (url.endsWith("/home/dot_claude/CLAUDE.md"))
+        return "global\n- `@~/.claude/rules/workflow.md`";
+      return `${texts}:${url.split("/").pop()}`;
+    };
+    const thread = await run(
+      { hook_event_name: "SessionStart", source: "startup", session_id: "t" },
+      {
+        env: {
+          ...env(),
+          CLAUDE_CODE_CHILD_SESSION: "1",
+          CLAUDE_CODE_REMOTE: "true",
+        },
+        now: 0,
+        fetcher: globalFetcher,
+      },
+    );
+    assert.equal(calls, 4);
+    const dir = join(home, ".claude", "projects-instructions", "global");
+    const claudeMd = join(dir, "CLAUDE.md");
+    const workflow = join(dir, "rules", "workflow.md");
+    assert.equal(
+      readFileSync(claudeMd, "utf8"),
+      "global\n- `@~/.claude/rules/workflow.md`",
+    );
+    assert.equal(readFileSync(workflow, "utf8"), "v1:workflow.md");
+    assert.ok(context(thread).includes(`~/.claude/CLAUDE.md: ${claudeMd}`));
+    assert.ok(
+      context(thread).includes(`~/.claude/rules/workflow.md: ${workflow}`),
+    );
+    assert.doesNotMatch(context(thread), /<document name="~/);
+
+    const coordinator = await run(
+      { hook_event_name: "SessionStart", source: "startup", session_id: "c" },
+      { env: env(), now: 1, fetcher: globalFetcher },
+    );
+    assert.doesNotMatch(context(coordinator), /Read ツール/);
+  });
 
   it("does nothing outside a Claude Projects session", async () => {
     const result = await run(

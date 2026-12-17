@@ -1,7 +1,7 @@
 {
   "name": "projects-instructions",
-  "version": "0.1.0",
-  "description": "Claude Projects の会話に、dotfiles master の共通指示を開始時・compact 後・更新時に入れ直す。",
+  "version": "0.2.0",
+  "description": "Claude Projects の会話に dotfiles master の共通指示（スレッドにはグローバル CLAUDE.md と rules も）を入れ直し、クラウドのスレッドでは未コミットの変更を捨てる git 操作を止め、終える前に repo の scripts/check.sh を通させる。",
   "author": { "name": "berlysia" },
   "network": { "hosts": ["raw.githubusercontent.com"] }
 }
