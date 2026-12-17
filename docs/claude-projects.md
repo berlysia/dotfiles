@@ -13,15 +13,17 @@ claude.ai の Claude Projects すべてに適用する指示を記載する。
 - casm の project と共通の指示 `docs/projects-common.md` を読み、従う。
   - clone していない場合は次の raw URL を読む。
     - `https://raw.githubusercontent.com/berlysia/dotfiles/master/docs/projects-common.md`
-- スレッドは作業の最初に、グローバル CLAUDE.md の元ファイル `home/dot_claude/CLAUDE.md` を読み、従う。
-  - dotfiles を clone したスレッドでは、このリポジトリの SessionStart hook が `~/.claude/CLAUDE.md` と `~/.claude/rules/` に配置する。配置後に始まったターンでは自動で読み込まれ、compact の後も読み直される。読み込まれていないときだけ自分で読む。
-  - clone していない場合は次の raw URL を読む。
+- スレッドは作業の最初に、グローバル CLAUDE.md の元ファイル `home/dot_claude/CLAUDE.md` と、その `@` 行が読み込む rules を読み、従う。
+  - クラウドのスレッドには `~/.claude/` もリポジトリの hook も読み込まれない（2026-12-17 に確認）。plugin `projects-instructions` が master の版をファイルに書き出し、読むべきパスを会話に入れる。その案内があればそのファイルを読む。
+  - 案内が無いときは、次の raw URL を読む。
     - `https://raw.githubusercontent.com/berlysia/dotfiles/master/home/dot_claude/CLAUDE.md`
   - 自分で読む場合、本文中の `~/.claude/` は `home/dot_claude/` に読み替える。
     - 例：`~/.claude/rules/workflow.md` → `home/dot_claude/rules/workflow.md`
 
 ## 納品
 
+- 終える前の検査は、リポジトリの `scripts/check.sh` が担う。クラウドのスレッドでは plugin の Stop hook が、ベースから変わっていれば実行し、失敗すればターンを終えさせない。返事には通った出力の要点を書く。
+- 未コミットの変更を捨てる git 操作（`reset --hard`、`checkout -- .`、`restore`、`stash drop`、`clean -f` など）は、plugin が 1 回目を拒否する。同じコマンドの 2 回目は利用者の確認に回る。
 - スレッドが変更した作業は、既定の枝への取り込みと作業枝の削除まで終えて完了とする。PR を出しただけでは終えない。
   - 取り込みは各リポジトリの規則に従う（dotfiles は merge commit）。
   - クラウドからの枝の削除はプロキシに拒否される。リポジトリの「Automatically delete head branches」で GitHub に消させる。設定が無いリポジトリでは、残った枝を最後の返事に挙げる。
@@ -44,5 +46,9 @@ claude.ai の Claude Projects すべてに適用する指示を記載する。
   - 開始時・`/clear` 後・compact 後に、この文書と `docs/projects-common.md` の master の全文を会話に入れる。
   - wake ごとの再開と各発言の前には、master の全文が前回入れた版から変わったときだけ入れ直す。発言の前の取得は 60 秒に 1 回までとする。
   - 取得に失敗したときは前回の写しを使う。写しも無ければ、指示欄の raw URL を自分で読むよう伝える。
+  - クラウドのスレッドには、グローバル CLAUDE.md と rules を `~/.claude/projects-instructions/global/` に書き出し、パスだけを入れる。hook が会話に足せる文字数は 10,000 字までで、全文は収まらないため。
+- 同じ plugin が、クラウドのスレッドで次の 2 つの hook を動かす。リポジトリの hook と deny のルールはクラウドのスレッドに読み込まれないため、plugin が代わりに担う。
+  - PreToolUse（`git-guard.mjs`）：未コミットの変更を捨てる git 操作を、1 回目は拒否して代わりの手段を示し、同じセッションで同じコマンドの 2 回目は ask にする。
+  - Stop（`stop-check.mjs`）：作業ディレクトリかその直下のリポジトリに `scripts/check.sh` があり、ベースから変わっていれば実行する。失敗すれば exit 2 で差し戻し、3 回続けて失敗したら通知を付けて終えさせる。同じ作業ツリーで一度通れば再実行しない。
 - 入れ方：claude.ai の <https://claude.ai/customize/plugins> で marketplace に `berlysia/dotfiles` を足し、`projects-instructions` を入れる。master への merge で新しい版が配られる。
-- dotfiles を clone したスレッドでは、リポジトリの `.claude/settings.json` の SessionStart hook が `home/dot_claude/CLAUDE.md` と `rules/` を `~/.claude/` に写す。グローバル CLAUDE.md はこちらの経路で届く。
+- リポジトリの `.claude/settings.json` の SessionStart hook（`home/dot_claude/CLAUDE.md` と `rules/` を `~/.claude/` に写す）は、Projects のスレッドでは動かない。リポジトリ 1 つで始めるクラウドのセッション（`claude --cloud`）向けに残す。
