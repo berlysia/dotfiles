@@ -43,7 +43,7 @@ mkdir -p "$TARGET_DIR/skills" "$TARGET_DIR/rules"
 # Copy skills
 if [[ -d "$TEMP_DIR/$SKILLS_PATH" ]]; then
     log "Installing skills to $TARGET_DIR/skills/"
-    cp -rf "$TEMP_DIR/$SKILLS_PATH/"* "$TARGET_DIR/skills/"
+    cp -Rf "$TEMP_DIR/$SKILLS_PATH/"* "$TARGET_DIR/skills/"
     SKILL_COUNT=$(find "$TARGET_DIR/skills" -mindepth 1 -maxdepth 1 ! -name ".*" 2>/dev/null | wc -l)
     log "Installed $SKILL_COUNT skills"
 else
@@ -53,7 +53,7 @@ fi
 # Copy rules
 if [[ -d "$TEMP_DIR/$RULES_PATH" ]]; then
     log "Installing rules to $TARGET_DIR/rules/"
-    cp -rf "$TEMP_DIR/$RULES_PATH/"* "$TARGET_DIR/rules/"
+    cp -Rf "$TEMP_DIR/$RULES_PATH/"* "$TARGET_DIR/rules/"
     RULE_COUNT=$(find "$TARGET_DIR/rules" -mindepth 1 -maxdepth 1 ! -name ".*" 2>/dev/null | wc -l)
     log "Installed $RULE_COUNT rule files"
 else

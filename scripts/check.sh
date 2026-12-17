@@ -79,7 +79,7 @@ if [ ${#changed[@]} -gt 0 ]; then
     esac
 fi
 
-if printf '%s\n' "${changed[@]}" | grep -qE '\.(ts|tsx|mts|cts)$'; then
+if grep -qE '\.(ts|tsx|mts|cts)$' < <(printf '%s\n' "${changed[@]}"); then
     step "typecheck (tsc)" bun run --silent typecheck
 fi
 

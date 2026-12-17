@@ -169,9 +169,9 @@ clear_node_modules() {
 find_timeout() {
     timeout_cmd=""
     if command -v timeout >/dev/null 2>&1; then
-        timeout_cmd=timeout
+        timeout_cmd="timeout"
     elif command -v gtimeout >/dev/null 2>&1; then
-        timeout_cmd=gtimeout
+        timeout_cmd="gtimeout"
     fi
 }
 

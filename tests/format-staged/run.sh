@@ -99,7 +99,7 @@ put() { # put <path> <content>
   printf '%s' "$2" >"$REPO/$1"
 }
 stage() { git -C "$REPO" add -- "$@"; }
-out_has() { printf '%s' "$OUT" | grep -qF -- "$1"; }
+out_has() { grep -qF -- "$1" <<<"$OUT"; }
 eq() { [ "$1" = "$2" ]; }
 
 # partial_stage <path> <index content> <worktree content>

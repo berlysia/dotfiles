@@ -55,7 +55,7 @@ DECLARED_PLUGIN_LIST=$(echo "$DECLARED" | jq -r '.plugins[]')
 EXTRA_PLUGINS=()
 while IFS= read -r id; do
     [ -z "$id" ] && continue
-    if ! echo "$DECLARED_PLUGIN_LIST" | grep -qxF "$id"; then
+    if ! grep -qxF "$id" <<<"$DECLARED_PLUGIN_LIST"; then
         EXTRA_PLUGINS+=("$id")
     fi
 done < <(echo "$ACTUAL_PLUGINS" | jq -r '.[].id')

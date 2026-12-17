@@ -83,7 +83,7 @@ while IFS= read -r name; do
         *) fail "the zip has an entry outside lindera-unidic/" ;;
     esac
 done < <(unzip -Z1 "$zip")
-if unzip -Z "$zip" | grep -q '^l'; then
+if grep -q '^l' < <(unzip -Z "$zip"); then
     fail "the zip has a symlink entry"
 fi
 

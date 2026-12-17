@@ -69,7 +69,7 @@ network_access = true
 EOF
 
 DEFAULT_PATH_OUTPUT=$("$TEMP_REPO/scripts/check-codex-config.sh" 2>&1 || true)
-if printf '%s' "$DEFAULT_PATH_OUTPUT" | grep -q "Config is properly formatted"; then
+if grep -q "Config is properly formatted" <<<"$DEFAULT_PATH_OUTPUT"; then
     test_pass
 else
     test_fail "Check script did not read default home/dot_codex/.config.toml"

@@ -107,7 +107,7 @@ flock_helper="$share/lib/flock.pl"
 launchd_running() {
     local output
     output=$(launchctl print "$1" 2>/dev/null) || return 1
-    printf '%s\n' "$output" | grep -Eq '^[[:space:]]*state = running[[:space:]]*$'
+    grep -Eq '^[[:space:]]*state = running[[:space:]]*$' <<<"$output"
 }
 
 # Why lock looks at both launchd domains instead of the configured one: a job
@@ -279,7 +279,7 @@ unlock_org() {
 }
 
 ghtkn_running() {
-    GHTKN_BACKEND=agent ghtkn info 2>/dev/null | grep -q '"running": true'
+    grep -q '"running": true' < <(GHTKN_BACKEND=agent ghtkn info 2>/dev/null)
 }
 
 lock_ghtkn() {

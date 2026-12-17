@@ -42,7 +42,7 @@ assert_no_dir() { if [[ ! -e "$1" ]]; then record "PASS $2"; else record "FAIL $
 # "removed" means the directory is gone and git no longer lists it.
 assert_removed() {
   local listed=no
-  if git -C "$REPO" worktree list --porcelain | grep -qxF "worktree $1"; then listed=yes; fi
+  if grep -qxF "worktree $1" < <(git -C "$REPO" worktree list --porcelain); then listed=yes; fi
   if [[ ! -e "$1" && "$listed" == no ]]; then record "PASS $2"; else record "FAIL $2 (not removed: $1, listed: $listed)"; fi
 }
 assert_kept() { assert_dir "$1" "$2"; }
@@ -213,7 +213,7 @@ hold_cwd() {
     if [[ -d "/proc/$pid" ]]; then
       cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null || true)
       if [[ "$cwd" == "$1" ]]; then seen=1; fi
-    elif lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep -qxF "n$1"; then
+    elif grep -qxF "n$1" < <(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null); then
       seen=1
     fi
     if [[ $seen -eq 0 ]]; then sleep 0.1; fi

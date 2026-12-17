@@ -2914,7 +2914,7 @@ test_hostile_stderr_never_reaches_the_terminal() {
   { printf 'dotfiles-feedback: x\033[31m'; printf '\233'; printf 'a%.0s' $(seq 1 300); printf '\n'; } >"$TMP_ROOT/err"
   local err; err=$(STUB_FEEDBACK_EXIT=1 STUB_FEEDBACK_STDOUT_FILE=/dev/null STUB_FEEDBACK_STDERR_FILE="$TMP_ROOT/err" feedback_state agent-f-000000)
   assert_contains "$err" "dotfiles-feedback: unexpected output" "replaced by the fixed sentence"
-  if printf '%s' "$err" | LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177-\377]')"; then record "FAIL control characters leaked"; else record "PASS no control characters in the warning"; fi
+  if LC_ALL=C grep -q "$(printf '[\001-\010\013-\037\177-\377]')" <<<"$err"; then record "FAIL control characters leaked"; else record "PASS no control characters in the warning"; fi
 }
 test_stdout_with_a_reason_or_leftovers_is_warned_in_a_fixed_shape() {
   local line err
