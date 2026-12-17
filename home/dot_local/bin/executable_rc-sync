@@ -75,6 +75,37 @@ if [[ "$command" == restart ]]; then
     exit 1
   done
 fi
+
+codex_daemon() {
+  local daemon
+  daemon="$(codex app-server daemon version 2>/dev/null | jq -er '.status | select(. == "running" or . == "stopped")' 2>/dev/null || true)"
+  echo "${daemon:-unknown}"
+}
+print_codex_status() { # <unit state>
+  local daemon setting
+  daemon="$(codex_daemon)"
+  setting="$(jq -er '.remoteControlEnabled | select(type == "boolean") | tostring' "$HOME/.codex/app-server-daemon/settings.json" 2>/dev/null || true)"
+  setting="${setting:-unknown}"
+  printf 'codex                    unit=%s daemon=%s remoteControlEnabled=%s' "$1" "$daemon" "$setting"
+  if [[ "$1" != active || "$daemon" != running || "$setting" != true ]]; then
+    printf ' (rc-sync restart codex)'
+  fi
+  printf '\n'
+}
+print_agy_status() { # <unit state> <enabled state>
+  printf 'agy                      unit=%s enabled=%s' "$1" "$2"
+  if [[ "$1" != active || "$2" != enabled ]]; then
+    printf ' (rc-sync)'
+  fi
+  printf '\n'
+}
+print_unmanaged() { # <codex|agy>
+  case "$1" in
+    codex) echo 'codex                    not managed; create ~/.config/rc/codex for auto-start only (remote control settings are unchanged)' ;;
+    agy) echo 'agy                      not managed; create ~/.config/rc/agy for auto-start' ;;
+  esac
+}
+
 if ((${#listed[@]})) || [[ -f "$marker" ]] || [[ -f "$agy_marker" ]]; then
   linger="$(loginctl show-user "${USER:-$(id -un)}" -p Linger --value 2>/dev/null || true)"
   if [[ "$linger" != yes ]]; then
@@ -92,32 +123,17 @@ if [[ "$command" == status ]]; then
     printf '%-24s %s\n' "$n" "$(systemctl --user is-active "claude-rc@$n.service" || true)"
   done
   if [[ ! -f "$marker" ]]; then
-    echo 'codex                    not managed; create ~/.config/rc/codex for auto-start only (remote control settings are unchanged)'
+    print_unmanaged codex
   else
     unit="$(systemctl --user is-active codex-rc.service 2>/dev/null || true)"
-    unit="${unit:-unknown}"
-    daemon="$(codex app-server daemon version 2>/dev/null | jq -er '.status | select(. == "running" or . == "stopped")' 2>/dev/null || true)"
-    daemon="${daemon:-unknown}"
-    setting="$(jq -er '.remoteControlEnabled | select(type == "boolean") | tostring' "$HOME/.codex/app-server-daemon/settings.json" 2>/dev/null || true)"
-    setting="${setting:-unknown}"
-    printf 'codex                    unit=%s daemon=%s remoteControlEnabled=%s' "$unit" "$daemon" "$setting"
-    if [[ "$unit" != active || "$daemon" != running || "$setting" != true ]]; then
-      printf ' (rc-sync restart codex)'
-    fi
-    printf '\n'
+    print_codex_status "${unit:-unknown}"
   fi
   if [[ ! -f "$agy_marker" ]]; then
-    echo 'agy                      not managed; create ~/.config/rc/agy for auto-start'
+    print_unmanaged agy
   else
     unit="$(systemctl --user is-active "$agy_unit" 2>/dev/null || true)"
-    unit="${unit:-unknown}"
     state="$(systemctl --user is-enabled "$agy_unit" 2>/dev/null || true)"
-    state="${state:-unknown}"
-    printf 'agy                      unit=%s enabled=%s' "$unit" "$state"
-    if [[ "$unit" != active || "$state" != enabled ]]; then
-      printf ' (rc-sync)'
-    fi
-    printf '\n'
+    print_agy_status "${unit:-unknown}" "${state:-unknown}"
   fi
   exit 0
 fi
