@@ -302,12 +302,14 @@ cmd_run() {
     tee "$log" <"$fifo" >&2 &
     tee_pid=$!
     # chezmoi-tty-guard puts the terminal settings back if anything in the apply left them changed;
-    # the per-script guards started from chezmoi's config log to the same file.
+    # the per-script guards started from chezmoi's config log to the same file. CHAIN=new has them
+    # also catch a change between two scripts; a value left in the caller's shell is never used.
     export CHEZMOI_TTY_GUARD_LOG="$STATE_DIR/tty-changes.log"
+    unset CHEZMOI_TTY_GUARD_CHAIN
     tty_before="$(count_lines "$CHEZMOI_TTY_GUARD_LOG")"
     guard="$(command -v chezmoi-tty-guard 2>/dev/null)" || guard=""
     if [ -n "$guard" ]; then
-        "$guard" run "chezmoi $sub" -- "$chezmoi" "$@" 2>"$fifo"
+        CHEZMOI_TTY_GUARD_CHAIN=new "$guard" run "chezmoi $sub" -- "$chezmoi" "$@" 2>"$fifo"
     else
         "$chezmoi" "$@" 2>"$fifo"
     fi
