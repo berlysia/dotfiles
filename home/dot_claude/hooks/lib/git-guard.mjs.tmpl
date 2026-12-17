@@ -1,0 +1,2 @@
+{{- /* The same file as the projects-instructions plugin hook, so the two cannot drift. */ -}}
+{{ include (joinPath .chezmoi.workingTree "plugins/projects-instructions/hooks/git-guard.mjs") | trim }}
