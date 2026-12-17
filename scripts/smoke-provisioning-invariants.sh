@@ -647,7 +647,7 @@ m9="$(m_home m9)"
 m9_out="$(env APM_STUB_NO_VERSION=1 PATH="${m_stub}:/usr/bin:/bin" HOME="$m9" "$M_BASH" "$m_rendered" 2>&1)" || true
 if [ "$(m_installs "$m9")" = "1" ] && [ ! -e "${m9}/.apm/.install-state" ] &&
   [ ! -e "${m9}/.claude/.apm-skills-install-failed" ] &&
-  printf '%s\n' "$m9_out" | grep -q 'Could not read the apm version'; then
+  grep -q 'Could not read the apm version' <<<"$m9_out"; then
   pass "M9: without a version line apm install runs, no state is written, and a WARNING says why"
 else
   fail "M9: installs=$(m_installs "$m9"), state or marker unexpected"
@@ -1033,8 +1033,8 @@ if [ -z "$g_excludes" ]; then
   # Guard against failing open: an empty pattern makes `grep -qF` match
   # anything, which would let this assertion pass while the property is gone.
   fail "G: root bunfig.toml has no minimumReleaseAgeExcludes line to propagate"
-elif printf '%s\n' "$g_rendered" | grep -qF 'minimumReleaseAge = 604800' &&
-  printf '%s\n' "$g_rendered" | grep -qF "$g_excludes"; then
+elif grep -qF 'minimumReleaseAge = 604800' <<<"$g_rendered" &&
+  grep -qF "$g_excludes" <<<"$g_rendered"; then
   pass "G: deployed bunfig carries the root minimumReleaseAge settings"
 else
   fail "G: deployed bunfig lost the root minimumReleaseAge settings"

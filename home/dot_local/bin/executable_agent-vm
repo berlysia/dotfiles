@@ -382,7 +382,7 @@ cmd_fetch_browsers() { # [--force] [--from-apply <working tree>]  (spec K2)
   bin=$(cd "$build" && find . \( -path './chromium_headless_shell-*/chrome-linux/headless_shell' \
     -o -path './chromium_headless_shell-*/chrome-headless-shell-linux-arm64/chrome-headless-shell' \) -type f 2>/dev/null) || bin=""
   bin=${bin#./}
-  if [[ -z "$bin" || "$bin" == *$'\n'* ]] || ! file "$build/$bin" 2>/dev/null | grep -q 'ELF 64-bit.*aarch64'; then
+  if [[ -z "$bin" || "$bin" == *$'\n'* ]] || ! grep -q 'ELF 64-bit.*aarch64' < <(file "$build/$bin" 2>/dev/null); then
     rm -rf "$build"; fetch_fail "$id" "the downloaded browser is not a single linux-arm64 ELF"; return 1
   fi
   rev=${bin%%/*}; rev=${rev##*-}
@@ -2312,7 +2312,7 @@ cmd_env_edit() {
 cmd_env_adopt() { # old_machine
   local old=$1 new
   [[ -n "$old" ]] || die "usage: agent-vm env adopt <machine>"
-  orphaned_env_machines | grep -qx "$old" || die "$old is not an orphaned env file (its repo still exists or it has no env file)"
+  grep -qx "$old" < <(orphaned_env_machines) || die "$old is not an orphaned env file (its repo still exists or it has no env file)"
   new=$(derive_machine_name "$(resolve_repo_root)")
   [[ ! -e "$AGENT_VM_CONFIG_DIR/repos/$new.env.1password" ]] || die "this repo already has an env file"
   # Checked before anything moves, so a refusal leaves both machines as they were.

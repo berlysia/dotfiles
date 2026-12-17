@@ -67,8 +67,8 @@ classify_path() {
     *.sh.tmpl) echo tmpl ;;
     *.sh) echo sh ;;
     *)
-      if head -n 1 -- "$path" 2>/dev/null |
-        grep -qE '^#!.*[/ ](bash|sh|dash|ksh)$|^#!.*env +(bash|sh)'; then
+      if grep -qE '^#!.*[/ ](bash|sh|dash|ksh)$|^#!.*env +(bash|sh)' \
+        < <(head -n 1 -- "$path" 2>/dev/null); then
         echo shebang
       else
         echo skip

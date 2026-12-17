@@ -29,7 +29,7 @@ import type {
   PartOfSpeech,
 } from "./contract.ts";
 
-export const LINDERA_VERSION = "7.3.0";
+export const LINDERA_VERSION = "7.4.0";
 
 // Only lindera is listed. The native package for the platform is not: listing it
 // would make the checker hash differ per OS. Its bytes are fixed by the integrity
@@ -57,7 +57,7 @@ export const DICTIONARY_FILE_HASHES: Readonly<Record<string, string>> = {
   "matrix.mtx":
     "877844021e97b81429972fa3bc327f9b343112ff3d19a767a582a29dd4d1e3aa",
   "metadata.json":
-    "a53e3514c8444445102b6f95d7d0a929d76ba4b3e2cc07d2156f8fcb8a02665d",
+    "a37c63ea0dec54013d30849af9e602f0c51bec8592a4a17bfa69dee8a6b09858",
   "unk.bin": "bb56ce6a509341e1b4ee276eda917e176684989931acac1e7f3c4f1038c481f0",
 };
 

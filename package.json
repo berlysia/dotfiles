@@ -42,13 +42,13 @@
   },
   "dependencies": {
     "@playwright/mcp": "0.0.86",
-    "chrome-devtools-mcp": "1.15.0"
+    "chrome-devtools-mcp": "1.16.0"
   },
   "devDependencies": {
     "@berlysia/shiori": "0.3.0",
     "@mizchi/lsmcp": "0.10.0",
     "@types/node": "26.6.11",
-    "fallow": "3.52.0",
+    "fallow": "3.56.0",
     "fast-check": "4.11.0",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",

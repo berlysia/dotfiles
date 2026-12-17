@@ -99,7 +99,7 @@ test_text_goes_to_stdin_only() {
     for a in generate --stdin --no-interactive -m gemini-3.8-flash; do
         if has_arg "$a"; then pass "argument $a is passed"; else fail "argument $a is missing"; fi
     done
-    if system_value | grep -Fq '対象です'; then fail "target text leaked into --system"; else pass "target text is not in --system"; fi
+    if grep -Fq '対象です' < <(system_value); then fail "target text leaked into --system"; else pass "target text is not in --system"; fi
     assert_eq "polished text" "$OUT" "stdout is the stub reply"
 }
 
