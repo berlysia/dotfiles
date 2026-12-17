@@ -20,7 +20,7 @@ const domainTemplate = join(root, "home/dot_config/rc/launchd-domain.tmpl");
 const uid = process.getuid();
 const claude = (name) => `com.berlysia.claude-rc.${name}`;
 const CODEX = "com.berlysia.codex-rc";
-const AGY = "com.antigravity.remote-control";
+const AGY = "com.google.antigravity-cli-daemon";
 // What launchctl shows for a job this process runs in: the CLI is started as its child.
 const OWN = `\tstate = running\n\tpid = ${process.pid}\n`;
 

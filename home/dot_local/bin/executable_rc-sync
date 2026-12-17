@@ -30,6 +30,8 @@ On macOS the services are launchd jobs. rc-sync writes their plists to
 ~/Library/Logs/codex-rc.log. A project shown as "inactive (exit 1)" is often not
 trusted yet: run claude once in its directory. "config error" means its line in
 claude-projects is wrong: fix it, then run rc-sync restart <name>.
+agy registers its own job in the gui domain, which exists only while you are
+logged in at the screen. Log: ~/Library/Logs/antigravity-cli-daemon.log
 
 Exit codes:
   0  done
@@ -130,7 +132,7 @@ agents="$HOME/Library/LaunchAgents"
 logs="$HOME/Library/Logs"
 claude_prefix=com.berlysia.claude-rc.
 codex_label=com.berlysia.codex-rc
-agy_label=com.antigravity.remote-control # agy writes and owns this plist
+agy_label=com.google.antigravity-cli-daemon # agy writes and owns this plist
 status=0
 
 fail() {

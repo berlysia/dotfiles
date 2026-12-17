@@ -28,15 +28,12 @@ agy の daemon は、agy にログインしている Google アカウントか�
 3. `rc-sync status` の agy 行が `unit=active enabled=enabled` になることを確認する
 4. `agy remote-control status` に表示されるインスタンス名を、https://antigravity.google.com で確認する
 
-## サーバ用の Mac で有効にする
+## サーバ用の Mac で確かめること
 
-macOS では `rc-sync` が launchd の job を登録する。仕組みとログの場所は `rc-sync --help` にある。
+claude、codex、agy は launchd の job として稼働している。仕組みとログの場所は `rc-sync --help` にある。次の 2 つは確かめていない。
 
-1. 本体 checkout を更新して `chezmoi apply` を実行し、`~/.config/rc/launchd-domain` が `user` になっていることを確認する
-2. 登録するプロジェクトを決め、各ディレクトリで `claude` を一度起動して信頼させる。`~/.config/rc/claude-projects` に書いて `rc-sync` を実行し、`rc-sync status` が `active` になることを確認する
-3. codex は、上の「ほかのマシンで codex を有効にする」の 2 から 5 を行う。`remoteControlEnabled` の記録がないため、動いている daemon が再起動する可能性がある
-4. agy は、上の「ほかのマシンで agy を有効にする」を行う。登録後に `~/Library/LaunchAgents/com.antigravity.remote-control.plist` があることを確認する。この名前は agy のバイナリにある文字列からの推定で、違っていれば `rc-sync` の `agy_label` を直す。直すまでは、`rc-sync` のたびに agy が登録し直される
-5. 再起動してディスクのロックを解く。画面のログインはせず、SSH から `rc-sync status` を確認する。claude と agy の認証情報をこの状態で読めるかは確かめていない
+- スマートフォンなどから、claude の各プロジェクト、codex、agy に接続できること。`rc-sync status` は接続状態までは確認しない
+- 再起動してディスクのロックを解いた後、画面にログインしない状態で SSH から `rc-sync status` を実行し、claude と codex が `active` になること。claude の認証情報をこの状態で読めるかも、ここで分かる。agy は画面にログインしている間だけ存在する `gui` ドメインに自分の job を登録するため、ログインするまで動かない見込みである
 
 ## 最終テスト
 
