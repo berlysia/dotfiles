@@ -46,6 +46,7 @@ function fixture(t) {
     PATH: `${bin}:/usr/bin:/bin`,
     USER: "tester",
     RC_CONFIG_DIR: config,
+    RC_SYNC_BACKEND: "systemd",
     LOG: log,
   };
   const run = (args = [], extra = {}) =>

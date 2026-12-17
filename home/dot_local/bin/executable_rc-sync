@@ -24,12 +24,30 @@ Create ~/.config/rc/agy to register agy remote-control for auto-start at boot
 rc-sync unregisters it (agy remote-control stop), which drops live agy sessions.
 Once registered, rc-sync only enables and starts the unit, which never restarts it.
 
+On macOS the services are launchd jobs. rc-sync writes their plists to
+~/Library/LaunchAgents and loads them into the domain named in
+~/.config/rc/launchd-domain. Logs: ~/Library/Logs/claude-rc.<name>.log and
+~/Library/Logs/codex-rc.log. A project shown as "inactive (exit 1)" is often not
+trusted yet: run claude once in its directory. "config error" means its line in
+claude-projects is wrong: fix it, then run rc-sync restart <name>.
+
 Exit codes:
   0  done
-  1  obsolete configuration, invalid restart target, or agy not found
+  1  obsolete configuration, invalid restart target, or agy not found;
+     on macOS also an invalid launchd domain, or a job that could not be
+     loaded, stopped or restarted (the other jobs are still processed)
 HELP
   exit 0
 fi
+
+case "${RC_SYNC_BACKEND:-$(uname -s)}" in
+  launchd | Darwin) backend=launchd ;;
+  systemd | Linux) backend=systemd ;;
+  *)
+    echo "rc-sync: unsupported service manager '${RC_SYNC_BACKEND:-$(uname -s)}'" >&2
+    exit 1
+    ;;
+esac
 
 command="${1:-}"
 config="${RC_CONFIG_DIR:-$HOME/.config/rc}"
@@ -75,6 +93,418 @@ if [[ "$command" == restart ]]; then
     exit 1
   done
 fi
+
+codex_daemon() {
+  local daemon
+  daemon="$(codex app-server daemon version 2>/dev/null | jq -er '.status | select(. == "running" or . == "stopped")' 2>/dev/null || true)"
+  echo "${daemon:-unknown}"
+}
+print_codex_status() { # <unit state>
+  local daemon setting
+  daemon="$(codex_daemon)"
+  setting="$(jq -er '.remoteControlEnabled | select(type == "boolean") | tostring' "$HOME/.codex/app-server-daemon/settings.json" 2>/dev/null || true)"
+  setting="${setting:-unknown}"
+  printf 'codex                    unit=%s daemon=%s remoteControlEnabled=%s' "$1" "$daemon" "$setting"
+  if [[ "$1" != active || "$daemon" != running || "$setting" != true ]]; then
+    printf ' (rc-sync restart codex)'
+  fi
+  printf '\n'
+}
+print_agy_status() { # <unit state> <enabled state>
+  printf 'agy                      unit=%s enabled=%s' "$1" "$2"
+  if [[ "$1" != active || "$2" != enabled ]]; then
+    printf ' (rc-sync)'
+  fi
+  printf '\n'
+}
+print_unmanaged() { # <codex|agy>
+  case "$1" in
+    codex) echo 'codex                    not managed; create ~/.config/rc/codex for auto-start only (remote control settings are unchanged)' ;;
+    agy) echo 'agy                      not managed; create ~/.config/rc/agy for auto-start' ;;
+  esac
+}
+
+# --- launchd (macOS) ---------------------------------------------------------
+
+agents="$HOME/Library/LaunchAgents"
+logs="$HOME/Library/Logs"
+claude_prefix=com.berlysia.claude-rc.
+codex_label=com.berlysia.codex-rc
+agy_label=com.antigravity.remote-control # agy writes and owns this plist
+status=0
+
+fail() {
+  echo "rc-sync: $1" >&2
+  status=1
+}
+
+# This process and its ancestors, one "<pid> <command>" per line.
+# Not XPC_SERVICE_NAME: it is "0" for jobs in the user domain.
+own_ancestors() {
+  if [[ -z "${ancestors:-}" ]]; then
+    ancestors="$(ps -axo pid=,ppid=,command= | awk -v pid="$$" '
+      { p = $1; parent[p] = $2; $1 = $2 = ""; command[p] = $0 }
+      END { while (pid > 1 && (pid in parent)) { print pid command[pid]; pid = parent[pid] } }')"
+  fi
+}
+is_own_job() { # for the job that was probed last
+  local pid
+  pid="$(job_field pid)"
+  [[ -n "$pid" ]] || return 1
+  own_ancestors
+  [[ $'\n'"$ancestors" == *$'\n'"$pid "* ]]
+}
+# The codex job has exited by the time the daemon runs sessions, so look for the daemon itself.
+is_inside_codex_daemon() {
+  own_ancestors
+  [[ "$ancestors" == */app-server-daemon/* ]]
+}
+
+# Why not treat every failure as "not loaded": loading or removing a job on a
+# wrong guess could leave a Remote Control server running unnoticed.
+probe() { # <domain kind> <label>; 0 loaded (output in job_info), 1 not loaded, 2 unknown
+  local rc=0
+  job_info="$(launchctl print "$1/$uid/$2" 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    113) return 1 ;; # no such job
+    125) [[ "$1" == "$domain_kind" ]] || return 1 ;; # no such domain (no GUI session)
+  esac
+  return 2
+}
+
+# agy picks the domain of its own job, so look in both.
+probe_agy() { # like probe; the domain kind is left in agy_kind
+  local rc unknown=0
+  for agy_kind in user gui; do
+    rc=0
+    probe "$agy_kind" "$agy_label" || rc=$?
+    case "$rc" in
+      0) return 0 ;;
+      2) unknown=1 ;;
+    esac
+  done
+  ((unknown == 0)) || return 2
+  return 1
+}
+
+job_field() { awk -F ' = ' -v key="$1" '$1 == "\t" key { print $2; exit }' <<<"$job_info"; }
+
+# Not a bash substitution: from bash 5.2 an & in the replacement means the match.
+xml_escape() {
+  case "$1" in
+    *[\&\<\>]*) printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+render_plist() { # <label> <stdout> <stderr> <extra xml> <program argument...>
+  local label="$1" out="$2" err="$3" extra="$4" arg home
+  shift 4
+  home="$(xml_escape "$HOME")"
+  cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$label</string>
+    <key>ProgramArguments</key>
+    <array>
+PLIST
+  for arg in "$@"; do
+    printf '        <string>%s</string>\n' "$(xml_escape "$arg")"
+  done
+  cat <<PLIST
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>$home/.local/share/gh-auth/bin:$home/.local/bin:$home/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>HOME</key>
+        <string>$home</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>$(xml_escape "$out")</string>
+    <key>StandardErrorPath</key>
+    <string>$(xml_escape "$err")</string>
+PLIST
+  if [[ "$domain_kind" == user ]]; then
+    printf '    <key>LimitLoadToSessionType</key>\n    <string>Background</string>\n'
+  fi
+  printf '%s\n</dict>\n</plist>\n' "$extra"
+}
+
+# launchd cannot exempt one exit status from KeepAlive. The wrapper turns a
+# configuration error (64) into success, which SuccessfulExit=false does not
+# restart, and every other exit into a failure, which it does.
+# shellcheck disable=SC2016  # expanded by the job's shell, not here
+claude_wrapper='"$HOME/.local/bin/claude-rc-launch" "$1"; [ "$?" -ne 64 ] || exit 0; exit 1'
+render_claude() { # <name>
+  render_plist "$claude_prefix$1" /dev/null "$logs/claude-rc.$1.log" \
+    "    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>60</integer>" \
+    /bin/bash -c "$claude_wrapper" claude-rc-launch "$1"
+}
+# `start` leaves the daemon behind and exits; without AbandonProcessGroup launchd
+# would kill the daemon together with the finished job.
+render_codex() {
+  render_plist "$codex_label" "$logs/codex-rc.log" "$logs/codex-rc.log" \
+    "    <key>AbandonProcessGroup</key>
+    <true/>" \
+    /usr/bin/env codex remote-control start
+}
+
+write_plist() { # <path> <content>
+  local tmp
+  tmp="$(mktemp "$agents/.rc-sync.XXXXXX")" || return 1
+  if printf '%s\n' "$2" >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$1"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+unload() { # <label>; waits until launchd has let go of the job
+  local rc=0 state waited=0
+  launchctl bootout "$domain/$1" || rc=$?
+  while :; do
+    state=0
+    probe "$domain_kind" "$1" || state=$?
+    ((state != 1)) || return 0
+    # 36: the job is still shutting down.
+    ((state == 0 && (rc == 0 || rc == 36) && waited < 35)) || return 1
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
+ensure_job() { # <label> <plist content>
+  local label="$1" content="$2" plist="$agents/$1.plist" state=0
+  if [[ -L "$plist" ]]; then
+    fail "$label: $plist is a symbolic link; not writing to it"
+    return 0
+  fi
+  probe "$domain_kind" "$label" || state=$?
+  if ((state == 2)); then
+    fail "$label: cannot read its state in $domain; left as it is"
+    return 0
+  fi
+  if [[ ! -f "$plist" || "$(cat "$plist")" != "$content" ]]; then
+    if ((state == 0)); then
+      if is_own_job; then
+        fail "$label: its plist changed but this shell runs inside the job; run rc-sync from another terminal"
+        return 0
+      fi
+      if ! unload "$label"; then
+        fail "$label: could not be stopped for reloading; run rc-sync again"
+        return 0
+      fi
+      state=1
+    fi
+    if ! write_plist "$plist" "$content"; then
+      fail "$label: could not write $plist"
+      return 0
+    fi
+  fi
+  if ((state == 1)); then
+    echo "load: $label"
+    launchctl bootstrap "$domain" "$plist" || fail "$label: could not be loaded into $domain"
+  fi
+}
+
+# The plist is removed last: while it exists, the next rc-sync tries again.
+remove_job() { # <label>
+  local label="$1" state=0
+  probe "$domain_kind" "$label" || state=$?
+  if ((state == 2)); then
+    fail "$label: cannot read its state in $domain; it may still be running"
+    return 0
+  fi
+  if is_own_job; then
+    fail "$label: no longer configured but this shell runs inside the job; run rc-sync from another terminal"
+    return 0
+  fi
+  echo "remove: $label"
+  if ((state == 0)) && ! unload "$label"; then
+    fail "$label: could not be stopped and may still be running; run rc-sync again"
+    return 0
+  fi
+  rm -f "$agents/$label.plist" || fail "$label: could not remove its plist"
+}
+
+launchd_installed() { # names of the claude jobs that have a plist
+  local f n
+  for f in "$agents/$claude_prefix"*.plist; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    n="${f##*/"$claude_prefix"}"
+    echo "${n%.plist}"
+  done
+}
+
+launchd_status() {
+  local n state code text
+  for n in $({ printf '%s\n' ${listed[@]+"${listed[@]}"}; launchd_installed; } | sort -u); do
+    state=0
+    probe "$domain_kind" "$claude_prefix$n" || state=$?
+    case "$state" in
+      1) text='not loaded' ;;
+      2) text=unknown ;;
+      *)
+        code="$(job_field 'last exit code')"
+        code="${code%%:*}"
+        if [[ "$(job_field state)" == running ]]; then
+          text=active
+        elif [[ "$code" == 0 ]]; then
+          text='config error'
+        elif [[ "$code" =~ ^[0-9]+$ ]]; then
+          text="inactive (exit $code)"
+        else
+          text=inactive
+        fi
+        ;;
+    esac
+    [[ "$text" == active ]] || text="$text; log: $logs/claude-rc.$n.log"
+    printf '%-24s %s\n' "$n" "$text"
+  done
+  if [[ ! -f "$marker" ]]; then
+    print_unmanaged codex
+  else
+    state=0
+    probe "$domain_kind" "$codex_label" || state=$?
+    # The job only starts the daemon and exits, so being loaded is its healthy state.
+    case "$state" in 0) text=active ;; 1) text='not loaded' ;; *) text=unknown ;; esac
+    print_codex_status "$text"
+  fi
+  if [[ ! -f "$agy_marker" ]]; then
+    print_unmanaged agy
+  else
+    state=0
+    probe_agy || state=$?
+    case "$state" in
+      0) if [[ "$(job_field state)" == running ]]; then text=active; else text=inactive; fi ;;
+      1) text='not loaded' ;;
+      *) text=unknown ;;
+    esac
+    if [[ -f "$agents/$agy_label.plist" ]]; then
+      print_agy_status "$text" enabled
+    else
+      print_agy_status "$text" disabled
+    fi
+  fi
+}
+
+# -k only for a running job: on one that exited less than ThrottleInterval ago it
+# never returns, while a plain kickstart starts the job once the interval is over.
+kickstart() { # <service target> <1 if running>
+  if (($2)); then
+    launchctl kickstart -k "$1"
+  else
+    launchctl kickstart "$1"
+  fi
+}
+
+launchd_restart() {
+  local n label kind state running self=""
+  for n in ${targets[@]+"${targets[@]}"}; do
+    kind="$domain_kind"
+    state=0
+    case "$n" in
+      codex) label="$codex_label"; probe "$kind" "$label" || state=$? ;;
+      agy) label="$agy_label"; probe_agy || state=$?; kind="$agy_kind" ;;
+      *) label="$claude_prefix$n"; probe "$kind" "$label" || state=$? ;;
+    esac
+    if ((state != 0)); then
+      fail "$label: not loaded or its state cannot be read; run rc-sync first"
+      continue
+    fi
+    if [[ "$n" == codex ]]; then
+      # The job only starts the daemon, so a running one has to be stopped first.
+      if is_inside_codex_daemon; then
+        fail "$label: this shell runs inside the codex daemon; restart it from another terminal"
+        continue
+      fi
+      codex remote-control stop || true
+    elif is_own_job; then
+      self="$kind/$uid/$label"
+      continue
+    fi
+    running=0
+    [[ "$(job_field state)" != running ]] || running=1
+    echo "restart: $label (waits up to 60 seconds if it was started less than a minute ago)"
+    kickstart "$kind/$uid/$label" "$running" || fail "$label: could not be restarted"
+  done
+  if [[ -n "$self" ]]; then
+    echo "restart: $self (last; this shell runs inside it and will be killed)"
+    kickstart "$self" 1 || fail "$self: could not be restarted"
+  fi
+}
+
+launchd_sync() {
+  local n state
+  mkdir -p "$agents" "$logs"
+  for n in $(launchd_installed); do
+    [[ " ${listed[*]+${listed[*]}} " == *" $n "* ]] || remove_job "$claude_prefix$n"
+  done
+  for n in ${listed[@]+"${listed[@]}"}; do
+    ensure_job "$claude_prefix$n" "$(render_claude "$n")"
+  done
+  if [[ -f "$marker" ]]; then
+    ensure_job "$codex_label" "$(render_codex)"
+  elif [[ -e "$agents/$codex_label.plist" ]]; then
+    if codex remote-control stop || [[ "$(codex_daemon)" == stopped ]]; then
+      remove_job "$codex_label"
+    else
+      fail "codex: the daemon could not be stopped and may still accept remote control; run rc-sync again"
+    fi
+  fi
+  # `agy remote-control start` restarts a running daemon, so it only registers a missing job.
+  if [[ -f "$agy_marker" ]]; then
+    if [[ ! -f "$agents/$agy_label.plist" ]]; then
+      echo "register: agy"
+      agy remote-control start || fail "agy: could not be registered"
+    else
+      state=0
+      probe_agy || state=$?
+      case "$state" in
+        1)
+          echo "load: $agy_label"
+          launchctl bootstrap "$domain" "$agents/$agy_label.plist" || fail "agy: could not be loaded into $domain"
+          ;;
+        2) fail "agy: cannot read the state of $agy_label; left as it is" ;;
+      esac
+    fi
+  elif [[ -f "$agents/$agy_label.plist" ]]; then
+    echo "unregister: agy"
+    agy remote-control stop || fail "agy: could not be stopped and may still accept remote control"
+  fi
+}
+
+if [[ "$backend" == launchd ]]; then
+  domain_kind="$(cat "$config/launchd-domain" 2>/dev/null || true)"
+  if [[ "$domain_kind" != user && "$domain_kind" != gui ]]; then
+    echo "rc-sync: $config/launchd-domain must contain user or gui; run chezmoi apply" >&2
+    exit 1
+  fi
+  uid="$(id -u)"
+  domain="$domain_kind/$uid"
+  case "$command" in
+    status) launchd_status ;;
+    restart) launchd_restart ;;
+    *) launchd_sync ;;
+  esac
+  exit "$status"
+fi
+
+# --- systemd (Linux) ---------------------------------------------------------
+
 if ((${#listed[@]})) || [[ -f "$marker" ]] || [[ -f "$agy_marker" ]]; then
   linger="$(loginctl show-user "${USER:-$(id -un)}" -p Linger --value 2>/dev/null || true)"
   if [[ "$linger" != yes ]]; then
@@ -92,32 +522,17 @@ if [[ "$command" == status ]]; then
     printf '%-24s %s\n' "$n" "$(systemctl --user is-active "claude-rc@$n.service" || true)"
   done
   if [[ ! -f "$marker" ]]; then
-    echo 'codex                    not managed; create ~/.config/rc/codex for auto-start only (remote control settings are unchanged)'
+    print_unmanaged codex
   else
     unit="$(systemctl --user is-active codex-rc.service 2>/dev/null || true)"
-    unit="${unit:-unknown}"
-    daemon="$(codex app-server daemon version 2>/dev/null | jq -er '.status | select(. == "running" or . == "stopped")' 2>/dev/null || true)"
-    daemon="${daemon:-unknown}"
-    setting="$(jq -er '.remoteControlEnabled | select(type == "boolean") | tostring' "$HOME/.codex/app-server-daemon/settings.json" 2>/dev/null || true)"
-    setting="${setting:-unknown}"
-    printf 'codex                    unit=%s daemon=%s remoteControlEnabled=%s' "$unit" "$daemon" "$setting"
-    if [[ "$unit" != active || "$daemon" != running || "$setting" != true ]]; then
-      printf ' (rc-sync restart codex)'
-    fi
-    printf '\n'
+    print_codex_status "${unit:-unknown}"
   fi
   if [[ ! -f "$agy_marker" ]]; then
-    echo 'agy                      not managed; create ~/.config/rc/agy for auto-start'
+    print_unmanaged agy
   else
     unit="$(systemctl --user is-active "$agy_unit" 2>/dev/null || true)"
-    unit="${unit:-unknown}"
     state="$(systemctl --user is-enabled "$agy_unit" 2>/dev/null || true)"
-    state="${state:-unknown}"
-    printf 'agy                      unit=%s enabled=%s' "$unit" "$state"
-    if [[ "$unit" != active || "$state" != enabled ]]; then
-      printf ' (rc-sync)'
-    fi
-    printf '\n'
+    print_agy_status "${unit:-unknown}" "${state:-unknown}"
   fi
   exit 0
 fi
