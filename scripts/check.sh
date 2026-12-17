@@ -16,7 +16,7 @@
 # Exit codes: 0 all passed / 1 something failed (a summary of the failures comes last).
 
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 base="${CHECK_BASE:-}"
 if [ -z "$base" ]; then
