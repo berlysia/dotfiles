@@ -8,6 +8,10 @@
 // result, so a slip gets rethought. The same command again in the same session is taken as
 // meant and becomes an ask, which leaves the decision to the person.
 //
+// The same file runs on every machine as a global hook (chezmoi copies it to
+// ~/.claude/hooks/lib/git-guard.mjs and runs it with `--everywhere`), outside Projects sessions,
+// which this plugin covers. One copy keeps the two from drifting apart.
+//
 // Bash rules only match the text, so this parses the command: `&&`, `;`, `|` and newlines
 // split it, quotes are respected (a commit message that mentions `reset --hard` is not a
 // reset), `sh -c '...'` is looked into, and git's global options (`-C dir`) are skipped.
@@ -180,23 +184,34 @@ export function decide(command, deniedBefore) {
   };
 }
 
-function statePath(env, session) {
-  const dir = join(env.HOME || homedir(), ".claude", "projects-instructions");
-  mkdirSync(join(dir, "git-guard"), { recursive: true });
+function statePath(env, session, everywhere) {
+  const dir = everywhere
+    ? join(env.HOME || homedir(), ".claude", "state", "git-guard")
+    : join(
+        env.HOME || homedir(),
+        ".claude",
+        "projects-instructions",
+        "git-guard",
+      );
+  mkdirSync(dir, { recursive: true });
   return join(
     dir,
-    "git-guard",
     `${String(session || "unknown").replace(/[^A-Za-z0-9_-]/g, "_")}.json`,
   );
 }
 
-export function run(input, { env = process.env } = {}) {
-  if (env.CLAUDE_CODE_PROJECTS_SESSION !== "1") return null;
+/**
+ * `everywhere`: run as the global hook. It then skips Projects sessions, where the plugin
+ * runs, so a command is not counted twice.
+ */
+export function run(input, { env = process.env, everywhere = false } = {}) {
+  const projects = env.CLAUDE_CODE_PROJECTS_SESSION === "1";
+  if (projects === everywhere) return null;
   if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash")
     return null;
   const command = input.tool_input?.command;
   if (typeof command !== "string") return null;
-  const path = statePath(env, input.session_id);
+  const path = statePath(env, input.session_id, everywhere);
   let denied = [];
   try {
     denied = JSON.parse(readFileSync(path, "utf8")).denied ?? [];
@@ -232,7 +247,9 @@ async function main() {
     input = {};
   }
   try {
-    const result = run(input);
+    const result = run(input, {
+      everywhere: process.argv.includes("--everywhere"),
+    });
     if (result !== null) process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
     process.stderr.write(`[git-guard] ${error?.message ?? error}\n`);
