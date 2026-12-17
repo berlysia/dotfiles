@@ -11,5 +11,5 @@
 # checks that they agree.
 japanese_check:
   dictionary:
-    version: "7.3.0"
-    sha256: "8707aef1076306dcae951153b8a6fe306b10e92fec298fae0f40a4e2fc1cc901"
+    version: "7.4.0"
+    sha256: "38c63046cb5d7c29367f38e6fcfb5d21a2c856bef63c4772ba381afd07d342ca"

@@ -1012,7 +1012,7 @@ describe("Japanese checker CLI", () => {
         assert.ok(data && typeof data === "object" && "analyzer" in data);
         assert.deepEqual(data.analyzer, {
           engine: ANALYZER_IDENTITY.engine,
-          version: "7.3.0",
+          version: "7.4.0",
           dictionary: dictionaryIdentity(),
         });
       } finally {
