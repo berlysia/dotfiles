@@ -14,7 +14,7 @@ description: Policy-enforcing installer that deploys hardened Claude Code Action
 
 - **対象**: berlysia 自身が admin を持つ個人 repo のみ。他者への配布 / 公開ツール化は想定しない
 - **攻撃者モデル**: なし（自己適用）。prompt injection のリスクは「自分の repo に自分で誤設定を書き込む」程度に限定
-- **担保**: `jactionlint`（構文検証と GitHub Actions の SAST を 1 本で行う）を **hard prerequisite** とし、展開後の workflow に構文違反 / SAST 違反がないことを機械検証する。owner id ピン留め / bot type 二重判定 / drift hash 比較等の追加防御は採用しない
+- **担保**: `arbitre`（構文検証と GitHub Actions の SAST を 1 本で行う）を **hard prerequisite** とし、展開後の workflow に構文違反 / SAST 違反がないことを機械検証する。owner id ピン留め / bot type 二重判定 / drift hash 比較等の追加防御は採用しない
 
 ## Prerequisites
 
@@ -26,13 +26,13 @@ bash ~/.claude/skills/claude-action-bootstrap/scripts/verify-prerequisites.sh
 
 検証対象（スクリプトが内部で実施）:
 
-| 項目        | 判定                                       | fail 時の remediation                      |
-| ----------- | ------------------------------------------ | ------------------------------------------ |
-| gh CLI      | `command -v gh`                            | `mise use -g gh@latest`                    |
-| gh auth     | `gh auth status`                           | `gh auth login`                            |
-| repository  | `gh repo view --json nameWithOwner` が通る | target repo のルートで再実行               |
-| admin 権限  | `.permissions.admin == true`               | admin を取得するか別 repo で再実行         |
-| jactionlint | `command -v jactionlint`                   | `mise use -g github:jdx/jactionlint@2.2.0` |
+| 項目       | 判定                                       | fail 時の remediation                  |
+| ---------- | ------------------------------------------ | -------------------------------------- |
+| gh CLI     | `command -v gh`                            | `mise use -g gh@latest`                |
+| gh auth    | `gh auth status`                           | `gh auth login`                        |
+| repository | `gh repo view --json nameWithOwner` が通る | target repo のルートで再実行           |
+| admin 権限 | `.permissions.admin == true`               | admin を取得するか別 repo で再実行     |
+| arbitre    | `command -v arbitre`                       | `mise use -g github:jdx/arbitre@3.0.0` |
 
 **informational（スクリプトは表示するが判定しない）**:
 
@@ -65,7 +65,7 @@ Bootstrap Progress:
 - [ ] Step 3: claude.yml 展開（mandatory）
 - [ ] Step 4: auto-fix-dependencies.yml 展開（optional）
 - [ ] Step 5: Environments + Secrets 設定 → verify-secrets.sh が exit 0
-- [ ] Step 6: jactionlint 検証
+- [ ] Step 6: arbitre 検証
 - [ ] Step 7: 動作確認
 ```
 
@@ -204,17 +204,17 @@ AUTOFIX_ENV= \
 
 repo-level の警告は fail 扱いではない（env-scoped secret が優先されるため）。
 
-### Step 6: 展開後検証（`jactionlint`）
+### Step 6: 展開後検証（`arbitre`）
 
 **finding は下記の既知の表の分を除いて 0 件を必須要件とする。**
 
 ```bash
 # target repo のルートで実行する。検査対象は展開した 2 本だけ（既定の設定、online）。
 # ほかの workflow の finding はこのスキルの要件に含めない
-jactionlint .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.yml
+arbitre .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.yml
 ```
 
-下の表は、このスキルの 2 本の workflow の trigger 設計に限った許容であり、他の workflow の同じ検出を許すものではない。target repo の `jactionlint` 設定に `ignores` を追加するときも、rule とファイルの組で理由を書く。
+下の表は、このスキルの 2 本の workflow の trigger 設計に限った許容であり、他の workflow の同じ検出を許すものではない。target repo の `arbitre` 設定に `ignores` を追加するときも、rule とファイルの組で理由を書く。
 
 **既知で許容する finding（3 件）**:
 
@@ -267,7 +267,7 @@ sed -i 's/Bash(pnpm \*)/Bash(bun *)/g; s/pnpm, npm/bun, npm/g; s/update lockfile
   .github/workflows/auto-fix-dependencies.yml
 ```
 
-書き換え後は **Step 6 の `jactionlint` を再実行** して構文・SAST を再確認する。
+書き換え後は **Step 6 の `arbitre` を再実行** して構文・SAST を再確認する。
 
 ## Decision Notes
 
@@ -275,9 +275,9 @@ sed -i 's/Bash(pnpm \*)/Bash(bun *)/g; s/pnpm, npm/bun, npm/g; s/update lockfile
 - **fork 除外は固定 ON**: 個人 public repo でも fork PR は存在し得るため、`sameRepo && !isFork` の除外はハードコード。改変禁止コメント付き
 - **SHA pin は renovate に委ねる**: asset 内の `anthropics/claude-code-action@<SHA>` は本スキル側の renovate で更新される。ターゲット repo に renovate が入っていない場合は、本スキルを再適用する運用か、ターゲット repo 側にも renovate を導入する
 - **脅威モデルは自己適用のみ**: 他者への配布・公開ツール化を想定しない。owner id ピン留め、bot `user.type` 二重判定、sender id workflow 埋込、drift hash 比較等は採用しない。将来 public / team 配布に拡張する場合は threat model を再評価する
-- **`jactionlint` を hard prerequisite に維持する理由**: 現時点の自己適用脅威モデル範囲外（script injection / pull_request_target の危険パターン等）も SAST で機械的に担保する前倒し投資である。構文検証と SAST を 1 本にまとめ、バージョンは `mise use -g github:jdx/jactionlint@2.2.0` で固定する（`latest` は使わない）
-- **`workflow_run` の `dangerous-triggers` 許容**: `workflow_run` は「CI 失敗時に secret つきで auto-fix を起動する」設計に必須である（fork PR 由来の workflow では secret が取得できず、`pull_request` では CI 完了待ちができない）。この trigger の本質的リスク（PR head HEAD からの任意コード実行導線）は Asset 側で (1) `sameRepo && !isFork` による fork 除外、(2) `allowed_bots` による author allowlist、(3) checkout `persist-credentials: false` を**ハードコードとして内包**することで閉じる。この 3 防御ラインを前提に jactionlint の `dangerous-triggers` finding は Step 6 で既知許容する
-- **asset に `timeout-minutes` と `concurrency` を持たせる理由**: jactionlint が job の timeout 未設定を指摘するため、`claude.yml` は 60 分、`auto-fix-dependencies.yml` は 30 分を設定する。値は見積もりであり、タイムアウトで実行が打ち切られたら引き上げる。`claude.yml` の `concurrency` は issue または PR の番号（なければ `run_id`）でグループ化し、`cancel-in-progress: false` にする。同じ issue や PR への連続コメントで先行実行を中断せず、待機中の実行は後続に置き換わる。`auto-fix-dependencies.yml` の既存の `concurrency`（`head_sha` 単位）は変更しない
+- **`arbitre` を hard prerequisite に維持する理由**: 現時点の自己適用脅威モデル範囲外（script injection / pull_request_target の危険パターン等）も SAST で機械的に担保する前倒し投資である。構文検証と SAST を 1 本にまとめ、バージョンは `mise use -g github:jdx/arbitre@3.0.0` で固定する（`latest` は使わない）
+- **`workflow_run` の `dangerous-triggers` 許容**: `workflow_run` は「CI 失敗時に secret つきで auto-fix を起動する」設計に必須である（fork PR 由来の workflow では secret が取得できず、`pull_request` では CI 完了待ちができない）。この trigger の本質的リスク（PR head HEAD からの任意コード実行導線）は Asset 側で (1) `sameRepo && !isFork` による fork 除外、(2) `allowed_bots` による author allowlist、(3) checkout `persist-credentials: false` を**ハードコードとして内包**することで閉じる。この 3 防御ラインを前提に arbitre の `dangerous-triggers` finding は Step 6 で既知許容する
+- **asset に `timeout-minutes` と `concurrency` を持たせる理由**: arbitre が job の timeout 未設定を指摘するため、`claude.yml` は 60 分、`auto-fix-dependencies.yml` は 30 分を設定する。値は見積もりであり、タイムアウトで実行が打ち切られたら引き上げる。`claude.yml` の `concurrency` は issue または PR の番号（なければ `run_id`）でグループ化し、`cancel-in-progress: false` にする。同じ issue や PR への連続コメントで先行実行を中断せず、待機中の実行は後続に置き換わる。`auto-fix-dependencies.yml` の既存の `concurrency`（`head_sha` 単位）は変更しない
 
 ## Assets
 

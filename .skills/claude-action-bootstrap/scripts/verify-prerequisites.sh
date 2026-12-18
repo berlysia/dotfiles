@@ -57,12 +57,12 @@ if [[ -n "${REPO_SLUG}" ]]; then
   fi
 fi
 
-# 5. jactionlint (workflow syntax + security lint in one binary)
-if command -v jactionlint >/dev/null 2>&1; then
-  JACTIONLINT_VERSION=$(jactionlint --version 2>&1 | head -n1)
-  report_pass "jactionlint: ${JACTIONLINT_VERSION}"
+# 5. arbitre (workflow syntax + security lint in one binary)
+if command -v arbitre >/dev/null 2>&1; then
+  ARBITRE_VERSION=$(arbitre --version 2>&1 | head -n1)
+  report_pass "arbitre: ${ARBITRE_VERSION}"
 else
-  report_fail "jactionlint: not installed" "mise use -g github:jdx/jactionlint@2.2.0"
+  report_fail "arbitre: not installed" "mise use -g github:jdx/arbitre@3.0.0"
 fi
 
 # 6. Informational: auto-merge state (NOT a hard prerequisite)

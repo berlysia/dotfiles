@@ -153,7 +153,7 @@ hooks は全レイヤーで独立実行されるため、プロジェクトに�
 | 型チェック     | tsc --noEmit（TypeScript 7 native） |
 | bundler        | tsdown（ライブラリ配布時）          |
 | dead code      | fallow                              |
-| Actions lint   | jactionlint                         |
+| Actions lint   | arbitre                             |
 | Pre-commit     | lefthook または husky + lint-staged |
 
 PostToolUse hooks 例:
