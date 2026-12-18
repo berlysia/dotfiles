@@ -17,6 +17,36 @@
 
 人が読むことを目的とする日本語文書を作成・改稿する際は、公開範囲・保存形式・スキル指定の有無を問わず、`~/.codex/skills/japanese-check/references/human-documents.md` に従い、提出する本文に対して `japanese-check` を必ず実行する。対象には社内資料、下書き、PR・Issue・コミット本文、チャットで納品する文書も含まれる。通常の会話・作業報告、機械のみが読むコード・設定、Document Workflow の成果物（workflow dir の research・spec・plan）は除外する。実行できない場合は未検証の草稿として返し、送信・公開しない。検査は `japanese-check check <file>` で行う。`human-documents.md` は、執筆が主目的のタスク（成果物自体が人向けの日本語文書：記事、設計書、ADR、README、手順書、報告書など）では着手時に読む。付随文書（PR・Issue・コミット本文、作業の副産物として書く短い Markdown）では先に読まず、check が候補を返した場合のみ読む。迷った場合は付随文書として扱う。
 
+## スキルの選び方
+
+Codex はスキルの一覧に名前と場所だけを載せ、description をモデルに見せない（feature `omit_skill_descriptions` が既定で有効）。作業が次のどれかに当たるときは、利用者が名前を挙げなくても、そのスキルの `SKILL.md` を読んでから始める。1 つの作業に開くスキルは、たいてい 1 つで足りる。
+
+- 計画と進め方
+  - 調査・計画・レビュー・承認を文書で進める：`document-workflow-operator`。hash・承認・gate の仕組みや deny の原因：`document-workflow-reference`
+  - 範囲が大きいか迷う：`scope-guard`。タスクへの分解：`decompose`。各タスクを単独で実行できるよう補う：`task-enrich`。分解済みの計画を順に実装する：`execute-plan`
+  - 曖昧な要件を質問で詰める：`clarify`。計画の評価軸の確認：`decision-quality-review`。判断の論理の検証：`logic-validation`。自動レビューの指摘が依頼の意図を曲げていないか：`intent-alignment-triage`
+  - 委譲先の選定：`model-offloading`。別のツールの agent に頼む：`casm`。repository の外で始めた作業：`repo-handoff`。別のセッションへの引き継ぎ：`task-handoff`、`session-memo`
+- 実装と不具合
+  - テスト・ビルド・型・lint・実行時の失敗の原因調査：`debugging`。再現するテストから直す：`bugfix`
+  - 不具合や指摘を直すか見送るか：`defect-triage`。テスト観点の設計：`test-design`
+  - 実装から性質を抜き出して反例を探す（全列挙・Z3・TLA+）：`formal-check`。待ち時間・コード量・複雑度の数値化：`code-metrics`
+  - シェルスクリプト・起動設定・ラッパー：`shell-scripting`。新しい TypeScript プロジェクト：`typescript-new-project`。React の hooks：`react-hooks`
+- Git と GitHub
+  - commit を作る：`commit-standards`。ブランチや worktree の削除・更新、部分 stage：`git-safety`
+  - PR の更新・マージ、CI の失敗、レビュー指摘：`github-pr-ci`。PR のタイトルと本文：`pr-description`。終えた作業の commit・push・PR・merge：`delivery-policy`
+  - Renovate と Actions の設定：`renovate-github-action-guide`。Claude Code Action の導入：`claude-action-bootstrap`
+- dotfiles と環境
+  - chezmoi の apply・status、配置対象の追加と撤去：`chezmoi-operations`。hook と `~/.local/bin` の CLI：`hook-cli-development`。Claude Code の Mod：`mod-development`
+  - 外部スキルの導入・更新・撤去：`external-skill-intake`。既存スキルの見直しと短縮：`refine-skill`。agent-vm：`agent-vm`。macOS の空き容量：`disk-cleanup`
+  - dotfiles の不具合や不足の報告：`dotfiles-feedback`。権限の確認を減らす：`update-auto-approve`。harness の成熟度：`apply-harness-practices`。CLAUDE.md の最適化：`optimize-claude-md`。他の project で Web 版 Claude Code のスキルを使えるようにする：`setup-claude-skills-for-web`
+- 記憶と知識
+  - 次のセッションに残す学び：`learnings`。並行するセッションへの引き継ぎ：`agent-board`。仕様・設計意図・手順の知識：`agent-knowledge`。CONTEXT.md：`context-md`。利用者の接し方・活動・関心：`self-memory`
+- 文書
+  - 人向けの日本語文書の検査：`japanese-check`。業務・技術文書を短く書く：`tanteki`。技術書の章や記事：`japanese-tech-writing`。説明文の緩急：`cognitive-rhythm-writing`
+  - 名前を挙げて頼まれたときだけ：`koncise`（すぐ動ける形への書き直し）、`gemini-polish`（Gemini での推敲）
+  - 文書の自己完結性の確認：`verify-doc`。コードの変更に文書を合わせる：`update-docs`。文書全体の監査：`docs-audit`。ADR：`adr-session`、`adr-migrate`
+  - 図や可視化の依頼：`figure-routing`。図でかみくだいた説明：`visual-eli`。知らない分野を原文まで掘る：`imozuru`
+
 ## Interaction
 
 - リポジトリのファイルを編集する前に、`git-worktree-create` で worktree を作成してそこで作業する。メイン checkout では編集しない。
