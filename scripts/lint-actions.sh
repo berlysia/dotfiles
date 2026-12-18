@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
-# Local counterpart of .github/workflows/ci-lint.yml (mise-checks job: jactionlint step)
+# Local counterpart of .github/workflows/ci-lint.yml (mise-checks job: arbitre step)
 
 set -euo pipefail
 
@@ -10,11 +10,11 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-echo "Running jactionlint on GitHub Actions workflows..."
+echo "Running arbitre on GitHub Actions workflows..."
 
-# jactionlint comes from PATH (the mise global config pins it), like CI's pinned install.
-if ! command -v jactionlint &> /dev/null; then
-  echo -e "${RED}Error: jactionlint is not installed${NC}"
+# arbitre comes from PATH (the mise global config pins it), like CI's pinned install.
+if ! command -v arbitre &> /dev/null; then
+  echo -e "${RED}Error: arbitre is not installed${NC}"
   echo "Install with: mise install"
   exit 1
 fi
@@ -38,11 +38,11 @@ echo ""
 
 # --config-file is explicit because worktrees live under the main checkout's
 # .git/, and config discovery can pick up the main checkout's
-# .github/jactionlint.yaml instead of this worktree's. Output stays in the
+# .github/arbitre.yaml instead of this worktree's. Output stays in the
 # human-readable text format; CI uses --format github.
-if jactionlint --config-file .github/jactionlint.yaml; then
+if arbitre --config-file .github/arbitre.yaml; then
   echo ""
-  echo -e "${GREEN}✓ All GitHub Actions workflows passed jactionlint checks${NC}"
+  echo -e "${GREEN}✓ All GitHub Actions workflows passed arbitre checks${NC}"
   exit 0
 else
   echo ""

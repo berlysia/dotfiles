@@ -18,7 +18,7 @@ runs:
     # leading $HOME or ~ here; otherwise chezmoi lands in a directory literally named "$HOME" under the checkout
     # and PATH gets a relative entry, which breaks anything that resolves chezmoi's path (e.g. a symlink to it).
     #
-    # The script stays inline rather than in a .github/scripts file: jactionlint only inspects `run:`, so moving
+    # The script stays inline rather than in a .github/scripts file: arbitre only inspects `run:`, so moving
     # it out would hide the download from the linter instead of fixing it. tests/install-chezmoi.test.mjs
     # extracts this run body and executes it with a stub curl.
     # The sha256 check from the release's checksums.txt covers integrity (corruption, a tampered path, a swapped
@@ -100,7 +100,7 @@ runs:
       # "$HOME/.local/bin"), never from event data such as a PR title or branch name, so no attacker-controlled
       # text reaches GITHUB_PATH. A fork PR that edits the workflow could change it, but could equally run any
       # command directly, so writing it to GITHUB_PATH adds no capability.
-      # jactionlint ignore=github-env
+      # arbitre ignore=github-env
       run: |
         if [ "${ADD_TO_PATH}" = "true" ]; then
           dir="${INSTALL_DIR/#\~/$HOME}"
