@@ -18,8 +18,8 @@ description: Use when creating a new TypeScript project, to choose its tooling (
 - **Bundling**: `tsdown` (when distributing a library)
 - **Dead code**: `fallow`
   - When moving from knip and using it as a gate, compare detections before and after the move (unused exports are counted differently)
-- **GitHub Actions lint**: `jactionlint` (default profile; replaces both actionlint and zizmor)
-- **Version pinning**: pin npm tools in devDependencies to exact versions. Pin jactionlint in mise as `"github:jdx/jactionlint"` with an exact version; it is a young tool, so a human adopts updates after checking CI results
+- **GitHub Actions lint**: `arbitre` (jactionlint before v3; default profile; replaces both actionlint and zizmor)
+- **Version pinning**: pin npm tools in devDependencies to exact versions. Pin arbitre in mise as `"github:jdx/arbitre"` with an exact version; it is a young tool, so a human adopts updates after checking CI results
 
 ## Testing
 

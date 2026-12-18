@@ -70,8 +70,8 @@
       "minimumReleaseAge": "7 days"
     },
     {
-      "description": "jactionlint is a young linter (2026-10) and a minor release can add default rules that fail CI on unchanged workflows. The preset's :automergeMinor would otherwise merge mise minor/patch bumps on its own, so keep this one for a human to merge after reading the CI result. Must stay after the mise rules above: packageRules later in the list win",
-      "matchPackageNames": ["/jactionlint/"],
+      "description": "arbitre (jactionlint before v3) is a young linter (2026-10) and a minor release can add default rules that fail CI on unchanged workflows. The preset's :automergeMinor would otherwise merge mise minor/patch bumps on its own, so keep this one for a human to merge after reading the CI result. Must stay after the mise rules above: packageRules later in the list win",
+      "matchPackageNames": ["/arbitre/"],
       "automerge": false
     },
     {

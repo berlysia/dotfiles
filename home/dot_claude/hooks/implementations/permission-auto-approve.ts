@@ -187,12 +187,13 @@ const SAFE_BASH_PATTERNS = [
     String.raw`^(?:(?:npx|pnpx|bunx)[ \t]+(?:--no[ \t]+)?|pnpm[ \t]+)fallow[ \t]+(?:dead-code|dupes|health|audit|list|explain)` +
       String.raw`(?=(?:[ \t]+(?:2>&1|>/dev/null|2>/dev/null|</dev/null|(?!(?:--(?:save-baseline|save-regression-baseline|save-snapshot|output-file|sarif-file|mark-viewed)(?![A-Za-z0-9_./@+-])|-[A-Za-z]*o))[A-Za-z0-9_./@+=-]+))*[ \t]*$)`,
   ),
-  // jactionlint: allowed only when every argument is an option listed here with a value from the list
-  // (--fix, --baseline-write, --init-config and --migrate-* write files; --shellcheck=CMD, --pyflakes=CMD
-  // and --ruff=CMD run a command; -c reads another config; a file argument or a Go template value is free-form).
-  // --min-severity takes error|warn|info (`jactionlint --help`).
+  // arbitre (jactionlint before v3): allowed only when every argument is an option listed here with a value
+  // from the list (--fix, --baseline-write, --init-config and --migrate-* write files; --shellcheck=CMD,
+  // --pyflakes=CMD and --ruff=CMD run a command; -c reads another config; a file argument or a Tera template
+  // value is free-form; the run, update and cache subcommands run jobs or rewrite files).
+  // --min-severity takes error|warn|info (`arbitre --help`).
   new RegExp(
-    String.raw`^jactionlint(?=(?:[ \t]+(?:2>&1|>/dev/null|2>/dev/null|</dev/null|--format(?:=|[ \t]+)(?:text|oneline|json|jsonl|sarif|gcc|github|summary)|--profile(?:=|[ \t]+)(?:default|correctness|pedantic)|--min-severity(?:=|[ \t]+)(?:error|warn|info)|--online(?:=cache)?|--no-online|--diff|--show-fix-status|--no-color))*[ \t]*$)`,
+    String.raw`^arbitre(?=(?:[ \t]+(?:2>&1|>/dev/null|2>/dev/null|</dev/null|--format(?:=|[ \t]+)(?:text|oneline|json|jsonl|sarif|gcc|github|summary)|--profile(?:=|[ \t]+)(?:default|correctness|pedantic)|--min-severity(?:=|[ \t]+)(?:error|warn|info)|--online(?:=cache)?|--no-online|--diff|--show-fix-status|--no-color))*[ \t]*$)`,
   ),
   // Git worktree management (custom script; create also installs dependencies, see docs/commands/git-worktree-create.md)
   /^git-worktree-create\b/,

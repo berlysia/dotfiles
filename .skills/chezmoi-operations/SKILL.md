@@ -65,7 +65,7 @@ description: chezmoi で apply や status を実行するとき、配置対象�
 4. 待ち期間（`minimumReleaseAge`、mise の `minimum_release_age`）が効くのは、バージョン範囲や latest から解決するときだけである。バージョン固定の指定は待たずに入る。`bun install --frozen-lockfile` は解決をスキップするため待ち期間の対象外であり、配置時の改変を防ぐのは lock の integrity ハッシュである。グループ化しても待ち期間は依存ごとに評価され、manager が違えば片方にしか掛からない。
 5. 取得は「ダウンロードしてから実行」にする。`curl -f URL | sh` は、pipefail のないシェルでは curl が何も出力せずに失敗しても sh が空入力を終了コード 0 で読み終えるため、失敗が隠れる。ダウンロード途中で切断されると前半だけが実行される。取得が完了する前に実行せず、失敗は後続処理へ伝播させる。
 6. digest の照合は、独立した上流の公開値とも比較する。Renovate は checksums.txt に現在の digest が見つからないと tarball を自前で取得して hash を生成する。その値は tarball との照合なら必ず一致するため、「配布物と sha が一致するか」の検査をすり抜ける。上流の公開値と照合する検査を別に置く。
-7. 取得物の照合は workflow の `run:` 内に書く。jactionlint の unverified-download は run の本文だけを見るため、照合を script ファイルに移すと検出が消える。これは修正されたのではなく見えなくなっただけである。CI が実行する文面をそのまま抽出し、偽の curl に向けて実行すると、実際に走る文面そのものを検証できる。
+7. 取得物の照合は workflow の `run:` 内に書く。arbitre の unverified-download は run の本文だけを見るため、照合を script ファイルに移すと検出が消える。これは修正されたのではなく見えなくなっただけである。CI が実行する文面をそのまま抽出し、偽の curl に向けて実行すると、実際に走る文面そのものを検証できる。
 
 ## Chezmoi ファイル管理
 
