@@ -70,7 +70,10 @@ export function checkLaunchdCap(
   for (const line of lines) {
     if (closed && line !== "")
       return { ok: false, reason: "unexpected text after launchctl job" };
-    if (line.endsWith(" = {")) {
+    // launchctl opens keyed blocks with ` = {` and dictionaries nested in
+    // them (LWCR's "reqs") with ` => {`; counting only the first closes the
+    // job one brace early.
+    if (line.endsWith(" = {") || line.endsWith(" => {")) {
       if (depth === 1 && line === "arguments = {") {
         if (args)
           return {
