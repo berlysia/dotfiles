@@ -52,6 +52,7 @@ This is a chezmoi-managed dotfiles repository for daily maintenance.
   - `rsync` は run script が実行するため、`chezmoi apply <path>` では反映されない。スキル変更後は引数なしの `chezmoi apply` を実行する。
   - 自作 CLI や MCP ツールの手順を `.skills/<name>/SKILL.md` へ書くときは、実装コードと入出力仕様を照合する。サブコマンド名、enum 値、入出力フィールド名、境界文字列の一致を確認し、コミット前に `textlint-global` と `bun run format:check` を通す。
   - スキルを新規追加する PR では、`home/dot_claude/skill-approvals.md` の `## Self-made` 末尾にも `- [x] <name>` を追加する。追加し忘れると、マージ後の `apply` が本体の作業ツリーへこの行を追記してしまい、それだけのための別 PR が必要になる。
+  - スキルを追加・改名・削除する PR では、`home/dot_codex/AGENTS.md` の「スキルの選び方」も直す。Codex は description をモデルに見せず、この表で選ぶ。表と `.skills` のずれは `tests/codex-skill-table.test.mjs` が落とす。
 - **外部スキル**: `home/dot_apm/apm.yml` で宣言的に管理し、APM（`apm install -g`）で導入する。`apm.lock.yaml` で追跡し、手作りスキルとの共存は `rsync` の除外設定で維持する。
   - 追加や削除は `home/dot_apm/apm.yml` を編集して `chezmoi apply` を実行する（検索は `apm search <query>`）。
 
