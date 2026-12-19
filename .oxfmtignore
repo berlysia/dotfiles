@@ -18,3 +18,6 @@ yarn.lock
 
 # Frozen --json v1 contract fixtures: their SHA-256 is pinned by a test, so formatting must not change the bytes
 home/dot_claude/hooks/tests/fixtures/sessions/cli-output.v1*.json
+
+# Chezmoi modify-template with a .json suffix: Go template syntax is not valid JSON
+home/dot_config/herdr-app/modify_keys.json

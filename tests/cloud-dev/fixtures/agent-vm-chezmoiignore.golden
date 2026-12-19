@@ -151,3 +151,8 @@ Library/LaunchAgents/com.berlysia.ssh-route.agent.plist
 
 .config/karabiner
 
+
+# Herdr app desktop GUI config: Windows and desktop macOS only.
+
+.config/herdr-app
+

@@ -142,3 +142,8 @@ Library/LaunchAgents/com.berlysia.ssh-route.agent.plist
 {{ if ne .chezmoi.os "darwin" }}
 .config/karabiner
 {{ end }}
+
+# Herdr app desktop GUI config: Windows and desktop macOS only.
+{{ if or (and (ne .chezmoi.os "windows") (ne .chezmoi.os "darwin")) (and (eq .chezmoi.os "darwin") (eq (dig "mac_role" "desktop" .) "server")) }}
+.config/herdr-app
+{{ end }}
