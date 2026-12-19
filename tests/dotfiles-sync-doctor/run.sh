@@ -789,6 +789,19 @@ test_h7_rendered_config_has_the_hook() {
   assert_contains "$cat_out" "update" "h7 cat-config shows the hook"
 }
 
+test_h8_windows_omits_shell_hook() {
+  require_chezmoi h8 || return 0
+  local config
+  config=$(
+    {
+      printf '%s\n' '{{ with set .chezmoi "os" "windows" }}{{ end }}'
+      cat "$REPO_ROOT/home/.chezmoi.toml.tmpl"
+    } | "$CHEZMOI_REAL" execute-template --init
+  )
+  assert_contains "$config" "[onepassword]" "h8 rendered the shared config"
+  assert_not_contains "$config" "[hooks.update.pre]" "h8 Windows update needs no sh"
+}
+
 # ---- runner -----------------------------------------------------------------------------
 run_one() {
   local t=$1 rc
