@@ -85,6 +85,10 @@ hyperfine = "2.0.0"
 # so github: keeps it working on older mise and in CI. Renovate must not automerge it (renovate.json): a new
 # version can add default rules.
 "github:jdx/arbitre" = "3.0.0"
+# Git hook manager. run_onchange_after_install-hk-hooks installs its global hooks, and gh-infra
+# delivers each repository's hk.pkl (infra/github). 2.17.0 and 2.18.0 were under a week old when this
+# was added, so the newest release past minimum_release_age is pinned.
+hk = "2.16.0"
 # Declarative GitHub repository settings and shared files across berlysia's repositories
 # (infra/github in the dotfiles repository; run `gh-infra plan infra/github/` there). Not in the
 # mise registry. 0.24.0 was a day old when this was added; 0.23.0 already reads every field the

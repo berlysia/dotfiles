@@ -1,0 +1,33 @@
+{{- if ne .chezmoi.os "windows" -}}
+#!/bin/bash
+# Install hk's Git hooks once per machine (`hk install --global --mise`), so every repository with an
+# hk.pkl runs its hooks without a per-repository install step. Repositories without an hk.pkl are
+# skipped by hk. The hk.pkl files themselves are delivered by gh-infra (infra/github in the dotfiles
+# repository). The binary is managed by mise (hk in dot_config/mise/config.toml).
+# mise config hash: {{ include "dot_config/mise/config.toml" | sha256sum }}
+#
+# Global hooks are Git's configuration-based hooks, which need Git 2.54 or later. On an older Git
+# this prints how to install per repository instead and exits 0, so the rest of the apply runs.
+
+{{ template "script-path.sh" . }}
+
+set -euo pipefail
+
+if [ -f "$HOME/.local/bin/mise" ]; then
+  eval "$("$HOME/.local/bin/mise" activate bash)" 2>/dev/null || true
+fi
+
+if ! command -v hk &> /dev/null; then
+  echo "hk not found in PATH (mise may not have installed it yet); skipping the global Git hooks"
+  exit 0
+fi
+
+git_version=$(git --version | awk '{print $3}')
+if ! printf '%s\n%s\n' "2.54.0" "$git_version" | sort -V -C; then
+  echo "git $git_version is older than 2.54, which global hooks need; run \`hk install --mise\` in each repository instead"
+  exit 0
+fi
+
+echo "Installing hk's global Git hooks..."
+hk install --global --mise || echo "hk install --global encountered issues"
+{{- end }}
