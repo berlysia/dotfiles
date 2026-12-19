@@ -1,0 +1,73 @@
+# Repository tooling shared across berlysia's repositories. The originals are in templates/.
+#
+# Each repository keeps its own .oxfmtrc.json and .oxlintrc.json (the user chose to keep each
+# repository's format, 2026-12-20 JST); what is shared is how they run and the editor settings.
+apiVersion: gh-infra/v1
+kind: FileSet
+metadata:
+  owner: berlysia
+  name: editorconfig
+
+spec:
+  repositories:
+    - dotfiles-feedback
+    - casm
+    - awai
+    - quipu
+    - torifune
+    - private-skills
+    - self-memory
+    - agent-calendar
+    - cpk-events
+    - mf-dashboard
+    - shiori
+    - kanbun-annotation
+    - renovate-config
+    - eslint-config
+    - berlysia.net
+    - blog.berlysia.net
+    - priorityqueuejs
+    - slides-for-vertical-writing
+
+  files:
+    - path: .editorconfig
+      source: ./templates/editorconfig
+      description: Editor settings shared by berlysia's repositories (2-space indent, LF, UTF-8, final newline).
+
+  via: pull_request
+  commit_message: "chore: sync .editorconfig"
+  pr_title: Sync .editorconfig
+---
+# hk runs oxfmt and oxlint from the repository's node_modules on pre-commit. Repositories whose
+# hooks do more than that (eslint-config, mf-dashboard, shiori) keep an hk.pkl of their own.
+apiVersion: gh-infra/v1
+kind: FileSet
+metadata:
+  owner: berlysia
+  name: hk
+
+spec:
+  repositories:
+    - berlysia.net
+    - name: blog.berlysia.net
+      overrides:
+        - path: hk.pkl
+          vars:
+            run: '"pnpm", "exec"'
+            oxlint_args: '"--type-aware"'
+    - kanbun-annotation
+    - priorityqueuejs
+    - renovate-config
+
+  files:
+    - path: hk.pkl
+      source: ./templates/hk.pkl
+      description: Runs oxfmt and oxlint on the staged files before each commit (hk).
+      vars:
+        # Pkl list items: the launcher that finds node_modules/.bin, and extra oxlint arguments.
+        run: '"pnpm", "exec"'
+        oxlint_args: ""
+
+  via: pull_request
+  commit_message: "chore: sync the hk Git hooks"
+  pr_title: Sync the hk Git hooks
