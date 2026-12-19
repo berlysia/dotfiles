@@ -6,6 +6,11 @@ berlysia の repository 群で共通にする GitHub の設定とファイルを
 | -------------------- | ------------- | ---------------------------------------------------------------------------------------------------- |
 | `repositories.yaml`  | RepositorySet | merge 後の head branch の自動削除                                                                    |
 | `claude-action.yaml` | FileSet ×2    | `claude-action-bootstrap` スキルの workflow 2 本（原本は `.skills/claude-action-bootstrap/assets/`） |
+| `tooling.yaml`       | FileSet ×2    | `.editorconfig` と、oxfmt と oxlint を pre-commit で動かす hk の `hk.pkl`（原本は `templates/`）     |
+
+各リポジトリの `.oxfmtrc.json` と `.oxlintrc.json` は配らない。書式と規則はリポジトリごとに決める（2026-12-20 に利用者が選んだ）。
+
+hk の Git hook は、マシンごとに 1 度だけ入れる。`home/.chezmoiscripts/run_onchange_after_install-hk-hooks.sh.tmpl` が `hk install --global --mise` を実行する。この方式は Git 2.54 以上が必要で、それより古い Git では、リポジトリごとに `hk install --mise` を実行する。
 
 ## 使い方
 

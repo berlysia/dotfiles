@@ -1,0 +1,24 @@
+// Git hooks run by hk (https://hk.jdx.dev). Delivered by gh-infra from berlysia/dotfiles
+// (infra/github/templates/hk.pkl); edit it there, not in this repository.
+// The hooks are installed once per machine (`hk install --global --mise`), or with `hk install` here.
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+// How to run the repository's own oxfmt and oxlint from node_modules.
+local run = List(<% .Vars.run %>)
+local oxlintArgs = List(<% .Vars.oxlint_args %>)
+
+steps {
+  ["oxfmt"] = (Builtins.oxfmt) {
+    prefix = run
+  }
+  ["oxlint"] = (Builtins.ox_lint) {
+    prefix = run
+    check = new Command {
+      argv = List("oxlint", "--deny-warnings") + oxlintArgs + List("--format", "sarif", "{{files}}")
+    }
+    fix = new Command {
+      argv = List("oxlint", "--deny-warnings") + oxlintArgs + List("--fix", "{{files}}")
+    }
+  }
+}
