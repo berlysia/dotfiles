@@ -20,9 +20,11 @@ const concurrency = { concurrency: true };
 const fake = (name) => `#!/bin/bash
 if [ -t 0 ]; then tty=tty; else tty=notty; fi
 printf '%s %s [%s]\\n' ${name} "$*" "$tty" >> "$FAKE_STATE/calls"
-h=\${KEYS_OP_SESSION_FILE:-none}
-if [ "$h" != none ] && [ -d "\${h%/*}" ]; then d=dir; else d=nodir; fi
-printf '%s %s %s\\n' ${name} "$h" "$d" >> "$FAKE_STATE/handoff"
+s=\${KEYS_OP_SESSION_FILE:-none}
+if [ "$s" != none ] && [ -d "\${s%/*}" ]; then sd=dir; else sd=nodir; fi
+c=\${KEYS_OP_CHOICE_FILE:-none}
+if [ "$c" != none ] && [ -d "\${c%/*}" ]; then cd_=dir; else cd_=nodir; fi
+printf '%s %s %s %s %s\\n' ${name} "$s" "$sd" "$c" "$cd_" >> "$FAKE_STATE/handoff"
 exit "\${FAKE_${name.toUpperCase()}_EXIT:-0}"
 `;
 const GH_REL = ".local/share/gh-auth/keys-gh.sh";
@@ -266,7 +268,7 @@ describe("keys unlock exit codes", concurrency, () => {
 });
 
 describe(
-  "keys unlock hands one 1Password signin to both stages",
+  "keys unlock hands one 1Password signin and CLI choice to both stages",
   concurrency,
   () => {
     const handoff = (f) =>
@@ -276,7 +278,7 @@ describe(
         .split("\n")
         .map((line) => line.split(" "));
 
-    test("both stages get the same file in a private directory, removed at the end", (t) => {
+    test("both stages get the same session and choice files in a private directory, removed at the end", (t) => {
       const f = fixture(t);
       const run = path.join(f.home, "run");
       fs.mkdirSync(run, { mode: 0o700 });
@@ -287,23 +289,78 @@ describe(
       assert.equal(gh[0], "gh");
       assert.equal(ssh[1], gh[1]);
       assert.ok(ssh[1].startsWith(`${run}/keys-op.`), ssh[1]);
+      assert.ok(ssh[1].endsWith("/session"), ssh[1]);
       assert.equal(ssh[2], "dir");
+      assert.equal(ssh[3], gh[3]);
+      assert.equal(path.dirname(ssh[3]), path.dirname(ssh[1]));
+      assert.ok(ssh[3].endsWith("/choice"), ssh[3]);
+      assert.equal(ssh[4], "dir");
       assert.deepEqual(fs.readdirSync(run), []);
     });
 
-    test("a file already named by the caller is passed on and left alone", (t) => {
+    test("files already named by the caller are passed on and left alone", (t) => {
       const f = fixture(t);
+      const run = path.join(f.home, "run");
       const given = path.join(f.home, "given");
+      fs.mkdirSync(run, { mode: 0o700 });
       fs.mkdirSync(given);
       const r = f.run(["unlock"], {
+        XDG_RUNTIME_DIR: run,
         KEYS_OP_SESSION_FILE: `${given}/session`,
+        KEYS_OP_CHOICE_FILE: `${given}/choice`,
       });
       assert.equal(r.status, 0, r.stderr);
       assert.deepEqual(
-        handoff(f).map((h) => h[1]),
-        [`${given}/session`, `${given}/session`],
+        handoff(f).map((h) => [h[1], h[3]]),
+        [
+          [`${given}/session`, `${given}/choice`],
+          [`${given}/session`, `${given}/choice`],
+        ],
       );
       assert.ok(fs.existsSync(given));
+      assert.deepEqual(fs.readdirSync(run), []);
+    });
+
+    test("when only one handoff file is pre-set, the other is created and cleaned up", (t) => {
+      const f1 = fixture(t);
+      const run1 = path.join(f1.home, "run");
+      const given1 = path.join(f1.home, "given");
+      fs.mkdirSync(run1, { mode: 0o700 });
+      fs.mkdirSync(given1);
+      const r1 = f1.run(["unlock"], {
+        XDG_RUNTIME_DIR: run1,
+        KEYS_OP_SESSION_FILE: `${given1}/session`,
+      });
+      assert.equal(r1.status, 0, r1.stderr);
+      const [ssh1, gh1] = handoff(f1);
+      assert.equal(ssh1[1], `${given1}/session`);
+      assert.equal(gh1[1], `${given1}/session`);
+      assert.equal(ssh1[3], gh1[3]);
+      assert.ok(ssh1[3].startsWith(`${run1}/keys-op.`), ssh1[3]);
+      assert.ok(ssh1[3].endsWith("/choice"), ssh1[3]);
+      assert.equal(ssh1[4], "dir");
+      assert.ok(fs.existsSync(given1));
+      assert.deepEqual(fs.readdirSync(run1), []);
+
+      const f2 = fixture(t);
+      const run2 = path.join(f2.home, "run");
+      const given2 = path.join(f2.home, "given");
+      fs.mkdirSync(run2, { mode: 0o700 });
+      fs.mkdirSync(given2);
+      const r2 = f2.run(["unlock"], {
+        XDG_RUNTIME_DIR: run2,
+        KEYS_OP_CHOICE_FILE: `${given2}/choice`,
+      });
+      assert.equal(r2.status, 0, r2.stderr);
+      const [ssh2, gh2] = handoff(f2);
+      assert.equal(ssh2[1], gh2[1]);
+      assert.ok(ssh2[1].startsWith(`${run2}/keys-op.`), ssh2[1]);
+      assert.ok(ssh2[1].endsWith("/session"), ssh2[1]);
+      assert.equal(ssh2[2], "dir");
+      assert.equal(ssh2[3], `${given2}/choice`);
+      assert.equal(gh2[3], `${given2}/choice`);
+      assert.ok(fs.existsSync(given2));
+      assert.deepEqual(fs.readdirSync(run2), []);
     });
 
     for (const sub of ["lock", "status"]) {
@@ -311,8 +368,11 @@ describe(
         const f = fixture(t);
         f.run([sub]);
         assert.deepEqual(
-          handoff(f).map((h) => h[1]),
-          ["none", "none"],
+          handoff(f).map((h) => [h[1], h[3]]),
+          [
+            ["none", "none"],
+            ["none", "none"],
+          ],
         );
       });
     }

@@ -216,6 +216,48 @@ export function chooseOpCommand(
   return chooseOp(env, opExeRuns, view, herdr).command;
 }
 
+// `keys unlock` runs its stages (ssh, gh mine, gh org) as separate processes,
+// and each would otherwise probe `herdr-client-ssh` and `op.exe` again. `keys`
+// names a file in its private handoff directory here; the first automatic
+// choice writes `command` and `why` there and later stages reuse it.
+export const CHOICE_HANDOFF_VARIABLE = "KEYS_OP_CHOICE_FILE";
+
+function isValidOpCommand(value: unknown): value is OpCommand {
+  return value === "op" || value === "op.exe";
+}
+
+function isValidChoiceWhy(value: unknown): value is string {
+  if (typeof value !== "string" || value.trim() === "") return false;
+  return ![...value].some((ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+  });
+}
+
+export function readChoiceHandoff(file: string): OpChoice | null {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  const m = /^([^\t\n]+)\t([^\n]+)\n?$/.exec(text);
+  const [, command, why] = m ?? [];
+  if (!isValidOpCommand(command) || !isValidChoiceWhy(why)) return null;
+  return { command, why };
+}
+
+// Best effort: a failed write only costs a later stage re-choosing the CLI.
+export function writeChoiceHandoff(file: string, choice: OpChoice): void {
+  if (!isValidOpCommand(choice.command) || !isValidChoiceWhy(choice.why))
+    return;
+  try {
+    writeFileSync(file, `${choice.command}\t${choice.why}\n`, { mode: 0o600 });
+  } catch {
+    // keep going without a handoff
+  }
+}
+
 // GH_AUTH_OP picks the tool explicitly ("op" or "op.exe"), ahead of the
 // automatic choice. A tool that was asked for but cannot run is an error: we
 // never fall back to the other one silently. Another command (keys ssh) reuses
@@ -240,7 +282,13 @@ export function resolveOpCommand(
       : { ok: false, reason: `${variable}=op but op cannot run here` };
   }
   if (wanted === "") {
+    const handoffFile = env[CHOICE_HANDOFF_VARIABLE] ?? "";
+    if (handoffFile !== "") {
+      const cached = readChoiceHandoff(handoffFile);
+      if (cached) return { ok: true, value: cached.command, why: cached.why };
+    }
     const choice = chooseOp(env, opExeRuns);
+    if (handoffFile !== "") writeChoiceHandoff(handoffFile, choice);
     return { ok: true, value: choice.command, why: choice.why };
   }
   if (wanted === "op.exe") {

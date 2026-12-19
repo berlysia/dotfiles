@@ -99,8 +99,9 @@ export function agentEnv(
   for (const name of Object.keys(env)) {
     if (name.startsWith("OP_")) delete env[name];
   }
-  // The handoff file's path is not the session, but nothing here reads it.
+  // The handoff files' paths are not secrets, but nothing here reads them.
   delete env.KEYS_OP_SESSION_FILE;
+  delete env.KEYS_OP_CHOICE_FILE;
   return env;
 }
 
