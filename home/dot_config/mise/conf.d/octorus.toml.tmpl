@@ -1,0 +1,5 @@
+{{ if or (eq .chezmoi.os "linux") (eq .chezmoi.os "darwin") -}}
+# octorus depends on the Unix-only xdg crate.
+[tools]
+"cargo:octorus" = "latest"
+{{ end -}}

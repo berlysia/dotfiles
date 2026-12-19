@@ -9,5 +9,3 @@ rust = "1.100.1"
 
 # CLI tools (migrated from go install / cargo install)
 "cargo:similarity-ts" = "0.5.0"
-# octorus depends on the unix-only xdg crate and does not build on Windows.
-"cargo:octorus" = { version = "latest", os = ["linux", "macos"] }

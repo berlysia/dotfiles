@@ -7,10 +7,10 @@ $settings = Join-Path $HOME ".config\tailnet-ssh\settings.json"
 if (-not (Test-Path -LiteralPath $settings -PathType Leaf)) { exit 0 }
 
 $helper = Join-Path $HOME ".local\bin\tailnet-ssh.mts"
-if (Get-Command node -ErrorAction SilentlyContinue) {
+if (Get-Command mise -ErrorAction SilentlyContinue) {
+    & mise exec node -- node $helper apply
+} elseif (Get-Command node -ErrorAction SilentlyContinue) {
     & node $helper apply
-} elseif (Get-Command mise -ErrorAction SilentlyContinue) {
-    & mise exec -- node $helper apply
 } else {
     Write-Error "tailnet-ssh: Node.js is required to apply the local SSH settings"
 }
