@@ -95,12 +95,12 @@ dotfiles tailnet-ssh register-key /path/to/request.json
 
 Windows（Windows の OpenSSH）も接続元専用として扱い、Tailscale を導入する。手順は以下のとおりである。
 
-1. PowerShell で `node $HOME\.local\bin\tailnet-ssh.mts keygen` を実行し、上と同様に登録と `sync` を行う。
+1. PowerShell で `mise exec node -- node "$HOME\.local\bin\tailnet-ssh.mts" keygen` を実行し、上と同様に登録と `sync` を行う。
 2. 配布元で `dotfiles tailnet-ssh bootstrap-client <鍵名> > private-settings.json` を生成して Windows へ渡す。
 3. PowerShell で設定を `import` する。
 
 ```powershell
-Get-Content C:\path\to\private-settings.json -Raw | node $HOME\.local\bin\tailnet-ssh.mts import
+Get-Content C:\path\to\private-settings.json -Raw | mise exec node -- node "$HOME\.local\bin\tailnet-ssh.mts" import
 ```
 
 接続先変更時は手順 2・3 をやり直す。Windows の鍵ファイルは ACL で権限を検査する。他ユーザーが読める場合は `icacls <鍵パス> /inheritance:r /grant:r "$($env:USERNAME):F"` で制限する（`\\wsl$\` 越しの鍵は不可）。

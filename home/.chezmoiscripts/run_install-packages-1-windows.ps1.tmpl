@@ -39,9 +39,9 @@ function Install-WingetPackage {
         # Install package with appropriate flags
         Write-Log "Proceeding with installation of $PackageId"
         if ($isAdmin) {
-            winget install --id $PackageId --exact --silent --accept-source-agreements --accept-package-agreements --scope machine
+            winget install --id $PackageId --exact --silent --accept-source-agreements --accept-package-agreements --scope machine | Out-Host
         } else {
-            winget install --id $PackageId --exact --silent --accept-source-agreements --accept-package-agreements --scope user
+            winget install --id $PackageId --exact --silent --accept-source-agreements --accept-package-agreements --scope user | Out-Host
         }
         if ($LASTEXITCODE -eq 0) {
             Write-Log "Successfully installed $PackageId" "SUCCESS"
