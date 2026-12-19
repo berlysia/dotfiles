@@ -1,19 +1,18 @@
 name: Auto-fix Dependencies
 
-# Template — replace {{PLACEHOLDER}} tokens at install time.
+# Template for gh-infra: infra/github/claude-action.yaml in berlysia/dotfiles fills the
+# per-repository vars and delivers this file. Edit it there, not in the target repository.
 # HARDCODED security-critical items (do NOT edit at install time):
 #   - anthropics/claude-code-action@<SHA> (pinned, updated via Renovate in this repo)
 #   - sameRepo && !isFork fork-exclusion logic
 #   - fetch-depth: 0 (required for auto-fix to push commits)
 #   - persist-credentials: false in checkout
-#   - GitHub Script bot detection (login-based, matches `{{ALLOWED_BOTS}}`)
-# Prompt body is pnpm-oriented. For other package managers, edit manually
-# after install (see SKILL.md "PM-specific prompt customization").
+#   - GitHub Script bot detection (login-based, matches `<% .Vars.allowed_bots %>`)
+# The package manager the prompt allows comes from the package_manager var.
 
 on:
   workflow_run:
-    workflows:
-{{CI_WORKFLOW_NAMES}}
+    workflows: [<% .Vars.ci_workflows %>]
     types:
       - completed
 
@@ -30,7 +29,7 @@ jobs:
 
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: {{AUTOFIX_ENV_NAME}}
+    environment: <% .Vars.autofix_env %>
     permissions:
       contents: write
       pull-requests: write
@@ -41,7 +40,7 @@ jobs:
     steps:
       - name: Get PR information
         id: pr-info
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             // Get PR from the workflow_run event
@@ -63,7 +62,7 @@ jobs:
             // Check if PR is from a dependency bot
             // SECURITY-CRITICAL: do not edit this allowlist logic at install time.
             const author = prData.user.login;
-            const allowedBots = '{{ALLOWED_BOTS}}'.split(',').map(s => s.trim());
+            const allowedBots = '<% .Vars.allowed_bots %>'.split(',').map(s => s.trim());
             const isBot = allowedBots.includes(author);
 
             if (!isBot) {
@@ -94,7 +93,7 @@ jobs:
 
       - name: Checkout repository
         if: steps.pr-info.outputs.skip != 'true'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ steps.pr-info.outputs.head_ref }}
@@ -103,13 +102,13 @@ jobs:
       - name: Auto-fix dependencies
         if: steps.pr-info.outputs.skip != 'true'
         id: auto-fix
-        uses: anthropics/claude-code-action@b47fd721da662d48c5680e154ad16a73ed74d2e0 # v1.0.93
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
-          # Requires the CLAUDE_CODE_OAUTH_TOKEN secret scoped to the {{AUTOFIX_ENV_NAME}} environment.
+          # Requires the CLAUDE_CODE_OAUTH_TOKEN secret scoped to the <% .Vars.autofix_env %> environment.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           use_bedrock: false
           use_vertex: false
-          allowed_bots: "{{ALLOWED_BOTS}}"
+          allowed_bots: "<% .Vars.allowed_bots %>"
           prompt: |
             **CI Failed - Fix Required**
 
@@ -135,6 +134,6 @@ jobs:
             - Use Read/Glob/Grep tools for file discovery and inspection — never use `ls`, `cat`, `find`, `test` via Bash
             - Git commits: use single-line format `git commit -m "type(scope): description"` — NEVER use heredocs, `$(cat <<EOF)`, or multiline -m flags
             - Run `git add` and `git commit` as separate Bash calls, not chained with `&&`
-            - Only use `gh`, `git`, `pnpm`, `npm` commands via Bash
+            - Only use `gh`, `git`, `<% .Vars.package_manager %>`, `npm` commands via Bash
 
-          claude_args: '--allowed-tools "Bash(gh *),Bash(git *),Bash(pnpm *),Bash(npm *),Read,Write,Edit,Glob,Grep"'
+          claude_args: '--allowed-tools "Bash(gh *),Bash(git *),Bash(<% .Vars.package_manager %> *),Bash(npm *),Read,Write,Edit,Glob,Grep"'
