@@ -1,0 +1,56 @@
+# Claude Code Action workflows of the claude-action-bootstrap skill, kept in step with the skill's
+# assets. The assets are the single source: Renovate updates their action pins in this repository
+# (renovate.json), and the target repositories leave these two files to it (the rule in
+# berlysia/renovate-config), so the pins do not flip back and forth.
+#
+# Listing a repository here is the skill's install step; the environments and the
+# CLAUDE_CODE_OAUTH_TOKEN secrets still have to be set up in it (SKILL.md, Step 5).
+# Values that differ for one repository go in an override of that file's vars.
+apiVersion: gh-infra/v1
+kind: FileSet
+metadata:
+  owner: berlysia
+  name: claude-manual
+
+spec:
+  repositories:
+    - blog.berlysia.net
+    - priorityqueuejs
+
+  files:
+    - path: .github/workflows/claude.yml
+      source: ../../.skills/claude-action-bootstrap/assets/workflows/claude.yml
+      description: Runs Claude Code when the owner mentions @claude in an issue or a pull request.
+      vars:
+        allowed_senders: "github.event.sender.login == 'berlysia'"
+        manual_env: claude-manual
+
+  via: pull_request
+  commit_message: "ci: sync the @claude mention workflow"
+  pr_title: Sync the @claude mention workflow
+---
+apiVersion: gh-infra/v1
+kind: FileSet
+metadata:
+  owner: berlysia
+  name: claude-autofix
+
+spec:
+  repositories:
+    - blog.berlysia.net
+    - priorityqueuejs
+
+  files:
+    - path: .github/workflows/auto-fix-dependencies.yml
+      source: ../../.skills/claude-action-bootstrap/assets/workflows/auto-fix-dependencies.yml
+      description: Lets Claude Code fix a dependency bot pull request whose CI failed.
+      vars:
+        # A YAML flow sequence of the CI workflow names to watch, e.g. '"Node CI", "Lint"'.
+        ci_workflows: '"Node CI"'
+        autofix_env: claude-autofix
+        allowed_bots: "renovate[bot],dependabot[bot],app/renovate"
+        package_manager: pnpm
+
+  via: pull_request
+  commit_message: "ci: sync the dependency auto-fix workflow"
+  pr_title: Sync the dependency auto-fix workflow

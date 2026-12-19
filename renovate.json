@@ -34,6 +34,11 @@
   ],
   "packageRules": [
     {
+      "description": "This repository's own claude.yml is not delivered by gh-infra, so undo the preset rule that leaves .github/workflows/claude.yml to gh-infra in the target repositories. The skill assets that gh-infra delivers are updated through the github-actions managerFilePatterns below",
+      "matchFileNames": [".github/workflows/claude.yml"],
+      "enabled": true
+    },
+    {
       "description": "Auto-merge non-major GitHub Actions updates",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
@@ -99,6 +104,11 @@
       "automerge": false
     }
   ],
+  "github-actions": {
+    "managerFilePatterns": [
+      "/(^|/)\\.skills/claude-action-bootstrap/assets/workflows/[^/]+\\.ya?ml$/"
+    ]
+  },
   "mise": {
     "managerFilePatterns": [
       "/(^|/)dot_config/mise/(config|conf\\.d/[^/]+)\\.toml$/"

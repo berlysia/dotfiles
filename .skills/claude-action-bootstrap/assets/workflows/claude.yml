@@ -1,6 +1,7 @@
 name: Claude Code
 
-# Template — replace {{PLACEHOLDER}} tokens at install time.
+# Template for gh-infra: infra/github/claude-action.yaml in berlysia/dotfiles fills the
+# per-repository vars and delivers this file. Edit it there, not in the target repository.
 # HARDCODED security-critical items (do NOT edit at install time):
 #   - anthropics/claude-code-action@<SHA> (pinned, updated via Renovate in this repo)
 #   - persist-credentials: false
@@ -23,7 +24,7 @@ concurrency:
 jobs:
   claude:
     if: |
-      ({{ALLOWED_SENDERS}}) &&
+      (<% .Vars.allowed_senders %>) &&
       (
         (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
         (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
@@ -32,7 +33,7 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: { { MANUAL_ENV_NAME } }
+    environment: <% .Vars.manual_env %>
     permissions:
       contents: read
       pull-requests: read
@@ -41,16 +42,16 @@ jobs:
       actions: read # Required for Claude to read CI results on PRs
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
 
       - name: Run Claude Code
         id: claude
-        uses: anthropics/claude-code-action@b47fd721da662d48c5680e154ad16a73ed74d2e0 # v1.0.93
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
-          # Requires the CLAUDE_CODE_OAUTH_TOKEN secret scoped to the {{MANUAL_ENV_NAME}} environment.
+          # Requires the CLAUDE_CODE_OAUTH_TOKEN secret scoped to the <% .Vars.manual_env %> environment.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
           # Allows Claude to read CI results on PRs

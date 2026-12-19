@@ -1,0 +1,34 @@
+# Repository settings shared by berlysia's own repositories.
+#
+# Only the fields written here are compared and changed; everything else on GitHub is left as it is.
+# Claude Projects threads merge their own pull requests but cannot delete branches from the cloud
+# (the proxy refuses it), so GitHub has to delete the head branch on merge (docs/claude-projects.md).
+apiVersion: gh-infra/v1
+kind: RepositorySet
+metadata:
+  owner: berlysia
+
+defaults:
+  spec:
+    merge_strategy:
+      auto_delete_head_branches: true
+
+repositories:
+  - name: dotfiles
+  - name: dotfiles-feedback
+  - name: casm
+  - name: awai
+  - name: quipu
+  - name: torifune
+  - name: private-skills
+  - name: self-memory
+  - name: agent-calendar
+  - name: cpk-events
+  - name: mf-dashboard
+  - name: shiori
+  - name: kanbun-annotation
+  - name: renovate-config
+  - name: eslint-config
+  - name: berlysia.net
+  - name: blog.berlysia.net
+  - name: priorityqueuejs

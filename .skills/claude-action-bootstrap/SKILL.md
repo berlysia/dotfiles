@@ -1,11 +1,11 @@
 ---
 name: claude-action-bootstrap
-description: Policy-enforcing installer that deploys hardened Claude Code Action workflows (`@claude` manual mention + dependency-bot auto-fix) into a personal GitHub repository the user administers. Use when asked to introduce Claude Code Action, apply `@claude` mention support, or set up automated CI auto-fix for dependency bot PRs, using the security-hardened templates shipped with this skill.
+description: Policy-enforcing installer that deploys hardened Claude Code Action workflows (`@claude` manual mention + dependency-bot auto-fix) into a personal GitHub repository the user administers, through the gh-infra manifest in infra/github of the dotfiles repository. Use when asked to introduce Claude Code Action, apply `@claude` mention support, or set up automated CI auto-fix for dependency bot PRs, using the security-hardened templates shipped with this skill.
 ---
 
 # Claude Code Action Bootstrap
 
-本スキルは、berlysia が管理する個人 repo に、このリポジトリで確立された **Claude Code Action 運用** を展開する policy-enforcing installer である。以下 2 本の workflow を **プレースホルダー置換 + ハードコード部の改変禁止** を機械検証つきで配置する:
+本スキルは、berlysia が管理する個人 repo に、このリポジトリで確立された **Claude Code Action 運用** を展開する policy-enforcing installer である。以下 2 本の workflow を、dotfiles の `infra/github/claude-action.yaml`（gh-infra の FileSet）から配る。asset が唯一の原本であり、repo ごとに変えるのは manifest の `vars` だけである:
 
 - `claude.yml`: `@claude` メンションによる手動起動
 - `auto-fix-dependencies.yml`: 依存 bot PR の CI 失敗自動修正（強化版 — SHA pin / environment scope / allowed_bots / fine-grained tool 制約 / fork 除外）
@@ -60,45 +60,42 @@ bash ~/.claude/skills/claude-action-bootstrap/scripts/verify-prerequisites.sh
 ```
 Bootstrap Progress:
 - [ ] Prerequisites: verify-prerequisites.sh が exit 0
-- [ ] Step 1: 既存ファイル衝突確認
-- [ ] Step 2: パラメータ収集（allowed senders / env / CI / bots）
-- [ ] Step 3: claude.yml 展開（mandatory）
-- [ ] Step 4: auto-fix-dependencies.yml 展開（optional）
+- [ ] Step 1: 既存ファイルの確認
+- [ ] Step 2: vars の決定（allowed senders / env / CI / bots / package manager）
+- [ ] Step 3: dotfiles の manifest に repo を追加し、dotfiles の PR を取り込む
+- [ ] Step 4: gh-infra plan → apply で target repo へ PR を出す
 - [ ] Step 5: Environments + Secrets 設定 → verify-secrets.sh が exit 0
-- [ ] Step 6: arbitre 検証
+- [ ] Step 6: arbitre 検証の後、target repo の PR を取り込む
 - [ ] Step 7: 動作確認
 ```
 
-### Step 1: 既存ファイル衝突確認
+### Step 1: 既存ファイルの確認
 
-admin 権限 / auto-merge / ツール一式は Prerequisites スクリプトで検証済み。Step 1 では workflow ファイルの衝突のみ確認する。
+admin 権限 / auto-merge / ツール一式は Prerequisites スクリプトで検証済み。Step 1 では既存の workflow を確認する。
 
 ```bash
 OWNER_REPO=$(gh repo view --json nameWithOwner --jq '.nameWithOwner')
-```
-
-**既存 workflow 衝突確認:**
-
-```bash
 for f in .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.yml; do
-  [ -f "$f" ] && echo "EXISTS: $f（Step 3/4 で diff 提示 + 上書き確認）"
+  [ -f "$f" ] && echo "EXISTS: $f（Step 4 の plan で差分を確認する）"
 done
 ```
 
-**renovate スキル由来の汎用 `auto-fix-dependencies.yml` がすでにある場合**:
-過渡期の重複として容認する。Step 4 の diff 提示で強化版に置き換えることを確認する。
+既存ファイルは gh-infra が asset の内容で上書きする。上書きされる内容は Step 4 の `gh-infra plan --diff` で確認する。
 
-### Step 2: パラメータ収集
+**renovate スキル由来の汎用 `auto-fix-dependencies.yml` がすでにある場合**: 過渡期の重複として容認する。Step 4 の差分で強化版に置き換わることを確認する。
 
-スキルは対話的に以下を収集する。デフォルト値を提示し、Enter で確定する。
+### Step 2: vars の決定
 
-| パラメータ               | プレースホルダー        | デフォルト                                        |
-| ------------------------ | ----------------------- | ------------------------------------------------- |
-| Allowed senders          | `{{ALLOWED_SENDERS}}`   | `github.event.sender.login == 'berlysia'`         |
-| Manual env name          | `{{MANUAL_ENV_NAME}}`   | `claude-manual`                                   |
-| Autofix env name         | `{{AUTOFIX_ENV_NAME}}`  | `claude-autofix`                                  |
-| CI workflow names (YAML) | `{{CI_WORKFLOW_NAMES}}` | `      - "CI Status Check"` （インデント 6 空白） |
-| Allowed bots             | `{{ALLOWED_BOTS}}`      | `renovate[bot],dependabot[bot],app/renovate`      |
+asset の `<% .Vars.* %>` を manifest の `vars` で埋める。既定値は `infra/github/claude-action.yaml` の `files[].vars` に書いてある。既定と違う値が要る repo だけ、`repositories` の項目に `overrides` を書く。
+
+| var               | 使う asset                  | 既定値                                       |
+| ----------------- | --------------------------- | -------------------------------------------- |
+| `allowed_senders` | `claude.yml`                | `github.event.sender.login == 'berlysia'`    |
+| `manual_env`      | `claude.yml`                | `claude-manual`                              |
+| `autofix_env`     | `auto-fix-dependencies.yml` | `claude-autofix`                             |
+| `ci_workflows`    | `auto-fix-dependencies.yml` | `"Node CI"`（YAML の flow sequence の中身）  |
+| `allowed_bots`    | `auto-fix-dependencies.yml` | `renovate[bot],dependabot[bot],app/renovate` |
+| `package_manager` | `auto-fix-dependencies.yml` | `pnpm`（prompt と `--allowed-tools` に入る） |
 
 **CI workflow 名の候補列挙:**
 
@@ -106,12 +103,7 @@ done
 gh api repos/$OWNER_REPO/actions/workflows | jq -r '.workflows[] | select(.state=="active") | .name'
 ```
 
-複数 CI を監視する場合は YAML list として連結:
-
-```yaml
-- "CI Status Check"
-- "Another CI"
-```
+複数の CI を監視する場合は `'"Node CI", "Lint"'` のように並べる。
 
 **Allowed senders に複数ユーザーを含める場合** (`||` 連結):
 
@@ -119,35 +111,50 @@ gh api repos/$OWNER_REPO/actions/workflows | jq -r '.workflows[] | select(.state
 github.event.sender.login == 'berlysia' || github.event.sender.login == 'another'
 ```
 
-### Step 3: `claude.yml` 展開（mandatory）
+**override の例**（bun を使う repo）:
 
-1. `assets/workflows/claude.yml` を読み込み、Step 2 のパラメータで `{{ALLOWED_SENDERS}}` / `{{MANUAL_ENV_NAME}}` を置換
-2. 既存 `.github/workflows/claude.yml` があれば diff 提示 → ユーザーに上書き確認
-3. 書き込み
+```yaml
+repositories:
+  - name: some-repo
+    overrides:
+      - path: .github/workflows/auto-fix-dependencies.yml
+        vars:
+          ci_workflows: '"CI"'
+          autofix_env: claude-autofix
+          allowed_bots: "renovate[bot],dependabot[bot],app/renovate"
+          package_manager: bun
+```
 
-**ハードコード部（スキル実行時でも改変しない）**:
+override の `vars` は元の `vars` を丸ごと置き換えるため、変えない値も書く。
 
-- `anthropics/claude-code-action@b47fd721da662d48c5680e154ad16a73ed74d2e0 # v1.0.93` — 供給チェーン攻撃対策。更新はターゲット repo の renovate に委ねる
+### Step 3: manifest へ追加
+
+dotfiles の作業枝で `infra/github/claude-action.yaml` を編集し、PR を出して取り込む。
+
+- `claude.yml`（mandatory）: FileSet `claude-manual` の `spec.repositories` に repo 名を足す
+- `auto-fix-dependencies.yml`（optional）: 導入可否をユーザーに確認し、入れるなら FileSet `claude-autofix` にも足す。auto-merge が無効な repo では Step 5 で有効化する
+
+**ハードコード部（manifest からも target repo からも改変しない）**:
+
+- `anthropics/claude-code-action@<SHA>` — 供給チェーン攻撃対策。dotfiles の Renovate が asset の pin を更新し、target repo の Renovate はこの 2 本を更新しない（`berlysia/renovate-config` の規則）
 - `persist-credentials: false`
-- `fetch-depth: 1`
-
-### Step 4: `auto-fix-dependencies.yml` 展開（optional）
-
-導入可否をユーザーに確認してから進める。auto-merge が無効な repo では Step 5 で有効化する。
-
-1. `assets/workflows/auto-fix-dependencies.yml` を読み込み、`{{CI_WORKFLOW_NAMES}}` / `{{AUTOFIX_ENV_NAME}}` / `{{ALLOWED_BOTS}}` を置換
-2. 既存ファイルがあれば diff 提示 → 上書き確認
-3. 書き込み
-
-**ハードコード部（スキル実行時でも改変しない）**:
-
-- `anthropics/claude-code-action@b47fd721da662d48c5680e154ad16a73ed74d2e0 # v1.0.93`
-- `fetch-depth: 0`（自動修正のため commit push 権限が必要）
-- `persist-credentials: false`
+- `fetch-depth`（`claude.yml` は 1、`auto-fix-dependencies.yml` は commit を push するため 0）
 - `sameRepo && !isFork` の fork 除外ロジック — コード内に `SECURITY-CRITICAL: do not edit` コメント明示
 - GitHub Script による bot 判定（`allowedBots.includes(author)` の `login` 文字列一致）
 - `concurrency: auto-fix-${{ github.event.workflow_run.head_sha }}`（重複抑止）
 - プロンプト内の tool constraints（Read/Glob/Grep 強制、single-line git commit、`git add` と `git commit` 分離）
+
+### Step 4: gh-infra で配る
+
+dotfiles の master を checkout した作業ツリーで実行する（gh-infra は mise で入る。`gh` の認証を使う）。
+
+```bash
+gh-infra validate infra/github/
+gh-infra plan infra/github/claude-action.yaml --diff
+gh-infra apply infra/github/claude-action.yaml
+```
+
+`via: pull_request` のため、apply は target repo に `gh-infra/sync-berlysia-claude-manual`（auto-fix は `...-claude-autofix`）の枝で PR を出す。target repo の既定の枝へ直接 push しない。apply は外部の repo への書き込みなので、plan の差分をユーザーに見せてから実行する。
 
 ### Step 5: Environments + Secrets 設定
 
@@ -209,7 +216,7 @@ repo-level の警告は fail 扱いではない（env-scoped secret が優先さ
 **finding は下記の既知の表の分を除いて 0 件を必須要件とする。**
 
 ```bash
-# target repo のルートで実行する。検査対象は展開した 2 本だけ（既定の設定、online）。
+# target repo で gh-infra が出した PR の枝を checkout して実行する。検査対象は配った 2 本だけ（既定の設定、online）。
 # ほかの workflow の finding はこのスキルの要件に含めない
 arbitre .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.yml
 ```
@@ -218,20 +225,15 @@ arbitre .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.yml
 
 **既知で許容する finding（3 件）**:
 
-| Rule                 | 対象ファイル                         | 許容根拠                                                                                                                                                                                                                                                                           |
-| -------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dangerous-triggers` | `auto-fix-dependencies.yml` の `on:` | target repo では、`workflow_run` を CI 失敗後に secret つきで起動するために使う。起動は `sameRepo && !isFork` による fork 除外と `allowed_bots` による author allowlist を通った依存 bot の PR に限り、checkout は `persist-credentials: false` で credentials を残さない          |
-| `dangerous-triggers` | `claude.yml` の `on:`                | target repo では、`issue_comment` の起動を `{{ALLOWED_SENDERS}}` に入れた sender に限る。コメント本文は Claude への未信頼入力だが、書けるのは allowlist の sender のみで job 権限は読み取り限定（`contents: read`）とする。secret は `{{MANUAL_ENV_NAME}}` の environment に閉じる |
-| `agentic-actions`    | `auto-fix-dependencies.yml`          | target repo では依存 bot PR の CI 修正を自律で行う設計であり、fork 除外・bot の author 判定・`persist-credentials: false`・environment 限定の secret を asset が内包する。merge しない指示は prompt による統制にとどまるため、自律で扱う対象を増やすときは見直す                   |
+| Rule                 | 対象ファイル                         | 許容根拠                                                                                                                                                                                                                                                                      |
+| -------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dangerous-triggers` | `auto-fix-dependencies.yml` の `on:` | target repo では、`workflow_run` を CI 失敗後に secret つきで起動するために使う。起動は `sameRepo && !isFork` による fork 除外と `allowed_bots` による author allowlist を通った依存 bot の PR に限り、checkout は `persist-credentials: false` で credentials を残さない     |
+| `dangerous-triggers` | `claude.yml` の `on:`                | target repo では、`issue_comment` の起動を var `allowed_senders` に入れた sender に限る。コメント本文は Claude への未信頼入力だが、書けるのは allowlist の sender のみで job 権限は読み取り限定（`contents: read`）とする。secret は var `manual_env` の environment に閉じる |
+| `agentic-actions`    | `auto-fix-dependencies.yml`          | target repo では依存 bot PR の CI 修正を自律で行う設計であり、fork 除外・bot の author 判定・`persist-credentials: false`・environment 限定の secret を asset が内包する。merge しない指示は prompt による統制にとどまるため、自律で扱う対象を増やすときは見直す              |
 
 **これら以外に high/critical finding が出た場合**:
 
-```bash
-# 変更を revert
-git checkout -- .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.yml
-# または新規ファイルのみ作成した場合
-rm .github/workflows/claude.yml .github/workflows/auto-fix-dependencies.yml
-```
+target repo の PR は取り込まずに閉じ、asset を dotfiles 側で直してから Step 4 をやり直す。
 
 finding を診断してからユーザーに再実行を促す。
 
@@ -249,31 +251,12 @@ finding を診断してからユーザーに再実行を促す。
 2. CI 完了後、`Auto-fix Dependencies` workflow が `claude-autofix` environment で起動
 3. commit が push されて CI が再実行され、auto-merge に引き継がれることを観察
 
-## PM-specific prompt customization
-
-**`auto-fix-dependencies.yml` のプロンプトは pnpm 前提で固定**。他 PM（yarn / bun / npm のみ等）の repo に適用する場合は、書き込み後に人間が `sed` 等で書き換える。
-
-**yarn の場合（例）**:
-
-```bash
-sed -i 's/Bash(pnpm \*)/Bash(yarn *)/g; s/pnpm, npm/yarn, npm/g; s/update lockfile/update yarn.lock/g' \
-  .github/workflows/auto-fix-dependencies.yml
-```
-
-**bun の場合**:
-
-```bash
-sed -i 's/Bash(pnpm \*)/Bash(bun *)/g; s/pnpm, npm/bun, npm/g; s/update lockfile/update bun.lock/g' \
-  .github/workflows/auto-fix-dependencies.yml
-```
-
-書き換え後は **Step 6 の `arbitre` を再実行** して構文・SAST を再確認する。
-
 ## Decision Notes
 
 - **auto-merge 前提**: `auto-fix-dependencies.yml` のプロンプトは「merge するな、auto-merge に任せろ」と指示する。ターゲット repo で `allow_auto_merge=false` の場合、Step 5 で有効化する。無効のまま運用する場合はプロンプトの該当文言を人間が書き換える
 - **fork 除外は固定 ON**: 個人 public repo でも fork PR は存在し得るため、`sameRepo && !isFork` の除外はハードコード。改変禁止コメント付き
-- **SHA pin は renovate に委ねる**: asset 内の `anthropics/claude-code-action@<SHA>` は本スキル側の renovate で更新される。ターゲット repo に renovate が入っていない場合は、本スキルを再適用する運用か、ターゲット repo 側にも renovate を導入する
+- **SHA pin は dotfiles の Renovate が asset で更新する**: dotfiles の `renovate.json` が asset の 2 本を github-actions manager の対象に入れている。更新が取り込まれたら Step 4 の plan と apply で target repo へ配る。target repo の Renovate は `berlysia/renovate-config` の規則でこの 2 本を更新しない（両方で上げると、次の apply が上げ下げを繰り返すため）。gh-infra で配らない `claude.yml` を持つ repo は、その repo の `renovate.json` で `enabled: true` に戻す
+- **package manager は var にする**: 以前は配置後に `sed` で書き換えていた。gh-infra は次の apply で asset の内容に戻すため、`package_manager` の var で prompt と `--allowed-tools` を作る
 - **脅威モデルは自己適用のみ**: 他者への配布・公開ツール化を想定しない。owner id ピン留め、bot `user.type` 二重判定、sender id workflow 埋込、drift hash 比較等は採用しない。将来 public / team 配布に拡張する場合は threat model を再評価する
 - **`arbitre` を hard prerequisite に維持する理由**: 現時点の自己適用脅威モデル範囲外（script injection / pull_request_target の危険パターン等）も SAST で機械的に担保する前倒し投資である。構文検証と SAST を 1 本にまとめ、バージョンは `mise use -g github:jdx/arbitre@3.0.0` で固定する（`latest` は使わない）
 - **`workflow_run` の `dangerous-triggers` 許容**: `workflow_run` は「CI 失敗時に secret つきで auto-fix を起動する」設計に必須である（fork PR 由来の workflow では secret が取得できず、`pull_request` では CI 完了待ちができない）。この trigger の本質的リスク（PR head HEAD からの任意コード実行導線）は Asset 側で (1) `sameRepo && !isFork` による fork 除外、(2) `allowed_bots` による author allowlist、(3) checkout `persist-credentials: false` を**ハードコードとして内包**することで閉じる。この 3 防御ラインを前提に arbitre の `dangerous-triggers` finding は Step 6 で既知許容する
@@ -283,7 +266,8 @@ sed -i 's/Bash(pnpm \*)/Bash(bun *)/g; s/pnpm, npm/bun, npm/g; s/update lockfile
 
 - `scripts/verify-prerequisites.sh`: 起動前の自己検証スクリプト。Prerequisites の全項目を機械判定し、fail 時に remediation を提示して exit 1 で中断させる
 - `scripts/verify-secrets.sh`: Step 5 後の自己検証スクリプト。env 存在 + env-scoped secret 存在を機械判定し、repo-level 誤登録を warning 表示する
-- `assets/workflows/claude.yml`: `@claude` メンションテンプレート（プレースホルダー: `{{ALLOWED_SENDERS}}`, `{{MANUAL_ENV_NAME}}`）
-- `assets/workflows/auto-fix-dependencies.yml`: 強化版 auto-fix テンプレート（プレースホルダー: `{{CI_WORKFLOW_NAMES}}`, `{{AUTOFIX_ENV_NAME}}`, `{{ALLOWED_BOTS}}`）
+- `assets/workflows/claude.yml`: `@claude` メンションテンプレート（vars: `allowed_senders`, `manual_env`）
+- `assets/workflows/auto-fix-dependencies.yml`: 強化版 auto-fix テンプレート（vars: `ci_workflows`, `autofix_env`, `allowed_bots`, `package_manager`）
+- `infra/github/claude-action.yaml`（dotfiles のリポジトリ直下）: 上の 2 本を配る gh-infra の manifest。配る先の repo と vars を持つ
 
-両 asset はハードコード部（SHA / fork 除外 / `persist-credentials` / `fetch-depth` / bot 判定ロジック）をコメントで明示している。`install time` に編集しない。
+両 asset はハードコード部（SHA / fork 除外 / `persist-credentials` / `fetch-depth` / bot 判定ロジック）をコメントで明示している。target repo 側では編集しない。
