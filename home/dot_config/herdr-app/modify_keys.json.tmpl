@@ -1,0 +1,31 @@
+{{- /* Emit a modify-template; its stdin is available only in the second pass. */ -}}
+{{- $key := "" -}}
+{{- if eq .chezmoi.os "windows" -}}
+{{-   $key = "ctrl-shift-g" -}}
+{{- else if eq .chezmoi.os "darwin" -}}
+{{-   $key = "cmd-g" -}}
+{{- end -}}
+{{`{{/* chezmoi:modify-template */}}
+{{- if eq (trim .chezmoi.stdin) "" -}}
+{{- else -}}
+{{-   $config := mustFromJson .chezmoi.stdin -}}
+{{-   if not (kindIs "map" $config) -}}
+{{-     fail "herdr-app keys.json must contain an object" -}}
+{{-   end -}}
+{{-   $key := `}}{{ $key | quote }}{{` -}}
+{{-   if ne $key "" -}}
+{{-     $global := dict -}}
+{{-     if hasKey $config "global" -}}
+{{-       $global = get $config "global" -}}
+{{-     end -}}
+{{-     if not (kindIs "map" $global) -}}
+{{-       fail "herdr-app keys.json global section must be an object" -}}
+{{-     end -}}
+{{-     if not (hasKey $global $key) -}}
+{{-       $_ := set $global $key "mod.open:open-vscode" -}}
+{{-       $_ := set $config "global" $global -}}
+{{-     end -}}
+{{-   end -}}
+{{-   toPrettyJson $config -}}
+{{- end -}}
+`}}
