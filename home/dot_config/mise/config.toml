@@ -85,6 +85,11 @@ hyperfine = "2.0.0"
 # so github: keeps it working on older mise and in CI. Renovate must not automerge it (renovate.json): a new
 # version can add default rules.
 "github:jdx/arbitre" = "3.0.0"
+# Declarative GitHub repository settings and shared files across berlysia's repositories
+# (infra/github in the dotfiles repository; run `gh-infra plan infra/github/` there). Not in the
+# mise registry. 0.24.0 was a day old when this was added; 0.23.0 already reads every field the
+# manifests use.
+"github:babarot/gh-infra" = "0.23.0"
 # Cyclomatic / cognitive complexity; not in the mise registry
 "github:moznion/cccc" = "1.10.3"
 # rm-compatible trash CLI; not in the mise registry
