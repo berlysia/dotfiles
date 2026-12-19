@@ -52,6 +52,7 @@ casm_hub_max_concurrent = {{ $hubSlots }}
 
 [onepassword]
 prompt = false
+{{- if ne .chezmoi.os "windows" }}
 
 # Stop `chezmoi update` before its rebase when commit signing is unavailable (dotfiles-sync-doctor preflight).
 # Fail-open: a missing executable, DOTFILES_SYNC_DOCTOR_SKIP=1 (exactly), or any status other than 0/1 lets update run.
@@ -74,7 +75,6 @@ echo "dotfiles-sync-doctor: preflight ended with status $rc; continuing without 
 exit 0
 ''',
 ]
-{{- if ne .chezmoi.os "windows" }}
 
 # Every .sh run script goes through chezmoi-tty-guard, which puts the terminal settings back when a
 # script leaves them changed and logs which script did (see that file). The command is /bin/sh, not
