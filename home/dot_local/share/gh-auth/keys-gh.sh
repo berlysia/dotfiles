@@ -357,15 +357,17 @@ stage() {
     return 0
 }
 
-# One 1Password signin for mine and org: see step 4 of ~/.local/bin/keys,
-# which sets KEYS_OP_SESSION_FILE when it runs this body itself.
-if [ "$sub" = unlock ] && [ -z "${KEYS_OP_SESSION_FILE:-}" ]; then
+# One 1Password CLI choice and signin for mine and org: see step 4 of
+# ~/.local/bin/keys, which sets KEYS_OP_SESSION_FILE and KEYS_OP_CHOICE_FILE
+# when it runs this body itself.
+if [ "$sub" = unlock ] && { [ -z "${KEYS_OP_SESSION_FILE:-}" ] || [ -z "${KEYS_OP_CHOICE_FILE:-}" ]; }; then
     if handoff_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/keys-op.XXXXXX" 2>/dev/null); then
         trap 'rm -rf "$handoff_dir"' EXIT
         trap 'exit 129' HUP
         trap 'exit 130' INT
         trap 'exit 143' TERM
-        export KEYS_OP_SESSION_FILE="$handoff_dir/session"
+        [ -n "${KEYS_OP_SESSION_FILE:-}" ] || export KEYS_OP_SESSION_FILE="$handoff_dir/session"
+        [ -n "${KEYS_OP_CHOICE_FILE:-}" ] || export KEYS_OP_CHOICE_FILE="$handoff_dir/choice"
     fi
 fi
 

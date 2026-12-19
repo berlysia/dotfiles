@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
+  CHOICE_HANDOFF_VARIABLE,
   chooseOp,
   chooseOpCommand,
   clientSshConnection,
@@ -19,6 +20,7 @@ import {
   parseExpiry,
   opNotice,
   opSignInHint,
+  readChoiceHandoff,
   resolveOpCommand,
   resolveWslInterop,
   sshFromThisWindows,
@@ -26,6 +28,7 @@ import {
   MAX_PASSPHRASE_BYTES,
   normalizePassphrase,
   OnePassword,
+  writeChoiceHandoff,
 } from "../home/dot_local/share/gh-auth/lib/onepassword.ts";
 import { coreLimitIsZero } from "../home/dot_local/share/gh-auth/lib/core-limit.ts";
 import {
@@ -1104,6 +1107,174 @@ test("GH_AUTH_OP picks the tool and never falls back silently", () => {
       why: "SSH from 1",
     },
   );
+});
+
+test("an automatic op choice is handed off via KEYS_OP_CHOICE_FILE without re-probing", () => {
+  const root = tempRoot("gh-auth-choice-handoff-");
+  const file = path.join(root, "choice");
+  let probes = 0;
+  const first = resolveOpCommand({ [CHOICE_HANDOFF_VARIABLE]: file }, () => {
+    probes++;
+    return true;
+  });
+  assert.deepEqual(first, {
+    ok: true,
+    value: "op.exe",
+    why: "not over SSH",
+  });
+  assert.equal(probes, 1);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(readChoiceHandoff(file), {
+    command: "op.exe",
+    why: "not over SSH",
+  });
+
+  // A later stage reuses the cached command and why without probing op.exe or
+  // herdr-client-ssh, even if the environment would otherwise pick differently.
+  const never = () => {
+    throw new Error("op.exe must not be probed");
+  };
+  const second = resolveOpCommand(
+    {
+      [CHOICE_HANDOFF_VARIABLE]: file,
+      HERDR_ENV: "1",
+      SSH_CONNECTION: "203.0.113.5 50000 10.0.0.2 22",
+    },
+    never,
+    never,
+  );
+  assert.deepEqual(second, {
+    ok: true,
+    value: "op.exe",
+    why: "not over SSH",
+  });
+
+  // writeChoiceHandoff ignores invalid values and write failures.
+  const invalidFile = path.join(root, "invalid");
+  writeChoiceHandoff(invalidFile, {
+    command: "bash" as "op",
+    why: "not over SSH",
+  });
+  writeChoiceHandoff(invalidFile, { command: "op", why: "" });
+  writeChoiceHandoff(invalidFile, { command: "op", why: "bad\nline" });
+  writeChoiceHandoff(invalidFile, { command: "op", why: "bad\x1b[31m" });
+  assert.equal(fs.existsSync(invalidFile), false);
+  writeChoiceHandoff(path.join(root, "missing-dir", "choice"), {
+    command: "op",
+    why: "SSH from 203.0.113.5",
+  });
+});
+
+test("explicit GH_AUTH_OP and SSHK_OP neither read nor overwrite KEYS_OP_CHOICE_FILE", () => {
+  const root = tempRoot("gh-auth-choice-override-");
+  const existing = path.join(root, "existing");
+  writeChoiceHandoff(existing, {
+    command: "op.exe",
+    why: "Herdr client on this PC",
+  });
+  assert.deepEqual(
+    resolveOpCommand(
+      { GH_AUTH_OP: "op", [CHOICE_HANDOFF_VARIABLE]: existing },
+      () => true,
+      () => true,
+    ),
+    { ok: true, value: "op", why: "GH_AUTH_OP=op" },
+  );
+  assert.deepEqual(readChoiceHandoff(existing), {
+    command: "op.exe",
+    why: "Herdr client on this PC",
+  });
+
+  const absent = path.join(root, "absent");
+  assert.deepEqual(
+    resolveOpCommand(
+      { SSHK_OP: "op", [CHOICE_HANDOFF_VARIABLE]: absent },
+      () => true,
+      () => true,
+      "SSHK_OP",
+    ),
+    { ok: true, value: "op", why: "SSHK_OP=op" },
+  );
+  assert.equal(fs.existsSync(absent), false);
+});
+
+test("a corrupt or invalid KEYS_OP_CHOICE_FILE is ignored and overwritten", () => {
+  const badContents = [
+    "",
+    "bash\tnot over SSH\n",
+    "op\t\n",
+    "op\t   \n",
+    "op\tline1\nline2\n",
+    "op\tbad\x1b[31m\n",
+    "op\tbad\twhy\n",
+    "op\tbad\r\n",
+    "not-a-choice",
+  ];
+  const never = () => {
+    throw new Error("op.exe must not be probed");
+  };
+  for (const raw of badContents) {
+    const file = path.join(tempRoot("gh-auth-choice-bad-"), "choice");
+    fs.writeFileSync(file, raw, { mode: 0o600 });
+    assert.equal(readChoiceHandoff(file), null, JSON.stringify(raw));
+    const resolved = resolveOpCommand(
+      {
+        SSH_CONNECTION: "203.0.113.5 50000 10.0.0.2 22",
+        [CHOICE_HANDOFF_VARIABLE]: file,
+      },
+      never,
+    );
+    assert.deepEqual(
+      resolved,
+      { ok: true, value: "op", why: "SSH from 203.0.113.5" },
+      JSON.stringify(raw),
+    );
+    assert.deepEqual(readChoiceHandoff(file), {
+      command: "op",
+      why: "SSH from 203.0.113.5",
+    });
+  }
+});
+
+test("signIn !== default forces op and ignores KEYS_OP_CHOICE_FILE", () => {
+  const root = tempRoot("gh-auth-choice-signin-");
+  const existing = path.join(root, "existing");
+  writeChoiceHandoff(existing, {
+    command: "op.exe",
+    why: "not over SSH",
+  });
+  const never = () => {
+    throw new Error("op.exe must not be probed");
+  };
+  for (const signIn of ["app", "terminal"] as const) {
+    assert.deepEqual(
+      resolveOpCommand(
+        { [CHOICE_HANDOFF_VARIABLE]: existing },
+        never,
+        () => true,
+        "GH_AUTH_OP",
+        signIn,
+      ),
+      { ok: true, value: "op" },
+    );
+    assert.deepEqual(readChoiceHandoff(existing), {
+      command: "op.exe",
+      why: "not over SSH",
+    });
+
+    const absent = path.join(root, `absent-${signIn}`);
+    assert.deepEqual(
+      resolveOpCommand(
+        { [CHOICE_HANDOFF_VARIABLE]: absent },
+        never,
+        () => true,
+        "GH_AUTH_OP",
+        signIn,
+      ),
+      { ok: true, value: "op" },
+    );
+    assert.equal(fs.existsSync(absent), false);
+  }
 });
 
 test("the notice says where the approval happens", () => {

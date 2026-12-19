@@ -15,7 +15,7 @@ import { linuxShare } from "./lib/ssh-route-seam.mjs";
 // The Linux copy of the ssh-route sources: these tests pin the Linux behavior
 // whatever the host OS is (see tests/lib/ssh-route-seam.mjs).
 const linuxRoute = linuxShare();
-const { parseWaitArgs, probeAgent, waitForKey } = await import(
+const { agentEnv, parseWaitArgs, probeAgent, waitForKey } = await import(
   pathToFileURL(path.join(linuxRoute, "sshk.ts")).href
 );
 
@@ -619,6 +619,31 @@ describe("keys ssh unlock loads the listed keys", concurrency, () => {
       }
     },
   );
+
+  test("agentEnv removes OP_*, ASK_ENV, and keys handoff file variables", () => {
+    const result = agentEnv("/run/fixed.sock", {
+      PATH: "/usr/bin",
+      SSH_AUTH_SOCK: "/tmp/caller.sock",
+      SSH_ASKPASS: "/bin/false",
+      SSH_ASKPASS_REQUIRE: "force",
+      DISPLAY: ":0",
+      OP_SESSION_x: "secret",
+      KEYS_OP_SESSION_FILE: "/run/keys-op.123/session",
+      KEYS_OP_CHOICE_FILE: "/run/keys-op.123/choice",
+    });
+    assert.equal(result.SSH_AUTH_SOCK, "/run/fixed.sock");
+    assert.equal(result.PATH, "/usr/bin");
+    for (const name of [
+      "SSH_ASKPASS",
+      "SSH_ASKPASS_REQUIRE",
+      "DISPLAY",
+      "OP_SESSION_x",
+      "KEYS_OP_SESSION_FILE",
+      "KEYS_OP_CHOICE_FILE",
+    ]) {
+      assert.equal(name in result, false, name);
+    }
+  });
 
   test(
     "without SSH_CONNECTION the Windows op.exe is used and the wait is announced",
