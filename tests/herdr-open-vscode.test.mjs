@@ -13,31 +13,14 @@ import {
 } from "../home/dot_config/herdr-app/mods/open-vscode/uri.js";
 
 const source = join(import.meta.dirname, "../home");
-const keysTemplatePath = join(
-  source,
-  "dot_config/herdr-app/modify_keys.json.tmpl",
-);
+const keysTemplatePath = join(source, "dot_config/herdr-app/modify_keys.json");
 const ignoreTemplatePath = join(source, ".chezmoiignore");
 
 const hex = (s) => Buffer.from(s).toString("hex");
 
 function renderKeys(os, stdin) {
   const override = JSON.stringify({ chezmoi: { os } });
-  const pass1 = spawnSync(
-    "chezmoi",
-    [
-      "--source",
-      source,
-      "execute-template",
-      "--override-data",
-      override,
-      "--file",
-      keysTemplatePath,
-    ],
-    { encoding: "utf8", timeout: 10000 },
-  );
-  assert.equal(pass1.status, 0, pass1.stderr);
-  const pass2 = spawnSync(
+  return spawnSync(
     "chezmoi",
     [
       "--source",
@@ -46,11 +29,11 @@ function renderKeys(os, stdin) {
       "--override-data",
       override,
       "--with-stdin",
-      pass1.stdout,
+      "--file",
+      keysTemplatePath,
     ],
     { input: stdin, encoding: "utf8", timeout: 10000 },
   );
-  return pass2;
 }
 
 function renderIgnore(data) {

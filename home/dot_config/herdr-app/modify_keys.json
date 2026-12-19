@@ -1,18 +1,17 @@
-{{- /* Emit a modify-template; its stdin is available only in the second pass. */ -}}
-{{- $key := "" -}}
-{{- if eq .chezmoi.os "windows" -}}
-{{-   $key = "ctrl-shift-g" -}}
-{{- else if eq .chezmoi.os "darwin" -}}
-{{-   $key = "cmd-g" -}}
-{{- end -}}
-{{`{{/* chezmoi:modify-template */}}
-{{- if eq (trim .chezmoi.stdin) "" -}}
-{{- else -}}
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Merges the OS-specific open-vscode shortcut into an existing Herdr keys.json.
+       An empty stdin keeps the file absent so Herdr generates its default shortcuts first. */ -}}
+{{- if ne (trim .chezmoi.stdin) "" -}}
 {{-   $config := mustFromJson .chezmoi.stdin -}}
 {{-   if not (kindIs "map" $config) -}}
 {{-     fail "herdr-app keys.json must contain an object" -}}
 {{-   end -}}
-{{-   $key := `}}{{ $key | quote }}{{` -}}
+{{-   $key := "" -}}
+{{-   if eq .chezmoi.os "windows" -}}
+{{-     $key = "ctrl-shift-g" -}}
+{{-   else if eq .chezmoi.os "darwin" -}}
+{{-     $key = "cmd-g" -}}
+{{-   end -}}
 {{-   if ne $key "" -}}
 {{-     $global := dict -}}
 {{-     if hasKey $config "global" -}}
@@ -28,4 +27,3 @@
 {{-   end -}}
 {{-   toPrettyJson $config -}}
 {{- end -}}
-`}}
