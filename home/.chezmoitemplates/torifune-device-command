@@ -1,0 +1,22 @@
+{{- /* One piece of the torifune device command line. Called with
+       (dict "root" $ "part" <part> "kind" <claude|codex|agy>); kind is needed by "id" and "hook".
+       part: home | node | entry | mcp | id | hook.
+       The adapter ID is the first 32 hex digits of sha256("torifune-adapter/v1/<hostname>/<kind>")
+       in UUID layout, so the hook and the registration agree without a stored ID, and each
+       machine and harness gets its own adapter. */ -}}
+{{- $home := .root.chezmoi.homeDir -}}
+{{- $deviceHome := joinPath $home ".local/state/torifune/device" -}}
+{{- $node := joinPath $home ".local/share/mise/installs/node/global/bin/node" -}}
+{{- $entry := joinPath $home "workspace/torifune/packages/device/torifune.ts" -}}
+{{- if eq .part "home" -}}{{ $deviceHome }}
+{{- else if eq .part "node" -}}{{ $node }}
+{{- else if eq .part "entry" -}}{{ $entry }}
+{{- else if eq .part "mcp" -}}{{ joinPath $home "workspace/torifune/packages/device/device-mcp.ts" }}
+{{- else -}}
+{{- $h := printf "torifune-adapter/v1/%s/%s" .root.chezmoi.hostname .kind | sha256sum -}}
+{{- $id := printf "%s-%s-%s-%s-%s" (substr 0 8 $h) (substr 8 12 $h) (substr 12 16 $h) (substr 16 20 $h) (substr 20 32 $h) -}}
+{{- if eq .part "id" -}}{{ $id }}
+{{- else if eq .part "hook" -}}TORIFUNE_DEVICE_HOME={{ squote $deviceHome }} {{ squote $node }} {{ squote $entry }} device hook {{ squote $id }}
+{{- else -}}{{ fail (printf "torifune-device-command: unknown part %q" .part) }}
+{{- end -}}
+{{- end -}}

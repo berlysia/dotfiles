@@ -29,6 +29,7 @@ import {
   session,
   settings,
 } from "../support/dw-contract-fixture.ts";
+import { withoutTorifune } from "../support/torifune-template.ts";
 
 type Harness = "claude" | "codex" | "antigravity";
 type Operation = "Write" | "patch" | "write_file" | "shell";
@@ -53,9 +54,11 @@ const harnesses: Harness[] = ["claude", "codex", "antigravity"];
 const receiver = "01a1a56b-fc9e-77d3-86c3-51453de75951";
 const target = "src/a.ts";
 const agySettings = JSON.parse(
-  readFileSync(
-    join(hooks, "../../dot_gemini/config/hooks.json.tmpl"),
-    "utf8",
+  withoutTorifune(
+    readFileSync(
+      join(hooks, "../../dot_gemini/config/hooks.json.tmpl"),
+      "utf8",
+    ),
   ).replaceAll("{{ .chezmoi.homeDir }}/.claude/hooks/", `${hooks}/`),
 ) as {
   "document-workflow": {

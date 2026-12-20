@@ -1,0 +1,86 @@
+{{ if eq (includeTemplate "torifune-device-enabled" .) "true" -}}
+{{- $c := dict "root" . -}}
+#!/bin/bash
+# Start the torifune device daemon and register one adapter per installed harness, so the hooks
+# that dotfiles writes (their adapter IDs come from the same template) are accepted.
+# The restart script (00-restart-…) runs before this one: on the first apply it finds nothing
+# registered and leaves the start to this script, so the daemon starts once.
+# Every failure warns with the next command to run and exits 0, so later scripts still run.
+{{ template "script-path.sh" . }}
+
+set -uo pipefail
+PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+warn() { printf '[torifune] %s\n' "$*" >&2; }
+
+device_home={{ includeTemplate "torifune-device-command" (set $c "part" "home") | squote }}
+node={{ includeTemplate "torifune-device-command" (set $c "part" "node") | squote }}
+entry={{ includeTemplate "torifune-device-command" (set $c "part" "entry") | squote }}
+export TORIFUNE_DEVICE_HOME="$device_home"
+# The daemon refuses a device home that others can read; mkdir -m does not fix an existing one.
+mkdir -p "$device_home" && chmod 700 "$device_home"
+
+{{ if eq .chezmoi.os "darwin" -}}
+label=com.berlysia.torifune-device
+domain="{{ includeTemplate "gh-auth-launchd-domain" . }}/$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$HOME/Library/Logs"
+if ! launchctl print "$domain/$label" >/dev/null 2>&1; then
+    if ! launchctl bootstrap "$domain" "$plist"; then
+        warn "could not start $label; next: launchctl bootstrap $domain $plist"
+        exit 0
+    fi
+fi
+{{- else }}
+if ! systemctl --user is-enabled --quiet torifune-device.service 2>/dev/null; then
+    systemctl --user daemon-reload || true
+    if ! systemctl --user enable --now torifune-device.service; then
+        warn "could not start torifune-device.service; next: systemctl --user enable --now torifune-device.service"
+        exit 0
+    fi
+fi
+{{- end }}
+
+wait_seconds=${TORIFUNE_ENABLE_WAIT_SECONDS:-10}
+wait_interval=${TORIFUNE_ENABLE_WAIT_INTERVAL:-0.5}
+deadline=$(( $(date +%s) + wait_seconds ))
+until "$node" "$entry" device status >/dev/null 2>&1; do
+    # -gt: date +%s counts whole seconds, so -ge could give up up to 1 s early.
+    if [ "$(date +%s)" -gt "$deadline" ]; then
+        warn "the daemon did not answer within ${wait_seconds}s; adapters not registered; next: chezmoi apply once more"
+        exit 0
+    fi
+    sleep "$wait_interval"
+done
+
+register() {
+    local kind=$1 id=$2 executable out err
+    if ! executable=$(command -v "$kind"); then
+        warn "adapter $kind: $kind is not on PATH; skipped"
+        return
+    fi
+    err=$(mktemp)
+    if out=$(printf '{"kind":"%s","executable":"%s","enabled":true,"registrationId":"%s"}' "$kind" "$executable" "$id" |
+        "$node" "$entry" device adapter register --json 2>"$err"); then
+        rm -f "$err"
+        return
+    fi
+    # The same registrationId with another executable is a conflict: move it to this one.
+    # enabled is left out so an adapter the user turned off stays off.
+    if grep -q '"code":"conflict"' "$err"; then
+        if printf '{"executable":"%s"}' "$executable" |
+            "$node" "$entry" device adapter update "$id" --json >/dev/null 2>>"$err"; then
+            warn "adapter $kind: moved the registered executable -> $executable"
+            rm -f "$err"
+            return
+        fi
+    fi
+    warn "adapter $kind: registration failed: $(head -c 300 "$err"); next: chezmoi apply once more"
+    rm -f "$err"
+    : "$out"
+}
+
+register claude {{ includeTemplate "torifune-device-command" (dict "root" . "part" "id" "kind" "claude") | squote }}
+register codex {{ includeTemplate "torifune-device-command" (dict "root" . "part" "id" "kind" "codex") | squote }}
+register agy {{ includeTemplate "torifune-device-command" (dict "root" . "part" "id" "kind" "agy") | squote }}
+exit 0
+{{ end -}}

@@ -1,0 +1,13 @@
+{{- /* The torifune group appended to dot_gemini/config/hooks.json.tmpl, where
+       torifune-device-enabled is "true"; empty elsewhere. */ -}}
+{{- if eq (includeTemplate "torifune-device-enabled" .) "true" -}},
+  "torifune": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": {{ includeTemplate "torifune-device-command" (dict "root" . "part" "hook" "kind" "agy") | toJson }},
+        "timeout": 5
+      }
+    ]
+  }
+{{- end -}}

@@ -11,6 +11,7 @@ import {
   session,
 } from "../support/dw-contract-fixture.ts";
 import { isProtectedPath } from "../../lib/delivery-policy.ts";
+import { withoutTorifune } from "../support/torifune-template.ts";
 
 const receiver = "01a1a56b-fc9e-77d3-86c3-51453de75951";
 const target = "src/app.ts";
@@ -160,7 +161,10 @@ it("contract XH-1: Antigravity requires native proof", () => {
       "utf8",
     );
     const settings = JSON.parse(
-      tmpl.replaceAll("{{ .chezmoi.homeDir }}/.claude/hooks/", `${hooks}/`),
+      withoutTorifune(tmpl).replaceAll(
+        "{{ .chezmoi.homeDir }}/.claude/hooks/",
+        `${hooks}/`,
+      ),
     ) as {
       "document-workflow": {
         PreInvocation: [{ command: string }];

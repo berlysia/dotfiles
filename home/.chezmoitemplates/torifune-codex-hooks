@@ -1,0 +1,9 @@
+{{- /* The six torifune events appended to dot_codex/hooks.json.tmpl, where
+       torifune-device-enabled is "true"; empty elsewhere. additionalContextLimit 0 keeps Codex
+       from truncating or spilling the bounded hook output. */ -}}
+{{- if eq (includeTemplate "torifune-device-enabled" .) "true" -}}
+{{- $command := includeTemplate "torifune-device-command" (dict "root" . "part" "hook" "kind" "codex") | toJson -}}
+{{- range list "SessionStart" "UserPromptSubmit" "Stop" "SessionEnd" "SubagentStart" "SubagentStop" }},
+    {{ . | toJson }}: [{ "hooks": [{ "type": "command", "command": {{ $command }}, "timeout": 5, "additionalContextLimit": 0 }] }]
+{{- end -}}
+{{- end -}}

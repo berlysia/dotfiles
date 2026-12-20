@@ -1,0 +1,30 @@
+{{ if eq (includeTemplate "torifune-device-enabled" .) "true" -}}
+#!/bin/bash
+# Reload the torifune device daemon when its service file changes. chezmoi reruns this script
+# when the hash below changes; the hash is of the rendered service body.
+# service hash: {{ includeTemplate (ternary "torifune-device-plist" "torifune-device-unit" (eq .chezmoi.os "darwin")) . | sha256sum }}
+# Runs before enable-torifune-device: a service that is not registered yet is left to it.
+{{ template "script-path.sh" . }}
+
+set -uo pipefail
+warn() { printf '[torifune] %s\n' "$*" >&2; }
+{{ if eq .chezmoi.os "darwin" -}}
+label=com.berlysia.torifune-device
+domain="{{ includeTemplate "gh-auth-launchd-domain" . }}/$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+if launchctl print "$domain/$label" >/dev/null 2>&1; then
+    launchctl bootout "$domain/$label" || warn "could not stop $label"
+    # bootout can return before launchd lets the label go; one retry covers that.
+    if ! launchctl bootstrap "$domain" "$plist" && ! { sleep 1; launchctl bootstrap "$domain" "$plist"; }; then
+        warn "could not restart $label; next: launchctl bootstrap $domain $plist"
+    fi
+fi
+{{- else }}
+if systemctl --user is-enabled --quiet torifune-device.service 2>/dev/null; then
+    systemctl --user daemon-reload || warn "daemon-reload failed"
+    systemctl --user restart torifune-device.service ||
+        warn "could not restart torifune-device.service; next: systemctl --user restart torifune-device.service"
+fi
+{{- end }}
+exit 0
+{{ end -}}

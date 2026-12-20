@@ -24,6 +24,7 @@ import {
   EnvironmentHelper,
   invokeRun,
 } from "../support/test-helpers.ts";
+import { withoutTorifune } from "../support/torifune-template.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "../../../../..");
 const DATA_LIST = join(
@@ -462,9 +463,8 @@ describe("apply_patch (Codex)", () => {
   });
 
   it("is wired into codex hooks.json for Bash, apply_patch, Write and Edit", () => {
-    const text = readFileSync(
-      join(REPO_ROOT, "home/dot_codex/hooks.json.tmpl"),
-      "utf-8",
+    const text = withoutTorifune(
+      readFileSync(join(REPO_ROOT, "home/dot_codex/hooks.json.tmpl"), "utf-8"),
     ).replaceAll("{{ .chezmoi.homeDir }}", "/home/u");
     const config = JSON.parse(text) as {
       hooks: {

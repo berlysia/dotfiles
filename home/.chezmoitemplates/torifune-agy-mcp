@@ -1,0 +1,10 @@
+{{- /* The torifune server appended to dot_gemini/config/mcp_config.json.tmpl, where
+       torifune-device-enabled is "true"; empty elsewhere. */ -}}
+{{- if eq (includeTemplate "torifune-device-enabled" .) "true" -}}
+{{- $c := dict "root" . -}},
+    "torifune": {
+      "command": {{ includeTemplate "torifune-device-command" (set $c "part" "node") | toJson }},
+      "args": [{{ includeTemplate "torifune-device-command" (set $c "part" "mcp") | toJson }}],
+      "env": { "TORIFUNE_DEVICE_HOME": {{ includeTemplate "torifune-device-command" (set $c "part" "home") | toJson }} }
+    }
+{{- end -}}

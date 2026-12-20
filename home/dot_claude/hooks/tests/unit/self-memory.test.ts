@@ -27,6 +27,7 @@ import {
 import type { RunGitFn } from "../../lib/self-memory/git.ts";
 import { buildEntry, propose } from "../../lib/self-memory/propose.ts";
 import { readCommittedEntries } from "../../lib/self-memory/repo.ts";
+import { withoutTorifune } from "../support/torifune-template.ts";
 
 const entry = (over: Partial<SelfEntry> = {}): SelfEntry => ({
   id: "interaction-20261205-a1b2c3",
@@ -267,10 +268,9 @@ describe("self-memory wiring", () => {
   });
   it("registers the Antigravity adapter apart from the knowledge one", () => {
     const hooks = JSON.parse(
-      read("home/dot_gemini/config/hooks.json.tmpl").replaceAll(
-        "{{ .chezmoi.homeDir }}",
-        "/h",
-      ),
+      withoutTorifune(
+        read("home/dot_gemini/config/hooks.json.tmpl"),
+      ).replaceAll("{{ .chezmoi.homeDir }}", "/h"),
     ) as Record<string, Record<string, { command: string }[]>>;
     const commands = hooks["self-memory"]?.["SessionStart"]?.map(
       (h) => h.command,

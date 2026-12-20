@@ -74,6 +74,19 @@ Library/LaunchAgents/com.berlysia.ssh-route.agent.plist
 .config/systemd/user/casm-hub.service
 
 
+# torifune device daemon: private machines with the torifune checkout (torifune-device-enabled).
+
+
+Library/LaunchAgents/com.berlysia.torifune-device.plist
+
+
+.config/systemd/user/torifune-device.service
+
+
+.chezmoiscripts/enable-torifune-device.sh
+.chezmoiscripts/00-restart-torifune-device.sh
+
+
 # agent-vm (OrbStack launcher) - macOS host only
 
 .local/bin/agent-vm

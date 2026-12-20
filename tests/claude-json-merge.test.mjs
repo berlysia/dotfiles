@@ -24,7 +24,9 @@ const managedServers = [
 ];
 
 // macOS chezmoi has no kernel.osrelease, and the template reads it on linux,
-// so pin it instead of inheriting whatever the host reports.
+// so pin it instead of inheriting whatever the host reports. is_private_machine
+// is pinned too: on a private machine with the torifune checkout the template
+// adds a torifune server (tests/torifune-device-chezmoi.test.mjs covers that).
 function render(os, osrelease = "") {
   const result = spawnSync(
     "chezmoi",
@@ -35,6 +37,7 @@ function render(os, osrelease = "") {
       "--override-data",
       JSON.stringify({
         chezmoi: { os, kernel: { osrelease } },
+        is_private_machine: false,
       }),
     ],
     { input: readFileSync(scriptTemplate, "utf8"), encoding: "utf8" },

@@ -11,6 +11,7 @@ import { SUB_HOOKS } from "../../lib/pretool-advisory.ts";
 const TMPL = fileURLToPath(
   new URL("../../../.settings.hooks.json.tmpl", import.meta.url),
 );
+const SOURCE = fileURLToPath(new URL("../../../..", import.meta.url));
 const hasChezmoi = spawnSync("chezmoi", ["--version"]).status === 0;
 
 type Flag = true | false | "missing";
@@ -20,18 +21,27 @@ const setOrUnset = (key: string, value: string, flag: Flag): string =>
     : `{{ $_ := set . "${key}" ${value} }}`;
 
 // execute-template has no data override, so the data is rewritten in the template itself.
+// is_private_machine is pinned so a private host with the torifune checkout does not add its
+// hook group (tests/torifune-device-chezmoi.test.mjs covers that group).
 function render(
   autoApproval: Flag,
 ): Record<string, { matcher?: string; hooks: { command: string }[] }[]> {
-  const prefix = setOrUnset(
-    "claude_hooks",
-    `(dict "auto_approval" ${autoApproval})`,
-    autoApproval,
+  const prefix =
+    `{{ $_ := set . "is_private_machine" false }}` +
+    setOrUnset(
+      "claude_hooks",
+      `(dict "auto_approval" ${autoApproval})`,
+      autoApproval,
+    );
+  const result = spawnSync(
+    "chezmoi",
+    // --source: the template includes .chezmoitemplates/torifune-device-enabled.
+    ["execute-template", "--source", SOURCE, "--with-stdin"],
+    {
+      input: prefix + readFileSync(TMPL, "utf8"),
+      encoding: "utf8",
+    },
   );
-  const result = spawnSync("chezmoi", ["execute-template", "--with-stdin"], {
-    input: prefix + readFileSync(TMPL, "utf8"),
-    encoding: "utf8",
-  });
   strictEqual(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }

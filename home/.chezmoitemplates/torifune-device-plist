@@ -1,0 +1,40 @@
+{{- $c := dict "root" . -}}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.berlysia.torifune-device</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{{ includeTemplate "torifune-device-command" (set $c "part" "node") | html }}</string>
+        <string>{{ includeTemplate "torifune-device-command" (set $c "part" "entry") | html }}</string>
+        <string>device</string>
+        <string>serve</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>TORIFUNE_DEVICE_HOME</key>
+        <string>{{ includeTemplate "torifune-device-command" (set $c "part" "home") | html }}</string>
+        <key>HOME</key>
+        <string>{{ .chezmoi.homeDir | html }}</string>
+    </dict>
+{{- if eq (includeTemplate "gh-auth-launchd-domain" .) "user" }}
+    <key>LimitLoadToSessionType</key>
+    <string>Background</string>
+{{- end }}
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>{{ .chezmoi.homeDir | html }}/Library/Logs/torifune-device.log</string>
+    <key>StandardErrorPath</key>
+    <string>{{ .chezmoi.homeDir | html }}/Library/Logs/torifune-device.log</string>
+</dict>
+</plist>
