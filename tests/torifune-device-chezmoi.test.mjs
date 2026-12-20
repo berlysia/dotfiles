@@ -31,7 +31,7 @@ const SERVICE_SIDE = [
   ["Library/LaunchAgents/com.berlysia.torifune-device.plist", "darwin"],
   [".config/systemd/user/torifune-device.service", "linux"],
   [".chezmoiscripts/enable-torifune-device.sh", null],
-  [".chezmoiscripts/00-restart-torifune-device.sh", null],
+  [".chezmoiscripts/20-restart-torifune-device.sh", null],
 ];
 
 function ignoredLines(root, d) {

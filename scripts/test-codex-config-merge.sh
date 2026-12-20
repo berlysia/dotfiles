@@ -21,9 +21,13 @@ fail_case() { echo "❌ FAIL: $1" >&2; FAILED=$((FAILED + 1)); }
 new_case() {
     [[ -z "$CASE" ]] || rm -rf "$CASE"
     CASE=$(mktemp -d)
-    mkdir -p "$CASE/src/dot_codex" "$CASE/dst/.codex"
+    mkdir -p "$CASE/src/dot_codex" "$CASE/src/.chezmoitemplates" "$CASE/dst/.codex"
     : >"$CASE/chezmoi.toml"
     cp "$TEMPLATE" "$CASE/src/dot_codex/modify_private_config.toml"
+    # The template asks these whether to add the torifune MCP server. The empty config leaves
+    # is_private_machine unset, so the server stays out of every case here.
+    cp "$PROJECT_ROOT/home/.chezmoitemplates/torifune-device-enabled" \
+        "$PROJECT_ROOT/home/.chezmoitemplates/torifune-device-command" "$CASE/src/.chezmoitemplates/"
 }
 cz() { chezmoi --source "$CASE/src" --destination "$CASE/dst" --config "$CASE/chezmoi.toml" --persistent-state "$CASE/state.boltdb" "$@"; }
 base() { cat >"$CASE/src/dot_codex/.config.toml"; }

@@ -20,7 +20,7 @@ export const UNIT = "dot_config/systemd/user/torifune-device.service.tmpl";
 export const ENABLE =
   ".chezmoiscripts/run_after_enable-torifune-device.sh.tmpl";
 export const RESTART =
-  ".chezmoiscripts/run_onchange_after_00-restart-torifune-device.sh.tmpl";
+  ".chezmoiscripts/run_onchange_after_20-restart-torifune-device.sh.tmpl";
 export const CLAUDE_HOOKS = "dot_claude/.settings.hooks.json.tmpl";
 export const CODEX_HOOKS = "dot_codex/hooks.json.tmpl";
 export const AGY_HOOKS = "dot_gemini/config/hooks.json.tmpl";

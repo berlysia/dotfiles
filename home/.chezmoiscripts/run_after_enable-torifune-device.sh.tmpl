@@ -3,7 +3,7 @@
 #!/bin/bash
 # Start the torifune device daemon and register one adapter per installed harness, so the hooks
 # that dotfiles writes (their adapter IDs come from the same template) are accepted.
-# The restart script (00-restart-…) runs before this one: on the first apply it finds nothing
+# The restart script (20-restart-…) runs before this one: on the first apply it finds nothing
 # registered and leaves the start to this script, so the daemon starts once.
 # Every failure warns with the next command to run and exits 0, so later scripts still run.
 {{ template "script-path.sh" . }}

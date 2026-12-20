@@ -132,7 +132,7 @@ Library/LaunchAgents/com.berlysia.torifune-device.plist
 {{ end }}
 {{ if not $torifune }}
 .chezmoiscripts/enable-torifune-device.sh
-.chezmoiscripts/00-restart-torifune-device.sh
+.chezmoiscripts/20-restart-torifune-device.sh
 {{ end }}
 
 # agent-vm (OrbStack launcher) - macOS host only
