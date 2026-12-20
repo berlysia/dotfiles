@@ -156,6 +156,12 @@ test(
 
 // ---- hooks, IDs, MCP ------------------------------------------------------------
 
+const CODEX_CONTEXT_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "SubagentStart",
+];
+
 test("the three harnesses get the torifune hooks with per-kind IDs", opts, () =>
   withHome({}, (root) => {
     const d = data("darwin");
@@ -174,7 +180,13 @@ test("the three harnesses get the torifune hooks with per-kind IDs", opts, () =>
         const mine = entries.filter((h) => h.command?.includes("device hook"));
         assert.equal(mine.length, 1, `${label} ${event}`);
         assert.equal(mine[0].command, `${prefix} '${expectedId(kind)}'`);
-        if (label === "codex") assert.equal(mine[0].additionalContextLimit, 0);
+        // Codex warns at startup when a hook that cannot add context carries the limit.
+        if (label === "codex")
+          assert.equal(
+            mine[0].additionalContextLimit,
+            CODEX_CONTEXT_EVENTS.includes(event) ? 0 : undefined,
+            event,
+          );
       }
     }
     const agyEntries = agy.torifune?.PreInvocation ?? [];
