@@ -28,6 +28,14 @@ dotfiles が配置する torifune 端末デーモンについて、残りの作�
 
 adapter ID は `sha256("torifune-adapter/v1/<hostname>/<kind>")` から作る。ホスト名か式を変えると新しい ID で登録され、古い adapter は台帳に残る。古いものは `device adapter list` で探し、`{"enabled":false}` で止める。
 
+## もう一台の Linux 機に配置する
+
+macOS の機械では、配置と 3 つのハーネスでの受け渡しを確かめた。もう一台の private な Linux 機には、まだ配置していない。その機械で `chezmoi apply` を実行し、次を確かめる。
+
+- `systemctl --user status torifune-device.service` が動いている
+- `device adapter list` に claude、codex、agy の 3 つがある
+- 各ハーネスで新しいセッションを立て、別のセッションから送ったメッセージが会話に入る
+
 ## Linux の linger
 
 Linux の user service は、linger が無効だとログアウトで止まる。apply では変えない。`loginctl show-user $USER -p Linger` が `no` なら `loginctl enable-linger` を検討する。
@@ -39,3 +47,15 @@ Linux の user service は、linger が無効だとログアウトで止まる�
 ## casm スキルの記述
 
 `.skills/casm/SKILL.md` には「macOS の `agy` は `--read-only` だけが動く」とある。casm は macOS の agy の書き込みにも対応したので、casm の README と照合して直す。
+
+## `.gitconfig` の衝突で apply が後段のスクリプトを飛ばす
+
+hk の導入スクリプトは、apply のたびに `.gitconfig` へ hook の設定を書き足す。そのため次の apply で、chezmoi は `.gitconfig` が「前回書き込んだ後で変更された」と判定し、上書きするかを尋ねる。端末が無いと、apply はこの質問で止まるか、後段の `run_after_` スクリプトを飛ばして終わる。adapter の登録もこの後段にある。
+
+端末の無いところで apply するときは、`printf 's\n' | chezmoi apply --no-tty` で `.gitconfig` を残す。この質問を出さなくする方法は 2 つある。hk が書き足す設定を chezmoi の管理する `.gitconfig` に含める方法と、hk の書き込み先を別のファイルにする方法である。
+
+## ハーネスが hook の出力を捨てても accepted と記録される
+
+torifune のデーモンは、hook が出力を返した時点で配送を `accepted` と記録する。ハーネスが出力の形を受け付けずに捨てても、デーモンの記録は成功のままである。Antigravity 向けの出力の形を誤っていたときも、デーモンの記録は成功だった。誤りに気づけたのは、Antigravity のログ（`~/.gemini/antigravity-cli/log/`）に読めなかった記録が残っていたからである。
+
+ハーネスを更新した後に差し込みが止まったように見えたら、デーモンの記録ではなく各ハーネスのログを読む。直すなら torifune 側で、ハーネスが出力を受け付けたかを確かめる手段を足す。
