@@ -1,0 +1,6 @@
+{{- /* One more group at the head of each torifune event in dot_claude/.settings.hooks.json.tmpl,
+       where torifune-device-enabled is "true"; empty elsewhere. timeout 5: the hook gives up on
+       its own after 2 s. */ -}}
+{{- if eq (includeTemplate "torifune-device-enabled" .) "true" -}}
+{{ "\n" }}    { "hooks": [{ "type": "command", "command": {{ includeTemplate "torifune-device-command" (dict "root" . "part" "hook" "kind" "claude") | toJson }}, "timeout": 5 }] },
+{{- end -}}

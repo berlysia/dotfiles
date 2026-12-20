@@ -3,6 +3,6 @@
     "agent-knowledge": {
       "command": "{{ .chezmoi.homeDir }}/.local/bin/agent-knowledge",
       "args": ["mcp"]
-    }
+    }{{ includeTemplate "torifune-agy-mcp" . }}
   }
 }

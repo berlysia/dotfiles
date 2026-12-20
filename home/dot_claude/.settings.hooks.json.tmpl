@@ -274,7 +274,7 @@
       ]
     }
   ],
-  "SessionStart": [
+  "SessionStart": [{{ includeTemplate "torifune-claude-hook" . }}
     {
       "matcher": "",
       "hooks": [
@@ -318,7 +318,7 @@
       ]
     }
   ],
-  "Stop": [
+  "Stop": [{{ includeTemplate "torifune-claude-hook" . }}
     {
       "matcher": "",
       "hooks": [
@@ -368,7 +368,7 @@
       ]
     }
   ],
-  "SessionEnd": [
+  "SessionEnd": [{{ includeTemplate "torifune-claude-hook" . }}
     {
       "matcher": "",
       "hooks": [
@@ -402,7 +402,7 @@
       ]
     }
   ],
-  "SubagentStop": [
+  "SubagentStop": [{{ includeTemplate "torifune-claude-hook" . }}
     {
       "hooks": [
         {
@@ -413,7 +413,7 @@
       ]
     }
   ],
-  "SubagentStart": [
+  "SubagentStart": [{{ includeTemplate "torifune-claude-hook" . }}
     {
       "hooks": [
         {
@@ -464,7 +464,7 @@
       ]
     }
   ],
-  "UserPromptSubmit": [
+  "UserPromptSubmit": [{{ includeTemplate "torifune-claude-hook" . }}
     {
       "matcher": "",
       "hooks": [

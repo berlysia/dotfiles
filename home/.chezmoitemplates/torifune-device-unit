@@ -1,0 +1,13 @@
+{{- $c := dict "root" . -}}
+[Unit]
+Description=torifune device daemon
+
+[Service]
+Type=simple
+Environment=TORIFUNE_DEVICE_HOME=%h/.local/state/torifune/device
+ExecStart={{ includeTemplate "torifune-device-command" (set $c "part" "node") }} {{ includeTemplate "torifune-device-command" (set $c "part" "entry") }} device serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

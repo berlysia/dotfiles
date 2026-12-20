@@ -122,6 +122,19 @@ Library/LaunchAgents/com.berlysia.ssh-route.agent.plist
 .config/systemd/user/casm-hub.service
 {{ end }}
 
+# torifune device daemon: private machines with the torifune checkout (torifune-device-enabled).
+{{ $torifune := eq (includeTemplate "torifune-device-enabled" .) "true" }}
+{{ if or (not $torifune) (ne .chezmoi.os "darwin") }}
+Library/LaunchAgents/com.berlysia.torifune-device.plist
+{{ end }}
+{{ if or (not $torifune) (ne .chezmoi.os "linux") }}
+.config/systemd/user/torifune-device.service
+{{ end }}
+{{ if not $torifune }}
+.chezmoiscripts/enable-torifune-device.sh
+.chezmoiscripts/20-restart-torifune-device.sh
+{{ end }}
+
 # agent-vm (OrbStack launcher) - macOS host only
 {{ if ne .chezmoi.os "darwin" }}
 .local/bin/agent-vm

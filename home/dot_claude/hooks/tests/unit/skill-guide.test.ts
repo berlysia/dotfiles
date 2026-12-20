@@ -960,7 +960,13 @@ describe(
         '{{ $_ := set . "claude_hooks" (dict "auto_approval" true) }}{{ $_ := unset . "is_private_machine" }}';
       const result = spawnSync(
         "chezmoi",
-        ["execute-template", "--with-stdin"],
+        // --source: the template includes .chezmoitemplates/torifune-claude-hook.
+        [
+          "execute-template",
+          "--source",
+          join(REPO_ROOT, "home"),
+          "--with-stdin",
+        ],
         {
           input: prefix + tmpl,
           encoding: "utf8",

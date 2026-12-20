@@ -49,6 +49,17 @@
 {{-   end -}}
 {{- end -}}
 {{- $forced = mergeOverwrite $forced (deepCopy $overlay) -}}
+{{- /* torifune device MCP: only where torifune-device-enabled is "true". It joins the forced
+     mcp_servers, so it also leaves the file when the machine stops qualifying. */ -}}
+{{- if eq (includeTemplate "torifune-device-enabled" .) "true" -}}
+{{-   $c := dict "root" . -}}
+{{-   $servers := get $forced "mcp_servers" | default dict -}}
+{{-   $_ := set $servers "torifune" (dict
+        "command" (includeTemplate "torifune-device-command" (set $c "part" "node"))
+        "args" (list (includeTemplate "torifune-device-command" (set $c "part" "mcp")))
+        "env" (dict "TORIFUNE_DEVICE_HOME" (includeTemplate "torifune-device-command" (set $c "part" "home")))) -}}
+{{-   $_ := set $forced "mcp_servers" $servers -}}
+{{- end -}}
 {{- $current := .chezmoi.stdin | fromToml -}}
 {{- $merged := dict -}}
 {{- range $key, $value := $base -}}

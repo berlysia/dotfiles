@@ -31,6 +31,7 @@ import {
   buildSpecWithScope,
   computeWorkflowRepoPlanHash,
 } from "../support/test-helpers.ts";
+import { withoutTorifune } from "../support/torifune-template.ts";
 
 const pending = {
   planStatus: "complete",
@@ -81,7 +82,7 @@ describe("Antigravity user request extraction and hooks.json template", () => {
   });
 
   it("registers agy-approval-recorder on PreInvocation and agy-workflow-guard + agy-mise-guard on PreToolUse", () => {
-    const raw = readFileSync(AGY_HOOKS_TMPL, "utf8");
+    const raw = withoutTorifune(readFileSync(AGY_HOOKS_TMPL, "utf8"));
     const parsed = JSON.parse(
       raw.replaceAll("{{ .chezmoi.homeDir }}", "/home/example"),
     ) as {

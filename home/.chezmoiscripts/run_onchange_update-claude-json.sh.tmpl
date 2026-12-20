@@ -41,7 +41,13 @@ TEMPLATE_CONTENT=$(cat << EOF
     "excalidraw": {
       "type": "http",
       "url": "https://mcp.excalidraw.com/mcp"
-    }
+    }{{ if eq (includeTemplate "torifune-device-enabled" .) "true" }}{{ $c := dict "root" . }},
+    "torifune": {
+      "type": "stdio",
+      "command": {{ includeTemplate "torifune-device-command" (set $c "part" "node") | toJson }},
+      "args": [{{ includeTemplate "torifune-device-command" (set $c "part" "mcp") | toJson }}],
+      "env": { "TORIFUNE_DEVICE_HOME": {{ includeTemplate "torifune-device-command" (set $c "part" "home") | toJson }} }
+    }{{ end }}
   },
   "installMethod": "native",
   "preferredNotifChannel": {{/*

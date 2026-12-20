@@ -1,0 +1,4 @@
+{{- /* torifune device daemon (body: .chezmoitemplates/torifune-device-plist, which the restart
+       script hashes). .chezmoiignore keeps this file off machines where
+       torifune-device-enabled is not "true". */ -}}
+{{ includeTemplate "torifune-device-plist" . }}

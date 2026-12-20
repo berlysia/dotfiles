@@ -89,6 +89,8 @@ export const SSH_ROUTE_SOURCES = [
   ".chezmoitemplates/script-path.sh",
   ".chezmoitemplates/ssh-route-mode",
   ".chezmoitemplates/gh-auth-launchd-domain",
+  // .chezmoiignore asks it whether the torifune device files are deployed.
+  ".chezmoitemplates/torifune-device-enabled",
   "dot_gitconfig.tmpl",
   "dot_gitconfig_gpg_ssh.tmpl",
   "dot_local/share/ssh-route/keys-ssh.sh",
