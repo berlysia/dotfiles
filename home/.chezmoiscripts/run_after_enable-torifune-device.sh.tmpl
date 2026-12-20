@@ -54,7 +54,9 @@ done
 
 register() {
     local kind=$1 id=$2 executable out err
-    if ! executable=$(command -v "$kind"); then
+    # type -P, not command -v: BASH_ENV may define the harness as a function, and
+    # command -v then prints its bare name instead of a path the daemon can run.
+    if ! executable=$(type -P "$kind"); then
         warn "adapter $kind: $kind is not on PATH; skipped"
         return
     fi

@@ -97,6 +97,12 @@ esac
   { mode: 0o755 },
 );
 
+function writeBashEnv(root, body) {
+  const file = path.join(root, "bash_env.sh");
+  fs.writeFileSync(file, body);
+  return file;
+}
+
 function runScript(
   file,
   root,
@@ -106,12 +112,13 @@ function runScript(
     status = "ok",
     register = "created",
     waitSeconds = "1",
+    bashEnv = null,
   } = {},
 ) {
   const script = render(file, root, d);
   const local = path.join(root, ".local/bin");
   fs.mkdirSync(local, { recursive: true });
-  // Only looked up with command -v, never run, so fresh files cost nothing here.
+  // Only looked up with type -P, never run, so fresh files cost nothing here.
   for (const h of harnesses)
     fs.writeFileSync(path.join(local, h), "#!/bin/sh\necho 1.0.0\n", {
       mode: 0o755,
@@ -134,6 +141,7 @@ function runScript(
       PATH: `${local}:${sharedBin}`,
       TORIFUNE_ENABLE_WAIT_SECONDS: waitSeconds,
       TORIFUNE_ENABLE_WAIT_INTERVAL: "0.1",
+      ...(bashEnv ? { BASH_ENV: writeBashEnv(root, bashEnv) } : {}),
     },
   });
   const read = (f) =>
@@ -184,6 +192,47 @@ test("enable updates the executable on conflict and says so", opts, () =>
     const body = JSON.parse(update.split("|")[1]);
     assert.deepEqual(Object.keys(body), ["executable"]);
     assert.match(r.stderr, /^\[torifune\] adapter claude: .* -> \S+$/m);
+  }),
+);
+
+test(
+  "enable registers the file on PATH when a shell function shadows the harness",
+  opts,
+  () =>
+    withHome({}, (root) => {
+      // A non-interactive bash still reads BASH_ENV, which may wrap the harness in a function.
+      const r = runScript(ENABLE, root, data("darwin"), {
+        bashEnv: 'claude() { command claude "$@"; }\n',
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const call = r.nodeCalls.find(
+        (c) =>
+          c.startsWith("device adapter register") &&
+          c.includes('"kind":"claude"'),
+      );
+      assert.ok(call, r.nodeCalls.join("\n"));
+      assert.equal(
+        JSON.parse(call.split("|")[1]).executable,
+        path.join(root, ".local/bin/claude"),
+      );
+    }),
+);
+
+test("enable skips a harness that exists only as a shell function", opts, () =>
+  withHome({}, (root) => {
+    const r = runScript(ENABLE, root, data("darwin"), {
+      harnesses: ["codex", "agy"],
+      bashEnv: "claude() { :; }\n",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(
+      !r.nodeCalls.some((c) => c.includes('"kind":"claude"')),
+      r.nodeCalls.join("\n"),
+    );
+    assert.match(
+      r.stderr,
+      /^\[torifune\] adapter claude: claude is not on PATH; skipped$/m,
+    );
   }),
 );
 
