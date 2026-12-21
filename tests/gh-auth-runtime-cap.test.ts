@@ -78,11 +78,36 @@ test("launchd requires exactly the loaded bun, supervisor and kind", () => {
     "state = running",
     print().split("    }")[0]!,
     print().slice(0, -2),
+    print().replace(
+      "    state = running",
+      '    LWCR = {\n        "reqs" => {\n        }',
+    ),
   ]) {
     const result = checkLaunchdCap(text, "org", { HOME: "/home/test" });
     assert.equal(result.ok, false, text);
     if (!result.ok) assert.ok(result.reason.length > 0);
   }
+});
+
+test("launchd accepts nested `=> {` dictionaries such as LWCR", () => {
+  // Shape printed by launchctl on macOS 27.2 for a job run through a signed
+  // mise shim: the "reqs" dictionary opens with `=> {`, not ` = {`.
+  const text = print().replace(
+    "    state = running",
+    [
+      "    state = running",
+      "    LWCR = {",
+      '        "reqs" => {',
+      '            "signing-identifier" => "dev.jdx.mise"',
+      "        }",
+      '        "vers" => 1',
+      "    }",
+      "    domain = gui/501 [100015]",
+    ].join("\n"),
+  );
+  assert.deepEqual(checkLaunchdCap(text, "org", { HOME: "/home/test" }), {
+    ok: true,
+  });
 });
 
 test("platform restarts and checks the same gui job; print failures include an inspection hint", () => {
