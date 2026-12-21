@@ -1,0 +1,41 @@
+{{ if and (ne .chezmoi.os "windows") (not (dig "agent_vm" false .)) (ne (dig "cloud_dev" "" .) "codespaces") -}}
+#!/bin/sh
+{{ template "script-path.sh" . }}
+
+set -eu
+umask 077
+node_bin=$(mise -C "$HOME" which node)
+runtime="$HOME/.config/japanese-check"
+checker="$HOME/.local/share/japanese-check"
+releases="$HOME/.local/share/japanese-check-releases"
+mkdir -p "$releases"
+probe=$(mktemp "$releases/probe.XXXXXXXX")
+trap 'rm -f "$probe"' EXIT
+printf '%s\n' '今日は晴れです。' > "$probe"
+
+verify() {
+    if ! JAPANESE_CHECK_RUNTIME_DIR="$1" "$node_bin" "$2/cli.ts" check "$probe" --no-record >/dev/null; then
+        echo 'japanese-check activation failed. Retry with chezmoi apply --refresh-externals' >&2
+        exit 1
+    fi
+}
+
+# Validate the original permissions and pins before copying anything.
+verify "$runtime" "$checker"
+if [ -f "$releases/current" ]; then
+    active=$(cat "$releases/current")
+    if diff -qr "$checker" "$active/checker" >/dev/null &&
+        diff -qr "$runtime/unidic" "$active/unidic" >/dev/null &&
+        diff -qr "$runtime/node_modules" "$active/node_modules" >/dev/null; then
+        exit 0
+    fi
+fi
+
+# Keep previous releases for processes that already read the pointer.
+next=$(mktemp -d "$releases/release.XXXXXXXX")
+cp -R "$checker" "$next/checker"
+cp -R "$runtime/unidic" "$runtime/node_modules" "$next/"
+verify "$next" "$next/checker"
+printf '%s\n' "$next" > "$next/pointer"
+mv -f "$next/pointer" "$releases/current"
+{{ end -}}
