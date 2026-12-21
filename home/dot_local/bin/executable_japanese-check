@@ -6,4 +6,10 @@ set -eu
 # the globally pinned node instead. Not `mise exec -C "$HOME"`: it would also
 # move the cwd and break relative path arguments.
 node_bin=$(mise -C "$HOME" which node)
+pointer="$HOME/.local/share/japanese-check-releases/current"
+if [ -f "$pointer" ]; then
+    IFS= read -r release < "$pointer"
+    export JAPANESE_CHECK_RUNTIME_DIR="${JAPANESE_CHECK_RUNTIME_DIR:-$release}"
+    exec "$node_bin" "$release/checker/cli.ts" "$@"
+fi
 exec "$node_bin" "$HOME/.local/share/japanese-check/cli.ts" "$@"
