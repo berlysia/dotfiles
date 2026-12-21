@@ -28,7 +28,7 @@ runs:
       shell: bash
       env:
         INSTALL_DIR: ${{ inputs.install-dir }}
-        CHEZMOI_VERSION: "2.74.2"
+        CHEZMOI_VERSION: "2.75.0"
       run: |
         set -euo pipefail
         dir="${INSTALL_DIR/#\~/$HOME}"
