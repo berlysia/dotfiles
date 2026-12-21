@@ -109,9 +109,9 @@ jobs:
         run: ./scripts/test-codex-config-scripts.sh
 
       - name: Install mise and the pinned shellcheck (a failure here is setup, not lint)
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.8
+          version: 2026.12.14
           install: true
           install_args: github:koalaman/shellcheck
           cache: false
@@ -158,9 +158,9 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Install mise and the pinned arbitre (a failure here is setup, not lint)
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.8
+          version: 2026.12.14
           install: true
           install_args: github:jdx/arbitre@${{ steps.arbitre-version.outputs.version }}
           cache: false
