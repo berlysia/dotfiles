@@ -9,7 +9,7 @@
     "ccstatusline": "2.2.34",
     "dax": "0.50.2",
     "tree-sitter-bash": "0.25.1",
-    "web-tree-sitter": "0.27.2"
+    "web-tree-sitter": "0.27.3"
   },
   "devDependencies": {
     "ignore": "7.0.17"

@@ -33,8 +33,8 @@ deno = "2.9.9"
 direnv = "2.38.2"
 # Through mise, not Homebrew: the merge wrapper of the delivery policy runs with PATH fixed to
 # the mise shims and /usr/bin:/bin, so a Homebrew gh is invisible to it.
-gh = "2.106.1"
-fzf = "0.75.0" # Fuzzy finder - migrated from chezmoi external
+gh = "2.107.0"
+fzf = "0.76.0" # Fuzzy finder - migrated from chezmoi external
 gitleaks = "8.30.1"
 node = "26.15.0"
 # Decouple npm from the copy bundled with node so it is pinned and updated on its own
@@ -43,7 +43,7 @@ pnpm = "12.29.0"
 # Provides python3 on PATH ahead of /usr/bin (3.9). The security-guidance plugin needs 3.10+ and
 # falls back to the bare python3 when no python3.10-3.13 exists, so this replaces Homebrew's python.
 python = "3.15.3"
-uv = "0.13.14"
+uv = "0.13.15"
 yarn = "4.19.0"
 
 # Security tools
@@ -60,7 +60,7 @@ yarn = "4.19.0"
 portless = "0.19.0"
 "github:k1LoW/mo" = "1.8.2"
 # registry の `deck` は Kong/decK に解決されるため repo 指定が必須
-"github:k1LoW/deck" = "1.24.6"
+"github:k1LoW/deck" = "1.24.8"
 # Gemini API CLI, the backend of gemini-polish; not in the mise registry. The project calls it
 # experimental and advises pinning a version for automated use.
 "github:google-gemini/gemini-api-cli" = "0.7.0"
@@ -70,10 +70,10 @@ portless = "0.19.0"
 ast-grep = "latest"
 # 0.35.0 was under a week old when pinned; an exact version is not filtered by minimum_release_age,
 # so taking it early was deliberate.
-apm = "0.40.1"
+apm = "0.40.3"
 
 # Tools AI agents reach for (article: ai-agent-first dotfiles)
-yq = "4.54.3"
+yq = "4.55.1"
 shfmt = "3.15.0"
 hyperfine = "2.0.0"
 # Not the `duckdb` short name: it resolves to aqua, whose recipe looks for the duckdb_cli-*.zip assets
