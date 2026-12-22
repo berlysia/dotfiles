@@ -167,6 +167,7 @@ const ROWS = [
   { key: "workflow-band-preview", expect: "workflow-band-preview" },
   { key: "workflow-cli", expect: "workflow-cli", subs: ["round", "stamp"] },
   { key: "workflow-test-evidence", expect: "workflow-test-evidence" },
+  { key: "skill-malware-check", expect: "skill-malware-check" },
   { key: "wsl-lag-snapshot", expect: "wsl-lag-snapshot" },
 ];
 const AGENT_VM_SUBS = [
