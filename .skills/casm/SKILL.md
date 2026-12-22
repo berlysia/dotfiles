@@ -14,7 +14,7 @@ description: 別のツールの coding agent（Claude Code・Codex・Antigravity
 - **対話の引き継ぎ**: 利用者が後から新しい相手と話す引き継ぎには casm を使わない。`task-handoff` スキルの「対話の引き継ぎ先を選ぶ」に従う（Herdr の pane で動いていれば Herdr に起動する）。casm は、実装・調査・レビューを任せて結果を受け取るときに使う。
 - **頼む相手**: 自分と違う視点が欲しいとき（レビュー、第二の意見）は別のツールを選ぶ。同じツールで足りるなら、そのツールの subagent を使う。
 - **送ってよい内容**: プロンプトは各 provider に送られる。秘密情報（`.env` の値、鍵、認証情報）と他者の非公開の内容は入れない。
-- **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた agent と OS の組み合わせだけである。Linux は claude・codex・agy、macOS は claude・codex が対象で、macOS の `agy` は `--read-only` だけが動く。CLI の版は照合しない。境界を確かめたときの版は casm の README にある。
+- **書き込み**: 次の 3 つから選ぶ。書き込みが通るのは、casm が書き込み境界を確かめた agent と OS の組み合わせだけである。claude・codex・agy は Linux と macOS のどちらでも書ける。ただし macOS の `agy` が書けるのは、既定の専用 worktree だけである。CLI の版は照合しない。境界を確かめたときの版は casm の `docs/workers.md` にある。
   - 何も付けない（既定）: worker ごとに git worktree とブランチ `casm/<id>` を作り、そこで書かせる。`--cwd` の repository の `HEAD` から始まるので、自分の未 commit の変更は worker に見えない。渡したい変更は先に commit する。また本体 checkout が `origin/<default>` から乖離や未 push コミットを含む場合は直接 `--cwd` に渡さない。`git-worktree-create <branch> origin/<default>` で作った清浄な worktree を `--cwd` に渡す。
   - `--read-only`: 書かせない。`--cwd` をそのまま読ませる。調査・レビューはこれにする。何体でも同じ場所を共有できる。
   - `--in-place`: `--cwd`（worktree の最上位）に直接書かせる。書き手が 1 人と分かっているときだけ使う。
@@ -53,7 +53,8 @@ casm は結果を呼び出し側へ押し込まない。worker や調整役に�
 ## agy を worker にするとき
 
 - **信頼済みの入力に限る**: `agy` の worker は OAuth トークンを読め、外部と通信できる。`--read-only` は書込みを止めるだけで、読取と通信の境界ではない。外から取ってきた文書など、信頼できない内容を brief に入れない。
-- **隔離（Linux）**: `bwrap` で `~/.gemini` と `~/.agents` を隠し、worker 専用の状態ディレクトリと OAuth トークン（読取専用）だけを見せる。macOS では `--read-only` 以外は終了コード 5 で止まる。
+- **隔離（Linux）**: `bwrap` で `~/.gemini` と `~/.agents` を隠し、worker 専用の状態ディレクトリと OAuth トークン（読取専用）だけを見せる。
+- **隔離（macOS）**: 書き込みを頼むと Seatbelt と worker 専用の HOME で隔離する。起動と再開のたびに書き込みの境界を検査する。検査に落ちるとエラーにせず、読み取り専用で動かす。`--in-place` を付けたときも同じである。切り替わった会話では、再開しても書けない。書き込みを頼んだら、完了後の出力の `reason` を見る。切り替わっていれば「読み取り専用で起動しました」と残る。`--read-only` では HOME を隔離しない。仕組みは casm の `docs/agy-darwin.md` にある。
 - **作業場**: `agy` の worker は常に `board.tainted` が `true` になる。結果を作業場に `add` しない。
 - **再開**: `casm resume agy:<nativeId>` で同じ状態ディレクトリを使って続ける。途中で失敗したターンは自動で再試行しないので、worktree を確かめてから再開するかを決める。
 - **送信**: `casm send` で `agy` の worker へ送ることはできない。追加の指示は `resume` で渡す。

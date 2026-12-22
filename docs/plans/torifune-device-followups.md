@@ -44,10 +44,6 @@ Linux の user service は、linger が無効だとログアウトで止まる�
 
 同じ adapter ID に別の実行ファイルが登録されていると、登録スクリプトは `update` で置き換えて警告を出す。警告に出るのは新しいパスだけである。古いパスを出すには `device adapter list` の出力を読まなければならず、スクリプトの依存も増える。古いパスを要する場面が出たら足す。
 
-## casm スキルの記述
-
-`.skills/casm/SKILL.md` には「macOS の `agy` は `--read-only` だけが動く」とある。casm は macOS の agy の書き込みにも対応したので、casm の README と照合して直す。
-
 ## `.gitconfig` の衝突で apply が後段のスクリプトを飛ばす
 
 hk の導入スクリプトは、apply のたびに `.gitconfig` へ hook の設定を書き足す。そのため次の apply で、chezmoi は `.gitconfig` が「前回書き込んだ後で変更された」と判定し、上書きするかを尋ねる。端末が無いと、apply はこの質問で止まるか、後段の `run_after_` スクリプトを飛ばして終わる。adapter の登録もこの後段にある。
