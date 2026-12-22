@@ -7,11 +7,12 @@ description: chezmoi で apply や status を実行するとき、配置対象�
 
 ## 適用の前に確かめること
 
-1. 適用元を確認する。apply は commit ではなく、設定された source（`chezmoi source-path` で確認可能）の現在の作業ツリー全体を配置先へ反映する。未マージの変更を含む別ブランチがないかも確認する。未マージのブランチから配置した内容は、master からの次回 apply で巻き戻る。worktree の内容を試す場合は `--source <worktree>` を付け、対象ファイルを引数で絞る。この指定では run script が実行されないため、mise の導入や settings の統合は別途行う。
+1. 適用元を確認する。apply は設定された source（`chezmoi source-path` で確認可能）の現在の作業ツリー全体を配置先へ反映する。未マージの変更を含む別ブランチがないかも確認する。未マージのブランチから配置した内容は、master からの次回 apply で巻き戻る。worktree の内容を試す場合は `--source <worktree>` を付け、対象ファイルを引数で絞る。通常のファイルだけを指定すると run script が実行されないため、mise の導入や settings の統合は別途行う。
 2. `chezmoi diff` で適用される変更を事前に確認する。diff はディレクトリを引数に取っても配下を再帰しないが、apply は再帰する。同じ引数を渡しても事前確認と適用で範囲が異なる場合がある。
 3. `chezmoi status` の 2 列は意味が異なる。1 列目は「前回の apply 後に配置先が外部から変更されたか」を示し、この列に印があると非対話の apply は確認を求めて停止する。2 列目は「apply が何を変更するか」を示す。R の行は apply のたびに実行される run script の一覧であり、未適用の差分ではない。MM は二重差分で、ツールが自身の設定ファイルを書き換えるタイプで発生し、放置すると apply のたびに巻き戻しと再実行を繰り返す。
-4. 通常のマージ後配備は `chezmoi apply --exclude externals` を使う。事前の状態確認でも `status --exclude externals` を付ける。`--exclude externals` は external 取得だけを省き、`.skills` や `mods` の rsync 等を含む run script は通常どおり実行される。`--refresh-externals` は external の更新を取り込む必要があるときだけ使う。
-5. Antigravity の標準サンドボックス（`BypassSandbox: false`）内では `~/.claude` や `~/.config/chezmoi` 等がマウントされない。そのため `chezmoi status` / `diff` が既存ファイルまで偽の `A` 差分として出す。正確な差分確認と `apply` はサンドボックス外で行う。
+4. 通常のマージ後配備は `chezmoi status` で差分を確認し、`chezmoi apply` で反映する。どちらも external の取得で通信することがあり、apply は外部 Git リポジトリの clone や期限切れの pull も行う。`--exclude externals` は取得だけでなく配置と差分確認も省くため、japanese-check の検査器だけが更新され、辞書が旧版で残ることがある。利用者が対象や通信を制限した場合はその範囲を守り、辞書を含めて更新できないときは検査器の更新も保留する。
+5. japanese-check は、通常の apply で短文の検査に成功すると、検査器と依存パッケージ、辞書を一緒に保存する。保存した内容でも検査を通してから CLI の参照先を切り替える。初回の保存後は、ファイルだけの部分適用や切り替え前の中断があっても、CLI は前回の一式を使う。辞書の照合で apply が失敗したら、通信と反映範囲を確認し、`chezmoi apply --refresh-externals` で再試行する。
+6. Antigravity の標準サンドボックス（`BypassSandbox: false`）内では `~/.claude` や `~/.config/chezmoi` 等がマウントされない。そのため `chezmoi status` / `diff` が既存ファイルまで偽の `A` 差分として出す。正確な差分確認と `apply` はサンドボックス外で行う。
 
 ## 権限のずれの防止と修復
 
