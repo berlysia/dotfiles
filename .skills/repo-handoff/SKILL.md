@@ -30,7 +30,7 @@ description: repository の外（ホームや ~/workspace など）で始めた�
 
 casm で起動する場合は `~/.config/casm/routing.md` を読み、作業に合う `--agent` と `--model` を選ぶ。通常は `--effort` を省く。利用者と対話しながら進める作業は、Herdr の外なら `--agent claude` で端末を開く。
 
-- 調査とレビューは `--read-only` を付ける。macOS の agy は `--read-only` でしか動かない。書く作業を macOS で頼むなら codex にする。
+- 調査とレビューは `--read-only` を付ける。macOS の agy に書く作業を頼むときは、`casm` スキルの「agy を worker にするとき」に従い、読み取り専用に切り替わっていないかを確かめる。
 - モデル名が通らない（casm が終了コード 2 を返す）ときは `--model` を外して既定で起動し、そのことを利用者に伝える。
 
 ## 3. 確かめてから起動する
