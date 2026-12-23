@@ -19,6 +19,10 @@
     "figure-docs": "user-invocable-only"
   },
   "skipAutoPermissionPrompt": true,
+  {{- /* This claude.ai connector sends and reads as the torifune participant `duet`, which is
+         Claude Duet's identity. Local sessions use the device MCP (`torifune`) instead. The name
+         must equal the connector's display name in claude.ai. */}}
+  "deniedMcpServers": [{ "serverName": "claude.ai torifune for Claude Duet" }],
   {{- if dig "is_private_machine" false . }}
   "autoMode": {
     "environment": [
