@@ -39,7 +39,22 @@ export const HOOK_EVENTS = [
 export const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** A throwaway HOME holding whichever of the five gate conditions are wanted. */
+/** What `setup install --harness none` leaves: the service is setup's, the hooks are not. */
+export const SETUP_SERVICE_ONLY = JSON.stringify(
+  { version: 1, adapters: {}, state: "installed" },
+  null,
+  2,
+);
+export const SETUP_WITH_HOOKS = JSON.stringify(
+  { version: 1, adapters: { claude: { id: "x" } }, state: "installed" },
+  null,
+  2,
+);
+
+/**
+ * A throwaway HOME holding whichever of the five gate conditions are wanted.
+ * `setup` is the manifest text, or false for no manifest.
+ */
 function makeHome({
   checkout = true,
   deps = true,
@@ -67,7 +82,8 @@ function makeHome({
       "#!/bin/sh\n",
       0o755,
     );
-  if (setup) put(".local/share/torifune/local-setup/manifest.json", "{}");
+  if (setup !== false)
+    put(".local/share/torifune/local-setup/manifest.json", setup);
   if (deviceHomeMode !== undefined) {
     const dir = path.join(root, ".local/state/torifune/device");
     fs.mkdirSync(dir, { recursive: true });

@@ -1,15 +1,21 @@
-{{- /* "true" when this machine runs the torifune device daemon from dotfiles; empty otherwise.
+{{- /* "true" when dotfiles gives this machine the torifune hooks, MCP servers and adapters;
+       empty otherwise. The daemon service has its own gate, torifune-device-service.
        All five must hold: a private machine, the torifune checkout and its node_modules under
-       ~/workspace/torifune, mise's global node, and no torifune setup of its own (its
-       manifest.json), because setup installs a second daemon under another label.
+       ~/workspace/torifune, mise's global node, and no torifune setup that owns the hooks.
+       `setup install --harness none` installs only the daemon and leaves "adapters" empty in
+       its manifest.json, so the hooks are still ours there.
+       Why a regex and not fromJson: a broken manifest would stop every chezmoi command. Here
+       anything that is not an empty "adapters" counts as setup's.
        Why fail on a non-bool: a quoted "false" is truthy in a plain `if`. */ -}}
 {{- $private := dig "is_private_machine" false . -}}
 {{- if not (kindIs "bool" $private) -}}
 {{- fail "is_private_machine must be true or false in the chezmoi config; run chezmoi init" -}}
 {{- end -}}
 {{- $home := .chezmoi.homeDir -}}
+{{- $manifest := joinPath $home ".local/share/torifune/local-setup/manifest.json" -}}
 {{- if and $private
       (stat (joinPath $home "workspace/torifune/packages/device/torifune.ts"))
       (stat (joinPath $home "workspace/torifune/node_modules"))
       (stat (joinPath $home ".local/share/mise/installs/node/global/bin/node"))
-      (not (stat (joinPath $home ".local/share/torifune/local-setup/manifest.json"))) }}true{{ end -}}
+      (or (not (stat $manifest))
+          (regexMatch `"adapters"\s*:\s*\{\s*\}` (include $manifest))) }}true{{ end -}}

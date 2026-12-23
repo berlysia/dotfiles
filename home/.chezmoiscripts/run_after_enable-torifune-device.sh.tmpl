@@ -3,6 +3,7 @@
 #!/bin/bash
 # Start the torifune device daemon and register one adapter per installed harness, so the hooks
 # that dotfiles writes (their adapter IDs come from the same template) are accepted.
+# Where torifune setup runs the daemon, only the adapters are registered.
 # The restart script (20-restart-…) runs before this one: on the first apply it finds nothing
 # registered and leaves the start to this script, so the daemon starts once.
 # Every failure warns with the next command to run and exits 0, so later scripts still run.
@@ -19,7 +20,9 @@ export TORIFUNE_DEVICE_HOME="$device_home"
 # The daemon refuses a device home that others can read; mkdir -m does not fix an existing one.
 mkdir -p "$device_home" && chmod 700 "$device_home"
 
-{{ if eq .chezmoi.os "darwin" -}}
+{{ if ne (includeTemplate "torifune-device-service" .) "true" -}}
+# The service belongs to torifune setup.
+{{- else if eq .chezmoi.os "darwin" -}}
 label=com.berlysia.torifune-device
 domain="{{ includeTemplate "gh-auth-launchd-domain" . }}/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"

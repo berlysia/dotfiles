@@ -122,16 +122,20 @@ Library/LaunchAgents/com.berlysia.ssh-route.agent.plist
 .config/systemd/user/casm-hub.service
 {{ end }}
 
-# torifune device daemon: private machines with the torifune checkout (torifune-device-enabled).
+# torifune: the enable script also registers adapters, so it follows torifune-device-enabled; the
+# service files and the restart script follow torifune-device-service.
 {{ $torifune := eq (includeTemplate "torifune-device-enabled" .) "true" }}
-{{ if or (not $torifune) (ne .chezmoi.os "darwin") }}
+{{ $torifuneService := eq (includeTemplate "torifune-device-service" .) "true" }}
+{{ if or (not $torifuneService) (ne .chezmoi.os "darwin") }}
 Library/LaunchAgents/com.berlysia.torifune-device.plist
 {{ end }}
-{{ if or (not $torifune) (ne .chezmoi.os "linux") }}
+{{ if or (not $torifuneService) (ne .chezmoi.os "linux") }}
 .config/systemd/user/torifune-device.service
 {{ end }}
 {{ if not $torifune }}
 .chezmoiscripts/enable-torifune-device.sh
+{{ end }}
+{{ if not $torifuneService }}
 .chezmoiscripts/20-restart-torifune-device.sh
 {{ end }}
 
