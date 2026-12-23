@@ -9,6 +9,7 @@ import {
   opts,
   ENABLE,
   RESTART,
+  SETUP_SERVICE_ONLY,
   env,
   data,
   render,
@@ -179,6 +180,25 @@ test(
         !r.nodeCalls.some((c) => c.startsWith("device adapter update")),
       );
     }),
+);
+
+test(
+  "enable registers adapters without touching a service that torifune setup owns",
+  opts,
+  () => {
+    for (const osName of ["darwin", "linux"])
+      withHome({ setup: SETUP_SERVICE_ONLY }, (root) => {
+        const r = runScript(ENABLE, root, data(osName));
+        assert.equal(r.status, 0, r.stderr);
+        assert.deepEqual(r.calls, [], osName);
+        assert.equal(
+          r.nodeCalls.filter((c) => c.startsWith("device adapter register"))
+            .length,
+          3,
+          osName,
+        );
+      });
+  },
 );
 
 test("enable updates the executable on conflict and says so", opts, () =>

@@ -74,7 +74,9 @@ Library/LaunchAgents/com.berlysia.ssh-route.agent.plist
 .config/systemd/user/casm-hub.service
 
 
-# torifune device daemon: private machines with the torifune checkout (torifune-device-enabled).
+# torifune: the enable script also registers adapters, so it follows torifune-device-enabled; the
+# service files and the restart script follow torifune-device-service.
+
 
 
 Library/LaunchAgents/com.berlysia.torifune-device.plist
@@ -84,6 +86,8 @@ Library/LaunchAgents/com.berlysia.torifune-device.plist
 
 
 .chezmoiscripts/enable-torifune-device.sh
+
+
 .chezmoiscripts/20-restart-torifune-device.sh
 
 

@@ -1,0 +1,5 @@
+{{- /* "true" when dotfiles also runs the torifune daemon: torifune-device-enabled holds and
+       torifune setup has not installed its own service. Two services on one device home would
+       compete for the same socket. */ -}}
+{{- if and (eq (includeTemplate "torifune-device-enabled" .) "true")
+      (not (stat (joinPath .chezmoi.homeDir ".local/share/torifune/local-setup/manifest.json"))) }}true{{ end -}}

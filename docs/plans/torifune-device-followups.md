@@ -1,6 +1,6 @@
 # torifune 端末デーモンの残件
 
-dotfiles が配置する torifune 端末デーモンについて、残りの作業と必要になったときの手順をまとめる。対象は `.chezmoitemplates/torifune-device-enabled` が `true` を返す機械である。
+dotfiles が配置する torifune 端末デーモンについて、残りの作業と必要になったときの手順をまとめる。対象は `.chezmoitemplates/torifune-device-enabled` が `true` を返す機械である。デーモンのサービスまで dotfiles が配置するのは、`torifune-device-service` も `true` を返す機械に限る。torifune の `setup install --harness none` でサービスだけを入れた機械では、dotfiles は hook・MCP・adapter の登録だけを受け持つ。
 
 ## torifune を更新した後の再起動
 
@@ -15,7 +15,7 @@ dotfiles が配置する torifune 端末デーモンについて、残りの作�
 
 ## 条件が外れた機械から撤去する
 
-`torifune-device-enabled` が後から `true` でなくなっても、配置済みの plist と unit は残り、デーモンは動き続ける。torifune setup を実行して `manifest.json` ができた場合や、checkout を消した場合がこれにあたる。`~/.claude.json` の MCP も、スクリプトが既存の server を消さないので残る。hook と、Codex・agy の MCP は次の apply で消える。
+`torifune-device-service` が後から `true` でなくなっても、配置済みの plist と unit は残り、デーモンは動き続ける。torifune setup を実行して `manifest.json` ができた場合や、checkout を消した場合がこれにあたる。macOS で setup に切り替えたときは、下の `bootout` と plist の削除だけを行う。残すと、次のログインで 2 つのデーモンが起動する。Linux では setup の unit も同じ名前 `torifune-device.service` なので、下の `disable` と unit の削除は行わない。残りの記述は、`torifune-device-enabled` も外れた機械を対象とする。`~/.claude.json` の MCP も、スクリプトが既存の server を消さないので残る。hook と、Codex・agy の MCP は次の apply で消える。
 
 自動では撤去しない。必要になったら次を実行する。
 

@@ -1,4 +1,4 @@
-{{ if eq (includeTemplate "torifune-device-enabled" .) "true" -}}
+{{ if eq (includeTemplate "torifune-device-service" .) "true" -}}
 #!/bin/bash
 # Reload the torifune device daemon when its service file changes. chezmoi reruns this script
 # when the hash below changes; the hash is of the rendered service body.

@@ -1,5 +1,6 @@
 // The torifune device daemon reaches only private machines that have the torifune checkout,
-// its dependencies and mise's global node, and no torifune setup of its own. These tests render
+// its dependencies and mise's global node. A torifune setup on the machine takes over what it
+// installed: the service always, the hooks and MCP only when it registered adapters. These render
 // the service files, hooks and MCP settings; tests/torifune-device-scripts.test.mjs runs the
 // enable and restart scripts.
 import assert from "node:assert/strict";
@@ -16,6 +17,8 @@ import {
   CODEX_CONFIG,
   AGY_MCP,
   HOOK_EVENTS,
+  SETUP_SERVICE_ONLY,
+  SETUP_WITH_HOOKS,
   UUID,
   data,
   renderRaw,
@@ -45,7 +48,8 @@ for (const [name, homeOptions, dataOverrides] of [
   ["no torifune.ts", { checkout: false }, {}],
   ["no node_modules", { deps: false }, {}],
   ["no global node", { node: false }, {}],
-  ["a torifune setup manifest", { setup: true }, {}],
+  ["a torifune setup that owns hooks", { setup: SETUP_WITH_HOOKS }, {}],
+  ["an unreadable torifune setup manifest", { setup: '{"adapters":' }, {}],
 ]) {
   for (const osName of ["darwin", "linux"]) {
     test(`${osName} with ${name}: nothing torifune is deployed`, opts, () =>
@@ -59,11 +63,36 @@ for (const [name, homeOptions, dataOverrides] of [
           assert.doesNotMatch(text, /torifune/, file);
           JSON.parse(text);
         }
-        assert.doesNotMatch(render(CLAUDE_JSON, root, d), /torifune/);
+        // Not /torifune/: the script holds the source path, which may contain that word.
+        assert.doesNotMatch(render(CLAUDE_JSON, root, d), /device-mcp\.ts/);
         assert.doesNotMatch(render(CODEX_CONFIG, root, d, ""), /torifune/);
       }),
     );
   }
+}
+
+for (const osName of ["darwin", "linux"]) {
+  test(
+    `${osName} with a service-only torifune setup: hooks and MCP stay, the service does not`,
+    opts,
+    () =>
+      withHome({ setup: SETUP_SERVICE_ONLY }, (root) => {
+        const d = data(osName);
+        const ignored = ignoredLines(root, d);
+        for (const [target] of SERVICE_SIDE)
+          assert.equal(
+            ignored.includes(target),
+            target !== ".chezmoiscripts/enable-torifune-device.sh",
+            target,
+          );
+        const claude = JSON.parse(render(CLAUDE_HOOKS, root, d));
+        assert.equal(torifuneCommands(claude).length, HOOK_EVENTS.length);
+        for (const file of [CODEX_HOOKS, AGY_HOOKS, AGY_MCP])
+          assert.match(render(file, root, d), /torifune/, file);
+        assert.match(render(CLAUDE_JSON, root, d), /device-mcp\.ts/);
+        assert.match(render(CODEX_CONFIG, root, d, ""), /device-mcp\.ts/);
+      }),
+  );
 }
 
 test("a quoted is_private_machine stops the render", opts, () =>
