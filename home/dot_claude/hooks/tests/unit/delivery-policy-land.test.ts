@@ -193,6 +193,20 @@ describe("delivery-policy land", () => {
     assert.doesNotMatch(lastLine(), /--force|\+/);
   });
 
+  it("with repoDir the push line names that repo, which holds the commit", async () => {
+    assert.equal(
+      await runDeliveryPolicyCli(["land", SHA], {
+        ...deps(),
+        repoDir: "/work/other",
+      }),
+      32,
+    );
+    assert.equal(
+      lastLine(),
+      `delivery-policy: 32: git -C /work/other push --no-follow-tags --recurse-submodules=no ${URL} ${SHA}:refs/heads/main`,
+    );
+  });
+
   it("exit 32 prints a skill-reading note before the push line", async () => {
     assert.equal(await land(), 32);
     const lines = out.trimEnd().split("\n");

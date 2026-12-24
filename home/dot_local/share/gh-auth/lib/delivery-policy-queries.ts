@@ -6,11 +6,11 @@
 // CHECKS_QUERY.
 //
 // With the mark alone any process could read any private data of a used org
-// through GraphQL; the fixed texts limit it to a PR's state, head sha and
-// check results.
+// through GraphQL; the fixed texts limit it to a PR's title, state, head
+// sha and check results.
 
 export const DELIVERY_POLICY_QUERIES: ReadonlySet<string> = new Set([
-  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state author{login} baseRepository{nameWithOwner} baseRefName headRefName isCrossRepository changedFiles mergeStateStatus}}}",
+  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){title state author{login} baseRepository{nameWithOwner} baseRefName headRefName isCrossRepository changedFiles mergeStateStatus}}}",
   "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid state}}}",
   "query($owner:String!,$name:String!,$sha:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$sha){... on Commit{status{contexts{context state creator{__typename}}} checkSuites(first:100){nodes{app{databaseId} checkRuns(first:100){nodes{name status conclusion}}}}}}}}",
 ]);

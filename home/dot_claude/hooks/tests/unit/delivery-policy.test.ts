@@ -1209,6 +1209,63 @@ describe("judgeDeliveryPolicyBash", () => {
     }
   });
 
+  describe("--repo-dir", () => {
+    const dir = "/home/someone/worktrees/other-repo/feat-x@1+2_3.4";
+    const sha = "a".repeat(40);
+    it("is allowed once at the end of every form, and keeps the background rule", () => {
+      for (const form of [
+        "show",
+        "ask",
+        "sync",
+        `land ${sha}`,
+        `integrate ${sha}`,
+        `integrate ${sha} main`,
+      ]) {
+        const command = `~/.local/bin/delivery-policy ${form} --repo-dir=${dir}`;
+        assert.equal(judgeDeliveryPolicyBash(command, home, false), null, form);
+      }
+      for (const form of ["merge 12", "wait 12", "wait-unlock"]) {
+        const command = `~/.local/bin/delivery-policy ${form} --repo-dir=${dir}`;
+        assert.equal(judgeDeliveryPolicyBash(command, home, true), null, form);
+        assert.equal(
+          judgeDeliveryPolicyBash(command, home, false),
+          mergeReason(),
+          form,
+        );
+      }
+    });
+
+    it("is refused with any other value, place or count", () => {
+      for (const rest of [
+        "merge 12 --repo-dir=relative/dir",
+        "merge 12 --repo-dir=~/dir",
+        "merge 12 --repo-dir=",
+        "merge 12 --repo-dir /abs",
+        "merge 12 --repo-dir=/a b",
+        "merge 12 --repo-dir='/a'",
+        'merge 12 --repo-dir="/a"',
+        "merge 12 --repo-dir=/a*",
+        "merge 12 --repo-dir=/{a,b}",
+        "merge 12 --repo-dir=/$HOME",
+        "merge 12 --repo-dir=/a\\ b",
+        "merge 12 --repo-dir=/a; rm x",
+        "merge 12 --repo-dir=/a\nrm x",
+        "merge 12 --repo-dir=/a --repo-dir=/b",
+        "--repo-dir=/a merge 12",
+        "merge --repo-dir=/a 12",
+        "--repo-dir=/a",
+        "merge 0 --repo-dir=/a",
+      ]) {
+        const command = `~/.local/bin/delivery-policy ${rest}`;
+        assert.equal(
+          judgeDeliveryPolicyBash(command, home, true),
+          shapeReason(),
+          rest,
+        );
+      }
+    });
+  });
+
   it("a merge on a second home's path is judged by that home with the flag", () => {
     const second = "/home/second-user";
     const command = `${second}/.local/bin/delivery-policy merge 3`;

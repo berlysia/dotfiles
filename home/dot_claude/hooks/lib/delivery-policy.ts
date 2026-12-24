@@ -1207,6 +1207,20 @@ const GH_AUTH_CONFIG_REASON =
 const SHELL_METACHARACTERS = /[;&|><`\n\r]|\$\(/;
 const LAND_SHAPE = /^land [0-9a-f]{40}$/;
 const INTEGRATE_SHAPE = /^integrate [0-9a-f]{40}(?: [A-Za-z0-9._/-]+)?$/;
+/**
+ * The trailing `--repo-dir=<absolute path>` every subcommand takes. The guard
+ * and the CLI share it, so what the guard lets through is what the CLI reads.
+ * The characters are an allowlist: no quote, space, glob, `~` or anything
+ * else the shell would expand or split.
+ */
+const REPO_DIR_SUFFIX = /^(.+) --repo-dir=(\/[A-Za-z0-9._/@+-]*)$/;
+export const REPO_DIR_FLAG = "--repo-dir=";
+
+/** The directory of a `--repo-dir=` argument, or null when it is malformed. */
+export function parseRepoDirArg(arg: string): string | null {
+  return REPO_DIR_SUFFIX.exec(`x ${arg}`)?.[2] ?? null;
+}
+
 const MERGE_FOREGROUND_REASON =
   "`delivery-policy merge`, `wait` and `wait-unlock` can outlast a foreground Bash call. Start it again with `run_in_background: true`; it then runs across turns and a notification arrives when it finishes. Do not poll the output file.";
 
@@ -1216,7 +1230,8 @@ const MERGE_FOREGROUND_REASON =
  * `<wrapper> sync`,
  * `<wrapper> land <40 hex>`, `<wrapper> merge <N>` and `<wrapper> wait <N>`
  * pass, the last two only in the background (`land` reads a few things and
- * waits for no check, so it does not need the background):
+ * waits for no check, so it does not need the background), each optionally
+ * followed by one `--repo-dir=<absolute path>`:
  * the allow rule for the wrapper skips the permission classifier, so
  * anything else that reaches it is stopped here.
  */
@@ -1240,9 +1255,11 @@ export function judgeDeliveryPolicyBash(
   const trimmed = command.trim();
   if (!SHELL_METACHARACTERS.test(trimmed)) {
     for (const wrapper of [`~/${WRAPPER_MARK}`, `${home}/${WRAPPER_MARK}`]) {
-      const rest = trimmed.startsWith(`${wrapper} `)
+      const given = trimmed.startsWith(`${wrapper} `)
         ? trimmed.slice(wrapper.length + 1)
         : null;
+      const rest =
+        given === null ? null : (REPO_DIR_SUFFIX.exec(given)?.[1] ?? given);
       if (rest === "show" || rest === "ask" || rest === "sync") {
         return null;
       }
@@ -1258,7 +1275,7 @@ export function judgeDeliveryPolicyBash(
       }
     }
   }
-  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `sync`, `land <40 hex sha>`, `integrate <40 hex sha> [branch]`, `merge <PR number>`, `wait <PR number>` or `wait-unlock`, with no redirection, chaining or extra arguments.";
+  return "The delivery-policy ledger and wrapper are changed only by the user's answers and by chezmoi. A command that names them is allowed only as exactly `~/.local/bin/delivery-policy show`, `ask`, `sync`, `land <40 hex sha>`, `integrate <40 hex sha> [branch]`, `merge <PR number>`, `wait <PR number>` or `wait-unlock`, with no redirection, chaining or extra arguments. For a repo other than the session's, append `--repo-dir=<absolute path of its worktree>` (letters, digits and ._/@+- only) instead of `cd`.";
 }
 
 // --- land decision ---------------------------------------------------------
@@ -1634,14 +1651,21 @@ export function judgeUrlRewrites(
 /**
  * The line the agent starts unchanged. The two flags keep the push to the one
  * ref whatever the git config says. The URL is the checked one, not the name
- * `origin`, which can be re-pointed after the judgement.
+ * `origin`, which can be re-pointed after the judgement. With `repoDir` the
+ * caller's directory is another repo, which does not hold the commit.
  */
 export function buildLandPushLine(
   url: string,
   sha: string,
   defaultBranch: string,
+  repoDir?: string,
 ): string {
-  return `git push --no-follow-tags --recurse-submodules=no ${url} ${sha}:refs/heads/${defaultBranch}`;
+  return `${gitIn(repoDir)} push --no-follow-tags --recurse-submodules=no ${url} ${sha}:refs/heads/${defaultBranch}`;
+}
+
+/** `git`, or `git -C <dir>` when the command is about a `--repo-dir` repo. */
+export function gitIn(repoDir: string | undefined): string {
+  return repoDir === undefined ? "git" : `git -C ${repoDir}`;
 }
 
 // --- merge decision --------------------------------------------------------

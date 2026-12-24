@@ -10,7 +10,8 @@
  * PATH because the allow rule for the wrapper skips the permission
  * classifier. Everything an agent could steer lives outside this file: the
  * ledger and `waits.json` sit under the passwd home (never HOME), and `--cwd`
- * only chooses the directory gh resolves the repo from.
+ * only chooses the directory gh resolves the repo from. `--repo-dir=<dir>`
+ * replaces that directory, for a session that cannot `cd` into another repo.
  *
  * Exit codes are the contract: 0 merged / ok, 2 bad arguments, 10 still
  * pending (run again), 11 head changed while waiting, 12 wait budget used up,
@@ -51,6 +52,7 @@ import {
   decideLedger,
   decideMerge,
   decideWait,
+  gitIn,
   type Gh,
   type GhOptions,
   type GhResult,
@@ -74,7 +76,9 @@ import {
   type RuleJudgement,
   type WaitState,
   type PrInfo,
+  parseRepoDirArg,
   readLedger,
+  REPO_DIR_FLAG,
   type RepoInfo,
   type RequiredContext,
   resolveRepo,
@@ -131,6 +135,8 @@ export type Git = (args: string[]) => Promise<GhResult>;
 export interface DeliveryPolicyCliDeps {
   /** The passwd home. */
   home: string;
+  /** Set when the repo was chosen with `--repo-dir`, not by the caller's cwd. */
+  repoDir?: string;
   codexSession?: CodexSession;
   codexSessionError?: string;
   gh: Gh;
@@ -241,9 +247,10 @@ type Parsed =
   | { kind: "usage" };
 
 const USAGE_LINE =
-  "delivery-policy: usage: delivery-policy show | ask | sync | land <sha> | integrate <sha> [<branch>] | merge <PR number> | wait <PR number> | wait-unlock\n";
+  "delivery-policy: usage: delivery-policy show | ask | sync | land <sha> | integrate <sha> [<branch>] | merge <PR number> | wait <PR number> | wait-unlock [--repo-dir=<absolute path>]\n";
 
 const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | integrate <sha> [<branch>] | merge <PR number> | wait <PR number> | wait-unlock
+       any of them [--repo-dir=<absolute path>]
 
   show               print the recorded delivery scope
   ask                Claude: print the AskUserQuestion input; Codex: create a
@@ -260,6 +267,9 @@ const HELP_TEXT = `usage: delivery-policy show | ask | sync | land <sha> | integ
                      reported check, and merges if none failed
   wait <PR number>   wait for every required check, merge nothing, read no ledger
   wait-unlock        wait up to 1440 minutes for gh authentication to open
+  --repo-dir=<absolute path>  last argument: use the repo of this directory, not
+                     of the current one. Claude's ask does not take it (2): the
+                     answer is recorded only for the session's own repo
 
 exit codes:
   0   merged / checks passed (wait) / already merged
@@ -354,7 +364,7 @@ function invalidLines(ledger: Ledger, home: string): string[] {
 // --- GitHub reads ----------------------------------------------------------
 
 export const PR_QUERY =
-  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state author{login} baseRepository{nameWithOwner} baseRefName headRefName isCrossRepository changedFiles mergeStateStatus}}}";
+  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){title state author{login} baseRepository{nameWithOwner} baseRefName headRefName isCrossRepository changedFiles mergeStateStatus}}}";
 export const SHA_QUERY =
   "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid state}}}";
 export const CHECKS_QUERY =
@@ -459,7 +469,11 @@ async function readViewer(gh: Gh): Promise<string> {
   return login.toLowerCase();
 }
 
-async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
+async function readPr(
+  gh: Gh,
+  repo: RepoInfo,
+  number: number,
+): Promise<{ info: PrInfo; title: string }> {
   const data = await ghGraphql(
     gh,
     PR_QUERY,
@@ -467,6 +481,7 @@ async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
     "reading the PR",
   );
   const pr = dig(data, "repository", "pullRequest");
+  const title = dig(pr, "title");
   const state = dig(pr, "state");
   const author = dig(pr, "author", "login");
   const baseRepository = dig(pr, "baseRepository", "nameWithOwner");
@@ -476,6 +491,7 @@ async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
   const changedFiles = dig(pr, "changedFiles");
   const mergeStateStatus = dig(pr, "mergeStateStatus");
   if (
+    typeof title !== "string" ||
     typeof state !== "string" ||
     typeof author !== "string" ||
     typeof baseRepository !== "string" ||
@@ -487,7 +503,7 @@ async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
   ) {
     throw new FetchError("the PR answered an unexpected shape");
   }
-  return {
+  const info: PrInfo = {
     state: state.toUpperCase(),
     author: author.toLowerCase(),
     baseRepository: baseRepository.toLowerCase(),
@@ -497,6 +513,7 @@ async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
     changedFiles,
     mergeStateStatus: mergeStateStatus.toUpperCase(),
   };
+  return { info, title };
 }
 
 function integrationIdOf(value: unknown): number | undefined {
@@ -1075,7 +1092,7 @@ async function runIntegrate(
   }
   return finish(
     0,
-    `integrated ${sha} into ${target}; ${ahead}; push: git push origin ${localRef}:${localRef}`,
+    `integrated ${sha} into ${target}; ${ahead}; push: ${gitIn(deps.repoDir)} push origin ${localRef}:${localRef}`,
   );
 }
 
@@ -1375,7 +1392,10 @@ async function runLand(
         `delivery-policy: note: ${CLASSIC_HIDDEN_NOTE}; if GitHub rejects the push as a protected branch, that rule is the likely reason`,
       );
     }
-    return finish(32, buildLandPushLine(url, sha, repo.defaultBranch));
+    return finish(
+      32,
+      buildLandPushLine(url, sha, repo.defaultBranch, deps.repoDir),
+    );
   } catch (error) {
     if (error instanceof GhAuthClosedError)
       return finish(13, `gh-auth closed: ${error.message}`);
@@ -1445,6 +1465,9 @@ async function runLoop(
     if (!resolved.ok) return finish(40, resolved.reason);
     const { repo } = resolved;
 
+    // A PR number alone fits any repo, so the caller is told which one this is.
+    say(`delivery-policy: target: ${repo.nameWithOwner}#${prNumber}`);
+
     // Printed once, from the ledger as it is at the start. Whether the scope
     // still allows a merge is judged every round below. `wait` reads no ledger.
     if (mode === "merge") {
@@ -1460,6 +1483,7 @@ async function runLoop(
     const viewer = mode === "merge" ? await readViewer(gh) : "";
     let baseSha: string | undefined;
     let failedRounds = 0;
+    let titleShown = false;
     for (;;) {
       let gathered: Gathered;
       try {
@@ -1494,7 +1518,11 @@ async function runLoop(
           }
         }
 
-        const pr = await readPr(gh, repo, prNumber);
+        const { info: pr, title } = await readPr(gh, repo, prNumber);
+        if (!titleShown) {
+          say(`delivery-policy: title: ${title}`);
+          titleShown = true;
+        }
         const required = await readRequiredContexts(gh, repo, pr.baseRefName);
         classicHidden = required.classicHidden;
         const requiredContexts = required.contexts;
@@ -1829,10 +1857,19 @@ export type ResolvedCliDeps =
   | { ok: true; deps: DeliveryPolicyCliDeps; args: string[] }
   | { ok: false; exitCode: 2 | 40; error: string };
 
+function isAbsoluteDirectory(path: string): boolean {
+  if (!path.startsWith("/")) return false;
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Called from the entry point only. The wrapper puts `--cwd <dir>` first;
- * the rest is the command, validated by runDeliveryPolicyCli. The home is
- * the passwd entry's, so a changed HOME moves neither the ledger nor the
+ * the rest is the command, validated by runDeliveryPolicyCli, after a
+ * trailing `--repo-dir=` was taken off it to replace `--cwd`. The home is the passwd entry's, so a changed HOME moves neither the ledger nor the
  * waits file.
  */
 export function resolveCliDeps(
@@ -1847,20 +1884,50 @@ export function resolveCliDeps(
       error: "--cwd <dir> is required (the wrapper passes it)",
     };
   }
-  const cwd = argv[1];
-  try {
-    if (!cwd.startsWith("/") || !statSync(cwd).isDirectory()) {
+  const last = argv.length > 2 ? argv.at(-1) : undefined;
+  const hasRepoDir = last?.startsWith(REPO_DIR_FLAG) === true;
+  const args = hasRepoDir ? argv.slice(2, -1) : argv.slice(2);
+  let repoDir: string | undefined;
+  if (last !== undefined && hasRepoDir) {
+    const dir = parseRepoDirArg(last);
+    if (dir === null) {
       return {
         ok: false,
         exitCode: 2,
-        error: `--cwd is not an absolute existing directory: ${cwd}`,
+        error:
+          "--repo-dir must be an absolute path of letters, digits and ._/@+- only",
       };
     }
-  } catch {
+    repoDir = dir;
+  }
+  if (!isAbsoluteDirectory(argv[1])) {
     return {
       ok: false,
       exitCode: 2,
-      error: `--cwd is not an absolute existing directory: ${cwd}`,
+      error: `--cwd is not an absolute existing directory: ${argv[1]}`,
+    };
+  }
+  if (repoDir !== undefined && !isAbsoluteDirectory(repoDir)) {
+    return {
+      ok: false,
+      exitCode: 2,
+      error: `--repo-dir is not an existing directory: ${repoDir}`,
+    };
+  }
+  const cwd = repoDir ?? argv[1];
+  // Claude's answer is recorded by a hook that rebuilds the question from the
+  // session's own repo; a question about another repo would be answered by the
+  // user and then thrown away.
+  if (
+    repoDir !== undefined &&
+    args[0] === "ask" &&
+    process.env.CODEX_THREAD_ID === undefined
+  ) {
+    return {
+      ok: false,
+      exitCode: 2,
+      error:
+        "ask does not take --repo-dir in Claude Code: the answer is recorded only for the session's own repo; the user runs ask in a session started in that repo",
     };
   }
   const home = homeOverride ?? passwdHome();
@@ -1870,7 +1937,7 @@ export function resolveCliDeps(
   let codexSession: CodexSession | undefined;
   let codexSessionError: string | undefined;
   if (
-    (argv[2] === "ask" || argv[2] === "sync") &&
+    (args[0] === "ask" || args[0] === "sync") &&
     process.env.CODEX_THREAD_ID !== undefined
   ) {
     try {
@@ -1884,9 +1951,10 @@ export function resolveCliDeps(
   }
   return {
     ok: true,
-    args: argv.slice(2),
+    args,
     deps: {
       home,
+      ...(repoDir === undefined ? {} : { repoDir }),
       ...(codexSession === undefined ? {} : { codexSession }),
       ...(codexSessionError === undefined ? {} : { codexSessionError }),
       gh: createGh(cwd, home),
