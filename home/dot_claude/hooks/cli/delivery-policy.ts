@@ -364,7 +364,7 @@ function invalidLines(ledger: Ledger, home: string): string[] {
 // --- GitHub reads ----------------------------------------------------------
 
 export const PR_QUERY =
-  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state author{login} baseRepository{nameWithOwner} baseRefName headRefName isCrossRepository changedFiles mergeStateStatus}}}";
+  "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){title state author{login} baseRepository{nameWithOwner} baseRefName headRefName isCrossRepository changedFiles mergeStateStatus}}}";
 export const SHA_QUERY =
   "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid state}}}";
 export const CHECKS_QUERY =
@@ -469,7 +469,11 @@ async function readViewer(gh: Gh): Promise<string> {
   return login.toLowerCase();
 }
 
-async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
+async function readPr(
+  gh: Gh,
+  repo: RepoInfo,
+  number: number,
+): Promise<{ info: PrInfo; title: string }> {
   const data = await ghGraphql(
     gh,
     PR_QUERY,
@@ -477,6 +481,7 @@ async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
     "reading the PR",
   );
   const pr = dig(data, "repository", "pullRequest");
+  const title = dig(pr, "title");
   const state = dig(pr, "state");
   const author = dig(pr, "author", "login");
   const baseRepository = dig(pr, "baseRepository", "nameWithOwner");
@@ -486,6 +491,7 @@ async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
   const changedFiles = dig(pr, "changedFiles");
   const mergeStateStatus = dig(pr, "mergeStateStatus");
   if (
+    typeof title !== "string" ||
     typeof state !== "string" ||
     typeof author !== "string" ||
     typeof baseRepository !== "string" ||
@@ -497,7 +503,7 @@ async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
   ) {
     throw new FetchError("the PR answered an unexpected shape");
   }
-  return {
+  const info: PrInfo = {
     state: state.toUpperCase(),
     author: author.toLowerCase(),
     baseRepository: baseRepository.toLowerCase(),
@@ -507,6 +513,7 @@ async function readPr(gh: Gh, repo: RepoInfo, number: number): Promise<PrInfo> {
     changedFiles,
     mergeStateStatus: mergeStateStatus.toUpperCase(),
   };
+  return { info, title };
 }
 
 function integrationIdOf(value: unknown): number | undefined {
@@ -1458,6 +1465,9 @@ async function runLoop(
     if (!resolved.ok) return finish(40, resolved.reason);
     const { repo } = resolved;
 
+    // A PR number alone fits any repo, so the caller is told which one this is.
+    say(`delivery-policy: target: ${repo.nameWithOwner}#${prNumber}`);
+
     // Printed once, from the ledger as it is at the start. Whether the scope
     // still allows a merge is judged every round below. `wait` reads no ledger.
     if (mode === "merge") {
@@ -1473,6 +1483,7 @@ async function runLoop(
     const viewer = mode === "merge" ? await readViewer(gh) : "";
     let baseSha: string | undefined;
     let failedRounds = 0;
+    let titleShown = false;
     for (;;) {
       let gathered: Gathered;
       try {
@@ -1507,7 +1518,11 @@ async function runLoop(
           }
         }
 
-        const pr = await readPr(gh, repo, prNumber);
+        const { info: pr, title } = await readPr(gh, repo, prNumber);
+        if (!titleShown) {
+          say(`delivery-policy: title: ${title}`);
+          titleShown = true;
+        }
         const required = await readRequiredContexts(gh, repo, pr.baseRefName);
         classicHidden = required.classicHidden;
         const requiredContexts = required.contexts;

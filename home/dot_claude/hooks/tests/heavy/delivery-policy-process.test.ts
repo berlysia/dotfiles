@@ -432,7 +432,7 @@ case "$*" in
   *rules/branches*) echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"status-check"}]}}]';;
   *protection/required_status_checks*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
   */files?*) echo '[{"filename":"docs/a.md"}]';;
-  *graphql*) echo '{"data":{"repository":{"pullRequest":{"state":"OPEN","author":{"login":"dp-fake-owner"},"baseRepository":{"nameWithOwner":"${FAKE_REPO}"},"baseRefName":"main","headRefName":"feat/x","isCrossRepository":false,"changedFiles":1,"mergeStateStatus":"CLEAN"}}}}';;
+  *graphql*) echo '{"data":{"repository":{"pullRequest":{"title":"feat: x","state":"OPEN","author":{"login":"dp-fake-owner"},"baseRepository":{"nameWithOwner":"${FAKE_REPO}"},"baseRefName":"main","headRefName":"feat/x","isCrossRepository":false,"changedFiles":1,"mergeStateStatus":"CLEAN"}}}}';;
   *) echo "unexpected gh call: $*" >&2; exit 1;;
 esac
 `;

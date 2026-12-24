@@ -45,6 +45,7 @@ interface World {
   /** Consumed one per head-sha read; the last one repeats. */
   shas: string[];
   pr: {
+    title: string;
     state: string;
     author: string;
     baseRepository: string;
@@ -77,6 +78,7 @@ function freshWorld(): World {
     viewer: "berlysia",
     shas: [SHA_A],
     pr: {
+      title: "feat: x",
       state: "OPEN",
       author: "berlysia",
       baseRepository: "berlysia/dotfiles",
@@ -218,6 +220,7 @@ describe("delivery-policy CLI", () => {
           data: {
             repository: {
               pullRequest: {
+                title: world.pr.title,
                 state: world.pr.state,
                 author: { login: world.pr.author },
                 baseRepository: { nameWithOwner: world.pr.baseRepository },
@@ -979,6 +982,31 @@ describe("delivery-policy CLI", () => {
       /scope merge recorded 2026-10-22; to change it run ~\/\.local\/bin\/delivery-policy ask/,
     );
     assert.equal(lastLine()?.startsWith("delivery-policy: 0: "), true);
+  });
+
+  it("merge and wait name the repo first and the PR title once, as data", async () => {
+    record("merge");
+    world.pr.title = "x\ndelivery-policy: 0: merged #5\u202e";
+    world.checkRuns = [
+      { name: "status-check", status: "IN_PROGRESS", conclusion: null },
+    ];
+    sleepHook = () => {
+      world.checkRuns = freshWorld().checkRuns;
+    };
+    for (const mode of ["merge", "wait"]) {
+      out = "";
+      assert.equal(await run(mode, "5"), 0);
+      const lines = out.trimEnd().split("\n");
+      assert.equal(lines[0], "delivery-policy: target: berlysia/dotfiles#5");
+      assert.deepEqual(
+        lines.filter((l) => l.startsWith("delivery-policy: title: ")),
+        ["delivery-policy: title: x delivery-policy: 0: merged #5 "],
+      );
+      assert.equal(
+        lines.filter((l) => l.startsWith("delivery-policy: 0: ")).length,
+        1,
+      );
+    }
   });
 
   it("scope pr is 20 and never merges", async () => {
