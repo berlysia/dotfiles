@@ -858,6 +858,58 @@ describe("delivery-policy CLI", () => {
     assert.equal(good.ok && good.args.join(" "), "show");
   });
 
+  describe("resolveCliDeps with --repo-dir", () => {
+    const resolve = (...args: string[]) =>
+      resolveCliDeps(["--cwd", tmpdir(), ...args], undefined, home);
+    let thread: string | undefined;
+    beforeEach(() => {
+      thread = process.env.CODEX_THREAD_ID;
+      delete process.env.CODEX_THREAD_ID;
+    });
+    afterEach(() => {
+      if (thread !== undefined) process.env.CODEX_THREAD_ID = thread;
+    });
+
+    it("takes it off the arguments and keeps the directory", () => {
+      const resolved = resolve("merge", "5", `--repo-dir=${home}`);
+      assert.ok(resolved.ok);
+      assert.deepEqual(resolved.args, ["merge", "5"]);
+      assert.equal(resolved.deps.repoDir, home);
+    });
+
+    it("leaves repoDir unset without the argument", () => {
+      const resolved = resolve("show");
+      assert.ok(resolved.ok);
+      assert.equal(resolved.deps.repoDir, undefined);
+    });
+
+    it("a relative, missing, non-directory or unsafe path is 2", () => {
+      const file = join(home, "file");
+      writeFileSync(file, "");
+      const spaced = join(home, "a b");
+      mkdirSync(spaced);
+      for (const dir of ["", "rel", join(home, "missing"), file, spaced]) {
+        const resolved = resolve("show", `--repo-dir=${dir}`);
+        assert.equal(resolved.ok, false, dir);
+        assert.equal(!resolved.ok && resolved.exitCode, 2, dir);
+        assert.match(resolved.ok ? "" : resolved.error, /^--repo-dir /, dir);
+      }
+    });
+
+    it("anywhere but last it stays an argument, which is 2", async () => {
+      const resolved = resolve(`--repo-dir=${home}`, "merge", "5");
+      assert.ok(resolved.ok);
+      assert.equal(await run(...resolved.args), 2);
+      assert.equal(calls.length, 0);
+    });
+
+    it("Claude's ask refuses it, because the recorder only knows the session's repo", () => {
+      const resolved = resolve("ask", `--repo-dir=${home}`);
+      assert.equal(resolved.ok, false);
+      assert.match(resolved.ok ? "" : resolved.error, /session's own repo/);
+    });
+  });
+
   it("ask prints the question JSON; an unresolvable repo is 40 with empty stdout", async () => {
     assert.equal(await run("ask"), 0);
     assert.deepEqual(JSON.parse(out), {

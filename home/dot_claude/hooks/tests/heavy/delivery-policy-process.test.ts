@@ -366,6 +366,33 @@ exit 1
       },
     );
 
+    it(
+      "--repo-dir decides the directory gh starts in, as a process",
+      {
+        skip:
+          ghCommand() !== "gh" &&
+          "the passwd home's gh-auth wrapper takes precedence over PATH",
+      },
+      () => {
+        const session = freshDir("dp-cli-session-");
+        const other = freshDir("dp-cli-other-");
+        const bin = freshDir("dp-cli-bin-");
+        writeFileSync(
+          join(bin, "gh"),
+          '#!/usr/bin/env bash\necho "started in $PWD" >&2\nexit 1\n',
+          { mode: 0o755 },
+        );
+        const show = (...args: string[]) =>
+          spawnSync("bun", [CLI, "--cwd", session, "show", ...args], {
+            cwd: HOOKS_DIR,
+            env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+            encoding: "utf8",
+          }).stderr.trim();
+        assert.ok(show().endsWith(`started in ${session}`));
+        assert.ok(show(`--repo-dir=${other}`).endsWith(`started in ${other}`));
+      },
+    );
+
     it("exits 2 without --cwd, as a process", () => {
       const r = spawnSync("bun", [CLI, "show"], {
         cwd: HOOKS_DIR,
