@@ -17,7 +17,7 @@
 
 import { ok } from "node:assert";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import autoApproveHook from "../../implementations/auto-approve.ts";
 import { decideStatic } from "../../implementations/permission-auto-approve.ts";
 import type { PermissionRequestInput } from "../../lib/structured-llm-evaluator.ts";
@@ -175,7 +175,7 @@ describe("Bash auto-approval composition law", () => {
   for (const [name, allows] of deciders) {
     it(`${name}: never allows a command that runs a leaf outside the allow list`, async () => {
       await fc.assert(
-        fc.asyncProperty(
+        fc.property(
           composedCommand(OUTSIDE_LEAVES),
           async (command) => !(await allows(command)),
         ),
@@ -184,7 +184,7 @@ describe("Bash auto-approval composition law", () => {
     });
 
     it(`${name}: calibration — the same compositions of allowed leaves do get allowed`, async () => {
-      const samples = fc.sample(composedCommand(CALIBRATION_LEAVES), {
+      const samples = await fc.sample(composedCommand(CALIBRATION_LEAVES), {
         seed: SEED,
         numRuns: RUNS,
       });
