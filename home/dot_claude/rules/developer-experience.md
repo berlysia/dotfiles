@@ -8,6 +8,13 @@ Each Bash tool call starts a fresh shell: environment variables (including `HOME
 - To remove a temporary directory, write the absolute path that `mktemp -d` printed, not a variable
 - Do not move deletions or moves of the home directory or its children into another language's API (`shutil.rmtree`, `fs.rmSync`, ...) or into a script file. Write the `rm` / `mv` inline so the guard hook can see it
 
+## Commands That Open Another Machine over SSH
+
+When handing the user a command that connects to one of their machines (`ssh`, `scp`, `code --remote`, ...), use the machine's short name, such as `code --remote ssh-remote+<short name> <absolute path>`. Do not add `user@` or the full host name: `dotfiles tailnet-ssh` writes the user and the key under `Host <short name>` only, so the full name connects without that key and asks for a password.
+
+- The short name is usually the lowercase OS host name without its domain. The names in `~/.ssh/config` on the connecting machine decide, so say that the name is a guess when you have not confirmed it
+- When the user reports a password prompt, first ask whether they connected by the short name. Suggest registering a key only after that
+
 ## File Discovery
 
 Prefer `git ls-files` over broad Glob patterns to avoid noise from `node_modules/`, `dist/`, etc.

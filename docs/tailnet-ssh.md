@@ -119,4 +119,6 @@ Get-Content C:\path\to\private-settings.json -Raw | mise exec node -- node "$HOM
 
 `chezmoi apply` と `dotfiles tailnet-ssh apply` は保存済み設定のみを再反映する（1Password 取得や他端末配布は行わない）。`~/.ssh/config` と `authorized_keys` の `BEGIN/END chezmoi tailnet-ssh` ブロックのみを更新し、ブロック末尾で `Host *` へ戻す。実効設定は `ssh -G <別名>` で確認する。
 
+接続には一覧の別名を使う。ユーザー名と鍵の指定は `Host <別名>` にだけ書かれるため、MagicDNS 名や IP で直接つなぐと適用されず、パスワードを求められることがある。
+
 macOS では管理ブロック先頭（最初の `Host` より前）に `KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512` を配置する。`/etc/ssh/crypto/apple.conf` より先に読まれるため耐量子鍵交換が優先される。

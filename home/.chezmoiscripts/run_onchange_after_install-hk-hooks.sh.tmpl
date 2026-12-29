@@ -6,6 +6,10 @@
 # repository). The binary is managed by mise (hk in dot_config/mise/config.toml).
 # mise config hash: {{ include "dot_config/mise/config.toml" | sha256sum }}
 #
+# hk writes to ~/.gitconfig_hk, which ~/.gitconfig includes. It must not write to ~/.gitconfig itself:
+# chezmoi manages that whole file, so it would ask about the change on every apply, and overwriting
+# would drop the hooks until this script's content changes again.
+#
 # Global hooks are Git's configuration-based hooks, which need Git 2.54 or later. On an older Git
 # this prints how to install per repository instead and exits 0, so the rest of the apply runs.
 
@@ -29,5 +33,5 @@ if ! printf '%s\n%s\n' "2.54.0" "$git_version" | sort -V -C; then
 fi
 
 echo "Installing hk's global Git hooks..."
-hk install --global --mise || echo "hk install --global encountered issues"
+GIT_CONFIG_GLOBAL="$HOME/.gitconfig_hk" hk install --global --mise || echo "hk install --global encountered issues"
 {{- end }}
