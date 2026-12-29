@@ -70,7 +70,7 @@ portless = "0.19.0"
 ast-grep = "latest"
 # 0.35.0 was under a week old when pinned; an exact version is not filtered by minimum_release_age,
 # so taking it early was deliberate.
-apm = "0.42.0"
+apm = "1.0.0"
 
 # Tools AI agents reach for (article: ai-agent-first dotfiles)
 yq = "4.55.1"
