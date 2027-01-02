@@ -237,6 +237,28 @@ describe("dotfiles-apply-report run", () => {
     assert.equal(pending(), 0);
   });
 
+  it("does not report an apply the user interrupted, and says where the log is", () => {
+    const r = run(["run", "update"], {
+      FAKE_CHEZMOI_RC: "130",
+      FAKE_CHEZMOI_STDERR: "installed 10 tools",
+    });
+    assert.equal(r.status, 130);
+    assert.match(r.stderr, /中断したため報告しない。記録: .*\.log/);
+    assert.deepEqual(sent(), []);
+    assert.equal(pending(), 0);
+  });
+
+  it("reports an interrupted apply when it had printed an error", () => {
+    const r = run(["run", "update"], {
+      FAKE_CHEZMOI_RC: "130",
+      FAKE_CHEZMOI_STDERR: "fatal: Could not read from remote repository.",
+    });
+    assert.equal(r.status, 130);
+    const [item, ...rest] = sent();
+    assert.deepEqual(rest, []);
+    assert.match(item.body, /終了コード: 130/);
+  });
+
   it("does not send the same failure twice within a day", () => {
     const failing = {
       FAKE_CHEZMOI_RC: "1",

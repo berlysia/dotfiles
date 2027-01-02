@@ -328,9 +328,15 @@ cmd_run() {
     detail="$(mktemp "${TMPDIR:-/tmp}/apply-detail.XXXXXX")" || return "$rc"
     if [ "$rc" -ne 0 ]; then
         error_lines "$log" >"$detail"
-        [ -s "$detail" ] || tail -n 5 "$log" >"$detail"
-        [ -s "$detail" ] || echo "(stderr は空)" >"$detail"
-        build_report failed "$rc" "$args" "$log" "$detail" "$chezmoi"
+        # 130 is Ctrl-C. Without an error line the user only stopped the apply; with one, they may
+        # have stopped it because of that error, so it is still sent.
+        if [ "$rc" -eq 130 ] && [ ! -s "$detail" ]; then
+            note "中断したため報告しない。記録: $(printf '%s\n' "$log" | mask_home)"
+        else
+            [ -s "$detail" ] || tail -n 5 "$log" >"$detail"
+            [ -s "$detail" ] || echo "(stderr は空)" >"$detail"
+            build_report failed "$rc" "$args" "$log" "$detail" "$chezmoi"
+        fi
     elif error_lines "$log" >"$detail"; then
         build_report warned 0 "$args" "$log" "$detail" "$chezmoi"
     fi
